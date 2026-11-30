@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"mod":["contract"],"struct":["SymbolicTensor"],"trait":["SymbolicNetExt","SymbolicNetParse"],"type":["SymbolicNet"]};
+window.SIDEBAR_ITEMS = {"mod":["composition","contract","inference","simplification"],"struct":["SymbolicTensor","TensorRule"],"trait":["SymbolicNetExt","SymbolicNetParse"],"type":["SymbolicNet"]};

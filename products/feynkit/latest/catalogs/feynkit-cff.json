@@ -1,0 +1,81 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "feynkit-cff",
+    "package": "feynkit-cff",
+    "title": "FeynKit feynkit-cff",
+    "version": "0.1.0",
+    "language": "rust",
+    "features": [
+      "native"
+    ]
+  },
+  "root": {
+    "id": "feynkit-cff",
+    "title": "feynkit-cff supported API",
+    "docs": {
+      "format": "typst-markup",
+      "body": "Builds cross-free families with explicit ownership of the surface cache.\nSee #link(\"reference/rust/\")[full Rustdoc] for this component."
+    },
+    "summary": "Builds cross-free families with explicit ownership of the surface cache.",
+    "since": null,
+    "keywords": [],
+    "source": {
+      "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-cff",
+      "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
+      "line": 150,
+      "column": 5
+    },
+    "items": {},
+    "scopes": {
+      "supported": {
+        "id": "supported",
+        "title": "Supported entry points",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "CffGenerator": {
+            "id": "CffGenerator",
+            "name": "CffGenerator",
+            "title": "CffGenerator",
+            "kind": "type",
+            "supported": true,
+            "required_features": [],
+            "docs": {
+              "format": "rust-markdown",
+              "body": "Reusable CFF generator configuration.\n\nSurface caches are intentionally not stored here. [`Self::generate`] creates\na fresh arena, while [`Self::generate_into`] makes reuse of a caller-owned\narena explicit."
+            },
+            "summary": "Builds cross-free families with explicit ownership of the surface cache.",
+            "signature": "pub struct CffGenerator {}",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [
+              {
+                "title": "Supported usage",
+                "language": "rust",
+                "code": "use feynkit_cff::{CffEdge, CffGenerator, CffGraph, EdgeId, VertexId};\nlet graph = CffGraph::new(2, [CffEdge::internal(EdgeId::new(0), VertexId::new(0), VertexId::new(1))])?;\nlet result = CffGenerator::default().generate(&graph)?;\nassert_eq!(result.report.acyclic_orientations, 2);"
+              }
+            ],
+            "members": [],
+            "source": {
+              "identifier": "feynkit_cff::generation::CffGenerator",
+              "file": "crates/feynkit-cff/src/generation.rs",
+              "line": 174,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["AxisConstraint"],"struct":["Certificate","Halfplane","MovementDofs","PointRecord"]};

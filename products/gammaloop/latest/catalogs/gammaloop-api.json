@@ -213,7 +213,7 @@
             "source": {
               "identifier": "gammaloop_api::StateLoadOption",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 578,
+              "line": 592,
               "column": 1
             }
           },
@@ -312,7 +312,7 @@
             "source": {
               "identifier": "gammaloop_api::LoadedState",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 614,
+              "line": 628,
               "column": 1
             }
           },
@@ -355,7 +355,7 @@
             "source": {
               "identifier": "gammaloop_api::StateLoadOption::load",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 724,
+              "line": 738,
               "column": 1
             }
           },
@@ -398,7 +398,7 @@
             "source": {
               "identifier": "gammaloop_api::LoadedState::cli_session",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 635,
+              "line": 649,
               "column": 1
             }
           },
@@ -535,7 +535,7 @@
             "source": {
               "identifier": "gammaloop_api::state::CommandHistory",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1055,
+              "line": 1239,
               "column": 1
             }
           },
@@ -578,7 +578,7 @@
             "source": {
               "identifier": "gammaloop_api::state::CommandHistory::from_raw_string",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1211,
+              "line": 1395,
               "column": 1
             }
           },
@@ -655,7 +655,7 @@
             "source": {
               "identifier": "gammaloop_api::state::RunHistory",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1244,
+              "line": 1428,
               "column": 1
             }
           },
@@ -698,7 +698,7 @@
             "source": {
               "identifier": "gammaloop_api::state::RunHistory::load",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1520,
+              "line": 1704,
               "column": 1
             }
           },
@@ -775,7 +775,7 @@
             "source": {
               "identifier": "gammaloop_api::state::State",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1615,
+              "line": 1799,
               "column": 1
             }
           },
@@ -832,7 +832,7 @@
             "source": {
               "identifier": "gammaloop_api::state::State::get_integrand_info",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 2309,
+              "line": 2631,
               "column": 1
             }
           },
@@ -943,7 +943,7 @@
                 "kind": "field",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Number of amplitude graphs or cross-section supergraphs."
+                  "body": "Number of graph terms in the generated integrand."
                 },
                 "signature": "usize",
                 "default": null,
@@ -986,7 +986,7 @@
             "source": {
               "identifier": "gammaloop_api::integrand_info::IntegrandInfo",
               "file": "crates/gammaloop-api/src/integrand_info.rs",
-              "line": 365,
+              "line": 367,
               "column": 1
             }
           },
@@ -1041,7 +1041,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::import::model::ImportModel",
               "file": "crates/gammaloop-api/src/commands/import/model.rs",
-              "line": 35,
+              "line": 30,
               "column": 1
             }
           },
@@ -1091,7 +1091,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::import::model::ImportModel::run",
               "file": "crates/gammaloop-api/src/commands/import/model.rs",
-              "line": 226,
+              "line": 115,
               "column": 1
             }
           },
@@ -1146,7 +1146,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::generate::Generate",
               "file": "crates/gammaloop-api/src/commands/generate.rs",
-              "line": 52,
+              "line": 53,
               "column": 1
             }
           },
@@ -1224,7 +1224,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::generate::Generate::run",
               "file": "crates/gammaloop-api/src/commands/generate.rs",
-              "line": 681,
+              "line": 634,
               "column": 1
             }
           },
@@ -1578,7 +1578,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::integrate::Integrate::run",
               "file": "crates/gammaloop-api/src/commands/integrate.rs",
-              "line": 1717,
+              "line": 1736,
               "column": 1
             }
           },
@@ -2254,7 +2254,7 @@
             "source": {
               "identifier": "gammaloop_api::state::StateFolderKind",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1737,
+              "line": 1938,
               "column": 1
             }
           },
@@ -2297,7 +2297,7 @@
             "source": {
               "identifier": "gammaloop_api::state::classify_state_folder",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1755,
+              "line": 1956,
               "column": 1
             }
           },
@@ -2385,7 +2385,7 @@
             "source": {
               "identifier": "gammaloop_api::CLISettings",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 335,
+              "line": 349,
               "column": 1
             }
           },
@@ -2473,7 +2473,7 @@
             "source": {
               "identifier": "gammaloop_api::CLISettings",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 335,
+              "line": 349,
               "column": 1
             }
           }

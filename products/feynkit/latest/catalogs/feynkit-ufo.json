@@ -1,0 +1,81 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "feynkit-ufo",
+    "package": "feynkit-ufo",
+    "title": "FeynKit feynkit-ufo",
+    "version": "0.1.0",
+    "language": "rust",
+    "features": [
+      "feynkit-model/native"
+    ]
+  },
+  "root": {
+    "id": "feynkit-ufo",
+    "title": "feynkit-ufo supported API",
+    "docs": {
+      "format": "typst-markup",
+      "body": "Imports a UFO model through a caller-owned Python interpreter.\nSee #link(\"reference/rust/\")[full Rustdoc] for this component."
+    },
+    "summary": "Imports a UFO model through a caller-owned Python interpreter.",
+    "since": null,
+    "keywords": [],
+    "source": {
+      "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-ufo",
+      "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
+      "line": 105,
+      "column": 5
+    },
+    "items": {},
+    "scopes": {
+      "supported": {
+        "id": "supported",
+        "title": "Supported entry points",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "UfoLoader": {
+            "id": "UfoLoader",
+            "name": "UfoLoader",
+            "title": "UfoLoader",
+            "kind": "type",
+            "supported": true,
+            "required_features": [],
+            "docs": {
+              "format": "rust-markdown",
+              "body": "Configured adapter for Python's `ufo_model_loader` package."
+            },
+            "summary": "Imports a UFO model through a caller-owned Python interpreter.",
+            "signature": "pub struct UfoLoader {}",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [
+              {
+                "title": "Supported usage",
+                "language": "rust",
+                "code": "let loader = feynkit_ufo::UfoLoader::new().simplify_model(true);\nassert!(loader.options().simplify_model);"
+              }
+            ],
+            "members": [],
+            "source": {
+              "identifier": "feynkit_ufo::UfoLoader",
+              "file": "crates/feynkit-ufo/src/lib.rs",
+              "line": 45,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

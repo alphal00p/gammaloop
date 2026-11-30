@@ -1,0 +1,377 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/feynkit-graph/src/integrals/diagram.rs`."><title>diagram.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" crossorigin as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-1ed95124.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="feynkit_graph" data-themes="" data-resource-suffix="" data-rustdoc-version="1.98.1 (48a229cea 2026-09-01)" data-channel="1.98.1" data-search-js="search-9944d736.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="stylesheet" href="../../../theme.css"><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><div class="alphal00p-rustdoc-bar"><header class="portal-header site-header"><a class="portal-brand" href="../../../../../../../../" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="../../../../../assets/alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="../../../../../assets/alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary"><a href="../../../../../../../../libraries/" aria-current="page">Documentation</a><a href="https://alphal00p.github.io/gammabench/ci-history/">Benchmarks</a><a href="../../../../../../../../about/">About</a><a href="../../../../../../../../people/">People</a><a href="../../../../../../../../talks/">Talks</a><a href="../../../../../../../../publications/">Publications</a></nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header></div>
+<nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">feynkit_graph/integrals/</div>diagram.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="kw">use </span>std::collections::BTreeMap;
+<a href=#2 id=2 data-nosnippet>2</a>
+<a href=#3 id=3 data-nosnippet>3</a><span class="kw">use </span>feynkit_kinematics::Kinematics;
+<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span>spenso::structure::representation::{Minkowski, RepName};
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span>symbolica::atom::{Atom, AtomCore, AtomView};
+<a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>symbolica::id::Pattern;
+<a href=#7 id=7 data-nosnippet>7</a>
+<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use super</span>::{IntegralFamily, IntegralFamilyError};
+<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use crate</span>::{DiagramError, EdgeId, FeynmanDiagram, symbols};
+<a href=#10 id=10 data-nosnippet>10</a>
+<a href=#11 id=11 data-nosnippet>11</a><span class="kw">impl </span>IntegralFamily {
+<a href=#12 id=12 data-nosnippet>12</a>    <span class="doccomment">/// Complete the diagram's internal propagators with auxiliary scalar products.
+<a href=#13 id=13 data-nosnippet>13</a>    ///
+<a href=#14 id=14 data-nosnippet>14</a>    /// Propagators retain their edge order and stored momentum routing, as in
+<a href=#15 id=15 data-nosnippet>15</a>    /// [`FeynmanDiagram::integral_family`]. Preferred independent dot products
+<a href=#16 id=16 data-nosnippet>16</a>    /// are tried in order; redundant entries are skipped and automatic scalar
+<a href=#17 id=17 data-nosnippet>17</a>    /// products fill any remaining directions. Pass an empty slice to choose
+<a href=#18 id=18 data-nosnippet>18</a>    /// the completion automatically. Dependent propagators must be extracted
+<a href=#19 id=19 data-nosnippet>19</a>    /// and partial-fractioned separately before completing their families.
+<a href=#20 id=20 data-nosnippet>20</a>    </span><span class="kw">pub fn </span>from_diagram(
+<a href=#21 id=21 data-nosnippet>21</a>        diagram: <span class="kw-2">&amp;</span>FeynmanDiagram,
+<a href=#22 id=22 data-nosnippet>22</a>        kinematics: <span class="kw-2">&amp;</span>Kinematics,
+<a href=#23 id=23 data-nosnippet>23</a>        independent_dot_products: <span class="kw-2">&amp;</span>[Atom],
+<a href=#24 id=24 data-nosnippet>24</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DiagramError&gt; {
+<a href=#25 id=25 data-nosnippet>25</a>        diagram.integral_family(kinematics, independent_dot_products)
+<a href=#26 id=26 data-nosnippet>26</a>    }
+<a href=#27 id=27 data-nosnippet>27</a>}
+<a href=#28 id=28 data-nosnippet>28</a>
+<a href=#29 id=29 data-nosnippet>29</a><span class="kw">impl </span>FeynmanDiagram {
+<a href=#30 id=30 data-nosnippet>30</a>    <span class="doccomment">/// Complete the graph propagators with preferred or automatic scalar products.
+<a href=#31 id=31 data-nosnippet>31</a>    ///
+<a href=#32 id=32 data-nosnippet>32</a>    /// Physical propagators retain their edge order. Candidates are tried in
+<a href=#33 id=33 data-nosnippet>33</a>    /// order, skipping redundant entries; automatic products fill any remaining
+<a href=#34 id=34 data-nosnippet>34</a>    /// directions. Pass an empty slice for automatic completion. Dependent
+<a href=#35 id=35 data-nosnippet>35</a>    /// propagators must be extracted with [`Self::propagator_family`] and
+<a href=#36 id=36 data-nosnippet>36</a>    /// partial-fractioned before completing the resulting families.
+<a href=#37 id=37 data-nosnippet>37</a>    </span><span class="kw">pub fn </span>integral_family(
+<a href=#38 id=38 data-nosnippet>38</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#39 id=39 data-nosnippet>39</a>        kinematics: <span class="kw-2">&amp;</span>Kinematics,
+<a href=#40 id=40 data-nosnippet>40</a>        independent_dot_products: <span class="kw-2">&amp;</span>[Atom],
+<a href=#41 id=41 data-nosnippet>41</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;IntegralFamily, DiagramError&gt; {
+<a href=#42 id=42 data-nosnippet>42</a>        <span class="kw">let </span>family = <span class="self">self</span>.propagator_family(kinematics)<span class="question-mark">?</span>;
+<a href=#43 id=43 data-nosnippet>43</a>        <span class="prelude-val">Ok</span>(family.complete(independent_dot_products)<span class="question-mark">?</span>)
+<a href=#44 id=44 data-nosnippet>44</a>    }
+<a href=#45 id=45 data-nosnippet>45</a>
+<a href=#46 id=46 data-nosnippet>46</a>    <span class="doccomment">/// Build an integral family from the diagram's internal quadratic propagators.
+<a href=#47 id=47 data-nosnippet>47</a>    ///
+<a href=#48 id=48 data-nosnippet>48</a>    /// Denominators follow ascending internal edge IDs, retaining repeated
+<a href=#49 id=49 data-nosnippet>49</a>    /// propagators and bridges. The stored loop routing supplies momentum names;
+<a href=#50 id=50 data-nosnippet>50</a>    /// dependent external coordinates are eliminated by that same routing.
+<a href=#51 id=51 data-nosnippet>51</a>    /// External carriers and dummy edges are excluded by the shared denominator
+<a href=#52 id=52 data-nosnippet>52</a>    /// builder. Symbolic masses follow its conventions, including UFO ZERO.
+<a href=#53 id=53 data-nosnippet>53</a>    /// Widths, prescriptions and custom UFO denominator formulas are not inferred.
+<a href=#54 id=54 data-nosnippet>54</a>    /// Tree diagrams have no loop-integral family and return an error.
+<a href=#55 id=55 data-nosnippet>55</a>    /// Use [`IntegralFamily::from_diagram`] to append auxiliary scalar products
+<a href=#56 id=56 data-nosnippet>56</a>    /// and obtain a complete independent denominator basis.
+<a href=#57 id=57 data-nosnippet>57</a>    </span><span class="kw">pub fn </span>propagator_family(
+<a href=#58 id=58 data-nosnippet>58</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#59 id=59 data-nosnippet>59</a>        kinematics: <span class="kw-2">&amp;</span>Kinematics,
+<a href=#60 id=60 data-nosnippet>60</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;IntegralFamily, DiagramError&gt; {
+<a href=#61 id=61 data-nosnippet>61</a>        <span class="kw">let </span>denominators = <span class="self">self
+<a href=#62 id=62 data-nosnippet>62</a>            </span>.ordered_propagators(kinematics)<span class="question-mark">?
+<a href=#63 id=63 data-nosnippet>63</a>            </span>.into_iter()
+<a href=#64 id=64 data-nosnippet>64</a>            .map(|(<span class="kw">_</span>, denominator)| denominator)
+<a href=#65 id=65 data-nosnippet>65</a>            .collect();
+<a href=#66 id=66 data-nosnippet>66</a>        <span class="kw">let </span>basis = <span class="self">self</span>.loop_momentum_basis();
+<a href=#67 id=67 data-nosnippet>67</a>        <span class="kw">let </span>loops = (<span class="number">0</span>..basis.loop_edges.len())
+<a href=#68 id=68 data-nosnippet>68</a>            .map(|i| symbols::loop_momentum().call(i))
+<a href=#69 id=69 data-nosnippet>69</a>            .collect();
+<a href=#70 id=70 data-nosnippet>70</a>        <span class="kw">let </span>externals = basis
+<a href=#71 id=71 data-nosnippet>71</a>            .external_edges
+<a href=#72 id=72 data-nosnippet>72</a>            .iter()
+<a href=#73 id=73 data-nosnippet>73</a>            .enumerate()
+<a href=#74 id=74 data-nosnippet>74</a>            .filter(|(<span class="kw">_</span>, edge)| !basis.dependent_externals.contains(edge))
+<a href=#75 id=75 data-nosnippet>75</a>            .map(|(i, <span class="kw">_</span>)| symbols::external_momentum().call(i))
+<a href=#76 id=76 data-nosnippet>76</a>            .collect();
+<a href=#77 id=77 data-nosnippet>77</a>        <span class="prelude-val">Ok</span>(IntegralFamily::new(
+<a href=#78 id=78 data-nosnippet>78</a>            loops,
+<a href=#79 id=79 data-nosnippet>79</a>            externals,
+<a href=#80 id=80 data-nosnippet>80</a>            denominators,
+<a href=#81 id=81 data-nosnippet>81</a>            kinematics,
+<a href=#82 id=82 data-nosnippet>82</a>        )<span class="question-mark">?</span>)
+<a href=#83 id=83 data-nosnippet>83</a>    }
+<a href=#84 id=84 data-nosnippet>84</a>
+<a href=#85 id=85 data-nosnippet>85</a>    <span class="doccomment">/// Extract internal quadratic propagators together with their source edge IDs.
+<a href=#86 id=86 data-nosnippet>86</a>    ///
+<a href=#87 id=87 data-nosnippet>87</a>    /// Entries follow ascending edge IDs and use the same routing, masses and
+<a href=#88 id=88 data-nosnippet>88</a>    /// exclusions as [`Self::propagator_family`]. Repeated propagators and
+<a href=#89 id=89 data-nosnippet>89</a>    /// bridges retain separate entries, allowing consumers to preserve graph
+<a href=#90 id=90 data-nosnippet>90</a>    /// provenance without reconstructing denominator-selection rules.
+<a href=#91 id=91 data-nosnippet>91</a>    </span><span class="kw">pub fn </span>ordered_propagators(
+<a href=#92 id=92 data-nosnippet>92</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#93 id=93 data-nosnippet>93</a>        kinematics: <span class="kw-2">&amp;</span>Kinematics,
+<a href=#94 id=94 data-nosnippet>94</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;(EdgeId, Atom)&gt;, DiagramError&gt; {
+<a href=#95 id=95 data-nosnippet>95</a>        <span class="kw">let </span>basis = <span class="self">self</span>.loop_momentum_basis();
+<a href=#96 id=96 data-nosnippet>96</a>        <span class="kw">if </span>basis.loop_edges.is_empty() {
+<a href=#97 id=97 data-nosnippet>97</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(IntegralFamilyError::NoLoops.into());
+<a href=#98 id=98 data-nosnippet>98</a>        }
+<a href=#99 id=99 data-nosnippet>99</a>        <span class="kw">let </span>loops = (<span class="number">0</span>..basis.loop_edges.len())
+<a href=#100 id=100 data-nosnippet>100</a>            .map(|i| symbols::loop_momentum().call(i))
+<a href=#101 id=101 data-nosnippet>101</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#102 id=102 data-nosnippet>102</a>        <span class="kw">let </span>externals = basis
+<a href=#103 id=103 data-nosnippet>103</a>            .external_edges
+<a href=#104 id=104 data-nosnippet>104</a>            .iter()
+<a href=#105 id=105 data-nosnippet>105</a>            .enumerate()
+<a href=#106 id=106 data-nosnippet>106</a>            .filter(|(<span class="kw">_</span>, edge)| !basis.dependent_externals.contains(edge))
+<a href=#107 id=107 data-nosnippet>107</a>            .map(|(i, <span class="kw">_</span>)| symbols::external_momentum().call(i))
+<a href=#108 id=108 data-nosnippet>108</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#109 id=109 data-nosnippet>109</a>        <span class="kw">let </span>kin = kinematics
+<a href=#110 id=110 data-nosnippet>110</a>            .clone()
+<a href=#111 id=111 data-nosnippet>111</a>            .with_momenta(loops.iter().chain(<span class="kw-2">&amp;</span>externals).cloned())
+<a href=#112 id=112 data-nosnippet>112</a>            .map_err(IntegralFamilyError::from)<span class="question-mark">?</span>;
+<a href=#113 id=113 data-nosnippet>113</a>        <span class="kw">let </span>annotated = <span class="self">self</span>.denominator_of_in_dimension(
+<a href=#114 id=114 data-nosnippet>114</a>            <span class="kw-2">&amp;</span><span class="self">self</span>.internal_subgraph(),
+<a href=#115 id=115 data-nosnippet>115</a>            <span class="kw-2">&amp;</span>BTreeMap::new(),
+<a href=#116 id=116 data-nosnippet>116</a>            kin.dimension(),
+<a href=#117 id=117 data-nosnippet>117</a>        )<span class="question-mark">?</span>;
+<a href=#118 id=118 data-nosnippet>118</a>        <span class="kw">let </span>factors = <span class="kw">match </span>annotated.as_view() {
+<a href=#119 id=119 data-nosnippet>119</a>            AtomView::Mul(product) =&gt; product.iter().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#120 id=120 data-nosnippet>120</a>            factor =&gt; <span class="macro">vec!</span>[factor],
+<a href=#121 id=121 data-nosnippet>121</a>        };
+<a href=#122 id=122 data-nosnippet>122</a>        <span class="kw">let </span>rep = Minkowski {}.new_rep(kin.dimension());
+<a href=#123 id=123 data-nosnippet>123</a>        <span class="kw">let </span><span class="kw-2">mut </span>denominators = BTreeMap::new();
+<a href=#124 id=124 data-nosnippet>124</a>        <span class="kw">for </span>factor <span class="kw">in </span>factors {
+<a href=#125 id=125 data-nosnippet>125</a>            <span class="kw">let </span>AtomView::Fun(propagator) = factor <span class="kw">else </span>{
+<a href=#126 id=126 data-nosnippet>126</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(DiagramError::Invariant {
+<a href=#127 id=127 data-nosnippet>127</a>                    operation: <span class="string">"extracting an integral family"</span>,
+<a href=#128 id=128 data-nosnippet>128</a>                    message: <span class="string">"expected a tagged propagator from the shared denominator builder"
+<a href=#129 id=129 data-nosnippet>129</a>                        </span>.into(),
+<a href=#130 id=130 data-nosnippet>130</a>                });
+<a href=#131 id=131 data-nosnippet>131</a>            };
+<a href=#132 id=132 data-nosnippet>132</a>            <span class="kw">let </span>arguments = propagator.iter().map(|a| a.to_owned()).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#133 id=133 data-nosnippet>133</a>            <span class="kw">if </span>propagator.get_symbol() != symbols::denominator() || arguments.len() != <span class="number">4 </span>{
+<a href=#134 id=134 data-nosnippet>134</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(DiagramError::Invariant {
+<a href=#135 id=135 data-nosnippet>135</a>                    operation: <span class="string">"extracting an integral family"</span>,
+<a href=#136 id=136 data-nosnippet>136</a>                    message: <span class="string">"expected a four-argument propagator annotation"</span>.into(),
+<a href=#137 id=137 data-nosnippet>137</a>                });
+<a href=#138 id=138 data-nosnippet>138</a>            }
+<a href=#139 id=139 data-nosnippet>139</a>            <span class="kw">let </span>edge = usize::try_from(arguments[<span class="number">0</span>].as_view()).map_err(|error| {
+<a href=#140 id=140 data-nosnippet>140</a>                DiagramError::Invariant {
+<a href=#141 id=141 data-nosnippet>141</a>                    operation: <span class="string">"extracting an integral family"</span>,
+<a href=#142 id=142 data-nosnippet>142</a>                    message: <span class="macro">format!</span>(<span class="string">"invalid propagator edge ID: {error}"</span>),
+<a href=#143 id=143 data-nosnippet>143</a>                }
+<a href=#144 id=144 data-nosnippet>144</a>            })<span class="question-mark">?</span>;
+<a href=#145 id=145 data-nosnippet>145</a>            <span class="kw">let </span>momentum = basis.route_expression(<span class="kw-2">&amp;</span>arguments[<span class="number">1</span>]);
+<a href=#146 id=146 data-nosnippet>146</a>            <span class="kw">let </span>square = kin
+<a href=#147 id=147 data-nosnippet>147</a>                .scalar_product(<span class="kw-2">&amp;</span>momentum, <span class="kw-2">&amp;</span>momentum)
+<a href=#148 id=148 data-nosnippet>148</a>                .map_err(IntegralFamilyError::from)<span class="question-mark">?</span>;
+<a href=#149 id=149 data-nosnippet>149</a>            <span class="comment">// Replace only the quadratic scalar product in the shared formula,
+<a href=#150 id=150 data-nosnippet>150</a>            // so propagator construction and model mass conventions stay owned
+<a href=#151 id=151 data-nosnippet>151</a>            // by denominator_of_in_dimension rather than a second implementation.
+<a href=#152 id=152 data-nosnippet>152</a>            </span><span class="kw">let </span>original_square = rep.inner_product(<span class="kw-2">&amp;</span>arguments[<span class="number">1</span>], <span class="kw-2">&amp;</span>arguments[<span class="number">1</span>]);
+<a href=#153 id=153 data-nosnippet>153</a>            <span class="kw">let </span>denominator = arguments[<span class="number">3</span>]
+<a href=#154 id=154 data-nosnippet>154</a>                .replace(Pattern::Literal(original_square))
+<a href=#155 id=155 data-nosnippet>155</a>                .with(Pattern::Literal(square));
+<a href=#156 id=156 data-nosnippet>156</a>            denominators.insert(EdgeId(edge), denominator);
+<a href=#157 id=157 data-nosnippet>157</a>        }
+<a href=#158 id=158 data-nosnippet>158</a>        <span class="prelude-val">Ok</span>(denominators.into_iter().collect())
+<a href=#159 id=159 data-nosnippet>159</a>    }
+<a href=#160 id=160 data-nosnippet>160</a>}
+<a href=#161 id=161 data-nosnippet>161</a>
+<a href=#162 id=162 data-nosnippet>162</a><span class="attr">#[cfg(test)]
+<a href=#163 id=163 data-nosnippet>163</a></span><span class="kw">mod </span>tests {
+<a href=#164 id=164 data-nosnippet>164</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#165 id=165 data-nosnippet>165</a>    <span class="kw">use </span>feynkit_model::Model;
+<a href=#166 id=166 data-nosnippet>166</a>
+<a href=#167 id=167 data-nosnippet>167</a>    <span class="attr">#[test]
+<a href=#168 id=168 data-nosnippet>168</a>    </span><span class="kw">fn </span>ordered_propagators_retain_edge_provenance() {
+<a href=#169 id=169 data-nosnippet>169</a>        <span class="kw">let </span>diagram = FeynmanDiagram::from_dot(
+<a href=#170 id=170 data-nosnippet>170</a>            Model::phi3(),
+<a href=#171 id=171 data-nosnippet>171</a>            <span class="string">r#"digraph bubble {
+<a href=#172 id=172 data-nosnippet>172</a>                incoming [style=invis]; outgoing [style=invis];
+<a href=#173 id=173 data-nosnippet>173</a>                incoming -&gt; a [id=0, particle="phi"];
+<a href=#174 id=174 data-nosnippet>174</a>                b -&gt; outgoing [id=1, particle="phi"];
+<a href=#175 id=175 data-nosnippet>175</a>                a -&gt; b [id=2, particle="phi", lmb_id=0];
+<a href=#176 id=176 data-nosnippet>176</a>                b -&gt; a [id=3, particle="phi"];
+<a href=#177 id=177 data-nosnippet>177</a>            }"#</span>,
+<a href=#178 id=178 data-nosnippet>178</a>        )
+<a href=#179 id=179 data-nosnippet>179</a>        .unwrap();
+<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">let </span>kinematics = Kinematics::new();
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">let </span>entries = diagram.ordered_propagators(<span class="kw-2">&amp;</span>kinematics).unwrap();
+<a href=#182 id=182 data-nosnippet>182</a>        <span class="macro">assert_eq!</span>(
+<a href=#183 id=183 data-nosnippet>183</a>            entries.iter().map(|(id, <span class="kw">_</span>)| <span class="kw-2">*</span>id).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#184 id=184 data-nosnippet>184</a>            <span class="macro">vec!</span>[EdgeId(<span class="number">2</span>), EdgeId(<span class="number">3</span>)]
+<a href=#185 id=185 data-nosnippet>185</a>        );
+<a href=#186 id=186 data-nosnippet>186</a>        <span class="kw">let </span>loop_momentum = symbols::loop_momentum().call(<span class="number">0</span>);
+<a href=#187 id=187 data-nosnippet>187</a>        <span class="kw">let </span>mass = Atom::var(<span class="macro">symbolica::symbol!</span>(<span class="string">"UFO::mass"</span>));
+<a href=#188 id=188 data-nosnippet>188</a>        <span class="macro">assert_eq!</span>(
+<a href=#189 id=189 data-nosnippet>189</a>            entries[<span class="number">0</span>].<span class="number">1</span>,
+<a href=#190 id=190 data-nosnippet>190</a>            kinematics
+<a href=#191 id=191 data-nosnippet>191</a>                .scalar_product(<span class="kw-2">&amp;</span>loop_momentum, <span class="kw-2">&amp;</span>loop_momentum)
+<a href=#192 id=192 data-nosnippet>192</a>                .unwrap()
+<a href=#193 id=193 data-nosnippet>193</a>                - mass.pow(<span class="number">2</span>)
+<a href=#194 id=194 data-nosnippet>194</a>        );
+<a href=#195 id=195 data-nosnippet>195</a>        <span class="kw">let </span>family = diagram.propagator_family(<span class="kw-2">&amp;</span>kinematics).unwrap();
+<a href=#196 id=196 data-nosnippet>196</a>        <span class="macro">assert_eq!</span>(
+<a href=#197 id=197 data-nosnippet>197</a>            entries
+<a href=#198 id=198 data-nosnippet>198</a>                .into_iter()
+<a href=#199 id=199 data-nosnippet>199</a>                .map(|(<span class="kw">_</span>, value)| value)
+<a href=#200 id=200 data-nosnippet>200</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#201 id=201 data-nosnippet>201</a>            family.denominators()
+<a href=#202 id=202 data-nosnippet>202</a>        );
+<a href=#203 id=203 data-nosnippet>203</a>    }
+<a href=#204 id=204 data-nosnippet>204</a>
+<a href=#205 id=205 data-nosnippet>205</a>    <span class="attr">#[test]
+<a href=#206 id=206 data-nosnippet>206</a>    </span><span class="kw">fn </span>propagator_kinematics_use_literal_symbols() {
+<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">let </span>diagram = FeynmanDiagram::from_dot(
+<a href=#208 id=208 data-nosnippet>208</a>            Model::phi3(),
+<a href=#209 id=209 data-nosnippet>209</a>            <span class="string">r#"digraph bubble {
+<a href=#210 id=210 data-nosnippet>210</a>                ext [style=invis];
+<a href=#211 id=211 data-nosnippet>211</a>                ext -&gt; a [particle="phi"];
+<a href=#212 id=212 data-nosnippet>212</a>                a -&gt; b [particle="phi", lmb_id=0];
+<a href=#213 id=213 data-nosnippet>213</a>                a -&gt; b [particle="phi"];
+<a href=#214 id=214 data-nosnippet>214</a>                b -&gt; ext [particle="phi"];
+<a href=#215 id=215 data-nosnippet>215</a>            }"#</span>,
+<a href=#216 id=216 data-nosnippet>216</a>        )
+<a href=#217 id=217 data-nosnippet>217</a>        .unwrap();
+<a href=#218 id=218 data-nosnippet>218</a>        <span class="comment">// Trailing underscores are legal scalar and tensor-dimension names,
+<a href=#219 id=219 data-nosnippet>219</a>        // not a request to interpret the replacement as a wildcard pattern.
+<a href=#220 id=220 data-nosnippet>220</a>        </span><span class="kw">let </span>dimension = <span class="macro">symbolica::symbol!</span>(<span class="string">"propagator_dimension_"</span>).to_atom();
+<a href=#221 id=221 data-nosnippet>221</a>        <span class="kw">let </span>invariant = <span class="macro">symbolica::symbol!</span>(<span class="string">"propagator_invariant_"</span>).to_atom();
+<a href=#222 id=222 data-nosnippet>222</a>        <span class="kw">let </span>unconstrained = diagram
+<a href=#223 id=223 data-nosnippet>223</a>            .propagator_family(<span class="kw-2">&amp;</span>Kinematics::in_dimension(<span class="kw-2">&amp;</span>dimension).unwrap())
+<a href=#224 id=224 data-nosnippet>224</a>            .unwrap();
+<a href=#225 id=225 data-nosnippet>225</a>        <span class="kw">let </span>external = <span class="kw-2">&amp;</span>unconstrained.external_momenta()[<span class="number">0</span>];
+<a href=#226 id=226 data-nosnippet>226</a>        <span class="kw">let </span>kinematics = Kinematics::in_dimension(<span class="kw-2">&amp;</span>dimension)
+<a href=#227 id=227 data-nosnippet>227</a>            .unwrap()
+<a href=#228 id=228 data-nosnippet>228</a>            .with_mass_squared(external, invariant.clone())
+<a href=#229 id=229 data-nosnippet>229</a>            .unwrap();
+<a href=#230 id=230 data-nosnippet>230</a>        <span class="kw">let </span>family = diagram.propagator_family(<span class="kw-2">&amp;</span>kinematics).unwrap();
+<a href=#231 id=231 data-nosnippet>231</a>        <span class="macro">assert_eq!</span>(family.denominators().len(), <span class="number">2</span>);
+<a href=#232 id=232 data-nosnippet>232</a>        <span class="macro">assert_eq!</span>(family.kinematics().dimension(), kinematics.dimension());
+<a href=#233 id=233 data-nosnippet>233</a>        <span class="macro">assert!</span>(family.denominators().iter().any(|d| d.contains(<span class="kw-2">&amp;</span>invariant)));
+<a href=#234 id=234 data-nosnippet>234</a>        <span class="kw">let </span>completed = diagram.integral_family(<span class="kw-2">&amp;</span>kinematics, <span class="kw-2">&amp;</span>[]).unwrap();
+<a href=#235 id=235 data-nosnippet>235</a>        <span class="macro">assert!</span>(completed.is_complete() &amp;&amp; completed.is_independent());
+<a href=#236 id=236 data-nosnippet>236</a>        <span class="macro">assert_eq!</span>(completed.denominators(), family.denominators());
+<a href=#237 id=237 data-nosnippet>237</a>    }
+<a href=#238 id=238 data-nosnippet>238</a>
+<a href=#239 id=239 data-nosnippet>239</a>    <span class="attr">#[test]
+<a href=#240 id=240 data-nosnippet>240</a>    </span><span class="kw">fn </span>propagator_extraction_treats_wildcard_dimensions_as_literal_data() {
+<a href=#241 id=241 data-nosnippet>241</a>        <span class="kw">let </span>diagram = FeynmanDiagram::from_dot(
+<a href=#242 id=242 data-nosnippet>242</a>            Model::phi4(),
+<a href=#243 id=243 data-nosnippet>243</a>            <span class="string">r#"digraph {
+<a href=#244 id=244 data-nosnippet>244</a>                a -&gt; a [particle="phi", lmb_id=0];
+<a href=#245 id=245 data-nosnippet>245</a>                a -&gt; a [particle="phi", lmb_id=1];
+<a href=#246 id=246 data-nosnippet>246</a>            }"#</span>,
+<a href=#247 id=247 data-nosnippet>247</a>        )
+<a href=#248 id=248 data-nosnippet>248</a>        .unwrap();
+<a href=#249 id=249 data-nosnippet>249</a>        <span class="kw">let </span>dimension = Atom::var(<span class="macro">symbolica::symbol!</span>(<span class="string">"feynkit_graph_test::dimension_"</span>));
+<a href=#250 id=250 data-nosnippet>250</a>        <span class="kw">let </span>kinematics = Kinematics::in_dimension(<span class="kw-2">&amp;</span>dimension).unwrap();
+<a href=#251 id=251 data-nosnippet>251</a>        <span class="kw">let </span>family = diagram.propagator_family(<span class="kw-2">&amp;</span>kinematics).unwrap();
+<a href=#252 id=252 data-nosnippet>252</a>        <span class="kw">let </span>mass = Atom::var(<span class="macro">symbolica::symbol!</span>(<span class="string">"UFO::mass"</span>));
+<a href=#253 id=253 data-nosnippet>253</a>        <span class="kw">let </span>expected = (<span class="number">0</span>..<span class="number">2</span>)
+<a href=#254 id=254 data-nosnippet>254</a>            .map(|index| {
+<a href=#255 id=255 data-nosnippet>255</a>                <span class="kw">let </span>momentum = symbols::loop_momentum().call(index);
+<a href=#256 id=256 data-nosnippet>256</a>                family
+<a href=#257 id=257 data-nosnippet>257</a>                    .kinematics()
+<a href=#258 id=258 data-nosnippet>258</a>                    .scalar_product(<span class="kw-2">&amp;</span>momentum, <span class="kw-2">&amp;</span>momentum)
+<a href=#259 id=259 data-nosnippet>259</a>                    .unwrap()
+<a href=#260 id=260 data-nosnippet>260</a>                    - mass.pow(<span class="number">2</span>)
+<a href=#261 id=261 data-nosnippet>261</a>            })
+<a href=#262 id=262 data-nosnippet>262</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#263 id=263 data-nosnippet>263</a>        <span class="macro">assert_eq!</span>(family.denominators(), expected);
+<a href=#264 id=264 data-nosnippet>264</a>        <span class="macro">assert!</span>(family.is_independent());
+<a href=#265 id=265 data-nosnippet>265</a>    }
+<a href=#266 id=266 data-nosnippet>266</a>
+<a href=#267 id=267 data-nosnippet>267</a>    <span class="attr">#[test]
+<a href=#268 id=268 data-nosnippet>268</a>    </span><span class="kw">fn </span>propagator_extraction_keeps_underscore_named_invariants_literal() {
+<a href=#269 id=269 data-nosnippet>269</a>        <span class="kw">let </span>diagram = FeynmanDiagram::from_dot(
+<a href=#270 id=270 data-nosnippet>270</a>            Model::phi3(),
+<a href=#271 id=271 data-nosnippet>271</a>            <span class="string">r#"digraph {
+<a href=#272 id=272 data-nosnippet>272</a>                incoming [style=invis]; outgoing [style=invis];
+<a href=#273 id=273 data-nosnippet>273</a>                incoming -&gt; a [id=0, particle="phi"];
+<a href=#274 id=274 data-nosnippet>274</a>                b -&gt; outgoing [id=1, particle="phi"];
+<a href=#275 id=275 data-nosnippet>275</a>                a -&gt; b [id=2, particle="phi", lmb_id=0];
+<a href=#276 id=276 data-nosnippet>276</a>                b -&gt; a [id=3, particle="phi"];
+<a href=#277 id=277 data-nosnippet>277</a>            }"#</span>,
+<a href=#278 id=278 data-nosnippet>278</a>        )
+<a href=#279 id=279 data-nosnippet>279</a>        .unwrap();
+<a href=#280 id=280 data-nosnippet>280</a>        <span class="kw">let </span>invariant = <span class="macro">symbolica::symbol!</span>(<span class="string">"feynkit_graph_test::invariant_"</span>);
+<a href=#281 id=281 data-nosnippet>281</a>        <span class="kw">let </span>kinematics = Kinematics::new()
+<a href=#282 id=282 data-nosnippet>282</a>            .with_mass_squared(<span class="kw-2">&amp;</span>symbols::external_momentum().call(<span class="number">1</span>), Atom::var(invariant))
+<a href=#283 id=283 data-nosnippet>283</a>            .unwrap();
+<a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">let </span>family = diagram.propagator_family(<span class="kw-2">&amp;</span>kinematics).unwrap();
+<a href=#285 id=285 data-nosnippet>285</a>        <span class="macro">assert_eq!</span>(family.denominators().len(), <span class="number">2</span>);
+<a href=#286 id=286 data-nosnippet>286</a>        <span class="macro">assert!</span>(family.is_complete());
+<a href=#287 id=287 data-nosnippet>287</a>        <span class="macro">assert_eq!</span>(
+<a href=#288 id=288 data-nosnippet>288</a>            family
+<a href=#289 id=289 data-nosnippet>289</a>                .denominators()
+<a href=#290 id=290 data-nosnippet>290</a>                .iter()
+<a href=#291 id=291 data-nosnippet>291</a>                .filter(|denominator| denominator.get_all_symbols(<span class="bool-val">false</span>).contains(<span class="kw-2">&amp;</span>invariant))
+<a href=#292 id=292 data-nosnippet>292</a>                .count(),
+<a href=#293 id=293 data-nosnippet>293</a>            <span class="number">1
+<a href=#294 id=294 data-nosnippet>294</a>        </span>);
+<a href=#295 id=295 data-nosnippet>295</a>    }
+<a href=#296 id=296 data-nosnippet>296</a>
+<a href=#297 id=297 data-nosnippet>297</a>    <span class="attr">#[test]
+<a href=#298 id=298 data-nosnippet>298</a>    </span><span class="kw">fn </span>dependent_graph_propagators_remain_available_for_partial_fractioning() {
+<a href=#299 id=299 data-nosnippet>299</a>        <span class="kw">let </span>diagram = FeynmanDiagram::from_dot(
+<a href=#300 id=300 data-nosnippet>300</a>            Model::phi4(),
+<a href=#301 id=301 data-nosnippet>301</a>            <span class="string">r#"digraph tadpole_insertion {
+<a href=#302 id=302 data-nosnippet>302</a>                ext [style=invis];
+<a href=#303 id=303 data-nosnippet>303</a>                ext -&gt; a [particle="phi"];
+<a href=#304 id=304 data-nosnippet>304</a>                a -&gt; ext [particle="phi"];
+<a href=#305 id=305 data-nosnippet>305</a>                a -&gt; b [particle="phi"];
+<a href=#306 id=306 data-nosnippet>306</a>                a -&gt; b [particle="phi"];
+<a href=#307 id=307 data-nosnippet>307</a>                b -&gt; b [particle="phi"];
+<a href=#308 id=308 data-nosnippet>308</a>            }"#</span>,
+<a href=#309 id=309 data-nosnippet>309</a>        )
+<a href=#310 id=310 data-nosnippet>310</a>        .unwrap();
+<a href=#311 id=311 data-nosnippet>311</a>        <span class="kw">let </span>kin = Kinematics::new();
+<a href=#312 id=312 data-nosnippet>312</a>        <span class="kw">let </span>raw = diagram.propagator_family(<span class="kw-2">&amp;</span>kin).unwrap();
+<a href=#313 id=313 data-nosnippet>313</a>        <span class="macro">assert_eq!</span>(raw.denominators().len(), <span class="number">3</span>);
+<a href=#314 id=314 data-nosnippet>314</a>        <span class="macro">assert!</span>(!raw.is_independent());
+<a href=#315 id=315 data-nosnippet>315</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#316 id=316 data-nosnippet>316</a>            diagram.integral_family(<span class="kw-2">&amp;</span>kin, <span class="kw-2">&amp;</span>[]),
+<a href=#317 id=317 data-nosnippet>317</a>            <span class="prelude-val">Err</span>(DiagramError::IntegralFamily(
+<a href=#318 id=318 data-nosnippet>318</a>                IntegralFamilyError::Dependent { .. }
+<a href=#319 id=319 data-nosnippet>319</a>            ))
+<a href=#320 id=320 data-nosnippet>320</a>        ));
+<a href=#321 id=321 data-nosnippet>321</a>    }
+<a href=#322 id=322 data-nosnippet>322</a>
+<a href=#323 id=323 data-nosnippet>323</a>    <span class="attr">#[test]
+<a href=#324 id=324 data-nosnippet>324</a>    </span><span class="kw">fn </span>diagram_family_completes_sunrise_with_preferred_products() {
+<a href=#325 id=325 data-nosnippet>325</a>        <span class="kw">let </span>diagram = FeynmanDiagram::from_dot(
+<a href=#326 id=326 data-nosnippet>326</a>            Model::phi4(),
+<a href=#327 id=327 data-nosnippet>327</a>            <span class="string">r#"digraph sunrise {
+<a href=#328 id=328 data-nosnippet>328</a>                ext [style=invis];
+<a href=#329 id=329 data-nosnippet>329</a>                ext -&gt; a [particle="phi"];
+<a href=#330 id=330 data-nosnippet>330</a>                a -&gt; b [particle="phi", lmb_id=0];
+<a href=#331 id=331 data-nosnippet>331</a>                a -&gt; b [particle="phi", lmb_id=1];
+<a href=#332 id=332 data-nosnippet>332</a>                a -&gt; b [particle="phi"];
+<a href=#333 id=333 data-nosnippet>333</a>                b -&gt; ext [particle="phi"];
+<a href=#334 id=334 data-nosnippet>334</a>            }"#</span>,
+<a href=#335 id=335 data-nosnippet>335</a>        )
+<a href=#336 id=336 data-nosnippet>336</a>        .unwrap();
+<a href=#337 id=337 data-nosnippet>337</a>        <span class="kw">let </span>kin = Kinematics::new();
+<a href=#338 id=338 data-nosnippet>338</a>        <span class="kw">let </span>raw = diagram.propagator_family(<span class="kw-2">&amp;</span>kin).unwrap();
+<a href=#339 id=339 data-nosnippet>339</a>        <span class="macro">assert_eq!</span>(raw.denominators().len(), <span class="number">3</span>);
+<a href=#340 id=340 data-nosnippet>340</a>        <span class="macro">assert_eq!</span>(raw.scalar_products().len(), <span class="number">5</span>);
+<a href=#341 id=341 data-nosnippet>341</a>        <span class="macro">assert!</span>(!raw.is_complete());
+<a href=#342 id=342 data-nosnippet>342</a>        <span class="kw">let </span>automatic = diagram.integral_family(<span class="kw-2">&amp;</span>kin, <span class="kw-2">&amp;</span>[]).unwrap();
+<a href=#343 id=343 data-nosnippet>343</a>        <span class="macro">assert!</span>(automatic.is_complete() &amp;&amp; automatic.is_independent());
+<a href=#344 id=344 data-nosnippet>344</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">&amp;</span>automatic.denominators()[..<span class="number">3</span>], raw.denominators());
+<a href=#345 id=345 data-nosnippet>345</a>
+<a href=#346 id=346 data-nosnippet>346</a>        <span class="kw">let </span>products = raw
+<a href=#347 id=347 data-nosnippet>347</a>            .loop_momenta()
+<a href=#348 id=348 data-nosnippet>348</a>            .iter()
+<a href=#349 id=349 data-nosnippet>349</a>            .map(|k| {
+<a href=#350 id=350 data-nosnippet>350</a>                raw.kinematics()
+<a href=#351 id=351 data-nosnippet>351</a>                    .scalar_product(k, <span class="kw-2">&amp;</span>raw.external_momenta()[<span class="number">0</span>])
+<a href=#352 id=352 data-nosnippet>352</a>                    .unwrap()
+<a href=#353 id=353 data-nosnippet>353</a>            })
+<a href=#354 id=354 data-nosnippet>354</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#355 id=355 data-nosnippet>355</a>        <span class="kw">let </span>preferred = diagram.integral_family(<span class="kw-2">&amp;</span>kin, <span class="kw-2">&amp;</span>products).unwrap();
+<a href=#356 id=356 data-nosnippet>356</a>        <span class="kw">let </span>constructed = IntegralFamily::from_diagram(<span class="kw-2">&amp;</span>diagram, <span class="kw-2">&amp;</span>kin, <span class="kw-2">&amp;</span>products).unwrap();
+<a href=#357 id=357 data-nosnippet>357</a>        <span class="macro">assert_eq!</span>(preferred.denominators(), constructed.denominators());
+<a href=#358 id=358 data-nosnippet>358</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">&amp;</span>preferred.denominators()[..<span class="number">3</span>], raw.denominators());
+<a href=#359 id=359 data-nosnippet>359</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">&amp;</span>preferred.denominators()[<span class="number">3</span>..], products);
+<a href=#360 id=360 data-nosnippet>360</a>        <span class="macro">assert!</span>(preferred.is_complete() &amp;&amp; preferred.is_independent());
+<a href=#361 id=361 data-nosnippet>361</a>        <span class="kw">let </span>partial = IntegralFamily::from_diagram(
+<a href=#362 id=362 data-nosnippet>362</a>            <span class="kw-2">&amp;</span>diagram,
+<a href=#363 id=363 data-nosnippet>363</a>            <span class="kw-2">&amp;</span>kin,
+<a href=#364 id=364 data-nosnippet>364</a>            <span class="kw-2">&amp;</span>[raw.denominators()[<span class="number">0</span>].clone(), products[<span class="number">1</span>].clone()],
+<a href=#365 id=365 data-nosnippet>365</a>        )
+<a href=#366 id=366 data-nosnippet>366</a>        .unwrap();
+<a href=#367 id=367 data-nosnippet>367</a>        <span class="macro">assert_eq!</span>(partial.denominators()[<span class="number">3</span>], products[<span class="number">1</span>]);
+<a href=#368 id=368 data-nosnippet>368</a>        <span class="macro">assert!</span>(partial.is_complete() &amp;&amp; partial.is_independent());
+<a href=#369 id=369 data-nosnippet>369</a>
+<a href=#370 id=370 data-nosnippet>370</a>        <span class="comment">// Validate even candidates after the basis is already complete.
+<a href=#371 id=371 data-nosnippet>371</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>invalid = products;
+<a href=#372 id=372 data-nosnippet>372</a>        invalid.push(invalid[<span class="number">0</span>].pow(<span class="number">2</span>));
+<a href=#373 id=373 data-nosnippet>373</a>        <span class="macro">assert!</span>(IntegralFamily::from_diagram(<span class="kw-2">&amp;</span>diagram, <span class="kw-2">&amp;</span>kin, <span class="kw-2">&amp;</span>invalid).is_err());
+<a href=#374 id=374 data-nosnippet>374</a>    }
+<a href=#375 id=375 data-nosnippet>375</a>}
+</code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["ABSTRACTIND","DOWNIND","SELFDUALIND","UPIND"],"enum":["AbstractIndex","AbstractIndexError"],"static":["AIND_SYMBOLS"],"struct":["AindSymbols"]};
+window.SIDEBAR_ITEMS = {"constant":["ABSTRACTIND","DOWNIND","DUMMY_INDEX_TAG","SELFDUALIND","UPIND"],"enum":["AbstractIndex","AbstractIndexError"],"static":["AIND_SYMBOLS"],"struct":["AindSymbols","ScopedIndex"]};

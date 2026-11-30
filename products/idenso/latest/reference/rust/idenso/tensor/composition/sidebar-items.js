@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ProductPlan","TensorCompositionError"],"fn":["compatible_pairs","interface_in_atom_order","port_atom","validate_explicit_index_occurrences"],"struct":["MatrixChannel","PortPair"]};

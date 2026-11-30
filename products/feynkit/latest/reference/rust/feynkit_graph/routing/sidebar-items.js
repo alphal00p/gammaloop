@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["LmbError"],"struct":["MomentumBasis"],"trait":["MomentumRouting"],"type":["LmbResult"]};

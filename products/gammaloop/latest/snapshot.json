@@ -4,8 +4,8 @@
   "title": "GammaLoop",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "227e3534a5fb39f64710b6754cc63f34ed4c95a7",
-  "git_timestamp": 1793314699,
+  "git_commit": "ec662de827026ea07880c242937cb0f2816a4f29",
+  "git_timestamp": 1796062237,
   "route": "/products/gammaloop/latest/",
   "components": [
     {
@@ -58,14 +58,13 @@
     },
     {
       "product": "linnet",
-      "id": "linnet-py",
+      "id": "linnet-graph",
       "package": "linnet-py",
-      "kind": "maturin-distribution",
-      "module": "linnet_py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.graph",
       "version": "0.1.0",
       "features": [
-        "extension-module",
-        "abi3"
+        "python-stubs"
       ]
     },
     {
@@ -105,7 +104,7 @@
       "id": "spynso3",
       "package": "spynso3",
       "kind": "symbolica-community-module",
-      "module": "symbolica.community.spenso",
+      "module": "symbolica.community.tensor",
       "version": "0.1.2",
       "features": [
         "python-stubs"
@@ -125,13 +124,12 @@
     },
     {
       "product": "idenso",
-      "id": "idenso-community",
-      "package": "idenso",
+      "id": "spynso3",
+      "package": "spynso3",
       "kind": "symbolica-community-module",
-      "module": "symbolica.community.idenso",
-      "version": "0.3.0",
+      "module": "symbolica.community.tensor",
+      "version": "0.1.2",
       "features": [
-        "python",
         "python-stubs"
       ]
     },
@@ -149,10 +147,129 @@
       "id": "vakint-community",
       "package": "vakint",
       "kind": "symbolica-community-module",
-      "module": "symbolica.community.vakint",
+      "module": "symbolica.community.hepkit.vakint",
       "version": "0.1.2",
       "features": [
         "python",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit",
+      "package": "feynkit",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "amplitude",
+        "cff",
+        "generator",
+        "graph",
+        "kinematics",
+        "model",
+        "tensor",
+        "ufo"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-model",
+      "package": "feynkit-model",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-ufo",
+      "package": "feynkit-ufo",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "feynkit-model/native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-kinematics",
+      "package": "feynkit-kinematics",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-graph",
+      "package": "feynkit-graph",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-amplitude",
+      "package": "feynkit-amplitude",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-generator",
+      "package": "feynkit-generator",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-cff",
+      "package": "feynkit-cff",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-tensor",
+      "package": "feynkit-tensor",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-community",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
         "python-stubs"
       ]
     }

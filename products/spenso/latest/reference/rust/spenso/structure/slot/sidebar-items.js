@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["SlotError"],"struct":["Slot"],"trait":["AbsInd","ConstructibleSlot","DualSlotTo","DummyAind","IsAbstractSlot","ParseableAind"]};
+window.SIDEBAR_ITEMS = {"enum":["SlotError","SlotMatch"],"struct":["RepresentationView","Slot","SlotMatcher","SlotView"],"trait":["AbsInd","ConstructibleSlot","DualSlotTo","DummyAind","IsAbstractSlot","ParseableAind"]};

@@ -314,7 +314,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Given two [`TensorStructure`]s, returns the index of the first matching slot in each external index list"
+                  "body": "Matches the external slots of `self` with their duals in `other`.\n\nReturns the matched-slot masks of `self` and `other` and the permutation\nthat reorders the matched slots of `other`, in `other`'s order, into the\norder of their partners in `self`. Applying it to the matched axes of\n`other` aligns them with those of `self`; aligning `self` with `other`\nneeds its inverse."
                 },
                 "signature": "fn match_indices(& self, other : & Self) -> Option <\n(Permutation, Vec < bool > , Vec < bool >) > { … }",
                 "default": null,
@@ -500,7 +500,7 @@
             "source": {
               "identifier": "spenso::structure::TensorStructure",
               "file": "crates/spenso/src/structure.rs",
-              "line": 375,
+              "line": 390,
               "column": 1
             }
           },
@@ -747,7 +747,7 @@
             "source": {
               "identifier": "spenso::network::Network",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 1766,
+              "line": 1770,
               "column": 1
             }
           },
@@ -813,7 +813,7 @@
             "source": {
               "identifier": "spenso::network::contract::ContractionStrategy",
               "file": "crates/spenso/src/network/contract.rs",
-              "line": 435,
+              "line": 416,
               "column": 1
             }
           },
@@ -857,7 +857,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionStrategy",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 3214,
+              "line": 3432,
               "column": 1
             }
           },
@@ -934,7 +934,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionMode",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 4086,
+              "line": 4326,
               "column": 1
             }
           },
@@ -1009,7 +1009,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionResult",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2708,
+              "line": 2926,
               "column": 1
             }
           },
@@ -1634,7 +1634,7 @@
             "source": {
               "identifier": "spenso::network::TensorNetworkError",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2561,
+              "line": 2779,
               "column": 1
             }
           },
@@ -1692,20 +1692,9 @@
                 "kind": "field",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Stop recursive parsing once the current parse depth reaches this value.\n\nAt the limit, the current expression is handed to the opaque tensor\nexpression boundary as a leaf. `None` means there is no depth limit."
+                  "body": "Stop recursive parsing once arithmetic nesting reaches this depth.\nProducts, sums, and powers each consume one level.\n\nAt the limit, the current expression is handed to the opaque tensor\nexpression boundary as a leaf. `None` means there is no depth limit."
                 },
                 "signature": "Option < usize >",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "depth_is_product_depth",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Selects what contributes to `depth_limit`.\n\nWhen true, only product nesting increments parse depth. When false,\nadditions and powers also increment depth before their children are\nparsed."
-                },
-                "signature": "bool",
                 "default": null,
                 "members": []
               },
@@ -1714,7 +1703,7 @@
                 "kind": "field",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Selects how shorthand notation is represented in the parsed network.\n\n`Expand` turns the selected shorthand families into explicit graph\nstructure. Fresh dummies created by this lowering are local to the\nexpansion.\n\n`Opaque` keeps shorthand as a leaf tensor or scalar. Its inference mode\ncontrols whether the exposed structure comes from a fast syntactic walk\nor from expanding the shorthand and reading the resulting dangling slots."
+                  "body": "Selects how shorthand notation is represented in the parsed network.\n\n`Expand` turns the selected shorthand families into explicit graph\nstructure. Fresh dummies created by this lowering are local to the\nexpansion.\n\n`Opaque` keeps shorthand as a leaf tensor or scalar with its exposed\nstructure determined by syntactic observation."
                 },
                 "signature": "ShorthandParsing",
                 "default": null,
@@ -1746,7 +1735,7 @@
             "source": {
               "identifier": "spenso::network::parsing::ParseSettings",
               "file": "crates/spenso/src/network/parsing/mod.rs",
-              "line": 199,
+              "line": 196,
               "column": 1
             }
           },
@@ -1792,7 +1781,7 @@
             "source": {
               "identifier": "spenso::network::parsing::NetworkParse",
               "file": "crates/spenso/src/network/parsing/mod.rs",
-              "line": 1065,
+              "line": 1671,
               "column": 1
             }
           },
@@ -1828,7 +1817,7 @@
                 "kind": "variant",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Permit Rayon when licensed and use workload heuristics where available."
+                  "body": "Permit Rayon on native targets when licensed, using workload heuristics."
                 },
                 "signature": null,
                 "default": null,
@@ -1917,7 +1906,7 @@
             "source": {
               "identifier": "spenso::tensors::parametric::ParamTensor",
               "file": "crates/spenso/src/tensors/parametric.rs",
-              "line": 361,
+              "line": 363,
               "column": 1
             }
           }

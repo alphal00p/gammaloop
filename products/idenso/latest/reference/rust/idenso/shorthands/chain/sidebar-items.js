@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"trait":["Chain"]};
+window.SIDEBAR_ITEMS = {};

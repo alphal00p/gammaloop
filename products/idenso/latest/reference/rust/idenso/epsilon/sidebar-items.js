@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["epsilon","epsilon4"],"static":["EPSILON_SYMBOL"],"trait":["EpsilonSimplifier"]};
+window.SIDEBAR_ITEMS = {"fn":["contract_epsilon4","epsilon","epsilon4"],"static":["EPSILON_SYMBOL"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["evaluate_overall_factor"],"struct":["PropagatorSymbols"],"trait":["GraphExpressions"]};

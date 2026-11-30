@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/gammalooprs/src/integrands/process/amplitude/export.rs`."><title>export.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../../static.files/rustdoc-1ed95124.css"><meta name="rustdoc-vars" data-root-path="../../../../../" data-static-root-path="../../../../../static.files/" data-current-crate="gammalooprs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.98.1 (48a229cea 2026-09-01)" data-channel="1.98.1" data-search-js="search-9944d736.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../../src-files.js"></script><script defer src="../../../../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="stylesheet" href="../../../../../theme.css"><link rel="alternate icon" type="image/png" href="../../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="alphal00p-rustdoc-bar" aria-label="αLoop documentation"><a href="https://alphal00p.github.io/gammaloop/">αLoop docs</a><span aria-hidden="true">/</span><span>GammaLoop · Rust API</span></nav>
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/gammalooprs/src/integrands/process/amplitude/export.rs`."><title>export.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" crossorigin as="font" type="font/woff2"href="../../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../../static.files/rustdoc-1ed95124.css"><meta name="rustdoc-vars" data-root-path="../../../../../" data-static-root-path="../../../../../static.files/" data-current-crate="gammalooprs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.98.1 (48a229cea 2026-09-01)" data-channel="1.98.1" data-search-js="search-9944d736.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../../src-files.js"></script><script defer src="../../../../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="stylesheet" href="../../../../../theme.css"><link rel="alternate icon" type="image/png" href="../../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><div class="alphal00p-rustdoc-bar"><header class="portal-header site-header"><a class="portal-brand" href="../../../../../../../../../../" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="../../../../../../../assets/alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="../../../../../../../assets/alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary"><a href="../../../../../../../../../../libraries/" aria-current="page">Documentation</a><a href="https://alphal00p.github.io/gammabench/ci-history/">Benchmarks</a><a href="../../../../../../../../../../about/">About</a><a href="../../../../../../../../../../people/">People</a><a href="../../../../../../../../../../talks/">Talks</a><a href="../../../../../../../../../../publications/">Publications</a></nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header></div>
 <nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">gammalooprs/integrands/process/amplitude/</div>export.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="kw">use </span>std::{
 <a href=#2 id=2 data-nosnippet>2</a>    collections::BTreeMap,
 <a href=#3 id=3 data-nosnippet>3</a>    fs::{<span class="self">self</span>},
@@ -497,84 +497,90 @@
 <a href=#496 id=496 data-nosnippet>496</a>            <span class="kw-2">&amp;</span><span class="self">self</span>.settings,
 <a href=#497 id=497 data-nosnippet>497</a>            <span class="self">self</span>.data.explicit_orientation_sum_only,
 <a href=#498 id=498 data-nosnippet>498</a>            <span class="kw-2">&amp;</span><span class="self">self</span>.data.three_d_representations,
-<a href=#499 id=499 data-nosnippet>499</a>        )<span class="question-mark">?</span>;
-<a href=#500 id=500 data-nosnippet>500</a>        <span class="kw">let </span><span class="kw-2">mut </span>symbolica_state = Vec::new();
-<a href=#501 id=501 data-nosnippet>501</a>        State::export(<span class="kw-2">&amp;mut </span>symbolica_state)
-<a href=#502 id=502 data-nosnippet>502</a>            .with_context(|| <span class="string">"Failed to export Symbolica state for standalone evaluators"</span>)<span class="question-mark">?</span>;
-<a href=#503 id=503 data-nosnippet>503</a>
-<a href=#504 id=504 data-nosnippet>504</a>        <span class="kw">let </span><span class="kw-2">mut </span>standalone_path = path.as_ref().join(STANDALONE_DATA_FILE);
-<a href=#505 id=505 data-nosnippet>505</a>
-<a href=#506 id=506 data-nosnippet>506</a>        <span class="kw">match </span>settings.format {
-<a href=#507 id=507 data-nosnippet>507</a>            StandaloneDataFormat::Binary =&gt; {
-<a href=#508 id=508 data-nosnippet>508</a>                <span class="kw">let </span>standalone: StandaloneEvaluatorArchive&lt;Vec&lt;u8&gt;, Vec&lt;u8&gt;&gt; =
-<a href=#509 id=509 data-nosnippet>509</a>                    <span class="self">self</span>.create_archive(symbolica_state, settings.precision)<span class="question-mark">?</span>;
-<a href=#510 id=510 data-nosnippet>510</a>                <span class="kw">let </span>binary = bincode::encode_to_vec(<span class="kw-2">&amp;</span>standalone, bincode::config::standard())<span class="question-mark">?</span>;
-<a href=#511 id=511 data-nosnippet>511</a>                standalone_path.add_extension(<span class="string">"bin"</span>);
-<a href=#512 id=512 data-nosnippet>512</a>                fs::write(<span class="kw-2">&amp;</span>standalone_path, binary).with_context(|| {
-<a href=#513 id=513 data-nosnippet>513</a>                    <span class="macro">format!</span>(
-<a href=#514 id=514 data-nosnippet>514</a>                        <span class="string">"Failed writing standalone evaluator binary to {}"</span>,
-<a href=#515 id=515 data-nosnippet>515</a>                        standalone_path.display()
-<a href=#516 id=516 data-nosnippet>516</a>                    )
-<a href=#517 id=517 data-nosnippet>517</a>                })<span class="question-mark">?</span>;
-<a href=#518 id=518 data-nosnippet>518</a>            }
-<a href=#519 id=519 data-nosnippet>519</a>            StandaloneDataFormat::Json =&gt; {
-<a href=#520 id=520 data-nosnippet>520</a>                <span class="kw">let </span>standalone: StandaloneEvaluatorArchive&lt;(), String&gt; =
-<a href=#521 id=521 data-nosnippet>521</a>                    <span class="self">self</span>.create_archive((), settings.precision)<span class="question-mark">?</span>;
-<a href=#522 id=522 data-nosnippet>522</a>                <span class="kw">let </span>json = serde_json::to_vec_pretty(<span class="kw-2">&amp;</span>standalone)<span class="question-mark">?</span>;
-<a href=#523 id=523 data-nosnippet>523</a>                standalone_path.add_extension(<span class="string">"json"</span>);
-<a href=#524 id=524 data-nosnippet>524</a>                fs::write(<span class="kw-2">&amp;</span>standalone_path, json).with_context(|| {
-<a href=#525 id=525 data-nosnippet>525</a>                    <span class="macro">format!</span>(
-<a href=#526 id=526 data-nosnippet>526</a>                        <span class="string">"Failed writing standalone evaluator JSON to {}"</span>,
-<a href=#527 id=527 data-nosnippet>527</a>                        standalone_path.display()
-<a href=#528 id=528 data-nosnippet>528</a>                    )
-<a href=#529 id=529 data-nosnippet>529</a>                })<span class="question-mark">?
-<a href=#530 id=530 data-nosnippet>530</a>            </span>}
-<a href=#531 id=531 data-nosnippet>531</a>        }
-<a href=#532 id=532 data-nosnippet>532</a>
-<a href=#533 id=533 data-nosnippet>533</a>        <span class="kw">match </span>settings.mode {
-<a href=#534 id=534 data-nosnippet>534</a>            StandaloneExportMode::Python =&gt; {
-<a href=#535 id=535 data-nosnippet>535</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(<span class="string">"Python Export mode not implemented"</span>));
-<a href=#536 id=536 data-nosnippet>536</a>            }
-<a href=#537 id=537 data-nosnippet>537</a>            StandaloneExportMode::Rust =&gt; {
-<a href=#538 id=538 data-nosnippet>538</a>                <span class="kw">let </span>script = standalone_rust_script();
-<a href=#539 id=539 data-nosnippet>539</a>                <span class="kw">let </span>script_path = path.as_ref().join(STANDALONE_RUST_SCRIPT_FILE);
-<a href=#540 id=540 data-nosnippet>540</a>                fs::write(<span class="kw-2">&amp;</span>script_path, script).with_context(|| {
-<a href=#541 id=541 data-nosnippet>541</a>                    <span class="macro">format!</span>(
-<a href=#542 id=542 data-nosnippet>542</a>                        <span class="string">"Failed writing standalone rust-script loader to {}"</span>,
-<a href=#543 id=543 data-nosnippet>543</a>                        script_path.display()
-<a href=#544 id=544 data-nosnippet>544</a>                    )
-<a href=#545 id=545 data-nosnippet>545</a>                })<span class="question-mark">?</span>;
-<a href=#546 id=546 data-nosnippet>546</a>                make_script_executable(<span class="kw-2">&amp;</span>script_path)<span class="question-mark">?</span>;
-<a href=#547 id=547 data-nosnippet>547</a>            }
-<a href=#548 id=548 data-nosnippet>548</a>        }
-<a href=#549 id=549 data-nosnippet>549</a>
-<a href=#550 id=550 data-nosnippet>550</a>        <span class="prelude-val">Ok</span>(())
-<a href=#551 id=551 data-nosnippet>551</a>    }
-<a href=#552 id=552 data-nosnippet>552</a>}
-<a href=#553 id=553 data-nosnippet>553</a>
-<a href=#554 id=554 data-nosnippet>554</a><span class="attr">#[cfg(test)]
-<a href=#555 id=555 data-nosnippet>555</a>#[path = <span class="string">"standalone_template.rs"</span>]
-<a href=#556 id=556 data-nosnippet>556</a></span><span class="kw">mod </span>standalone_template_tests;
-<a href=#557 id=557 data-nosnippet>557</a>
-<a href=#558 id=558 data-nosnippet>558</a><span class="attr">#[cfg(test)]
-<a href=#559 id=559 data-nosnippet>559</a></span><span class="kw">mod </span>tests {
-<a href=#560 id=560 data-nosnippet>560</a>    <span class="kw">use super</span>::{STANDALONE_EVALUATORS_VERSION, standalone_rust_script};
-<a href=#561 id=561 data-nosnippet>561</a>
-<a href=#562 id=562 data-nosnippet>562</a>    <span class="attr">#[test]
-<a href=#563 id=563 data-nosnippet>563</a>    </span><span class="kw">fn </span>generated_standalone_loader_tracks_threshold_archive_version_and_fields() {
-<a href=#564 id=564 data-nosnippet>564</a>        <span class="kw">let </span>script = standalone_rust_script();
-<a href=#565 id=565 data-nosnippet>565</a>        <span class="macro">assert!</span>(script.contains(<span class="string">"symbolica = { version = \"=3.0.1\""</span>));
-<a href=#566 id=566 data-nosnippet>566</a>        <span class="macro">assert!</span>(script.contains(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
-<a href=#567 id=567 data-nosnippet>567</a>            <span class="string">"const STANDALONE_EVALUATORS_VERSION: u32 = {STANDALONE_EVALUATORS_VERSION};"
-<a href=#568 id=568 data-nosnippet>568</a>        </span>)));
-<a href=#569 id=569 data-nosnippet>569</a>        <span class="kw">for </span>field <span class="kw">in </span>[
-<a href=#570 id=570 data-nosnippet>570</a>            <span class="string">"threshold_counterterms_are_variants"</span>,
-<a href=#571 id=571 data-nosnippet>571</a>            <span class="string">"threshold_variants"</span>,
-<a href=#572 id=572 data-nosnippet>572</a>            <span class="string">"threshold_multipliers"</span>,
-<a href=#573 id=573 data-nosnippet>573</a>            <span class="string">"metadata_registry"</span>,
-<a href=#574 id=574 data-nosnippet>574</a>        ] {
-<a href=#575 id=575 data-nosnippet>575</a>            <span class="macro">assert!</span>(script.contains(field), <span class="string">"standalone loader omits {field}"</span>);
-<a href=#576 id=576 data-nosnippet>576</a>        }
-<a href=#577 id=577 data-nosnippet>577</a>    }
-<a href=#578 id=578 data-nosnippet>578</a>}
-</code></pre></div></section></main></body></html>
+<a href=#499 id=499 data-nosnippet>499</a>            <span class="kw-2">&amp;</span><span class="self">self
+<a href=#500 id=500 data-nosnippet>500</a>                </span>.data
+<a href=#501 id=501 data-nosnippet>501</a>                .graph_terms
+<a href=#502 id=502 data-nosnippet>502</a>                .iter()
+<a href=#503 id=503 data-nosnippet>503</a>                .filter_map(|term| term.fixed_on_shell_spatial_velocity.as_ref())
+<a href=#504 id=504 data-nosnippet>504</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#505 id=505 data-nosnippet>505</a>        )<span class="question-mark">?</span>;
+<a href=#506 id=506 data-nosnippet>506</a>        <span class="kw">let </span><span class="kw-2">mut </span>symbolica_state = Vec::new();
+<a href=#507 id=507 data-nosnippet>507</a>        State::export(<span class="kw-2">&amp;mut </span>symbolica_state)
+<a href=#508 id=508 data-nosnippet>508</a>            .with_context(|| <span class="string">"Failed to export Symbolica state for standalone evaluators"</span>)<span class="question-mark">?</span>;
+<a href=#509 id=509 data-nosnippet>509</a>
+<a href=#510 id=510 data-nosnippet>510</a>        <span class="kw">let </span><span class="kw-2">mut </span>standalone_path = path.as_ref().join(STANDALONE_DATA_FILE);
+<a href=#511 id=511 data-nosnippet>511</a>
+<a href=#512 id=512 data-nosnippet>512</a>        <span class="kw">match </span>settings.format {
+<a href=#513 id=513 data-nosnippet>513</a>            StandaloneDataFormat::Binary =&gt; {
+<a href=#514 id=514 data-nosnippet>514</a>                <span class="kw">let </span>standalone: StandaloneEvaluatorArchive&lt;Vec&lt;u8&gt;, Vec&lt;u8&gt;&gt; =
+<a href=#515 id=515 data-nosnippet>515</a>                    <span class="self">self</span>.create_archive(symbolica_state, settings.precision)<span class="question-mark">?</span>;
+<a href=#516 id=516 data-nosnippet>516</a>                <span class="kw">let </span>binary = bincode::encode_to_vec(<span class="kw-2">&amp;</span>standalone, bincode::config::standard())<span class="question-mark">?</span>;
+<a href=#517 id=517 data-nosnippet>517</a>                standalone_path.add_extension(<span class="string">"bin"</span>);
+<a href=#518 id=518 data-nosnippet>518</a>                fs::write(<span class="kw-2">&amp;</span>standalone_path, binary).with_context(|| {
+<a href=#519 id=519 data-nosnippet>519</a>                    <span class="macro">format!</span>(
+<a href=#520 id=520 data-nosnippet>520</a>                        <span class="string">"Failed writing standalone evaluator binary to {}"</span>,
+<a href=#521 id=521 data-nosnippet>521</a>                        standalone_path.display()
+<a href=#522 id=522 data-nosnippet>522</a>                    )
+<a href=#523 id=523 data-nosnippet>523</a>                })<span class="question-mark">?</span>;
+<a href=#524 id=524 data-nosnippet>524</a>            }
+<a href=#525 id=525 data-nosnippet>525</a>            StandaloneDataFormat::Json =&gt; {
+<a href=#526 id=526 data-nosnippet>526</a>                <span class="kw">let </span>standalone: StandaloneEvaluatorArchive&lt;(), String&gt; =
+<a href=#527 id=527 data-nosnippet>527</a>                    <span class="self">self</span>.create_archive((), settings.precision)<span class="question-mark">?</span>;
+<a href=#528 id=528 data-nosnippet>528</a>                <span class="kw">let </span>json = serde_json::to_vec_pretty(<span class="kw-2">&amp;</span>standalone)<span class="question-mark">?</span>;
+<a href=#529 id=529 data-nosnippet>529</a>                standalone_path.add_extension(<span class="string">"json"</span>);
+<a href=#530 id=530 data-nosnippet>530</a>                fs::write(<span class="kw-2">&amp;</span>standalone_path, json).with_context(|| {
+<a href=#531 id=531 data-nosnippet>531</a>                    <span class="macro">format!</span>(
+<a href=#532 id=532 data-nosnippet>532</a>                        <span class="string">"Failed writing standalone evaluator JSON to {}"</span>,
+<a href=#533 id=533 data-nosnippet>533</a>                        standalone_path.display()
+<a href=#534 id=534 data-nosnippet>534</a>                    )
+<a href=#535 id=535 data-nosnippet>535</a>                })<span class="question-mark">?
+<a href=#536 id=536 data-nosnippet>536</a>            </span>}
+<a href=#537 id=537 data-nosnippet>537</a>        }
+<a href=#538 id=538 data-nosnippet>538</a>
+<a href=#539 id=539 data-nosnippet>539</a>        <span class="kw">match </span>settings.mode {
+<a href=#540 id=540 data-nosnippet>540</a>            StandaloneExportMode::Python =&gt; {
+<a href=#541 id=541 data-nosnippet>541</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(<span class="string">"Python Export mode not implemented"</span>));
+<a href=#542 id=542 data-nosnippet>542</a>            }
+<a href=#543 id=543 data-nosnippet>543</a>            StandaloneExportMode::Rust =&gt; {
+<a href=#544 id=544 data-nosnippet>544</a>                <span class="kw">let </span>script = standalone_rust_script();
+<a href=#545 id=545 data-nosnippet>545</a>                <span class="kw">let </span>script_path = path.as_ref().join(STANDALONE_RUST_SCRIPT_FILE);
+<a href=#546 id=546 data-nosnippet>546</a>                fs::write(<span class="kw-2">&amp;</span>script_path, script).with_context(|| {
+<a href=#547 id=547 data-nosnippet>547</a>                    <span class="macro">format!</span>(
+<a href=#548 id=548 data-nosnippet>548</a>                        <span class="string">"Failed writing standalone rust-script loader to {}"</span>,
+<a href=#549 id=549 data-nosnippet>549</a>                        script_path.display()
+<a href=#550 id=550 data-nosnippet>550</a>                    )
+<a href=#551 id=551 data-nosnippet>551</a>                })<span class="question-mark">?</span>;
+<a href=#552 id=552 data-nosnippet>552</a>                make_script_executable(<span class="kw-2">&amp;</span>script_path)<span class="question-mark">?</span>;
+<a href=#553 id=553 data-nosnippet>553</a>            }
+<a href=#554 id=554 data-nosnippet>554</a>        }
+<a href=#555 id=555 data-nosnippet>555</a>
+<a href=#556 id=556 data-nosnippet>556</a>        <span class="prelude-val">Ok</span>(())
+<a href=#557 id=557 data-nosnippet>557</a>    }
+<a href=#558 id=558 data-nosnippet>558</a>}
+<a href=#559 id=559 data-nosnippet>559</a>
+<a href=#560 id=560 data-nosnippet>560</a><span class="attr">#[cfg(test)]
+<a href=#561 id=561 data-nosnippet>561</a>#[path = <span class="string">"standalone_template.rs"</span>]
+<a href=#562 id=562 data-nosnippet>562</a></span><span class="kw">mod </span>standalone_template_tests;
+<a href=#563 id=563 data-nosnippet>563</a>
+<a href=#564 id=564 data-nosnippet>564</a><span class="attr">#[cfg(test)]
+<a href=#565 id=565 data-nosnippet>565</a></span><span class="kw">mod </span>tests {
+<a href=#566 id=566 data-nosnippet>566</a>    <span class="kw">use super</span>::{STANDALONE_EVALUATORS_VERSION, standalone_rust_script};
+<a href=#567 id=567 data-nosnippet>567</a>
+<a href=#568 id=568 data-nosnippet>568</a>    <span class="attr">#[test]
+<a href=#569 id=569 data-nosnippet>569</a>    </span><span class="kw">fn </span>generated_standalone_loader_tracks_threshold_archive_version_and_fields() {
+<a href=#570 id=570 data-nosnippet>570</a>        <span class="kw">let </span>script = standalone_rust_script();
+<a href=#571 id=571 data-nosnippet>571</a>        <span class="macro">assert!</span>(script.contains(<span class="string">"symbolica = { version = \"=3.0.1\""</span>));
+<a href=#572 id=572 data-nosnippet>572</a>        <span class="macro">assert!</span>(script.contains(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
+<a href=#573 id=573 data-nosnippet>573</a>            <span class="string">"const STANDALONE_EVALUATORS_VERSION: u32 = {STANDALONE_EVALUATORS_VERSION};"
+<a href=#574 id=574 data-nosnippet>574</a>        </span>)));
+<a href=#575 id=575 data-nosnippet>575</a>        <span class="kw">for </span>field <span class="kw">in </span>[
+<a href=#576 id=576 data-nosnippet>576</a>            <span class="string">"threshold_counterterms_are_variants"</span>,
+<a href=#577 id=577 data-nosnippet>577</a>            <span class="string">"threshold_variants"</span>,
+<a href=#578 id=578 data-nosnippet>578</a>            <span class="string">"threshold_multipliers"</span>,
+<a href=#579 id=579 data-nosnippet>579</a>            <span class="string">"metadata_registry"</span>,
+<a href=#580 id=580 data-nosnippet>580</a>        ] {
+<a href=#581 id=581 data-nosnippet>581</a>            <span class="macro">assert!</span>(script.contains(field), <span class="string">"standalone loader omits {field}"</span>);
+<a href=#582 id=582 data-nosnippet>582</a>        }
+<a href=#583 id=583 data-nosnippet>583</a>    }
+<a href=#584 id=584 data-nosnippet>584</a>}
+</code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

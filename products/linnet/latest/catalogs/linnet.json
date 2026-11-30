@@ -122,7 +122,7 @@
             "source": {
               "identifier": "linnet::half_edge::builder::HedgeGraphBuilder",
               "file": "crates/linnet/src/half_edge/builder.rs",
-              "line": 124,
+              "line": 126,
               "column": 1
             }
           },
@@ -198,7 +198,7 @@
             "source": {
               "identifier": "linnet::half_edge::tree::SimpleTraversalTree",
               "file": "crates/linnet/src/half_edge/tree.rs",
-              "line": 106,
+              "line": 108,
               "column": 1
             }
           },

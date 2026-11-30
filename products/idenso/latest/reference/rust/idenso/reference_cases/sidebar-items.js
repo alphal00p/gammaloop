@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["ReferenceDomain","ReferenceSimplification","ReferenceValidation"],"fn":["reference_cases"],"static":["REFERENCE_CASES"],"struct":["ReferenceCase"]};
+window.SIDEBAR_ITEMS = {"enum":["ReferenceDomain","ReferenceSimplification","ReferenceValidation"],"fn":["chain_notation_phase","reference_cases"],"mod":["metric_contraction_benchmark","timing"],"static":["REFERENCE_CASES"],"struct":["ReferenceCase"]};

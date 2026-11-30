@@ -87,7 +87,7 @@
             "source": {
               "identifier": "spenso_hep_lib::hep_lib",
               "file": "crates/spenso-hep-lib/src/lib.rs",
-              "line": 633,
+              "line": 642,
               "column": 1
             }
           },
@@ -144,7 +144,7 @@
             "source": {
               "identifier": "spenso_hep_lib::gamma_data_dirac",
               "file": "crates/spenso-hep-lib/src/lib.rs",
-              "line": 70,
+              "line": 79,
               "column": 1
             }
           },
@@ -187,7 +187,7 @@
             "source": {
               "identifier": "spenso_hep_lib::su3_generator_data",
               "file": "crates/spenso-hep-lib/src/lib.rs",
-              "line": 415,
+              "line": 424,
               "column": 1
             }
           }

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"trait":["IntoGraph"]};
+window.SIDEBAR_ITEMS = {"trait":["IntoFinalizedRuntimeGraph"]};

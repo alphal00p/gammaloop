@@ -48,6 +48,12 @@
     "kind": "developer current implemented heading"
   },
   {
+    "title": "Standalone Physics Toolkit (FeynKit)",
+    "summary": "GammaLoop architecture",
+    "href": "architecture/gammaloop-architecture/#standalone-physics-toolkit-feynkit",
+    "kind": "developer current implemented heading"
+  },
+  {
     "title": "3. Domain Core (gammalooprs)",
     "summary": "GammaLoop architecture",
     "href": "architecture/gammaloop-architecture/#3-domain-core-gammalooprs",
@@ -217,7 +223,7 @@
   },
   {
     "title": "UV renormalization architecture",
-    "summary": "Orchestrator ownership, sign conventions, projections, disconnected composition, and current boundaries.",
+    "summary": "Orchestrator ownership, signed local and analytic scheme inputs, component-local OS and soft forest composition, and current boundaries.",
     "href": "architecture/uv-renormalization/",
     "kind": "developer current implemented"
   },
@@ -225,6 +231,12 @@
     "title": "Scope",
     "summary": "UV renormalization architecture",
     "href": "architecture/uv-renormalization/#scope",
+    "kind": "developer current implemented heading"
+  },
+  {
+    "title": "Symbolic values and backend boundaries",
+    "summary": "UV renormalization architecture",
+    "href": "architecture/uv-renormalization/#symbolic-values-and-backend-boundaries",
     "kind": "developer current implemented heading"
   },
   {
@@ -450,81 +462,33 @@
     "kind": "developer current implemented"
   },
   {
-    "title": "Entry Points",
+    "title": "One symbolic carrier",
     "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#entry-points",
+    "href": "architecture/schoonschip-network/#one-symbolic-carrier",
     "kind": "developer current implemented heading"
   },
   {
-    "title": "Network Algorithm",
+    "title": "Parsing and contraction",
     "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#network-algorithm",
+    "href": "architecture/schoonschip-network/#parsing-and-contraction",
     "kind": "developer current implemented heading"
   },
   {
-    "title": "Driver outline",
+    "title": "Callbacks and interface proofs",
     "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#driver-outline",
+    "href": "architecture/schoonschip-network/#callbacks-and-interface-proofs",
     "kind": "developer current implemented heading"
   },
   {
-    "title": "Settings",
+    "title": "Dots and concrete components",
     "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#settings",
+    "href": "architecture/schoonschip-network/#dots-and-concrete-components",
     "kind": "developer current implemented heading"
   },
   {
-    "title": "Contraction Step",
+    "title": "Explicit materialization and validation",
     "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#contraction-step",
-    "kind": "developer current implemented heading"
-  },
-  {
-    "title": "Pattern Path",
-    "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#pattern-path",
-    "kind": "developer current implemented heading"
-  },
-  {
-    "title": "Why The Network Path Should Be Better",
-    "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#why-the-network-path-should-be-better",
-    "kind": "developer current implemented heading"
-  },
-  {
-    "title": "Structure before syntax",
-    "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#structure-before-syntax",
-    "kind": "developer current implemented heading"
-  },
-  {
-    "title": "Controlled order",
-    "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#controlled-order",
-    "kind": "developer current implemented heading"
-  },
-  {
-    "title": "Generic indices",
-    "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#generic-indices",
-    "kind": "developer current implemented heading"
-  },
-  {
-    "title": "Less double meaning",
-    "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#less-double-meaning",
-    "kind": "developer current implemented heading"
-  },
-  {
-    "title": "Examples",
-    "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#examples",
-    "kind": "developer current implemented heading"
-  },
-  {
-    "title": "Expected Outcome",
-    "summary": "Schoonschip network architecture",
-    "href": "architecture/schoonschip-network/#expected-outcome",
+    "href": "architecture/schoonschip-network/#explicit-materialization-and-validation",
     "kind": "developer current implemented heading"
   },
   {
@@ -546,140 +510,146 @@
     "kind": "developer current implemented record heading"
   },
   {
-    "title": "GammaLoop Drawing Architecture",
+    "title": "GammaLoop drawing architecture",
     "summary": "The current GammaLoop/Linnest/Kurvst drawing pipeline, DOT data ownership and style callbacks, with the superseded evaluated-field proposal kept behind an explicit historical boundary.",
     "href": "architecture/gammaloop-drawing-architecture/",
     "kind": "developer current partially current · reviewed 2026-08-18"
   },
   {
     "title": "Pipeline",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#pipeline",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Components",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#components",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Data Ownership",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#data-ownership",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "DOT Shape",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#dot-shape",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "GammaLoop DOT Syntax",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#gammaloop-dot-syntax",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Graph Attributes",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#graph-attributes",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Node Attributes",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#node-attributes",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Edge Attributes",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#edge-attributes",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Drawing DOT Syntax",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#drawing-dot-syntax",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Node Data In Drawing",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#node-data-in-drawing",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Edge Data In Drawing",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#edge-data-in-drawing",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Typed Render Configuration And Precedence",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#typed-render-configuration-and-precedence",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "GammaLoop Physics Styles And External Placement",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#gammaloop-physics-styles-and-external-placement",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Pattern Style Dictionaries",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#pattern-style-dictionaries",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Subgraph Drawing",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#subgraph-drawing",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
     "title": "Practical Guidance",
-    "summary": "GammaLoop Drawing Architecture",
+    "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#practical-guidance",
     "kind": "developer current partially current · reviewed 2026-08-18 heading"
   },
   {
-    "title": "Spenso Symbolica Syntax And Rewrite Idioms",
+    "title": "Spenso Symbolica syntax and rewrite idioms",
     "summary": "Implemented Spenso surface forms, tag-aware builders and patterns, and the Idenso pass boundaries used for static and dynamic algebraic rewrites.",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/",
     "kind": "developer current implemented reference · reviewed 2026-10-05"
   },
   {
     "title": "Tensor Syntax",
-    "summary": "Spenso Symbolica Syntax And Rewrite Idioms",
+    "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#tensor-syntax",
     "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
   },
   {
+    "title": "Retained interfaces and source notation",
+    "summary": "Spenso Symbolica syntax and rewrite idioms",
+    "href": "architecture/spenso-symbolica-syntax-and-rewrites/#retained-interfaces-and-source-notation",
+    "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
+  },
+  {
     "title": "Supported Surface Forms",
-    "summary": "Spenso Symbolica Syntax And Rewrite Idioms",
+    "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#supported-surface-forms",
     "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
   },
   {
     "title": "Tagged Builders And Patterns",
-    "summary": "Spenso Symbolica Syntax And Rewrite Idioms",
+    "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#tagged-builders-and-patterns",
     "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
   },
   {
     "title": "Rust Rewrite Idioms",
-    "summary": "Spenso Symbolica Syntax And Rewrite Idioms",
+    "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#rust-rewrite-idioms",
     "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
   },
   {
     "title": "Factorization during index canonicalization",
-    "summary": "Spenso Symbolica Syntax And Rewrite Idioms",
+    "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#factorization-during-index-canonicalization",
     "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
   },
@@ -688,6 +658,12 @@
     "summary": "Tensor structures and payloads, direct contraction, network graph/store execution, Symbolica parsing, serialization and ownership boundaries, invariants, and tests.",
     "href": "architecture/spenso-architecture/",
     "kind": "developer current implemented · reviewed 2026-10-01"
+  },
+  {
+    "title": "Shared display notation",
+    "summary": "Spenso implementation architecture",
+    "href": "architecture/spenso-architecture/#shared-display-notation",
+    "kind": "developer current implemented · reviewed 2026-10-01 heading"
   },
   {
     "title": "Boundaries",
@@ -756,6 +732,12 @@
     "kind": "developer current implemented · reviewed 2026-10-01 heading"
   },
   {
+    "title": "Process-local notation registry",
+    "summary": "Spenso implementation architecture",
+    "href": "architecture/spenso-architecture/#process-local-notation-registry",
+    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+  },
+  {
     "title": "Idenso implementation architecture",
     "summary": "Representation and symbol initialization, symbolic tensor/network boundaries, rewrite families, Schoonschip execution, feature and serialization limits, index ownership, invariants, and tests.",
     "href": "architecture/idenso-architecture/",
@@ -786,15 +768,21 @@
     "kind": "developer current implemented · reviewed 2026-10-05 heading"
   },
   {
-    "title": "Schoonschip network path",
+    "title": "One symbolic contraction path",
     "summary": "Idenso implementation architecture",
-    "href": "architecture/idenso-architecture/#schoonschip-network-path",
+    "href": "architecture/idenso-architecture/#one-symbolic-contraction-path",
     "kind": "developer current implemented · reviewed 2026-10-05 heading"
   },
   {
     "title": "Parsing, shorthand, and index invariants",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#parsing-shorthand-and-index-invariants",
+    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+  },
+  {
+    "title": "Notebook presentation",
+    "summary": "Idenso implementation architecture",
+    "href": "architecture/idenso-architecture/#notebook-presentation",
     "kind": "developer current implemented · reviewed 2026-10-05 heading"
   },
   {
@@ -828,6 +816,12 @@
     "kind": "developer current implemented · reviewed 2026-10-05 heading"
   },
   {
+    "title": "Historical M1 consolidation measurements",
+    "summary": "Idenso implementation architecture",
+    "href": "architecture/idenso-architecture/#historical-m1-consolidation-measurements",
+    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+  },
+  {
     "title": "Idenso FORM color and Dirac source map",
     "summary": "FORM sources, Symbolica and Spenso target patterns, implementation mappings, historical validation commands, and unresolved provenance retained behind the concise public convention contract.",
     "href": "architecture/idenso-form-color-dirac-source-map/",
@@ -840,13 +834,13 @@
     "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
   },
   {
-    "title": "Source Inventory",
+    "title": "Source inventory",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#source-inventory",
     "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
   },
   {
-    "title": "Notational Conventions",
+    "title": "Notational conventions",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#notational-conventions",
     "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
@@ -1137,55 +1131,385 @@
     "title": "Vakint implementation architecture",
     "summary": "Topology construction, canonicalization and tensor-reduction flow, backend selection, external-process ownership, persistence boundaries, invariants, and tests.",
     "href": "architecture/vakint-architecture/",
-    "kind": "developer current implemented · reviewed 2026-10-04"
+    "kind": "developer current implemented · reviewed 2026-09-16"
   },
   {
     "title": "Boundaries",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#boundaries",
-    "kind": "developer current implemented · reviewed 2026-10-04 heading"
+    "kind": "developer current implemented · reviewed 2026-09-16 heading"
   },
   {
     "title": "Core representation",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#core-representation",
-    "kind": "developer current implemented · reviewed 2026-10-04 heading"
+    "kind": "developer current implemented · reviewed 2026-09-16 heading"
   },
   {
     "title": "Main control flow",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#main-control-flow",
-    "kind": "developer current implemented · reviewed 2026-10-04 heading"
+    "kind": "developer current implemented · reviewed 2026-09-16 heading"
   },
   {
     "title": "External tools and feature boundaries",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#external-tools-and-feature-boundaries",
-    "kind": "developer current implemented · reviewed 2026-10-04 heading"
+    "kind": "developer current implemented · reviewed 2026-09-16 heading"
   },
   {
     "title": "Persistence and reproducibility",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#persistence-and-reproducibility",
-    "kind": "developer current implemented · reviewed 2026-10-04 heading"
+    "kind": "developer current implemented · reviewed 2026-09-16 heading"
   },
   {
     "title": "Maintained invariants",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#maintained-invariants",
-    "kind": "developer current implemented · reviewed 2026-10-04 heading"
+    "kind": "developer current implemented · reviewed 2026-09-16 heading"
   },
   {
     "title": "Verification and related documentation",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#verification-and-related-documentation",
-    "kind": "developer current implemented · reviewed 2026-10-04 heading"
+    "kind": "developer current implemented · reviewed 2026-09-16 heading"
   },
   {
     "title": "Factorized tensor projection and epsilon coefficients",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#factorized-tensor-projection-and-epsilon-coefficients",
-    "kind": "developer current implemented · reviewed 2026-10-04 heading"
+    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+  },
+  {
+    "title": "CFF surface-cache ownership",
+    "summary": "Shared generalized CFF recursion, standalone arenas, and explicit runtime surface boundaries.",
+    "href": "architecture/cff-surface-cache-ownership/",
+    "kind": "developer current implemented"
+  },
+  {
+    "title": "Status",
+    "summary": "CFF surface-cache ownership",
+    "href": "architecture/cff-surface-cache-ownership/#status",
+    "kind": "developer current implemented heading"
+  },
+  {
+    "title": "Shared generation",
+    "summary": "CFF surface-cache ownership",
+    "href": "architecture/cff-surface-cache-ownership/#shared-generation",
+    "kind": "developer current implemented heading"
+  },
+  {
+    "title": "Standalone surface invariant",
+    "summary": "CFF surface-cache ownership",
+    "href": "architecture/cff-surface-cache-ownership/#standalone-surface-invariant",
+    "kind": "developer current implemented heading"
+  },
+  {
+    "title": "Runtime surfaces",
+    "summary": "CFF surface-cache ownership",
+    "href": "architecture/cff-surface-cache-ownership/#runtime-surfaces",
+    "kind": "developer current implemented heading"
+  },
+  {
+    "title": "Required checks",
+    "summary": "CFF surface-cache ownership",
+    "href": "architecture/cff-surface-cache-ownership/#required-checks",
+    "kind": "developer current implemented heading"
+  },
+  {
+    "title": "On-shell counterterms for massive fermions",
+    "summary": "Ordered component-local OS subtraction, vacuum-only scheme correction, independent one-loop references, and exact reconstruction and forest validation boundaries.",
+    "href": "architecture/on-shell-counterterms/",
+    "kind": "developer proposal implementation in progress"
+  },
+  {
+    "title": "Historical retained-tensor continuation records",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#historical-retained-tensor-continuation-records",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Ordered component operation",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#ordered-component-operation",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Scaling and ownership",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#scaling-and-ownership",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Independent one-loop local oracle",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#independent-one-loop-local-oracle",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Integrated policy and normalization",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#integrated-policy-and-normalization",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Independent integrated mass and field references",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#independent-integrated-mass-and-field-references",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Independent finite addback in the photon forward graph",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#independent-finite-addback-in-the-photon-forward-graph",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Independent full-dimensional two-loop mass reference",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#independent-full-dimensional-two-loop-mass-reference",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Normalization and independent insertions",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#normalization-and-independent-insertions",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Historical numerical result and proof scope",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#historical-numerical-result-and-proof-scope",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Production forest target and the four-dimensional boundary",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#production-forest-target-and-the-four-dimensional-boundary",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Fixed boosts and the rainbow soft condition",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#fixed-boosts-and-the-rainbow-soft-condition",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Iterated analytic child near the physical shell",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#iterated-analytic-child-near-the-physical-shell",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Exact CFF reconstruction and residue oracle",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#exact-cff-reconstruction-and-residue-oracle",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Algebra and operation regression boundaries",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#algebra-and-operation-regression-boundaries",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Retained private oracle and isolated native references",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#retained-private-oracle-and-isolated-native-references",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Validation graphs and support boundaries",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#validation-graphs-and-support-boundaries",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Original OS validation records",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#original-os-validation-records",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Derived Ward policy for the figure-10 insertion",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#derived-ward-policy-for-the-figure-10-insertion",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Rebased FeynKit validation and measurements",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#rebased-feynkit-validation-and-measurements",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Historical rebase onto the repaired FeynKit review",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#historical-rebase-onto-the-repaired-feynkit-review",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Historical validation on the repaired review",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#historical-validation-on-the-repaired-review",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Historical repaired-review route measurements",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#historical-repaired-review-route-measurements",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Historical complete numerical UV matrix",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#historical-complete-numerical-uv-matrix",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Historical frozen temporal-trace stack",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#historical-frozen-temporal-trace-stack",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Earlier rebased records",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#earlier-rebased-records",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Original OS baseline measurements and route selection",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#original-os-baseline-measurements-and-route-selection",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Mandatory bare-mass numerical reference",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#mandatory-bare-mass-numerical-reference",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Indexed OS continuation",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#indexed-os-continuation",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Complete proper-prefix sum and first actual overall input",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#complete-proper-prefix-sum-and-first-actual-overall-input",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Actual native twenty-six-input mass condition",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#actual-native-twenty-six-input-mass-condition",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Physical finite-addback and inclusive NLO continuation",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#physical-finite-addback-and-inclusive-nlo-continuation",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Primitive emitted-dimensional bridge qualification",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#primitive-emitted-dimensional-bridge-qualification",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Owning Indexed FeynKit rebase qualification",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#owning-indexed-feynkit-rebase-qualification",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Physics continuation on the owning stack",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#physics-continuation-on-the-owning-stack",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Generic-momentum two-loop field reference",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#generic-momentum-two-loop-field-reference",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Actual D09 source branches and complete finite products",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#actual-d09-source-branches-and-complete-finite-products",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Qualified open-prefix and angular mechanisms",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#qualified-open-prefix-and-angular-mechanisms",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Fresh full26 field and mass closure",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#fresh-full26-field-and-mass-closure",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Qualified D09 emitted matched mass condition",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#qualified-d09-emitted-matched-mass-condition",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Actual vacuum ranks and sixth-order angular checks",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#actual-vacuum-ranks-and-sixth-order-angular-checks",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Actual proper-local D09 vacuum scalar reference",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#actual-proper-local-d09-vacuum-scalar-reference",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Independent references and qualified OS mechanism",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#independent-references-and-qualified-os-mechanism",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Latest FeynKit replay and current-source qualification",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#latest-feynkit-replay-qualification",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Six-route construction, evaluation and memory diagnostics",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#six-route-construction-evaluation-and-memory-diagnostics",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Direct dimensional D09 vector reference",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#direct-dimensional-d09-vector-reference",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Complete emitted rainbow integration",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#complete-emitted-rainbow-integration",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Independent signed centers in the boosted rainbow",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#independent-signed-centers-in-the-boosted-rainbow",
+    "kind": "developer proposal implementation in progress heading"
   },
   {
     "title": "GammaLoop architecture roadmap",
@@ -1248,57 +1572,153 @@
     "kind": "developer proposal heading"
   },
   {
-    "title": "CFF surface-cache ownership",
-    "summary": "A proposal for expression-local surface ownership, its migration path, invariants, and rejected alternatives.",
-    "href": "architecture/cff-surface-cache-ownership/",
+    "title": "Tensor engine consolidation plan",
+    "summary": "Plan of record for one contraction engine on a borrowed structural network layer: Feynman-rule application, contraction and materialization as separate steps, aliased tensor expressions as results, rules and tensors certified once, a small public verb set, and the internal duplicates from both audits retired under measured gates.",
+    "href": "architecture/tensor-engine-consolidation-plan/",
     "kind": "developer proposal"
   },
   {
-    "title": "Status",
-    "summary": "CFF surface-cache ownership",
-    "href": "architecture/cff-surface-cache-ownership/#status",
+    "title": "Decision in one paragraph",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#decision-in-one-paragraph",
     "kind": "developer proposal heading"
   },
   {
-    "title": "Problem",
-    "summary": "CFF surface-cache ownership",
-    "href": "architecture/cff-surface-cache-ownership/#problem",
+    "title": "Evidence",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#evidence",
     "kind": "developer proposal heading"
   },
   {
-    "title": "Ownership Invariant",
-    "summary": "CFF surface-cache ownership",
-    "href": "architecture/cff-surface-cache-ownership/#ownership-invariant",
+    "title": "Gluon ladder (8 three-gluon vertices, 11 dummies, scalar result of 9,652 terms)",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#gluon-ladder-8-three-gluon-vertices-11-dummies-scalar-result-of-9-652-terms",
     "kind": "developer proposal heading"
   },
   {
-    "title": "Proposed Design",
-    "summary": "CFF surface-cache ownership",
-    "href": "architecture/cff-surface-cache-ownership/#proposed-design",
+    "title": "Gamma traces",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#gamma-traces",
     "kind": "developer proposal heading"
   },
   {
-    "title": "Immediate Correction",
-    "summary": "CFF surface-cache ownership",
-    "href": "architecture/cff-surface-cache-ownership/#immediate-correction",
+    "title": "Cost of discovering that there is nothing to do",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#cost-of-discovering-that-there-is-nothing-to-do",
     "kind": "developer proposal heading"
   },
   {
-    "title": "Migration",
-    "summary": "CFF surface-cache ownership",
-    "href": "architecture/cff-surface-cache-ownership/#migration",
+    "title": "Network versus collector, per ladder-shaped term (Rust, release)",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#network-versus-collector-per-ladder-shaped-term-rust-release",
     "kind": "developer proposal heading"
   },
   {
-    "title": "Validation",
-    "summary": "CFF surface-cache ownership",
-    "href": "architecture/cff-surface-cache-ownership/#validation",
+    "title": "Keep-the-rest conformance",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#keep-the-rest-conformance",
     "kind": "developer proposal heading"
   },
   {
-    "title": "Rejected Alternative",
-    "summary": "CFF surface-cache ownership",
-    "href": "architecture/cff-surface-cache-ownership/#rejected-alternative",
+    "title": "Work in flight on the second agent’s line",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#work-in-flight-on-the-second-agent-s-line",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Principles",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#principles",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Target architecture",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#target-architecture",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Symbolica",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#symbolica",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Spenso: the structural network layer",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#spenso-the-structural-network-layer",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Idenso: the engine",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#idenso-the-engine",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Spynso3: the surface",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#spynso3-the-surface",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Public verbs",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#public-verbs",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Consolidation register",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#consolidation-register",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Milestones and gates",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#milestones-and-gates",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Decisions",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#decisions",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Risks",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#risks",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Audit acceptance requirements",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#audit-acceptance-requirements",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Measurement protocol",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#measurement-protocol",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Related documents",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#related-documents",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Checkpoint review amendment",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#checkpoint-review-amendment",
+    "kind": "developer proposal heading"
+  },
+  {
+    "title": "Revalidation and measurements, 29 September 2026",
+    "summary": "Tensor engine consolidation plan",
+    "href": "architecture/tensor-engine-consolidation-plan/#revalidation-and-measurements-29-september-2026",
     "kind": "developer proposal heading"
   },
   {
@@ -1308,302 +1728,548 @@
     "kind": "developer archived historical fix record"
   },
   {
-    "title": "GammaLoop Evaluated-Field Proposal",
+    "title": "Tensor engine correctness checkpoint",
+    "summary": "Saved validation and measurement scope for the earlier shared tensor-owner consolidation, preceding the unified reduction API.",
+    "href": "architecture/tensor-engine-checkpoint/",
+    "kind": "developer archived · historical validation"
+  },
+  {
+    "title": "Validation scope",
+    "summary": "Tensor engine correctness checkpoint",
+    "href": "architecture/tensor-engine-checkpoint/#validation-scope",
+    "kind": "developer archived · historical validation heading"
+  },
+  {
+    "title": "Saved measurements and notebook",
+    "summary": "Tensor engine correctness checkpoint",
+    "href": "architecture/tensor-engine-checkpoint/#saved-measurements-and-notebook",
+    "kind": "developer archived · historical validation heading"
+  },
+  {
+    "title": "HEP symbols and tensor primitives",
+    "summary": "Audit of all 22 Spenso-owned hep.Symbols entries, their existing typed replacements, and missing constructors or scalar conventions.",
+    "href": "architecture/hep-symbols-tensor-primitives/",
+    "kind": "developer investigation audited"
+  },
+  {
+    "title": "Scope and result",
+    "summary": "HEP symbols and tensor primitives",
+    "href": "architecture/hep-symbols-tensor-primitives/#scope-and-result",
+    "kind": "developer investigation audited heading"
+  },
+  {
+    "title": "Complete inventory",
+    "summary": "HEP symbols and tensor primitives",
+    "href": "architecture/hep-symbols-tensor-primitives/#complete-inventory",
+    "kind": "developer investigation audited heading"
+  },
+  {
+    "title": "Open tensors and antisymmetry",
+    "summary": "HEP symbols and tensor primitives",
+    "href": "architecture/hep-symbols-tensor-primitives/#open-tensors-and-antisymmetry",
+    "kind": "developer investigation audited heading"
+  },
+  {
+    "title": "Compact patterns",
+    "summary": "HEP symbols and tensor primitives",
+    "href": "architecture/hep-symbols-tensor-primitives/#compact-patterns",
+    "kind": "developer investigation audited heading"
+  },
+  {
+    "title": "Factor projectors",
+    "summary": "HEP symbols and tensor primitives",
+    "href": "architecture/hep-symbols-tensor-primitives/#factor-projectors",
+    "kind": "developer investigation audited heading"
+  },
+  {
+    "title": "Scalars, introspection, and the remaining HEP surface",
+    "summary": "HEP symbols and tensor primitives",
+    "href": "architecture/hep-symbols-tensor-primitives/#scalars-introspection-and-the-remaining-hep-surface",
+    "kind": "developer investigation audited heading"
+  },
+  {
+    "title": "Migration and verification",
+    "summary": "HEP symbols and tensor primitives",
+    "href": "architecture/hep-symbols-tensor-primitives/#migration-and-verification",
+    "kind": "developer investigation audited heading"
+  },
+  {
+    "title": "Tensor engine expansion inventory",
+    "summary": "Fixed-base M0 inventory of direct and implicit tensor expansion, its existing owners, and the replacements required by the tensor engine consolidation plan.",
+    "href": "architecture/tensor-engine-expansion-inventory/",
+    "kind": "developer investigation in progress"
+  },
+  {
+    "title": "Historical owner audit",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#historical-owner-audit",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "Boundary",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#boundary",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "Trace materialization ownership",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#trace-materialization-ownership",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "Direct production calls",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#direct-production-calls",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "Indirect distribution and materialization",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#indirect-distribution-and-materialization",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "Additional audit sites",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#additional-audit-sites",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "Historical policy switches",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#historical-policy-switches",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "Preservation and verification",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#preservation-and-verification",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "Audit additions for R5",
+    "summary": "Tensor engine expansion inventory",
+    "href": "architecture/tensor-engine-expansion-inventory/#audit-additions-for-r5",
+    "kind": "developer investigation in progress heading"
+  },
+  {
+    "title": "GammaLoop evaluated-field proposal",
     "summary": "The superseded proposal for executable Typst fields in DOT drawing data, preserved separately from the maintained callback-based drawing architecture.",
     "href": "architecture/gammaloop-drawing-evaluated-fields-history/",
     "kind": "developer archived · superseded"
   },
   {
     "title": "Label Fields",
-    "summary": "GammaLoop Evaluated-Field Proposal",
+    "summary": "GammaLoop evaluated-field proposal",
     "href": "architecture/gammaloop-drawing-evaluated-fields-history/#label-fields",
     "kind": "developer archived · superseded heading"
   },
   {
     "title": "Style Fields",
-    "summary": "GammaLoop Evaluated-Field Proposal",
+    "summary": "GammaLoop evaluated-field proposal",
     "href": "architecture/gammaloop-drawing-evaluated-fields-history/#style-fields",
     "kind": "developer archived · superseded heading"
   },
   {
     "title": "Precedence",
-    "summary": "GammaLoop Evaluated-Field Proposal",
+    "summary": "GammaLoop evaluated-field proposal",
     "href": "architecture/gammaloop-drawing-evaluated-fields-history/#precedence",
     "kind": "developer archived · superseded heading"
   },
   {
     "title": "Interpolation And Templating",
-    "summary": "GammaLoop Evaluated-Field Proposal",
+    "summary": "GammaLoop evaluated-field proposal",
     "href": "architecture/gammaloop-drawing-evaluated-fields-history/#interpolation-and-templating",
     "kind": "developer archived · superseded heading"
   },
   {
     "title": "Eval Mode",
-    "summary": "GammaLoop Evaluated-Field Proposal",
+    "summary": "GammaLoop evaluated-field proposal",
     "href": "architecture/gammaloop-drawing-evaluated-fields-history/#eval-mode",
     "kind": "developer archived · superseded heading"
   },
   {
-    "title": "BNL Benchmark Investigation",
+    "title": "BNL benchmark investigation",
     "summary": "A 2026-05-25 threshold-subtraction and four-mass integration study whose cards and graph remain, but whose generated states, workspaces, command blocks, and result logs are absent.",
     "href": "architecture/bnl-benchmark-investigation/",
     "kind": "developer archived · non-reproducible"
   },
   {
     "title": "Kinematics and helicities",
-    "summary": "BNL Benchmark Investigation",
+    "summary": "BNL benchmark investigation",
     "href": "architecture/bnl-benchmark-investigation/#kinematics-and-helicities",
     "kind": "developer archived · non-reproducible heading"
   },
   {
     "title": "Threshold localization knobs",
-    "summary": "BNL Benchmark Investigation",
+    "summary": "BNL benchmark investigation",
     "href": "architecture/bnl-benchmark-investigation/#threshold-localization-knobs",
     "kind": "developer archived · non-reproducible heading"
   },
   {
     "title": "Generated states",
-    "summary": "BNL Benchmark Investigation",
+    "summary": "BNL benchmark investigation",
     "href": "architecture/bnl-benchmark-investigation/#generated-states",
     "kind": "developer archived · non-reproducible heading"
   },
   {
     "title": "Fixed-point benchmark timings",
-    "summary": "BNL Benchmark Investigation",
+    "summary": "BNL benchmark investigation",
     "href": "architecture/bnl-benchmark-investigation/#fixed-point-benchmark-timings",
     "kind": "developer archived · non-reproducible heading"
   },
   {
     "title": "Final four-mass integrations",
-    "summary": "BNL Benchmark Investigation",
+    "summary": "BNL benchmark investigation",
     "href": "architecture/bnl-benchmark-investigation/#final-four-mass-integrations",
     "kind": "developer archived · non-reproducible heading"
   },
   {
     "title": "Ratios",
-    "summary": "BNL Benchmark Investigation",
+    "summary": "BNL benchmark investigation",
     "href": "architecture/bnl-benchmark-investigation/#ratios",
     "kind": "developer archived · non-reproducible heading"
   },
   {
     "title": "Extended precision and corroboration update",
-    "summary": "BNL Benchmark Investigation",
+    "summary": "BNL benchmark investigation",
     "href": "architecture/bnl-benchmark-investigation/#extended-precision-and-corroboration-update",
     "kind": "developer archived · non-reproducible heading"
   },
   {
-    "title": "BNL Contraction Order Performance Notes",
+    "title": "BNL contraction order performance notes",
     "summary": "A 2026-05-27 to 2026-05-28 contraction-order comparison with retained input atoms and example code, but incomplete machine and dependency controls.",
     "href": "architecture/bnl-contraction-order-performance/",
     "kind": "developer archived · partially reproducible"
   },
   {
     "title": "Direct Concrete Network",
-    "summary": "BNL Contraction Order Performance Notes",
+    "summary": "BNL contraction order performance notes",
     "href": "architecture/bnl-contraction-order-performance/#direct-concrete-network",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Symbolic Then Concrete Baseline",
-    "summary": "BNL Contraction Order Performance Notes",
+    "summary": "BNL contraction order performance notes",
     "href": "architecture/bnl-contraction-order-performance/#symbolic-then-concrete-baseline",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Notes",
-    "summary": "BNL Contraction Order Performance Notes",
+    "summary": "BNL contraction order performance notes",
     "href": "architecture/bnl-contraction-order-performance/#notes",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Direct All Follow-Up",
-    "summary": "BNL Contraction Order Performance Notes",
+    "summary": "BNL contraction order performance notes",
     "href": "architecture/bnl-contraction-order-performance/#direct-all-follow-up",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Unfiltered Pre-Network Follow-Up",
-    "summary": "BNL Contraction Order Performance Notes",
+    "summary": "BNL contraction order performance notes",
     "href": "architecture/bnl-contraction-order-performance/#unfiltered-pre-network-follow-up",
     "kind": "developer archived · partially reproducible heading"
   },
   {
-    "title": "BNL Scalar Alias Capture",
+    "title": "BNL scalar alias capture",
     "summary": "An undated four-alias evaluator rendering preserved as a concise provenance page plus a hashed ANSI data artifact instead of 9,500 lines of authored prose.",
     "href": "architecture/bnl-scalar-alias-capture/",
     "kind": "developer archived raw capture"
   },
   {
     "title": "Provenance",
-    "summary": "BNL Scalar Alias Capture",
+    "summary": "BNL scalar alias capture",
     "href": "architecture/bnl-scalar-alias-capture/#provenance",
     "kind": "developer archived raw capture heading"
   },
   {
     "title": "Captured aliases",
-    "summary": "BNL Scalar Alias Capture",
+    "summary": "BNL scalar alias capture",
     "href": "architecture/bnl-scalar-alias-capture/#captured-aliases",
     "kind": "developer archived raw capture heading"
   },
   {
-    "title": "Three-Loop aa to aa Performance Smoke",
+    "title": "Three-loop aa to aa performance smoke",
     "summary": "A 2026-06-15 generation and integration smoke record with retained cards, DOTs, scripts, and CSV summaries, explicit missing-state boundaries, and a warning for 400--570 GiB attempts.",
     "href": "architecture/aa-aa-three-loop-performance-smoke/",
     "kind": "developer archived · partially reproducible"
   },
   {
     "title": "Card and Artifacts",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#card-and-artifacts",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Diagram Generation",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#diagram-generation",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Release-Build Scalar-Rescaling Grouping Attempt",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#release-build-scalar-rescaling-grouping-attempt",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Integrand Generation",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#integrand-generation",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Whole-Amplitude Integration Smoke",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#whole-amplitude-integration-smoke",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Slowest Generation Graphs",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#slowest-generation-graphs",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Follow-Up",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#follow-up",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Grouped Rescaling Follow-Up",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#grouped-rescaling-follow-up",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Grouped Diagram Generation",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#grouped-diagram-generation",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Grouped Integrand Generation",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#grouped-integrand-generation",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "All-Grouped-Amplitude Smoke",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#all-grouped-amplitude-smoke",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Per-Diagram Grouped Smoke Scan",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#per-diagram-grouped-smoke-scan",
     "kind": "developer archived · partially reproducible heading"
   },
   {
     "title": "Real vs Imaginary Training Probe",
-    "summary": "Three-Loop aa to aa Performance Smoke",
+    "summary": "Three-loop aa to aa performance smoke",
     "href": "architecture/aa-aa-three-loop-performance-smoke/#real-vs-imaginary-training-probe",
     "kind": "developer archived · partially reproducible heading"
   },
   {
-    "title": "Network simplification status",
-    "summary": "Direct sum contraction behavior, profiling controls, current bottlenecks, reproduction commands, and open experiments.",
+    "title": "Unified tensor reduction",
+    "summary": "Unified reduction API audit, reproducible correctness and timing baseline, FORM comparisons, and implementation validation.",
+    "href": "architecture/unified-tensor-reduction/",
+    "kind": "developer investigation implemented and validated; measured regressions retained"
+  },
+  {
+    "title": "API and consolidation",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#api-and-consolidation",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Invariant ownership and caller migration",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#invariant-ownership-and-caller-migration",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Current plain-tensor migration",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#current-plain-tensor-migration",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Source and environment",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#source-and-environment",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Reproduction and clock boundaries",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#reproduction-and-clock-boundaries",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Baseline native measurements",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#baseline-native-measurements",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "FORM comparisons",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#form-comparisons",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Complete notebook baseline and independent checks",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#complete-notebook-baseline-and-independent-checks",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Shared-alias baseline",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#shared-alias-baseline",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Initial source-qualified release comparison",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#initial-source-qualified-release-comparison",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Initial completed-owner reruns",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#initial-completed-owner-reruns",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Initial native phase and interface measurements",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#initial-native-phase-and-interface-measurements",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Candidate phase-clock protocol",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#candidate-phase-clock-protocol",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Post-implementation validation",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#post-implementation-validation",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Remaining costs and comparison limits",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#remaining-costs-and-comparison-limits",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Regression correction and fresh comparison",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#regression-correction-and-fresh-comparison",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Massive routed fermion ladder: 2026-10-01",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#massive-routed-fermion-ladder-2026-10-01",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Collected coefficients for the massive routed ladder",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#collected-coefficients-for-the-massive-routed-ladder",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Installed Python result",
+    "summary": "Unified tensor reduction",
+    "href": "architecture/unified-tensor-reduction/#installed-python-result",
+    "kind": "developer investigation implemented and validated; measured regressions retained heading"
+  },
+  {
+    "title": "Historical network simplification investigation",
+    "summary": "Archived measurements and controls for the retired network simplifier, with links to the shared typed contraction architecture.",
     "href": "architecture/network-simplification/",
     "kind": "developer investigation record"
   },
   {
     "title": "Scope",
-    "summary": "Network simplification status",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#scope",
     "kind": "developer investigation record heading"
   },
   {
-    "title": "Current Model",
-    "summary": "Network simplification status",
-    "href": "architecture/network-simplification/#current-model",
+    "title": "Historical Model",
+    "summary": "Historical network simplification investigation",
+    "href": "architecture/network-simplification/#historical-model",
     "kind": "developer investigation record heading"
   },
   {
-    "title": "Current Direct Sum Contraction Path",
-    "summary": "Network simplification status",
-    "href": "architecture/network-simplification/#current-direct-sum-contraction-path",
+    "title": "Historical Direct Sum Contraction Path",
+    "summary": "Historical network simplification investigation",
+    "href": "architecture/network-simplification/#historical-direct-sum-contraction-path",
     "kind": "developer investigation record heading"
   },
   {
-    "title": "Current Findings",
-    "summary": "Network simplification status",
-    "href": "architecture/network-simplification/#current-findings",
+    "title": "Findings at the Recorded Revision",
+    "summary": "Historical network simplification investigation",
+    "href": "architecture/network-simplification/#findings-at-the-recorded-revision",
     "kind": "developer investigation record heading"
   },
   {
     "title": "Known Reproduction Commands",
-    "summary": "Network simplification status",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#known-reproduction-commands",
     "kind": "developer investigation record heading"
   },
   {
     "title": "Public Settings Knobs",
-    "summary": "Network simplification status",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#public-settings-knobs",
     "kind": "developer investigation record heading"
   },
   {
-    "title": "Contraction Ordering Knobs",
-    "summary": "Network simplification status",
+    "title": "Contraction ordering knobs",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#contraction-ordering-knobs",
     "kind": "developer investigation record heading"
   },
   {
     "title": "Direct Sum and Boundary Knobs",
-    "summary": "Network simplification status",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#direct-sum-and-boundary-knobs",
     "kind": "developer investigation record heading"
   },
   {
     "title": "Trace and Profiling Knobs",
-    "summary": "Network simplification status",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#trace-and-profiling-knobs",
     "kind": "developer investigation record heading"
   },
   {
     "title": "Current Bottleneck Shape",
-    "summary": "Network simplification status",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#current-bottleneck-shape",
     "kind": "developer investigation record heading"
   },
   {
     "title": "Open Directions",
-    "summary": "Network simplification status",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#open-directions",
     "kind": "developer investigation record heading"
   },
   {
     "title": "Practical Checklist for Next Experiments",
-    "summary": "Network simplification status",
+    "summary": "Historical network simplification investigation",
     "href": "architecture/network-simplification/#practical-checklist-for-next-experiments",
     "kind": "developer investigation record heading"
   },
@@ -1998,7 +2664,7 @@
     "kind": "developer archived record heading"
   },
   {
-    "title": "Contraction Order MWE And MinResultRank Diagnostic",
+    "title": "Contraction order MWE and MinResultRank diagnostic",
     "summary": "Network execution rebase record",
     "href": "architecture/network-execution-rebase-record/#contraction-order-mwe-and-minresultrank-diagnostic",
     "kind": "developer archived record heading"
@@ -2250,9 +2916,27 @@
     "kind": "developer current guide"
   },
   {
+    "title": "Native development commands",
+    "summary": "CI maintenance and measurements",
+    "href": "architecture/ci/#native-development-commands",
+    "kind": "developer current guide heading"
+  },
+  {
+    "title": "Local CI preparation",
+    "summary": "CI maintenance and measurements",
+    "href": "architecture/ci/#local-ci-preparation",
+    "kind": "developer current guide heading"
+  },
+  {
     "title": "Configuration and cache boundaries",
     "summary": "CI maintenance and measurements",
     "href": "architecture/ci/#configuration-and-cache-boundaries",
+    "kind": "developer current guide heading"
+  },
+  {
+    "title": "Browser and widget coverage",
+    "summary": "CI maintenance and measurements",
+    "href": "architecture/ci/#browser-and-widget-coverage",
     "kind": "developer current guide heading"
   },
   {
@@ -2265,6 +2949,24 @@
     "title": "Performance measurements",
     "summary": "CI maintenance and measurements",
     "href": "architecture/ci/#performance-measurements",
+    "kind": "developer current guide heading"
+  },
+  {
+    "title": "Gammabench performance tracker",
+    "summary": "CI maintenance and measurements",
+    "href": "architecture/ci/#gammabench-performance-tracker",
+    "kind": "developer current guide heading"
+  },
+  {
+    "title": "Marimo notebook cells",
+    "summary": "CI maintenance and measurements",
+    "href": "architecture/ci/#marimo-notebook-cells",
+    "kind": "developer current guide heading"
+  },
+  {
+    "title": "Measurement procedure",
+    "summary": "CI maintenance and measurements",
+    "href": "architecture/ci/#measurement-procedure",
     "kind": "developer current guide heading"
   },
   {
@@ -2302,6 +3004,18 @@
     "summary": "Historical Rust CI cache experiments and the maintained documentation producer and live-watcher cache contract; current Rust CI guidance is recorded separately.",
     "href": "architecture/nix-crane-cache-reuse/",
     "kind": "developer current living engineering record"
+  },
+  {
+    "title": "Current runtime execution boundary",
+    "summary": "Nix and Crane artifact reuse",
+    "href": "architecture/nix-crane-cache-reuse/#current-runtime-execution-boundary",
+    "kind": "developer current living engineering record heading"
+  },
+  {
+    "title": "Current source boundaries and docs-examples merges",
+    "summary": "Nix and Crane artifact reuse",
+    "href": "architecture/nix-crane-cache-reuse/#current-source-boundaries-and-docs-examples-merges",
+    "kind": "developer current living engineering record heading"
   },
   {
     "title": "Sources checked",
@@ -2442,6 +3156,18 @@
     "kind": "developer current living engineering record heading"
   },
   {
+    "title": "Documentation compilation and runtime execution",
+    "summary": "Nix and Crane artifact reuse",
+    "href": "architecture/nix-crane-cache-reuse/#documentation-compilation-and-runtime-execution",
+    "kind": "developer current living engineering record heading"
+  },
+  {
+    "title": "Community rendering and UFO runtime inputs",
+    "summary": "Nix and Crane artifact reuse",
+    "href": "architecture/nix-crane-cache-reuse/#community-rendering-and-ufo-runtime-inputs",
+    "kind": "developer current living engineering record heading"
+  },
+  {
     "title": "Follow-up: persistent Typst worlds in the live watcher",
     "summary": "Nix and Crane artifact reuse",
     "href": "architecture/nix-crane-cache-reuse/#follow-up-persistent-typst-worlds-in-the-live-watcher",
@@ -2463,6 +3189,12 @@
     "title": "Remaining caveats",
     "summary": "Nix and Crane artifact reuse",
     "href": "architecture/nix-crane-cache-reuse/#remaining-caveats-2",
+    "kind": "developer current living engineering record heading"
+  },
+  {
+    "title": "Standalone documentation cells",
+    "summary": "Nix and Crane artifact reuse",
+    "href": "architecture/nix-crane-cache-reuse/#standalone-documentation-cells",
     "kind": "developer current living engineering record heading"
   },
   {

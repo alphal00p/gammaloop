@@ -2248,6 +2248,118 @@
                     "members": []
                   }
                 ]
+              },
+              {
+                "name": "generate_cff",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Build a causal-flow expression from an inline DOT graph or one of its subgraphs.\n\nParameters\n----------\ndot_string : str\n    Inline DOT graph using particles from the active model.\nsubgraph_nodes : Sequence[str]\n    Vertex names retained in the subgraph; an empty sequence selects all nodes.\nreverse_dangling : Sequence[int]\n    Dangling edge ids whose orientation is reversed.\norientation_pattern : str, optional\n    Pattern restricting returned causal-flow orientations.\n\nReturns\n-------\nlist[tuple[dict[int, int], str]]\n    Edge-direction maps paired with their energy-denominator expressions."
+                },
+                "signature": "def generate_cff(self, dot_string: str, subgraph_nodes: Sequence[str], reverse_dangling: Sequence[int], orientation_pattern: Optional[str] = None) -> list[tuple[dict[int, int], str]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "dot_string",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline DOT graph using particles from the active model."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "subgraph_nodes",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Vertex names retained in the subgraph; an empty sequence selects all nodes."
+                    },
+                    "signature": "Sequence[str]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "reverse_dangling",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Dangling edge ids whose orientation is reversed."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "orientation_pattern",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Pattern restricting returned causal-flow orientations."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "generate_cff_as_json_string",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize a causal-flow expression and its surfaces as JSON.\n\nThis accepts the same graph, subgraph, and dangling-edge inputs as\n``generate_cff``. The current JSON representation is intended for GammaLoop\ntooling and may contain internal structural details.\n\nParameters\n----------\ndot_string : str\n    Inline DOT graph using particles from the active model.\nsubgraph_nodes : Sequence[str]\n    Vertex names retained in the subgraph; an empty sequence selects all nodes.\nreverse_dangling : Sequence[int]\n    Dangling edge ids whose orientation is reversed.\norientation_pattern : str, optional\n    Pattern restricting returned causal-flow orientations.\n\nReturns\n-------\nstr\n    JSON representation of the causal-flow expression and E-surfaces."
+                },
+                "signature": "def generate_cff_as_json_string(self, dot_string: str, subgraph_nodes: Sequence[str], reverse_dangling: Sequence[int], orientation_pattern: Optional[str] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "dot_string",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline DOT graph using particles from the active model."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "subgraph_nodes",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Vertex names retained in the subgraph; an empty sequence selects all nodes."
+                    },
+                    "signature": "Sequence[str]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "reverse_dangling",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Dangling edge ids whose orientation is reversed."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "orientation_pattern",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Pattern restricting returned causal-flow orientations."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
               }
             ],
             "source": {
@@ -2655,7 +2767,7 @@
             "source": {
               "identifier": "gammaloop-python::HistogramAccumulator",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1008,
+              "line": 1052,
               "column": 1
             }
           },
@@ -2820,7 +2932,7 @@
             "source": {
               "identifier": "gammaloop-python::HistogramBin",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1184,
+              "line": 1228,
               "column": 1
             }
           },
@@ -3038,7 +3150,7 @@
             "source": {
               "identifier": "gammaloop-python::HistogramSnapshot",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1258,
+              "line": 1302,
               "column": 1
             }
           },
@@ -3102,7 +3214,7 @@
             "source": {
               "identifier": "gammaloop-python::HistogramStats",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1349,
+              "line": 1393,
               "column": 1
             }
           },
@@ -3189,7 +3301,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegralEstimate",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1370,
+              "line": 1414,
               "column": 1
             }
           },
@@ -3242,7 +3354,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandActiveThresholdCut",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1390,
+              "line": 1434,
               "column": 1
             }
           },
@@ -3328,7 +3440,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandCut",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1406,
+              "line": 1450,
               "column": 1
             }
           },
@@ -3414,7 +3526,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandCutThreshold",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1437,
+              "line": 1481,
               "column": 1
             }
           },
@@ -3511,7 +3623,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandGraph",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1468,
+              "line": 1512,
               "column": 1
             }
           },
@@ -3641,7 +3753,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandGraphGroup",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1504,
+              "line": 1548,
               "column": 1
             }
           },
@@ -3804,7 +3916,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandInfo",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1555,
+              "line": 1599,
               "column": 1
             }
           },
@@ -3879,7 +3991,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandLoopMomentumBasis",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1621,
+              "line": 1665,
               "column": 1
             }
           },
@@ -3932,7 +4044,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandOrientation",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1647,
+              "line": 1691,
               "column": 1
             }
           },
@@ -4018,7 +4130,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandThresholdEsurface",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1663,
+              "line": 1707,
               "column": 1
             }
           },
@@ -4081,7 +4193,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrationOutput",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1694,
+              "line": 1738,
               "column": 1
             }
           },
@@ -4145,7 +4257,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrationResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1707,
+              "line": 1751,
               "column": 1
             }
           },
@@ -4296,7 +4408,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrationStatisticsSnapshot",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1717,
+              "line": 1761,
               "column": 1
             }
           },
@@ -4391,7 +4503,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrationTableComponentResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1753,
+              "line": 1797,
               "column": 1
             }
           },
@@ -4502,7 +4614,7 @@
             "source": {
               "identifier": "gammaloop-python::LinearEnergyExpression",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1775,
+              "line": 1819,
               "column": 1
             }
           },
@@ -4565,7 +4677,7 @@
             "source": {
               "identifier": "gammaloop-python::MaxWeightInfoEntry",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1808,
+              "line": 1852,
               "column": 1
             }
           },
@@ -4675,7 +4787,7 @@
             "source": {
               "identifier": "gammaloop-python::ObservableAccumulator",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1822,
+              "line": 1866,
               "column": 1
             }
           },
@@ -4741,7 +4853,7 @@
             "source": {
               "identifier": "gammaloop-python::Residue",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1860,
+              "line": 1904,
               "column": 1
             }
           },
@@ -4851,7 +4963,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueMap",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1877,
+              "line": 1921,
               "column": 1
             }
           },
@@ -4951,7 +5063,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueMapKey",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1918,
+              "line": 1962,
               "column": 1
             }
           },
@@ -5089,7 +5201,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueVariant",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1946,
+              "line": 1990,
               "column": 1
             }
           },
@@ -5310,7 +5422,7 @@
             "source": {
               "identifier": "gammaloop-python::SettingsValue",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1999,
+              "line": 2043,
               "column": 1
             }
           },
@@ -5424,7 +5536,7 @@
             "source": {
               "identifier": "gammaloop-python::SlotIntegrationResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2091,
+              "line": 2135,
               "column": 1
             }
           },
@@ -5529,7 +5641,7 @@
             "source": {
               "identifier": "gammaloop-python::StabilityResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2120,
+              "line": 2164,
               "column": 1
             }
           },
@@ -5587,7 +5699,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalDistributionFactor",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2158,
+              "line": 2202,
               "column": 1
             }
           },
@@ -5634,7 +5746,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalNumerator",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2173,
+              "line": 2217,
               "column": 1
             }
           },
@@ -5689,7 +5801,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalWeight",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2183,
+              "line": 2227,
               "column": 1
             }
           },
@@ -5768,7 +5880,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermAssociationMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2195,
+              "line": 2239,
               "column": 1
             }
           },
@@ -5847,7 +5959,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2213,
+              "line": 2257,
               "column": 1
             }
           },
@@ -5926,7 +6038,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentOccurrence",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2231,
+              "line": 2275,
               "column": 1
             }
           },
@@ -6013,7 +6125,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentWeight",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2249,
+              "line": 2293,
               "column": 1
             }
           },
@@ -6108,7 +6220,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermDirective",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2269,
+              "line": 2313,
               "column": 1
             }
           },
@@ -6179,7 +6291,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermEvaluatorMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2291,
+              "line": 2335,
               "column": 1
             }
           },
@@ -6226,7 +6338,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermEventInfo",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2307,
+              "line": 2351,
               "column": 1
             }
           },
@@ -6289,7 +6401,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermMetadataRegistry",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2317,
+              "line": 2361,
               "column": 1
             }
           },
@@ -6352,7 +6464,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermMultiplierMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2331,
+              "line": 2375,
               "column": 1
             }
           },
@@ -6503,7 +6615,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermVariantMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2345,
+              "line": 2389,
               "column": 1
             }
           },
@@ -6600,7 +6712,7 @@
             "source": {
               "identifier": "gammaloop-python::LogLevel",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2381,
+              "line": 2425,
               "column": 1
             }
           },
@@ -6630,7 +6742,37 @@
             "source": {
               "identifier": "gammaloop-python::atom_to_canonical_string",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2407,
+              "line": 2451,
+              "column": 1
+            }
+          },
+          "contract": {
+            "id": "contract",
+            "name": "contract",
+            "title": "contract",
+            "kind": "python-function",
+            "supported": true,
+            "required_features": [
+              "python",
+              "abi3",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Contract repeated tensor indices using Idenso's structural contraction.\n\nParameters\n----------\natom_str : str\n    Symbolica tensor expression whose repeated indices encode contractions.\n\nReturns\n-------\nstr\n    The contracted expression, with compatible vector pairs written as dots.\n\nRaises\n------\nException\n    If ``atom_str`` cannot be parsed or converted.\n\nExamples\n--------\nRewrite a contraction before passing it to an Idenso workflow:\n\n```python\ncontract(\"spenso::g(spenso::mink(4,mu),spenso::mink(4,mu))\")\n```"
+            },
+            "summary": "Contract repeated tensor indices using Idenso's structural contraction.",
+            "signature": "def contract(atom_str: str) -> str:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "gammaloop-python::contract",
+              "file": "docs/api/python/gammaloop-python.pyi",
+              "line": 2479,
               "column": 1
             }
           },
@@ -6660,37 +6802,7 @@
             "source": {
               "identifier": "gammaloop-python::evaluate_graph_overall_factor",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2435,
-              "column": 1
-            }
-          },
-          "to_dots": {
-            "id": "to_dots",
-            "name": "to_dots",
-            "title": "to_dots",
-            "kind": "python-function",
-            "supported": true,
-            "required_features": [
-              "python",
-              "abi3",
-              "python-stubs"
-            ],
-            "docs": {
-              "format": "python-docstring",
-              "body": "Rewrite a Symbolica tensor expression into Idenso dot-product notation.\n\nParameters\n----------\natom_str : str\n    Symbolica tensor expression whose repeated indices encode contractions.\n\nReturns\n-------\nstr\n    The equivalent expression using Idenso dot-product notation.\n\nRaises\n------\nException\n    If ``atom_str`` cannot be parsed or converted.\n\nExamples\n--------\nRewrite a contraction before passing it to an Idenso workflow:\n\n```python\nto_dots(\"p(mu) * q(mu)\")\n```"
-            },
-            "summary": "Rewrite a Symbolica tensor expression into Idenso dot-product notation.",
-            "signature": "def to_dots(atom_str: str) -> str:",
-            "since": null,
-            "keywords": [],
-            "params": [],
-            "returns": null,
-            "examples": [],
-            "members": [],
-            "source": {
-              "identifier": "gammaloop-python::to_dots",
-              "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2465,
+              "line": 2507,
               "column": 1
             }
           }

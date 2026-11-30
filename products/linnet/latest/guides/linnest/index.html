@@ -1,4 +1,901 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Half-edge graphs and subgraph-first algorithms — Build and draw with Linnest"><link rel="icon" type="image/svg+xml" href="../../assets/local-unitarity-light.svg"><link rel="icon" type="image/svg+xml" href="../../assets/local-unitarity-dark.svg" media="(prefers-color-scheme: dark)"><title>Linnet · Build and draw with Linnest</title><link rel="stylesheet" href="../../assets/site.css"><script defer src="../../assets/site.js"></script></head><body data-reference-language="" data-has-toc="true" data-docs-root="../../" data-search-index="../../../../../search-index.json" data-search-root="../../../../../"><a class="skip-link" href="#main-content">Skip to content</a><header class="site-header"><button class="header-button menu-button" type="button" data-menu-toggle aria-label="Open navigation" aria-controls="docs-sidebar" aria-expanded="false">☰</button><a class="site-brand" href="../../../../../"><span class="site-brand-mark">α</span><span class="site-brand-name">αLoop docs</span></a><div class="site-header-tools"><select class="product-select" data-product-select aria-label="Select project"><option value="../../../../gammaloop/latest/">GammaLoop</option><option value="../../../../linnet/latest/" selected>Linnet</option><option value="../../../../spenso/latest/">Spenso</option><option value="../../../../idenso/latest/">Idenso</option><option value="../../../../vakint/latest/">Vakint</option></select><button class="header-button" type="button" data-search-open aria-label="Search all documentation"><span class="header-search-label">Search</span> <span class="header-button-label">⌘K</span><span class="header-search-icon" aria-hidden="true">⌕</span></button><button class="header-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button></div></header><div class="docs-shell"><aside class="docs-sidebar" id="docs-sidebar" aria-label="Linnet manual"><section class="sidebar-group"><p class="sidebar-group-title">Start here</p><a class="sidebar-link" href="../../">Overview</a><a class="sidebar-link" href="../../quickstart/">Build your first Linnet graph</a></section><section class="sidebar-group"><p class="sidebar-group-title">Getting started</p><a class="sidebar-link" href="../../quickstart/rust/">Using Linnet from Rust</a><a class="sidebar-link" href="../../quickstart/python/">Using Linnet from Python</a><a class="sidebar-link" href="../../quickstart/typst/">Using Linnet from Typst</a></section><section class="sidebar-group"><p class="sidebar-group-title">Tutorial</p><a class="sidebar-link" href="../../tutorial/">Build and explore a graph</a></section><section class="sidebar-group"><p class="sidebar-group-title">Guides</p><a class="sidebar-link" href="../../guides/algorithms/">Graph algorithms</a><a class="sidebar-link" href="../../guides/dot-input/">DOT input and graph indices</a><a class="sidebar-link" href="../../playground/">Live Python playground</a><a class="sidebar-link" href="../../guides/python-rendering/">Rendering graphs from Python</a><a class="sidebar-link" href="../../guides/clinnet/">Clinnet DOT rendering</a><a class="sidebar-link" href="../../guides/linnest/" aria-current="page">Build and draw with Linnest</a></section><section class="sidebar-group"><p class="sidebar-group-title">Reference</p><a class="sidebar-link" href="../../reference/interfaces/">Rust, Python, and Typst interfaces</a><a class="sidebar-link" href="../../reference/">Reference overview</a><a class="sidebar-link" href="../../reference/python/">Python API</a><a class="sidebar-link" href="../../reference/rust/">Rust API</a></section><section class="sidebar-group"><p class="sidebar-group-title">Typst API</p><a class="sidebar-link" href="../../reference/typst/">Linnest Typst API</a><a class="sidebar-link" href="../../reference/typst/graph/">graph module</a><a class="sidebar-link" href="../../reference/typst/layout/">Layout functions</a><a class="sidebar-link" href="../../reference/typst/drawing/">Drawing functions</a><a class="sidebar-link" href="../../reference/typst/templates/">Domain styles and templates</a><a class="sidebar-link" href="../../reference/typst/subgraph/">subgraph module</a></section><section class="sidebar-group"><p class="sidebar-group-title">Version history</p><a class="sidebar-link" href="../../version-history/">Version history</a><a class="sidebar-link" href="../../version-history/linnet/">Linnet versions</a><a class="sidebar-link" href="../../version-history/clinnet/">Clinnet versions</a></section><section class="sidebar-group sidebar-developer-group"><p class="sidebar-group-title">For developers</p><a class="sidebar-link" href="../../../../../developers/">Architecture &amp; engineering notes</a></section><p class="sidebar-meta"><strong>Linnet</strong><br><code>latest</code><br><a href="../../manual.pdf">Download PDF</a></p></aside><main class="docs-main" id="main-content"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="../../">Linnet</a> / Guides / Build and draw with Linnest</nav><details class="docs-inline-toc"><summary>On this page</summary><nav aria-label="On this page"><a class="toc-link" data-level="2" href="#linnet">Linnet</a><a class="toc-link" data-level="2" href="#linnest">Linnest</a><a class="toc-link" data-level="3" href="#choose-an-import-path">Choose an import path</a><a class="toc-link" data-level="3" href="#minimal-build-example">Minimal Build Example</a><a class="toc-link" data-level="3" href="#graph-objects">Graph Objects</a><a class="toc-link" data-level="2" href="#continue-into-the-api">Continue into the API</a></nav></details><article class="docs-article"><h1 id="build-and-draw-with-linnest">Build and draw with Linnest</h1><p>Linnest is the Typst and WebAssembly interface to Linnet’s graph model, DOT parser, layout algorithms, graph queries, and generic drawing styles. This guide follows one graph from construction through layout and drawing; the separate <a href="../../reference/typst/">Typst API reference</a> carries the supported symbol inventory.</p><div>Choose the interface deliberately<br>Use Linnet’s Rust or Python interfaces for graph construction and algorithms in an application. Use Linnest when the graph, layout, or final drawing is owned by a Typst document.</div><h2 id="linnet">Linnet</h2><p>The <code>linnet</code> crate wrapped by this package is built around a half-edge graph data structure. This means that instead of a graph being represented as a set of nodes and edges, it is represented as a set of half-edges <math><mi>𝐻</mi></math>, and a set of vertices <math><mi>𝑉</mi></math>. The graph structure is then encoded through two maps. The first map, <math><mi>𝜕</mi><mo lspace="0.2777777777777778em" rspace="0.2777777777777778em">:</mo><mi>𝐻</mi><mo stretchy="false">⟶</mo><mi>𝑉</mi></math> maps each half-edge to its corresponding vertex. The preimage of any vertex <math><mi>𝑣</mi></math> is the set of half-edges that map to it, called the crown of <math><mi>𝑣</mi></math>. The second map, <math><mi>𝜄</mi><mo lspace="0.2777777777777778em" rspace="0.2777777777777778em">:</mo><mi>𝐻</mi><mo stretchy="false">⟶</mo><mi>𝐻</mi></math>, is an involution that <em>glues</em> half-edges together to form edges. If a half-edge is glued to itself, we call that an external half-edge. This means that linnet graphs are strictly more capable than normal edge and vertex graphs.</p><figure><svg style="overflow: visible; width: 8.141624464em; height: 11.115585519em; display: block" viewBox="0 0 89.557869107 122.27144071" width="89.557869107pt" height="122.27144071pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml"><g><path fill="none" stroke="#000000" stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(35.904103879 63.456794617)" d="M 0 0m 25.174791344 0c -8.385738359 2.184394396 -16.77736609 4.346131465 -25.174791344 6.485187486"/><path fill="none" stroke="#000000" stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(7.868794792 69.941982102)" d="M 0 0m 28.035309087 0c -9.338021791 2.378651923 -18.68316699 4.729245598 -28.035309087 7.051749228"/><path fill="none" stroke="#000000" stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(54.657686179 4.4)" d="M 0 0m 10.927945895 51.765326936c -3.642648632 -17.255108979 -7.285297263 -34.510217957 -10.927945895 -51.765326936"/><path fill="none" stroke="#000000" stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(68.655832394 67.587891479)" d="M 0 0c 5.500678904 16.761183077 11.001357809 33.522366154 16.502036713 50.283549231"/><path fill="#ffffff" fill-rule="nonzero" stroke="#000000" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(60.886210621 56.037604229)" d="M 0 0m 5.922792669 0c -3.26810223 0 -5.922792669 2.654690439 -5.922792669 5.922792669c 0 3.26810223 2.654690439 5.922792669 5.922792669 5.922792669c 3.26810223 0 5.922792669 -2.654690439 5.922792669 -5.922792669c 0 -3.26810223 -2.654690439 -5.922792669 -5.922792669 -5.922792669Z "/><path fill="none" transform="translate(64.08100329 58.143396898)" d="M 0 0h 5.456v 7.634h -5.456v -7.634Z "/><g transform="translate(64.081003235 58.143396898)"><g transform="matrix(1 0 0 -1 0 7.513)"><use xlink:href="#g872449AF1F67947276E21491694192C1" x="0" y="0" fill="#000000" fill-rule="nonzero"/></g></g><path fill="#ffffff" fill-rule="nonzero" stroke="#000000" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(4.4 75.657760182)" d="M 0 0m 1.76 0c -0.97113984 0 -1.76 0.78886016 -1.76 1.76c 0 0.97113984 0.78886016 1.76 1.76 1.76c 0.97113984 0 1.76 -0.78886016 1.76 -1.76c 0 -0.97113984 -0.78886016 -1.76 -1.76 -1.76Z "/></g><defs><symbol id="g872449AF1F67947276E21491694192C1" overflow="visible"><path d="M 0 0m 4.059 4.301c 0 -0.088 0.099 -0.231 0.275 -0.451c 0.176 -0.22 0.264 -0.473 0.264 -0.759c 0 -0.319 -0.154 -0.858 -0.473 -1.617c -0.231 -0.528 -0.759 -1.276 -1.408 -1.276c -0.506 0 -0.759 0.297 -0.759 0.902c 0 0.429 0.209 1.188 0.627 2.277c 0.088 0.231 0.132 0.418 0.132 0.55c 0 0.55 -0.374 0.935 -0.924 0.935c -0.484 0 -0.869 -0.275 -1.144 -0.825c -0.22 -0.451 -0.33 -0.737 -0.33 -0.88c 0 -0.099 0.055 -0.154 0.176 -0.154c 0.143 0 0.165 0.066 0.209 0.22c 0.253 0.88 0.605 1.32 1.056 1.32c 0.143 0 0.22 -0.099 0.22 -0.308c 0 -0.176 -0.055 -0.418 -0.176 -0.737c -0.407 -1.089 -0.616 -1.826 -0.616 -2.233c 0 -0.561 0.187 -0.946 0.561 -1.155c 0.297 -0.154 0.605 -0.231 0.924 -0.231c 0.979 0 1.661 1.056 1.947 1.903c 0.352 1.034 0.528 1.793 0.528 2.277c 0 0.539 -0.176 0.803 -0.517 0.803c -0.275 0 -0.572 -0.286 -0.572 -0.561Z "/></symbol></defs></svg></figure><p>Native half-edges also make subgraphs more granular because they can be encoded as sets of half-edges. This directly supports vertex-induced subgraphs: the union of the crowns of a set of vertices.</p><h2 id="linnest">Linnest</h2><p>Linnest is the Typst and WebAssembly interface to Linnet. It provides layout algorithms, DOT parsing, and selected graph algorithms without a separate runtime process.</p><p>Graphs can be constructed in two ways: parse a DOT string with <code>parse</code>:</p><pre><code data-lang="typ"><span class="syntax-keyword">#</span><span class="syntax-keyword">let</span> g <span class="syntax-keyword">=</span> <span class="syntax-call">parse</span>(<span class="syntax-string">"digraph { a -> b }"</span>)</code></pre><p>or build from edges and nodes with <code>build</code>, using a Fletcher-inspired syntax:</p><pre><code data-lang="typ"><span class="syntax-keyword">#</span><span class="syntax-keyword">let</span> g <span class="syntax-keyword">=</span> <span class="syntax-call">build</span>({
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Half-edge graphs and subgraph-first algorithms — Build and draw with Linnest"><link rel="icon" type="image/svg+xml" href="../../assets/local-unitarity-light.svg"><link rel="icon" type="image/svg+xml" href="../../assets/local-unitarity-dark.svg" media="(prefers-color-scheme: dark)"><title>Linnet · Build and draw with Linnest</title><link rel="stylesheet" href="../../assets/site.css"><script defer src="../../assets/site.js"></script></head><body data-reference-language="" data-has-toc="true" data-docs-root="../../" data-search-index="../../../../../search-index.json" data-search-root="../../../../../"><a class="skip-link" href="#main-content">Skip to content</a><header class="portal-header site-header"><a class="portal-brand" href="../../../../../" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="../../assets/alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="../../assets/alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary"><a href="../../../../../libraries/" aria-current="page">Documentation</a><a href="https://alphal00p.github.io/gammabench/ci-history/">Benchmarks</a><a href="../../../../../about/">About</a><a href="../../../../../people/">People</a><a href="../../../../../talks/">Talks</a><a href="../../../../../publications/">Publications</a></nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header><div class="docs-local-bar"><span>Linnet · latest</span><button class="menu-button" type="button" data-menu-toggle aria-controls="docs-sidebar" aria-expanded="false" aria-label="Open documentation contents">Contents ⌄</button></div><div class="docs-shell"><aside class="docs-sidebar" id="docs-sidebar" aria-label="Linnet manual"><div class="sidebar-project"><label for="project-select">Project</label><select id="project-select" class="product-select" data-product-select aria-label="Select project"><option value="../../../../gammaloop/latest/">GammaLoop</option><option value="../../../../linnet/latest/" selected>Linnet</option><option value="../../../../spenso/latest/">Spenso</option><option value="../../../../idenso/latest/">Idenso</option><option value="../../../../vakint/latest/">Vakint</option><option value="../../../../feynkit/latest/">FeynKit</option></select><span>latest</span></div><section class="sidebar-group"><p class="sidebar-group-title">Start here</p><a class="sidebar-link" href="../../">Overview</a><a class="sidebar-link" href="../../quickstart/">Build your first Linnet graph</a><a class="sidebar-link" href="../../quickstart/rust/">Using Linnet from Rust</a><a class="sidebar-link" href="../../quickstart/python/">Using Linnet from Python</a><a class="sidebar-link" href="../../quickstart/typst/">Using Linnet from Typst</a></section><section class="sidebar-group"><p class="sidebar-group-title">Tutorial</p><a class="sidebar-link" href="../../tutorial/">Build and explore a graph</a></section><section class="sidebar-group"><p class="sidebar-group-title">Guides</p><a class="sidebar-link" href="../../guides/algorithms/">Graph algorithms</a><a class="sidebar-link" href="../../guides/dot-input/">DOT input and graph indices</a><a class="sidebar-link" href="../../playground/">Live Python playground</a><a class="sidebar-link" href="../../guides/python-rendering/">Rendering graphs from Python</a><a class="sidebar-link" href="../../guides/clinnet/">Clinnet DOT rendering</a><a class="sidebar-link" href="../../guides/linnest/" aria-current="page">Build and draw with Linnest</a></section><section class="sidebar-group"><p class="sidebar-group-title">Reference</p><a class="sidebar-link" href="../../reference/interfaces/">Rust, Python, and Typst interfaces</a><a class="sidebar-link" href="../../reference/">Reference overview</a><a class="sidebar-link" href="../../reference/python/">Python API</a><a class="sidebar-link" href="../../reference/rust/">Rust API</a></section><section class="sidebar-group"><p class="sidebar-group-title">Typst API</p><a class="sidebar-link" href="../../reference/typst/">Linnest Typst API</a><a class="sidebar-link" href="../../reference/typst/graph/">graph module</a><a class="sidebar-link" href="../../reference/typst/layout/">Layout functions</a><a class="sidebar-link" href="../../reference/typst/drawing/">Drawing functions</a><a class="sidebar-link" href="../../reference/typst/templates/">Domain styles and templates</a><a class="sidebar-link" href="../../reference/typst/subgraph/">subgraph module</a></section><section class="sidebar-group"><p class="sidebar-group-title">Version history</p><a class="sidebar-link" href="../../version-history/">Version history</a><a class="sidebar-link" href="../../version-history/linnet/">Linnet versions</a><a class="sidebar-link" href="../../version-history/clinnet/">Clinnet versions</a></section><section class="sidebar-group sidebar-developer-group"><p class="sidebar-group-title">For developers</p><a class="sidebar-link" href="../../../../../developers/">Architecture &amp; engineering notes</a></section><p class="sidebar-meta"><strong>Linnet</strong><br><code>latest</code><br><a href="../../manual.pdf">Download PDF</a></p></aside><main class="docs-main" id="main-content"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="../../">Linnet</a> / Guides / Build and draw with Linnest</nav><details class="docs-inline-toc"><summary>On this page</summary><nav aria-label="On this page"><a class="toc-link" data-level="2" href="#linnet">Linnet</a><a class="toc-link" data-level="2" href="#linnest">Linnest</a><a class="toc-link" data-level="3" href="#choose-an-import-path">Choose an import path</a><a class="toc-link" data-level="3" href="#minimal-build-example">Minimal Build Example</a><a class="toc-link" data-level="3" href="#graph-objects">Graph Objects</a><a class="toc-link" data-level="2" href="#continue-into-the-api">Continue into the API</a></nav></details><article class="docs-article"><h1 id="build-and-draw-with-linnest">Build and draw with Linnest</h1><p>Linnest is the Typst and WebAssembly interface to Linnet’s graph model, DOT parser, layout algorithms, graph queries, and generic drawing styles. This guide follows one graph from construction through layout and drawing; the separate <a href="../../reference/typst/">Typst API reference</a> carries the supported symbol inventory.</p><div>Choose the interface deliberately<br>Use Linnet’s Rust or Python interfaces for graph construction and algorithms in an application. Use Linnest when the graph, layout, or final drawing is owned by a Typst document.</div><h2 id="linnet">Linnet</h2><p>The <code>linnet</code> crate wrapped by this package is built around a half-edge graph data structure. This means that instead of a graph being represented as a set of nodes and edges, it is represented as a set of half-edges <math><mi>𝐻</mi></math>, and a set of vertices <math><mi>𝑉</mi></math>. The graph structure is then encoded through two maps. The first map, <math><mi>𝜕</mi><mo lspace="0.2777777777777778em" rspace="0.2777777777777778em">:</mo><mi>𝐻</mi><mo stretchy="false">⟶</mo><mi>𝑉</mi></math> maps each half-edge to its corresponding vertex. The preimage of any vertex <math><mi>𝑣</mi></math> is the set of half-edges that map to it, called the crown of <math><mi>𝑣</mi></math>. The second map, <math><mi>𝜄</mi><mo lspace="0.2777777777777778em" rspace="0.2777777777777778em">:</mo><mi>𝐻</mi><mo stretchy="false">⟶</mo><mi>𝐻</mi></math>, is an involution that <em>glues</em> half-edges together to form edges. If a half-edge is glued to itself, we call that an external half-edge. This means that linnet graphs are strictly more capable than normal edge and vertex graphs.</p><figure><svg data-linnet-interactive="true" style="overflow: visible; width: 8.333477209em; height: 10.939537822em; display: block" viewBox="0 0 91.668249302 120.334916046" width="91.668249302pt" height="120.334916046pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml"><g><path fill="none" stroke="#000000" stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(35.311861991 63.082446368)" d="M 0 0m 24.689320597 0c -8.229595467 2.721688844 -16.459369017 5.442839195 -24.689320597 8.163451035"/><path fill="none" stroke="#000000" stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(7.831731349 71.245897404)" d="M 0 0m 27.480130642 0c -9.159823065 3.028003609 -18.319866637 6.055340135 -27.480130642 9.082009554"/><path fill="none" stroke="#000000" stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(50.359256561 4.4)" d="M 0 0m 13.728057801 51.102811599c -4.576019267 -17.034270533 -9.152038534 -34.068541066 -13.728057801 -51.102811599"/><path fill="none" stroke="#000000" stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(67.802694691 66.730290229)" d="M 0 0m 0 0c 6.488518204 16.401541939 12.977036408 32.803083878 19.465554611 49.204625817"/><path fill="#ffffff" fill-rule="nonzero" stroke="#000000" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(59.701118598 55.300013943)" d="M 0 0m 5.922792669 0c -3.26810223 0 -5.922792669 2.654690439 -5.922792669 5.922792669c 0 3.26810223 2.654690439 5.922792669 5.922792669 5.922792669c 3.26810223 0 5.922792669 -2.654690439 5.922792669 -5.922792669c 0 -3.26810223 -2.654690439 -5.922792669 -5.922792669 -5.922792669Z "/><g transform="translate(62.895911212 57.405806612)"><g transform="matrix(1 0 0 -1 0 7.513)"><use xlink:href="#g872449AF1F67947276E21491694192C1" x="0" y="0" fill="#000000" fill-rule="nonzero"/></g></g><path fill="#ffffff" fill-rule="nonzero" stroke="#000000" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(4.4 79.12026035)" d="M 0 0m 1.76 0c -0.97113984 0 -1.76 0.78886016 -1.76 1.76c 0 0.97113984 0.78886016 1.76 1.76 1.76c 0.97113984 0 1.76 -0.78886016 1.76 -1.76c 0 -0.97113984 -0.78886016 -1.76 -1.76 -1.76Z "/><g transform="translate(56.001182574 59.082446353)"><g><a   role="button" tabindex="0" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(52.741266475 60.160533384)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(49.481331749 61.238564084)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(46.221378395 62.316538453)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(42.961406414 63.394456491)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(42.961406414 63.394456491)"><g><a   role="button" tabindex="0" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(40.049042602 64.357384153)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(37.136663924 65.320266857)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(34.224270382 66.283104602)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(31.311861976 67.245897389)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(31.311861976 67.245897389)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(29.916563157 67.707141826)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(29.916563157 67.707141826)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(26.656567483 68.784755164)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(23.39655319 69.862312171)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(20.136520278 70.939812848)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(16.876468748 72.017257193)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(16.876468748 72.017257193)"><g><a   role="button" tabindex="0" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(13.615356306 73.094989654)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(10.354225235 74.172665748)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(7.093075536 75.250285473)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(3.831907211 76.32784883)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-b&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(60.087314347 51.502811584)"><g><a   role="button" tabindex="0" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(59.229697245 48.310324649)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(58.372080143 45.117837714)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(57.514463041 41.925350779)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(56.65684594 38.732863844)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(56.65684594 38.732863844)"><g><a   role="button" tabindex="0" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(55.798455816 35.537499329)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(54.940065693 32.342134814)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(54.081675569 29.146770299)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(53.223285446 25.951405784)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(53.223285446 25.951405784)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(52.364895323 22.75604127)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(51.506505199 19.560676755)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(50.648115076 16.36531224)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(49.789724952 13.169947725)"><g><a   role="button" tabindex="-1" aria-label="Edge 1" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:1,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(49.789724952 13.169947725)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(48.932107851 9.97746079)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(48.074490749 6.784973855)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(47.216873647 3.59248692)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(46.359256546 0.399999985)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 2" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:1,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:2,&quot;name&quot;:&quot;in-a1&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(63.802694676 62.730290214)"><g><a   role="button" tabindex="0" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(65.01874379 65.804193981)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(66.234792904 68.878097747)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(67.450842019 71.952001514)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(68.666891133 75.025905281)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(68.666891133 75.025905281)"><g><a   role="button" tabindex="0" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(69.884036345 78.102579741)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(71.101181557 81.179254202)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(72.318326769 84.255928662)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(73.535471982 87.332603123)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(73.535471982 87.332603123)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(74.752617194 90.409277583)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(75.969762406 93.485952043)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(77.186907618 96.562626504)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(78.40405283 99.639300964)"><g><a   role="button" tabindex="-1" aria-label="Edge 2" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="2" data-linnet-detail="{&quot;edge&quot;:2,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Edge 2</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(78.40405283 99.639300964)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(79.620101945 102.713204731)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(80.836151059 105.787108498)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(82.052200173 108.861012264)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(83.268249287 111.934916031)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 3" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="3" data-linnet-detail="{&quot;edge&quot;:2,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:3,&quot;name&quot;:&quot;in-a2&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:null,&quot;sink&quot;:null,&quot;source&quot;:0}"><title>Half-edge 3</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(59.701118567 55.300013912)"><g><a   role="button" tabindex="0" aria-label="Node 0" aria-pressed="false" data-linnet-kind="node" data-linnet-id="0" data-linnet-detail="{&quot;edges&quot;:[0,1,2],&quot;name&quot;:&quot;a&quot;}"><title>Node 0</title><rect width="11.845585338" height="11.845585338" fill="transparent" stroke="none"/></a></g></g><g transform="translate(1.159999995 75.880260345)"><g><a   role="button" tabindex="0" aria-label="Node 1" aria-pressed="false" data-linnet-kind="node" data-linnet-id="1" data-linnet-detail="{&quot;edges&quot;:[0],&quot;name&quot;:&quot;b&quot;}"><title>Node 1</title><rect width="10" height="10" fill="transparent" stroke="none"/></a></g></g></g><defs><symbol id="g872449AF1F67947276E21491694192C1" overflow="visible"><path d="M 0 0m 4.059 4.301c 0 -0.088 0.099 -0.231 0.275 -0.451c 0.176 -0.22 0.264 -0.473 0.264 -0.759c 0 -0.319 -0.154 -0.858 -0.473 -1.617c -0.231 -0.528 -0.759 -1.276 -1.408 -1.276c -0.506 0 -0.759 0.297 -0.759 0.902c 0 0.429 0.209 1.188 0.627 2.277c 0.088 0.231 0.132 0.418 0.132 0.55c 0 0.55 -0.374 0.935 -0.924 0.935c -0.484 0 -0.869 -0.275 -1.144 -0.825c -0.22 -0.451 -0.33 -0.737 -0.33 -0.88c 0 -0.099 0.055 -0.154 0.176 -0.154c 0.143 0 0.165 0.066 0.209 0.22c 0.253 0.88 0.605 1.32 1.056 1.32c 0.143 0 0.22 -0.099 0.22 -0.308c 0 -0.176 -0.055 -0.418 -0.176 -0.737c -0.407 -1.089 -0.616 -1.826 -0.616 -2.233c 0 -0.561 0.187 -0.946 0.561 -1.155c 0.297 -0.154 0.605 -0.231 0.924 -0.231c 0.979 0 1.661 1.056 1.947 1.903c 0.352 1.034 0.528 1.793 0.528 2.277c 0 0.539 -0.176 0.803 -0.517 0.803c -0.275 0 -0.572 -0.286 -0.572 -0.561Z "/></symbol></defs><style>svg[data-linnet-interactive] {
+  display: block;
+  --linnet-paper: #ffffff;
+  --linnet-ink: #000000;
+  --linnet-neutral: #333333;
+  --linnet-selection: #c18a18;
+  --linnet-panel-bg: #fffdf9;
+  --linnet-panel-ink: #302c35;
+  max-width: 100%;
+  height: auto;
+}
+@media (prefers-color-scheme: dark) {
+  svg[data-linnet-interactive] {
+    --linnet-paper: #1c2025;
+    --linnet-ink: #e6ebf1;
+    --linnet-neutral: #b4bdc9;
+    --linnet-selection: #ffd166;
+    --linnet-panel-bg: #25212b;
+    --linnet-panel-ink: #f5eff8;
+  }
+}
+svg[data-linnet-interactive][data-theme="dark"] {
+  --linnet-paper: #1c2025;
+  --linnet-ink: #e6ebf1;
+  --linnet-neutral: #b4bdc9;
+  --linnet-selection: #ffd166;
+  --linnet-panel-bg: #25212b;
+  --linnet-panel-ink: #f5eff8;
+}
+svg[data-linnet-interactive][data-theme="light"] {
+  --linnet-paper: #ffffff;
+  --linnet-ink: #000000;
+  --linnet-neutral: #333333;
+  --linnet-selection: #c18a18;
+  --linnet-panel-bg: #fffdf9;
+  --linnet-panel-ink: #302c35;
+}
+svg[data-linnet-interactive] .linnet-viewport,
+svg[data-linnet-interactive] .linnet-pan-surface {
+  cursor: grab;
+  touch-action: none;
+  overflow: hidden;
+}
+svg[data-linnet-interactive] .linnet-pan-surface {
+  fill: transparent;
+  pointer-events: all;
+}
+/* SVG's default focus ring follows descendant bounds and can move on zoom.
+   Mark the fixed viewport instead, without obscuring the drawing. */
+svg[data-linnet-interactive] .linnet-viewport:focus { outline: none; }
+svg[data-linnet-interactive]:has(.linnet-viewport:focus-visible) .linnet-pan-surface {
+  stroke: var(--linnet-selection);
+  stroke-opacity: .5;
+  stroke-width: 1;
+}
+svg[data-linnet-interactive] .linnet-viewport.linnet-panning,
+svg[data-linnet-interactive] .linnet-panning [data-linnet-kind] {
+  cursor: grabbing;
+}
+svg[data-linnet-interactive] .linnet-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  height: 26px;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--linnet-panel-bg) 90%, transparent);
+  color: var(--linnet-panel-ink);
+  font: 12px/1.4 system-ui, sans-serif;
+  pointer-events: auto;
+}
+svg[data-linnet-interactive] .linnet-toolbar output {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+}
+svg[data-linnet-interactive] foreignObject:has(.linnet-toolbar) {
+  overflow: visible;
+  pointer-events: none;
+}
+svg[data-linnet-interactive] .linnet-navigation-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  cursor: help;
+  color: color-mix(in srgb, var(--linnet-panel-ink) 65%, var(--linnet-panel-bg));
+}
+svg[data-linnet-interactive] .linnet-navigation-help::before {
+  content: 'i';
+  width: 14px;
+  height: 14px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  text-align: center;
+  font: bold 11px/14px serif;
+}
+svg[data-linnet-interactive] .linnet-navigation-help:focus-visible {
+  outline: 2px solid var(--linnet-selection);
+}
+svg[data-linnet-interactive] .linnet-navigation-hint {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: var(--linnet-hint-width);
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--linnet-panel-ink) 20%, transparent);
+  border-radius: 4px;
+  background: var(--linnet-panel-bg);
+  color: var(--linnet-panel-ink);
+  box-shadow: 0 2px 8px #00000014;
+}
+svg[data-linnet-interactive] .linnet-navigation-help:is(:hover, :focus) .linnet-navigation-hint {
+  display: block;
+}
+svg[data-linnet-interactive] [data-linnet-kind] {
+  cursor: pointer;
+  outline: none;
+}
+svg[data-linnet-interactive] [data-linnet-kind] rect {
+  pointer-events: all;
+  fill: transparent;
+}
+svg[data-linnet-interactive] [data-linnet-kind="node"][data-linnet-active] rect,
+svg[data-linnet-interactive] [data-linnet-kind="node"]:focus-visible rect {
+  fill: var(--linnet-selection);
+  fill-opacity: .15;
+}
+svg[data-linnet-interactive] [data-linnet-kind="node"][aria-pressed="true"] rect {
+  fill: var(--linnet-selection);
+  fill-opacity: .3;
+}
+svg[data-linnet-interactive] [data-linnet-kind="node"] rect { rx: 50%; }
+svg[data-linnet-interactive] .linnet-edge-highlight {
+  color: var(--linnet-selection);
+  opacity: .2;
+  pointer-events: none;
+}
+svg[data-linnet-interactive] .linnet-edge-highlight[data-selected] { opacity: .3; }
+svg[data-linnet-interactive] .linnet-inspector {
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--linnet-selection) 65%, transparent);
+  border-radius: 8px;
+  background: var(--linnet-panel-bg);
+  color: var(--linnet-panel-ink);
+  font: 12px/1.4 system-ui, sans-serif;
+  box-shadow: 0 2px 8px #00000014;
+  overflow: visible;
+}
+svg[data-linnet-interactive] .linnet-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+svg[data-linnet-interactive] .linnet-inspector-header strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+svg[data-linnet-interactive] .linnet-inspector-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+svg[data-linnet-interactive] .linnet-inspector-details > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+svg[data-linnet-interactive] .linnet-inspector button {
+  border: 0;
+  padding: 0 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+svg[data-linnet-interactive] .linnet-inspector-properties {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 10px 0 0;
+}
+svg[data-linnet-interactive] .linnet-inspector-properties dt {
+  /* WebKit misplaces opacity layers inside SVG foreignObject. Use text color
+     for muted labels so they stay in the same painting context as the values. */
+  color: color-mix(in srgb, var(--linnet-panel-ink) 70%, var(--linnet-panel-bg));
+}
+svg[data-linnet-interactive] .linnet-inspector-properties dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+svg[data-linnet-interactive] .linnet-inspector-construction {
+  margin-top: 7px;
+}
+svg[data-linnet-interactive] .linnet-inspector-construction > span {
+  font-size: 10px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--linnet-panel-ink) 70%, var(--linnet-panel-bg));
+}
+svg[data-linnet-interactive] .linnet-inspector code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--linnet-panel-ink) 6%, transparent);
+  font-size: 11px;
+}
+svg[data-linnet-interactive] .linnet-inspector-shortcuts {
+  margin-top: 6px;
+  font-size: 10px;
+  color: color-mix(in srgb, var(--linnet-panel-ink) 65%, var(--linnet-panel-bg));
+}
+
+/* Neutral default paints follow the existing notebook theme bridge. Domain
+   palettes have higher specificity; SVG attributes retain light export colors. */
+:where(svg[data-linnet-interactive]) [fill="#ffffff"] { fill: var(--linnet-paper); }
+:where(svg[data-linnet-interactive]) [fill="#000000"] { fill: var(--linnet-ink); }
+:where(svg[data-linnet-interactive]) [stroke="#000000"] { stroke: var(--linnet-ink); }
+:where(svg[data-linnet-interactive]) [fill="#333333"] { fill: var(--linnet-neutral); }
+:where(svg[data-linnet-interactive]) [stroke="#333333"] { stroke: var(--linnet-neutral); }
+</style><script><![CDATA[(() => {
+  /* Scope state to the SVG: identical graph IDs can occur in several outputs.
+     Use block comments because notebook iframe wrappers may flatten newlines. */
+  for (const svg of document.querySelectorAll('svg[data-linnet-interactive]')) {
+    if (svg.linnetSelection !== undefined) continue;
+    /* Composite channels own fixed viewports; only their parent controls size. */
+    const embedded = !!svg.parentElement?.closest('svg');
+    const targets = [...svg.querySelectorAll('[data-linnet-kind]')];
+    const selected = { node: new Set(), edge: new Set(), halfedge: new Set() };
+    const edgeHighlights = new Map();
+    const selection = () => ({
+      nodes: [...selected.node].sort((a, b) => a - b),
+      edges: [...selected.edge].sort((a, b) => a - b),
+      half_edges: [...selected.halfedge].sort((a, b) => a - b),
+    });
+    Object.defineProperty(svg, 'linnetSelection', { get: selection });
+    const bounds = svg.viewBox.baseVal;
+    const box = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+    /* SVG lengths resolve pt/mm to CSS pixels. Read the authored width before
+       replacing it with the responsive viewer width. */
+    const authoredScale = embedded ? 1 : svg.width.baseVal.value / box.width;
+    /* Enlarge small standalone diagrams to a readable notebook baseline.
+       This is 100% for zoom/reset; fixed and embedded views keep their own
+       authored scale. Bound enlargement independently of the column width. */
+    const previewScale = embedded || Number(svg.dataset.linnetViewportHeight) > 0 ? 1
+      : Math.max(1, Math.min(2.25, 450 / (box.width * authoredScale), 300 / (box.height * authoredScale)));
+    const naturalScale = authoredScale * previewScale;
+    let scale = 1;
+    let fitted = true;
+    let pinned = false;
+    let hoverDismissed = false;
+    let dragging = false;
+    let suppressClick = false;
+    let inspected;
+    let resize;
+    let resizeFrame = () => {};
+    let closePopup = () => {};
+    let syncPopupTheme = () => {};
+    const lifecycle = new AbortController();
+    const frames = [];
+
+    /* Notebook components can put their iframe inside a shadow root or slot.
+       Follow that rendered ancestry to reach the actual theme/scroll owner. */
+    const parent = element => {
+      const container = element.assignedSlot || element.parentElement || element.getRootNode().host;
+      if (container) return container;
+      try { return element.ownerDocument.defaultView.frameElement; }
+      catch (_) { return null; }
+    };
+    const theme = () => {
+      /* Marimo executes scripted HTML in an iframe. Read its notebook theme
+         when accessible; standalone SVGs retain the system color preference. */
+      let element = parent(svg);
+      while (element) {
+        const explicit = element.getAttribute('data-theme');
+        const jupyter = element.getAttribute('data-jp-theme-light');
+        if (explicit === 'dark' || explicit === 'light') return explicit;
+        if (jupyter !== null) return jupyter === 'true' ? 'light' : 'dark';
+        if (element.classList.contains('dark')) return 'dark';
+        if (element.classList.contains('light')) return 'light';
+        element = parent(element);
+      }
+      return null;
+    };
+    const syncHost = () => {
+      if (!svg.isConnected || frames.some(frame => !frame.isConnected)
+          || frames[0] && frames[0].contentDocument !== document) {
+        closePopup();
+        lifecycle.abort();
+        observer.disconnect();
+        if (resize) resize.disconnect();
+        return;
+      }
+      for (let ancestor = parent(svg); ancestor; ancestor = parent(ancestor)) {
+        /* Reserve notebook scrollbars in both inline and iframe displays.
+           Opening the inspector must not move the hovered target sideways:
+           otherwise pointerout closes it and pointerover immediately reopens it.
+           Hosts may enable scrolling after mounting, or replace inline styles. */
+        const style = ancestor.ownerDocument.defaultView.getComputedStyle(ancestor);
+        if (['auto', 'scroll'].includes(style.overflowY) && style.scrollbarGutter === 'auto') {
+          ancestor.style.scrollbarGutter = 'stable';
+        }
+      }
+      const value = theme();
+      if (value) svg.setAttribute('data-theme', value);
+      else svg.removeAttribute('data-theme');
+      syncPopupTheme();
+      try {
+        const frame = window.frameElement;
+        if (frame && frame.parentElement && document.body) {
+          const style = frame.ownerDocument.defaultView.getComputedStyle(frame.parentElement);
+          if (document.body.style.color !== style.color) document.body.style.color = style.color;
+          if (document.body.style.fontFamily !== style.fontFamily) document.body.style.fontFamily = style.fontFamily;
+          /* Browsers paint an opaque canvas when an iframe's declared scheme
+             differs from its document, even when both backgrounds are transparent. */
+          const scheme = frame.ownerDocument.defaultView.getComputedStyle(frame).colorScheme;
+          if (document.documentElement.style.colorScheme !== scheme) document.documentElement.style.colorScheme = scheme;
+        }
+      } catch (_) { /* Cross-origin embeddings retain their own text styling. */ }
+    };
+    const observer = new MutationObserver(syncHost);
+    syncHost();
+    let ancestor = parent(svg);
+    while (ancestor) {
+      if (ancestor.localName === 'iframe') frames.push(ancestor);
+      observer.observe(ancestor, { attributes: true, childList: true, attributeFilter: ['class', 'style', 'data-theme', 'data-jp-theme-light'] });
+      ancestor = parent(ancestor);
+    }
+    try {
+      const frame = window.frameElement;
+      if (frame && document.body && !svg.closest('[data-linnet-frame-owner]')) {
+        /* A graph-only notebook frame needs no second browser body inset.
+           Leave authored page margins and surrounding notebook padding alone. */
+        const roots = [...document.body.children].filter(element => !['style', 'script', 'link'].includes(element.localName));
+        if (roots.length === 1 && (roots[0] === svg || roots[0].localName === 'figure' && roots[0].contains(svg))
+          && getComputedStyle(document.body).margin === '8px') document.body.style.margin = '0';
+        /* Measure content rather than the viewport: Marimo's own iframe
+           observer grows outputs but deliberately does not shrink them. */
+        document.documentElement.style.overflow = 'hidden';
+        frame.style.display = 'block';
+        resizeFrame = () => {
+          if (!svg.isConnected) { resize.disconnect(); return; }
+          const style = getComputedStyle(document.body);
+          const contents = document.createRange();
+          contents.selectNodeContents(document.body);
+          const bottom = contents.getBoundingClientRect().bottom + window.scrollY;
+          const height = Math.ceil(bottom + parseFloat(style.paddingBottom) + parseFloat(style.marginBottom));
+          frame.style.height = height + 'px';
+        };
+        resize = new ResizeObserver(resizeFrame);
+        resize.observe(document.body);
+        resize.observe(svg);
+      }
+    } catch (_) { /* The embedding controls sizing across origins. */ }
+
+    const html = (tag, text) => {
+      const element = document.createElementNS('http://www.w3.org/1999/xhtml', tag);
+      if (text !== undefined) element.textContent = text;
+      return element;
+    };
+    const svgElement = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
+    /* Keep the drawing in its own camera. Inspector and controls use CSS-pixel
+       coordinates, so zooming never scales their text or changes the notebook height. */
+    const viewport = svgElement('svg');
+    viewport.classList.add('linnet-viewport');
+    viewport.setAttribute('tabindex', '0');
+    viewport.setAttribute('role', 'group');
+    viewport.setAttribute('aria-label', 'Graph. Drag to pan; plus or minus to zoom; zero to fit.');
+    for (const child of [...svg.children]) {
+      if (!['style', 'script', 'defs', 'title', 'desc'].includes(child.localName)) viewport.append(child);
+    }
+    const panSurface = svgElement('rect');
+    panSurface.classList.add('linnet-pan-surface');
+    svg.append(panSurface, viewport);
+    const camera = { ...box };
+    const toolbar = svgElement('foreignObject');
+    const controls = html('div');
+    controls.className = 'linnet-toolbar';
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', 'Graph navigation');
+    const zoomLabel = html('output');
+    zoomLabel.setAttribute('aria-label', 'Graph zoom');
+    const paintCamera = () => {
+      viewport.setAttribute('viewBox', `${camera.x} ${camera.y} ${camera.width} ${camera.height}`);
+      zoomLabel.textContent = `${Math.round(100 * scale)}%`;
+      schedulePopupPosition();
+    };
+    const zoom = (factor, anchor = { x: camera.x + camera.width / 2, y: camera.y + camera.height / 2 }) => {
+      const next = Math.max(Math.min(.25, fitScale()), Math.min(20, scale * factor));
+      const ratio = scale / next;
+      scale = next;
+      fitted = false;
+      camera.x = anchor.x + (camera.x - anchor.x) * ratio;
+      camera.y = anchor.y + (camera.y - anchor.y) * ratio;
+      camera.width *= ratio;
+      camera.height *= ratio;
+      paintCamera();
+    };
+    const fitScale = () => Math.min(1,
+      viewport.width.baseVal.value / (box.width * naturalScale),
+      viewport.height.baseVal.value / (box.height * naturalScale));
+    const reset = () => { fitted = true; layout(); };
+    controls.append(zoomLabel);
+    const help = html('span');
+    help.className = 'linnet-navigation-help';
+    help.tabIndex = 0;
+    help.setAttribute('role', 'img');
+    const shortcuts = 'Drag to pan · Ctrl/⌘ + scroll or +/− to zoom · 0 to fit · 100% = default size';
+    help.setAttribute('aria-label', shortcuts);
+    const hint = html('span', shortcuts);
+    hint.className = 'linnet-navigation-hint';
+    hint.setAttribute('aria-hidden', 'true');
+    help.append(hint);
+    controls.append(help);
+    toolbar.append(controls);
+    /* Use the accessible notebook document's top layer. Neither SVG bounds
+       nor a notebook scroll pane should clip details or change graph geometry.
+       Opaque sandbox frames keep their popup in their own document. */
+    const popupDocument = frames.at(-1)?.ownerDocument || document;
+    const panel = html('div');
+    panel.className = 'linnet-inspector-popup';
+    panel.setAttribute('popover', 'manual');
+    panel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;'
+      + 'background:transparent;width:320px;max-width:calc(100vw - 16px);overflow:visible;';
+    const popupRoot = panel.attachShadow({mode:'open'});
+    const popupStyle = html('style');
+    /* The SVG stylesheet remains the sole owner of inspector styling. Copy
+       its rules into the portal's shadow root, without notebook CSS resets. */
+    const prefix = 'svg[data-linnet-interactive] ';
+    const inspectorRules = new Set();
+    for (const sheet of document.styleSheets) {
+      let rules;
+      try { rules = sheet.cssRules; } catch (_) { continue; }
+      for (const rule of rules) {
+        if (rule.selectorText?.startsWith(prefix + '.linnet-inspector'))
+          inspectorRules.add(rule.cssText.replaceAll(prefix, ''));
+      }
+    }
+    popupStyle.textContent = [...inspectorRules].join('\n');
+    const content = html('div');
+    content.className = 'linnet-inspector';
+    content.style.cssText = 'max-height:calc(100vh - 16px);overflow:auto;text-align:left;';
+    popupRoot.append(popupStyle, content);
+    svg.append(toolbar);
+    let anchor = {x:.5, y:.5};
+    let positionFrame;
+    const positionPopup = () => {
+      positionFrame = null;
+      if (!panel.isConnected || !inspected?.isConnected) return;
+      const target = inspected.getBoundingClientRect();
+      let x = target.left + anchor.x * target.width;
+      let y = target.top + anchor.y * target.height;
+      for (const frame of frames) {
+        const rect = frame.getBoundingClientRect();
+        const sx = rect.width / frame.offsetWidth, sy = rect.height / frame.offsetHeight;
+        x = rect.left + (frame.clientLeft + x) * sx;
+        y = rect.top + (frame.clientTop + y) * sy;
+      }
+      const view = popupDocument.defaultView;
+      const width = panel.offsetWidth, height = panel.offsetHeight;
+      const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
+      panel.style.left = Math.max(8, Math.min(right - width,
+        x + 12 + width <= right ? x + 12 : x - width - 12)) + 'px';
+      panel.style.top = Math.max(8, Math.min(bottom - height,
+        y + 12 + height <= bottom ? y + 12 : y - height - 12)) + 'px';
+    };
+    const schedulePopupPosition = () => {
+      if (!panel.isConnected || positionFrame) return;
+      positionFrame = requestAnimationFrame(positionPopup);
+    };
+    syncPopupTheme = () => {
+      const style = getComputedStyle(svg);
+      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink'])
+        panel.style.setProperty(name, style.getPropertyValue(name));
+    };
+    const rememberAnchor = (target, event) => {
+      const rect = target.getBoundingClientRect();
+      anchor = event?.type.startsWith('pointer') || event?.type === 'click' && event.detail > 0
+        ? {x:(event.clientX - rect.left) / (rect.width || 1), y:(event.clientY - rect.top) / (rect.height || 1)}
+        : {x:.5, y:.5};
+    };
+    /* An SVG document has no HTML body. A zero-sized foreignObject supplies
+       the HTML mounting context; the popover still paints in the top layer. */
+    const popupMount = popupDocument.body || svg.appendChild(svgElement('foreignObject'));
+    const close = event => {
+      /* Removing a pinned popup can expose a hit target under its Close
+         button. Resume previews on pointer motion, not that synthetic enter. */
+      if (event?.type === 'click' || event?.type === 'keydown') hoverDismissed = true;
+      if (panel.matches(':popover-open')) panel.hidePopover();
+      panel.remove();
+      content.replaceChildren();
+      cancelAnimationFrame(positionFrame);
+      positionFrame = null;
+      pinned = false;
+    };
+    closePopup = close;
+    panel.addEventListener('linnet-close', close);
+    panel.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      inspected?.focus({preventScroll:true});
+      close(event);
+    });
+    for (const view of new Set([window, ...frames.map(frame => frame.ownerDocument.defaultView)])) {
+      view.addEventListener('scroll', schedulePopupPosition, {capture:true, passive:true, signal:lifecycle.signal});
+      view.addEventListener('resize', schedulePopupPosition, {passive:true, signal:lifecycle.signal});
+    }
+    for (const frame of frames) frame.addEventListener('load', syncHost, {signal:lifecycle.signal});
+    window.addEventListener('pagehide', close, {signal:lifecycle.signal});
+    window.matchMedia('(prefers-color-scheme: dark)')
+      .addEventListener('change', syncPopupTheme, {signal:lifecycle.signal});
+    let layoutWidth = 0;
+    const layout = () => {
+      const screenWidth = Math.max(1, svg.getBoundingClientRect().width);
+      const width = embedded ? box.width : screenWidth;
+      layoutWidth = screenWidth;
+      const fixedHeight = Number(svg.dataset.linnetViewportHeight) || 0;
+      const graphWidth = width;
+      /* Keep the graph and caption centered without reserving empty space for
+         an inspector. The camera height follows the bounded initial drawing size. */
+      const fitWidth = Math.min(1, graphWidth / (box.width * naturalScale));
+      const graphHeight = embedded ? box.height : fixedHeight || box.height * naturalScale * fitWidth;
+      /* Navigation floats over one corner; it never reserves a canvas row. */
+      const controlWidth = Math.min(84, Math.max(1, width - 8));
+      toolbar.setAttribute('x', Math.max(0, width - controlWidth - 4));
+      toolbar.setAttribute('y', 4);
+      toolbar.setAttribute('width', controlWidth);
+      toolbar.setAttribute('height', 28);
+      controls.style.setProperty('--linnet-hint-width', `${Math.max(1, width - 8)}px`);
+      viewport.setAttribute('x', 0);
+      viewport.setAttribute('y', 0);
+      viewport.setAttribute('width', graphWidth);
+      viewport.setAttribute('height', graphHeight);
+      const center = fitted
+        ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        : { x: camera.x + camera.width / 2, y: camera.y + camera.height / 2 };
+      if (fitted) scale = fitScale();
+      camera.width = graphWidth / (naturalScale * scale);
+      camera.height = graphHeight / (naturalScale * scale);
+      camera.x = center.x - camera.width / 2;
+      camera.y = center.y - camera.height / 2;
+      paintCamera();
+      panSurface.setAttribute('y', 0);
+      panSurface.setAttribute('width', graphWidth);
+      panSurface.setAttribute('height', graphHeight);
+      const height = graphHeight;
+      if (!embedded) {
+        svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+        svg.setAttribute('height', height);
+        svg.style.height = `${height}px`;
+      }
+      requestAnimationFrame(resizeFrame);
+    };
+    if (!embedded) {
+      svg.style.width = '100%';
+      svg.style.maxWidth = '100%';
+    }
+    const layoutObserver = new ResizeObserver(() => {
+      if (!svg.isConnected) { layoutObserver.disconnect(); return; }
+      if (Math.abs(svg.getBoundingClientRect().width - layoutWidth) > .5) requestAnimationFrame(layout);
+    });
+    layoutObserver.observe(svg);
+    layout();
+    const show = (target, event) => {
+      /* Pinning holds the shared inspector even while crossing another graph
+         on the way to its floating controls. An explicit click can replace it. */
+      if (!pinned && [...popupDocument.querySelectorAll('.linnet-inspector-popup[data-pinned]')]
+        .some(previous => previous !== panel)) return;
+      inspected = target;
+      rememberAnchor(target, event);
+      content.replaceChildren();
+      const kind = target.dataset.linnetKind;
+      const id = Number(target.dataset.linnetId);
+      const detail = JSON.parse(target.dataset.linnetDetail);
+      const dismiss = html('button', '×');
+      dismiss.setAttribute('aria-label', 'Close graph details');
+      dismiss.hidden = !pinned;
+      dismiss.addEventListener('click', close);
+      const header = html('div');
+      header.className = 'linnet-inspector-header';
+      const identity = `${kind === 'node' ? 'Node' : kind === 'halfedge' ? 'Half-edge' : 'Edge'} ${id}`;
+      const title = detail.title ? `${detail.title} · ${identity}` : `${identity}${detail.name ? ` · ${detail.name}` : ''}`;
+      header.append(html('strong', title), dismiss);
+      content.append(header);
+      const details = html('div');
+      details.className = 'linnet-inspector-details';
+      if (kind !== 'node') {
+        if (kind === 'halfedge') {
+          details.append(html('span', `Edge ${detail.edge} · Node ${detail.node} · ${detail.flow}`));
+          if (detail.pair !== null) details.append(html('span', `Paired half-edge: ${detail.pair}`));
+        }
+        if (detail.particle !== undefined) {
+          const particle = html('span');
+          particle.append(html('span', 'Particle: '), html('strong', String(detail.particle)));
+          if (detail.pdg !== undefined) particle.append(` (${detail.pdg})`);
+          details.append(particle);
+        }
+        if ('source' in detail || 'sink' in detail) {
+          const source = detail.source == null ? 'External' : `Node ${detail.source}`;
+          const sink = detail.sink == null ? 'External' : detail.source == null ? `Node ${detail.sink}` : String(detail.sink);
+          const connector = detail.orientation === 'undirected' ? '—' : detail.orientation === 'reversed' ? '←' : '→';
+          details.append(html('span', `${source} ${connector} ${sink}`));
+        }
+        if (detail['external-state']) {
+          const state = String(detail['external-state']);
+          details.append(html('span', state.charAt(0).toUpperCase() + state.slice(1)));
+        }
+      } else {
+        if (detail.edges) details.append(html('span', `Edges: ${detail.edges.join(', ') || 'none'}`));
+      }
+      content.append(details);
+      if (Array.isArray(detail.properties) && detail.properties.length) {
+        const properties = html('dl');
+        properties.className = 'linnet-inspector-properties';
+        for (const [label, value] of detail.properties) {
+          properties.append(html('dt', String(label)), html('dd', String(value)));
+        }
+        content.append(properties);
+      }
+      if (selected[kind].has(id)) {
+        const current = selection();
+        const argumentsText = Object.entries(current)
+          .filter(([, entries]) => entries.length)
+          .map(([name, entries]) => `${name}=[${entries.join(', ')}]`)
+          .join(', ');
+        const construction = html('div');
+        construction.className = 'linnet-inspector-construction';
+        construction.append(html('span', 'Subgraph construction:'), html('code', `graph.subgraph(${argumentsText})`));
+        content.append(construction);
+      }
+      const shortcuts = html('div', `${pinned ? 'Pinned · Close to resume hover' : 'Preview · Click or Enter/Space to pin'} · Shift/Ctrl/⌘-click: toggle selection`);
+      shortcuts.className = 'linnet-inspector-shortcuts';
+      content.append(shortcuts);
+      for (const previous of popupDocument.querySelectorAll('.linnet-inspector-popup')) {
+        if (previous !== panel) previous.dispatchEvent(new CustomEvent('linnet-close'));
+      }
+      if (!panel.isConnected) popupMount.append(panel);
+      syncPopupTheme();
+      content.setAttribute('role', pinned ? 'dialog' : 'tooltip');
+      panel.toggleAttribute('data-pinned', pinned);
+      panel.style.pointerEvents = pinned ? 'auto' : 'none';
+      if (!panel.matches(':popover-open')) panel.showPopover();
+      positionPopup();
+      svg.dispatchEvent(new CustomEvent('linnet-inspect', { bubbles: true, detail: { kind, id, data: detail } }));
+    };
+    const activate = (target, event) => {
+      event.preventDefault();
+      if (event.shiftKey || event.ctrlKey || event.metaKey) {
+        const kind = target.dataset.linnetKind;
+        const id = Number(target.dataset.linnetId);
+        if (selected[kind].has(id)) selected[kind].delete(id);
+        else selected[kind].add(id);
+        for (const item of targets) item.setAttribute('aria-pressed', String(selected[item.dataset.linnetKind].has(Number(item.dataset.linnetId))));
+        svg.dispatchEvent(new CustomEvent('linnet-selection-change', { bubbles: true, detail: selection() }));
+      }
+      pinned = true;
+      show(target, event);
+    };
+    const targetOf = event => event.target.closest && event.target.closest('[data-linnet-kind]');
+    /* Domain overlays and hover share the native structural half-edge paths.
+       One opacity layer composites shared vertices and adjoining halves once. */
+    let shadeSerial = 0;
+    svg.linnetShade = ({ nodes = [], edges = [], half_edges = [] },
+      { width = 8, padding = 2, outline = 0, fillOpacity = .12 } = {}) => {
+      /* Read current geometry: domain viewers can replace the drawing while
+         keeping this camera, and several regions may share the same carriers. */
+      const carriers = [...svg.querySelectorAll('[data-linnet-carrier]')];
+      const nodeShapes = new Map([...svg.querySelectorAll('[data-linnet-node]')]
+        .map(node => [Number(node.dataset.linnetNode), node]));
+      const included = { node: new Set(nodes), edge: new Set(edges), halfedge: new Set(half_edges) };
+      const group = svgElement('g');
+      group.classList.add('linnet-edge-highlight');
+      if (outline > 0) {
+        /* Outline the union, not each primitive: no seams where halves meet
+           vertices. A faint interior and opaque rim stay distinct when nested. */
+        const filter = svgElement('filter');
+        filter.id = `linnet-region-${Math.random().toString(36).slice(2)}-${shadeSerial++}`;
+        for (const [key, value] of Object.entries({x: '-50%', y: '-50%', width: '200%', height: '200%'}))
+          filter.setAttribute(key, value);
+        /* Construct nodes, not markup inside this embedded SVG script. */
+        const primitive = (tag, attrs, parent = filter) => {
+          const element = svgElement(tag);
+          for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+          parent.append(element);
+          return element;
+        };
+        primitive('feMorphology', {in: 'SourceAlpha', operator: 'dilate', radius: outline, result: 'outer'});
+        primitive('feComposite', {in: 'outer', in2: 'SourceAlpha', operator: 'out', result: 'rim'});
+        primitive('feFlood', {'flood-color': 'currentColor'});
+        primitive('feComposite', {in2: 'rim', operator: 'in', result: 'border'});
+        const tint = primitive('feComponentTransfer', {in: 'SourceGraphic', result: 'tint'});
+        primitive('feFuncA', {type: 'linear', slope: fillOpacity}, tint);
+        const merge = primitive('feMerge', {});
+        for (const input of ['tint', 'border']) primitive('feMergeNode', {in: input}, merge);
+        const defs = svgElement('defs');
+        defs.append(filter);
+        group.append(defs);
+        group.setAttribute('filter', `url(#${filter.id})`);
+        group.style.opacity = '1';
+      }
+      /* Measure a child of the camera: Firefox's matrix for a nested <svg>
+         omits its own viewBox transform. The empty layer has no painted ink. */
+      viewport.append(group);
+      const inverse = group.getScreenCTM().inverse();
+      group.remove();
+      const place = (copy, original) => {
+        const transform = inverse.multiply(original.getScreenCTM());
+        copy.setAttribute('transform', `matrix(${transform.a} ${transform.b} ${transform.c} ${transform.d} ${transform.e} ${transform.f})`);
+        group.append(copy);
+      };
+      /* Authored Typst drawings expose sampled hit regions rather than native
+         carriers. Preserve their painted geometry, including custom glyphs. */
+      if (svg.dataset.linnetRenderer !== 'native') {
+        for (const item of targets) {
+          const detail = JSON.parse(item.dataset.linnetDetail);
+          const node = item.dataset.linnetKind === 'node';
+          if (node ? !included.node.has(Number(item.dataset.linnetId))
+            : !included.edge.has(detail.edge) && !included.halfedge.has(detail['half-edge'])) continue;
+          for (const rect of item.querySelectorAll('rect')) {
+            const copy = rect.cloneNode(false);
+            copy.setAttribute('fill', 'currentColor');
+            copy.setAttribute('rx', Math.min(rect.width.baseVal.value, rect.height.baseVal.value) / 2);
+            place(copy, rect);
+          }
+        }
+        return group;
+      }
+      for (const carrier of carriers) {
+        const detail = JSON.parse(carrier.dataset.linnetDetail);
+        if (!included.edge.has(detail.edge) && !included.halfedge.has(detail['half-edge'])) continue;
+        const original = carrier.querySelector('path');
+        const path = svgElement('path');
+        let d = original.getAttribute('d');
+        const node = nodeShapes.get(detail.node);
+        if (node && included.node.has(detail.node)) {
+          /* Join selected vertices to their incident halves even when labels
+             reserved a larger vertex disc in the original drawing. */
+          const center = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value)
+            .matrixTransform(original.getScreenCTM().inverse().multiply(node.getScreenCTM()));
+          d = detail.flow === 'source' ? `M${center.x} ${center.y} L${d.slice(1)}` : `${d} L${center.x} ${center.y}`;
+        }
+        path.setAttribute('d', d);
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', 'currentColor');
+        path.setAttribute('stroke-width', width);
+        /* Half-edge membership ends exactly at the cut, including narrow gaps. */
+        path.setAttribute('stroke-linecap', 'butt');
+        path.setAttribute('stroke-linejoin', 'round');
+        path.dataset.linnetShadeHalfedge = detail['half-edge'];
+        place(path, original);
+      }
+      for (const id of included.node) {
+        const node = nodeShapes.get(id);
+        if (!node) continue;
+        const copy = node.cloneNode(false);
+        copy.removeAttribute('data-linnet-node');
+        copy.setAttribute('r', node.r.baseVal.value + padding);
+        copy.setAttribute('fill', 'currentColor');
+        copy.setAttribute('stroke', 'none');
+        copy.dataset.linnetShadeNode = id;
+        place(copy, node);
+      }
+      return group;
+    };
+    const highlightEdge = (target, active) => {
+      const kind = target.dataset.linnetKind;
+      if (kind === 'node') return;
+      const id = Number(target.dataset.linnetId);
+      const key = `${kind}:${id}`;
+      let group = edgeHighlights.get(key);
+      if (!group) {
+        group = svg.linnetShade(kind === 'edge' ? { edges: [id] } : { half_edges: [id] });
+        viewport.append(group);
+        edgeHighlights.set(key, group);
+      }
+      group.toggleAttribute('data-selected', selected[kind].has(id));
+      group.style.display = active || selected[kind].has(id) ? '' : 'none';
+    };
+    const graphPoint = event => new DOMPoint(event.clientX, event.clientY).matrixTransform(viewport.getScreenCTM().inverse());
+    const inGraph = event => event.target === panSurface || viewport.contains(event.target);
+    const graphContent = event => inGraph(event)
+      && !event.target.closest('button, input, select, textarea, [contenteditable], [role=button]');
+    /* Native mouse focus otherwise overrides the camera focus from pointerdown.
+       Keep pointer capture and clicks intact; controls retain their defaults. */
+    svg.addEventListener('mousedown', event => {
+      if (graphContent(event)) event.preventDefault();
+    });
+    svg.addEventListener('wheel', event => {
+      if (!inGraph(event)) return;
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height.baseVal.value : 1;
+      const delta = Math.max(-100, Math.min(100, event.deltaY * unit));
+      zoom(Math.exp(-delta * .001), graphPoint(event));
+    }, { passive: false });
+    let pointer;
+    svg.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !inGraph(event)) return;
+      if (graphContent(event)) viewport.focus({preventScroll:true});
+      pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, camera: { ...camera }, matrix: viewport.getScreenCTM().inverse() };
+      suppressClick = false;
+    });
+    svg.addEventListener('pointermove', event => {
+      if (hoverDismissed) {
+        hoverDismissed = false;
+        const target = targetOf(event);
+        if (!pinned && target) show(target, event);
+      }
+      if (!pinned && panel.isConnected && inspected) {
+        rememberAnchor(inspected, event);
+        schedulePopupPosition();
+      }
+      if (!pointer || pointer.id !== event.pointerId) return;
+      if (!(event.buttons & 1)) { endPan(event); return; }
+      const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y;
+      if (!dragging && Math.hypot(dx, dy) < 4) return;
+      dragging = true;
+      fitted = false;
+      viewport.setPointerCapture(event.pointerId);
+      viewport.classList.add('linnet-panning');
+      camera.x = pointer.camera.x - dx * pointer.matrix.a - dy * pointer.matrix.c;
+      camera.y = pointer.camera.y - dx * pointer.matrix.b - dy * pointer.matrix.d;
+      paintCamera();
+    });
+    const endPan = event => {
+      if (!pointer || pointer.id !== event.pointerId) return;
+      suppressClick = dragging;
+      dragging = false;
+      pointer = null;
+      viewport.classList.remove('linnet-panning');
+      if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+    };
+    svg.addEventListener('pointerup', endPan);
+    svg.addEventListener('pointercancel', endPan);
+    viewport.addEventListener('lostpointercapture', endPan);
+    viewport.addEventListener('keydown', event => {
+      if (event.key === '+' || event.key === '=') zoom(1.05);
+      else if (event.key === '-') zoom(1 / 1.05);
+      else if (event.key === '0') reset();
+      else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        fitted = false;
+        camera.x += (event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0) * camera.width / 10;
+        camera.y += (event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0) * camera.height / 10;
+        paintCamera();
+      } else return;
+      event.preventDefault();
+    });
+    /* Domain controls also live inside the viewport. Cancel a drag's click
+       before it reaches their handlers, not just the built-in inspector. */
+    svg.addEventListener('click', event => {
+      if (suppressClick) { suppressClick = false; event.stopImmediatePropagation(); }
+    }, true);
+    svg.addEventListener('click', event => {
+      const target = targetOf(event);
+      if (target) { activate(target, event); highlightEdge(target, target.hasAttribute('data-linnet-active')); }
+    });
+    svg.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { if (inspected) inspected.focus(); close(event); }
+      const target = targetOf(event);
+      if (target && (event.key === 'Enter' || event.key === ' ')) {
+        activate(target, event);
+        highlightEdge(target, target.hasAttribute('data-linnet-active'));
+      }
+    });
+    for (const [name, active] of [['pointerover', true], ['pointerout', false], ['focusin', true], ['focusout', false]]) {
+      svg.addEventListener(name, event => {
+        const target = targetOf(event);
+        if (!target || dragging) return;
+        const related = event.relatedTarget?.closest?.('[data-linnet-kind]');
+        if (related && svg.contains(related) && related.dataset.linnetKind === target.dataset.linnetKind && related.dataset.linnetId === target.dataset.linnetId) return;
+        if (!pinned) {
+          if (name === 'focusin') hoverDismissed = false;
+          if (active && !hoverDismissed) show(target, event);
+          else if (!active) close();
+        }
+        highlightEdge(target, active);
+        for (const item of targets) {
+          if (item.dataset.linnetKind === target.dataset.linnetKind && item.dataset.linnetId === target.dataset.linnetId) {
+            item.toggleAttribute('data-linnet-active', active);
+          }
+        }
+      });
+    }
+  }
+})();
+]]></script></svg></figure><p>Native half-edges also make subgraphs more granular because they can be encoded as sets of half-edges. This directly supports vertex-induced subgraphs: the union of the crowns of a set of vertices.</p><h2 id="linnest">Linnest</h2><p>Linnest is the Typst and WebAssembly interface to Linnet. It provides layout algorithms, DOT parsing, and selected graph algorithms without a separate runtime process.</p><p>Graphs can be constructed in two ways: parse a DOT string with <code>parse</code>:</p><pre><code data-lang="typ"><span class="syntax-keyword">#</span><span class="syntax-keyword">let</span> g <span class="syntax-keyword">=</span> <span class="syntax-call">parse</span>(<span class="syntax-string">"digraph { a -> b }"</span>)</code></pre><p>or build from edges and nodes with <code>build</code>, using a Fletcher-inspired syntax:</p><pre><code data-lang="typ"><span class="syntax-keyword">#</span><span class="syntax-keyword">let</span> g <span class="syntax-keyword">=</span> <span class="syntax-call">build</span>({
   <span class="syntax-call">node</span>(<span class="syntax-label">&lt;a></span>, label: [<span class="syntax-string">$</span>v<span class="syntax-string">$</span>])
   <span class="syntax-call">node</span>(<span class="syntax-label">&lt;b></span>)
   <span class="syntax-call">edge</span>(<span class="syntax-call">source</span>(<span class="syntax-label">&lt;a></span>), <span class="syntax-label">&lt;a-b></span>, <span class="syntax-call">sink</span>(<span class="syntax-label">&lt;b></span>), label: [e])
@@ -38,4 +935,901 @@
   edge-label-style: (anchor: <span class="syntax-string">"south"</span>),
   source-style: source-style,
   sink-style: sink-style,
-))</code></pre><svg style="overflow: visible; width: 2.570336552em; height: 7.718650499em; display: block" viewBox="0 0 28.273702075 84.905155493" width="28.273702075pt" height="84.905155493pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml"><g><path fill="none" stroke="#ffd166" stroke-width="4.5" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(6.161273507 7.920619262)" d="M 0 0m 0 0c 0.008326185 11.510923245 0.01665237 23.02184649 0.024978555 34.532769735"/><path fill="none" stroke="#d72638" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(6.161273507 7.920619262)" d="M 0 0m 0 0c 0.008326185 11.510923245 0.01665237 23.02184649 0.024978555 34.532769735"/><path fill="none" stroke="#1b7f4c" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(6.186252062 42.453388996)" d="M 0 0m 0 0c 0.008325794 11.510382412 0.016651588 23.020764825 0.024977382 34.531147237"/><path fill="none" transform="translate(10.420702075 35.102872887)" d="M 0 0m 0 0h 13.453v 7.348h -13.453v -7.348Z "/><g transform="translate(10.420702075 35.102872832)"><g transform="matrix(1 0 0 -1 0 7.238)"><use xlink:href="#g9787446D80B11CDE2529516BF2D1ACCA" x="0" y="0" fill="#0055ff" fill-rule="nonzero"/><use xlink:href="#g1A21308A8093B77381851E026859DC0C" x="5.027" y="0" fill="#0055ff" fill-rule="nonzero"/><use xlink:href="#g3CE57ED74C3DBA63F54F2735C0855367" x="8.745" y="0" fill="#0055ff" fill-rule="nonzero"/></g></g><path fill="#ffffff" fill-rule="nonzero" stroke="#000000" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(4.4 4.4)" d="M 0 0m 1.76 0c -0.97113984 0 -1.76 0.78886016 -1.76 1.76c 0 0.97113984 0.78886016 1.76 1.76 1.76c 0.97113984 0 1.76 -0.78886016 1.76 -1.76c 0 -0.97113984 -0.78886016 -1.76 -1.76 -1.76Z "/><path fill="#ffffff" fill-rule="nonzero" stroke="#000000" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(4.452502951 76.985155493)" d="M 0 0m 1.76 0c -0.97113984 0 -1.76 0.78886016 -1.76 1.76c 0 0.97113984 0.78886016 1.76 1.76 1.76c 0.97113984 0 1.76 -0.78886016 1.76 -1.76c 0 -0.97113984 -0.78886016 -1.76 -1.76 -1.76Z "/></g><defs><symbol id="g9787446D80B11CDE2529516BF2D1ACCA" overflow="visible"><path d="M 0 0m 3.223 0.528c 0.066 -0.341 0.187 -0.638 0.737 -0.638c 0.418 0 0.814 0.187 1.045 0.407c -0.022 0.132 -0.066 0.231 -0.187 0.297c -0.077 -0.066 -0.264 -0.176 -0.407 -0.176c -0.319 0 -0.33 0.429 -0.33 0.935v 1.617c 0 1.562 -0.858 1.859 -1.661 1.859c -0.902 0 -1.815 -0.594 -1.815 -1.221c 0 -0.264 0.132 -0.396 0.385 -0.396c 0.319 0 0.517 0.231 0.517 0.374c 0 0.077 -0.011 0.154 -0.033 0.198c -0.011 0.033 -0.022 0.099 -0.022 0.22c 0 0.341 0.462 0.462 0.88 0.462c 0.374 0 0.891 -0.187 0.891 -1.43c 0 -0.077 -0.033 -0.121 -0.066 -0.132l -0.946 -0.231c -1.056 -0.264 -1.815 -0.847 -1.815 -1.595c 0 -0.902 0.616 -1.188 1.386 -1.188c 0.385 0 0.715 0.088 1.199 0.462l 0.22 0.176Z m 0 2.035v -1.452c 0 -0.143 -0.066 -0.22 -0.154 -0.286c -0.286 -0.231 -0.66 -0.484 -0.968 -0.484c -0.55 0 -0.792 0.44 -0.792 0.781c 0 0.495 0.231 1.001 1.045 1.21Z "/></symbol><symbol id="g1A21308A8093B77381851E026859DC0C" overflow="visible"><path d="M 0 0m 2.981 2.453c 0.143 0 0.297 0.308 0.297 0.44c 0 0.11 -0.044 0.22 -0.154 0.22h -2.409c -0.132 0 -0.275 -0.253 -0.275 -0.451c 0 -0.11 0.066 -0.209 0.165 -0.209Z "/></symbol><symbol id="g3CE57ED74C3DBA63F54F2735C0855367" overflow="visible"><path d="M 0 0m 4.378 1.001c -0.044 0.099 -0.132 0.143 -0.231 0.154c -0.374 -0.484 -0.847 -0.726 -1.32 -0.726c -0.803 0 -1.474 0.814 -1.474 2.101c 0 1.21 0.528 1.936 1.254 1.936c 0.649 0 0.737 -0.385 0.781 -0.77c 0.033 -0.297 0.187 -0.396 0.418 -0.396c 0.231 0 0.539 0.143 0.539 0.484c 0 0.605 -0.627 1.045 -1.683 1.045c -1.089 0 -2.255 -0.979 -2.255 -2.541c 0 -1.419 0.792 -2.398 2.178 -2.398c 0.66 0 1.243 0.209 1.793 1.111Z "/></symbol></defs></svg><h3 id="graph-objects">Graph Objects</h3><p>Graph values combine archived Linnet topology with native Typst data. The <a href="../../reference/typst/graph/#graph-object-api">focused graph reference</a> documents their constructors, transforms, queries, and update operations.</p><h2 id="continue-into-the-api">Continue into the API</h2><p>Use the <a href="../../reference/typst/graph/">graph module</a> for construction and queries, the <a href="../../reference/typst/layout/">layout functions</a> for placement, and the <a href="../../reference/typst/drawing/">drawing functions</a> for CeTZ output. Domain-template composition and subgraph objects have their own focused reference pages.</p></article><nav class="page-nav" aria-label="Documentation pagination"><a class="page-nav-link" href="../../guides/clinnet/"><span class="page-nav-label">← Previous</span>Clinnet DOT rendering</a><a class="page-nav-link next" href="../../reference/interfaces/"><span class="page-nav-label">Next →</span>Rust, Python, and Typst interfaces</a></nav><nav class="page-feedback" aria-label="Documentation feedback"><a href="https://github.com/alphal00p/gammaloop/blob/227e3534a5fb39f64710b6754cc63f34ed4c95a7/docs/products/linnet/content/linnest.typ">View page source at this revision <span aria-hidden="true">↗</span></a><a href="https://github.com/alphal00p/gammaloop/issues/new?labels=documentation&amp;title=%5Bdocs%5D%20Linnet%3A%20Build%20and%20draw%20with%20Linnest&amp;body=Documentation%20page%3A%20https%3A%2F%2Falphal00p%2Egithub%2Eio%2Fgammaloop%2Fproducts%2Flinnet%2Flatest%2Fguides%2Flinnest%2F%0ADocumented%20revision%3A%20227e3534a5fb39f64710b6754cc63f34ed4c95a7%0A%0AWhat%20should%20be%20corrected%20or%20clarified%3F">Report a documentation issue <span aria-hidden="true">↗</span></a></nav><footer class="page-footer">latest · <a href="../../manual.pdf">Complete PDF manual</a> · documented revision <code>227e3534a5fb</code></footer></main><aside class="docs-toc" aria-label="On this page"><p class="toc-title">On this page</p><a class="toc-link" data-level="2" href="#linnet">Linnet</a><a class="toc-link" data-level="2" href="#linnest">Linnest</a><a class="toc-link" data-level="3" href="#choose-an-import-path">Choose an import path</a><a class="toc-link" data-level="3" href="#minimal-build-example">Minimal Build Example</a><a class="toc-link" data-level="3" href="#graph-objects">Graph Objects</a><a class="toc-link" data-level="2" href="#continue-into-the-api">Continue into the API</a></aside></div><button class="sidebar-backdrop" type="button" data-sidebar-backdrop aria-label="Close navigation"></button><dialog class="search-dialog" data-search-dialog><form class="search-form" method="dialog"><input class="search-input" type="search" data-search-input placeholder="Search all projects and developer notes" aria-label="Search all documentation"><button class="header-button" value="close">Close</button></form><ul class="search-results" data-search-results aria-live="polite"></ul></dialog></body></html>
+))</code></pre><svg data-linnet-interactive="true" style="overflow: visible; width: 2.570604026em; height: 7.718650089em; display: block" viewBox="0 0 28.276644289 84.905150982" width="28.276644289pt" height="84.905150982pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml"><g><path fill="none" stroke="#ffd166" stroke-width="4.5" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(6.189202775 7.920619152)" d="M 0 0m 0.027786589 0c -0.009262196 11.510757044 -0.018524393 23.021514089 -0.027786589 34.532271133"/><path fill="none" stroke="#d72638" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(6.189202775 7.920619152)" d="M 0 0m 0.027786589 0c -0.009262196 11.510757044 -0.018524393 23.021514089 -0.027786589 34.532271133"/><path fill="none" stroke="#1b7f4c" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(6.161416692 42.452890285)" d="M 0 0m 0.027786082 0c -0.009262027 11.510547182 -0.018524055 23.021094364 -0.027786082 34.531641547"/><g transform="translate(10.423644289 35.115810164)"><g transform="matrix(1 0 0 -1 0 7.238)"><use xlink:href="#g9787446D80B11CDE2529516BF2D1ACCA" x="0" y="0" fill="#0055ff" fill-rule="nonzero"/><use xlink:href="#g1A21308A8093B77381851E026859DC0C" x="5.027" y="0" fill="#0055ff" fill-rule="nonzero"/><use xlink:href="#g3CE57ED74C3DBA63F54F2735C0855367" x="8.745" y="0" fill="#0055ff" fill-rule="nonzero"/></g><a transform="translate(0 -3.575)"   role="button" tabindex="0" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="13.453" height="14.388" fill="transparent" stroke="none"/></a></g><path fill="#ffffff" fill-rule="nonzero" stroke="#000000" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(4.458406056 4.4)" d="M 0 0m 1.76 0c -0.97113984 0 -1.76 0.78886016 -1.76 1.76c 0 0.97113984 0.78886016 1.76 1.76 1.76c 0.97113984 0 1.76 -0.78886016 1.76 -1.76c 0 -0.97113984 -0.78886016 -1.76 -1.76 -1.76Z "/><path fill="#ffffff" fill-rule="nonzero" stroke="#000000" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(4.4 76.985150982)" d="M 0 0m 1.76 0c -0.97113984 0 -1.76 0.78886016 -1.76 1.76c 0 0.97113984 0.78886016 1.76 1.76 1.76c 0.97113984 0 1.76 -0.78886016 1.76 -1.76c 0 -0.97113984 -0.78886016 -1.76 -1.76 -1.76Z "/><g transform="translate(2.216989349 3.920619137)"><g><a   role="button" tabindex="0" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.214212092 7.372103582)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.211434835 10.823588027)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.208657579 14.275072472)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.205880322 17.726556918)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.203103065 21.178041363)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 0" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;source&quot;,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:0,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:1,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.203103065 21.178041363)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.200323065 24.632935355)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.197543065 28.087829347)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.194763065 31.542723338)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.191983065 34.99761733)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.189203064 38.452511322)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:0,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.189203064 38.452511322)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.18920276 38.45289027)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.18920276 38.45289027)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.186425554 41.904311788)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.183648348 45.355733306)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.180871142 48.807154824)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.178093936 52.258576342)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.17531673 55.70999786)"><g><a   role="button" tabindex="-1" aria-label="Edge 0" aria-pressed="false" data-linnet-kind="edge" data-linnet-id="0" data-linnet-detail="{&quot;edge&quot;:0,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;orientation&quot;:&quot;default&quot;,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Edge 0</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.17531673 55.70999786)"><g><a   role="button" tabindex="0" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.172536719 59.164904651)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.169756709 62.619811442)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.166976698 66.074718234)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.164196688 69.529625025)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(2.161416677 72.984531816)"><g><a   role="button" tabindex="-1" aria-label="Half-edge 1" aria-pressed="false" data-linnet-kind="halfedge" data-linnet-id="1" data-linnet-detail="{&quot;edge&quot;:0,&quot;flow&quot;:&quot;sink&quot;,&quot;half-edge&quot;:1,&quot;name&quot;:&quot;a-c&quot;,&quot;node&quot;:1,&quot;orientation&quot;:&quot;default&quot;,&quot;pair&quot;:0,&quot;sink&quot;:1,&quot;source&quot;:0}"><title>Half-edge 1</title><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><g transform="translate(1.218406051 1.159999995)"><g><a   role="button" tabindex="0" aria-label="Node 0" aria-pressed="false" data-linnet-kind="node" data-linnet-id="0" data-linnet-detail="{&quot;edges&quot;:[0],&quot;name&quot;:&quot;a&quot;}"><title>Node 0</title><rect width="10" height="10" fill="transparent" stroke="none"/></a></g></g><g transform="translate(1.159999995 73.745150977)"><g><a   role="button" tabindex="0" aria-label="Node 1" aria-pressed="false" data-linnet-kind="node" data-linnet-id="1" data-linnet-detail="{&quot;edges&quot;:[0],&quot;name&quot;:&quot;c&quot;}"><title>Node 1</title><rect width="10" height="10" fill="transparent" stroke="none"/></a></g></g></g><defs><symbol id="g9787446D80B11CDE2529516BF2D1ACCA" overflow="visible"><path d="M 0 0m 3.223 0.528c 0.066 -0.341 0.187 -0.638 0.737 -0.638c 0.418 0 0.814 0.187 1.045 0.407c -0.022 0.132 -0.066 0.231 -0.187 0.297c -0.077 -0.066 -0.264 -0.176 -0.407 -0.176c -0.319 0 -0.33 0.429 -0.33 0.935v 1.617c 0 1.562 -0.858 1.859 -1.661 1.859c -0.902 0 -1.815 -0.594 -1.815 -1.221c 0 -0.264 0.132 -0.396 0.385 -0.396c 0.319 0 0.517 0.231 0.517 0.374c 0 0.077 -0.011 0.154 -0.033 0.198c -0.011 0.033 -0.022 0.099 -0.022 0.22c 0 0.341 0.462 0.462 0.88 0.462c 0.374 0 0.891 -0.187 0.891 -1.43c 0 -0.077 -0.033 -0.121 -0.066 -0.132l -0.946 -0.231c -1.056 -0.264 -1.815 -0.847 -1.815 -1.595c 0 -0.902 0.616 -1.188 1.386 -1.188c 0.385 0 0.715 0.088 1.199 0.462l 0.22 0.176Z m 0 2.035v -1.452c 0 -0.143 -0.066 -0.22 -0.154 -0.286c -0.286 -0.231 -0.66 -0.484 -0.968 -0.484c -0.55 0 -0.792 0.44 -0.792 0.781c 0 0.495 0.231 1.001 1.045 1.21Z "/></symbol><symbol id="g1A21308A8093B77381851E026859DC0C" overflow="visible"><path d="M 0 0m 2.981 2.453c 0.143 0 0.297 0.308 0.297 0.44c 0 0.11 -0.044 0.22 -0.154 0.22h -2.409c -0.132 0 -0.275 -0.253 -0.275 -0.451c 0 -0.11 0.066 -0.209 0.165 -0.209Z "/></symbol><symbol id="g3CE57ED74C3DBA63F54F2735C0855367" overflow="visible"><path d="M 0 0m 4.378 1.001c -0.044 0.099 -0.132 0.143 -0.231 0.154c -0.374 -0.484 -0.847 -0.726 -1.32 -0.726c -0.803 0 -1.474 0.814 -1.474 2.101c 0 1.21 0.528 1.936 1.254 1.936c 0.649 0 0.737 -0.385 0.781 -0.77c 0.033 -0.297 0.187 -0.396 0.418 -0.396c 0.231 0 0.539 0.143 0.539 0.484c 0 0.605 -0.627 1.045 -1.683 1.045c -1.089 0 -2.255 -0.979 -2.255 -2.541c 0 -1.419 0.792 -2.398 2.178 -2.398c 0.66 0 1.243 0.209 1.793 1.111Z "/></symbol></defs><style>svg[data-linnet-interactive] {
+  display: block;
+  --linnet-paper: #ffffff;
+  --linnet-ink: #000000;
+  --linnet-neutral: #333333;
+  --linnet-selection: #c18a18;
+  --linnet-panel-bg: #fffdf9;
+  --linnet-panel-ink: #302c35;
+  max-width: 100%;
+  height: auto;
+}
+@media (prefers-color-scheme: dark) {
+  svg[data-linnet-interactive] {
+    --linnet-paper: #1c2025;
+    --linnet-ink: #e6ebf1;
+    --linnet-neutral: #b4bdc9;
+    --linnet-selection: #ffd166;
+    --linnet-panel-bg: #25212b;
+    --linnet-panel-ink: #f5eff8;
+  }
+}
+svg[data-linnet-interactive][data-theme="dark"] {
+  --linnet-paper: #1c2025;
+  --linnet-ink: #e6ebf1;
+  --linnet-neutral: #b4bdc9;
+  --linnet-selection: #ffd166;
+  --linnet-panel-bg: #25212b;
+  --linnet-panel-ink: #f5eff8;
+}
+svg[data-linnet-interactive][data-theme="light"] {
+  --linnet-paper: #ffffff;
+  --linnet-ink: #000000;
+  --linnet-neutral: #333333;
+  --linnet-selection: #c18a18;
+  --linnet-panel-bg: #fffdf9;
+  --linnet-panel-ink: #302c35;
+}
+svg[data-linnet-interactive] .linnet-viewport,
+svg[data-linnet-interactive] .linnet-pan-surface {
+  cursor: grab;
+  touch-action: none;
+  overflow: hidden;
+}
+svg[data-linnet-interactive] .linnet-pan-surface {
+  fill: transparent;
+  pointer-events: all;
+}
+/* SVG's default focus ring follows descendant bounds and can move on zoom.
+   Mark the fixed viewport instead, without obscuring the drawing. */
+svg[data-linnet-interactive] .linnet-viewport:focus { outline: none; }
+svg[data-linnet-interactive]:has(.linnet-viewport:focus-visible) .linnet-pan-surface {
+  stroke: var(--linnet-selection);
+  stroke-opacity: .5;
+  stroke-width: 1;
+}
+svg[data-linnet-interactive] .linnet-viewport.linnet-panning,
+svg[data-linnet-interactive] .linnet-panning [data-linnet-kind] {
+  cursor: grabbing;
+}
+svg[data-linnet-interactive] .linnet-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  height: 26px;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--linnet-panel-bg) 90%, transparent);
+  color: var(--linnet-panel-ink);
+  font: 12px/1.4 system-ui, sans-serif;
+  pointer-events: auto;
+}
+svg[data-linnet-interactive] .linnet-toolbar output {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+}
+svg[data-linnet-interactive] foreignObject:has(.linnet-toolbar) {
+  overflow: visible;
+  pointer-events: none;
+}
+svg[data-linnet-interactive] .linnet-navigation-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  cursor: help;
+  color: color-mix(in srgb, var(--linnet-panel-ink) 65%, var(--linnet-panel-bg));
+}
+svg[data-linnet-interactive] .linnet-navigation-help::before {
+  content: 'i';
+  width: 14px;
+  height: 14px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  text-align: center;
+  font: bold 11px/14px serif;
+}
+svg[data-linnet-interactive] .linnet-navigation-help:focus-visible {
+  outline: 2px solid var(--linnet-selection);
+}
+svg[data-linnet-interactive] .linnet-navigation-hint {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: var(--linnet-hint-width);
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--linnet-panel-ink) 20%, transparent);
+  border-radius: 4px;
+  background: var(--linnet-panel-bg);
+  color: var(--linnet-panel-ink);
+  box-shadow: 0 2px 8px #00000014;
+}
+svg[data-linnet-interactive] .linnet-navigation-help:is(:hover, :focus) .linnet-navigation-hint {
+  display: block;
+}
+svg[data-linnet-interactive] [data-linnet-kind] {
+  cursor: pointer;
+  outline: none;
+}
+svg[data-linnet-interactive] [data-linnet-kind] rect {
+  pointer-events: all;
+  fill: transparent;
+}
+svg[data-linnet-interactive] [data-linnet-kind="node"][data-linnet-active] rect,
+svg[data-linnet-interactive] [data-linnet-kind="node"]:focus-visible rect {
+  fill: var(--linnet-selection);
+  fill-opacity: .15;
+}
+svg[data-linnet-interactive] [data-linnet-kind="node"][aria-pressed="true"] rect {
+  fill: var(--linnet-selection);
+  fill-opacity: .3;
+}
+svg[data-linnet-interactive] [data-linnet-kind="node"] rect { rx: 50%; }
+svg[data-linnet-interactive] .linnet-edge-highlight {
+  color: var(--linnet-selection);
+  opacity: .2;
+  pointer-events: none;
+}
+svg[data-linnet-interactive] .linnet-edge-highlight[data-selected] { opacity: .3; }
+svg[data-linnet-interactive] .linnet-inspector {
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--linnet-selection) 65%, transparent);
+  border-radius: 8px;
+  background: var(--linnet-panel-bg);
+  color: var(--linnet-panel-ink);
+  font: 12px/1.4 system-ui, sans-serif;
+  box-shadow: 0 2px 8px #00000014;
+  overflow: visible;
+}
+svg[data-linnet-interactive] .linnet-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+svg[data-linnet-interactive] .linnet-inspector-header strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+svg[data-linnet-interactive] .linnet-inspector-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+svg[data-linnet-interactive] .linnet-inspector-details > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+svg[data-linnet-interactive] .linnet-inspector button {
+  border: 0;
+  padding: 0 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+svg[data-linnet-interactive] .linnet-inspector-properties {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 10px 0 0;
+}
+svg[data-linnet-interactive] .linnet-inspector-properties dt {
+  /* WebKit misplaces opacity layers inside SVG foreignObject. Use text color
+     for muted labels so they stay in the same painting context as the values. */
+  color: color-mix(in srgb, var(--linnet-panel-ink) 70%, var(--linnet-panel-bg));
+}
+svg[data-linnet-interactive] .linnet-inspector-properties dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+svg[data-linnet-interactive] .linnet-inspector-construction {
+  margin-top: 7px;
+}
+svg[data-linnet-interactive] .linnet-inspector-construction > span {
+  font-size: 10px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--linnet-panel-ink) 70%, var(--linnet-panel-bg));
+}
+svg[data-linnet-interactive] .linnet-inspector code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--linnet-panel-ink) 6%, transparent);
+  font-size: 11px;
+}
+svg[data-linnet-interactive] .linnet-inspector-shortcuts {
+  margin-top: 6px;
+  font-size: 10px;
+  color: color-mix(in srgb, var(--linnet-panel-ink) 65%, var(--linnet-panel-bg));
+}
+
+/* Neutral default paints follow the existing notebook theme bridge. Domain
+   palettes have higher specificity; SVG attributes retain light export colors. */
+:where(svg[data-linnet-interactive]) [fill="#ffffff"] { fill: var(--linnet-paper); }
+:where(svg[data-linnet-interactive]) [fill="#000000"] { fill: var(--linnet-ink); }
+:where(svg[data-linnet-interactive]) [stroke="#000000"] { stroke: var(--linnet-ink); }
+:where(svg[data-linnet-interactive]) [fill="#333333"] { fill: var(--linnet-neutral); }
+:where(svg[data-linnet-interactive]) [stroke="#333333"] { stroke: var(--linnet-neutral); }
+</style><script><![CDATA[(() => {
+  /* Scope state to the SVG: identical graph IDs can occur in several outputs.
+     Use block comments because notebook iframe wrappers may flatten newlines. */
+  for (const svg of document.querySelectorAll('svg[data-linnet-interactive]')) {
+    if (svg.linnetSelection !== undefined) continue;
+    /* Composite channels own fixed viewports; only their parent controls size. */
+    const embedded = !!svg.parentElement?.closest('svg');
+    const targets = [...svg.querySelectorAll('[data-linnet-kind]')];
+    const selected = { node: new Set(), edge: new Set(), halfedge: new Set() };
+    const edgeHighlights = new Map();
+    const selection = () => ({
+      nodes: [...selected.node].sort((a, b) => a - b),
+      edges: [...selected.edge].sort((a, b) => a - b),
+      half_edges: [...selected.halfedge].sort((a, b) => a - b),
+    });
+    Object.defineProperty(svg, 'linnetSelection', { get: selection });
+    const bounds = svg.viewBox.baseVal;
+    const box = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+    /* SVG lengths resolve pt/mm to CSS pixels. Read the authored width before
+       replacing it with the responsive viewer width. */
+    const authoredScale = embedded ? 1 : svg.width.baseVal.value / box.width;
+    /* Enlarge small standalone diagrams to a readable notebook baseline.
+       This is 100% for zoom/reset; fixed and embedded views keep their own
+       authored scale. Bound enlargement independently of the column width. */
+    const previewScale = embedded || Number(svg.dataset.linnetViewportHeight) > 0 ? 1
+      : Math.max(1, Math.min(2.25, 450 / (box.width * authoredScale), 300 / (box.height * authoredScale)));
+    const naturalScale = authoredScale * previewScale;
+    let scale = 1;
+    let fitted = true;
+    let pinned = false;
+    let hoverDismissed = false;
+    let dragging = false;
+    let suppressClick = false;
+    let inspected;
+    let resize;
+    let resizeFrame = () => {};
+    let closePopup = () => {};
+    let syncPopupTheme = () => {};
+    const lifecycle = new AbortController();
+    const frames = [];
+
+    /* Notebook components can put their iframe inside a shadow root or slot.
+       Follow that rendered ancestry to reach the actual theme/scroll owner. */
+    const parent = element => {
+      const container = element.assignedSlot || element.parentElement || element.getRootNode().host;
+      if (container) return container;
+      try { return element.ownerDocument.defaultView.frameElement; }
+      catch (_) { return null; }
+    };
+    const theme = () => {
+      /* Marimo executes scripted HTML in an iframe. Read its notebook theme
+         when accessible; standalone SVGs retain the system color preference. */
+      let element = parent(svg);
+      while (element) {
+        const explicit = element.getAttribute('data-theme');
+        const jupyter = element.getAttribute('data-jp-theme-light');
+        if (explicit === 'dark' || explicit === 'light') return explicit;
+        if (jupyter !== null) return jupyter === 'true' ? 'light' : 'dark';
+        if (element.classList.contains('dark')) return 'dark';
+        if (element.classList.contains('light')) return 'light';
+        element = parent(element);
+      }
+      return null;
+    };
+    const syncHost = () => {
+      if (!svg.isConnected || frames.some(frame => !frame.isConnected)
+          || frames[0] && frames[0].contentDocument !== document) {
+        closePopup();
+        lifecycle.abort();
+        observer.disconnect();
+        if (resize) resize.disconnect();
+        return;
+      }
+      for (let ancestor = parent(svg); ancestor; ancestor = parent(ancestor)) {
+        /* Reserve notebook scrollbars in both inline and iframe displays.
+           Opening the inspector must not move the hovered target sideways:
+           otherwise pointerout closes it and pointerover immediately reopens it.
+           Hosts may enable scrolling after mounting, or replace inline styles. */
+        const style = ancestor.ownerDocument.defaultView.getComputedStyle(ancestor);
+        if (['auto', 'scroll'].includes(style.overflowY) && style.scrollbarGutter === 'auto') {
+          ancestor.style.scrollbarGutter = 'stable';
+        }
+      }
+      const value = theme();
+      if (value) svg.setAttribute('data-theme', value);
+      else svg.removeAttribute('data-theme');
+      syncPopupTheme();
+      try {
+        const frame = window.frameElement;
+        if (frame && frame.parentElement && document.body) {
+          const style = frame.ownerDocument.defaultView.getComputedStyle(frame.parentElement);
+          if (document.body.style.color !== style.color) document.body.style.color = style.color;
+          if (document.body.style.fontFamily !== style.fontFamily) document.body.style.fontFamily = style.fontFamily;
+          /* Browsers paint an opaque canvas when an iframe's declared scheme
+             differs from its document, even when both backgrounds are transparent. */
+          const scheme = frame.ownerDocument.defaultView.getComputedStyle(frame).colorScheme;
+          if (document.documentElement.style.colorScheme !== scheme) document.documentElement.style.colorScheme = scheme;
+        }
+      } catch (_) { /* Cross-origin embeddings retain their own text styling. */ }
+    };
+    const observer = new MutationObserver(syncHost);
+    syncHost();
+    let ancestor = parent(svg);
+    while (ancestor) {
+      if (ancestor.localName === 'iframe') frames.push(ancestor);
+      observer.observe(ancestor, { attributes: true, childList: true, attributeFilter: ['class', 'style', 'data-theme', 'data-jp-theme-light'] });
+      ancestor = parent(ancestor);
+    }
+    try {
+      const frame = window.frameElement;
+      if (frame && document.body && !svg.closest('[data-linnet-frame-owner]')) {
+        /* A graph-only notebook frame needs no second browser body inset.
+           Leave authored page margins and surrounding notebook padding alone. */
+        const roots = [...document.body.children].filter(element => !['style', 'script', 'link'].includes(element.localName));
+        if (roots.length === 1 && (roots[0] === svg || roots[0].localName === 'figure' && roots[0].contains(svg))
+          && getComputedStyle(document.body).margin === '8px') document.body.style.margin = '0';
+        /* Measure content rather than the viewport: Marimo's own iframe
+           observer grows outputs but deliberately does not shrink them. */
+        document.documentElement.style.overflow = 'hidden';
+        frame.style.display = 'block';
+        resizeFrame = () => {
+          if (!svg.isConnected) { resize.disconnect(); return; }
+          const style = getComputedStyle(document.body);
+          const contents = document.createRange();
+          contents.selectNodeContents(document.body);
+          const bottom = contents.getBoundingClientRect().bottom + window.scrollY;
+          const height = Math.ceil(bottom + parseFloat(style.paddingBottom) + parseFloat(style.marginBottom));
+          frame.style.height = height + 'px';
+        };
+        resize = new ResizeObserver(resizeFrame);
+        resize.observe(document.body);
+        resize.observe(svg);
+      }
+    } catch (_) { /* The embedding controls sizing across origins. */ }
+
+    const html = (tag, text) => {
+      const element = document.createElementNS('http://www.w3.org/1999/xhtml', tag);
+      if (text !== undefined) element.textContent = text;
+      return element;
+    };
+    const svgElement = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
+    /* Keep the drawing in its own camera. Inspector and controls use CSS-pixel
+       coordinates, so zooming never scales their text or changes the notebook height. */
+    const viewport = svgElement('svg');
+    viewport.classList.add('linnet-viewport');
+    viewport.setAttribute('tabindex', '0');
+    viewport.setAttribute('role', 'group');
+    viewport.setAttribute('aria-label', 'Graph. Drag to pan; plus or minus to zoom; zero to fit.');
+    for (const child of [...svg.children]) {
+      if (!['style', 'script', 'defs', 'title', 'desc'].includes(child.localName)) viewport.append(child);
+    }
+    const panSurface = svgElement('rect');
+    panSurface.classList.add('linnet-pan-surface');
+    svg.append(panSurface, viewport);
+    const camera = { ...box };
+    const toolbar = svgElement('foreignObject');
+    const controls = html('div');
+    controls.className = 'linnet-toolbar';
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', 'Graph navigation');
+    const zoomLabel = html('output');
+    zoomLabel.setAttribute('aria-label', 'Graph zoom');
+    const paintCamera = () => {
+      viewport.setAttribute('viewBox', `${camera.x} ${camera.y} ${camera.width} ${camera.height}`);
+      zoomLabel.textContent = `${Math.round(100 * scale)}%`;
+      schedulePopupPosition();
+    };
+    const zoom = (factor, anchor = { x: camera.x + camera.width / 2, y: camera.y + camera.height / 2 }) => {
+      const next = Math.max(Math.min(.25, fitScale()), Math.min(20, scale * factor));
+      const ratio = scale / next;
+      scale = next;
+      fitted = false;
+      camera.x = anchor.x + (camera.x - anchor.x) * ratio;
+      camera.y = anchor.y + (camera.y - anchor.y) * ratio;
+      camera.width *= ratio;
+      camera.height *= ratio;
+      paintCamera();
+    };
+    const fitScale = () => Math.min(1,
+      viewport.width.baseVal.value / (box.width * naturalScale),
+      viewport.height.baseVal.value / (box.height * naturalScale));
+    const reset = () => { fitted = true; layout(); };
+    controls.append(zoomLabel);
+    const help = html('span');
+    help.className = 'linnet-navigation-help';
+    help.tabIndex = 0;
+    help.setAttribute('role', 'img');
+    const shortcuts = 'Drag to pan · Ctrl/⌘ + scroll or +/− to zoom · 0 to fit · 100% = default size';
+    help.setAttribute('aria-label', shortcuts);
+    const hint = html('span', shortcuts);
+    hint.className = 'linnet-navigation-hint';
+    hint.setAttribute('aria-hidden', 'true');
+    help.append(hint);
+    controls.append(help);
+    toolbar.append(controls);
+    /* Use the accessible notebook document's top layer. Neither SVG bounds
+       nor a notebook scroll pane should clip details or change graph geometry.
+       Opaque sandbox frames keep their popup in their own document. */
+    const popupDocument = frames.at(-1)?.ownerDocument || document;
+    const panel = html('div');
+    panel.className = 'linnet-inspector-popup';
+    panel.setAttribute('popover', 'manual');
+    panel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;'
+      + 'background:transparent;width:320px;max-width:calc(100vw - 16px);overflow:visible;';
+    const popupRoot = panel.attachShadow({mode:'open'});
+    const popupStyle = html('style');
+    /* The SVG stylesheet remains the sole owner of inspector styling. Copy
+       its rules into the portal's shadow root, without notebook CSS resets. */
+    const prefix = 'svg[data-linnet-interactive] ';
+    const inspectorRules = new Set();
+    for (const sheet of document.styleSheets) {
+      let rules;
+      try { rules = sheet.cssRules; } catch (_) { continue; }
+      for (const rule of rules) {
+        if (rule.selectorText?.startsWith(prefix + '.linnet-inspector'))
+          inspectorRules.add(rule.cssText.replaceAll(prefix, ''));
+      }
+    }
+    popupStyle.textContent = [...inspectorRules].join('\n');
+    const content = html('div');
+    content.className = 'linnet-inspector';
+    content.style.cssText = 'max-height:calc(100vh - 16px);overflow:auto;text-align:left;';
+    popupRoot.append(popupStyle, content);
+    svg.append(toolbar);
+    let anchor = {x:.5, y:.5};
+    let positionFrame;
+    const positionPopup = () => {
+      positionFrame = null;
+      if (!panel.isConnected || !inspected?.isConnected) return;
+      const target = inspected.getBoundingClientRect();
+      let x = target.left + anchor.x * target.width;
+      let y = target.top + anchor.y * target.height;
+      for (const frame of frames) {
+        const rect = frame.getBoundingClientRect();
+        const sx = rect.width / frame.offsetWidth, sy = rect.height / frame.offsetHeight;
+        x = rect.left + (frame.clientLeft + x) * sx;
+        y = rect.top + (frame.clientTop + y) * sy;
+      }
+      const view = popupDocument.defaultView;
+      const width = panel.offsetWidth, height = panel.offsetHeight;
+      const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
+      panel.style.left = Math.max(8, Math.min(right - width,
+        x + 12 + width <= right ? x + 12 : x - width - 12)) + 'px';
+      panel.style.top = Math.max(8, Math.min(bottom - height,
+        y + 12 + height <= bottom ? y + 12 : y - height - 12)) + 'px';
+    };
+    const schedulePopupPosition = () => {
+      if (!panel.isConnected || positionFrame) return;
+      positionFrame = requestAnimationFrame(positionPopup);
+    };
+    syncPopupTheme = () => {
+      const style = getComputedStyle(svg);
+      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink'])
+        panel.style.setProperty(name, style.getPropertyValue(name));
+    };
+    const rememberAnchor = (target, event) => {
+      const rect = target.getBoundingClientRect();
+      anchor = event?.type.startsWith('pointer') || event?.type === 'click' && event.detail > 0
+        ? {x:(event.clientX - rect.left) / (rect.width || 1), y:(event.clientY - rect.top) / (rect.height || 1)}
+        : {x:.5, y:.5};
+    };
+    /* An SVG document has no HTML body. A zero-sized foreignObject supplies
+       the HTML mounting context; the popover still paints in the top layer. */
+    const popupMount = popupDocument.body || svg.appendChild(svgElement('foreignObject'));
+    const close = event => {
+      /* Removing a pinned popup can expose a hit target under its Close
+         button. Resume previews on pointer motion, not that synthetic enter. */
+      if (event?.type === 'click' || event?.type === 'keydown') hoverDismissed = true;
+      if (panel.matches(':popover-open')) panel.hidePopover();
+      panel.remove();
+      content.replaceChildren();
+      cancelAnimationFrame(positionFrame);
+      positionFrame = null;
+      pinned = false;
+    };
+    closePopup = close;
+    panel.addEventListener('linnet-close', close);
+    panel.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      inspected?.focus({preventScroll:true});
+      close(event);
+    });
+    for (const view of new Set([window, ...frames.map(frame => frame.ownerDocument.defaultView)])) {
+      view.addEventListener('scroll', schedulePopupPosition, {capture:true, passive:true, signal:lifecycle.signal});
+      view.addEventListener('resize', schedulePopupPosition, {passive:true, signal:lifecycle.signal});
+    }
+    for (const frame of frames) frame.addEventListener('load', syncHost, {signal:lifecycle.signal});
+    window.addEventListener('pagehide', close, {signal:lifecycle.signal});
+    window.matchMedia('(prefers-color-scheme: dark)')
+      .addEventListener('change', syncPopupTheme, {signal:lifecycle.signal});
+    let layoutWidth = 0;
+    const layout = () => {
+      const screenWidth = Math.max(1, svg.getBoundingClientRect().width);
+      const width = embedded ? box.width : screenWidth;
+      layoutWidth = screenWidth;
+      const fixedHeight = Number(svg.dataset.linnetViewportHeight) || 0;
+      const graphWidth = width;
+      /* Keep the graph and caption centered without reserving empty space for
+         an inspector. The camera height follows the bounded initial drawing size. */
+      const fitWidth = Math.min(1, graphWidth / (box.width * naturalScale));
+      const graphHeight = embedded ? box.height : fixedHeight || box.height * naturalScale * fitWidth;
+      /* Navigation floats over one corner; it never reserves a canvas row. */
+      const controlWidth = Math.min(84, Math.max(1, width - 8));
+      toolbar.setAttribute('x', Math.max(0, width - controlWidth - 4));
+      toolbar.setAttribute('y', 4);
+      toolbar.setAttribute('width', controlWidth);
+      toolbar.setAttribute('height', 28);
+      controls.style.setProperty('--linnet-hint-width', `${Math.max(1, width - 8)}px`);
+      viewport.setAttribute('x', 0);
+      viewport.setAttribute('y', 0);
+      viewport.setAttribute('width', graphWidth);
+      viewport.setAttribute('height', graphHeight);
+      const center = fitted
+        ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        : { x: camera.x + camera.width / 2, y: camera.y + camera.height / 2 };
+      if (fitted) scale = fitScale();
+      camera.width = graphWidth / (naturalScale * scale);
+      camera.height = graphHeight / (naturalScale * scale);
+      camera.x = center.x - camera.width / 2;
+      camera.y = center.y - camera.height / 2;
+      paintCamera();
+      panSurface.setAttribute('y', 0);
+      panSurface.setAttribute('width', graphWidth);
+      panSurface.setAttribute('height', graphHeight);
+      const height = graphHeight;
+      if (!embedded) {
+        svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+        svg.setAttribute('height', height);
+        svg.style.height = `${height}px`;
+      }
+      requestAnimationFrame(resizeFrame);
+    };
+    if (!embedded) {
+      svg.style.width = '100%';
+      svg.style.maxWidth = '100%';
+    }
+    const layoutObserver = new ResizeObserver(() => {
+      if (!svg.isConnected) { layoutObserver.disconnect(); return; }
+      if (Math.abs(svg.getBoundingClientRect().width - layoutWidth) > .5) requestAnimationFrame(layout);
+    });
+    layoutObserver.observe(svg);
+    layout();
+    const show = (target, event) => {
+      /* Pinning holds the shared inspector even while crossing another graph
+         on the way to its floating controls. An explicit click can replace it. */
+      if (!pinned && [...popupDocument.querySelectorAll('.linnet-inspector-popup[data-pinned]')]
+        .some(previous => previous !== panel)) return;
+      inspected = target;
+      rememberAnchor(target, event);
+      content.replaceChildren();
+      const kind = target.dataset.linnetKind;
+      const id = Number(target.dataset.linnetId);
+      const detail = JSON.parse(target.dataset.linnetDetail);
+      const dismiss = html('button', '×');
+      dismiss.setAttribute('aria-label', 'Close graph details');
+      dismiss.hidden = !pinned;
+      dismiss.addEventListener('click', close);
+      const header = html('div');
+      header.className = 'linnet-inspector-header';
+      const identity = `${kind === 'node' ? 'Node' : kind === 'halfedge' ? 'Half-edge' : 'Edge'} ${id}`;
+      const title = detail.title ? `${detail.title} · ${identity}` : `${identity}${detail.name ? ` · ${detail.name}` : ''}`;
+      header.append(html('strong', title), dismiss);
+      content.append(header);
+      const details = html('div');
+      details.className = 'linnet-inspector-details';
+      if (kind !== 'node') {
+        if (kind === 'halfedge') {
+          details.append(html('span', `Edge ${detail.edge} · Node ${detail.node} · ${detail.flow}`));
+          if (detail.pair !== null) details.append(html('span', `Paired half-edge: ${detail.pair}`));
+        }
+        if (detail.particle !== undefined) {
+          const particle = html('span');
+          particle.append(html('span', 'Particle: '), html('strong', String(detail.particle)));
+          if (detail.pdg !== undefined) particle.append(` (${detail.pdg})`);
+          details.append(particle);
+        }
+        if ('source' in detail || 'sink' in detail) {
+          const source = detail.source == null ? 'External' : `Node ${detail.source}`;
+          const sink = detail.sink == null ? 'External' : detail.source == null ? `Node ${detail.sink}` : String(detail.sink);
+          const connector = detail.orientation === 'undirected' ? '—' : detail.orientation === 'reversed' ? '←' : '→';
+          details.append(html('span', `${source} ${connector} ${sink}`));
+        }
+        if (detail['external-state']) {
+          const state = String(detail['external-state']);
+          details.append(html('span', state.charAt(0).toUpperCase() + state.slice(1)));
+        }
+      } else {
+        if (detail.edges) details.append(html('span', `Edges: ${detail.edges.join(', ') || 'none'}`));
+      }
+      content.append(details);
+      if (Array.isArray(detail.properties) && detail.properties.length) {
+        const properties = html('dl');
+        properties.className = 'linnet-inspector-properties';
+        for (const [label, value] of detail.properties) {
+          properties.append(html('dt', String(label)), html('dd', String(value)));
+        }
+        content.append(properties);
+      }
+      if (selected[kind].has(id)) {
+        const current = selection();
+        const argumentsText = Object.entries(current)
+          .filter(([, entries]) => entries.length)
+          .map(([name, entries]) => `${name}=[${entries.join(', ')}]`)
+          .join(', ');
+        const construction = html('div');
+        construction.className = 'linnet-inspector-construction';
+        construction.append(html('span', 'Subgraph construction:'), html('code', `graph.subgraph(${argumentsText})`));
+        content.append(construction);
+      }
+      const shortcuts = html('div', `${pinned ? 'Pinned · Close to resume hover' : 'Preview · Click or Enter/Space to pin'} · Shift/Ctrl/⌘-click: toggle selection`);
+      shortcuts.className = 'linnet-inspector-shortcuts';
+      content.append(shortcuts);
+      for (const previous of popupDocument.querySelectorAll('.linnet-inspector-popup')) {
+        if (previous !== panel) previous.dispatchEvent(new CustomEvent('linnet-close'));
+      }
+      if (!panel.isConnected) popupMount.append(panel);
+      syncPopupTheme();
+      content.setAttribute('role', pinned ? 'dialog' : 'tooltip');
+      panel.toggleAttribute('data-pinned', pinned);
+      panel.style.pointerEvents = pinned ? 'auto' : 'none';
+      if (!panel.matches(':popover-open')) panel.showPopover();
+      positionPopup();
+      svg.dispatchEvent(new CustomEvent('linnet-inspect', { bubbles: true, detail: { kind, id, data: detail } }));
+    };
+    const activate = (target, event) => {
+      event.preventDefault();
+      if (event.shiftKey || event.ctrlKey || event.metaKey) {
+        const kind = target.dataset.linnetKind;
+        const id = Number(target.dataset.linnetId);
+        if (selected[kind].has(id)) selected[kind].delete(id);
+        else selected[kind].add(id);
+        for (const item of targets) item.setAttribute('aria-pressed', String(selected[item.dataset.linnetKind].has(Number(item.dataset.linnetId))));
+        svg.dispatchEvent(new CustomEvent('linnet-selection-change', { bubbles: true, detail: selection() }));
+      }
+      pinned = true;
+      show(target, event);
+    };
+    const targetOf = event => event.target.closest && event.target.closest('[data-linnet-kind]');
+    /* Domain overlays and hover share the native structural half-edge paths.
+       One opacity layer composites shared vertices and adjoining halves once. */
+    let shadeSerial = 0;
+    svg.linnetShade = ({ nodes = [], edges = [], half_edges = [] },
+      { width = 8, padding = 2, outline = 0, fillOpacity = .12 } = {}) => {
+      /* Read current geometry: domain viewers can replace the drawing while
+         keeping this camera, and several regions may share the same carriers. */
+      const carriers = [...svg.querySelectorAll('[data-linnet-carrier]')];
+      const nodeShapes = new Map([...svg.querySelectorAll('[data-linnet-node]')]
+        .map(node => [Number(node.dataset.linnetNode), node]));
+      const included = { node: new Set(nodes), edge: new Set(edges), halfedge: new Set(half_edges) };
+      const group = svgElement('g');
+      group.classList.add('linnet-edge-highlight');
+      if (outline > 0) {
+        /* Outline the union, not each primitive: no seams where halves meet
+           vertices. A faint interior and opaque rim stay distinct when nested. */
+        const filter = svgElement('filter');
+        filter.id = `linnet-region-${Math.random().toString(36).slice(2)}-${shadeSerial++}`;
+        for (const [key, value] of Object.entries({x: '-50%', y: '-50%', width: '200%', height: '200%'}))
+          filter.setAttribute(key, value);
+        /* Construct nodes, not markup inside this embedded SVG script. */
+        const primitive = (tag, attrs, parent = filter) => {
+          const element = svgElement(tag);
+          for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+          parent.append(element);
+          return element;
+        };
+        primitive('feMorphology', {in: 'SourceAlpha', operator: 'dilate', radius: outline, result: 'outer'});
+        primitive('feComposite', {in: 'outer', in2: 'SourceAlpha', operator: 'out', result: 'rim'});
+        primitive('feFlood', {'flood-color': 'currentColor'});
+        primitive('feComposite', {in2: 'rim', operator: 'in', result: 'border'});
+        const tint = primitive('feComponentTransfer', {in: 'SourceGraphic', result: 'tint'});
+        primitive('feFuncA', {type: 'linear', slope: fillOpacity}, tint);
+        const merge = primitive('feMerge', {});
+        for (const input of ['tint', 'border']) primitive('feMergeNode', {in: input}, merge);
+        const defs = svgElement('defs');
+        defs.append(filter);
+        group.append(defs);
+        group.setAttribute('filter', `url(#${filter.id})`);
+        group.style.opacity = '1';
+      }
+      /* Measure a child of the camera: Firefox's matrix for a nested <svg>
+         omits its own viewBox transform. The empty layer has no painted ink. */
+      viewport.append(group);
+      const inverse = group.getScreenCTM().inverse();
+      group.remove();
+      const place = (copy, original) => {
+        const transform = inverse.multiply(original.getScreenCTM());
+        copy.setAttribute('transform', `matrix(${transform.a} ${transform.b} ${transform.c} ${transform.d} ${transform.e} ${transform.f})`);
+        group.append(copy);
+      };
+      /* Authored Typst drawings expose sampled hit regions rather than native
+         carriers. Preserve their painted geometry, including custom glyphs. */
+      if (svg.dataset.linnetRenderer !== 'native') {
+        for (const item of targets) {
+          const detail = JSON.parse(item.dataset.linnetDetail);
+          const node = item.dataset.linnetKind === 'node';
+          if (node ? !included.node.has(Number(item.dataset.linnetId))
+            : !included.edge.has(detail.edge) && !included.halfedge.has(detail['half-edge'])) continue;
+          for (const rect of item.querySelectorAll('rect')) {
+            const copy = rect.cloneNode(false);
+            copy.setAttribute('fill', 'currentColor');
+            copy.setAttribute('rx', Math.min(rect.width.baseVal.value, rect.height.baseVal.value) / 2);
+            place(copy, rect);
+          }
+        }
+        return group;
+      }
+      for (const carrier of carriers) {
+        const detail = JSON.parse(carrier.dataset.linnetDetail);
+        if (!included.edge.has(detail.edge) && !included.halfedge.has(detail['half-edge'])) continue;
+        const original = carrier.querySelector('path');
+        const path = svgElement('path');
+        let d = original.getAttribute('d');
+        const node = nodeShapes.get(detail.node);
+        if (node && included.node.has(detail.node)) {
+          /* Join selected vertices to their incident halves even when labels
+             reserved a larger vertex disc in the original drawing. */
+          const center = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value)
+            .matrixTransform(original.getScreenCTM().inverse().multiply(node.getScreenCTM()));
+          d = detail.flow === 'source' ? `M${center.x} ${center.y} L${d.slice(1)}` : `${d} L${center.x} ${center.y}`;
+        }
+        path.setAttribute('d', d);
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', 'currentColor');
+        path.setAttribute('stroke-width', width);
+        /* Half-edge membership ends exactly at the cut, including narrow gaps. */
+        path.setAttribute('stroke-linecap', 'butt');
+        path.setAttribute('stroke-linejoin', 'round');
+        path.dataset.linnetShadeHalfedge = detail['half-edge'];
+        place(path, original);
+      }
+      for (const id of included.node) {
+        const node = nodeShapes.get(id);
+        if (!node) continue;
+        const copy = node.cloneNode(false);
+        copy.removeAttribute('data-linnet-node');
+        copy.setAttribute('r', node.r.baseVal.value + padding);
+        copy.setAttribute('fill', 'currentColor');
+        copy.setAttribute('stroke', 'none');
+        copy.dataset.linnetShadeNode = id;
+        place(copy, node);
+      }
+      return group;
+    };
+    const highlightEdge = (target, active) => {
+      const kind = target.dataset.linnetKind;
+      if (kind === 'node') return;
+      const id = Number(target.dataset.linnetId);
+      const key = `${kind}:${id}`;
+      let group = edgeHighlights.get(key);
+      if (!group) {
+        group = svg.linnetShade(kind === 'edge' ? { edges: [id] } : { half_edges: [id] });
+        viewport.append(group);
+        edgeHighlights.set(key, group);
+      }
+      group.toggleAttribute('data-selected', selected[kind].has(id));
+      group.style.display = active || selected[kind].has(id) ? '' : 'none';
+    };
+    const graphPoint = event => new DOMPoint(event.clientX, event.clientY).matrixTransform(viewport.getScreenCTM().inverse());
+    const inGraph = event => event.target === panSurface || viewport.contains(event.target);
+    const graphContent = event => inGraph(event)
+      && !event.target.closest('button, input, select, textarea, [contenteditable], [role=button]');
+    /* Native mouse focus otherwise overrides the camera focus from pointerdown.
+       Keep pointer capture and clicks intact; controls retain their defaults. */
+    svg.addEventListener('mousedown', event => {
+      if (graphContent(event)) event.preventDefault();
+    });
+    svg.addEventListener('wheel', event => {
+      if (!inGraph(event)) return;
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height.baseVal.value : 1;
+      const delta = Math.max(-100, Math.min(100, event.deltaY * unit));
+      zoom(Math.exp(-delta * .001), graphPoint(event));
+    }, { passive: false });
+    let pointer;
+    svg.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !inGraph(event)) return;
+      if (graphContent(event)) viewport.focus({preventScroll:true});
+      pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, camera: { ...camera }, matrix: viewport.getScreenCTM().inverse() };
+      suppressClick = false;
+    });
+    svg.addEventListener('pointermove', event => {
+      if (hoverDismissed) {
+        hoverDismissed = false;
+        const target = targetOf(event);
+        if (!pinned && target) show(target, event);
+      }
+      if (!pinned && panel.isConnected && inspected) {
+        rememberAnchor(inspected, event);
+        schedulePopupPosition();
+      }
+      if (!pointer || pointer.id !== event.pointerId) return;
+      if (!(event.buttons & 1)) { endPan(event); return; }
+      const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y;
+      if (!dragging && Math.hypot(dx, dy) < 4) return;
+      dragging = true;
+      fitted = false;
+      viewport.setPointerCapture(event.pointerId);
+      viewport.classList.add('linnet-panning');
+      camera.x = pointer.camera.x - dx * pointer.matrix.a - dy * pointer.matrix.c;
+      camera.y = pointer.camera.y - dx * pointer.matrix.b - dy * pointer.matrix.d;
+      paintCamera();
+    });
+    const endPan = event => {
+      if (!pointer || pointer.id !== event.pointerId) return;
+      suppressClick = dragging;
+      dragging = false;
+      pointer = null;
+      viewport.classList.remove('linnet-panning');
+      if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+    };
+    svg.addEventListener('pointerup', endPan);
+    svg.addEventListener('pointercancel', endPan);
+    viewport.addEventListener('lostpointercapture', endPan);
+    viewport.addEventListener('keydown', event => {
+      if (event.key === '+' || event.key === '=') zoom(1.05);
+      else if (event.key === '-') zoom(1 / 1.05);
+      else if (event.key === '0') reset();
+      else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        fitted = false;
+        camera.x += (event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0) * camera.width / 10;
+        camera.y += (event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0) * camera.height / 10;
+        paintCamera();
+      } else return;
+      event.preventDefault();
+    });
+    /* Domain controls also live inside the viewport. Cancel a drag's click
+       before it reaches their handlers, not just the built-in inspector. */
+    svg.addEventListener('click', event => {
+      if (suppressClick) { suppressClick = false; event.stopImmediatePropagation(); }
+    }, true);
+    svg.addEventListener('click', event => {
+      const target = targetOf(event);
+      if (target) { activate(target, event); highlightEdge(target, target.hasAttribute('data-linnet-active')); }
+    });
+    svg.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { if (inspected) inspected.focus(); close(event); }
+      const target = targetOf(event);
+      if (target && (event.key === 'Enter' || event.key === ' ')) {
+        activate(target, event);
+        highlightEdge(target, target.hasAttribute('data-linnet-active'));
+      }
+    });
+    for (const [name, active] of [['pointerover', true], ['pointerout', false], ['focusin', true], ['focusout', false]]) {
+      svg.addEventListener(name, event => {
+        const target = targetOf(event);
+        if (!target || dragging) return;
+        const related = event.relatedTarget?.closest?.('[data-linnet-kind]');
+        if (related && svg.contains(related) && related.dataset.linnetKind === target.dataset.linnetKind && related.dataset.linnetId === target.dataset.linnetId) return;
+        if (!pinned) {
+          if (name === 'focusin') hoverDismissed = false;
+          if (active && !hoverDismissed) show(target, event);
+          else if (!active) close();
+        }
+        highlightEdge(target, active);
+        for (const item of targets) {
+          if (item.dataset.linnetKind === target.dataset.linnetKind && item.dataset.linnetId === target.dataset.linnetId) {
+            item.toggleAttribute('data-linnet-active', active);
+          }
+        }
+      });
+    }
+  }
+})();
+]]></script></svg><h3 id="graph-objects">Graph Objects</h3><p>Graph values combine archived Linnet topology with native Typst data. The <a href="../../reference/typst/graph/#graph-object-api">focused graph reference</a> documents their constructors, transforms, queries, and update operations.</p><h2 id="continue-into-the-api">Continue into the API</h2><p>Use the <a href="../../reference/typst/graph/">graph module</a> for construction and queries, the <a href="../../reference/typst/layout/">layout functions</a> for placement, and the <a href="../../reference/typst/drawing/">drawing functions</a> for CeTZ output. Domain-template composition and subgraph objects have their own focused reference pages.</p></article><nav class="page-nav" aria-label="Documentation pagination"><a class="page-nav-link" href="../../guides/clinnet/"><span class="page-nav-label">← Previous</span>Clinnet DOT rendering</a><a class="page-nav-link next" href="../../reference/interfaces/"><span class="page-nav-label">Next →</span>Rust, Python, and Typst interfaces</a></nav><nav class="page-feedback" aria-label="Documentation feedback"><a href="https://github.com/alphal00p/gammaloop/blob/ec662de827026ea07880c242937cb0f2816a4f29/docs/products/linnet/content/linnest.typ">View page source at this revision <span aria-hidden="true">↗</span></a><a href="https://github.com/alphal00p/gammaloop/issues/new?labels=documentation&amp;title=%5Bdocs%5D%20Linnet%3A%20Build%20and%20draw%20with%20Linnest&amp;body=Documentation%20page%3A%20https%3A%2F%2Falphal00p%2Egithub%2Eio%2Fgammaloop%2Fproducts%2Flinnet%2Flatest%2Fguides%2Flinnest%2F%0ADocumented%20revision%3A%20ec662de827026ea07880c242937cb0f2816a4f29%0A%0AWhat%20should%20be%20corrected%20or%20clarified%3F">Report a documentation issue <span aria-hidden="true">↗</span></a></nav><footer class="page-footer">latest · <a href="../../manual.pdf">Complete PDF manual</a> · documented revision <code>ec662de82702</code></footer></main><aside class="docs-toc" aria-label="On this page"><p class="toc-title">On this page</p><a class="toc-link" data-level="2" href="#linnet">Linnet</a><a class="toc-link" data-level="2" href="#linnest">Linnest</a><a class="toc-link" data-level="3" href="#choose-an-import-path">Choose an import path</a><a class="toc-link" data-level="3" href="#minimal-build-example">Minimal Build Example</a><a class="toc-link" data-level="3" href="#graph-objects">Graph Objects</a><a class="toc-link" data-level="2" href="#continue-into-the-api">Continue into the API</a></aside></div><button class="sidebar-backdrop" type="button" data-sidebar-backdrop aria-label="Close navigation"></button><dialog class="search-dialog" data-search-dialog><form class="search-form" method="dialog"><input class="search-input" type="search" data-search-input placeholder="Search all projects and developer notes" aria-label="Search all documentation"><button class="header-button" type="button" data-search-close>Close</button></form><ul class="search-results" data-search-results></ul></dialog></body></html>

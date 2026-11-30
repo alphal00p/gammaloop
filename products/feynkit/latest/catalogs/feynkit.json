@@ -1,0 +1,90 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "feynkit",
+    "package": "feynkit",
+    "title": "FeynKit feynkit",
+    "version": "0.1.0",
+    "language": "rust",
+    "features": [
+      "amplitude",
+      "cff",
+      "generator",
+      "graph",
+      "kinematics",
+      "model",
+      "tensor",
+      "ufo"
+    ]
+  },
+  "root": {
+    "id": "feynkit",
+    "title": "feynkit supported API",
+    "docs": {
+      "format": "typst-markup",
+      "body": "Loads validated particle content and parameters through the feature-gated FeynKit facade.\nSee #link(\"reference/rust/\")[full Rustdoc] for this component."
+    },
+    "summary": "Loads validated particle content and parameters through the feature-gated FeynKit facade.",
+    "since": null,
+    "keywords": [],
+    "source": {
+      "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit",
+      "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
+      "line": 91,
+      "column": 5
+    },
+    "items": {},
+    "scopes": {
+      "supported": {
+        "id": "supported",
+        "title": "Supported entry points",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "Model": {
+            "id": "Model",
+            "name": "Model",
+            "title": "Model",
+            "kind": "type",
+            "supported": true,
+            "required_features": [
+              "model"
+            ],
+            "docs": {
+              "format": "rust-markdown",
+              "body": "A validated physics model with fallible, indexed lookups."
+            },
+            "summary": "Owns validated particles, interactions, parameters, and indexed model lookups.",
+            "signature": "pub struct Model {}",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [
+              {
+                "title": "Supported usage",
+                "language": "rust",
+                "code": "let model = feynkit::Model::from_path(\"crates/feynkit-model/tests/fixtures/scalars_2p_3p.json\")?;\nassert!(!model.particles().is_empty());"
+              }
+            ],
+            "members": [],
+            "source": {
+              "identifier": "feynkit::Model",
+              "file": "crates/feynkit-model/src/model.rs",
+              "line": 624,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "feynkit-graph",
+    "package": "feynkit-graph",
+    "title": "FeynKit feynkit-graph",
+    "version": "0.1.0",
+    "language": "rust",
+    "features": [
+      "native"
+    ]
+  },
+  "root": {
+    "id": "feynkit-graph",
+    "title": "feynkit-graph supported API",
+    "docs": {
+      "format": "typst-markup",
+      "body": "Carries model-aware diagrams, momentum routing, and symbolic numerators.\nSee #link(\"reference/rust/\")[full Rustdoc] for this component."
+    },
+    "summary": "Carries model-aware diagrams, momentum routing, and symbolic numerators.",
+    "since": null,
+    "keywords": [],
+    "source": {
+      "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-graph",
+      "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
+      "line": 123,
+      "column": 5
+    },
+    "items": {},
+    "scopes": {
+      "supported": {
+        "id": "supported",
+        "title": "Supported entry points",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "FeynmanDiagram": {
+            "id": "FeynmanDiagram",
+            "name": "FeynmanDiagram",
+            "title": "FeynmanDiagram",
+            "kind": "type",
+            "supported": true,
+            "required_features": [],
+            "docs": {
+              "format": "rust-markdown",
+              "body": "Model-aware Feynman-diagram IR backed by Linnet's half-edge graph."
+            },
+            "summary": "Carries model-aware diagrams, momentum routing, and symbolic numerators.",
+            "signature": "pub struct FeynmanDiagram {}",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [
+              {
+                "title": "Supported usage",
+                "language": "rust",
+                "code": "use feynkit_graph::FeynmanDiagram;\nfn round_trip(diagram: &FeynmanDiagram) -> Result<FeynmanDiagram, feynkit_graph::DiagramError> {\n    FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json()?)\n}"
+              }
+            ],
+            "members": [],
+            "source": {
+              "identifier": "feynkit_graph::FeynmanDiagram",
+              "file": "crates/feynkit-graph/src/lib.rs",
+              "line": 686,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

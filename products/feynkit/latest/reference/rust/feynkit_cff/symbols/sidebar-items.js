@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["energy","energy_atom","external_energy_atom","on_shell","on_shell_atom"]};

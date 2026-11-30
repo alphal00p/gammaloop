@@ -1,0 +1,81 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "feynkit-amplitude",
+    "package": "feynkit-amplitude",
+    "title": "FeynKit feynkit-amplitude",
+    "version": "0.1.0",
+    "language": "rust",
+    "features": [
+      "native"
+    ]
+  },
+  "root": {
+    "id": "feynkit-amplitude",
+    "title": "feynkit-amplitude supported API",
+    "docs": {
+      "format": "typst-markup",
+      "body": "Builds coherent amputated amplitudes from compatible diagram operators.\nSee #link(\"reference/rust/\")[full Rustdoc] for this component."
+    },
+    "summary": "Builds coherent amputated amplitudes from compatible diagram operators.",
+    "since": null,
+    "keywords": [],
+    "source": {
+      "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-amplitude",
+      "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
+      "line": 132,
+      "column": 5
+    },
+    "items": {},
+    "scopes": {
+      "supported": {
+        "id": "supported",
+        "title": "Supported entry points",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "Amplitude": {
+            "id": "Amplitude",
+            "name": "Amplitude",
+            "title": "Amplitude",
+            "kind": "type",
+            "supported": true,
+            "required_features": [],
+            "docs": {
+              "format": "rust-markdown",
+              "body": "A coherent sum of weighted, amputated diagram operators.\n\nSource diagrams and individual terms remain available. Overall factors are\napplied exactly once; the diagnostic automorphism order is not another weight."
+            },
+            "summary": "Builds coherent amputated amplitudes from compatible diagram operators.",
+            "signature": "pub struct Amplitude {}",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [
+              {
+                "title": "Supported usage",
+                "language": "rust",
+                "code": "use feynkit::{Amplitude, GenerationOptions, Model, Process};\nlet model = Model::from_path(\"crates/feynkit-model/tests/fixtures/scalars_2p_3p.json\")?;\nlet process = Process::new([\"scalar_0\"], [\"scalar_0\", \"scalar_0\"]);\nlet result = process.generate_diagrams(model, &GenerationOptions::default().max_vertices(3))?;\nlet amplitude = Amplitude::from_diagram(result.diagrams.into_iter().next().expect(\"generated scalar diagram\"))?;\nassert_eq!(amplitude.diagrams().len(), 1);\nassert_eq!(amplitude.terms().len(), 1);"
+              }
+            ],
+            "members": [],
+            "source": {
+              "identifier": "feynkit_amplitude::Amplitude",
+              "file": "crates/feynkit-amplitude/src/lib.rs",
+              "line": 151,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

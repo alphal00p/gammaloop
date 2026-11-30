@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"derive":["SimpleRepresentation"]};
+window.SIDEBAR_ITEMS = {"attr":["track_usage"],"derive":["SimpleRepresentation"]};

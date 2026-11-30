@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["TensorReductionError","WeingartenError"],"struct":["ContractionOrbit","CosetType","OrthogonalWeingarten","TensorReducer","TensorReduction","TensorReductionTerm"],"trait":["FeynmanDiagramTensorExt"]};

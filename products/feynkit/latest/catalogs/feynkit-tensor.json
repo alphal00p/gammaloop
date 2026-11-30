@@ -1,0 +1,86 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "feynkit-tensor",
+    "package": "feynkit-tensor",
+    "title": "FeynKit feynkit-tensor",
+    "version": "0.1.0",
+    "language": "rust",
+    "features": [
+      "native"
+    ]
+  },
+  "root": {
+    "id": "feynkit-tensor",
+    "title": "feynkit-tensor supported API",
+    "docs": {
+      "format": "typst-markup",
+      "body": "Reduces selected integrated vectors using native Spenso tensor projectors.\nSee #link(\"reference/rust/\")[full Rustdoc] for this component."
+    },
+    "summary": "Reduces selected integrated vectors using native Spenso tensor projectors.",
+    "since": null,
+    "keywords": [],
+    "source": {
+      "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-tensor",
+      "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
+      "line": 159,
+      "column": 5
+    },
+    "items": {},
+    "scopes": {
+      "supported": {
+        "id": "supported",
+        "title": "Supported entry points",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "TensorReducer": {
+            "id": "TensorReducer",
+            "name": "TensorReducer",
+            "title": "TensorReducer",
+            "kind": "type",
+            "supported": true,
+            "required_features": [],
+            "docs": {
+              "format": "rust-markdown",
+              "body": "A tensor reducer configured by dimension and integrated-vector selectors.\n\nThe primary high-rank path is a fully contracted expression.  For example,\nselecting `K` as integrated in\n`K(mu) K(nu) p(mu) p(nu)` directly produces a scalar polynomial in\n`dot(K,K)` and `dot(p,p)`.  Internal and projector repetitions are both used\nto avoid generating equivalent labeled pairings.\n\n# Examples\n\nReduce a one-loop rank-two vacuum numerator in dimensional regularization.\nThe metric is normalized automatically; no preliminary Idenso call is\nrequired.\n\n```no_run\nuse feynkit_tensor::TensorReducer;\nuse symbolica::{parse, symbol};\n\nlet _ = (spenso::vector_symbol!(\"k\"), spenso::vector_symbol!(\"q\"), spenso::vector_symbol!(\"p\"));\nlet numerator = parse!(\n\"spenso::g(spenso::mink(D,mu),spenso::mink(D,nu))\n*k(spenso::mink(D,mu))*k(spenso::mink(D,nu))\"\n);\nlet reduced = TensorReducer::new(parse!(\"D\"))\n.with_integrated_head(symbol!(\"k\"))\n.reduce(&idenso::tensor::SymbolicTensor::infer(numerator)?)?;\nprintln!(\"{}\", reduced.expression()?);\n# Ok::<(), feynkit_tensor::TensorReductionError>(())\n```"
+            },
+            "summary": "Reduces selected integrated vectors using native Spenso tensor projectors.",
+            "signature": "pub struct TensorReducer {}",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [
+              {
+                "title": "Example 1",
+                "language": "no_run",
+                "code": "use feynkit_tensor::TensorReducer;\nuse symbolica::{parse, symbol};\n\nlet _ = (spenso::vector_symbol!(\"k\"), spenso::vector_symbol!(\"q\"), spenso::vector_symbol!(\"p\"));\nlet numerator = parse!(\n\"spenso::g(spenso::mink(D,mu),spenso::mink(D,nu))\n*k(spenso::mink(D,mu))*k(spenso::mink(D,nu))\"\n);\nlet reduced = TensorReducer::new(parse!(\"D\"))\n.with_integrated_head(symbol!(\"k\"))\n.reduce(&idenso::tensor::SymbolicTensor::infer(numerator)?)?;\nprintln!(\"{}\", reduced.expression()?);\n# Ok::<(), feynkit_tensor::TensorReductionError>(())"
+              },
+              {
+                "title": "Supported usage",
+                "language": "rust",
+                "code": "use feynkit_tensor::TensorReducer;\nuse idenso::tensor::SymbolicTensor;\nuse symbolica::{parse, symbol};\nlet _ = spenso::vector_symbol!(\"k\");\nlet reducer = TensorReducer::new(parse!(\"D\")).with_integrated_head(symbol!(\"k\"));\nlet numerator = SymbolicTensor::infer(parse!(\"k(spenso::mink(D,mu))*k(spenso::mink(D,nu))\"))?;\nlet reduced = reducer.reduce(&numerator)?;\nassert_eq!(reduced.terms().len(), 1);"
+              }
+            ],
+            "members": [],
+            "source": {
+              "identifier": "feynkit_tensor::reduction::TensorReducer",
+              "file": "crates/feynkit-tensor/src/reduction.rs",
+              "line": 345,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

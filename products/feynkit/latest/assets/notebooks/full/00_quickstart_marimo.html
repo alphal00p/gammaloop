@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="./favicon.ico" />
+    <!-- Preload is necessary because we show these images when we disconnect from the server,
+    but at that point we cannot load these images from the server -->
+    <link rel="preload" href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/gradient-yHQUC_QB.png" as="image" />
+    <link rel="preload" href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/noise-60BoTA8O.png" as="image" />
+    <!-- Preload the fonts -->
+    <link rel="preload" href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/Lora-VariableFont_wght-CZceb_kH.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/PTSans-Regular-Bam3NpBI.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/PTSans-Bold-C_DwAp7Z.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/FiraMono-Regular-CEsLFVD9.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/FiraMono-Medium-D5MAsWEG.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/FiraMono-Bold-C6PDArdf.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="description" content="a marimo app" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.json" />
+
+    <script data-marimo="true">
+      function __resizeIframe(obj) {
+        const scrollbarHeight = 20; // Max between windows, mac, and linux
+
+        function setHeight() {
+          // Guard against race condition where iframe isn't ready
+          if (!obj.contentWindow?.document?.documentElement) {
+            return;
+          }
+          const element = obj.contentWindow.document.documentElement;
+          // If there is no vertical scrollbar, we don't need to resize the iframe
+          if (element.scrollHeight === element.clientHeight) {
+            return;
+          }
+
+          // Create a new height that includes the scrollbar height if it's visible
+          const hasHorizontalScrollbar = element.scrollWidth > element.clientWidth;
+          const newHeight = element.scrollHeight + (hasHorizontalScrollbar ? scrollbarHeight : 0);
+
+          // Only update the height if it's different from the current height
+          if (obj.style.height !== `${newHeight}px`) {
+            obj.style.height = `${newHeight}px`;
+          }
+        }
+
+        // Resize the iframe to the height of the content and bottom scrollbar height
+        setHeight();
+
+        // Resize the iframe when the content changes
+        const resizeObserver = new ResizeObserver((_entries) => {
+          setHeight();
+        });
+        // Only observe if iframe content is ready
+        if (obj.contentWindow?.document?.body) {
+          resizeObserver.observe(obj.contentWindow.document.body);
+        }
+      }
+    </script>
+    <marimo-filename hidden>notebook.py</marimo-filename>
+    <!-- TODO(Trevor): Legacy, required by VS Code plugin. Remove when plugin is updated (see marimo/server/_templates/template.py) -->
+    <marimo-version data-version="{{ version }}" hidden></marimo-version>
+    <marimo-user-config data-config="{{ user_config }}" hidden></marimo-user-config>
+    <marimo-server-token data-token="{{ server_token }}" hidden></marimo-server-token>
+    <!-- /TODO -->
+    <title>FeynKit: A first diagram</title>
+    <script type="module" crossorigin src="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/index-DafnX1Xx.js"></script>
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/rolldown-runtime-B0Z9INg1.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/react-CUdNIagt.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/compiler-runtime-BQ9S8nyo.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/useEvent-Dc9HkKI2.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/react-dom-CKsE8sC1.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/schemas-BL-NsLlF.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/isObject-BCaOs5rp.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/isSymbol-oX0TOjjx.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/now-Cmx0b_zA.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/debounce-aFmHgJZY.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/isArrayLikeObject-DnwgSs_Z.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/_baseMerge-CQpUq7ep.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/objects-snlMn4yk.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/jsx-runtime-B74pBk57.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/useEventListener-BdZUApHd.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/invariant-Ci2dTZ72.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/config-BxZgoFvi.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/utils-B4K466FK.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/session-DXKMv4Bs.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/Deferred-CrTnjj37.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/config-DpGPGznL.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/clsx-DB0hHKMi.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/cn-ldLVeaqm.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/fullscreen-BmzAqMKq.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-CyYN7zJg.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/menu-items-BBdeXCvU.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/use-restore-focus-B98SEiGc.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/button-BoklZTGL.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/createLucideIcon-rHn2EdoM.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/check-Wea4hZ6R.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/context-BFOBKCJB.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/useNumberFormatter-C4-_TnkF.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/select-BplWpfFo.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/circle-CeQt3rdW.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/toast-KNfsFUiB.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/tooltip-DR2Z2N4w.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/paths-CzfpItSz.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/useLifecycle-DKSBdWUf.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/toDate-BbJ1_N2T.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/database-zap-CrkOvbyN.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/alert-dialog-CeE3i3Qa.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/arrays-BqUx5USx.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/once-Haz_uxEL.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/numbers-DsgsDslU.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/useDebounce-DMbg9X18.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/input-BDakodZ2.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/use-toast-CC89xOwH.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/requests-yTHMxhVa.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/uuid-k9DpjH68.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/write-secret-modal-BiG2tahJ.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/plus-gbN72xHe.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/trash-2-BJG-7Qob.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/preload-helper-HclGiUj8.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-BczecT6V.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-BTskHGpb.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/capabilities-Bj3s1hGN.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/cjs-C49f7GXV.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/createReducer-BPvK7C_R.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-Ccyblc8N.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/marked.esm-B_3iMIUq.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/strings-BHZPE0Mc.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-BN-7G8qZ.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/badge-DFf033uX.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-CiUBikfn.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-MRn68vX1.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-Bviq_Dee.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-DBqBVprh.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dist-DueXZKz9.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/stex-CJTNBbet.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/useTheme-DcnXlv0_.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/useAsyncData-DucTwMkf.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/purify.es-CYRiAeUx.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/cells-CzugpTQu.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/get-DjNf4SIX.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/copy-RyCOE8jo.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/copy-BhJktFeI.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/copy-icon-DFhUGBjO.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/ErrorBoundary-BeE1cdgM.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/config-B4VJJibu.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/chevron-right-DOPs2jx8.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/dropdown-menu-VuyoeQOD.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/LazyAnyLanguageCodeMirror-B_IYTCX5.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/hat-glasses-DVgK5i5l.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/package-BeYhVWvM.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/errors-D9vyuMar.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/defaultLocale-CNPGWpMu.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/precisionRound-Bq_nmf5u.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/defaultLocale-D5bOh7g6.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/vega-loader.browser-CLRkNgm7.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/tooltip-PLkI_UfK.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/filename-fxG7K_MU.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/micromark-factory-space-D9Dr-k4J.js">
+    <link rel="modulepreload" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/chunk-YOKDWASO-CaoEAGJk.js">
+    <link rel="stylesheet" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/cells-0PFKL3SH.css">
+    <link rel="stylesheet" crossorigin href="./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/index--sT8xf-8.css">
+  <marimo-wasm hidden=""></marimo-wasm>
+    <script>
+        if (window.location.protocol === 'file:') {
+            alert('Warning: This file must be served by an HTTP server to function correctly.');
+        }
+    </script>
+    
+    <style>
+        #save-button {
+            display: none !important;
+        }
+        #filename-input {
+            display: none !important;
+        }
+    </style>
+    
+<script data-marimo="true">
+    Object.defineProperty(window, "__MARIMO_EXPORT_CONTEXT__", {
+        value: Object.freeze({
+            trusted: true,
+            notebookCode: "# /// script\n# requires-python = \"\u003E=3.11\"\n# dependencies = [\"anywidget\u003E=0.9,\u003C1\", \"marimo==0.25.1\", \"symbolica @ ../../../../public/wheels/032fb84b1681ff4489fdd5bad295a1470bf3782cf4995971b1df1a3ecde4b9ef/symbolica-3.0.1-cp310-abi3-pyemscripten_2026_0_wasm32.whl\"]\n# ///\n\nimport marimo\n\n__generated_with = \"0.25.1\"\napp = marimo.App(width=\"medium\", app_title=\"FeynKit: A first diagram\")\n\n\n@app.cell(hide_code=True)\ndef _():\n    # documentation: setup-only\n    from functools import partial\n\n    import marimo as mo\n\n    table = partial(\n        mo.ui.table,\n        pagination=False,\n        selection=None,\n        show_download=False,\n    )\n    return mo, table\n\n\n@app.cell(hide_code=True)\ndef _(mo):\n    mo.md(r\"\"\"\n    # FeynKit one-loop quickstart\n\n    This ten-minute tour goes from a normalized quantum-field-theory model to\n    typed Feynman diagrams. FeynKit is part of the same `symbolica`\n    installation and shares Symbolica's expression engine.\n    \"\"\")\n    return\n\n\n@app.cell(hide_code=True)\ndef _(mo):\n    mo.md(r\"\"\"\n    ## Setup\n\n    Use a Symbolica host built with the HEP community module. Import the\n    classes used in each notebook directly from `symbolica.community.hepkit`.\n\n    Built-in constructors need no model files. This example uses a single\n    real scalar with a cubic interaction and unit mass and coupling.\n    \"\"\")\n    return\n\n\n@app.cell\ndef _():\n    from symbolica.community.hepkit import Model\n\n    return (Model,)\n\n\n@app.cell(hide_code=True)\ndef _(mo):\n    mo.md(r\"\"\"\n    ## Construct a built-in model\n\n    `Model.phi3()` constructs a real scalar with interaction\n    $-g\\phi^3/3!$. It is deliberately small enough for an interactive\n    tutorial and requires no Python UFO tooling.\n    \"\"\")\n    return\n\n\n@app.cell\ndef _(Model, table):\n    model = Model.phi3()\n\n    table(\n        [\n            {\n                \"model\": model.name,\n                \"particles\": len(model.particles),\n                \"parameters\": len(model.parameters),\n                \"vertices\": len(model.vertex_rules),\n            }\n        ]\n    )\n    return (model,)\n\n\n@app.cell(hide_code=True)\ndef _(mo):\n    mo.md(r\"\"\"\n    ## Describe and generate an amplitude\n\n    Particle selectors may be names such as `\"phi\"`, PDG codes, or\n    explicit `ParticleSelector` objects. Here `loops=1` requests exactly one\n    loop. Self-loops are allowed, while the default topology filters reject\n    self-energies, tadpoles and zero-momentum snails. Below, we select the first\n    diagram without a self-edge for a particularly clear visualization.\n    \"\"\")\n    return\n\n\n@app.cell\ndef _(model, table):\n    generated = model.process([\"phi\"], [\"phi\", \"phi\"]).generate_diagrams(\n        loops=1,\n        max_vertices=3,\n        allow_self_loops=True,\n    )\n\n    table(\n        [\n            {\n                \"diagrams\": len(generated),\n                \"topologies considered\": generated.report.topology_count,\n                \"interaction assignments\": (\n                    generated.report.interaction_assignment_count\n                ),\n            }\n        ]\n    )\n    return (generated,)\n\n\n@app.cell(hide_code=True)\ndef _(mo):\n    mo.md(r\"\"\"\n    ## Inspect a typed diagram\n\n    Vertices and edges retain physics metadata. Methods ending in\n    `_expression` return native `symbolica.core.Expression` objects, ready for\n    symbolic manipulation. Both types implement notebook rich display; Marimo\n    table cells use `mo.as_html(...)` to preserve it.\n    \"\"\")\n    return\n\n\n@app.cell\ndef _(generated, mo, table):\n    diagram = next(\n        item\n        for item in generated.diagrams\n        if all(edge.source != edge.target for edge in item.edges)\n    )\n    diagram.validate()\n    _factor = diagram.overall_factor_expression()\n\n    mo.vstack(\n        [\n            table(\n                [\n                    {\n                        \"diagram\": mo.as_html(diagram),\n                        \"loops\": diagram.loop_count,\n                        \"vertices\": len(diagram.vertices),\n                        \"edges\": len(diagram.edges),\n                    }\n                ],\n                column_widths={\n                    \"diagram\": 300,\n                    \"loops\": 64,\n                    \"vertices\": 76,\n                    \"edges\": 64,\n                },\n            ),\n            mo.md(\"### Overall factor\"),\n            mo.Html(\n                '\u003Cdiv class=\"notebook-factor-scroll\" role=\"region\" '\n                'aria-label=\"Overall factor\" tabindex=\"0\"\u003E'\n                f\"{mo.as_html(_factor.formatted()).text}\u003C/div\u003E\"\n            ),\n        ]\n    )\n    return (diagram,)\n\n\n@app.cell\ndef _(diagram):\n    diagram\n    return\n\n\n@app.cell\ndef _(diagram, table):\n    _edge_rows = [\n        {\n            \"id\": edge.id,\n            \"from\": edge.source,\n            \"to\": edge.target,\n            \"particle\": edge.particle_name,\n            \"pdg\": edge.particle_pdg,\n        }\n        for edge in diagram.edges\n    ]\n    table(_edge_rows)\n    return\n\n\n@app.cell(hide_code=True)\ndef _(mo):\n    mo.md(r\"\"\"\n    ## Where to go next\n\n    - **01 \u2014 Models and diagrams** covers particle/parameter lookup, parameter\n      cards, loop ranges, graph round trips, and loop-momentum bases.\n    - **02 \u2014 CFF and Symbolica** constructs a Cross-Free Family representation\n      and converts it to a Symbolica expression.\n    - **03 \u2014 Kinematics and jets** covers the mostly-minus metric, boosts,\n      rotations, angular distances, and generalized-$k_T$ clustering.\n    - **04 \u2014 Loading UFO models** normalizes raw model files and inspects\n      the applied restriction card and loader diagnostics.\n    - **07 \u2014 Vacuum tensor reduction** projects symbolic tensor numerators\n      and splits a vacuum graph into scalar contributions.\n    \"\"\")\n    return\n\n\n@app.cell(hide_code=True)\ndef _(diagram, generated, mo):\n    mo.Html(\n        f'\u003Cp data-notebook-ready=\"00_quickstart_marimo\"\u003EGenerated {len(generated)} diagram{\"s\" if len(generated) != 1 else \"\"}; '\n        f\"the displayed diagram has {diagram.loop_count} loop{'s' if diagram.loop_count != 1 else ''}.\u003C/p\u003E\"\n    )\n    return\n\n\nif __name__ == \"__main__\":\n    app.run()\n",
+        }),
+        writable: false,
+        configurable: false,
+    });
+</script>
+<marimo-code hidden="">%23%20%2F%2F%2F%20script%0A%23%20requires-python%20%3D%20%22%3E%3D3.11%22%0A%23%20dependencies%20%3D%20%5B%22anywidget%3E%3D0.9%2C%3C1%22%2C%20%22marimo%3D%3D0.25.1%22%2C%20%22symbolica%20%40%20..%2F..%2F..%2F..%2Fpublic%2Fwheels%2F032fb84b1681ff4489fdd5bad295a1470bf3782cf4995971b1df1a3ecde4b9ef%2Fsymbolica-3.0.1-cp310-abi3-pyemscripten_2026_0_wasm32.whl%22%5D%0A%23%20%2F%2F%2F%0A%0Aimport%20marimo%0A%0A__generated_with%20%3D%20%220.25.1%22%0Aapp%20%3D%20marimo.App(width%3D%22medium%22%2C%20app_title%3D%22FeynKit%3A%20A%20first%20diagram%22)%0A%0A%0A%40app.cell(hide_code%3DTrue)%0Adef%20_()%3A%0A%20%20%20%20%23%20documentation%3A%20setup-only%0A%20%20%20%20from%20functools%20import%20partial%0A%0A%20%20%20%20import%20marimo%20as%20mo%0A%0A%20%20%20%20table%20%3D%20partial(%0A%20%20%20%20%20%20%20%20mo.ui.table%2C%0A%20%20%20%20%20%20%20%20pagination%3DFalse%2C%0A%20%20%20%20%20%20%20%20selection%3DNone%2C%0A%20%20%20%20%20%20%20%20show_download%3DFalse%2C%0A%20%20%20%20)%0A%20%20%20%20return%20mo%2C%20table%0A%0A%0A%40app.cell(hide_code%3DTrue)%0Adef%20_(mo)%3A%0A%20%20%20%20mo.md(r%22%22%22%0A%20%20%20%20%23%20FeynKit%20one-loop%20quickstart%0A%0A%20%20%20%20This%20ten-minute%20tour%20goes%20from%20a%20normalized%20quantum-field-theory%20model%20to%0A%20%20%20%20typed%20Feynman%20diagrams.%20FeynKit%20is%20part%20of%20the%20same%20%60symbolica%60%0A%20%20%20%20installation%20and%20shares%20Symbolica's%20expression%20engine.%0A%20%20%20%20%22%22%22)%0A%20%20%20%20return%0A%0A%0A%40app.cell(hide_code%3DTrue)%0Adef%20_(mo)%3A%0A%20%20%20%20mo.md(r%22%22%22%0A%20%20%20%20%23%23%20Setup%0A%0A%20%20%20%20Use%20a%20Symbolica%20host%20built%20with%20the%20HEP%20community%20module.%20Import%20the%0A%20%20%20%20classes%20used%20in%20each%20notebook%20directly%20from%20%60symbolica.community.hepkit%60.%0A%0A%20%20%20%20Built-in%20constructors%20need%20no%20model%20files.%20This%20example%20uses%20a%20single%0A%20%20%20%20real%20scalar%20with%20a%20cubic%20interaction%20and%20unit%20mass%20and%20coupling.%0A%20%20%20%20%22%22%22)%0A%20%20%20%20return%0A%0A%0A%40app.cell%0Adef%20_()%3A%0A%20%20%20%20from%20symbolica.community.hepkit%20import%20Model%0A%0A%20%20%20%20return%20(Model%2C)%0A%0A%0A%40app.cell(hide_code%3DTrue)%0Adef%20_(mo)%3A%0A%20%20%20%20mo.md(r%22%22%22%0A%20%20%20%20%23%23%20Construct%20a%20built-in%20model%0A%0A%20%20%20%20%60Model.phi3()%60%20constructs%20a%20real%20scalar%20with%20interaction%0A%20%20%20%20%24-g%5Cphi%5E3%2F3!%24.%20It%20is%20deliberately%20small%20enough%20for%20an%20interactive%0A%20%20%20%20tutorial%20and%20requires%20no%20Python%20UFO%20tooling.%0A%20%20%20%20%22%22%22)%0A%20%20%20%20return%0A%0A%0A%40app.cell%0Adef%20_(Model%2C%20table)%3A%0A%20%20%20%20model%20%3D%20Model.phi3()%0A%0A%20%20%20%20table(%0A%20%20%20%20%20%20%20%20%5B%0A%20%20%20%20%20%20%20%20%20%20%20%20%7B%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22model%22%3A%20model.name%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22particles%22%3A%20len(model.particles)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22parameters%22%3A%20len(model.parameters)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22vertices%22%3A%20len(model.vertex_rules)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%7D%0A%20%20%20%20%20%20%20%20%5D%0A%20%20%20%20)%0A%20%20%20%20return%20(model%2C)%0A%0A%0A%40app.cell(hide_code%3DTrue)%0Adef%20_(mo)%3A%0A%20%20%20%20mo.md(r%22%22%22%0A%20%20%20%20%23%23%20Describe%20and%20generate%20an%20amplitude%0A%0A%20%20%20%20Particle%20selectors%20may%20be%20names%20such%20as%20%60%22phi%22%60%2C%20PDG%20codes%2C%20or%0A%20%20%20%20explicit%20%60ParticleSelector%60%20objects.%20Here%20%60loops%3D1%60%20requests%20exactly%20one%0A%20%20%20%20loop.%20Self-loops%20are%20allowed%2C%20while%20the%20default%20topology%20filters%20reject%0A%20%20%20%20self-energies%2C%20tadpoles%20and%20zero-momentum%20snails.%20Below%2C%20we%20select%20the%20first%0A%20%20%20%20diagram%20without%20a%20self-edge%20for%20a%20particularly%20clear%20visualization.%0A%20%20%20%20%22%22%22)%0A%20%20%20%20return%0A%0A%0A%40app.cell%0Adef%20_(model%2C%20table)%3A%0A%20%20%20%20generated%20%3D%20model.process(%5B%22phi%22%5D%2C%20%5B%22phi%22%2C%20%22phi%22%5D).generate_diagrams(%0A%20%20%20%20%20%20%20%20loops%3D1%2C%0A%20%20%20%20%20%20%20%20max_vertices%3D3%2C%0A%20%20%20%20%20%20%20%20allow_self_loops%3DTrue%2C%0A%20%20%20%20)%0A%0A%20%20%20%20table(%0A%20%20%20%20%20%20%20%20%5B%0A%20%20%20%20%20%20%20%20%20%20%20%20%7B%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22diagrams%22%3A%20len(generated)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22topologies%20considered%22%3A%20generated.report.topology_count%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22interaction%20assignments%22%3A%20(%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20generated.report.interaction_assignment_count%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%7D%0A%20%20%20%20%20%20%20%20%5D%0A%20%20%20%20)%0A%20%20%20%20return%20(generated%2C)%0A%0A%0A%40app.cell(hide_code%3DTrue)%0Adef%20_(mo)%3A%0A%20%20%20%20mo.md(r%22%22%22%0A%20%20%20%20%23%23%20Inspect%20a%20typed%20diagram%0A%0A%20%20%20%20Vertices%20and%20edges%20retain%20physics%20metadata.%20Methods%20ending%20in%0A%20%20%20%20%60_expression%60%20return%20native%20%60symbolica.core.Expression%60%20objects%2C%20ready%20for%0A%20%20%20%20symbolic%20manipulation.%20Both%20types%20implement%20notebook%20rich%20display%3B%20Marimo%0A%20%20%20%20table%20cells%20use%20%60mo.as_html(...)%60%20to%20preserve%20it.%0A%20%20%20%20%22%22%22)%0A%20%20%20%20return%0A%0A%0A%40app.cell%0Adef%20_(generated%2C%20mo%2C%20table)%3A%0A%20%20%20%20diagram%20%3D%20next(%0A%20%20%20%20%20%20%20%20item%0A%20%20%20%20%20%20%20%20for%20item%20in%20generated.diagrams%0A%20%20%20%20%20%20%20%20if%20all(edge.source%20!%3D%20edge.target%20for%20edge%20in%20item.edges)%0A%20%20%20%20)%0A%20%20%20%20diagram.validate()%0A%20%20%20%20_factor%20%3D%20diagram.overall_factor_expression()%0A%0A%20%20%20%20mo.vstack(%0A%20%20%20%20%20%20%20%20%5B%0A%20%20%20%20%20%20%20%20%20%20%20%20table(%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%5B%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%7B%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22diagram%22%3A%20mo.as_html(diagram)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22loops%22%3A%20diagram.loop_count%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22vertices%22%3A%20len(diagram.vertices)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22edges%22%3A%20len(diagram.edges)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%7D%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%5D%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20column_widths%3D%7B%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22diagram%22%3A%20300%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22loops%22%3A%2064%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22vertices%22%3A%2076%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22edges%22%3A%2064%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%7D%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20mo.md(%22%23%23%23%20Overall%20factor%22)%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20mo.Html(%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20'%3Cdiv%20class%3D%22notebook-factor-scroll%22%20role%3D%22region%22%20'%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20'aria-label%3D%22Overall%20factor%22%20tabindex%3D%220%22%3E'%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20f%22%7Bmo.as_html(_factor.formatted()).text%7D%3C%2Fdiv%3E%22%0A%20%20%20%20%20%20%20%20%20%20%20%20)%2C%0A%20%20%20%20%20%20%20%20%5D%0A%20%20%20%20)%0A%20%20%20%20return%20(diagram%2C)%0A%0A%0A%40app.cell%0Adef%20_(diagram)%3A%0A%20%20%20%20diagram%0A%20%20%20%20return%0A%0A%0A%40app.cell%0Adef%20_(diagram%2C%20table)%3A%0A%20%20%20%20_edge_rows%20%3D%20%5B%0A%20%20%20%20%20%20%20%20%7B%0A%20%20%20%20%20%20%20%20%20%20%20%20%22id%22%3A%20edge.id%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%22from%22%3A%20edge.source%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%22to%22%3A%20edge.target%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%22particle%22%3A%20edge.particle_name%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%22pdg%22%3A%20edge.particle_pdg%2C%0A%20%20%20%20%20%20%20%20%7D%0A%20%20%20%20%20%20%20%20for%20edge%20in%20diagram.edges%0A%20%20%20%20%5D%0A%20%20%20%20table(_edge_rows)%0A%20%20%20%20return%0A%0A%0A%40app.cell(hide_code%3DTrue)%0Adef%20_(mo)%3A%0A%20%20%20%20mo.md(r%22%22%22%0A%20%20%20%20%23%23%20Where%20to%20go%20next%0A%0A%20%20%20%20-%20**01%20%E2%80%94%20Models%20and%20diagrams**%20covers%20particle%2Fparameter%20lookup%2C%20parameter%0A%20%20%20%20%20%20cards%2C%20loop%20ranges%2C%20graph%20round%20trips%2C%20and%20loop-momentum%20bases.%0A%20%20%20%20-%20**02%20%E2%80%94%20CFF%20and%20Symbolica**%20constructs%20a%20Cross-Free%20Family%20representation%0A%20%20%20%20%20%20and%20converts%20it%20to%20a%20Symbolica%20expression.%0A%20%20%20%20-%20**03%20%E2%80%94%20Kinematics%20and%20jets**%20covers%20the%20mostly-minus%20metric%2C%20boosts%2C%0A%20%20%20%20%20%20rotations%2C%20angular%20distances%2C%20and%20generalized-%24k_T%24%20clustering.%0A%20%20%20%20-%20**04%20%E2%80%94%20Loading%20UFO%20models**%20normalizes%20raw%20model%20files%20and%20inspects%0A%20%20%20%20%20%20the%20applied%20restriction%20card%20and%20loader%20diagnostics.%0A%20%20%20%20-%20**07%20%E2%80%94%20Vacuum%20tensor%20reduction**%20projects%20symbolic%20tensor%20numerators%0A%20%20%20%20%20%20and%20splits%20a%20vacuum%20graph%20into%20scalar%20contributions.%0A%20%20%20%20%22%22%22)%0A%20%20%20%20return%0A%0A%0A%40app.cell(hide_code%3DTrue)%0Adef%20_(diagram%2C%20generated%2C%20mo)%3A%0A%20%20%20%20mo.Html(%0A%20%20%20%20%20%20%20%20f'%3Cp%20data-notebook-ready%3D%2200_quickstart_marimo%22%3EGenerated%20%7Blen(generated)%7D%20diagram%7B%22s%22%20if%20len(generated)%20!%3D%201%20else%20%22%22%7D%3B%20'%0A%20%20%20%20%20%20%20%20f%22the%20displayed%20diagram%20has%20%7Bdiagram.loop_count%7D%20loop%7B's'%20if%20diagram.loop_count%20!%3D%201%20else%20''%7D.%3C%2Fp%3E%22%0A%20%20%20%20)%0A%20%20%20%20return%0A%0A%0Aif%20__name__%20%3D%3D%20%22__main__%22%3A%0A%20%20%20%20app.run()%0A</marimo-code></head>
+  <body>
+    <div id="root"></div>
+    <script data-marimo="true">
+      Object.defineProperty(window, "__MARIMO_MOUNT_CONFIG__", {
+        value: Object.freeze({
+            "filename": "notebook.py",
+            "cwd": "",
+            "lspWorkspace": null,
+            "mode": "edit",
+            "version": "0.25.1",
+            "serverToken": "unused",
+            "config": {"ai": {"allow_provider_config": true, "custom_providers": {}, "enabled": true, "models": {"custom_models": [], "displayed_models": []}}, "completion": {"activate_on_typing": true, "auto_close_pairs": true, "copilot": false, "signature_hint_on_typing": false}, "diagnostics": {"sql_linter": true}, "display": {"cell_output": "below", "code_editor_font_size": 14, "code_lens": true, "dataframes": "rich", "default_table_max_columns": 50, "default_table_page_size": 10, "default_width": "medium", "reference_highlighting": true, "theme": "light"}, "formatting": {"line_length": 79}, "keymap": {"overrides": {}, "preset": "default"}, "language_servers": {"pylsp": {"enable_flake8": false, "enable_mypy": true, "enable_pydocstyle": false, "enable_pyflakes": false, "enable_pylint": false, "enable_ruff": true, "enabled": false}}, "mcp": {"mcpServers": {}, "presets": []}, "package_management": {"manager": "uv"}, "runtime": {"auto_instantiate": false, "auto_reload": "off", "default_csv_encoding": "utf-8", "default_sql_output": "auto", "on_cell_change": "autorun", "output_max_bytes": 8000000, "reactive_tests": true, "show_tracebacks": false, "std_stream_max_bytes": 1000000, "watcher_on_save": "lazy"}, "save": {"autosave": "off", "autosave_delay": 1000, "format_on_save": false}, "server": {"browser": "default", "follow_symlink": false}, "snippets": {"custom_paths": [], "include_default_snippets": true}},
+            "configOverrides": {"ai": {"allow_provider_config": false, "enabled": false, "inline_tooltip": false}, "completion": {"copilot": false}, "language_servers": {"basedpyright": {"enabled": false}, "pylsp": {"enabled": false}, "pyrefly": {"enabled": false}, "ty": {"enabled": false}}},
+            "appConfig": {"app_title": "FeynKit: A first diagram", "sql_output": "auto", "width": "medium"},
+            "layout": null,
+            "view": {"showAppCode": false},
+            "notebook": null,
+            "session": null,
+            "runtimeConfig": null
+        }),
+        writable: false,
+        configurable: false,
+      });
+    </script>
+  <script type="module" data-documentation-editor>
+const configURL = new URL('../../documentation-cells-config.json', location.href);
+const config = await fetch(configURL).then(response => response.json());
+const entry = new URL(config.entry, configURL);
+for (const name of ['fonts.css', 'code.css', 'documentation-full.css']) {
+  const link = document.createElement('link'); link.rel = 'stylesheet';
+  link.href = new URL('../../' + name, location.href); document.head.append(link);
+}
+const module = await import(entry.href);
+await module.initializeFullNotebook(configURL, new URL('./runtime/782a32b3facf9231086a0f8c0b5820afc9fef2093642bee92655aee58a60ce27/assets/', location.href),
+  new URL('../' + location.pathname.split('/').pop().replace(/\.html$/, '.json'), location.href));
+</script></body>
+</html>

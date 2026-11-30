@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["GammaChainOrdering"],"fn":["gamma_tensor","id_atom"],"static":["AGS","PS"],"struct":["GammaLibrary","GammaSimplifySettings","PolSymbols"],"trait":["GammaSimplifier"]};
+window.SIDEBAR_ITEMS = {"enum":["GammaChainOrdering","GammaOutput"],"fn":["gamma_tensor","id_atom","spinor_matrix_structure"],"static":["AGS","PS"],"struct":["GammaLibrary","GammaSimplifySettings","PolSymbols"]};

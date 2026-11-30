@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["denominator","dimension","edge_index","epsilon","epsilonbar","external_momentum","hedge_index","loop_momentum","momentum","parse_expression","parse_expression_in_scope","spatial_momentum","u","ubar","v","vbar","vertex_index"],"struct":["ExpressionParseError"]};

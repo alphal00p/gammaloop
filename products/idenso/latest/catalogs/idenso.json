@@ -80,7 +80,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Wraps all abstract indices within the expression using a specified header symbol.\n\nThis transforms indices like `mink(dim,idx)` into `mink(dim,header(idx))`. Useful for distinguishing\nbetween different copies of an expression, e.g., an amplitude and its complex conjugate.\n\n# Arguments\n* `header` - The [`Symbol`] to use as the wrapping function name.\n\n# Returns\nA new [`Atom`] with all indices wrapped."
+                  "body": "Wraps all abstract indices within the expression using a specified header symbol.\n\nThis transforms `mink(dim,idx)` into `mink(dim,spenso::index_scope(header,idx))`, retaining a valid abstract index. Useful for distinguishing\nbetween different copies of an expression, e.g., an amplitude and its complex conjugate.\n\n# Arguments\n* `header` - The [`Symbol`] identifying the independent index scope.\n\n# Returns\nA new [`Atom`] with all indices wrapped."
                 },
                 "signature": "fn wrap_indices(& self, header : Symbol) -> Atom;",
                 "default": null,
@@ -118,9 +118,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Computes the physics-aware conjugate of the expression.\n\nApplies conjugation rules specific to physics objects like spinors, gamma matrices,\ncolor representations, and the imaginary unit `i`. See implementation details for\nspecific rules applied.\n\n# Returns\nA new [`Atom`] representing the conjugated expression."
+                  "body": "Computes the physics-aware conjugate of the expression.\n\nApplies conjugation rules specific to physics objects like spinors, gamma matrices,\ncolor representations, and the imaginary unit `i`. See implementation details for\nspecific rules applied.\n\n# Returns\nA new [`Atom`] representing the conjugated expression.\nWhen `preserve_indices` is true, external labels remain attached to the\nsame amplitude legs. Gamma-zero boundary factors and conjugation still\napply, but open-chain endpoints are not exchanged. This convention is\nlinear across sums with different external fermion pairings."
                 },
-                "signature": "fn dirac_adjoint < Aind : DummyAind + ParseableAind + AbsInd > (& self) ->\nResult < Atom, AdjointError >;",
+                "signature": "fn dirac_adjoint < Aind : DummyAind + ParseableAind + AbsInd >\n(& self, preserve_indices : bool,) -> Result < Atom, AdjointError >;",
                 "default": null,
                 "members": []
               },
@@ -137,17 +137,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Identifies and returns a list of dangling (external, uncontracted) indices.\n\nAnalyzes the expression to find indices that are not summed over. Returns them\nas `Atom`s. Note that dual indices might be represented wrapped in a `dind` function.\n\n# Returns\nA `Vec<Atom>` where each `Atom` represents a dangling index, or an error when the\nexpression cannot be parsed as a tensor network."
+                  "body": "Identifies and returns a list of dangling (external, uncontracted) indices.\n\nAnalyzes the expression to find indices that are not summed over. Returns them\nas `Atom`s. Note that dual indices might be represented wrapped in a `dind` function.\nUnbound chain endpoints have no named index and produce an error.\n\n# Returns\nA `Vec<Atom>` where each `Atom` represents a dangling index, or an error when the\nexpression cannot be parsed as a tensor network."
                 },
                 "signature": "fn list_dangling < Aind : AbsInd + DummyAind + ParseableAind > (& self,) ->\nResult < Vec < Atom > , IndexToolingError >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "alias_subtensors",
-                "kind": "method",
-                "docs": null,
-                "signature": "fn alias_subtensors(& self, tensor_name : & str) -> AliasedAtom;",
                 "default": null,
                 "members": []
               }
@@ -155,7 +147,7 @@
             "source": {
               "identifier": "idenso::IndexTooling",
               "file": "crates/idenso/src/lib.rs",
-              "line": 203,
+              "line": 194,
               "column": 1
             }
           },
@@ -187,7 +179,7 @@
             "source": {
               "identifier": "idenso::cook::CookSettings",
               "file": "crates/idenso/src/cook.rs",
-              "line": 272,
+              "line": 309,
               "column": 1
             }
           },
@@ -308,80 +300,7 @@
             "source": {
               "identifier": "idenso::cook::Cookable",
               "file": "crates/idenso/src/cook.rs",
-              "line": 644,
-              "column": 1
-            }
-          },
-          "SelectiveExpand": {
-            "id": "SelectiveExpand",
-            "name": "SelectiveExpand",
-            "title": "Selective expansion",
-            "kind": "trait",
-            "supported": true,
-            "required_features": [],
-            "docs": {
-              "format": "rust-markdown",
-              "body": "Expands only tensor families selected by their representation."
-            },
-            "summary": "Expands only tensor families selected by their representation.",
-            "signature": "pub trait SelectiveExpand {}",
-            "since": null,
-            "keywords": [],
-            "params": [],
-            "returns": null,
-            "examples": [
-              {
-                "title": "Supported usage",
-                "language": "rust",
-                "code": "fn accepts_expansion<T: idenso::selective_expand::SelectiveExpand>(_expression: &T) {}"
-              }
-            ],
-            "members": [
-              {
-                "name": "expand_in_patterns",
-                "kind": "method",
-                "docs": null,
-                "signature": "fn expand_in_patterns(& self, pats : & [Pattern]) -> Vec < (Atom, Atom) >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "expand_metrics",
-                "kind": "method",
-                "docs": null,
-                "signature": "fn expand_metrics(& self) -> Vec < (Atom, Atom) > { … }",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "expand_bis",
-                "kind": "method",
-                "docs": null,
-                "signature": "fn expand_bis(& self) -> Vec < (Atom, Atom) > { … }",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "expand_mink",
-                "kind": "method",
-                "docs": null,
-                "signature": "fn expand_mink(& self) -> Vec < (Atom, Atom) > { … }",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "expand_mink_bis",
-                "kind": "method",
-                "docs": null,
-                "signature": "fn expand_mink_bis(& self) -> Vec < (Atom, Atom) > { … }",
-                "default": null,
-                "members": []
-              }
-            ],
-            "source": {
-              "identifier": "idenso::selective_expand::SelectiveExpand",
-              "file": "crates/idenso/src/selective_expand.rs",
-              "line": 14,
+              "line": 870,
               "column": 1
             }
           },
@@ -413,7 +332,7 @@
             "source": {
               "identifier": "idenso::bis",
               "file": "crates/idenso/src/lib.rs",
-              "line": 105,
+              "line": 94,
               "column": 1
             }
           },
@@ -445,7 +364,7 @@
             "source": {
               "identifier": "idenso::cof",
               "file": "crates/idenso/src/lib.rs",
-              "line": 129,
+              "line": 118,
               "column": 1
             }
           },
@@ -477,7 +396,7 @@
             "source": {
               "identifier": "idenso::coad",
               "file": "crates/idenso/src/lib.rs",
-              "line": 161,
+              "line": 150,
               "column": 1
             }
           },
@@ -615,7 +534,7 @@
             "source": {
               "identifier": "idenso::epsilon",
               "file": "crates/idenso/src/epsilon.rs",
-              "line": 35,
+              "line": 57,
               "column": 1
             }
           },
@@ -721,7 +640,7 @@
             "source": {
               "identifier": "idenso::representations::initialize",
               "file": "crates/idenso/src/representations.rs",
-              "line": 122,
+              "line": 127,
               "column": 1
             }
           }

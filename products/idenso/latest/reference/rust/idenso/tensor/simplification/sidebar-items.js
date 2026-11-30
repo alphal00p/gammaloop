@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["AlgebraContraction","ReductionStatus"],"struct":["AlgebraSettings"]};

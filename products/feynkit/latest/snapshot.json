@@ -1,0 +1,277 @@
+{
+  "schema": 3,
+  "product": "feynkit",
+  "title": "FeynKit",
+  "channel": "latest",
+  "snapshot_tag": null,
+  "git_commit": "ec662de827026ea07880c242937cb0f2816a4f29",
+  "git_timestamp": 1796062237,
+  "route": "/products/feynkit/latest/",
+  "components": [
+    {
+      "product": "gammaloop",
+      "id": "gammalooprs",
+      "package": "gammalooprs",
+      "kind": "library",
+      "module": null,
+      "version": "0.3.4",
+      "features": []
+    },
+    {
+      "product": "gammaloop",
+      "id": "gammaloop-api",
+      "package": "gammaloop-api",
+      "kind": "library-and-cli",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "cli"
+      ]
+    },
+    {
+      "product": "gammaloop",
+      "id": "gammaloop-python",
+      "package": "gammaloop",
+      "kind": "maturin-distribution",
+      "module": "gammaloop._gammaloop",
+      "version": "0.3.4",
+      "features": [
+        "python",
+        "abi3",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "linnet",
+      "id": "linnet",
+      "package": "linnet",
+      "kind": "library",
+      "module": null,
+      "version": "0.17.0",
+      "features": [
+        "native",
+        "serde",
+        "bincode",
+        "drawing",
+        "symbolica"
+      ]
+    },
+    {
+      "product": "linnet",
+      "id": "linnet-graph",
+      "package": "linnet-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.graph",
+      "version": "0.1.0",
+      "features": [
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "spenso",
+      "id": "spenso",
+      "package": "spenso",
+      "kind": "library",
+      "module": null,
+      "version": "0.6.0",
+      "features": [
+        "native",
+        "symbolica"
+      ]
+    },
+    {
+      "product": "spenso",
+      "id": "spenso-macros",
+      "package": "spenso-macros",
+      "kind": "proc-macro-library",
+      "module": null,
+      "version": "0.3.2",
+      "features": []
+    },
+    {
+      "product": "spenso",
+      "id": "spenso-hep-lib",
+      "package": "spenso-hep-lib",
+      "kind": "domain-library",
+      "module": null,
+      "version": "0.1.7",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "spenso",
+      "id": "spynso3",
+      "package": "spynso3",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.tensor",
+      "version": "0.1.2",
+      "features": [
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "idenso",
+      "id": "idenso",
+      "package": "idenso",
+      "kind": "library",
+      "module": null,
+      "version": "0.3.0",
+      "features": [
+        "native",
+        "reference-cases"
+      ]
+    },
+    {
+      "product": "idenso",
+      "id": "spynso3",
+      "package": "spynso3",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.tensor",
+      "version": "0.1.2",
+      "features": [
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "vakint",
+      "id": "vakint",
+      "package": "vakint",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.2",
+      "features": []
+    },
+    {
+      "product": "vakint",
+      "id": "vakint-community",
+      "package": "vakint",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.vakint",
+      "version": "0.1.2",
+      "features": [
+        "python",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit",
+      "package": "feynkit",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "amplitude",
+        "cff",
+        "generator",
+        "graph",
+        "kinematics",
+        "model",
+        "tensor",
+        "ufo"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-model",
+      "package": "feynkit-model",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-ufo",
+      "package": "feynkit-ufo",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "feynkit-model/native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-kinematics",
+      "package": "feynkit-kinematics",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-graph",
+      "package": "feynkit-graph",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-amplitude",
+      "package": "feynkit-amplitude",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-generator",
+      "package": "feynkit-generator",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-cff",
+      "package": "feynkit-cff",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-tensor",
+      "package": "feynkit-tensor",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-community",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    }
+  ]
+}
