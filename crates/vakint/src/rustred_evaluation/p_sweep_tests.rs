@@ -39,6 +39,7 @@ fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -
             policy,
             cost_limit_core_hours: limit,
             campaign_directory: directory.map(Path::to_path_buf),
+            accept_uncertified: false,
         },
         ..VakintSettings::default()
     }
@@ -307,6 +308,48 @@ fn a_remnant_lowered_with_the_sweep_off_is_accepted_with_the_sweep_on() {
             .check_stage(&StageHeader::of(&engine, &symbolic).unwrap(), &symbolic)
             .is_err()
     );
+}
+
+/// A campaign result whose values were not all certified is refused, unless
+/// the settings accept it.
+#[test]
+fn swept_an_uncertified_campaign_result_is_refused_by_default() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let atom = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let mut settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let outcome = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    let package = outcome.units[0].directory.clone();
+    // The operator switches the certificate off in the spec.
+    let spec = package.join("spec.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    value["certificate_points"] = serde_json::json!(0);
+    std::fs::write(&spec, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    let report = rustred_app::tangent_sweep(&spec, &rustred_app::TangentSweepMode::Exact).unwrap();
+    assert_eq!(report.report.status, "ok");
+    let refused = engine.evaluate(&settings, atom.as_view()).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepUncertified {
+                uncertified,
+                values,
+                ..
+            }) if uncertified == values && *values > 0
+        ),
+        "{refused}"
+    );
+    settings.rustred_p_sweep.accept_uncertified = true;
+    let value = engine.evaluate(&settings, atom.as_view()).unwrap();
+    assert_eq!(last_stats().sweep_results_read, 1);
+    let tables = engine
+        .evaluate(
+            &self::settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    assert_equal(&value, &tables, "an accepted uncertified result");
 }
 
 /// The two fold modes without exact folded channels refuse the setting.

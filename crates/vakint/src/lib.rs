@@ -2630,6 +2630,12 @@ pub struct RustRedPSweepSettings {
     /// (one subdirectory per sweep, named after the digest of its demand).
     /// Without it a sweep above the limit is an error.
     pub campaign_directory: Option<PathBuf>,
+    /// Whether a campaign result with values whose sweeps were not certified
+    /// (or whose certification it does not record) is used: `false`, the
+    /// default, refuses it (`RustRedEvaluationError::PSweepUncertified`). The
+    /// certificate is set in the package's editable `spec.json`; the result's
+    /// statistics record what was certified.
+    pub accept_uncertified: bool,
 }
 
 impl Default for RustRedPSweepSettings {
@@ -2638,6 +2644,7 @@ impl Default for RustRedPSweepSettings {
             policy: RustRedPSweepPolicy::Off,
             cost_limit_core_hours: DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS,
             campaign_directory: None,
+            accept_uncertified: false,
         }
     }
 }
@@ -10668,6 +10675,7 @@ mod tests {
                 policy: RustRedPSweepPolicy::Always,
                 cost_limit_core_hours: 0.0,
                 campaign_directory: Some("/the-normalization-key-test/campaign".into()),
+                accept_uncertified: true,
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,

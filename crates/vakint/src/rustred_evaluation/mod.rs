@@ -90,6 +90,7 @@ mod experimental;
 use monitor::MonitorContext;
 use rustred::solver::CandidateRoutedApplicationObserver;
 use std::fmt;
+use std::path::PathBuf;
 
 use symbolica::atom::{Atom, AtomView};
 use thiserror::Error;
@@ -183,6 +184,22 @@ pub enum RustRedEvaluationError {
     #[error("{error}, sweeping the p-integrals {integrals}")]
     PSweep {
         error: Box<rustred::propagator::error::PError>,
+        integrals: String,
+    },
+    /// A campaign result with values whose sweeps were not certified, or whose
+    /// certification it does not record (the result's `statistics`:
+    /// `uncertified`, else `values` minus `certified`), refused unless
+    /// [`crate::RustRedPSweepSettings::accept_uncertified`] is on.
+    #[error(
+        "the campaign result {} has {uncertified} of its {values} values without a certificate (or without \
+         a record of one); run the package with certificate_points > 0, or set \
+         rustred_p_sweep.accept_uncertified (p-integrals {integrals})",
+        directory.display()
+    )]
+    PSweepUncertified {
+        directory: PathBuf,
+        uncertified: usize,
+        values: usize,
         integrals: String,
     },
     #[error("RustRed application lock is poisoned")]

@@ -767,7 +767,10 @@ Five-loop p-integrals (vk5l WP4):
     all batches (one per loop count) of an evaluation; a batch or context that has a package sweeps nothing (the others
     are evaluated meanwhile and their value is not returned). A call with any package still missing its result returns
     `PSweepCampaign` again. A package is written once: a call of the same demand reports it from its files and keeps an
-    operator's edit of its `spec.json` (workers, certificate). The right-hand sides of a package are in the canonical
+    operator's edit of its `spec.json` (workers, certificate). A result is used only if every value it used was
+    certified (its statistics: `uncertified` is 0; a RustRed without that record gives `certified` and `values`, and a
+    result made in pieces then counts as not certified): otherwise `RustRedEvaluationError::PSweepUncertified`, unless
+    `accept_uncertified` is on. The right-hand sides of a package are in the canonical
     order of their channels, so its demand and digest do not depend on the process. `vakint.json` is information
     only.
   - Measured cost (2026-11-30, a busy shared machine; none of it comes from the estimate): one sweep of a three-loop

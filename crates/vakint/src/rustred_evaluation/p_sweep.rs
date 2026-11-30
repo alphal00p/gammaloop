@@ -674,12 +674,13 @@ fn sweep_units(
             .campaign_directory
             .as_deref()
             .map(|root| root.join(package_name(library, unit, &digest)));
-        if let Some(directory) = directory.as_deref().filter(|path| path.is_dir())
-            && let Some(reductions) = library.sweep_read(&request, directory).map_err(native)?
-        {
-            with_stats(|stats| stats.sweep_results_read += 1);
-            results.push(Some(check(reducer, unit, reductions)?));
-            continue;
+        if let Some(directory) = directory.as_deref().filter(|path| path.is_dir()) {
+            require_certified(settings, unit, directory, &digest)?;
+            if let Some(reductions) = library.sweep_read(&request, directory).map_err(native)? {
+                with_stats(|stats| stats.sweep_results_read += 1);
+                results.push(Some(check(reducer, unit, reductions)?));
+                continue;
+            }
         }
         results.push(None);
         let estimate = library.sweep_estimate(&request).map_err(native)?;
@@ -804,6 +805,56 @@ fn write_package(
         .and_then(|text| std::fs::write(&path, text))
         .map_err(|error| invalid(format!("{}: {error}", path.display())))?;
     Ok(package)
+}
+
+/// A campaign result of this demand must be certified at every value it used
+/// (the result's statistics: `uncertified` is 0; a RustRed that does not record
+/// it gives `certified` and `values`, and a value it does not count as
+/// certified is not), unless the settings accept an uncertified one. Another
+/// demand's result is left to RustRed's refusal.
+fn require_certified(
+    settings: &VakintSettings,
+    unit: &Unit,
+    directory: &Path,
+    digest: &str,
+) -> Result<(), VakintError> {
+    if settings.rustred_p_sweep.accept_uncertified {
+        return Ok(());
+    }
+    let path = directory.join(rustred::propagator::sweep::RESULT_FILE);
+    let Ok(text) = std::fs::read(&path) else {
+        return Ok(());
+    };
+    let Ok(report) = serde_json::from_slice::<rustred::propagator::sweep::SweepReportFile>(&text)
+    else {
+        // RustRed's reading reports the damage.
+        return Ok(());
+    };
+    if report.digest != digest || report.status != "ok" {
+        return Ok(());
+    }
+    let count = |name: &str| {
+        report
+            .statistics
+            .get(name)
+            .and_then(serde_json::Value::as_u64)
+            .map(|count| count as usize)
+    };
+    let values = count("values").unwrap_or(0);
+    let uncertified = match count("uncertified") {
+        Some(uncertified) => uncertified,
+        None => values.saturating_sub(count("certified").unwrap_or(0)),
+    };
+    if uncertified > 0 {
+        return Err(RustRedEvaluationError::PSweepUncertified {
+            directory: directory.to_owned(),
+            uncertified,
+            values,
+            integrals: super::p_integral::named_integrals(&unit.integrals),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 /// The digest the demand of a package directory records, if there is one.
