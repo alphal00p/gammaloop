@@ -1053,13 +1053,13 @@ fn infinite_execution() {
       ext1	 [style=invis];
       0:3:s	-> ext1	 [id=1 dir=none color="red" label="mink4|l_0"];
       ext2	 [style=invis];
-      0:1:s	-> ext2	 [id=2 dir=none color="red" label="mink4|l_4"];
+      0:2:s	-> ext2	 [id=2 dir=none color="red" label="bis4|l_3"];
       ext3	 [style=invis];
-      0:5:s	-> ext3	 [id=3 dir=none color="red" label="bis4|l_3"];
+      0:5:s	-> ext3	 [id=3 dir=none color="red" label="mink4|l_4"];
       ext4	 [style=invis];
-      0:2:s	-> ext4	 [id=4 dir=none color="red" label="mink4|l_1"];
+      0:4:s	-> ext4	 [id=4 dir=none color="red" label="mink4|l_1"];
       ext5	 [style=invis];
-      0:4:s	-> ext5	 [id=5 dir=none color="red" label="bis4|l_2"];
+      0:1:s	-> ext5	 [id=5 dir=none color="red" label="bis4|l_2"];
     }
     "#
     );

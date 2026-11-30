@@ -2586,7 +2586,8 @@ mod reindex_after_contraction {
     use crate::{
         network::{
             ContractionStrategy, MinResultRank, Network, NetworkLeaf, NetworkNode, Sequential,
-            SequentialExtract, SequentialRef, SmallestDegree, Steps, TensorNetworkError,
+            SequentialExtract, SequentialRef, SingleSmallestDegree, SmallestDegree, Steps,
+            TensorNetworkError,
             graph::{NetworkGraph, NetworkGraphError, NetworkOperation},
             library::{
                 DummyKey, DummyLibrary, DummyLibraryTensor, FunctionLibrary, FunctionLibraryError,
@@ -3311,6 +3312,35 @@ mod reindex_after_contraction {
             })
             .collect::<Components>();
         assert_components(&network, &expected);
+    }
+
+    #[test]
+    fn single_smallest_degree_finishes_traced_products_one_pair_at_a_time() {
+        let [a, b, c, d] = [1, 2, 3, 4].map(slot);
+        let pair = || dense(&[a, a, b], |_| 2.) * dense(&[b, c], |_| 3.);
+        let step = |network: &mut Net| {
+            network
+                .execute::<Steps<1>, SingleSmallestDegree<false>, DummyLibraryTensor<Tensor>, _, _>(
+                    &DummyLibrary::<Tensor, DummyKey>::new(),
+                    &ErroringLibrary::<DummyKey>::new(),
+                )
+                .unwrap();
+        };
+
+        let mut two = pair();
+        step(&mut two);
+        let components = |axis: usize, value| {
+            (0..2)
+                .map(|i| (vec![(AbstractIndex::from(axis), i)], value))
+                .collect()
+        };
+        assert_components(&two, &components(3, 24.));
+
+        let mut three = pair() * dense(&[c, d], |_| 5.);
+        step(&mut three);
+        assert!(three.graph.result().is_err());
+        step(&mut three);
+        assert_components(&three, &components(4, 240.));
     }
 
     /// Parallel execution traces summand self-loops before merging the sum,
