@@ -16,6 +16,7 @@ use crate::{
         approx::{CutStructure, OrientationProjection, local_3d::Localizer},
         forest::ParametricIntegrands,
         hedge_poset::Wood as HedgePosetWood,
+        lorentz::ForestEntry,
         marker::UvMarker,
         settings::FinalIntegrandDimension,
         wood::CutWoods,
@@ -32,6 +33,9 @@ impl UVOrchestrator {
         orientation: OrientationProjection<'_>,
         settings: &UVgenerationSettings,
     ) -> Result<Vec<ParametricIntegrands>> {
+        settings
+            .lorentz_scheme
+            .admit(ForestEntry::ParametricIntegrands, self, settings, model)?;
         if !matches!(settings.final_integrand, FinalIntegrandDimension::ThreeD) {
             return Err(eyre!(
                 "4D parametric UV integrands are not supported yet; this mode is planned for a future implementation"
@@ -78,6 +82,9 @@ impl UVOrchestrator {
         orientation: OrientationProjection<'_>,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
+        settings
+            .lorentz_scheme
+            .admit(ForestEntry::RenormalizationPart, self, settings, model)?;
         let settings = UVgenerationSettings {
             final_integrand: FinalIntegrandDimension::FourD,
             ..settings.clone()

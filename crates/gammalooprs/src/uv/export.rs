@@ -19,6 +19,7 @@ use crate::{
         approx::{CutStructure, OrientationProjection},
         forest::CutForests,
         hedge_poset::Wood as HedgePosetWood,
+        lorentz::ForestEntry,
         wood::CutWoods,
     },
 };
@@ -152,6 +153,12 @@ fn export_graph(
     export_settings: &UVForestExportSettings,
     mut post_process: impl FnMut(Atom) -> Atom,
 ) -> Result<UVForestExport> {
+    generation_settings.uv.lorentz_scheme.admit(
+        ForestEntry::Export,
+        generation_settings.uv.orchestrator,
+        &generation_settings.uv,
+        model,
+    )?;
     if generation_settings.uv.orchestrator == UVOrchestrator::Compare {
         return Err(eyre!(
             "UV forest export does not support uv.orchestrator = compare"

@@ -5,7 +5,6 @@ use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::debug_instrument;
 use idenso::{
     CookMode, CookSettings, IndexTooling,
-    dirac::GammaSimplifySettings,
     shorthands::UndoShorthands,
     tensor::{AlgebraSettings, ContractSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor},
 };
@@ -26,7 +25,7 @@ use spenso::{
     structure::representation::{BaseRepName, Minkowski, RepName},
 };
 use symbolica::{
-    atom::{Atom, AtomCore, AtomView, FunctionBuilder},
+    atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol},
     domains::atom::AtomField,
     function,
     id::{Pattern, Replacement},
@@ -45,6 +44,7 @@ use crate::{
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, counts, local_4d::Local4dCts, streamed},
+        lorentz::LorentzCtx,
         marker::{UvMarker, UvOperation},
         settings::VakintSettings,
         uv_graph::UVE,
@@ -115,7 +115,23 @@ impl IntegratedCts {
 }
 
 fn series(expr: &Atom, depth: usize) -> Result<Series<AtomField>> {
-    let expr = Integrated::regulated_for_expansion(expr, "integrated_counterterm_series")?;
+    series_guarded(expr, depth, &[GS.dim])
+}
+
+/// [`series`] whose truncation guard refuses every scalar symbol of
+/// `dimensions` (the Lorentz scheme's [`LorentzCtx::scalar_dimensions`];
+/// the forest reaches it through [`LorentzCtx::epsilon_series`]).
+pub(crate) fn series_guarded(
+    expr: &Atom,
+    depth: usize,
+    dimensions: &[Symbol],
+) -> Result<Series<AtomField>> {
+    let expr = Integrated::regulated_for_expansion_guarded(
+        expr,
+        GS.dim_epsilon,
+        dimensions,
+        "integrated_counterterm_series",
+    )?;
     Ok(expr.series(GS.dim_epsilon, 0, depth)?)
 }
 
@@ -142,11 +158,22 @@ impl std::fmt::Display for DimensionAtTruncation {
 
 impl std::error::Error for DimensionAtTruncation {}
 
-/// The first scalar occurrence of the dimension symbol `d` in `expression`
-/// (outside a Lorentz representation `mink(d, …)`, whose dimension the tensor
-/// algebra handles), as a short text; `None` when there is none.
+/// [`scalar_dimension_in`] for the conventional scheme's `[d]`.
+#[cfg(test)]
 pub(crate) fn scalar_dimension(expression: &Atom) -> Option<String> {
-    if !expression.contains_symbol(GS.dim) {
+    scalar_dimension_in(expression, &[GS.dim])
+}
+
+/// The first scalar occurrence of a dimension symbol of `dimensions` (`[d]`
+/// in the conventional scheme; [`LorentzCtx::scalar_dimensions`]) in
+/// `expression` (outside a Lorentz representation `mink(d, …)`, whose
+/// dimension the tensor algebra handles), as a short text; `None` when there
+/// is none.
+pub(crate) fn scalar_dimension_in(expression: &Atom, dimensions: &[Symbol]) -> Option<String> {
+    if !dimensions
+        .iter()
+        .any(|dimension| expression.contains_symbol(*dimension))
+    {
         return None;
     }
     let minkowski = Minkowski {}.to_symbolic([GS.dim]).get_symbol().unwrap();
@@ -157,7 +184,7 @@ pub(crate) fn scalar_dimension(expression: &Atom) -> Option<String> {
         }
         match view {
             AtomView::Fun(function) if function.get_symbol() == minkowski => false,
-            AtomView::Var(variable) if variable.get_symbol() == GS.dim => {
+            AtomView::Var(variable) if dimensions.contains(&variable.get_symbol()) => {
                 found = Some(view.to_owned().to_canonical_string());
                 false
             }
@@ -196,16 +223,14 @@ impl Rooted for IntegratedCts {
     }
 }
 
-fn simplify(integrand: &Atom) -> Result<Atom> {
+/// The tensor and Dirac algebra of the Lorentz scheme
+/// ([`LorentzCtx::pre_integration_algebra`]), then dot products.
+pub(crate) fn simplify(integrand: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
     let cooking = CookSettings::indices()
         .with_mode(CookMode::ReversibleEncoding)
         .with_representation_payloads(true, true);
     let simplified = SymbolicTensor::infer_indexed(cooking.try_cook(integrand.as_view())?)?
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::canonical()),
-            epsilon: true,
-            ..Default::default()
-        })?
+        .simplify_algebra(algebra)?
         .to_dots()?;
     let dotted = cooking
         .uncook(simplified.expression().as_view())
@@ -250,34 +275,35 @@ impl Integrated<'_> {
         let scheme = current.renormalization_scheme();
         match scheme {
             ApproximationType::MUV | ApproximationType::PolePart => {
+                let lorentz = LorentzCtx::new(ctx.settings, ctx.model)?;
                 let simplify_stage = StageSpan::new("gamma.integrated.pre_simplify");
                 let integrand = integrand
                     .atom()
                     .replace(GS.integrated_loop_scale)
                     .with(Atom::one());
-                let simplified = simplify(&integrand)?;
+                let simplified = simplify(&integrand, &lorentz.pre_integration_algebra())?;
                 drop(simplify_stage);
                 let marker = UvMarker::new(ctx.settings);
                 let integrated = marker.apply(
                     UvOperation::Integrate,
                     marker_current.subgraph(),
                     marker_given.subgraph(),
-                    &self.integrate(&simplified, ctx, current, given)?,
+                    &self.integrate(&simplified, ctx, current, given, &lorentz)?,
                 );
                 let expansion_stage = StageSpan::new("gamma.integrated.final_epsilon_series");
                 let expansion_depth =
                     usize::try_from(self.vakint_settings.number_of_terms_in_epsilon_expansion)
                         .wrap_err("Vakint epsilon expansion depth must be nonnegative")?;
-                let expanded = series(&integrated, expansion_depth.max(n_loops + 1))?.map_coeff(
-                    |coefficient| {
+                let expanded = lorentz
+                    .epsilon_series(&integrated, expansion_depth.max(n_loops + 1))?
+                    .map_coeff(|coefficient| {
                         marker.apply(
                             UvOperation::Series,
                             marker_current.subgraph(),
                             marker_given.subgraph(),
                             coefficient,
                         )
-                    },
-                );
+                    });
                 let expansion = expanded.map_coeff(|coefficient| {
                     marker.apply(
                         UvOperation::Truncate,
@@ -315,6 +341,7 @@ impl Integrated<'_> {
         ctx: &UVCtx<'_>,
         current: &S,
         given: &S,
+        lorentz: &LorentzCtx,
     ) -> Result<Atom> {
         let _stage = StageSpan::new("gamma.integrated.integrate");
         let graph = ctx.graph;
@@ -354,6 +381,9 @@ impl Integrated<'_> {
         //     .evaluate(&vakint.1, integrand_vakint.as_view())
         //     .unwrap();
 
+        for term in &mut integrand_vakint.0 {
+            term.numerator = lorentz.before_canonicalize(std::mem::take(&mut term.numerator))?;
+        }
         let topology_stage = StageSpan::new("gamma.integrated.topology_canonicalization");
         integrand_vakint.canonicalize(self.vakint_settings, &self.vakint.topologies, false)?;
         drop(topology_stage);
@@ -418,38 +448,38 @@ impl Integrated<'_> {
         drop(restore_stage);
 
         let cleanup_stage = StageSpan::new("gamma.integrated.final_gamma_metric_algebra");
-        res = Self::reduce_integrated_numerator(&res)?;
+        res = lorentz.after_integration(res)?;
         drop(cleanup_stage);
         debug_tags!(#uv, #integrated, #vakint, #profile, #trace, #collect;
             log.expr = res,
             "Integrated UV chain cleanup through native tensor contraction"
         );
 
-        if res
-            .replace(GS.dim)
-            .max_level(0)
-            .match_iter()
-            .next()
-            .is_some()
-        {
-            panic!(
-                "The t_arg should not contain dim after expansion, found {}",
-                res
-            );
-        }
-
         // println!("\nIntegrated CT:\n{}\n", res);
         Ok(res)
     }
 
-    fn reduce_integrated_numerator(numerator: &Atom) -> Result<Atom> {
+    /// [`Self::reduce_integrated_numerator_with`] with the conventional
+    /// scheme's algebra.
+    #[cfg(test)]
+    pub(crate) fn reduce_integrated_numerator(numerator: &Atom) -> Result<Atom> {
+        Self::reduce_integrated_numerator_with(
+            numerator,
+            &crate::uv::lorentz::conventional_integration_algebra(),
+        )
+    }
+
+    pub(crate) fn reduce_integrated_numerator_with(
+        numerator: &Atom,
+        algebra: &AlgebraSettings,
+    ) -> Result<Atom> {
         // Vacuum tensor reduction can create contracted Clifford words even
         // when the incoming numerator was already simplified. Reduce those
         // words before taking Laurent coefficients: gamma_mu gamma^mu = d
         // contributes evanescent terms to poles and finite counterterms.
         // Open Lorentz-slot dimensions remain metadata; scalar dimensions
         // produced by the Clifford reduction must become 4 - 2 epsilon.
-        let reduced = simplify(numerator)?;
+        let reduced = simplify(numerator, algebra)?;
         Self::warn_repeated_lorentz_indices(&reduced, "R", None);
         Ok(Self::dimensionally_regularized(&reduced))
     }
@@ -519,7 +549,19 @@ impl Integrated<'_> {
         epsilon: symbolica::atom::Symbol,
         site: &'static str,
     ) -> Result<std::borrow::Cow<'a, Atom>> {
-        if scalar_dimension(expression).is_none() {
+        Self::regulated_for_expansion_guarded(expression, epsilon, &[GS.dim], site)
+    }
+
+    /// [`Self::regulated_for_expansion_in`] whose guard refuses a scalar
+    /// occurrence of any symbol of `dimensions` (a Lorentz scheme's
+    /// [`LorentzCtx::scalar_dimensions`]); only `d` is substituted.
+    pub(crate) fn regulated_for_expansion_guarded<'a>(
+        expression: &'a Atom,
+        epsilon: symbolica::atom::Symbol,
+        dimensions: &[Symbol],
+        site: &'static str,
+    ) -> Result<std::borrow::Cow<'a, Atom>> {
+        if scalar_dimension_in(expression, dimensions).is_none() {
             return Ok(std::borrow::Cow::Borrowed(expression));
         }
         let regulated = if epsilon == GS.dim_epsilon {
@@ -529,7 +571,7 @@ impl Integrated<'_> {
                 .replace(Atom::var(GS.dim_epsilon))
                 .with(Atom::var(epsilon))
         };
-        if let Some(detail) = scalar_dimension(&regulated) {
+        if let Some(detail) = scalar_dimension_in(&regulated, dimensions) {
             debug_assert!(
                 false,
                 "dimension symbol present at truncation ({site}): {detail}"
