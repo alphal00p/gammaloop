@@ -187,7 +187,11 @@ entry points refuse it with a named `LorentzError`, as do R\* and the complete
 counterterm cache, whose slot identity maps every Lorentz slot to $d$. Under a
 non-conventional scheme only the hedge-poset `renormalization_part` is
 admitted; the legacy and compare orchestrators and parametric (3D) integrands
-are refused.
+are refused. The UV forest export of `save` does not go through this admission
+yet: under `bmhv` it is stopped only when it computes the forest (the kernel's
+`NotImplemented`), and drawing the forest is not refused. A forest obtained
+directly (for example `RStarPlan::uv_forest`) and integrated with `bmhv`
+settings is likewise stopped only by the kernel.
 
 == Marker Representation
 <marker-representation>
