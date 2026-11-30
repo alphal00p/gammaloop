@@ -96,14 +96,17 @@ __all__ = [
     "FlavourMatrix",
     "GaugeFixing",
     "Model",
+    "OddDimensionError",
     "Parameter",
     "PotentialTerm",
     "Regularisation",
     "ScalarMultiplet",
     "YukawaTerm",
     "builtin_model",
+    "check_parameter_dimensions",
     "load_model",
     "model_from_dict",
+    "parameter_dimensions",
 ]
 
 _PARAM_NS = f"{tn.NS}_param::"
@@ -231,6 +234,7 @@ class Model:
         self._validate()
         self.flavour_matrices = self._derive_flavour_matrices()
         self.fields = FieldTable(self._derive_fields())
+        check_parameter_dimensions(self)
 
     # ------------------------------------------------------------------ parameters
     def param(self, name: str) -> Expression:
@@ -720,6 +724,62 @@ class Model:
                 )
             )
         return infos + sources
+
+
+# ---------------------------------------------------------------------------------------------- parameter dimensions
+class OddDimensionError(ValueError):
+    """A Lagrangian parameter has an odd (or non-integer) mass dimension. The operator bases of
+    :mod:`hepkit_renorm.classes` derive their allowed dimensions from the parameter dimensions
+    (:func:`hepkit_renorm.classes.allowed_dimensions`); every model the package accepts has even ones (gauge and
+    Yukawa couplings, ``xi`` and quartic couplings of dimension 0, mass terms ``m^2`` of dimension 2), and nothing
+    downstream (classes, loop data, counterterm fits) has been checked with an odd one (a Dirac mass, a cubic
+    coupling)."""
+
+
+def parameter_dimensions(model: Model) -> dict[str, Fraction]:
+    """The mass dimension of every coupling and parameter that occurs in the classical action, derived from the
+    terms it multiplies (``4`` minus the dimensions of the fields of the term): a gauge coupling from ``D_mu =
+    d_mu - i g A_mu`` (``1 - dim A``), a potential coupling from its product of bilinears, a Yukawa coupling from
+    ``fbar phi f``, the gauge parameter from ``xi b^2 / 2``. Parameters that occur in no term are omitted. Raises
+    ``ValueError`` if one parameter gets two different dimensions."""
+    fields = model.fields
+    out: dict[str, Fraction] = {}
+
+    def record(name: str, value: Fraction) -> None:
+        if out.setdefault(name, value) != value:
+            raise ValueError(f"parameter {name!r} has the dimensions {out[name]} and {value}")
+
+    for name, fac in model.factors.items():
+        record(fac.coupling, 1 - fields[name].dimension)
+    for t in model.potential:
+        record(t.coupling, 4 - sum((fields[a].dimension + fields[b].dimension for a, b in t.bilinears), Fraction(0)))
+    for y in model.yukawas:
+        record(
+            y.coupling,
+            4 - fields[f"{y.fermion_bar}bar"].dimension - fields[y.scalar].dimension - fields[y.fermion].dimension,
+        )
+    # the gauge parameter by its symbol name: model.param() would register symbols, and the order in which symbols
+    # are registered changes Symbolica's printed canonical forms (and with them the bytes of written files)
+    xi = model.gauge_fixing.xi
+    xi_name = xi.get_name() if xi.get_type() == AtomType.Var else None
+    for name in model.parameters:
+        if xi_name in (_PARAM_NS + name, _CPARAM_NS + name):
+            for fac in model.factors:
+                record(name, 4 - 2 * fields[f"b_{fac}"].dimension)
+    return out
+
+
+def check_parameter_dimensions(model: Model, dimensions: Mapping[str, Fraction] | None = None) -> None:
+    """Refuse a parameter of odd or non-integer mass dimension (:class:`OddDimensionError`, naming it).
+    ``dimensions``: the dimensions to check (default :func:`parameter_dimensions`). Called on every model when it
+    is built and by :func:`hepkit_renorm.classes.allowed_dimensions` on its default path."""
+    dims = parameter_dimensions(model) if dimensions is None else dimensions
+    bad = {n: Fraction(v) for n, v in dims.items() if Fraction(v).denominator != 1 or Fraction(v).numerator % 2}
+    if bad:
+        raise OddDimensionError(
+            f"model {model.name!r}: parameters of odd or non-integer mass dimension {sorted(bad.items())}; the "
+            "operator bases are only validated for even parameter dimensions"
+        )
 
 
 def _is_group_factor(fa: Expression) -> bool:
