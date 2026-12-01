@@ -4,8 +4,9 @@
 Input data (:class:`ClassData`)
 -------------------------------
 The per-class results of the diagrams, in the units of :mod:`hepkit_renorm.class_results`: at order ``l`` a class
-gives ``T Gamma = (i/(16 pi^2))^l sum c[r, k] eta^r / eps^k``. A quantity is a :class:`~hepkit_renorm.laurent.Readout`
-of these sums (``quantity: str | Readout`` in :class:`ClassData`); two are read at one loop:
+gives the amplitude ``T Gamma = (i/(16 pi^2))^l sum c[r, k] eta^r / eps^k``. A quantity is a
+:class:`~hepkit_renorm.laurent.Readout` of these sums (``quantity: str | Readout`` in :class:`ClassData`); two are
+read at one loop:
 
 * ``"pole"`` (:data:`POLE` = ``Readout.pole(1)``): ``N0 = c[0, 1]`` on any samples (``D = 6`` with full spinors
   here). At ghost number 0 it equals ``-V_C`` with ``deltaS^(1) = kappa C``, ``kappa = 1/(16 pi^2 eps)``
@@ -20,21 +21,35 @@ diagram pipeline, :class:`~hepkit_renorm.class_results.ClassComputer`, resolved 
 values at the parameter point of a fingerprinter and as polynomials in the free parameters (:func:`data_rows`;
 :func:`hepkit_renorm.parametric.parametric_rows` for functionals), which is what an exact symbolic result needs.
 
+Units: amplitudes and vertex functions
+--------------------------------------
+Every provider serves **amplitudes** in the units ``(i/(16 pi^2))^l`` of the order (graphs with ``L_G < l`` loops
+after :meth:`~hepkit_renorm.laurent.Laurent.in_order`). The counterterms ``C_j``, ``X_l``, the quadratic pieces
+``S_j`` and every fitted functional are **vertex functions** in ``(1/(16 pi^2))^l`` (Feynman rule ``i V``): the
+amplitude of a vertex function ``V (1/(16 pi^2))^l`` is ``(i/(16 pi^2))^l (-i)^(l-1) V``. Every function below
+therefore multiplies each readout ``R`` of the class data by ``i^(l-1)`` (:func:`vertex_phase`, :func:`vertex_rows`)
+before it compares it with local functionals, and nowhere else: the vertex function of the data is ``i^(l-1) R``.
+At ``l = 1`` the factor is 1 (nothing changes); at ``l = 2`` it is ``i`` (a real two-loop vertex function has an
+imaginary class sum, as a one-loop graph with a real counterterm vertex enters the order-2 sum with ``-i``). A
+provider declares the order of its units (:func:`data_order`); a step of another order refuses it (``ValueError``).
+
 Order ``l``
 -----------
 At order ``l`` the ghost-number-0 class sums have poles ``eps^-j``, ``j = 1..l``, and ``deltaS^(l) = (1/(16
-pi^2))^l sum_j C_j eps^-j`` with ``C_j`` the fit of ``-pole(j)`` (``GENERAL_BOOKKEEPING`` 2.3). At ``l = 1`` every
-function below does exactly what it did before (same bases, rows, salts and requests: the one-loop bytes do not
-change). From ``l = 2`` on (DESIGN 5.1, ``MODEL_REPRESENTATION`` 1.6-1.7):
+pi^2))^l sum_j C_j eps^-j`` with ``C_j`` the fit of ``-i^(l-1) pole(j)`` (``GENERAL_BOOKKEEPING`` 2.3, whose class
+sums are vertex functions: ``-pole(j)`` there). At ``l = 1`` every function below does exactly what it did before
+(same bases, rows, salts and requests: the one-loop bytes do not change). From ``l = 2`` on (DESIGN 5.1,
+``MODEL_REPRESENTATION`` 1.6-1.7):
 
 * every fit is made on the all-order basis (:func:`hepkit_renorm.bases.all_order_basis`, barred four-dimensional and
   hatted elements, certified complete), over the classes of :meth:`OrderContext.fit_classes` (the four-dimensional
   classes and the classes of the all-order enumeration, which also has the classes with hatted structures only), with
   fingerprints in ``D = 6, 8, 10`` jointly (:data:`FIT_DIMENSIONS`, DESIGN S22), the solution required unique;
-* every fit is then **verified** on independent samples (fresh momenta and polarisations, another prime) in every
-  fit dimension and in a check dimension above them (default ``max(D) + 2``): an operator in the data that no fit row
-  sees, or a coefficient the fit cannot determine, is a :class:`MatchingError` naming the classes, never a silently
-  dropped component (outside review ``general/external2_astra.md``, risk 4);
+* every fit is then **verified** on independent samples (fresh momenta and polarisations, over a prime that no
+  reconstruction of the fit can have used: :func:`verification_field`) in every fit dimension and in a check
+  dimension above them (default ``max(D) + 2``): an operator in the data that no fit row sees, or a coefficient the
+  fit cannot determine, is a :class:`MatchingError` naming the classes, never a silently dropped component (outside
+  review ``general/external2_astra.md``, risk 4);
 * the transcendental channel of the data is matched monomial by monomial: the monomials of
   :meth:`~hepkit_renorm.laurent.Constants.allowed` of the order (``zeta3`` from ``l = 3``) are fitted as channels of
   their own; any other monomial is refused (:class:`MatchingError` in :func:`match_singular`,
@@ -52,10 +67,12 @@ Outputs
   every field multiplet with its source as ``Z_Phi^(-1/2)``, ``p_0 = p + delta p``; for fermions only the physical
   chirality), and the split of the evanescent part into ``b_d``-closed and non-closed operators.
 * :func:`pole_identity`: ``N0 + V_{b_d C} = 0`` class by class at ghost number 1; at order ``l`` per pole order
-  ``j``: ``pole(j) + V_{b_d C_j} + V_{S_j} = 0`` with ``S_j`` the coefficient of ``eps^-j`` of ``[S_q(C)]^(l)``
-  (report sec:m-algorithm step 8, ``GENERAL_BOOKKEEPING`` 2.4 item 1, unprojected).
-* :func:`match_local`: any readout (or sum of readouts) of the class data on the all-order basis, per channel (the
-  remainders of bookkeeping B* at ``L >= 2``, fitted per diagonal order from sums of per-key data).
+  ``j``: ``i^(l-1) pole(j) + V_{b_d C_j} + V_{S_j} = 0`` with ``S_j`` the coefficient of ``eps^-j`` of
+  ``[S_q(C)]^(l)`` without its loop factor (:func:`quadratic_by_pole_order`; report sec:m-algorithm step 8,
+  ``GENERAL_BOOKKEEPING`` 2.4 item 1, unprojected).
+* :func:`match_local`: the vertex function ``i^(l-1) R`` of any readout ``R`` (or sum of readouts) of the class data
+  on the all-order basis, per channel (the remainders of bookkeeping B* at ``L >= 2``, fitted per diagonal order
+  from sums of per-key data).
 * :func:`match_breaking`: ``X_l`` in the basis ``N``, the condition ``b X = 0`` on the ghost-number-2 classes, and
   the anomaly analysis: the components of ``X`` outside ``b(span Q)`` (zero exactly when ``X`` is ``b``-exact;
   since ``b X = 0`` they represent its class in the cohomology of ``b``, linear in the anomaly traces), and on
@@ -73,6 +90,8 @@ Exactness: every number is exact over ``GF(p)``; symbolic coefficients are recon
 
 from __future__ import annotations
 
+import functools
+import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -99,7 +118,7 @@ from .bases import (
 from .brst import BRST
 from .class_results import physical_samples
 from .classes import dimension_bound, leg_classes, spinor_chirality
-from .exact import PrimeField, default_field, second_field
+from .exact import PrimeField, default_field
 from .fingerprint import Fingerprinter, Samples, is_zero
 from .flavour import FIELD_RENORMALISATION, Structure, flavour_role
 from .functional import Density, Derivation, FieldImage, LocalFunctional, Occurrence
@@ -125,10 +144,12 @@ __all__ = [
     "PoleIdentity",
     "RemainderResult",
     "SingularResult",
+    "amplitude_phase",
     "anomalous_dimensions",
     "beta_functions",
     "combine",
     "constant_matrices",
+    "data_order",
     "data_rows",
     "evanescent_basis",
     "failing_classes",
@@ -140,6 +161,10 @@ __all__ = [
     "match_singular",
     "parameter_directions",
     "pole_identity",
+    "quadratic_by_pole_order",
+    "verification_field",
+    "vertex_phase",
+    "vertex_rows",
 ]
 
 FIT_DIMENSIONS = (6, 8, 10)
@@ -157,6 +182,61 @@ class MatchingError(ValueError):
         self.classes = list(classes)
 
 
+# ---------------------------------------------------------------------------------------------- units
+def _i_power(sign: int, n: int, fp: Fingerprinter) -> int:
+    """The image of ``(sign i)^n`` over the prime of ``fp`` with its embedding of ``i``."""
+    p = fp.field.p
+    return pow(int(fp.rep.i) * sign % p, n, p)
+
+
+def vertex_phase(order: int, fp: Fingerprinter) -> int:
+    """The image of ``i^(order-1)`` over the prime of ``fp`` (with its embedding of ``i``): a readout ``R`` of class
+    data of order ``l`` (an amplitude in ``(i/(16 pi^2))^l``) is the vertex function ``i^(l-1) R`` in ``(1/(16
+    pi^2))^l`` (module docstring, 'Units'). 1 at order 1."""
+    return _i_power(1, order - 1, fp)
+
+
+def amplitude_phase(order: int, fp: Fingerprinter) -> int:
+    """The image of ``(-i)^(order-1)``, the inverse of :func:`vertex_phase`: the amplitude, in the units of the order,
+    of a vertex function in ``(1/(16 pi^2))^l`` (:class:`FunctionalData`)."""
+    return _i_power(-1, order - 1, fp)
+
+
+def data_order(data: object) -> int | None:
+    """The order ``l`` of the units ``(i/(16 pi^2))^l`` a class-data provider serves, when it declares it: its
+    ``order`` (:class:`FunctionalData`, :class:`KeyData`), the order of its
+    :class:`~hepkit_renorm.class_results.ClassComputer` (``computer.order``:
+    :class:`~hepkit_renorm.loopdata.ResolvedLoopData`), the common order of the providers of a :class:`CombinedData`
+    (``ValueError`` if they differ); ``None`` for a provider that declares none (it is taken to serve the order of the
+    step that reads it)."""
+    if isinstance(data, CombinedData):
+        orders = {data_order(d) for d in [data.default, *data.providers.values()]} - {None}
+        if len(orders) > 1:
+            raise ValueError(f"combined class data in the units of several orders {sorted(orders)}")
+        return orders.pop() if orders else None
+    order = getattr(data, "order", None)
+    if order is None and getattr(data, "computer", None) is not None:
+        order = getattr(data.computer, "order", None)
+    return order if isinstance(order, int) else None
+
+
+def _check_units(ctx: OrderContext, data: object) -> None:
+    order = data_order(data)
+    if order is not None and order != ctx.order:
+        raise ValueError(
+            f"class data in the units (i/(16 pi^2))^{order} of order {order} for a step of order {ctx.order} "
+            "(module docstring, 'Units'; FunctionalData(..., order=l))"
+        )
+
+
+@functools.lru_cache(maxsize=None)
+def verification_field(max_primes: int) -> PrimeField:
+    """The prime of the verification of a fit (:func:`_verify`): the first prime of
+    :func:`~hepkit_renorm.linalg.prime_fields` after the ``max_primes`` primes a reconstruction may use, so that the
+    verification never evaluates over a prime of the fit."""
+    return next(itertools.islice(linalg.prime_fields(), max_primes, None))
+
+
 # ---------------------------------------------------------------------------------------------- data providers
 @runtime_checkable
 class ClassData(Protocol):
@@ -170,14 +250,16 @@ class ClassData(Protocol):
 
 
 class FunctionalData:
-    """Class data generated by local functionals.
+    """Class data generated by local functionals (vertex functions), served as a back-end serves loop data: amplitudes
+    in the units ``(i/(16 pi^2))^order`` (module docstring, 'Units'), i.e. ``(-i)^(order-1)`` times the vertex
+    functions below (``order`` 1: the vertex functions themselves).
 
     ``counterterm``: ``C`` (a functional: ``deltaS^(l) = (1/(16 pi^2))^l C/eps``) or ``{j: C_j}`` (``deltaS^(l) =
-    (1/(16 pi^2))^l sum_j C_j eps^-j``, d-dimensional); it gives the poles ``pole(j)``: ``-V_{C_j}`` at ghost number 0
-    and ``-V_{b_d C_j} - V_{S_j}`` at ghost number 1 (``b_d C_j`` computed unless ``counterterm_variation`` gives it,
-    a functional for ``j = 1`` or ``{j: ...}``; ``quadratic`` ``{j: S_j}``, the coefficient of ``eps^-j`` of
-    ``[S_q(C)]^(l)`` in the same units, :func:`hepkit_renorm.quadratic.quadratic_pieces` keyed by ``e = -j``); a pole
-    order without a functional is zero. ``breaking`` ``X`` (``X_l`` in units of ``(1/(16 pi^2))^l``) gives the
+    (1/(16 pi^2))^l sum_j C_j eps^-j``, d-dimensional, ``1 <= j <= order``); it gives the poles ``pole(j)``, as vertex
+    functions ``-V_{C_j}`` at ghost number 0 and ``-V_{b_d C_j} - V_{S_j}`` at ghost number 1 (``b_d C_j`` computed
+    unless ``counterterm_variation`` gives it, a functional for ``j = 1`` or ``{j: ...}``; ``quadratic`` ``{j: S_j}``,
+    the coefficient of ``eps^-j`` of ``[S_q(C)]^(l)`` without the loop factor, :func:`quadratic_by_pole_order`); a
+    pole order without a functional is zero. ``breaking`` ``X`` (``X_l`` in units of ``(1/(16 pi^2))^l``) gives the
     breaking data ``V_X`` (:data:`BREAKING`). The data are rational: every transcendental channel is zero. Other
     readouts (``kf``, ``at_eta_eps``) are not defined by these functionals (``ValueError``; :class:`KeyData` serves
     them)."""
@@ -189,15 +271,27 @@ class FunctionalData:
         breaking: LocalFunctional | None = None,
         counterterm_variation: LocalFunctional | Mapping[int, LocalFunctional] | None = None,
         quadratic: Mapping[int, LocalFunctional] | None = None,
+        *,
+        order: int = 1,
     ) -> None:
+        if order < 1:
+            raise ValueError("order >= 1")
         self.brst = brst
+        self.order = order
         self.counterterm = counterterm
         self.counterterms = _by_pole_order(counterterm)
         self.breaking = breaking
         self._variations = _by_pole_order(counterterm_variation) or {}
         self.quadratic = {int(j): f for j, f in (quadratic or {}).items()}
-        if any(j < 1 for j in list(self.counterterms or {}) + list(self._variations) + list(self.quadratic)):
-            raise ValueError("pole orders are j >= 1")
+        poles = list(self.counterterms or {}) + list(self._variations) + list(self.quadratic)
+        if any(j < 1 or j > order for j in poles):
+            raise ValueError(f"pole orders of order {order} are 1..{order}, not {sorted(set(poles))}")
+
+    def _factor(self, sign: int, fp: Fingerprinter) -> int:
+        """``sign`` times the image of ``(-i)^(order-1)`` (vertex function -> amplitude in the units of the order)."""
+        if self.order == 1:
+            return sign
+        return sign * amplitude_phase(self.order, fp) % fp.field.p
 
     def variation_of(self, j: int) -> LocalFunctional | None:
         """``b_d C_j`` (given or computed; ``None`` without ``C_j``)."""
@@ -239,7 +333,7 @@ class FunctionalData:
             raise ValueError(f"no functional for {quantity!r} on {fields}")
         if f is _ZERO or Readout.of(quantity).monomial != RATIONAL:
             return np.zeros(samples.n, dtype=np.int64)
-        return fp.functional(f, samples) * sign % fp.field.p
+        return fp.functional(f, samples) * self._factor(sign, fp) % fp.field.p
 
     def parametric(
         self,
@@ -254,7 +348,7 @@ class FunctionalData:
             raise ValueError(f"no functional for {quantity!r} on {fields}")
         if f is _ZERO or Readout.of(quantity).monomial != RATIONAL:
             return ParametricMatrix(fp.field, (samples.n, 1), {})
-        return parametric_rows(fp, space, [f], [(fields, samples)]).scale(sign)
+        return parametric_rows(fp, space, [f], [(fields, samples)]).scale(self._factor(sign, fp))
 
 
 _ZERO = object()
@@ -272,8 +366,11 @@ def _by_pole_order(f: LocalFunctional | Mapping[int, LocalFunctional] | None) ->
 class KeyData:
     """Class data given by local functionals per key: ``c[r, k] = V_{F[r, k]}`` on every class (``keys``), and per
     transcendental monomial ``t`` the part ``V_{F_t[r, k]}`` (``transcendental``), in the units ``(i/(16
-    pi^2))^order`` of the order. A readout is applied exactly as to loop data
-    (:meth:`~hepkit_renorm.laurent.Readout.value` with :meth:`~hepkit_renorm.laurent.Constants.allowed` of
+    pi^2))^order`` of the order (amplitudes, module docstring 'Units'). ``lower`` ``{L: {(r, k): F}}``, ``1 <= L <
+    order``: rational per-key data of graphs with ``L`` loops (their other orders in counterterm vertices) in their
+    own units ``(i/(16 pi^2))^L``, added after :meth:`~hepkit_renorm.laurent.Laurent.in_order` exactly as
+    :class:`~hepkit_renorm.class_results.ClassComputer` sums the graphs of a class. A readout is applied exactly as to
+    loop data (:meth:`~hepkit_renorm.laurent.Readout.value` with :meth:`~hepkit_renorm.laurent.Constants.allowed` of
     ``order``): a monomial outside the allowed set raises :class:`~hepkit_renorm.laurent.NonLocalReadout`, a readout
     that needs complete finite parts raises :class:`~hepkit_renorm.backend.BookkeepingError` unless ``exact``. Used
     for synthetic order-``l`` data (tests, reference slices given as per-key functionals)."""
@@ -285,6 +382,7 @@ class KeyData:
         transcendental: Mapping[str, Mapping[tuple[int, int], LocalFunctional]] | None = None,
         *,
         exact: bool = False,
+        lower: Mapping[int, Mapping[tuple[int, int], LocalFunctional]] | None = None,
     ) -> None:
         if order < 1:
             raise ValueError("order >= 1")
@@ -294,15 +392,28 @@ class KeyData:
         if RATIONAL in self.transcendental:
             raise ValueError(f"{RATIONAL!r} names the rational part, not a transcendental monomial")
         self.exact = exact
+        self.lower = {int(L): dict(per) for L, per in (lower or {}).items()}
+        if any(L < 1 or L >= order for L in self.lower):
+            raise ValueError(f"graphs of lower loop number have 1 <= L < {order}, not {sorted(self.lower)}")
 
     def laurent(self, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples) -> Laurent:
-        """The data of one class on the samples (values at the parameter point of ``fp``)."""
+        """The data of one class on the samples (values at the parameter point of ``fp``): the order-``l`` keys plus
+        every lower loop number after :meth:`~hepkit_renorm.laurent.Laurent.in_order`."""
 
         def vals(per: Mapping[tuple[int, int], LocalFunctional]) -> dict:
             return {rk: np.asarray(fp.functional(f, samples), dtype=np.int64) % fp.field.p for rk, f in per.items()}
 
         trans = {t: vals(per) for t, per in self.transcendental.items()}
-        return Laurent(self.order, fp.field, samples.n, vals(self.keys), trans, self.exact)
+        total = Laurent(self.order, fp.field, samples.n, vals(self.keys), trans, self.exact)
+        for L, per in sorted(self.lower.items()):
+            total = total + Laurent(L, fp.field, samples.n, vals(per), {}, self.exact).in_order(self.order, fp)
+        return total
+
+    def _in_order_factor(self, loops: int, fp: Fingerprinter) -> int:
+        """The factor by which :meth:`~hepkit_renorm.laurent.Laurent.in_order` takes data of ``loops`` loops to the
+        order (read off a unit datum, so that both serving paths use the one definition of the units)."""
+        unit = Laurent(loops, fp.field, 1, {(0, 0): np.ones(1, dtype=np.int64)})
+        return int(unit.in_order(self.order, fp).coefficients[(0, 0)][0]) % fp.field.p
 
     def values(
         self, quantity: str | Readout, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples
@@ -321,12 +432,20 @@ class KeyData:
         readout = Readout.of(quantity)
         # the checks of Readout.apply (exact data, admitted monomials) on the values at the point of fp
         readout.apply(self.laurent(fields, fp, samples), Constants.allowed(self.order))
-        per = self.keys if readout.monomial == RATIONAL else self.transcendental.get(readout.monomial, {})
-        parts = [per[rk] for rk in readout.keys(per)]
-        if not parts:
-            return ParametricMatrix(fp.field, (samples.n, 1), {})
-        total = parts[0] if len(parts) == 1 else LocalFunctional.integrate(sum(parts[1:], parts[0]))
-        return parametric_rows(fp, space, [total], [(fields, samples)])
+        p = fp.field.p
+        groups = [(self.keys if readout.monomial == RATIONAL else self.transcendental.get(readout.monomial, {}), 1)]
+        if readout.monomial == RATIONAL:
+            groups += [(per, self._in_order_factor(L, fp)) for L, per in sorted(self.lower.items())]
+        out = None
+        for per, factor in groups:
+            parts = [per[rk] for rk in readout.keys(per)]
+            if not parts:
+                continue
+            total = parts[0] if len(parts) == 1 else LocalFunctional.integrate(sum(parts[1:], parts[0]))
+            rows = parametric_rows(fp, space, [total], [(fields, samples)]).padded(len(space))
+            rows = rows if factor == 1 else rows.scale(factor % p)
+            out = rows if out is None else _matrix_sum([out, rows])
+        return out if out is not None else ParametricMatrix(fp.field, (samples.n, 1), {})
 
 
 class CombinedData:
@@ -374,6 +493,25 @@ def data_rows(
     if not parts:
         return ParametricMatrix(fp.field, (0, 1), {})
     return ParametricMatrix.vstack(parts)
+
+
+def _in_vertex_units(rows: ParametricMatrix, order: int, fp: Fingerprinter) -> ParametricMatrix:
+    """Rows of a readout times :func:`vertex_phase` (unchanged at order 1)."""
+    return rows if order == 1 else rows.scale(vertex_phase(order, fp))
+
+
+def vertex_rows(
+    ctx: OrderContext,
+    data: ClassData,
+    quantity: str | Readout,
+    fp: Fingerprinter,
+    blocks: Sequence[tuple[tuple[str, ...], Samples]],
+) -> ParametricMatrix:
+    """:func:`data_rows` of ``quantity`` as vertex functions of the order of ``ctx``: ``i^(l-1)`` times the readout
+    (module docstring, 'Units'; at ``l = 1`` exactly :func:`data_rows`). Refuses data in the units of another order
+    (:func:`data_order`)."""
+    _check_units(ctx, data)
+    return _in_vertex_units(data_rows(data, quantity, fp, ctx.space, blocks), ctx.order, fp)
 
 
 # ---------------------------------------------------------------------------------------------- context
@@ -875,7 +1013,11 @@ class SingularResult:
     D_d + sum noninvariant``; ``constants`` is empty from ``l = 2`` when ``P C_1`` is not spanned by the directions and
     no such elements were named (the split of a non-invariant pole is a convention, not fixed by the data);
     ``transcendental_constants[t]`` / ``transcendental_noninvariant[t]``: the same for the part of ``C_1`` multiplying
-    the monomial ``t`` (``zeta3`` from three loops), only where non-zero.
+    the monomial ``t`` (``zeta3`` from three loops), only where non-zero. ``constants_computed``: whether the
+    constants were determined (always at ``l = 1``; from ``l = 2`` only as above); when it is False the readers of
+    the constants (:meth:`matrices`, :meth:`relative`, :func:`beta_functions`, :func:`anomalous_dimensions`) raise
+    :class:`MatchingError` with the reason (:meth:`require_constants`), so that "not determined" is never read as
+    zero.
     """
 
     context: OrderContext
@@ -896,6 +1038,27 @@ class SingularResult:
     four_elements: list | None = None
     transcendental_constants: dict[str, dict[str, Polynomial]] = field(default_factory=dict)
     transcendental_noninvariant: dict[str, dict[str, Polynomial]] = field(default_factory=dict)
+    constants_computed: bool = False
+
+    def require_constants(self) -> None:
+        """Raise :class:`MatchingError` naming the reason unless the renormalisation constants were determined
+        (:attr:`constants_computed`)."""
+        if self.constants_computed:
+            return
+        if 1 not in self.poles:
+            reason = (
+                f"the result holds the pole order(s) {sorted(self.poles)}; the constants come from the simple pole "
+                "(match_singular with pole_order=1 or None)"
+            )
+        elif not self.diagnostics.get("spanned_by_directions", True):
+            reason = (
+                "P C_1 is not spanned by the field and parameter directions (diagnostics "
+                f"{self.diagnostics}): the split of its non-invariant part is a convention; name the four-dimensional "
+                "elements that carry it (match_singular(..., noninvariant_elements=...))"
+            )
+        else:
+            reason = "they were not computed"
+        raise MatchingError(f"renormalisation constants of order {self.context.order} not determined: {reason}")
 
     def functional(self, pole_order: int | None = None) -> LocalFunctional:
         """``C`` (of :attr:`pole_order`, or ``C_j`` of the pole order given) as a local functional (d-dimensional,
@@ -909,17 +1072,29 @@ class SingularResult:
         return combine(self.context, elements, self.four_dimensional)
 
     def relative(self, name: str) -> Expression:
-        """``delta p / p`` for a parameter (the report's ``delta Z_{c_r}`` for a gauge coupling)."""
+        """``delta p / p`` for a parameter (the report's ``delta Z_{c_r}`` for a gauge coupling); rational part.
+        :class:`MatchingError` if the constants were not determined (:meth:`require_constants`)."""
+        self.require_constants()
         return (self.context.space.expression(self.constants[f"d[{name}]"]) / self.context.model.param(name)).expand()
 
-    def matrices(self) -> dict[str, dict[str, Polynomial]]:
+    def constant_channels(self) -> list[str]:
+        """The channels of the constants: the rational part (``"1"``) and every transcendental monomial with a
+        non-zero part (``zeta3`` from three loops)."""
+        return [RATIONAL] + sorted(self.transcendental_constants)
+
+    def matrices(self, monomial: str = RATIONAL) -> dict[str, dict[str, Polynomial]]:
         """The renormalisation constants as flavour tensors: ``{constant: {structure: coefficient}}`` with
         ``constant = sum_W coefficient_W W`` (module docstring, 'Flavour'): ``Z[f]`` the hermitian ``delta Z_f``,
         ``d[y]`` the complex ``delta y`` of a matrix, ``d[p]`` a scalar parameter with its trace copies. Keys are
         ``str(W)`` (``"1"`` for the trivial structure and without flavour; the parameter's name for a complex scalar
         parameter, ``delta y = c y``); coefficients are polynomials, complex (``(re, im)``) where the imaginary
-        part is non-zero. Without flavour every constant is ``{"1": constants[name]}``."""
-        return constant_matrices(self.directions, self.constants)
+        part is non-zero. Without flavour every constant is ``{"1": constants[name]}``. ``monomial``: the part
+        multiplying a transcendental monomial (:meth:`constant_channels`; default the rational part).
+        :class:`MatchingError` if the constants were not determined (:meth:`require_constants`)."""
+        self.require_constants()
+        if monomial == RATIONAL:
+            return constant_matrices(self.directions, self.constants)
+        return constant_matrices(self.directions, self.transcendental_constants.get(monomial, {}))
 
 
 _Complex = tuple[Fraction, Fraction]
@@ -977,22 +1152,27 @@ def constant_matrices(
     return out
 
 
-def beta_functions(singular: SingularResult) -> dict[str, dict[str, Polynomial]]:
+def beta_functions(singular: SingularResult, monomial: str = RATIONAL) -> dict[str, dict[str, Polynomial]]:
     """``beta_p = mu dp/dmu`` at order ``l`` in units of ``(1/(16 pi^2))^l``: ``2 l delta p`` (leading pole, Euler
     homogeneity of the loop weight), per parameter as a flavour tensor (:meth:`SingularResult.matrices`; a matrix
-    ``beta_y = sum_W beta_W W``)."""
-    return _scaled_constants(singular, "d[", 2 * singular.context.order)
+    ``beta_y = sum_W beta_W W``); ``monomial``: the part multiplying a transcendental monomial
+    (:meth:`SingularResult.constant_channels`). :class:`MatchingError` if the constants of ``singular`` were not
+    determined (:meth:`SingularResult.require_constants`: never zeros in their place)."""
+    return _scaled_constants(singular, "d[", 2 * singular.context.order, monomial)
 
 
-def anomalous_dimensions(singular: SingularResult) -> dict[str, dict[str, Polynomial]]:
+def anomalous_dimensions(singular: SingularResult, monomial: str = RATIONAL) -> dict[str, dict[str, Polynomial]]:
     """``gamma_Phi = (1/2) mu d ln Z_Phi / d mu`` at order ``l`` in units of ``(1/(16 pi^2))^l``: ``-l delta
-    Z_Phi``, per field multiplet as a (hermitian) flavour tensor (:meth:`SingularResult.matrices`)."""
-    return _scaled_constants(singular, "Z[", -singular.context.order)
+    Z_Phi``, per field multiplet as a (hermitian) flavour tensor (:meth:`SingularResult.matrices`; ``monomial`` and
+    the refusal as :func:`beta_functions`)."""
+    return _scaled_constants(singular, "Z[", -singular.context.order, monomial)
 
 
-def _scaled_constants(singular: SingularResult, prefix: str, factor: int) -> dict[str, dict[str, Polynomial]]:
+def _scaled_constants(
+    singular: SingularResult, prefix: str, factor: int, monomial: str = RATIONAL
+) -> dict[str, dict[str, Polynomial]]:
     out = {}
-    for name, per in singular.matrices().items():
+    for name, per in singular.matrices(monomial).items():
         if name.startswith(prefix):
             out[name[2:-1]] = {
                 k: {
@@ -1051,7 +1231,8 @@ def match_singular(
     check_samples: int = 2,
     noninvariant_elements: Sequence[str] = (),
 ) -> SingularResult:
-    """Match the ghost-number-0 poles onto a basis: ``C_j`` = the fit of ``-pole(j)`` (module docstring).
+    """Match the ghost-number-0 poles onto a basis: ``C_j`` = the fit of ``-i^(l-1) pole(j)``, the pole as a vertex
+    function (module docstring, 'Units'; ``-pole(j)`` at ``l = 1``).
 
     Order 1 (``ctx.order == 1``): the simple pole on the singular basis (continued ``Q`` plus the evanescent
     operators) in ``dimensions`` (default ``(6,)``), the four-dimensional limit required ``b``-closed and decomposed
@@ -1064,10 +1245,13 @@ def match_singular(
     ``check_samples`` per class) (module docstring). From the simple pole: the diagnostics "four-dimensional part
     ``b``-closed" and "spanned by the directions", and the constants (per channel) when ``P C_1`` is spanned by the
     directions, or with the non-invariant part on the four-dimensional elements named in ``noninvariant_elements``
-    (``SingularResult.noninvariant``; the decomposition must then be unique, else :class:`MatchingError`). Data
-    outside the span of the basis, a basis the rows do not separate, non-local data (a monomial outside
-    ``Constants.allowed(l)``) and a fit that the verification contradicts raise :class:`MatchingError` with the
-    classes."""
+    (``SingularResult.noninvariant``; the decomposition must then be unique, else :class:`MatchingError`); otherwise
+    ``SingularResult.constants_computed`` is False and :func:`beta_functions`, :func:`anomalous_dimensions`,
+    :meth:`SingularResult.matrices` and :meth:`SingularResult.relative` refuse the result (:class:`MatchingError`
+    with the reason), never zeros. Data outside the span of the basis, a basis the rows do not separate, non-local
+    data (a monomial outside ``Constants.allowed(l)``) and a fit that the verification contradicts raise
+    :class:`MatchingError` with the classes."""
+    _check_units(ctx, data)
     if ctx.order == 1:
         if pole_order not in (None, 1):
             raise ValueError(f"order 1 has the simple pole only, not pole order {pole_order}")
@@ -1088,6 +1272,7 @@ def match_singular(
                 salt=11,
                 what="singular counterterm",
                 refuse=MatchingError,
+                max_primes=max_primes,
             )
         return result
     orders = list(range(1, ctx.order + 1)) if pole_order is None else [pole_order]
@@ -1257,6 +1442,7 @@ def _invariant_part(
         elif any(constants.values()) or any(noninvariant.values()):
             result.transcendental_constants[t] = constants
             result.transcendental_noninvariant[t] = noninvariant
+    result.constants_computed = True
 
 
 # ---------------------------------------------------------------------------------------------- order-l fits
@@ -1279,11 +1465,13 @@ def _data_rows(
     *,
     what: str,
     refuse: type[Exception] = MatchingError,
+    order: int = 1,
 ) -> ParametricMatrix:
-    """:func:`data_rows` block by block (the same requests and rows); a block whose data carry a transcendental
-    monomial that the order does not admit (:class:`~hepkit_renorm.laurent.NonLocalReadout` from the provider) is
-    collected, and all of them are reported together: :class:`MatchingError` naming the classes (``refuse``), or
-    :class:`~hepkit_renorm.laurent.NonLocalReadout` with the classes in its message."""
+    """:func:`data_rows` block by block (the same requests and rows), as vertex functions of ``order``
+    (:func:`vertex_phase`); a block whose data carry a transcendental monomial that the order does not admit
+    (:class:`~hepkit_renorm.laurent.NonLocalReadout` from the provider) is collected, and all of them are reported
+    together: :class:`MatchingError` naming the classes (``refuse``), or :class:`~hepkit_renorm.laurent.NonLocalReadout`
+    with the classes in its message."""
     parts, bad, message = [], [], ""
     for block in blocks:
         try:
@@ -1298,7 +1486,7 @@ def _data_rows(
         raise MatchingError(text, bad)
     if not parts:
         return ParametricMatrix(fp.field, (0, 1), {})
-    return ParametricMatrix.vstack(parts)
+    return _in_vertex_units(ParametricMatrix.vstack(parts), order, fp)
 
 
 def _values(
@@ -1310,9 +1498,13 @@ def _values(
     *,
     what: str,
     refuse: type[Exception],
+    order: int = 1,
 ) -> np.ndarray:
+    """The values of a readout on samples, as vertex functions of ``order`` (:func:`vertex_phase`)."""
+    p = fp.field.p
     try:
-        return np.asarray(data.values(quantity, fields, fp, samples), dtype=np.int64) % fp.field.p
+        values = np.asarray(data.values(quantity, fields, fp, samples), dtype=np.int64) % p
+        return values if order == 1 else values.astype(object) * vertex_phase(order, fp) % p
     except NonLocalReadout as err:
         if refuse is NonLocalReadout:
             raise NonLocalReadout(f"{what}: non-local data ({err}): {[fields]}") from None
@@ -1398,11 +1590,12 @@ def _fit(
     max_primes: int,
     complex_values: bool,
 ) -> dict[str, dict[str, Polynomial]]:
-    """``sign x (sum of the readouts)`` of the class data on ``elements`` (anything with ``name``, ``functional`` and
-    ``classes``), per channel of :meth:`OrderContext.channels`, exact polynomials on the graded supports
-    (``{channel: {name: polynomial}}``; module docstring 'Order l'): rows in every dimension of ``dimensions`` on every
-    class of ``classes`` (elements per class plus the margin), solved block by block with a unique solution, then
-    :func:`_verify` (``verify``)."""
+    """``sign x (sum of the readouts)`` of the class data, as vertex functions (:func:`vertex_phase`), on ``elements``
+    (anything with ``name``, ``functional`` and ``classes``), per channel of :meth:`OrderContext.channels`, exact
+    polynomials on the graded supports (``{channel: {name: polynomial}}``; module docstring 'Order l'): rows in every
+    dimension of ``dimensions`` on every class of ``classes`` (elements per class plus the margin), solved block by
+    block with a unique solution, then :func:`_verify` (``verify``)."""
+    _check_units(ctx, data)
     space = ctx.space
     channels = ctx.channels()
     classes = [tuple(c) for c in classes]
@@ -1427,7 +1620,10 @@ def _fit(
             _prefetch(data, fp, blocks, True)
             a_parts.append(ctx.rows(fp, functionals, blocks))
             for t in channels:
-                per = [_data_rows(data, ro.on(t), fp, space, blocks, what=what, refuse=refuse) for ro in readouts]
+                per = [
+                    _data_rows(data, ro.on(t), fp, space, blocks, what=what, refuse=refuse, order=ctx.order)
+                    for ro in readouts
+                ]
                 r_parts[t].append(_matrix_sum(per).scale(sign))
             for c, smp in blocks:
                 where[c].extend(range(row, row + smp.n))
@@ -1467,6 +1663,7 @@ def _fit(
             salt=salt,
             what=what,
             refuse=refuse,
+            max_primes=max_primes,
         )
     return fitted
 
@@ -1486,14 +1683,16 @@ def _verify(
     salt: int,
     what: str,
     refuse: type[Exception],
+    max_primes: int,
 ) -> None:
-    """The fitted functional of every channel against the data on independent samples (fresh momenta and
-    polarisations: another salt; another prime, :func:`~hepkit_renorm.exact.second_field`) in every fit dimension and
-    in ``check_dimension`` (``None`` or ``0``: none), at the parameter point of the fingerprinters, on every class of
-    ``classes``. A difference is an operator in the data that the fit rows did not see (for instance one that
-    vanishes in the fit dimensions) or a wrong reconstruction: :class:`MatchingError` naming the classes and the
-    dimensions."""
-    field_ = second_field()
+    """The fitted functional of every channel against the data (as vertex functions, :func:`vertex_phase`) on
+    independent samples (fresh momenta and polarisations: another salt; a prime no reconstruction with
+    ``max_primes`` primes uses, :func:`verification_field`) in every fit dimension and in ``check_dimension``
+    (``None`` or ``0``: none), at the parameter point of the fingerprinters, on every class of ``classes``. A
+    difference is an operator in the data that the fit rows did not see (for instance one that vanishes in the fit
+    dimensions, or on the fit's own samples) or a wrong reconstruction: :class:`MatchingError` naming the classes and
+    the dimensions."""
+    field_ = verification_field(max_primes)
     p = field_.p
     functionals = {t: combine(ctx, elements, coeffs) for t, coeffs in fitted.items()}
     dims = tuple(dimensions) + ((check_dimension,) if check_dimension else ())
@@ -1507,7 +1706,8 @@ def _verify(
             for t, F in functionals.items():
                 want = np.zeros(smp.n, dtype=object)
                 for ro in readouts:
-                    want = want + _values(data, ro.on(t), c, fp, smp, what=what, refuse=refuse).astype(object)
+                    got_ro = _values(data, ro.on(t), c, fp, smp, what=what, refuse=refuse, order=ctx.order)
+                    want = want + got_ro.astype(object)
                 got = np.asarray(fp.functional(F, smp), dtype=object) if not F.is_zero() else 0
                 if np.any((got - sign * want) % p):
                     if c not in bad:
@@ -1606,17 +1806,18 @@ def _match_singular_one_loop(
         sum(n for _, n in layout),
         unmatched,
         poles={1: PoleFit(ctx, 1, elements, coeffs)},
+        constants_computed=True,
     )
 
 
 # ---------------------------------------------------------------------------------------------- pole identity
 @dataclass
 class PoleIdentity:
-    """``pole(j) + V_{b_d C_j} + V_{S_j} = 0`` on every ghost-number-1 class (``failed``: the classes where it does not
-    hold), checked at ``points`` random parameter points in ``dimension`` (the first of ``dimensions``) and every
-    dimension of ``dimensions``; ``pole_order`` ``j``, ``quadratic``: whether ``S_j`` was included; ``channels``: the
-    channels checked (rational part and the allowed transcendental monomials). At ``l = 1`` (``j = 1``, no ``S``):
-    ``N0 + V_{b_d C} = 0``."""
+    """``i^(l-1) pole(j) + V_{b_d C_j} + V_{S_j} = 0`` on every ghost-number-1 class (``failed``: the classes where it
+    does not hold), checked at ``points`` random parameter points in ``dimension`` (the first of ``dimensions``) and
+    every dimension of ``dimensions``; ``pole_order`` ``j``, ``quadratic``: whether ``S_j`` was included;
+    ``channels``: the channels checked (rational part and the allowed transcendental monomials). At ``l = 1`` (``j =
+    1``, no ``S``): ``N0 + V_{b_d C} = 0``."""
 
     classes: list[tuple[str, ...]]
     failed: list[tuple[str, ...]]
@@ -1646,18 +1847,28 @@ def pole_identity(
     classes: Sequence[tuple[str, ...]] | None = None,
 ) -> PoleIdentity:
     """The pole identity of sec:m-oneloop at order ``l`` (report sec:m-algorithm step 8; ``GENERAL_BOOKKEEPING`` 2.4
-    item 1, unprojected): for the pole order ``j = pole_order`` the ghost-number-1 data ``pole(j)`` equal ``-V_{b_d
-    C_j} - V_{S_j}``, with ``C_j`` from ``singular.poles[j]`` and ``S_j`` = ``quadratic[j]`` (the coefficient of
-    ``eps^-j`` of ``[S_q(C)]^(l)`` in the units of the order; a functional, or ``{channel: functional}`` for a part with
-    a transcendental monomial; absent: zero), per channel (the rational part and every monomial of
+    item 1, unprojected): for the pole order ``j = pole_order`` the ghost-number-1 data ``pole(j)``, as vertex
+    functions ``i^(l-1) pole(j)`` (module docstring, 'Units'), equal ``-V_{b_d C_j} - V_{S_j}``, with ``C_j`` from
+    ``singular.poles[j]`` and ``S_j`` = ``quadratic[j]`` (the coefficient of ``eps^-j`` of ``[S_q(C)]^(l)`` without the
+    loop factor ``(1/(16 pi^2))^l``: :func:`quadratic_by_pole_order` of
+    :func:`~hepkit_renorm.quadratic.quadratic_pieces`; a functional, or ``{channel: functional}`` for a part with a
+    transcendental monomial; absent: zero), per channel (the rational part and every monomial of
     ``Constants.allowed(l)``), on every class at ``points`` random parameter points.
+
+    The trees are fingerprinted at ``d = D``, while ``[V_T]_{eps^-j}`` needs ``d = 4 - 2 eps`` expanded across the
+    pole orders: ``S_j`` and the ``b_d`` images of the elements of ``C_j`` must not contain ``d`` explicitly
+    (``NotImplementedError`` naming them), and ``S_j`` must be free of ``pi`` (the loop factor stripped,
+    ``ValueError``).
 
     Order 1, ``j = 1`` without ``quadratic``: exactly the one-loop check (``dimension``, default 6, the
     four-dimensional classes of ``ctx.classes(1)``, the same samples and requests as before order ``l``). Otherwise:
     ``dimensions`` (default ``(6, 8)``) on :meth:`OrderContext.fit_classes` (unless ``classes`` is given)."""
+    _check_units(ctx, data)
     field_ = default_field()
     p = field_.p
     legacy = ctx.order == 1 and pole_order == 1 and not quadratic
+    if singular.context.order != ctx.order:
+        raise ValueError(f"a singular result of order {singular.context.order} in a step of order {ctx.order}")
     if pole_order not in singular.poles:
         raise ValueError(f"the singular result has no fit of the pole order {pole_order}")
     fit = singular.poles[pole_order]
@@ -1675,6 +1886,8 @@ def pole_identity(
     unknown = set(s_by_channel) - set(channels)
     if unknown:
         raise ValueError(f"quadratic pieces in channels the order does not admit: {sorted(unknown)}")
+    if not legacy:
+        _refuse_explicit_d(ctx, fit, s_by_channel)
     failed: set[tuple[str, ...]] = set()
     for D in dims:
         fp = ctx.fingerprinter(field_, D)
@@ -1683,7 +1896,7 @@ def pole_identity(
             coeffs = fit.channels().get(t, {})
             elements = [e for e in fit.elements if coeffs.get(e.name)]
             quantity = POLE if legacy else Readout.pole(pole_order).on(t)
-            R = _data_rows(data, quantity, fp, ctx.space, blocks, what="pole identity")
+            R = _data_rows(data, quantity, fp, ctx.space, blocks, what="pole identity", order=ctx.order)
             V = ctx.rows(fp, [ctx.b_d_image(e) if not legacy else _b_d(ctx, e) for e in elements], blocks)
             S = ctx.rows(fp, [s_by_channel[t]], blocks) if t in s_by_channel else None
             for pt in pts:
@@ -1714,6 +1927,47 @@ def pole_identity(
 def _b_d(ctx: OrderContext, element) -> LocalFunctional:
     """``b_d`` of an element, computed as the one-loop pole identity always did (not cached in the context)."""
     return LocalFunctional.integrate(ctx.brst.b_d(element.functional))
+
+
+def _refuse_explicit_d(ctx: OrderContext, fit: PoleFit, s_by_channel: Mapping[str, LocalFunctional]) -> None:
+    """The trees of the pole identity must be free of an explicit ``d`` (:func:`pole_identity`) and ``S_j`` free of
+    ``pi``."""
+    pieces = [f"S_{fit.order}[{t}]" for t, f in s_by_channel.items() if f.expr.contains(tn.d)]
+    for t, coeffs in fit.channels().items():
+        pieces += [f"b_d {e.name}" for e in fit.elements if coeffs.get(e.name) and ctx.b_d_image(e).expr.contains(tn.d)]
+    if pieces:
+        raise NotImplementedError(
+            f"pole identity of the pole order {fit.order}: {sorted(set(pieces))} contain the dimension d explicitly; "
+            "[V_T]_{eps^-j} needs d = 4 - 2 eps expanded across the pole orders (GENERAL_BOOKKEEPING 2.4 item 1), "
+            "which is not implemented"
+        )
+    with_pi = [t for t, f in s_by_channel.items() if f.expr.contains(Expression.PI)]
+    if with_pi:
+        raise ValueError(
+            f"S_{fit.order} contains pi (channels {with_pi}): pass it without the loop factor (1/(16 pi^2))^l "
+            "(quadratic_by_pole_order)"
+        )
+
+
+def quadratic_by_pole_order(pieces: Mapping[int, LocalFunctional], order: int) -> dict[int, LocalFunctional]:
+    """The quadratic pieces of :func:`pole_identity`: ``{j: S_j}`` from the output ``{e: ...}`` of
+    :func:`hepkit_renorm.quadratic.quadratic_pieces` (keyed by the ``eps`` exponent ``e``, carrying the loop factor
+    ``(1/(16 pi^2))^order``): the poles ``e = -j < 0``, each times ``(16 pi^2)^order``. ``ValueError`` if ``pi``
+    remains (a piece without that loop factor)."""
+    if order < 1:
+        raise ValueError(f"order >= 1, got {order}")
+    unit = (Expression.num(16) * Expression.PI**2) ** order
+    out: dict[int, LocalFunctional] = {}
+    for e, f in sorted(pieces.items()):
+        if e >= 0:
+            continue
+        g = LocalFunctional.integrate(f.scale(unit))
+        if g.expr.contains(Expression.PI):
+            raise ValueError(
+                f"the quadratic piece of eps^{e} does not carry the loop factor (1/(16 pi^2))^{order}: pi remains"
+            )
+        out[-e] = g
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- the breaking
@@ -1770,7 +2024,7 @@ def _breaking_rows(ctx: OrderContext, data: ClassData, fp: Fingerprinter):
     counts = [(c, n) for c, n in N.layout]
     blocks = ctx.blocks(fp, counts, salt=23, physical=True)
     nm = ctx.rows(fp, N.functionals, blocks)
-    xr = data_rows(data, BREAKING, fp, ctx.space, blocks)
+    xr = vertex_rows(ctx, data, BREAKING, fp, blocks)
     return blocks, nm, xr
 
 
@@ -1921,7 +2175,7 @@ def match_remainder(
             fp = ctx.fingerprinter(field_, D, i_sign)
             blocks = ctx.blocks(fp, counts, salt=43)
             mats.append(ctx.rows(fp, [e.functional for e in elements], blocks))
-            loop_rows = data_rows(data, BREAKING, fp, space, blocks)
+            loop_rows = vertex_rows(ctx, data, BREAKING, fp, blocks)
             xr = ctx.rows(fp, [X], blocks)
             rhs.append(ParametricMatrix.hstack([loop_rows, xr.scale(-1)]))
         A, R = ParametricMatrix.vstack(mats), ParametricMatrix.vstack(rhs)
@@ -1944,7 +2198,7 @@ class LocalMatch:
     """A readout (or the sum of several) of the class data as a local functional on basis elements
     (:func:`match_local`): ``coefficients`` the rational part, ``transcendental[t]`` the part multiplying the monomial
     ``t`` (only non-zero monomials of ``Constants.allowed(l)``), exact polynomials in the free parameters (``(re,
-    im)`` pairs where complex), in the units of the order."""
+    im)`` pairs where complex): a vertex function in ``(1/(16 pi^2))^l`` (module docstring, 'Units')."""
 
     context: OrderContext
     readouts: tuple[Readout, ...]
@@ -1982,9 +2236,10 @@ def match_local(
     check_samples: int = 2,
     max_primes: int = 6,
 ) -> LocalMatch:
-    """The local functional ``F = sum_alpha c_alpha B_alpha`` with ``V_F`` = the readout of the class data on every
-    class (the remainders of bookkeeping B* at ``L >= 2``: ``E*[n]``, ``hatDelta*[n]``, the auxiliary per-key data,
-    ``GENERAL_BOOKKEEPING`` 2.3-2.4, C5).
+    """The local functional ``F = sum_alpha c_alpha B_alpha`` with ``V_F`` = the readout of the class data as a vertex
+    function, ``i^(l-1)`` times the readout (module docstring, 'Units'), on every class (the remainders of bookkeeping
+    B* at ``L >= 2``: ``E*[n]``, ``hatDelta*[n]``, the auxiliary per-key data, ``GENERAL_BOOKKEEPING`` 2.3-2.4, C5:
+    vertex functions in ``(1/(16 pi^2))^l``).
 
     ``readout``: a :class:`~hepkit_renorm.laurent.Readout` or several, whose values are summed (a diagonal order ``n``
     of the per-key data: ``[Readout.kf(n + k, k) for k in 1..l]``); its channel must be the rational one (every
