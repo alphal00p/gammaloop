@@ -2174,7 +2174,7 @@ fn bmhv_leaves_the_store_of_rstar_children_untouched() -> Result<()> {
         "the nested bubble has a one-loop child"
     );
     for child in &children {
-        RStarPlan::rstar_child_counterterm(
+        let _child = RStarPlan::rstar_child_counterterm(
             &cache,
             &graph,
             child,
@@ -2185,7 +2185,7 @@ fn bmhv_leaves_the_store_of_rstar_children_untouched() -> Result<()> {
             UvChildClosure::Off,
         )?;
     }
-    plan.counterterm(&graph, &model, &vakint, &pole_part_rustred())?;
+    let _root = plan.counterterm(&graph, &model, &vakint, &pole_part_rustred())?;
     let control = recording_store();
     assert!(
         control.0 > start.0 && control.1 > start.1,
