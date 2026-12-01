@@ -1,6 +1,7 @@
 //! Reconstruct the renormalized massless self-energy in a basis of scalar
 //! bubble chains. Each coefficient stays inside the pole map of its graph.
 use super::*;
+use crate::uv::lorentz::ensure_conventional;
 use linnet::half_edge::subgraph::SubSetLike;
 
 static BUBBLE_POWER: LazyLock<Atom> =
@@ -57,6 +58,10 @@ impl PropagatorInsertionEvaluator {
     pub(super) fn insertion_coefficients_at(
         &self, insertion: &FeynmanDiagram, vakint: &Vakint, depth: usize,
     ) -> Result<Vec<Atom>> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator (renormalized insertion lookup)",
+        )?;
         super::super::sink::immediate_row("insertion_coefficients_at", || {
             self.insertion_coefficients_at_body(insertion, vakint, depth)
         })
@@ -143,6 +148,10 @@ impl PropagatorInsertionEvaluator {
         factored: bool,
         mut project: impl FnMut(&Graph, &Model, &RStarPlan) -> Result<Atom>,
     ) -> Result<Option<Atom>> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::renormalized_counterterm",
+        )?;
         ensure!(
             diagram.cuts().is_empty(),
             "insertion extraction requires an uncut amplitude"
@@ -208,6 +217,10 @@ impl PropagatorInsertionEvaluator {
         diagram: &FeynmanDiagram,
         vakint: &Vakint,
     ) -> Result<Option<FeynmanDiagram>> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::factored_renormalized_skeleton",
+        )?;
         ensure!(
             diagram.cuts().is_empty(),
             "factored insertions require an uncut graph"
@@ -230,6 +243,10 @@ impl PropagatorInsertionEvaluator {
         diagram: &FeynmanDiagram,
         vakint: &Vakint,
     ) -> Result<Option<Atom>> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::factored_scalar_bubble_counterterm",
+        )?;
         use spenso::{
             network::tags::SPENSO_TAG,
             structure::representation::{Minkowski, RepName},
@@ -555,6 +572,10 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         parent_loops: usize,
     ) -> Result<Vec<Atom>> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator (bare part of a multi-loop insertion)",
+        )?;
         let loops = insertion.loop_count();
         let started = Instant::now();
         let bare_parts = vec![(loops, self.integrate_cached(insertion, vakint, parent_loops)?)];

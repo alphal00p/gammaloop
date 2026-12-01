@@ -22,6 +22,7 @@
 //!   A line of power `q` is a chain of `q` lines through two-point vertices
 //!   with unit numerators.
 
+use crate::uv::lorentz::ensure_conventional;
 use std::{collections::BTreeMap, time::Instant};
 
 use eyre::{Result, WrapErr, ensure, eyre};
@@ -120,6 +121,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         extra_terms: i64,
     ) -> Result<MassiveVacuumSubdivergences> {
+        ensure_conventional(uv_settings, "RStarPlan::massive_vacuum_subdivergence_poles")?;
         ensure!(
             graph.external_filter::<SuBitGraph>().is_empty(),
             "a massive vacuum root has no external legs"
@@ -241,6 +243,7 @@ impl RStarPlan {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::massive_vacuum_counterterm")?;
         if graph.compute_dod(&self.support) < 0 {
             return Ok(Atom::Zero);
         }
@@ -269,6 +272,7 @@ pub fn massive_vacuum_direct(
     uv_settings: &UVgenerationSettings,
     extra_terms: i64,
 ) -> Result<Atom> {
+    ensure_conventional(uv_settings, "massive_vacuum_direct")?;
     let support = graph
         .no_dummy()
         .subtract(&graph.external_filter::<SuBitGraph>());
@@ -795,6 +799,7 @@ impl VacuumTopology {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
     ) -> Result<(Atom, Vec<DistributionTerm>)> {
+        ensure_conventional(uv_settings, "VacuumTopology::overall_counterterm_rstar")?;
         let mut total = Atom::Zero;
         let mut log = Vec::new();
         // The dotted graphs of all distributions and monomials share most of

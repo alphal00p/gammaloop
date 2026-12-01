@@ -31,12 +31,20 @@
 //! arms' settings themselves. Text values (settings serialisations and
 //! `Debug` texts) are compared byte for byte.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use eyre::{Result, eyre};
 use feynkit_generator::{
     GenerationFilter, GenerationOptions, NumeratorGrouping, Process, VertexSelector,
 };
+use feynkit_graph::FeynmanDiagram;
 use idenso::{
     CookMode, CookSettings,
     color::ColorSimplifySettings,
@@ -78,7 +86,12 @@ use crate::{
         },
         delta_store,
         lorentz::LorentzCtx,
-        rstar::{CountertermCache, PropagatorInsertionEvaluator, RStarPlan},
+        rstar::{
+            ClosedRootNormalization, CountertermCache, CountertermPrewarmPlan, CountertermRequest,
+            GluonRowProjection, MassiveUvEvaluator, PhysicalUvGroup, PropagatorInsertionEvaluator,
+            RStarPlan, RootClosure, UvChildClosure, UvChildrenRoute, VacuumTopology,
+            integrate_propagator, massive_vacuum_direct,
+        },
         settings::VakintSettings,
         uv_graph::UVE,
     },
@@ -603,7 +616,7 @@ fn pinned_rstar_settings_keys() -> Result<()> {
 // Refusals of a non-conventional scheme and the scheme's settings surface.
 // ---------------------------------------------------------------------------
 
-fn bmhv_settings() -> UVgenerationSettings {
+pub(super) fn bmhv_settings() -> UVgenerationSettings {
     UVgenerationSettings {
         lorentz_scheme: UvLorentzScheme::Bmhv(BmhvSchemeSettings::default()),
         ..pole_part_rustred()
@@ -699,7 +712,10 @@ fn bmhv_is_refused_by_rstar() -> Result<()> {
             &model,
             &bmhv_settings()
         )),
-        LorentzError::RstarNeedsConventional
+        LorentzError::NeedsConventional {
+            scheme: "bmhv",
+            entry: "RStarPlan::build_for_support"
+        }
     );
     assert_eq!(
         lorentz_error(RStarPlan::new(
@@ -708,7 +724,10 @@ fn bmhv_is_refused_by_rstar() -> Result<()> {
             EdgeIndex(0),
             &bmhv_settings()
         )),
-        LorentzError::RstarNeedsConventional
+        LorentzError::NeedsConventional {
+            scheme: "bmhv",
+            entry: "RStarPlan::build_for_support"
+        }
     );
     // The conventional scheme is admitted.
     RStarPlan::with_automatic_edge(&graph, &model, &pole_part_rustred())?;
@@ -727,7 +746,10 @@ fn bmhv_is_refused_by_the_counterterm_cache() -> Result<()> {
     let cache = CountertermCache::default();
     assert_eq!(
         lorentz_error(cache.counterterm(&graph, &support, &model, &vakint, &bmhv_settings())),
-        LorentzError::CacheNeedsConventional
+        LorentzError::NeedsConventional {
+            scheme: "bmhv",
+            entry: "CountertermCache::counterterm"
+        }
     );
     assert_eq!(cache.stats().misses, 0, "the refusal precedes every lookup");
     Ok(())
@@ -1152,6 +1174,721 @@ fn epsilon_series_guards_the_scheme_dimensions() -> Result<()> {
     assert!(
         (&expanded - &expected).expand().is_zero(),
         "{expanded} != {expected}"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Every entry that supports only the conventional scheme refuses `bmhv` by
+// name before it computes, looks up or stores anything: the named error
+// (`LorentzError::NeedsConventional` with the entry), no counted miss of the
+// attached counterterm cache and no read or write of the installed Δ store.
+// The Δ store is process-global: these tests need a process each (nextest).
+// ---------------------------------------------------------------------------
+
+static STORE_GETS: AtomicUsize = AtomicUsize::new(0);
+static STORE_PUTS: AtomicUsize = AtomicUsize::new(0);
+
+/// A Δ store that records how often it is read and written.
+struct RecordingStore;
+
+impl delta_store::DeltaBackingStore for RecordingStore {
+    fn get(&self, _key_sha: &[u8; 32]) -> delta_store::StoreGet {
+        STORE_GETS.fetch_add(1, Ordering::SeqCst);
+        delta_store::StoreGet::Miss
+    }
+
+    fn put(&self, _record: &delta_store::DeltaRecord) -> delta_store::PutResult {
+        STORE_PUTS.fetch_add(1, Ordering::SeqCst);
+        delta_store::PutResult::Inserted
+    }
+
+    fn event(&self, _event: delta_store::StoreEvent) {}
+
+    fn record_use(
+        &self,
+        _key: &[u8; 32],
+        _row: &delta_store::StoredRow,
+        _audited: bool,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    fn writable(&self) -> bool {
+        true
+    }
+
+    fn stats(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+}
+
+/// Install the recording store with a context data part (once per process;
+/// without a data part no store key is formed) and give its counters.
+pub(super) fn recording_store() -> (usize, usize) {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        delta_store::set_context_part(
+            "lorentz_refusal_tests",
+            serde_json::json!("recording store"),
+        )
+        .expect("the Δ store context is not frozen yet");
+        delta_store::set_backing_store(delta_store::StoreMode::Rw, Box::new(RecordingStore))
+            .expect("the recording Δ store is the process's first store");
+    });
+    (
+        STORE_GETS.load(Ordering::SeqCst),
+        STORE_PUTS.load(Ordering::SeqCst),
+    )
+}
+
+/// `result` is the refusal of `entry` by name, and neither `cache` nor the Δ
+/// store (whose counters were `before`) was used.
+pub(super) fn refused_by<T>(
+    entry: &'static str,
+    result: Result<T>,
+    cache: &CountertermCache,
+    before: (usize, usize),
+) {
+    assert_eq!(
+        lorentz_error(result),
+        LorentzError::NeedsConventional {
+            scheme: "bmhv",
+            entry
+        },
+        "{entry}"
+    );
+    let stats = cache.stats();
+    assert_eq!(stats.misses, 0, "{entry}: a cache miss was counted");
+    assert_eq!(stats.entries, 0, "{entry}: a cache entry was made");
+    assert_eq!(recording_store(), before, "{entry}: the Δ store was used");
+}
+
+/// A two-loop graph with a one-loop subdivergence (the nested bubble of
+/// `rstar::physical`'s tests), massless.
+fn nested_bubble(model: &Model) -> Result<Graph> {
+    let mut graph: Graph = finalized_runtime_dot!(
+        digraph G {
+            graph [projector=1]; node [num=1]; edge [particle="scalar_1" num=1];
+            e [style=invis];
+            e -> A:0 [id=4 sink="{ufo_order:0}"];
+            C:1 -> e [id=5 source="{ufo_order:0}"];
+            A -> B [id=0 source="{ufo_order:1}" sink="{ufo_order:0}"];
+            A -> B [id=1 lmb_id=0 source="{ufo_order:2}" sink="{ufo_order:1}"];
+            A -> C [id=2 source="{ufo_order:3}" sink="{ufo_order:1}"];
+            B -> C [id=3 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:2}"];
+        }, model
+    )?;
+    override_masses(&mut graph, &Atom::Zero);
+    Ok(graph)
+}
+
+/// A conventional plan of the nested bubble with a counterterm cache.
+fn conventional_plan(graph: &Graph, model: &Model) -> Result<(RStarPlan, Arc<CountertermCache>)> {
+    let cache = Arc::new(CountertermCache::default());
+    let plan = RStarPlan::new(graph, model, EdgeIndex::from(0), &pole_part_rustred())?
+        .with_counterterm_cache(cache.clone());
+    Ok((plan, cache))
+}
+
+/// The one-loop quark self-energy of `pinned_one_loop_quark_factorized_growth`
+/// as a Feynman diagram (the insertion evaluator's input).
+fn quark_self_energy_diagram(model: &Model) -> Result<FeynmanDiagram> {
+    let options = GenerationOptions::default()
+        .with_loop_count(1, 1)?
+        .max_vertices(2)
+        .allow_self_loops(false)
+        .projector(Atom::one())
+        .numerator_grouping(NumeratorGrouping::None)
+        .with_graph_filter(GenerationFilter::VertexAllow(vec![VertexSelector::Name(
+            "V_135".into(),
+        )]))
+        .with_graph_filter(GenerationFilter::LoopOneParticleIrreducible)
+        .threads(1);
+    Process::new([2_i64], [2_i64])
+        .generate_diagrams(Arc::new(model.clone()), &options)?
+        .diagrams
+        .into_iter()
+        .next()
+        .ok_or_else(|| eyre!("no one-loop quark self-energy"))
+}
+
+/// R\*'s insertion evaluator under `bmhv` (with a counterterm cache and a Δ
+/// store): every public entry refuses before any preparation, integration,
+/// lookup or store row (the bare insertion values that a conventional kernel
+/// would otherwise compute are never keyed under a `bmhv` settings text).
+#[test]
+fn bmhv_is_refused_by_the_insertion_evaluator() -> Result<()> {
+    test_initialise()?;
+    let before = recording_store();
+    let model = load_generic_model("sm");
+    let diagram = quark_self_energy_diagram(&model)?;
+    let vakint = Vakint::new()?;
+    let cache = Arc::new(CountertermCache::default());
+    let evaluator =
+        PropagatorInsertionEvaluator::new(bmhv_settings()).with_counterterm_cache(cache.clone());
+    let project = |_: &Graph, _: &Model, _: &RStarPlan| -> Result<Atom> { Ok(Atom::one()) };
+    refused_by(
+        "PropagatorInsertionEvaluator::prepare",
+        evaluator.prepare(&diagram, &vakint),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::prepare",
+        evaluator.pole_part(&diagram, &vakint),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::prepare",
+        evaluator.pole_part_closing_root(&diagram, &vakint, true),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::r_table_requests",
+        evaluator.r_table_requests(&diagram, 2),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::renormalized_counterterm",
+        evaluator.renormalized_counterterm(&diagram, &vakint, false, project),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::renormalized_counterterm",
+        evaluator.factored_renormalized_counterterm(&diagram, &vakint, false, project),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::factored_renormalized_skeleton",
+        evaluator.factored_renormalized_skeleton(&diagram, &vakint),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::factored_scalar_bubble_counterterm",
+        evaluator.factored_scalar_bubble_counterterm(&diagram, &vakint),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::skeleton_two_point_row",
+        evaluator.two_point_row(&diagram, &vakint, 2, GluonRowProjection::Metric),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::skeleton_two_point_row",
+        evaluator.skeleton_two_point_row(&diagram, &[], &vakint, 2, GluonRowProjection::Metric),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::skeleton_counterterm",
+        evaluator.skeleton_counterterm(&diagram, &[], &vakint, 2, false, project),
+        &cache,
+        before,
+    );
+    refused_by(
+        "PropagatorInsertionEvaluator::onegraph_skeleton",
+        evaluator.onegraph_skeleton(&diagram, &[], &vakint, 2),
+        &cache,
+        before,
+    );
+    Ok(())
+}
+
+/// The public integration entries of R\* that take the settings directly.
+#[test]
+fn bmhv_is_refused_by_the_direct_integrations() -> Result<()> {
+    test_initialise()?;
+    let before = recording_store();
+    let model = load_generic_model("scalars");
+    let graph = scalar_sunrise(&model)?;
+    let vakint = Vakint::new()?;
+    let cache = CountertermCache::default();
+    refused_by(
+        "rstar::integrate_propagator",
+        integrate_propagator(&graph, &model, &vakint, &bmhv_settings(), 3),
+        &cache,
+        before,
+    );
+    refused_by(
+        "massive_vacuum_direct",
+        massive_vacuum_direct(&graph, &model, &vakint, &bmhv_settings(), 0),
+        &cache,
+        before,
+    );
+    let topology = VacuumTopology {
+        name: "bmhv_refusal".into(),
+        edges: vec![(0, 1, 1), (0, 1, 1)],
+        numerators: Vec::new(),
+    };
+    refused_by(
+        "VacuumTopology::overall_counterterm_rstar",
+        topology.overall_counterterm_rstar(&model, &Atom::one(), &vakint, &bmhv_settings()),
+        &cache,
+        before,
+    );
+    Ok(())
+}
+
+/// R\*'s plan stores no settings: a plan built under the conventional scheme
+/// and evaluated with `bmhv` settings refuses at every evaluation entry.
+#[test]
+fn bmhv_is_refused_by_rstar_after_a_settings_swap() -> Result<()> {
+    test_initialise()?;
+    let before = recording_store();
+    let model = load_generic_model("scalars");
+    let graph = nested_bubble(&model)?;
+    let (plan, cache) = conventional_plan(&graph, &model)?;
+    let vakint = Vakint::new()?;
+    let bmhv = bmhv_settings();
+    let identity = |atom: &Atom| -> Result<Atom> { Ok(atom.clone()) };
+    let closed_root = ClosedRootNormalization {
+        external: EdgeIndex::from(4),
+        external_routing: Vec::new(),
+        factor: Atom::one(),
+    };
+    let (g, m, v, s) = (&graph, &model, &vakint, &bmhv);
+    let one = Atom::one();
+    refused_by(
+        "RStarPlan::prepare_physical_uv_terms",
+        plan.prepare_physical_uv_terms(g, m, v, s, None),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::counterterm",
+        plan.counterterm(g, m, v, s),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::counterterm_with_children",
+        plan.counterterm_with_children(g, m, v, s, BTreeMap::new()),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm",
+        plan.projected_counterterm(g, m, v, s, &identity),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_scalar",
+        plan.projected_counterterm_scalar(g, m, v, s, &one),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_bare_terms_only",
+        plan.projected_bare_terms_only(g, m, v, s, &identity),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_closing_root",
+        plan.projected_counterterm_closing_root(g, m, v, s, &identity),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_from_pole_part_closing_root",
+        plan.projected_counterterm_from_pole_part_closing_root(g, m, v, s, &one, &identity),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_from_closed_pole_part_closing_root",
+        plan.projected_counterterm_from_closed_pole_part_closing_root(g, m, v, s, &one, &identity),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_from_pole_part_closing_root_scalar",
+        plan.projected_counterterm_from_pole_part_closing_root_scalar(
+            g,
+            m,
+            v,
+            s,
+            &one,
+            &identity,
+            &closed_root,
+        ),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_from_closed_pole_part_closing_root_scalar",
+        plan.projected_counterterm_from_closed_pole_part_closing_root_scalar(
+            g,
+            m,
+            v,
+            s,
+            &one,
+            &identity,
+            &closed_root,
+        ),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_bare_terms_only_closing_root",
+        plan.projected_bare_terms_only_closing_root(g, m, v, s, &identity),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_closing_root_scalar",
+        plan.projected_counterterm_closing_root_scalar(g, m, v, s, &identity, &closed_root),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_closing_root_with",
+        plan.projected_counterterm_closing_root_with(
+            g,
+            m,
+            v,
+            s,
+            &identity,
+            &closed_root,
+            RootClosure::Scalar,
+        ),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_bare_terms_only_closing_root_scalar",
+        plan.projected_bare_terms_only_closing_root_scalar(g, m, v, s, &identity, &closed_root),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::bare_terms_only_unprojected",
+        plan.bare_terms_only_unprojected(g, m, v, s),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::isotropic_counterterm",
+        plan.isotropic_counterterm(g, m, v, s, &[one.clone(), one.clone(), one.clone()]),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::pole_part",
+        plan.pole_part(g, m, v, s),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::closed_pole_part",
+        plan.closed_pole_part(g, m, v, s),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::counterterm_from_pole_part",
+        plan.counterterm_from_pole_part(g, m, v, s, &one),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::projected_counterterm_from_pole_part",
+        plan.projected_counterterm_from_pole_part(g, m, v, s, &one, &identity),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::massive_vacuum_subdivergence_poles",
+        plan.massive_vacuum_subdivergence_poles(g, m, &one, v, s, 0),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::massive_vacuum_counterterm",
+        plan.massive_vacuum_counterterm(g, m, v, s),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::evaluate_uv_children",
+        plan.evaluate_uv_children(g, m, &one, v, s),
+        &cache,
+        before,
+    );
+    // Every way to build a plan refuses too.
+    let support = graph
+        .no_dummy()
+        .subtract(&graph.external_filter::<SuBitGraph>());
+    refused_by(
+        "RStarPlan::build_for_support",
+        RStarPlan::for_support(g, m, &support, s),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::build_for_support",
+        RStarPlan::for_support_with_edge(g, m, &support, None, s),
+        &cache,
+        before,
+    );
+    Ok(())
+}
+
+/// The massive UV evaluator copies the settings it is given; under `bmhv` its
+/// counterterm refuses after the p-only guard and before the decorated graph,
+/// the cache or the forest.
+#[test]
+fn bmhv_is_refused_by_the_massive_uv_evaluator() -> Result<()> {
+    test_initialise()?;
+    let before = recording_store();
+    let model = load_generic_model("scalars");
+    let graph = nested_bubble(&model)?;
+    let (plan, _) = conventional_plan(&graph, &model)?;
+    let vakint = Vakint::new()?;
+    let cache = Arc::new(CountertermCache::default());
+    let call = plan
+        .counterterms
+        .iter()
+        .find(|call| call.argument.loops > 0)
+        .ok_or_else(|| eyre!("the nested bubble has a counterterm call"))?;
+    let insertions = vec![Atom::one(); call.argument.insertions.len()];
+    let evaluator = MassiveUvEvaluator::new(&graph, &model, &vakint, &bmhv_settings())
+        .with_counterterm_cache(cache.clone());
+    refused_by(
+        "MassiveUvEvaluator::counterterm",
+        evaluator.counterterm(call, &insertions),
+        &cache,
+        before,
+    );
+    Ok(())
+}
+
+/// A group of physical UV terms prepared under the conventional scheme is not
+/// integrated under `bmhv` (its key compares only the Vakint settings).
+#[test]
+fn bmhv_is_refused_by_physical_uv_groups() -> Result<()> {
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let graph = nested_bubble(&model)?;
+    let vakint = Vakint::new()?;
+    let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(0), &pole_part_rustred())?;
+    let terms =
+        plan.prepare_physical_uv_terms(&graph, &model, &vakint, &pole_part_rustred(), None)?;
+    let group = PhysicalUvGroup::new(terms)?;
+    let before = recording_store();
+    refused_by(
+        "PhysicalUvGroup::integrate",
+        group.integrate(&vakint, &bmhv_settings()),
+        &CountertermCache::default(),
+        before,
+    );
+    Ok(())
+}
+
+/// The counterterm cache's entries: prewarm refuses each `bmhv` request before
+/// its identity, key or classification; a request evaluates through
+/// `counterterm`, which refuses after the p-only guard and before the lookup.
+/// `RStarPlan::uv_child_requests` returns requests (no `Result`): under `bmhv`
+/// they carry the `bmhv` settings and are refused by both.
+#[test]
+fn bmhv_is_refused_by_prewarm_and_requests() -> Result<()> {
+    test_initialise()?;
+    let before = recording_store();
+    let model = load_generic_model("scalars");
+    let graph = nested_bubble(&model)?;
+    let (plan, cache) = conventional_plan(&graph, &model)?;
+    let vakint = Vakint::new()?;
+    let support = graph
+        .no_dummy()
+        .subtract(&graph.external_filter::<SuBitGraph>());
+    let request = CountertermRequest::new(
+        Arc::new(graph.clone()),
+        support,
+        &model,
+        Arc::new(bmhv_settings()),
+    );
+    refused_by(
+        "CountertermCache::counterterm",
+        request.evaluate(&cache, &vakint),
+        &cache,
+        before,
+    );
+    refused_by(
+        "CountertermCache::extend_prewarm_plan",
+        cache.extend_prewarm_plan(&CountertermPrewarmPlan::default(), vec![request.clone()]),
+        &cache,
+        before,
+    );
+    refused_by(
+        "CountertermCache::extend_prewarm_plan",
+        cache.prewarm_levels(vec![request.clone()]),
+        &cache,
+        before,
+    );
+    let requests = plan.uv_child_requests(&graph, &model, &bmhv_settings());
+    for request in &requests {
+        refused_by(
+            "CountertermCache::counterterm",
+            request.evaluate(&cache, &vakint),
+            &cache,
+            before,
+        );
+    }
+    if !requests.is_empty() {
+        refused_by(
+            "CountertermCache::extend_prewarm_plan",
+            cache.prewarm_levels(requests),
+            &cache,
+            before,
+        );
+    }
+    Ok(())
+}
+
+/// The forest of an R\* plan (`RStarPlan::uv_forest`, public
+/// `Forests::integrate`) is the forest the `bmhv` kernel will serve: it has
+/// no conventional-only check, and its first kernel site refuses `bmhv` by
+/// name.
+#[test]
+fn bmhv_is_refused_by_the_forest_kernel() -> Result<()> {
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let graph = nested_bubble(&model)?;
+    let (plan, _) = conventional_plan(&graph, &model)?;
+    let vakint = Vakint::new()?;
+    let mut forest = plan.uv_forest(&graph, &bmhv_settings());
+    assert_eq!(
+        lorentz_error(forest.integrate(&graph, &model, &vakint, &bmhv_settings())),
+        LorentzError::NotImplemented("bmhv")
+    );
+    Ok(())
+}
+
+/// The second safeguard of the cache: a refusal of the scheme raised inside a
+/// fill comes back by name (downcastable, not a replayed `CachedError`) and
+/// is never kept: the entry is dropped and the next lookup computes again.
+#[test]
+fn a_refusal_inside_a_fill_is_never_cached() -> Result<()> {
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let graph = scalar_sunrise(&model)?;
+    let support = graph
+        .no_dummy()
+        .subtract(&graph.external_filter::<SuBitGraph>());
+    let cache = CountertermCache::default();
+    let refusal = LorentzError::NeedsConventional {
+        scheme: "bmhv",
+        entry: "RStarPlan::build_for_support",
+    };
+    let fills = AtomicUsize::new(0);
+    for round in 1..=2 {
+        let result = cache.counterterm_with(&graph, &support, &model, "bmhv-fill".into(), || {
+            fills.fetch_add(1, Ordering::SeqCst);
+            Err(eyre::Report::new(refusal.clone()).wrap_err("inside the fill"))
+        });
+        assert_eq!(lorentz_error(result), refusal);
+        assert_eq!(
+            fills.load(Ordering::SeqCst),
+            round,
+            "the refusal was cached"
+        );
+        assert_eq!(cache.stats().entries, 0, "the refusal was kept");
+    }
+    Ok(())
+}
+
+/// R\*'s evaluation refuses by itself too (`Evaluation::new_with`, behind
+/// each evaluation method's own check; reached here through the test entry
+/// that has no method check), and the R\* route of a UV child refuses before
+/// its classification, its census lines, its key or its cache fill.
+#[test]
+fn bmhv_is_refused_by_an_evaluation_and_a_child() -> Result<()> {
+    test_initialise()?;
+    let before = recording_store();
+    let model = load_generic_model("scalars");
+    let graph = nested_bubble(&model)?;
+    let (plan, cache) = conventional_plan(&graph, &model)?;
+    let vakint = Vakint::new()?;
+    let bmhv = bmhv_settings();
+    let identity = |atom: &Atom| -> Result<Atom> { Ok(atom.clone()) };
+    let closed_root = ClosedRootNormalization {
+        external: EdgeIndex::from(4),
+        external_routing: Vec::new(),
+        factor: Atom::one(),
+    };
+    refused_by(
+        "R* Evaluation::new_with",
+        plan.projected_counterterm_closing_root_scalar_with_children(
+            &graph,
+            &model,
+            &vakint,
+            &bmhv,
+            &identity,
+            &closed_root,
+            BTreeMap::new(),
+        ),
+        &cache,
+        before,
+    );
+    let support = graph
+        .no_dummy()
+        .subtract(&graph.external_filter::<SuBitGraph>());
+    let route = UvChildrenRoute::Rstar { min_loops: 0 };
+    let (g, m, v) = (&graph, &model, &vakint);
+    refused_by(
+        "RStarPlan::rstar_child_counterterm",
+        RStarPlan::rstar_child_counterterm(
+            &cache,
+            g,
+            &support,
+            m,
+            v,
+            &bmhv,
+            route,
+            UvChildClosure::Off,
+        ),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::rstar_child_counterterm",
+        RStarPlan::rstar_child_counterterm_classified(
+            &cache,
+            g,
+            &support,
+            m,
+            v,
+            &bmhv,
+            route,
+            UvChildClosure::Off,
+        ),
+        &cache,
+        before,
+    );
+    refused_by(
+        "RStarPlan::rstar_child_counterterm",
+        RStarPlan::rstar_quotient_counterterm_open(
+            &cache,
+            g,
+            &support,
+            m,
+            v,
+            &bmhv,
+            route,
+            UvChildClosure::Off,
+        ),
+        &cache,
+        before,
     );
     Ok(())
 }

@@ -8,14 +8,19 @@
 //! `d`-dimensional Lorentz space, Idenso's default gamma algebra). The power
 //! counting (`compute_dod`), the counterterm identity (the key of the
 //! counterterm cache and of R\*'s Δ store) and R\* itself still map every
-//! Lorentz slot to `d` themselves; the cache and R\* refuse a non-conventional
-//! scheme. A further scheme is one variant of [`UvLorentzScheme`] plus its
-//! arms in this module.
+//! Lorentz slot to `d` themselves; every entry of the cache, of R\* and of
+//! R\*'s insertion evaluator refuses a non-conventional scheme with
+//! [`ensure_conventional`] before it computes, looks up or stores anything. A
+//! further scheme is one variant of [`UvLorentzScheme`] plus its arms in this
+//! module.
 //!
 //! [`UvLorentzScheme::Bmhv`] (Breitenlohner-Maison-'t Hooft-Veltman, with the
 //! evanescent tag) exists in the settings and their schemas; its kernel is not
-//! implemented yet, so every entry point refuses it with
-//! [`LorentzError::NotImplemented`] or a more specific refusal.
+//! implemented yet, so every entry point refuses it by name
+//! ([`LorentzError`]: the forest's entries with
+//! [`LorentzError::UnsupportedOrchestrator`] or
+//! [`LorentzError::NotImplemented`], the conventional-only entries with
+//! [`LorentzError::NeedsConventional`]).
 
 use std::collections::BTreeSet;
 
@@ -211,12 +216,37 @@ pub enum LorentzError {
         "the UV forest under a non-conventional Lorentz scheme supports only the hedge-poset renormalization part; refused: {0}"
     )]
     UnsupportedOrchestrator(String),
-    /// R\* works in one Lorentz space only.
-    #[error("R* supports only the conventional Lorentz scheme of the UV forest")]
-    RstarNeedsConventional,
-    /// The counterterm cache identifies every Lorentz slot with `d`.
-    #[error("the UV counterterm cache supports only the conventional Lorentz scheme")]
-    CacheNeedsConventional,
+    /// An entry that supports only the conventional scheme (R\*, its
+    /// insertion evaluator, the counterterm cache: they identify every
+    /// Lorentz slot with `d`), refused by [`ensure_conventional`] before it
+    /// computes, looks up or stores anything.
+    #[error(
+        "generation.uv.lorentz_scheme = {scheme}: refused by {entry}, which supports only the conventional Lorentz scheme of the UV forest"
+    )]
+    NeedsConventional {
+        /// The scheme's name as written in the settings.
+        scheme: &'static str,
+        /// The refusing entry.
+        entry: &'static str,
+    },
+}
+
+/// The refusal of a non-conventional scheme at an `entry` that supports only
+/// the conventional one: one discriminant test, no allocation; called first,
+/// before the entry computes, looks up or stores anything (after a
+/// `MassiveRoutes::catch_all`, which stays first where an entry has one).
+#[inline]
+pub(crate) fn ensure_conventional(
+    settings: &UVgenerationSettings,
+    entry: &'static str,
+) -> Result<(), LorentzError> {
+    if matches!(settings.lorentz_scheme, UvLorentzScheme::Conventional {}) {
+        return Ok(());
+    }
+    Err(LorentzError::NeedsConventional {
+        scheme: settings.lorentz_scheme.name(),
+        entry,
+    })
 }
 
 /// The resolved scheme of one forest computation.
