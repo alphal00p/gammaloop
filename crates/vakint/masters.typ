@@ -63,12 +63,12 @@ and `miBN1`; epsilon^3 for the `miD*` entries; and epsilon^4 for `miE3`.
 These source tails must be propagated through rational prefactors before
 assigning a finite composite coefficient range.
 
-The current packaged finite maxima are:
+The current packaged finite maxima (data v0.2.3) are:
 
 #table(
   columns: (1fr, 3fr, 1fr),
   [Loops], [Master class], [Last power],
-  [1], [Tadpole], [`epsilon^4`],
+  [1], [Tadpole], [`epsilon^5`],
   [2], [Tadpole product], [`epsilon^3`],
   [2], [Sunset], [`epsilon^4`],
   [3], [Three tadpoles], [`epsilon^2`],
@@ -78,10 +78,25 @@ The current packaged finite maxima are:
 )
 
 The migration preserved all original coefficients and added 25 previously omitted
-2L/3L coefficients from existing formulas. The new two-loop numerical coefficient
-has 20,000 validated digits; the new three-loop numerical coefficients have 200.
-All have exact formulas. Gamma-only closed forms remain recorded, but loading
-does not synthesize an unlimited Laurent series beyond the declared finite rows.
+2L/3L coefficients from existing formulas. All coefficients have exact formulas.
+In data v0.2.3 every one- to three-loop numerical coefficient has 20,000 validated
+digits, except the two leading orders of `miD6` (2,000).
+
+A master whose `exact_basis_expression` is a closed form in Gamma functions
+alone (exact numbers, `ep` and `Gam(a,b)` with integer arguments: the tadpole,
+the tadpole product and the sixteen three-loop tadpole cubes) is known exactly
+at every order. Evaluation uses its declared rows unchanged and derives only
+the orders past them that a requested depth needs from that closed form, as
+polynomials with rational coefficients in pi^2 and odd zeta values
+(`exp(γ_E z)Γ(1+z) = exp(Σ_(k≥2) (-1)^k ζ(k) z^k/k)`). Loading and inspection
+still list the declared rows only. Every other master, including products of a
+Gamma closed form with another master, ends at its declared rows, and the
+truncation guard refuses any order past them. Before the first order is derived,
+the closed form must reproduce every declared exact row of its master (rows that
+are numerical only are not compared), once per loaded catalogue and master. A
+closed form that disagrees with a row, or that no exact row confirms, is not
+used: that master ends at its declared rows, and a warning names the master and
+the disagreeing orders.
 
 == Four-loop programs and finite coefficient coverage
 
@@ -121,8 +136,10 @@ and all 74 master mappings. Graph factorization certified 22 keys in six classes
 `PR6=tadpole*five-line`, `PR8=miT111^2`, `PR13=tadpole*miD6`.
 Existing lower-loop formulas establish `PR2` through epsilon^3;
 `PR1`, `PR3`, `PR6`, `PR8` through epsilon^2; and `PR13` through epsilon^1.
-The `PR1` extension uses the already stored finite order, without introducing
-an unbounded Gamma-only expansion policy.
+The `PR1` extension uses the already stored finite order. The four-loop data
+record `PR1` by its FMFT symbol, not as a Gamma closed form, so the derived
+orders of the lower-loop tadpole powers described above do not apply to it:
+`PR1` ends at its stored order.
 
 This supplies 24 additional exact and 200-digit numerical coefficients across
 20 keys. All 132 existing factorized coefficients were checked numerically at

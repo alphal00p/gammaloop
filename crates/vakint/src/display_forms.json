@@ -944,6 +944,10 @@
    "reason": "constant-definition scalar product, replaced before output"
   },
   {
+   "name": "vakint::Gam",
+   "reason": "Gam(a,b) = exp(b·ep·γ_E)·Γ(a+b·ep) of the exact master basis expressions, expanded before any result"
+  },
+  {
    "name": "vakint::GammaSeriesTail",
    "reason": "test marker"
   },
