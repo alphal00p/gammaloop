@@ -421,7 +421,9 @@ fn a_repeated_call_keeps_an_edited_spec() {
 /// A member with a remnant leaf lowered with the sweep off is accepted by a
 /// reduction with the sweep on: the remnant mode does not record the sweep
 /// (the remnant is evaluated at lowering, where the sweep never runs); the
-/// reduction line does. A remnant of another master mode is still refused.
+/// reduction line does. A remnant of another master mode is still refused, and
+/// so is one lowered with the sweep on by an earlier vakint, whose remnant
+/// mode recorded the policy.
 #[test]
 fn a_remnant_lowered_with_the_sweep_off_is_accepted_with_the_sweep_on() {
     use crate::p_integral::stages::{StageHeader, remnant_mode_line};
@@ -444,6 +446,16 @@ fn a_remnant_lowered_with_the_sweep_off_is_accepted_with_the_sweep_on() {
         lowered
             .check_stage(&StageHeader::of(&engine, &symbolic).unwrap(), &symbolic)
             .is_err()
+    );
+    let earlier = StageHeader::of(&engine, &on)
+        .unwrap()
+        .with_remnant_mode(format!("{} sweep=WhenRefused", remnant_mode_line(&on)));
+    let refused = earlier
+        .check_stage(&StageHeader::of(&engine, &on).unwrap(), &on)
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("remnant_mode differs"),
+        "{refused}"
     );
 }
 

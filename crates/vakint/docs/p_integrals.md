@@ -777,6 +777,9 @@ Five-loop p-integrals (vk5l WP4):
     not rational in `d`). The
     diagnostic `VAKINT_P_FOLD=off` and `basis` do not form such channels: with a policy other than `Off` they are
     refused by name. Channel replay (`VAKINT_P_CHANNEL_REPLAY`) is not used for swept channels.
+  - Staged captures: the reduction line records the policy (` sweep=<policy>`, nothing when `Off`), the remnant mode
+    does not. A capture with a remnant leaf lowered with the sweep on by an earlier vakint (its remnant mode ends in
+    ` sweep=<policy>`) is refused by the stage check (`remnant_mode differs`): lower it again.
   - Cost: `cost_limit_core_hours` (default 2) bounds RustRed's estimate of the whole exact result of one unit (values
     times primes, plus the learning). The estimate is a guide only: it was found 8 to 16 times too high at three
     loops and 3 to 4 times too low at five loops (RustRed recalibrates it), so an inline run or a package can be
