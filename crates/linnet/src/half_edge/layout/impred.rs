@@ -1429,7 +1429,10 @@ impl ImpredLayout {
                 .into_iter()
                 .map(|force| (force * (0.045 * stride as f64)).into())
                 .collect();
-            let cap = config.target * (0.10 * (1.0 - u) + 0.002) * stride as f64;
+            // The proposal advances the full stride, but the separating planes
+            // come from one geometry sample. Grow the displacement cap only
+            // sublinearly until the next sample updates those planes.
+            let cap = config.target * (0.10 * (1.0 - u) + 0.002) * (stride as f64).sqrt();
             let separators = self.separators(&model, &pairs, cap);
             let mut rows: Vec<_> = separators
                 .iter()
@@ -1724,8 +1727,24 @@ mod tests {
 
     #[test]
     fn larger_steps_preserve_routes_and_cooling_checkpoints() {
-        for (name, source) in FIXTURES {
-            let fixture: Fixture = serde_json::from_str(source).unwrap();
+        // Shifting the same K5 changes rounding near active separators. Move
+        // the constraint origins with the points to preserve the physical input.
+        let mut shifted_k5: Fixture = serde_json::from_str(FIXTURES[3].1).unwrap();
+        for (point, record) in shifted_k5
+            .layout
+            .positions
+            .iter_mut()
+            .zip(&mut shifted_k5.layout.constraints)
+        {
+            for xy in [point, &mut record.reference, &mut record.shift] {
+                xy[0] += 4.0;
+                xy[1] -= 4.0;
+            }
+        }
+        let fixtures = FIXTURES
+            .into_iter()
+            .map(|(name, source)| (name, serde_json::from_str::<Fixture>(source).unwrap()));
+        for (name, fixture) in fixtures.chain([("translated nonplanar-k5", shifted_k5)]) {
             let mut reference = fixture.layout.clone();
             let mut accelerated = fixture.layout;
             let mut reference_progress = Vec::new();
