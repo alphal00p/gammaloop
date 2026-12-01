@@ -659,13 +659,31 @@ pub fn static_scalar_data(symbol: Symbol) -> Result<StaticScalar> {
 /// and, when `truncate_at` is given, truncated at that ε order (the joint cut of
 /// several insertions: the record's own truncation order, see vakint's
 /// `insertion_truncation_target`). A value without static scalars is returned as is.
+///
+/// With `truncate_at` the product of the substituted series is truncated while it
+/// is multiplied ([`restore_static_scalars_truncated`], lane-wf2): the result is the
+/// same atom (byte for byte) as substituting, expanding the whole product and then
+/// dropping the orders above the cut ([`restore_static_scalars_expanded`]), which
+/// stays the route without `truncate_at` and for a value of another shape.
 pub fn restore_static_scalars(value: &Atom, truncate_at: Option<i64>) -> Result<Atom> {
     let symbols = static_scalars_in(value);
     if symbols.is_empty() {
         return Ok(value.clone());
     }
+    if let Some(top) = truncate_at
+        && let Some(out) = restore_static_scalars_truncated(value, &symbols, top)?
+    {
+        return Ok(out);
+    }
+    restore_static_scalars_expanded(value, &symbols, truncate_at)
+}
+
+/// The scalars substituted, the WHOLE product expanded, then (with `truncate_at`)
+/// the orders above the cut dropped: the reference route (the only one before
+/// lane-wf2), kept unchanged for `truncate_at = None` and as the fallback.
+fn restore_static_scalars_expanded(value: &Atom, symbols: &[Symbol], truncate_at: Option<i64>) -> Result<Atom> {
     let mut out = value.clone();
-    for symbol in symbols {
+    for &symbol in symbols {
         let data = static_scalar_data(symbol)?;
         out = out.replace(Atom::var(symbol)).with(data.series);
     }
@@ -674,6 +692,210 @@ pub fn restore_static_scalars(value: &Atom, truncate_at: Option<i64>) -> Result<
         Some(top) if !out.is_zero() => drop_explicit_eps_above(&out, top),
         _ => Ok(out),
     }
+}
+
+/// The ε-free coefficients of a static scalar's series by explicit power of ε
+/// (nonzero only); `None` when the series is not of that form (ε elsewhere, or a
+/// static scalar inside it).
+fn scalar_series_orders(series: &Atom) -> Option<std::collections::BTreeMap<i64, Atom>> {
+    let eps = GS.dim_epsilon;
+    let expanded = series.expand();
+    let mut by_power = std::collections::BTreeMap::<i64, Vec<Atom>>::new();
+    for term in sum_terms(&expanded) {
+        let mut power = 0_i64;
+        let mut rest = Vec::new();
+        for factor in product_factors(&term) {
+            match explicit_eps_power(&factor, eps) {
+                ExplicitEps::Power(n) => power += n,
+                ExplicitEps::NotInteger => return None,
+                ExplicitEps::None => {
+                    if factor.contains_symbol(eps) || !static_scalars_in(&factor).is_empty() {
+                        return None;
+                    }
+                    rest.push(factor);
+                }
+            }
+        }
+        by_power.entry(power).or_default().push(Atom::mul_many(rest.iter()));
+    }
+    Some(
+        by_power
+            .into_iter()
+            .map(|(k, rests)| (k, Atom::add_many(rests.iter())))
+            .filter(|(_, c)| !c.is_zero())
+            .collect(),
+    )
+}
+
+/// The explicit integer power of ε of one factor of a term (the counting of
+/// [`drop_explicit_eps_above`]).
+enum ExplicitEps {
+    /// `ε` or `ε^n` with an integer n
+    Power(i64),
+    /// `ε^x` with x not an integer (the reference route refuses it)
+    NotInteger,
+    /// not a power of ε
+    None,
+}
+
+fn explicit_eps_power(factor: &Atom, eps: Symbol) -> ExplicitEps {
+    match factor.as_view() {
+        AtomView::Var(v) if v.get_symbol() == eps => ExplicitEps::Power(1),
+        AtomView::Pow(p) if matches!(p.get_base(), AtomView::Var(v) if v.get_symbol() == eps) => {
+            match i64::try_from(p.get_exp()) {
+                Ok(n) => ExplicitEps::Power(n),
+                Err(_) => ExplicitEps::NotInteger,
+            }
+        }
+        _ => ExplicitEps::None,
+    }
+}
+
+fn sum_terms(value: &Atom) -> Vec<Atom> {
+    match value.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect(),
+        _ if value.is_zero() => Vec::new(),
+        _ => vec![value.clone()],
+    }
+}
+
+fn product_factors(term: &Atom) -> Vec<Atom> {
+    match term.as_view() {
+        AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect(),
+        _ => vec![term.clone()],
+    }
+}
+
+/// The product of two series by ε order, every order above `cutoff` left out
+/// (never formed); each order's coefficient expanded once.
+fn multiply_orders_truncated(
+    a: &std::collections::BTreeMap<i64, Atom>,
+    b: &std::collections::BTreeMap<i64, Atom>,
+    cutoff: i64,
+) -> std::collections::BTreeMap<i64, Atom> {
+    let mut by_power = std::collections::BTreeMap::<i64, Vec<Atom>>::new();
+    for (&i, x) in a {
+        for (&j, y) in b {
+            if i + j > cutoff {
+                // b's powers ascend
+                break;
+            }
+            by_power.entry(i + j).or_default().push((x * y).expand());
+        }
+    }
+    by_power
+        .into_iter()
+        .map(|(k, products)| (k, Atom::add_many(products.iter())))
+        .filter(|(_, c)| !c.is_zero())
+        .collect()
+}
+
+/// [`restore_static_scalars_expanded`] with `truncate_at = Some(top)`, without
+/// the whole product: the value (scalars opaque) is expanded and its terms are
+/// grouped by their monomial in the scalars and their explicit power r of ε; per
+/// monomial the scalars' series are multiplied order by order, each partial product
+/// cut at the highest order a term of the group can still need (top − min r; the
+/// series have no ε but explicit nonnegative integer powers), and each group's
+/// coefficient of ε^r is multiplied by the product's orders through top − r only.
+/// A term's explicit power of ε is the sum of its factors' powers, so exactly the
+/// terms the reference route keeps are formed (with the same coefficients: every
+/// contribution to such a term is formed), and the sum, normalized, then cut by the
+/// same [`drop_explicit_eps_above`], is the same atom. `None` (the caller takes the
+/// reference route) for a value of another shape: a scalar inside a function, a
+/// denominator or a non-integer power, a non-integer power of ε, a series that is
+/// not a polynomial in ε with ε-free coefficients, or a negative series power.
+fn restore_static_scalars_truncated(value: &Atom, symbols: &[Symbol], top: i64) -> Result<Option<Atom>> {
+    use std::collections::{BTreeMap, HashMap};
+    type Orders = BTreeMap<i64, Atom>;
+    let eps = GS.dim_epsilon;
+    let mut series = HashMap::<Symbol, Orders>::with_capacity(symbols.len());
+    for &symbol in symbols {
+        let data = static_scalar_data(symbol)?;
+        let Some(orders) = scalar_series_orders(&data.series) else {
+            return Ok(None);
+        };
+        if orders.keys().next().is_some_and(|&low| low < 0) {
+            return Ok(None);
+        }
+        series.insert(symbol, orders);
+    }
+    // the value's terms by (scalar monomial, explicit power of ε): the ε-free
+    // and scalar-free rest of each term
+    let expanded = value.expand();
+    let mut groups = BTreeMap::<Vec<(Symbol, u32)>, BTreeMap<i64, Vec<Atom>>>::new();
+    for term in sum_terms(&expanded) {
+        let mut power = 0_i64;
+        let mut monomial = BTreeMap::<Symbol, u32>::new();
+        let mut rest = Vec::new();
+        for factor in product_factors(&term) {
+            match explicit_eps_power(&factor, eps) {
+                ExplicitEps::Power(n) => {
+                    power += n;
+                    continue;
+                }
+                ExplicitEps::NotInteger => return Ok(None),
+                ExplicitEps::None => {}
+            }
+            let scalar = match factor.as_view() {
+                AtomView::Var(v) if series.contains_key(&v.get_symbol()) => Some((v.get_symbol(), 1_u32)),
+                AtomView::Pow(p) => match (p.get_base(), i64::try_from(p.get_exp())) {
+                    (AtomView::Var(v), Ok(n)) if series.contains_key(&v.get_symbol()) => {
+                        match u32::try_from(n) {
+                            Ok(n) if n > 0 => Some((v.get_symbol(), n)),
+                            _ => return Ok(None),
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            match scalar {
+                Some((symbol, n)) => *monomial.entry(symbol).or_default() += n,
+                None if symbols.iter().any(|&s| factor.contains_symbol(s)) => return Ok(None),
+                None => rest.push(factor),
+            }
+        }
+        groups
+            .entry(monomial.into_iter().collect())
+            .or_default()
+            .entry(power)
+            .or_default()
+            .push(Atom::mul_many(rest.iter()));
+    }
+    // per monomial: the product of its series through top − (lowest r of the group)
+    let mut pieces = Vec::new();
+    for (monomial, by_power) in groups {
+        let Some(&lowest) = by_power.keys().next() else { continue };
+        let cutoff = top - lowest;
+        let factors = monomial
+            .iter()
+            .flat_map(|(symbol, n)| std::iter::repeat_n(&series[symbol], *n as usize))
+            .collect::<Vec<_>>();
+        // the lowest power the factors after the i-th can add (all >= 0)
+        let mut after = vec![0_i64; factors.len() + 1];
+        for i in (0..factors.len()).rev() {
+            after[i] = after[i + 1] + factors[i].keys().next().copied().unwrap_or(0);
+        }
+        let mut product: Orders = BTreeMap::from([(0, Atom::num(1))]);
+        for (i, factor) in factors.iter().enumerate() {
+            product = multiply_orders_truncated(&product, factor, cutoff - after[i + 1]);
+            if product.is_empty() {
+                break;
+            }
+        }
+        for (r, rests) in by_power {
+            let coefficient = Atom::add_many(rests.iter());
+            for (&k, order) in product.range(..=top - r) {
+                let eps_power = Atom::var(eps).pow(Atom::num(r + k));
+                pieces.push((eps_power * &coefficient * order).expand());
+            }
+        }
+    }
+    let out = Atom::add_many(pieces.iter());
+    if out.is_zero() {
+        return Ok(Some(out));
+    }
+    drop_explicit_eps_above(&out, top).map(Some)
 }
 
 /// The terms of an expanded value whose explicit integer power of ε is at most
@@ -2160,5 +2382,205 @@ mod row_depth_tests {
         let error = both.zero_like().add_scaled(&metric, &Atom::num(1)).unwrap_err().to_string();
         assert!(error.contains("do not mix"), "{error}");
         assert_eq!(metric.truncated(5).unwrap().width(), 1);
+    }
+}
+
+#[cfg(test)]
+mod restore_static_scalars_tests {
+    //! lane-wf2: the truncated restore (the hole series multiplied order by order,
+    //! cut at the record's order) is the reference route's atom (substitute,
+    //! expand the whole product, drop the orders above the cut) BYTE FOR BYTE:
+    //! `Atom == Atom` compares the raw bytes; the canonical text (the stored row
+    //! coefficients and evaluation digests) and the display text are compared too.
+    use super::*;
+
+    fn eps() -> Atom {
+        Atom::var(GS.dim_epsilon)
+    }
+
+    /// A small deterministic generator (no dependency, reproducible failures).
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 >> 33
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+
+        /// A rational with a numerator up to ±10^6 and a denominator up to 9973.
+        fn rational(&mut self) -> Atom {
+            let numerator = self.below(2_000_001) as i64 - 1_000_000;
+            let denominator = 1 + self.below(9973) as i64;
+            Atom::num(numerator) / Atom::num(denominator)
+        }
+    }
+
+    /// The colour / flavour monomials and constants of a row coefficient.
+    fn colour(i: u64) -> Atom {
+        let ca = Atom::var(symbol!("beta::cA"));
+        let zeta3 = Atom::var(symbol!("restore_test::zeta3"));
+        match i % 8 {
+            0 => Atom::num(1),
+            1 => ca,
+            2 => Atom::var(symbol!("beta::cF")),
+            3 => Atom::var(symbol!("beta::nf")) * Atom::var(symbol!("beta::TF")),
+            4 => ca.pow(Atom::num(2)),
+            5 => zeta3,
+            6 => ca * zeta3,
+            _ => Atom::var(symbol!("beta::nf")) * Atom::var(symbol!("beta::TF")) * Atom::var(symbol!("beta::cF")),
+        }
+    }
+
+    /// Σ_{k=low}^{high} ε^k Σ q κ (1 to `width` terms per order).
+    fn laurent(rng: &mut Lcg, low: i64, high: i64, width: u64) -> Atom {
+        let mut terms = Vec::new();
+        for k in low..=high {
+            for _ in 0..1 + rng.below(width) {
+                terms.push(rng.rational() * colour(rng.below(8)) * eps().pow(Atom::num(k)));
+            }
+        }
+        Atom::add_many(terms.iter()).expand()
+    }
+
+    /// A registered static scalar `ε^(−p) C` of a nonzero coefficient with a pole
+    /// of order `pole` and `orders` further orders.
+    fn scalar(rng: &mut Lcg, pole: i64, orders: i64, width: u64) -> Atom {
+        loop {
+            let c = laurent(rng, -pole, orders - pole, width);
+            if !c.is_zero() {
+                return static_scalar(&c, orders - pole).unwrap();
+            }
+        }
+    }
+
+    /// The reference route and the truncated route at `top`, compared byte for
+    /// byte; asserts the truncated route was taken (not its fallback).
+    fn assert_same(value: &Atom, top: i64, context: &str) -> (f64, f64) {
+        let symbols = static_scalars_in(value);
+        assert!(!symbols.is_empty(), "{context}: no static scalar");
+        let started = std::time::Instant::now();
+        let reference = restore_static_scalars_expanded(value, &symbols, Some(top)).unwrap();
+        let reference_s = started.elapsed().as_secs_f64();
+        let started = std::time::Instant::now();
+        let truncated = restore_static_scalars_truncated(value, &symbols, top)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{context}: the truncated route fell back"));
+        let truncated_s = started.elapsed().as_secs_f64();
+        assert!(truncated == reference, "{context} top {top}: bytes differ\n{truncated}\n{reference}");
+        assert_eq!(truncated.to_canonical_string(), reference.to_canonical_string(), "{context} top {top}");
+        assert_eq!(truncated.to_string(), reference.to_string(), "{context} top {top}");
+        assert!(restore_static_scalars(value, Some(top)).unwrap() == reference, "{context} top {top}: public entry");
+        (reference_s, truncated_s)
+    }
+
+    /// The explicit ε powers of the untruncated restored value (lowest, highest).
+    fn power_range(value: &Atom) -> (i64, i64) {
+        let full = restore_static_scalars(value, None).unwrap();
+        let powers = sum_terms(&full)
+            .iter()
+            .map(|t| {
+                product_factors(t)
+                    .iter()
+                    .map(|f| match explicit_eps_power(f, GS.dim_epsilon) {
+                        ExplicitEps::Power(n) => n,
+                        _ => 0,
+                    })
+                    .sum::<i64>()
+            })
+            .collect::<Vec<_>>();
+        (*powers.iter().min().unwrap(), *powers.iter().max().unwrap())
+    }
+
+    /// Random records with 1 to 4 holes (scalars drawn from a small pool, so a
+    /// scalar repeats: C², C⁴), several scalar monomials per record, a base series
+    /// with poles, opaque ε-dependent factors (X^(−ε), 1/(3 − 2ε)) on some terms,
+    /// expanded and unexpanded values; every cut from below the lowest order
+    /// (a zero result) to above the highest (nothing dropped).
+    #[test]
+    fn the_truncated_restore_is_the_expanded_restore_byte_for_byte() {
+        let mut rng = Lcg(0x5eed_2026_1201);
+        let scale = Atom::var(symbol!("restore_test::X")).pow(-eps());
+        let rational = Atom::num(1) / (Atom::num(3) - Atom::num(2) * eps());
+        for case in 0..24 {
+            let pool = (0..3).map(|_| {
+                let pole = rng.below(3) as i64;
+                let orders = 2 + rng.below(3) as i64;
+                scalar(&mut rng, pole, orders, 2)
+            }).collect::<Vec<_>>();
+            let holes = 1 + (case % 4) as usize;
+            let mut parts = Vec::new();
+            for _ in 0..1 + rng.below(3) {
+                let mut part = laurent(&mut rng, -2, 2, 2);
+                match rng.below(4) {
+                    0 => part = part * &scale,
+                    1 => part = part * &rational,
+                    _ => {}
+                }
+                for _ in 0..holes {
+                    part = part * &pool[rng.below(pool.len() as u64) as usize];
+                }
+                parts.push(part);
+            }
+            let value = Atom::add_many(parts.iter());
+            let value = if case % 3 == 0 { value } else { value.expand() };
+            let (low, high) = power_range(&value);
+            for top in [low - 1, low, (low + high) / 2, high - 1, high, high + 1] {
+                assert_same(&value, top, &format!("case {case} ({holes} holes)"));
+            }
+            // and the untruncated route is the reference route itself
+            let symbols = static_scalars_in(&value);
+            assert!(restore_static_scalars(&value, None).unwrap() == restore_static_scalars_expanded(&value, &symbols, None).unwrap());
+        }
+    }
+
+    /// The c-5147 shape (a one-loop base, four one-loop gluon holes): the four
+    /// holes carry the same row, so the record holds powers of the same scalars
+    /// (one per line-weight power m), each a pole 1/ε times a series through ε^6
+    /// with colour and ζ3 coefficients; the base a one-loop series through ε^4,
+    /// cut at ε^(terms − loops − 1) = ε^4 (terms 6). Times printed for the record.
+    #[test]
+    fn a_four_hole_one_loop_record_restores_byte_for_byte() {
+        let mut rng = Lcg(5147);
+        let per_m = (0..3).map(|_| scalar(&mut rng, 1, 6, 3)).collect::<Vec<_>>();
+        for holes in 1..=4_usize {
+            let mut parts = Vec::new();
+            // every way of giving the holes a line-weight power m (as multisets)
+            let mut choice = vec![0_usize; holes];
+            loop {
+                let mut part = laurent(&mut rng, -1, 4, 2);
+                for &m in &choice {
+                    part = part * &per_m[m];
+                }
+                parts.push(part);
+                let Some(i) = (0..holes).rev().find(|&i| choice[i] + 1 < per_m.len()) else { break };
+                choice[i] += 1;
+                for j in i + 1..holes {
+                    choice[j] = choice[i];
+                }
+            }
+            let value = Atom::add_many(parts.iter()).expand();
+            let (reference_s, truncated_s) = assert_same(&value, 4, &format!("{holes} holes"));
+            eprintln!("RESTORE_TEST holes={holes} monomials={} reference_s={reference_s:.3} truncated_s={truncated_s:.3}", parts.len());
+        }
+    }
+
+    /// A value of another shape takes the reference route (a scalar inside a
+    /// function argument, a scalar in a denominator): same result, no error.
+    #[test]
+    fn another_shape_falls_back_to_the_reference_route() {
+        let mut rng = Lcg(7);
+        let c = scalar(&mut rng, 1, 3, 2);
+        let symbols = static_scalars_in(&c);
+        let f = function!(symbol!("restore_test::f"), &c);
+        for value in [(&c * &f).expand(), (&c * &c / (Atom::num(1) + &c)).expand()] {
+            assert!(restore_static_scalars_truncated(&value, &static_scalars_in(&value), 2).unwrap().is_none(), "{value}");
+            let reference = restore_static_scalars_expanded(&value, &static_scalars_in(&value), Some(2)).unwrap();
+            assert!(restore_static_scalars(&value, Some(2)).unwrap() == reference);
+        }
+        assert_eq!(symbols.len(), 1);
     }
 }
