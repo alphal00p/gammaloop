@@ -1,6 +1,6 @@
 {
   "case": "delta_key_sha",
-  "producer": "LORENTZ_PINS_EMIT=1 cargo nextest run -p gammalooprs --lib -E 'test(/uv::lorentz_default_tests::/)'",
+  "producer": "LORENTZ_PINS_EMIT=1 cargo nextest run -p gammalooprs --lib --run-ignored all -E 'test(/uv::lorentz_default_tests::pinned_/)'",
   "provenance": "emitted on base commit 8311e76c595373f19dbbd9850455ec434d4c9fb2 with only the pinned tests added, 2026-12-01T10:34:02Z",
   "values": {
     "graph_sha": "fea76878e43d9e4da50a088b0c036f515053a9b09c31ced3f21ca809e3ea18f0",
