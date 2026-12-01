@@ -90,7 +90,7 @@ pub(crate) fn sizes(name: &str, atom: symbolica::atom::AtomView<'_>) {
                 || name == "spenso::dot"
                 || (name == super::factorized::names::METRIC
                     && f.get_nargs() == 2
-                    && f.iter().all(|arg| is_momentum(arg)))
+                    && f.iter().all(is_momentum))
             {
                 dots.insert(part.to_owned());
             } else if is_momentum(part) {

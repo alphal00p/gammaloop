@@ -75,7 +75,7 @@ fn shape(what: &str, atom: &Atom) {
             .iter()
             .map(|factor| (factor.get_byte_size(), summands(factor), factor))
             .collect::<Vec<_>>();
-        factors.sort_by(|a, b| b.0.cmp(&a.0));
+        factors.sort_by_key(|factor| std::cmp::Reverse(factor.0));
         println!("SHAPE {what} factors={}", factors.len());
         for (bytes, terms, factor) in factors.iter().take(8) {
             let text = if *bytes < 300 {
@@ -100,7 +100,7 @@ fn distinct(atom: &Atom) -> (usize, usize) {
             let name = symbol.get_name();
             if (name == "spenso::dot" || name == "spenso::g")
                 && f.get_nargs() == 2
-                && f.iter().all(|a| is_momentum(a))
+                && f.iter().all(is_momentum)
             {
                 dots.insert(part.to_owned());
             } else if is_momentum(part) {

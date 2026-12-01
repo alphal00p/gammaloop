@@ -41,6 +41,18 @@
 //!    open spinor slot, no integer index; a value without new features keeps
 //!    the base's behaviour on the old entries (no such limit).
 //!
+//! 5. TEXTS ARE NOT IDENTIFIERS. The `input` of [`FactorizedValue`] and
+//!    [`PortsValue`] is the integrand as vakint contracted it: a closed record
+//!    is contracted with its edge momenta in its loop basis
+//!    (`VAKINT_P_CLOSED_ROUTING=off` keeps the edge momenta), so the text of
+//!    `input` changes with the route while its value does not; it is not a
+//!    stable identifier of the record. The requests vakint hands to RustRed
+//!    are the same on every route, but their text, as every Symbolica text,
+//!    depends on the order in which symbols were first used in the process
+//!    (the order of the factors of a request's label, the order of a call's
+//!    channels): a digest of request or value texts identifies an evaluation
+//!    only between processes with the same history of first uses.
+//!
 //! No numerator algebra happens here beyond idenso's; the mapping of step 2 is
 //! linear substitution. `prefactor` is the caller's scalar (colour, couplings,
 //! graph weight, projection normalisation: e.g. `value.prefactor.total()`
@@ -87,7 +99,8 @@ pub struct FactorizedValue {
     /// The Laurent expansion vakint returns (ε of the settings).
     pub value: Atom,
     /// The integrand handed to `Vakint::evaluate` (numerator × topology, in
-    /// ε), for dumps and checks.
+    /// ε), for dumps and checks; its text depends on the route (module
+    /// documentation, item 5).
     pub input: Atom,
     /// Wall seconds of the idenso contraction and of the vakint evaluation.
     pub contract_seconds: f64,
@@ -324,14 +337,7 @@ fn contract_to_vakint_dots_with(
         // in the dependent edge momenta (11.7 M summands in 470 s); the map
         // below gives the same vakint momenta either way.
         None if !open_slots && reduce && !former_route_only() && closed_routing_enabled() => {
-            let mut product = value.factor_product();
-            if let Some(projector) = &value.projector {
-                product *= &projector.tensor;
-            }
-            match route_in_loop_basis(value, &product) {
-                Ok((routed, _, _)) => super::oracle::contract_with_idenso(&routed, false)?,
-                Err(_) => value.contract_naively()?,
-            }
+            contract_closed(value)?
         }
         None => value.contract_naively()?,
     };
@@ -686,6 +692,12 @@ thread_local! {
     /// The tests' reference: the entries take the former route everywhere
     /// (no reduction in the adapter), exactly the code before it existed.
     pub(crate) static FORMER_ROUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The tests' idenso error, forced on the next routed closed product.
+    static FORCE_ROUTED_CONTRACTION_ERROR: std::cell::RefCell<Option<FactorizedError>> =
+        const { std::cell::RefCell::new(None) };
+    /// The tests' view of the last closed routing taken.
+    static LAST_CLOSED_ROUTE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Whether a closed value's product is routed into the loop basis before
@@ -699,6 +711,75 @@ fn closed_routing_enabled() -> bool {
         )
     });
     *ON
+}
+
+/// Closed values whose routed contraction failed in idenso and were
+/// contracted again on the former route, in this process.
+static CLOSED_ROUTING_RETRIES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// The routed contraction of a closed value (module documentation, step 1):
+/// the product with its edge momenta in the record's loop basis, contracted by
+/// idenso. A value whose basis cannot be used (a `loop` line naming no edge),
+/// and a routed product idenso refuses, are contracted on the former route
+/// (the edge momenta as they are), so the routing never loses a result the
+/// former route gives. Under `VAKINT_P_PHASES` one line per value says which
+/// route it took and why.
+fn contract_closed(value: &FactorizedNumerator) -> Result<Atom> {
+    let mut product = value.factor_product();
+    if let Some(projector) = &value.projector {
+        product *= &projector.tensor;
+    }
+    let report = |what: &str| {
+        #[cfg(test)]
+        LAST_CLOSED_ROUTE.with(|last| last.replace(Some(what.to_owned())));
+        if crate::p_integral::phases::enabled() {
+            eprintln!(
+                "vakint-phase-info front.closed_routing {what} label={:?}",
+                value.label
+            );
+        }
+    };
+    let (routed, basis) = match route_in_loop_basis(value, &product) {
+        Ok((routed, _, _)) => (routed, "record"),
+        Err(reason) => {
+            let reason = reason.as_str();
+            report(&format!("basis=none route=former reason={reason}"));
+            return value.contract_naively();
+        }
+    };
+    let contracted = match forced_routed_contraction_error() {
+        Some(error) => Err(error),
+        None => super::oracle::contract_with_idenso(&routed, false),
+    };
+    match contracted {
+        Ok(contracted) => {
+            report(&format!("basis={basis} route=routed"));
+            Ok(contracted)
+        }
+        Err(error) => {
+            let retries =
+                CLOSED_ROUTING_RETRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            report(&format!(
+                "basis={basis} route=former retry=1 retries_in_process={retries} error={:?}",
+                error.to_string().lines().next().unwrap_or("")
+            ));
+            value.contract_naively()
+        }
+    }
+}
+
+/// Whether the tests force idenso to fail on a routed closed product: the
+/// error they set, taken once (always `None` outside the tests).
+fn forced_routed_contraction_error() -> Option<FactorizedError> {
+    #[cfg(test)]
+    {
+        FORCE_ROUTED_CONTRACTION_ERROR.with(|forced| forced.borrow_mut().take())
+    }
+    #[cfg(not(test))]
+    {
+        None
+    }
 }
 
 /// Whether the tests ask for the former route everywhere (always false
@@ -1169,6 +1250,8 @@ pub struct PortsValue {
     pub vakint_value: Atom,
     /// The open slots ([`FactorizedNumerator::open_slots`]), sorted.
     pub open: Vec<Atom>,
+    /// The integrand handed to vakint ([`FactorizedValue::input`]); its text
+    /// depends on the route (module documentation, item 5).
     pub input: Atom,
     pub contract_seconds: f64,
     pub evaluate_seconds: f64,
@@ -1679,14 +1762,51 @@ mod closed_routing_tests {
     #[test]
     fn routed_contraction_maps_to_the_former_polynomial() {
         crate::Vakint::initialize_vakint_symbols();
-        for text in [
-            include_str!("../../../tests/fixtures/wh_ports/k6-gluon.input.txt"),
-            include_str!("../../../tests/fixtures/wh_ports/k6-quark.input.txt"),
-            include_str!("../../../tests/fixtures/wh_ports/k6-gluon-qloop.input.txt"),
-            include_str!("../../../tests/fixtures/wh_ports/k6-bubble.input.txt"),
-        ] {
+        for text in ONE_LOOP_ROWS {
             let (label, former, routed) = both_ways(text);
+            assert_eq!(last_route(), "basis=record route=routed", "{label}");
             assert_eq!(former, routed, "{label}");
+        }
+    }
+
+    const ONE_LOOP_ROWS: [&str; 4] = [
+        include_str!("../../../tests/fixtures/wh_ports/k6-gluon.input.txt"),
+        include_str!("../../../tests/fixtures/wh_ports/k6-quark.input.txt"),
+        include_str!("../../../tests/fixtures/wh_ports/k6-gluon-qloop.input.txt"),
+        include_str!("../../../tests/fixtures/wh_ports/k6-bubble.input.txt"),
+    ];
+
+    fn last_route() -> String {
+        LAST_CLOSED_ROUTE.with(|last| last.borrow().clone().unwrap_or_default())
+    }
+
+    /// An idenso error on the routed product is not returned: the value is
+    /// contracted again on the former route, which gives the former result
+    /// exactly, and the retry is counted.
+    #[test]
+    fn an_idenso_error_on_the_routed_product_retries_the_former_route() {
+        crate::Vakint::initialize_vakint_symbols();
+        for text in ONE_LOOP_ROWS {
+            let value = FactorizedNumerator::from_text(text).unwrap();
+            FORMER_ROUTE.with(|former| former.set(true));
+            let former = contract_to_vakint_dots(&value);
+            FORMER_ROUTE.with(|former| former.set(false));
+            let before = CLOSED_ROUTING_RETRIES.load(std::sync::atomic::Ordering::Relaxed);
+            FORCE_ROUTED_CONTRACTION_ERROR.with(|forced| {
+                forced.replace(Some(FactorizedError::Oracle {
+                    detail: "forced by the tests".into(),
+                }))
+            });
+            let retried = contract_to_vakint_dots(&value);
+            FORCE_ROUTED_CONTRACTION_ERROR.with(|forced| forced.take());
+            let after = CLOSED_ROUTING_RETRIES.load(std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(retried.unwrap().0, former.unwrap().0, "{}", value.label);
+            assert!(after > before, "{}", value.label);
+            assert!(
+                last_route().starts_with("basis=record route=former retry=1"),
+                "{}",
+                last_route()
+            );
         }
     }
 }
