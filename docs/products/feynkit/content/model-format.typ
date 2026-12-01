@@ -137,7 +137,7 @@ evanescent tag and the dimension symbols are not parameters.
   [`charge`], [integer, `"p/q"` or integral float], [required], [Exact electric charge in units of the positron charge.],
   [`ghost_number`, `lepton_number`], [integer], [required], [Ghost and lepton numbers.],
   [`y_charge`, `y_charge_right`], [exact rational or null], [null], [Hypercharge `Y` in the convention `Q = T3 + Y/2` (left-handed and right-handed component).],
-  [`propagating`], [boolean], [`true`], [`false`: the particle is not a propagator; it may appear only on external legs.],
+  [`propagating`], [boolean], [`true`], [UFO's "not a propagator" flag; recorded, not used by the generator. Required `false` for a `brst_source`, which the generator keeps on external legs.],
   [`goldstoneboson`], [boolean], [`false`], [Goldstone boson (aliases `goldstone`, `GoldstoneBoson`).],
   [`propagator`], [propagator name], [absent], [Explicit propagator; it must belong to this particle.],
   [`statistics`], [`"bosonic"`, `"fermionic"`], [derived], [Grassmann parity (version 2).],
@@ -155,10 +155,12 @@ Nakanishi-Lautrup field).
 spin is even or the ghost number is non-zero, and bosonic otherwise;
 `field_kind` is `"ghost"` for a positive ghost number, `"antighost"` for a
 negative one and `"field"` otherwise. These are exactly the version-1
-predicates, so every version-1 model behaves as before. The Rust and Python
+predicates, so every version-1 model behaves as before (in particular a
+version-1 model declares no BRST source, so none of its particles is
+external-only). The Rust and Python
 predicates are `statistics()` and `is_grassmann_odd()` (signs of loops and
 reordered legs), `field_kind()`, `is_ghost()` (ghost or antighost),
-`is_brst_source()`, `is_external_only()` (`propagating == false`) and
+`is_brst_source()`, `is_external_only()` (equal to `is_brst_source()`) and
 `is_fermion()`, which keeps its meaning "even UFO spin", i.e. a spinor line.
 Statistics and spin are independent: the BRST source of a spinor is a
 commuting spinor, the source of a scalar is an anticommuting scalar.
@@ -677,12 +679,18 @@ it in Rust and Python. Diagram generation uses the declarations as follows.
   Grassmann-odd vertex (two
   breaking insertions) is rejected, because its sign depends on the order of
   the insertions. Cross sections keep the chain factors.
-- *External-only particles.* A particle with `propagating: false` never
-  appears on an internal line, its external legs carry no wavefunction (the
-  vertex slot stays open), and vertex rules whose external-only legs cannot
-  all be external legs of the process are removed before enumeration. This
-  holds for version-1 models too (for example UFO models with non-propagating
-  auxiliary fields); generators before version 2 ignored the flag.
+- *External-only particles.* Exactly the declared BRST sources
+  (`field_kind: "brst_source"`, version 2) are external-only: such a particle
+  never appears on an internal line, its external legs carry no wavefunction
+  (the vertex slot stays open), and vertex rules whose external-only legs
+  cannot all be external legs of the process are removed before enumeration.
+  The flag `propagating` is not read by the generator: a particle with
+  `propagating: false` and no declared kind (every particle of a version-1
+  model, whose version-2 keys are dropped when it is read, for example a
+  background field) may run on internal lines and its external legs carry
+  their wavefunctions, as with generators before version 2. A model that needs
+  a field on external legs only declares it as a `brst_source`, or filters the
+  generated graphs itself.
 - *Vertex bound.* Without an explicit `max_vertices`, one- and two-point
   vertices (two-point counterterms, source vertices) get the exact bound
   `2L - 2 + E + 2 N_1 + N_2` of Euler's formula, with `N_1`, `N_2` bounded by

@@ -28,7 +28,8 @@ These settings apply to v1 files (commuting-ghost encoding). On a model written 
   missing ``l - L``), ``role_counts = {"breaking": (insertions, insertions)}``, split Lorentz spaces (the hatted
   breaking structures have no four-dimensional lowering), the same 1PI settings;
 * no coupling orders, no vertex bound (the generator's automatic Euler bound), no filter: BRST sources are
-  ``propagating: false`` and never internal;
+  declared (``field_kind: "brst_source"``, with ``propagating: false``), and the generator keeps declared sources
+  on external legs (in a v1 file ``propagating: false`` alone does not, hence the filter there);
 * ``grassmann_signs = "wick"`` with ``grassmann_leg_order`` = the class leg order, so that the generator's
   ``GrassmannSign`` is the global Wick sign of the class (:attr:`Generated.sign`).
 

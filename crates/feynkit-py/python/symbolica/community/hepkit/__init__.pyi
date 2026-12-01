@@ -9359,8 +9359,8 @@ class Particle:
     @property
     def propagating(self) -> builtins.bool:
         r"""
-        Return the UFO ``propagating`` flag; ``False`` means the particle
-        may appear only on external legs.
+        Return the UFO ``propagating`` flag (recorded; a declared BRST source
+        must have ``False``).
 
         Examples
         --------
@@ -9372,7 +9372,8 @@ class Particle:
     @property
     def is_external_only(self) -> builtins.bool:
         r"""
-        Report whether the particle may appear only on external legs.
+        Report whether the particle may appear only on external legs: exactly
+        the declared BRST sources.
 
         Examples
         --------

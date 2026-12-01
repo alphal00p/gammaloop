@@ -647,8 +647,8 @@ impl PyParticle {
         self.inner().ghost_number
     }
 
-    /// Return the UFO ``propagating`` flag; ``False`` means the particle
-    /// may appear only on external legs.
+    /// Return the UFO ``propagating`` flag (recorded; a declared BRST source
+    /// must have ``False``).
     ///
     /// Examples
     /// --------
@@ -661,7 +661,8 @@ impl PyParticle {
         self.inner().propagating
     }
 
-    /// Report whether the particle may appear only on external legs.
+    /// Report whether the particle may appear only on external legs: exactly
+    /// the declared BRST sources.
     ///
     /// Examples
     /// --------

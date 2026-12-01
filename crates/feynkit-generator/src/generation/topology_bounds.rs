@@ -1,8 +1,8 @@
 //! Pruning of the topology search: external-only particles and the automatic
 //! vertex bound.
 //!
-//! A particle with `propagating: false` (UFO's "not a propagator", the BRST
-//! sources of a renormalisation model) may appear only on external legs.
+//! An external-only particle (a declared BRST source of a renormalisation
+//! model, `field_kind: "brst_source"`) may appear only on external legs.
 //! Every vertex leg of such a particle must therefore be an external leg of
 //! the process: vertex signatures that need more of them than the process
 //! has are removed before enumeration, and partial graphs with an internal

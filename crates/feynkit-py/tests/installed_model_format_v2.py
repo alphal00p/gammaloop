@@ -23,7 +23,7 @@ for particle in sm.particles:
     assert particle.is_grassmann_odd == odd, particle.name
     assert particle.statistics == ("fermionic" if odd else "bosonic")
     assert particle.is_ghost == (particle.ghost_number != 0), particle.name
-    assert particle.is_external_only == (not particle.propagating)
+    assert not particle.is_external_only, particle.name
     assert not particle.is_brst_source and particle.source_of is None
 for vertex in sm.vertex_rules:
     assert (vertex.loop_order, vertex.role, vertex.operator) == (0, "tree", None)

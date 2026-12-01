@@ -159,7 +159,9 @@ fn version_one_defaults_reproduce_the_version_one_predicates() {
             let version_one_odd = particle.spin % 2 == 0 || particle.ghost_number != 0;
             assert_eq!(particle.is_grassmann_odd(), version_one_odd, "{name}");
             assert_eq!(particle.is_ghost(), particle.ghost_number != 0, "{name}");
-            assert_eq!(particle.is_external_only(), !particle.propagating, "{name}");
+            // Without declared field kinds nothing is external-only, whatever
+            // `propagating` says (version-1 models generate as before).
+            assert!(!particle.is_external_only(), "{name}");
             assert!(!particle.is_brst_source(), "{name}");
             assert!(
                 particle.statistics.is_none() && particle.field_kind.is_none(),

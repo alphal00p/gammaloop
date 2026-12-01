@@ -287,7 +287,7 @@ the report's names. Comparisons with the report go by functionals (fingerprints)
 `--schema v2` (`WriterOptions(schema="v2")`) writes the native FeynKit model file format version 2, specified in
 `docs/products/feynkit/content/model-format.typ` and validated by a version-2 reader: `schema_version: 2`; ghosts,
 antighosts and BRST sources with their true ghost number and statistics (no commuting-ghost encoding; sources are
-`propagating: false`, never internal); `loop_order`, `role`, `operator` and `grassmann_order` (the odd legs in the
+declared `field_kind: "brst_source"` with `propagating: false`, which the generator keeps on external legs); `loop_order`, `role`, `operator` and `grassmann_order` (the odd legs in the
 package leg order of `i V`) on every vertex rule; `laurent` blocks of the counterterm couplings; `Bar(i)` / `Hat(i)`
 index wrappers (the four `Epsilon` indices barred); the `regularization` block (`eps`, the tag `eta`, the symbols
 `d`, `dh`, `mu`); `gauge_groups`, particle `representations`, `multiplet` and `y_charge` (FeynKit's `Q = T3 + Y/2`);

@@ -128,7 +128,8 @@ validated by a version-2 reader; the content is that of the v1 file with these d
 
 * ``schema_version: 2`` is the first key. Ghosts, antighosts and BRST sources carry their true ``ghost_number``
   and ``statistics`` (Grassmann-odd ghosts, commuting spinor sources ``R_f``, anticommuting scalar sources); the
-  generator computes the global Wick sign from them. Sources are ``propagating: false`` (external only).
+  generator computes the global Wick sign from them. Sources are declared ``field_kind: "brst_source"`` with
+  ``propagating: false``; the generator keeps declared sources on external legs.
 * Every vertex rule declares ``loop_order``, ``role``, ``operator`` and ``grassmann_order`` = the odd legs in
   ``particles`` order, which is the package leg order of ``i V`` (the monomial order of the format's Wick rule).
 * Lorentz structures carry ``Bar(i)`` / ``Hat(i)`` wrappers instead of the markers; the four indices of

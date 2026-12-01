@@ -802,8 +802,12 @@ impl Particle {
     }
 
     /// Whether the particle may appear only on external legs, never on an
-    /// internal line. This is UFO's `propagating = False` ("not a
-    /// propagator"); version-2 BRST sources must declare it.
+    /// internal line: exactly the declared BRST sources (`field_kind:
+    /// "brst_source"`, version 2), which must also say `propagating: false`.
+    /// The UFO flag `propagating = False` alone does not make a particle
+    /// external-only, so every model without declared field kinds generates
+    /// as before (for example a background field that says
+    /// `propagating: false`).
     ///
     /// # Examples
     ///
@@ -814,7 +818,7 @@ impl Particle {
     /// # Ok::<(), feynkit_model::ModelError>(())
     /// ```
     pub fn is_external_only(&self) -> bool {
-        !self.propagating
+        self.is_brst_source()
     }
 
     pub fn is_goldstone(&self) -> bool {
