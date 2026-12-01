@@ -444,6 +444,25 @@ def test_parallel_and_galois(sm, setup):
     assert np.array_equal(total.N1, conj.evaluate(finite, smp_c[("gh_G", "Qbar", "Q")]))
 
 
+def test_vertex_dimension_above_the_actual_one(sm, setup):
+    """``T`` keeps every term of degree ``<= omega`` and the pole comes from the logarithmic terms (DESIGN S17): a
+    vertex dimension above the actual one (a dimension bound) raises ``omega`` but not the pole."""
+    import dataclasses
+
+    graphs = [g for g, _, _ in _cff(sm, setup)[0].values()] + _vv_graphs(sm, setup, "W")[1]
+    for D in (4, 6):
+        fp = Fingerprinter(sm, dimension=D, seed=3)
+        for g in graphs:
+            raised = dataclasses.replace(
+                g, vertices=tuple(dataclasses.replace(v, dimension=v.dimension + 1) for v in g.vertices)
+            )
+            smp = fp.samples([leg.field for leg in g.legs], 2)
+            a, b = (BACKEND.evaluate(BACKEND.prepare(x, sm), fp, smp) for x in (g, raised))
+            assert raised.superficial_degree(sm.fields) == g.superficial_degree(sm.fields) + len(g.vertices)
+            assert a.coefficients.keys() == b.coefficients.keys(), g.name
+            assert all(np.array_equal(a.coefficients[k], b.coefficients[k]) for k in a.coefficients), g.name
+
+
 def test_rejects_two_loops(sm, setup):
     props = setup[2]
     legs = tuple(standard_legs(sm.fields, ["G", "G"]))
