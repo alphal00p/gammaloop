@@ -20,6 +20,7 @@ use rustred::propagator::PresentationId;
 use rustred::propagator::error::PError;
 use rustred::propagator::library::{PReduction, PTerm, PUncoveredPolicy};
 use rustred::propagator::sweep::{PSweepOptions, PSweepRequest};
+use symbolica::atom::AtomCore;
 
 use super::p_integral::{
     Channel, ChannelReducer, Checkpoints, FoldMode, FoldedInputs, channel_inputs, native_terminal,
@@ -60,6 +61,20 @@ pub struct PSweepCampaign {
 }
 
 impl PSweepCampaign {
+    /// Add the packages of `other` (one package once: contexts or batches with
+    /// the same demand share it).
+    pub(crate) fn absorb(&mut self, other: PSweepCampaign) {
+        for unit in other.units {
+            if !self
+                .units
+                .iter()
+                .any(|known| known.directory == unit.directory)
+            {
+                self.units.push(unit);
+            }
+        }
+    }
+
     /// The sum of the estimates, in core-hours.
     pub fn estimated_core_hours(&self) -> f64 {
         self.units
@@ -137,11 +152,18 @@ pub(super) fn refuse_without_folding(
 /// Integrals of one presentation with their coefficients.
 type Sum = Vec<(IntegralKey, Coefficient)>;
 
+/// The canonical order of right-hand sides: the context's canonical text
+/// (empty within one context), then the channel's loops, head, scale power and
+/// spectator by canonical text, the same in every process whatever the order
+/// in which symbols were registered.
+pub(super) type RhsOrder = (String, usize, String, i64, String);
+
 /// A folded channel with its inputs, by top presentation.
 pub(super) struct SweepChannel {
     pub(super) channel: Channel,
     parts: BTreeMap<PresentationId, Sum>,
     integrals: BTreeSet<String>,
+    order: RhsOrder,
 }
 
 impl SweepChannel {
@@ -154,11 +176,26 @@ impl SweepChannel {
         for (presentation, key, value) in inputs {
             parts.entry(presentation).or_default().push((key, value));
         }
+        let order = (
+            String::new(),
+            channel.loops,
+            channel.head.to_canonical_string(),
+            channel.scale_power,
+            channel.coefficient.to_canonical_string(),
+        );
         Ok(Self {
             channel,
             parts,
             integrals,
+            order,
         })
+    }
+
+    /// The channel as one of the context with the canonical text `context`
+    /// (right-hand sides of several contexts in one unit).
+    fn with_context(mut self, context: String) -> Self {
+        self.order.0 = context;
+        self
     }
 
     /// The number of inputs.
@@ -408,6 +445,46 @@ pub(super) fn reduce_folded_captured(
     Ok(reduced)
 }
 
+/// [`reduce_folded_captured`] for several contexts at once (stage d): one
+/// sweep, and so one package, per (loops, top presentation) ACROSS the
+/// contexts, one right-hand side per (context, channel) in the canonical order
+/// of (context, channel). `contexts` holds the canonical text of each context
+/// and its folded channels; the reductions come back per context.
+pub(super) fn reduce_contexts_captured(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    contexts: Vec<(String, BTreeMap<Channel, FoldedInputs>)>,
+    epsilon_at_d: &Coefficient,
+    stats: &mut [Vec<RustRedRequestStats>],
+) -> Result<Vec<Vec<(Channel, ReducedChannel)>>, VakintError> {
+    let count = contexts.len();
+    let mut prepared: Vec<(usize, SweepChannel)> = Vec::new();
+    for (index, (context, folded)) in contexts.into_iter().enumerate() {
+        for channel in prepare(reducer, folded, epsilon_at_d)? {
+            prepared.push((index, channel.with_context(context.clone())));
+        }
+    }
+    let clock = std::time::Instant::now();
+    let references: Vec<&SweepChannel> = prepared.iter().map(|(_, channel)| channel).collect();
+    let reductions = reduce_channels(settings, reducer, &references, None)?;
+    // The seconds of the whole call, recorded with the first channel.
+    let mut seconds = clock.elapsed().as_secs_f64();
+    let mut reduced: Vec<Vec<(Channel, ReducedChannel)>> = (0..count).map(|_| Vec::new()).collect();
+    for ((index, prepared), reduction) in prepared.into_iter().zip(reductions) {
+        let Some(reduction) = reduction else {
+            continue;
+        };
+        reduced[index].push(captured(
+            reducer,
+            prepared,
+            reduction,
+            std::mem::take(&mut seconds),
+            &mut stats[index],
+        )?);
+    }
+    Ok(reduced)
+}
+
 /// The folded channels with their inputs.
 fn prepare(
     reducer: &ChannelReducer,
@@ -579,7 +656,10 @@ pub(super) fn reduce_channels(
             unit.integrals.extend(prepared.integrals.iter().cloned());
         }
     }
-    let units: Vec<Unit> = units.into_values().collect();
+    let mut units: Vec<Unit> = units.into_values().collect();
+    for unit in &mut units {
+        canonical_rhs(unit, channels);
+    }
     for (unit, reductions) in units.iter().zip(sweep_units(settings, reducer, &units)?) {
         for (&channel, reduction) in unit.channels.iter().zip(reductions) {
             parts[channel].push(reduction);
@@ -591,6 +671,28 @@ pub(super) fn reduce_channels(
         .into_iter()
         .map(|reductions| Ok(merge(context, reductions, limits)?))
         .collect()
+}
+
+/// The right-hand sides of a unit in the canonical order of their channels
+/// ([`RhsOrder`]): the demand, and so its digest, do not depend on the order of
+/// the channel map (symbol registration order). The results follow
+/// `unit.channels`, so they go back to their channels.
+fn canonical_rhs(unit: &mut Unit, channels: &[&SweepChannel]) {
+    let mut order: Vec<usize> = (0..unit.channels.len()).collect();
+    order.sort_by(|&a, &b| {
+        channels[unit.channels[a]]
+            .order
+            .cmp(&channels[unit.channels[b]].order)
+    });
+    unit.channels = order.iter().map(|&index| unit.channels[index]).collect();
+    let mut sums: Vec<Option<Sum>> = std::mem::take(&mut unit.sums)
+        .into_iter()
+        .map(Some)
+        .collect();
+    unit.sums = order
+        .iter()
+        .map(|&index| sums[index].take().expect("each right-hand side once"))
+        .collect();
 }
 
 /// A sweep whose terminals need an arity that this build's RustRed does not
@@ -626,12 +728,13 @@ fn sweep_units(
             .campaign_directory
             .as_deref()
             .map(|root| root.join(package_name(library, unit, &digest)));
-        if let Some(directory) = directory.as_deref().filter(|path| path.is_dir())
-            && let Some(reductions) = library.sweep_read(&request, directory).map_err(native)?
-        {
-            with_stats(|stats| stats.sweep_results_read += 1);
-            results.push(Some(check(unit, reductions)?));
-            continue;
+        if let Some(directory) = directory.as_deref().filter(|path| path.is_dir()) {
+            require_certified(settings, unit, directory, &digest)?;
+            if let Some(reductions) = library.sweep_read(&request, directory).map_err(native)? {
+                with_stats(|stats| stats.sweep_results_read += 1);
+                results.push(Some(check(reducer, unit, reductions)?));
+                continue;
+            }
         }
         results.push(None);
         let estimate = library.sweep_estimate(&request).map_err(native)?;
@@ -639,13 +742,11 @@ fn sweep_units(
             continue;
         }
         let Some(directory) = directory else {
-            return Err(invalid(format!(
-                "the sweep of the p-integrals {} costs an estimated {:.2} core-hours, above rustred_p_sweep's \
-                 limit of {:.2}, and there is no campaign_directory for its package",
-                super::p_integral::named_integrals(&unit.integrals),
-                estimate.core_hours,
-                sweep.cost_limit_core_hours,
-            ))
+            return Err(RustRedEvaluationError::PSweepOverLimit {
+                integrals: super::p_integral::named_integrals(&unit.integrals),
+                estimated_core_seconds: (estimate.core_hours * 3600.0).ceil() as u64,
+                limit_core_seconds: (sweep.cost_limit_core_hours * 3600.0).ceil() as u64,
+            }
             .into());
         };
         let package = write_package(reducer, unit, &request, &directory)?;
@@ -724,9 +825,24 @@ fn write_package(
 ) -> Result<rustred::propagator::sweep::PSweepPackage, VakintError> {
     let library = &reducer.handle.library;
     let family = family(reducer, unit);
+    let native = |error| reduction_error(error, &unit.integrals);
+    // Written once: a package of the same demand is reported from its files
+    // and kept as it is (an operator may have edited its spec).
+    let digest = library.sweep_digest(request).map_err(native)?;
+    if package_digest(directory).as_deref() == Some(digest.as_str())
+        && directory
+            .join(rustred::propagator::sweep::SPEC_FILE)
+            .is_file()
+    {
+        return Ok(rustred::propagator::sweep::PSweepPackage {
+            digest,
+            directory: directory.to_owned(),
+            estimate: library.sweep_estimate(request).map_err(native)?,
+        });
+    }
     let package = library
         .sweep_write(request, directory, &format!("{}L {family}", unit.loops))
-        .map_err(|error| reduction_error(error, &unit.integrals))?;
+        .map_err(native)?;
     let record = serde_json::json!({
         "schema": "vakint.p-sweep-demand.v1",
         "digest": package.digest,
@@ -743,6 +859,63 @@ fn write_package(
         .and_then(|text| std::fs::write(&path, text))
         .map_err(|error| invalid(format!("{}: {error}", path.display())))?;
     Ok(package)
+}
+
+/// A campaign result of this demand must be certified at every value it used
+/// (the result's statistics: `uncertified` is 0; a RustRed that does not record
+/// it gives `certified` and `values`, and a value it does not count as
+/// certified is not), unless the settings accept an uncertified one. Another
+/// demand's result is left to RustRed's refusal.
+fn require_certified(
+    settings: &VakintSettings,
+    unit: &Unit,
+    directory: &Path,
+    digest: &str,
+) -> Result<(), VakintError> {
+    if settings.rustred_p_sweep.accept_uncertified {
+        return Ok(());
+    }
+    let path = directory.join(rustred::propagator::sweep::RESULT_FILE);
+    let Ok(text) = std::fs::read(&path) else {
+        return Ok(());
+    };
+    let Ok(report) = serde_json::from_slice::<rustred::propagator::sweep::SweepReportFile>(&text)
+    else {
+        // RustRed's reading reports the damage.
+        return Ok(());
+    };
+    if report.digest != digest || report.status != "ok" {
+        return Ok(());
+    }
+    let count = |name: &str| {
+        report
+            .statistics
+            .get(name)
+            .and_then(serde_json::Value::as_u64)
+            .map(|count| count as usize)
+    };
+    let values = count("values").unwrap_or(0);
+    let uncertified = match count("uncertified") {
+        Some(uncertified) => uncertified,
+        None => values.saturating_sub(count("certified").unwrap_or(0)),
+    };
+    if uncertified > 0 {
+        return Err(RustRedEvaluationError::PSweepUncertified {
+            directory: directory.to_owned(),
+            uncertified,
+            values,
+            integrals: super::p_integral::named_integrals(&unit.integrals),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// The digest the demand of a package directory records, if there is one.
+fn package_digest(directory: &Path) -> Option<String> {
+    let text = std::fs::read(directory.join(rustred::propagator::sweep::DEMAND_FILE)).ok()?;
+    let demand: rustred::propagator::sweep::SweepDemand = serde_json::from_slice(&text).ok()?;
+    Some(demand.digest)
 }
 
 /// Run one sweep inline.
@@ -764,11 +937,30 @@ fn run(
         stats.sweeps += 1;
         stats.sweep_seconds += started.elapsed().as_secs_f64();
     });
-    check(unit, reductions)
+    check(reducer, unit, reductions)
 }
 
-/// One reduction of the unit's loop count per right-hand side.
-fn check(unit: &Unit, reductions: Vec<PReduction>) -> Result<Vec<PReduction>, VakintError> {
+/// One reduction of the unit's loop count per right-hand side. With the
+/// coverage policy `Reject`, a terminal that the sweep left in the sector of a
+/// node that is not closed is refused, as the tables refuse its keys.
+fn check(
+    reducer: &ChannelReducer,
+    unit: &Unit,
+    reductions: Vec<PReduction>,
+) -> Result<Vec<PReduction>, VakintError> {
+    if reducer.options.uncovered == PUncoveredPolicy::Reject {
+        let library = &reducer.handle.library;
+        for term in reductions.iter().flat_map(|reduction| &reduction.terms) {
+            if let rustred::propagator::library::PBasis::Residual(id) = term.basis
+                && let Some(refusal) = library
+                    .residual_terminal(id)
+                    .map_err(|error| reduction_error(error, &unit.integrals))?
+                    .and_then(|terminal| terminal.retained)
+            {
+                return Err(reduction_error(refusal, &unit.integrals).into());
+            }
+        }
+    }
     if reductions.len() != unit.sums.len()
         || reductions
             .iter()

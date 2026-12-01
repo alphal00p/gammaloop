@@ -92,6 +92,7 @@ mod experimental;
 use monitor::MonitorContext;
 use rustred::solver::CandidateRoutedApplicationObserver;
 use std::fmt;
+use std::path::PathBuf;
 
 use symbolica::atom::{Atom, AtomView};
 use thiserror::Error;
@@ -185,6 +186,37 @@ pub enum RustRedEvaluationError {
     #[error("{error}, sweeping the p-integrals {integrals}")]
     PSweep {
         error: Box<rustred::propagator::error::PError>,
+        integrals: String,
+    },
+    /// The sweep of a p request costs more than
+    /// [`crate::RustRedPSweepSettings::cost_limit_core_hours`] and there is no
+    /// [`crate::RustRedPSweepSettings::campaign_directory`] for its package:
+    /// nothing was swept.
+    #[error(
+        "the sweep of the p-integrals {integrals} costs an estimated {:.2} core-hours, above rustred_p_sweep's \
+         limit of {:.2}, and there is no campaign_directory for its package",
+        *estimated_core_seconds as f64 / 3600.0,
+        *limit_core_seconds as f64 / 3600.0
+    )]
+    PSweepOverLimit {
+        integrals: String,
+        estimated_core_seconds: u64,
+        limit_core_seconds: u64,
+    },
+    /// A campaign result with values whose sweeps were not certified, or whose
+    /// certification it does not record (the result's `statistics`:
+    /// `uncertified`, else `values` minus `certified`), refused unless
+    /// [`crate::RustRedPSweepSettings::accept_uncertified`] is on.
+    #[error(
+        "the campaign result {} has {uncertified} of its {values} values without a certificate (or without \
+         a record of one); run the package with certificate_points > 0, or set \
+         rustred_p_sweep.accept_uncertified (p-integrals {integrals})",
+        directory.display()
+    )]
+    PSweepUncertified {
+        directory: PathBuf,
+        uncertified: usize,
+        values: usize,
         integrals: String,
     },
     #[error("RustRed application lock is poisoned")]

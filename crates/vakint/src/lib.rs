@@ -2631,6 +2631,12 @@ pub struct RustRedPSweepSettings {
     /// (one subdirectory per sweep, named after the digest of its demand).
     /// Without it a sweep above the limit is an error.
     pub campaign_directory: Option<PathBuf>,
+    /// Whether a campaign result with values whose sweeps were not certified
+    /// (or whose certification it does not record) is used: `false`, the
+    /// default, refuses it (`RustRedEvaluationError::PSweepUncertified`). The
+    /// certificate is set in the package's editable `spec.json`; the result's
+    /// statistics record what was certified.
+    pub accept_uncertified: bool,
 }
 
 impl Default for RustRedPSweepSettings {
@@ -2639,6 +2645,7 @@ impl Default for RustRedPSweepSettings {
             policy: RustRedPSweepPolicy::Off,
             cost_limit_core_hours: DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS,
             campaign_directory: None,
+            accept_uncertified: false,
         }
     }
 }
@@ -5764,6 +5771,9 @@ impl VakintExpression {
             }
             // The p batches return finalized values (no vacuum master substitution).
             let p_first = batch_total - p_ordered.len();
+            // The sweep's campaign packages of every batch (one per loop count),
+            // named together in one outcome after all batches.
+            let mut campaign: Option<rustred_evaluation::PSweepCampaign> = None;
             for (index, ((loop_count, mode), (contributions, vectors))) in
                 p_ordered.into_iter().enumerate()
             {
@@ -5779,8 +5789,24 @@ impl VakintExpression {
                     "ordered_batch_preparation",
                     None,
                 );
-                let numerator =
-                    vakint.rustred_evaluate_p_ordered(settings, contributions, mode, progress)?;
+                let numerator = match vakint.rustred_evaluate_p_ordered(
+                    settings,
+                    contributions,
+                    mode,
+                    progress,
+                ) {
+                    Ok(numerator) => numerator,
+                    Err(VakintError::RustRedEvaluation(
+                        RustRedEvaluationError::PSweepCampaign(more),
+                    )) => {
+                        match &mut campaign {
+                            Some(all) => all.absorb(*more),
+                            None => campaign = Some(*more),
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 if mode == RustRedMasterMode::Numerical {
                     numerical += numerator;
                     numerical_vectors.extend(vectors);
@@ -5791,6 +5817,9 @@ impl VakintExpression {
                         vectors: vectors.into_iter().collect(),
                     });
                 }
+            }
+            if let Some(campaign) = campaign {
+                return Err(RustRedEvaluationError::PSweepCampaign(Box::new(campaign)).into());
             }
             if batch_total != 0
                 && let Some(progress) = progress
@@ -10657,6 +10686,7 @@ mod tests {
                 policy: RustRedPSweepPolicy::Always,
                 cost_limit_core_hours: 0.0,
                 campaign_directory: Some("/the-normalization-key-test/campaign".into()),
+                accept_uncertified: true,
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,
