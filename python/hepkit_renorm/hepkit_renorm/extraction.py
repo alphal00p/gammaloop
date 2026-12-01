@@ -133,8 +133,10 @@ IDENSO_EPSILON = -1
 """Idenso's ``epsilon`` = ``IDENSO_EPSILON * I`` times the package's ``eps`` (Idenso normalises ``Tr(g5 g g g g) = 4
 epsilon``, i.e. ``epsilon^0123 = -i``; the package's ``eps^0123 = +1``)."""
 
-ZETA = {n: S(f"hepkit_renorm::zeta{n}") for n in (3, 4, 5)}
-"""The package's symbols of ``zeta(3)``, ``zeta(4)``, ``zeta(5)`` (transcendental monomials ``"zeta3"``, ...)."""
+ZETA = {n: S(f"hepkit_renorm::zeta{n}", is_real=True) for n in (3, 4, 5)}
+"""The package's symbols of ``zeta(3)``, ``zeta(4)``, ``zeta(5)`` (transcendental monomials ``"zeta3"``, ...), declared
+real as :func:`hepkit_renorm.orders.constant_symbol` declares them (Symbolica refuses a second declaration with other
+attributes, so the two must agree whichever module is imported first)."""
 
 UFO_PREFIX = "ufoR_"
 _IDENT = re.compile(r"(?<![\w:])([A-Za-z_]\w*)")
@@ -907,6 +909,9 @@ def ct_identifier_fields(ct: Mapping, rmap) -> dict[str, object]:
     or None, "vertex_roles": [...]}``, sorted. Raises :class:`TranslationError` for a PDG code the file does not
     write. The input of the class coverage check C10 (GENERAL_BOOKKEEPING 2.9) at order ``l >= 2``."""
     fields = {rec.pdg_code: rec.field for rec in rmap.particles.values()}
+    # a self-conjugate particle has one code; the engine writes it with a sign of its orientation (measured: -H in
+    # an element of the two-loop toy graph, gl_adapter)
+    fields.update({-rec.pdg_code: rec.field for rec in rmap.particles.values() if rec.antiname == rec.name})
 
     def names(codes) -> list[str]:
         out = set()
