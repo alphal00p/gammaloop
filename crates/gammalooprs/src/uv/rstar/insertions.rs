@@ -2439,4 +2439,38 @@ mod tests {
         );
         Ok(())
     }
+
+    /// `bmhv` with a table request built under the conventional scheme: the
+    /// table fill refuses by name before it integrates, looks up or stores
+    /// anything.
+    #[test]
+    fn bmhv_is_refused_for_a_table_request() -> Result<()> {
+        use crate::uv::lorentz_default_tests::{bmhv_settings, recording_store, refused_by};
+        test_initialise()?;
+        let diagram = serial_bubbles(1)?;
+        let mut settings = super::super::tests::settings();
+        settings.vakint.normalization = "GScheme".into();
+        // The table keys need the store's context (its data part).
+        recording_store();
+        let requests = PropagatorInsertionEvaluator::new(settings.clone())
+            .r_table_requests(&diagram, diagram.loop_count())?;
+        let request = requests
+            .first()
+            .expect("the serial bubble has an insertion");
+        let before = recording_store();
+        let cache = Arc::new(CountertermCache::default());
+        let bmhv = PropagatorInsertionEvaluator::new(UVgenerationSettings {
+            lorentz_scheme: bmhv_settings().lorentz_scheme,
+            ..settings
+        })
+        .with_counterterm_cache(cache.clone());
+        let vakint = Vakint::new()?;
+        refused_by(
+            "PropagatorInsertionEvaluator::fill_r_table_request",
+            bmhv.fill_r_table_request(request, &vakint, false),
+            &cache,
+            before,
+        );
+        Ok(())
+    }
 }
