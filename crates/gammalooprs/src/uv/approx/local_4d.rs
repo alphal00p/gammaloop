@@ -228,12 +228,10 @@ fn grow<S: super::ForestNodeLike>(
 
     let numerator_stage = StageSpan::new("gamma.local.feynman_numerator");
     let lorentz = LorentzCtx::new(ctx.settings, ctx.model)?;
-    let mut t_arg = lorentz.numerator_dimensions(
-        ctx.graph
-            .numerator(&reduced, given.subgraph())
-            .get_single_atom()
-            .unwrap(),
-    );
+    let mut t_arg = lorentz
+        .numerator_dimensions(ctx.graph.numerator(&reduced, given.subgraph()))
+        .get_single_atom()
+        .unwrap();
     drop(numerator_stage);
 
     let denominator_stage = StageSpan::new("gamma.local.feynman_denominator");
