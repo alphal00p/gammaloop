@@ -8,6 +8,15 @@ ghost-number-0 ``deltaS1``).
 - (c) bookkeeping A: the one-loop cograph (lines F, S, gh) with ``bd_deltaS1`` and with ``bd_DeltaS1``;
 - (c') bookkeeping B: the same cograph with ``hatDelta1``;
 - no (b) (the toy has no ``DeltaS1`` vertex), no (d) (no tree), and no graph with the ghost-number-0 ``deltaS1``.
+
+Two of these negative statements hold by construction, and the tests pin the construction rather than test a
+mechanism: "no (b)" because the store has no ``ct_finite`` entry (a stored ``DeltaS1 = r gbar X_mu d_nu F`` would add
+no graph either: ``X`` enters no other vertex of the toy); "no ``deltaS1``" because among the ghost-number-0
+monomials of two to four legs only ``E H H`` could enter ``(E, gh_X)`` at order 2, and the dummy does not contain it
+(``(E, H, H)`` has no one-loop graph in the toy, so no real counterterm sits there). The positive control
+:func:`test_a_ghost_zero_counterterm_on_e_h_h_would_enter_the_class` shows that the enumeration admits such a vertex.
+The Wick sign ``-1`` of (a), (c) and (c') is the package's convention (:mod:`toy_two_loop`, "Conventions": FeynKit
+writes ``+1`` for the same graph with the opposite order of the ghost fields of ``B``; the products agree).
 """
 
 from __future__ import annotations
@@ -19,7 +28,8 @@ import pytest
 
 from hepkit_renorm import tensors as tn
 from hepkit_renorm.diagrams import enumerate_graphs
-from hepkit_renorm.store import Role
+from hepkit_renorm.functional import Density, LocalFunctional, Occurrence
+from hepkit_renorm.store import Role, StoreEntry
 from toy_two_loop import model as toy
 
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
@@ -139,3 +149,18 @@ def test_bd_delta_s1_vertex_is_barred(order1, store):
     assert tn.contains_head(rule.value, tn.sphat)
     for head in (tn.sp, tn.spbar, tn.g, tn.gbar):
         assert not tn.contains_head(rule.value, head)
+
+
+def test_a_ghost_zero_counterterm_on_e_h_h_would_enter_the_class(order1, store):
+    """Positive control of the dummy ``deltaS1`` (module docstring): a ghost-number-0 order-1 vertex ``E H H`` added to
+    the store enters a graph of ``(E, gh_X)`` at order 2 in the vertex form (the one-loop ``H H`` bubble between it and
+    ``DeltaToy``), so "no graph with ``deltaS1``" is a property of the dummy, not of the enumeration."""
+    tab = order1.model.fields
+    extra = toy.order1_store(order1)
+    ehh = LocalFunctional.integrate(Density.monomial(tab, 1, Occurrence("E"), Occurrence("H"), Occurrence("H")))
+    extra.add(StoreEntry("deltaS1_EHH", 1, Role.CT_SINGULAR, {-1: ehh}, "ghost-number-0 E H H (positive control)"))
+    graphs, _ = _graphs(order1, extra, "B", "vertex")
+    with_ehh = [g for g in graphs if "deltaS1_EHH" in g[0]]
+    assert len(with_ehh) == 1 and with_ehh[0][2] == 1, graphs
+    plain, _ = _graphs(order1, store, "B", "vertex")
+    assert len(graphs) == len(plain) + 1

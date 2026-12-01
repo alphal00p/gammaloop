@@ -37,6 +37,21 @@ symbolic), on the class of the subgraph:
 ``DeltaS1`` itself is not stored (the toy has no ``DeltaS1`` vertex, so no class (b) at order 2; scout_toy 3.1).
 :func:`dummy_delta_s1` is a ghost-number-0 ``deltaS1`` with every two-point structure of the toy fields and ``F H
 H``; it exists only to show that ghost-number-0 counterterms enter no graph of the class ``(E, gh_X)``.
+
+Every stored entry is written in the coordinates of its objects: hatted objects hatted (``ghat``), barred objects
+barred (``gbar``), never "full minus barred" (``MODEL_REPRESENTATION.md`` 1.4, ``GENERAL_BOOKKEEPING.md`` 2.5); the
+package's rule derivation splits a full metric into barred plus hatted and cannot see the difference, the GammaLoop
+route inserts a full metric as full (``test_toy_order1.py``, the stored-form tests). Units, constants and the map to
+the oracle's and the engine's keys: :mod:`toy_two_loop`, section "Conventions".
+
+The store is the report's bookkeeping B at order 1 (the entries of :func:`hepkit_renorm.orders.order_entries` as of
+``1f608756a``), not a B\\* store (``GENERAL_BOOKKEEPING.md``): no target header, no ``(1, 0)`` record of
+``hatDelta*^(1)`` (zero here: no key with ``r - k = 1`` and no ``eps^1`` tree term), no ``E^(1)`` records (zero on
+every ghost-number-0 class of the toy: ``S0`` has no hatted object), no ``DeltaS1`` entry, a dummy in place of a real
+ghost-number-0 ``deltaS1``, no ``Lambda_1`` / ``deltaS1_eta`` auxiliaries. For the order-2 graphs of ``(E, gh_X)`` at
+target 2 the two are equivalent (GB 3.1: ``E^(1) = 0``, the keys of the subgraph are exactly ``(0, 1)``, ``(1, 1)``,
+no positive-power tree term), so ``hatDelta1`` is ``hatDelta*^(1)[0]``. A B\\* store of the toy at target 3 comes from
+the package ``remainders``, not from this fixture.
 """
 
 from __future__ import annotations
@@ -95,8 +110,9 @@ def _labels(n: int):
     return [tn.fresh(tn.LORENTZ) for _ in range(n)]
 
 
-def tree_store(model: Model, brst: BRST) -> OrderStore:
-    """The order-0 store of the toy: ``S0`` with the three cubic vertices and the breaking ``DeltaToy``."""
+def tree_store(model: Model, brst: BRST, *, breaking: bool = True) -> OrderStore:
+    """The order-0 store of the toy: ``S0`` with the three cubic vertices and the breaking ``DeltaToy`` (left out
+    with ``breaking=False``: then the class ``(E, gh_X)`` has at order 2 only the graphs of the order-1 entries)."""
     tab = model.fields
     g = {n: model.param(n) for n in ("gF", "gA", "gB", "gD")}
     mu, nu = _labels(2)
@@ -105,7 +121,7 @@ def tree_store(model: Model, brst: BRST) -> OrderStore:
         + Density.monomial(tab, g["gA"], Occurrence("S"), Occurrence("E", (), (mu,)), Occurrence("F", (), (mu,)))
         + Density.monomial(tab, g["gB"], Occurrence(ANTIGHOST), Occurrence(GHOST), Occurrence("S"))
     )
-    breaking = Density.monomial(
+    delta = Density.monomial(
         tab, g["gD"] * tn.HEADS["ghat"](mu, nu), Occurrence(GHOST), Occurrence("H"), Occurrence("H", (), (mu, nu))
     )
     store = OrderStore(tab)
@@ -114,11 +130,16 @@ def tree_store(model: Model, brst: BRST) -> OrderStore:
             "S0", 0, Role.TREE, {0: brst.action + LocalFunctional.integrate(cubic)}, "S_0 + the toy's cubic vertices"
         )
     )
-    store.add(
-        StoreEntry(
-            "DeltaToy", 0, Role.BREAKING, {0: LocalFunctional.integrate(breaking)}, "the toy breaking gh_X H ghat dd H"
+    if breaking:
+        store.add(
+            StoreEntry(
+                "DeltaToy",
+                0,
+                Role.BREAKING,
+                {0: LocalFunctional.integrate(delta)},
+                "the toy breaking gh_X H ghat dd H",
+            )
         )
-    )
     return store
 
 
@@ -140,9 +161,9 @@ def computer(model: Model, store: OrderStore, order: int, bookkeeping: str = "B"
     )
 
 
-def context(model: Model, brst: BRST) -> OrderContext:
-    """The order-1 context of the toy, every parameter fixed at :data:`VALUES`."""
-    return OrderContext(model, 1, brst=brst, fixed=VALUES)
+def context(model: Model, brst: BRST, values: dict | None = None) -> OrderContext:
+    """The order-1 context of the toy, every parameter fixed at :data:`VALUES` (or at ``values``)."""
+    return OrderContext(model, 1, brst=brst, fixed=VALUES if values is None else values)
 
 
 def class_elements(ctx: OrderContext, cls: tuple[str, ...], *, hats: bool) -> list[BasisElement]:
@@ -214,12 +235,13 @@ def restoring_functional(ctx: OrderContext, pn1: LocalForm) -> LocalFunctional:
     return LocalFunctional.integrate(structure.scale(r))
 
 
-def derive_order1(*, processes: int = 1) -> Order1:
-    """The order-1 step of the toy on the class ``(F, gh_X)`` (module docstring)."""
+def derive_order1(*, processes: int = 1, values: dict | None = None) -> Order1:
+    """The order-1 step of the toy on the class ``(F, gh_X)`` (module docstring), the parameters at :data:`VALUES`
+    or at ``values`` (a dict like :data:`VALUES`)."""
     model = toy_model()
     brst = BRST(model)
     store = tree_store(model, brst)
-    ctx = context(model, brst)
+    ctx = context(model, brst, values)
     data = ResolvedLoopData(computer(model, store, 1), ctx.space, processes=processes)
     hatted = class_elements(ctx, SUBGRAPH_CLASS, hats=True)
     four = class_elements(ctx, SUBGRAPH_CLASS, hats=False)
