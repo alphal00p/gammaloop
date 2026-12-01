@@ -15,73 +15,51 @@ written vertex can be compared with ``i V`` of the package on fingerprint sample
   (Idenso normalises ``Tr(g5 g g g g) = 4 epsilon``; the generator's explicit-component test of the UFO lowering),
   i.e. it is ``-i`` times the package's ``eps``.
 
-:func:`reduced_samples` drops the component slots (SU(2), flavour) of fingerprint samples, fixed to given components,
-so that a component expression (which has no labels for them) is evaluated on exactly the data on which the
-package's vertex function is evaluated with :func:`hepkit_renorm.output.component_samples`.
+:func:`reduced_samples` (moved into the package translator :mod:`hepkit_renorm.extraction`, with :func:`parse_ufo`,
+:func:`ufo_scalar`, :func:`file_parameters`, :func:`leg_labels` and :data:`IDENSO_EPSILON`, all re-exported here) drops
+the component slots (SU(2), flavour) of fingerprint samples, fixed to given components, so that a component
+expression (which has no labels for them) is evaluated on exactly the data on which the package's vertex function is
+evaluated with :func:`hepkit_renorm.output.component_samples`.
 """
 
 from __future__ import annotations
 
 import itertools
+import json
 import re
 from collections.abc import Mapping, Sequence
 
 from symbolica import AtomType, Expression, S
 
 from hepkit_renorm import tensors as tn
-from hepkit_renorm.fingerprint import Samples
-from hepkit_renorm.functional import Leg
+from hepkit_renorm.extraction import (
+    IDENSO_EPSILON,
+    Labels,
+    file_parameters,
+    leg_labels,
+    parse_ufo,
+    reduced_samples,
+    ufo_scalar,
+)
+from hepkit_renorm.extraction import UFO_PREFIX as _PREFIX
 from hepkit_renorm.spec import Model
+
+__all__ = [  # the readers moved into the package (hepkit_renorm.extraction) stay importable from here
+    "IDENSO_EPSILON",
+    "Labels",
+    "file_parameters",
+    "leg_labels",
+    "parse_ufo",
+    "reduced_samples",
+    "ufo_scalar",
+]
 
 UFO_EPSILON = -1
 """``Epsilon`` of the format = ``UFO_EPSILON`` times the package's ``eps``."""
 
-_PREFIX = "ufoR_"
-_IDENT = re.compile(r"(?<![\w:])([A-Za-z_]\w*)")
-_FRESH = itertools.count(7_000_000)
-
 
 def _short(expr: Expression) -> str:
     return expr.get_name().split("::")[-1]
-
-
-class _Labels:
-    """Leg labels by kind (``lorentz``, ``spinor``, ``colour``) and fresh dummies (one per key and term)."""
-
-    def __init__(self, model: Model, legs: Sequence[Leg], native: str | None) -> None:
-        self.model, self.native = model, native
-        self.legs = []
-        for leg in legs:
-            kinds = {}
-            for lab, slot in zip(leg.labels, model.fields[leg.field].slots):
-                if slot.space.kind in ("lorentz", "spinor"):
-                    kinds[slot.space.kind] = lab
-                elif slot.factor is not None and slot.factor == native:
-                    kinds["colour"] = lab
-            self.legs.append((leg.momentum, kinds))
-        self.dummies: dict[tuple, Expression] = {}
-
-    def leg(self, k: int, kind: str) -> Expression:
-        return self.legs[k - 1][1][kind]
-
-    def momentum(self, k: int) -> int:
-        return self.legs[k - 1][0]
-
-    def dummy(self, key: tuple, kind: str) -> Expression:
-        if key not in self.dummies:
-            n = next(_FRESH)
-            if kind == "lorentz":
-                self.dummies[key] = tn.LORENTZ.label(n)
-            elif kind == "spinor":
-                self.dummies[key] = tn.SPINOR.label(n)
-            else:
-                factor = self.model.factors[self.native]
-                space = factor.adjoint_space() if kind == "adjoint" else factor.rep_space("F")
-                self.dummies[key] = space.label(n)
-        return self.dummies[key]
-
-    def fresh_lorentz(self) -> Expression:
-        return tn.LORENTZ.label(next(_FRESH))
 
 
 def _factors(term: Expression) -> list[Expression]:
@@ -103,42 +81,7 @@ def _terms(expr: Expression) -> list[Expression]:
 
 
 # ---------------------------------------------------------------------------------------------- UFO strings
-def parse_ufo(text: str) -> Expression:
-    """A UFO string with every identifier prefixed (no clash with package or Spenso symbols); the imaginary unit
-    (``1𝑖`` as written, ``𝑖`` in canonical output) is ``I``, ``𝜋`` (canonical output) is ``pi``."""
-    text = re.sub("(\\d)\U0001d456", r"\1*I", text).replace("\U0001d456", "I").replace("\U0001d70b", "pi")
-    return Expression.parse(_IDENT.sub(lambda m: _PREFIX + m.group(1), text))
-
-
-def ufo_scalar(text: str, params: Mapping[str, Expression]) -> Expression:
-    """A coupling string as a package expression: parameter names by ``params``, ``I`` the imaginary unit,
-    ``pi``."""
-
-    def conv(e: Expression) -> Expression:
-        t = e.get_type()
-        if t == AtomType.Num:
-            return e
-        if t == AtomType.Var:
-            name = _short(e)[len(_PREFIX) :]
-            if name == "I":
-                return tn.I
-            if name == "pi":
-                return Expression.PI
-            return params[name]
-        if t == AtomType.Pow:
-            base, ex = list(e)
-            return conv(base) ** conv(ex)
-        if t in (AtomType.Add, AtomType.Mul):
-            out = Expression.num(0 if t == AtomType.Add else 1)
-            for a in e:
-                out = out + conv(a) if t == AtomType.Add else out * conv(a)
-            return out
-        raise ValueError(f"unexpected {e} in a coupling")
-
-    return conv(parse_ufo(text))
-
-
-def ufo_structure(text: str, kind: str, labels: _Labels) -> Expression:
+def ufo_structure(text: str, kind: str, labels: Labels) -> Expression:
     """A colour (``kind = "colour"``) or Lorentz structure of a written rule as a package expression."""
     out = Expression.num(0)
     for term in _terms(parse_ufo(text)):
@@ -213,7 +156,7 @@ def ufo_structure(text: str, kind: str, labels: _Labels) -> Expression:
 
 
 def written_vertex(
-    doc: Mapping, rules: Sequence[Mapping], labels: _Labels, params: Mapping[str, Expression], power: int
+    doc: Mapping, rules: Sequence[Mapping], labels: Labels, params: Mapping[str, Expression], power: int
 ) -> Expression:
     """``sum_rules sum_(c, l) coupling_cl[eps^power] * colour_c * lorentz_l`` of written rules (the coefficient of
     ``eps^power`` from the ``laurent`` block, or the expression for power 0 without one)."""
@@ -238,18 +181,10 @@ def written_vertex(
     return total
 
 
-def leg_labels(model: Model, legs: Sequence[Leg], native: str | None = "G") -> _Labels:
-    return _Labels(model, legs, native)
-
-
 # ---------------------------------------------------------------------------------------------- lowered numerators
-IDENSO_EPSILON = -1
-"""Idenso's ``epsilon`` = ``IDENSO_EPSILON * I`` times the package's ``eps`` (module docstring)."""
-
-
 def lowered_vertex(
     expr: Expression,
-    labels: _Labels,
+    labels: Labels,
     hedge_leg: Mapping[int, int],
     edge_momentum: Mapping[int, tuple[int, int]],
     couplings: Mapping[str, Expression],
@@ -333,18 +268,6 @@ def lowered_vertex(
     return out
 
 
-# ---------------------------------------------------------------------------------------------- samples
-def reduced_samples(model: Model, samples: Samples, components: Sequence[Sequence[tuple[int, int]]]) -> Samples:
-    """The samples with the component slots ``(slot, component)`` of each leg removed (labels dropped,
-    polarisations taken at the component)."""
-    legs, pols = [], []
-    for leg, pol, comps in zip(samples.legs, samples.polarisations, components):
-        fixed = dict(comps)
-        legs.append(Leg(leg.field, tuple(lab for j, lab in enumerate(leg.labels) if j not in fixed), leg.momentum))
-        pols.append(pol[(slice(None),) + tuple(fixed.get(j, slice(None)) for j in range(len(leg.labels)))])
-    return Samples(tuple(legs), samples.momenta, tuple(pols))
-
-
 # ---------------------------------------------------------------------------------------------- checks
 _REG = S("written_model_support::eps")
 PI_VALUE, TAG_VALUE = Expression.num(1000003), Expression.num(999979)
@@ -384,15 +307,6 @@ def expected_vertex(model: Model, entry, fields: Sequence[str], substitutions) -
         for kk, c in _laurent((tn.I * value * _REG**k).replace(tn.d, 4 - 2 * _REG).expand()).items():
             out[kk] = out.get(kk, Expression.num(0)) + c
     return out
-
-
-def file_parameters(model: Model, doc: Mapping, rmap) -> dict[str, Expression]:
-    """UFO parameter name -> package symbol (the file's reverse map; the evanescent tag)."""
-    from hepkit_renorm.store import EVANESCENT_TAG
-
-    params = {u: rmap.symbol(model, u) for u, (kind, _) in rmap.parameters.items() if kind != "regulator"}
-    params[doc["regularization"]["evanescent_tag"]] = EVANESCENT_TAG
-    return params
 
 
 def file_components(model: Model, doc: Mapping) -> dict[str, tuple[str, tuple[tuple[int, int], ...]]]:
@@ -497,7 +411,7 @@ def lowered_vertex_check(
     import numpy as np
 
     from hepkit_renorm.fingerprint import Fingerprinter
-    from hepkit_renorm.hepkit_graphs import _process
+    from hepkit_renorm.hepkit_graphs import process
     from hepkit_renorm.output import component_samples
 
     hm = written.load()
@@ -517,7 +431,7 @@ def lowered_vertex_check(
         rules = rules_by[(entry_name, tuple(particles))]
         rec = rmap.vertex(rules[0]["name"])
         expected = expected_vertex(model, store.entry(entry_name), rec.fields, subs)
-        inc, outg, index = _process(written, particles)
+        inc, outg, index = process(written, particles)
         role = rules[0]["role"]
         diagrams = hm.process(inc, outg).generate_diagrams(
             loops=0,
@@ -717,7 +631,7 @@ def closure_check(
 
     from hepkit_renorm.diagrams import enumerate_graphs, record
     from hepkit_renorm.fingerprint import Fingerprinter
-    from hepkit_renorm.hepkit_graphs import _process, component_tuples, generated_keys, generation_options
+    from hepkit_renorm.hepkit_graphs import component_tuples, generated_keys, generation_options, process
     from hepkit_renorm.loops import OneLoopBackend, evaluate_jobs
     from hepkit_renorm.output import component_samples
 
@@ -758,7 +672,7 @@ def closure_check(
             comps = [rmap.particles[x].components for x in tup]
             csmp = component_samples(fp, fields, comps, 2, salt=7)
             rsmp = reduced_samples(model, fp.samples(list(fields), 2, salt=7), comps)
-            inc, outg, index = _process(written, tup)
+            inc, outg, index = process(written, tup)
             opts = generation_options(written, model, fields, loops=0, order=1)
             opts.update(grassmann_leg_order=sorted(index, key=index.get), maximum_bridges=0)
             w, names, signs = Expression.num(0), [], []
@@ -804,3 +718,103 @@ def closure_check(
         if names != expected_names or any(s != 1 for s in signs):
             failures.append(("counterterm trees", fields, tup, names, expected_names, signs))
     return dict(counts), failures
+
+
+# ---------------------------------------------------------------------------------------------- stored form
+_BREAKING_TERM = re.compile(
+    r"(ProjM|ProjP)\(dummy\(1\),idx\(1,2\)\)\*Gamma\((dummy\(2\)|Bar\(dummy\(2\)\)|Hat\(dummy\(2\)\)),idx\(1,3\),"
+    r"dummy\(1\)\)\*P\((dummy\(2\)|Bar\(dummy\(2\)\)|Hat\(dummy\(2\)\)),([0-9]+)\)"
+)
+_SPACE = {"dummy(2)": "full", "Bar(dummy(2))": "bar", "Hat(dummy(2))": "hat"}
+
+
+def breaking_form(doc: Mapping, rule: Mapping) -> list[tuple[str, str, int, str]]:
+    """The stored form of a written breaking vertex rule (format version 2): one ``(projector, space, leg, coupling)``
+    per Lorentz structure, ``space`` ``full`` / ``bar`` / ``hat`` of the Dirac matrix and of the momentum contracted
+    with it (``Gamma(X(mu), i, j) P(X(mu), leg)`` with the same wrapper ``X``), ``coupling`` its coupling name (one
+    colour structure). Raises ``ValueError`` for any other structure (the form is not the one this reader knows)."""
+    structures = {x["name"]: x["structure"] for x in doc["lorentz_structures"]}
+    if len(rule["couplings"]) != 1:
+        raise ValueError(f"{rule['name']}: {len(rule['couplings'])} colour structures")
+    out = []
+    for name, coupling in zip(rule["lorentz_structures"], rule["couplings"][0]):
+        m = _BREAKING_TERM.fullmatch(structures[name])
+        if m is None or m.group(2) != m.group(3):
+            raise ValueError(f"{rule['name']}: structure {name} = {structures[name]!r} is not of the known form")
+        out.append((m.group(1), _SPACE[m.group(2)], int(m.group(4)), coupling))
+    return out
+
+
+def coupling_sum_is_zero(doc: Mapping, a: str, b: str) -> bool:
+    """Whether the couplings ``a`` and ``b`` of a written file add to zero (their UFO expressions, exactly)."""
+    exprs = {c["name"]: c.get("expression") for c in doc["couplings"]}
+    return (parse_ufo(exprs[a]) + parse_ufo(exprs[b])).expand() == Expression.num(0)
+
+
+def hatted_breaking(doc: Mapping) -> dict:
+    """A copy of a written model in which every breaking rule's "full minus barred" pairs (a ``full`` and a ``bar``
+    structure of the same projector and leg whose couplings add to zero, :func:`breaking_form`) are written as ONE
+    purely hatted structure (``Gamma(Hat(mu), ..) P(Hat(mu), leg)``) with the ``full`` structure's coupling: the
+    same vertex in the hatted form of GENERAL_BOOKKEEPING's barred-insertion rule. Raises ``ValueError`` if a rule
+    has a ``full`` structure without its ``bar`` partner."""
+    out = json.loads(json.dumps(doc))
+    structures = {x["name"]: x for x in out["lorentz_structures"]}
+    added: dict[str, dict] = {}
+    for rule in out["vertex_rules"]:
+        if rule.get("role") != "breaking":
+            continue
+        form = breaking_form(out, rule)
+        names, couplings = [], []
+        for (proj, space, leg, coupling), name in zip(form, rule["lorentz_structures"]):
+            if space == "bar":
+                partner = [c for p, s, lg, c in form if (p, s, lg) == (proj, "full", leg)]
+                if len(partner) != 1 or not coupling_sum_is_zero(out, partner[0], coupling):
+                    raise ValueError(f"{rule['name']}: a barred structure without its full partner")
+                continue
+            if space == "full":
+                partner = [c for p, s, lg, c in form if (p, s, lg) == (proj, "bar", leg)]
+                if len(partner) != 1 or not coupling_sum_is_zero(out, coupling, partner[0]):
+                    raise ValueError(f"{rule['name']}: a full structure without its barred partner")
+                hat = f"{name}_HATTED"
+                if hat not in structures and hat not in added:
+                    text = structures[name]["structure"].replace("dummy(2)", "Hat(dummy(2))")
+                    added[hat] = dict(structures[name], name=hat, structure=text)
+                name = hat
+            names.append(name)
+            couplings.append(coupling)
+        rule["lorentz_structures"], rule["couplings"] = names, [couplings]
+    out["lorentz_structures"] += list(added.values())
+    return out
+
+
+def written_pdg_fields(doc: Mapping, rmap) -> dict[int, str]:
+    """PDG code -> package field, read from the written VERTEX rules: each rule's ``particles`` (their codes from the
+    file's particle list, an antiparticle with the negated code) against the package fields of the same legs in the
+    reverse map's vertex record (the store entry's legs). Independent of the reverse map's particle records, which
+    :func:`hepkit_renorm.extraction.ct_identifier_fields` uses. Raises ``AssertionError`` on a contradiction."""
+    codes = {}
+    for p in doc["particles"]:
+        codes[p["name"]] = p["pdg_code"]
+        if p["antiname"] != p["name"]:
+            codes[p["antiname"]] = -p["pdg_code"]
+    out: dict[int, str] = {}
+    for rule in doc["vertex_rules"]:
+        rec = rmap.vertices[rule["name"]]
+        assert len(rec.fields) == len(rule["particles"]), rule["name"]
+        for particle, field_name in zip(rule["particles"], rec.fields):
+            code = codes[particle]
+            assert out.setdefault(code, field_name) == field_name, (rule["name"], particle, out[code], field_name)
+    return out
+
+
+def dropped_breaking(doc: Mapping) -> dict:
+    """A copy of a written model in which every breaking rule keeps only its purely hatted structures (the
+    full-minus-barred pairs of :func:`breaking_form` removed): a control that changes the vertex, so that a comparison
+    of the stored and the hatted form (:func:`hatted_breaking`) is shown to see that part of it."""
+    out = json.loads(json.dumps(doc))
+    for rule in out["vertex_rules"]:
+        if rule.get("role") == "breaking":
+            keep = [j for j, (_, space, _, _) in enumerate(breaking_form(out, rule)) if space == "hat"]
+            rule["lorentz_structures"] = [rule["lorentz_structures"][j] for j in keep]
+            rule["couplings"] = [[rule["couplings"][0][j] for j in keep]]
+    return out

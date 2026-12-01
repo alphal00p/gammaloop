@@ -1,0 +1,1219 @@
+"""The loop back-end on GammaLoop's UV forest (:mod:`hepkit_renorm.gammaloop_backend`) and its translator
+(:mod:`hepkit_renorm.extraction`).
+
+Without a binary (default suite):
+
+* the record convention: the loop factor of the gl_cli contract (section 3.1) at ``L = 1, 2, 3`` written from the
+  contract's text, and the real two-loop record of the report's toy at its own loop count against the toy's exact
+  values (``1/72``, ``-5/432``; ``data/gammaloop_records/toy_two_loop.json``);
+* the translator's refusals (AMENDMENT R3-14, gate item (iii) of swap_adapter): an auxiliary mass, a placeholder of
+  the generator, an unknown head or symbol, ``pi`` left after the loop factor, the tag or the regulator inside a
+  coefficient, a loop momentum, the momentum of an internal edge, a coupling with a Laurent term other than ``eps^0``,
+  any power other than a positive integer, a floating-point number; locality decided after canonicalisation; the
+  canonical relabelling of dummies (GammaLoop's function-valued ``dummy(N)`` labels); the constants ``zeta(3..5)``;
+  Idenso's Casimirs against the package's own generators; the PDG codes of every particle of the written model;
+* the stored form of every evanescent vertex the back-end writes (the 23 breaking rules, "full minus barred plus
+  hatted"), and the same vertex in its purely hatted form through the engine on the same graphs;
+* recorded engine output (``data/gammaloop_records/``: records of the GammaLoop binary of gl_cli on the package's
+  DOTs, with provenance) served by a stand-in binary that follows the contract (records, journal, ``--resume``, the
+  two-attempt rule): every graph of the recorded classes, every component tuple, every key ``c[r, k]`` equal to the
+  package's one-loop back-end on ``D = 6`` and on physically projected ``D = 4`` samples;
+* the outcomes of a graph: a ``refused`` record, a failed or rejected diagram, a record with other run fields,
+  ``checks`` or loop count, a translation refusal, a dying or hanging worker, a hanging binary: each refuses its
+  graph by name (never zero, never the batch); resume independent of the number of processes; the cache identity
+  (gate item (iv)); the registration.
+
+With a binary (``HEPKIT_RENORM_GAMMALOOP=<gammaloop binary>``; gate item (i), "G0"): the eleven classes of
+scout_swap 5.2 and the six classes with mixed groups of rule alpha through the binary against the package's back-end,
+every graph, every component tuple, every key, on both sample sets, with ``HEPKIT_RENORM_PROCESSES`` workers under a
+watchdog; the colour ratio of the quark-gluon vertex graphs, ``(3/2) C_A / (C_F - C_A/2) = -27`` (Feynman gauge,
+``N = 3``).
+"""
+
+from __future__ import annotations
+
+import faulthandler
+import gzip
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+import pytest
+from conftest import DATA
+from symbolica import E, Expression
+
+pytestmark = [
+    pytest.mark.requires_licence,
+    pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning"),
+]
+
+PROCESSES = int(os.environ.get("HEPKIT_RENORM_PROCESSES", "4"))
+BINARY = os.environ.get("HEPKIT_RENORM_GAMMALOOP")
+RECORDS = DATA / "gammaloop_records"
+G0_CLASSES = [
+    ("H", "Hdag"),
+    ("W", "L", "Lbar"),
+    ("G", "Q", "Qbar"),
+    ("B", "gh_B"),
+    ("W", "W"),
+    ("G", "G", "G"),
+    ("gh_G", "Q", "Qbar"),
+    ("W", "W", "gh_B"),
+    ("gh_B", "L", "Lbar"),
+    ("gh_B", "H", "Hdag"),
+    ("G", "G", "gh_G"),
+]
+MIXED_CLASSES = [
+    ("gh_W", "L", "Ebar", "Hdag"),
+    ("gh_W", "Q", "Ubar", "H"),
+    ("G", "gh_G", "Q", "Qbar"),
+    ("W", "gh_W", "Q", "Qbar"),
+    ("gh_W", "gh_W", "L", "src_L"),
+    ("gh_G", "gh_G", "Q", "src_Q"),
+]
+"""The six one-family classes whose one-loop graphs reach the mixed ``(dh, x)`` interpolation of rule alpha in the
+package's back-end (tag_alpha_py, after review, F3): compared through the binary with G0."""
+_NAME = re.compile(r'feynkit_name="[^"]*"')
+
+
+# ---------------------------------------------------------------------------------------------- fixtures
+@pytest.fixture
+def glb():
+    """The back-end module with its back-end registered under ``"gammaloop"`` for the test only: the registry of the
+    driver is restored afterwards, so that the option tests of the driver (``test_loop_backend_options.py``) see no
+    registered back-end."""
+    import importlib
+
+    from hepkit_renorm import driver
+
+    saved = dict(driver.LOOP_BACKENDS)
+    module = importlib.import_module("hepkit_renorm.gammaloop_backend")
+    module._register()  # a no-op on the first import, which registers
+    yield module
+    driver.LOOP_BACKENDS.clear()
+    driver.LOOP_BACKENDS.update(saved)
+
+
+@pytest.fixture(scope="module")
+def split():
+    """Skip unless the installed Symbolica community module is the wheel of this branch: HepKIT generates with split
+    Lorentz spaces and a projector (the generation of the back-end), and GammaLoop's symbols are declared with the
+    attributes of its records. The PyPI release has neither (it declares ``gammalooprs::P`` with other tags)."""
+    from symbolica.community import hepkit
+
+    doc = hepkit.Process.generate_diagrams.__doc__ or ""
+    if "lorentz_spaces" not in doc or "projector" not in doc:
+        pytest.skip("the installed HepKIT has no split Lorentz spaces (wheel of this branch needed)")
+
+
+@pytest.fixture(scope="module")
+def tree(sm):
+    from hepkit_renorm.brst import BRST
+    from hepkit_renorm.store import tree_store
+
+    return sm, tree_store(sm, BRST(sm))
+
+
+def dot_key(text: str) -> str:
+    """The sha256 of a DOT in its canonical form with its graph name blanked (the recorded fixtures' key of a
+    diagram)."""
+    from hepkit_renorm.gammaloop_backend import canonical_dot
+
+    return hashlib.sha256(_NAME.sub('feynkit_name=""', canonical_dot(text), count=1).encode()).hexdigest()
+
+
+def recorded(name: str):
+    path = RECORDS / name
+    text = gzip.decompress(path.read_bytes()).decode() if name.endswith(".gz") else path.read_text()
+    doc = json.loads(text)
+    return doc, dict(doc["records"])
+
+
+# ---------------------------------------------------------------------------------------------- stand-in binary
+_STAND_IN = r'''#!{python}
+"""A stand-in for the GammaLoop binary that follows the gl_cli contract (sections 2-6) and serves recorded records:
+the configuration (JSON, path in $HEPKIT_RENORM_TEST_GAMMALOOP) maps the digest of a DOT to its record and to a
+behaviour ("hang": the graph never ends; "crash": the process dies)."""
+import collections, hashlib, json, os, re, sys, time
+from pathlib import Path
+
+cfg = json.loads(Path(os.environ["HEPKIT_RENORM_TEST_GAMMALOOP"]).read_text())
+line = sys.argv[sys.argv.index("-c") + 1]
+with open(cfg["calls"], "a") as f:
+    f.write(json.dumps(line) + "\n")
+NAME = re.compile(r'feynkit_name="([^"]*)"')
+INTERFACE = re.compile(r'num_interface="((?:[^"\\]|\\.)*)"')
+
+
+def key(text):
+    def sort(m):
+        entries = json.loads(m.group(1).replace('\\"', '"'))
+        return 'num_interface="' + json.dumps(sorted(entries), separators=(",", ":")).replace('"', '\\"') + '"'
+
+    canon = NAME.sub('feynkit_name=""', INTERFACE.sub(sort, text), count=1)
+    return hashlib.sha256(canon.encode()).hexdigest()
+
+
+def put(path, obj):
+    with open(path, "a") as f:
+        f.write(json.dumps(obj, sort_keys=True) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def renormalize(dots, path, resume):
+    journal = Path(str(path) + ".journal")
+    if path.exists() and path.stat().st_size and not resume:
+        print("refused: records file exists without --resume", file=sys.stderr)
+        return
+    done = {{json.loads(x)["id"] for x in path.read_text().splitlines()}} if path.exists() else set()
+    events = [json.loads(x) for x in journal.read_text().splitlines()] if journal.exists() else []
+    started = collections.Counter(e["id"] for e in events if e["event"] == "started")
+    path.touch()
+    put(journal, {{"event": "begin", "gammaloop_id": cfg["gammaloop_id"], "resume": resume}})
+    counts = collections.Counter()
+    for i, dot in enumerate(sorted(Path(dots).glob("*.dot"))):
+        text = dot.read_text()
+        gid = NAME.search(text).group(1)
+        if gid in done:
+            put(journal, {{"event": "skipped", "id": gid, "index": i}})
+            counts["skipped"] += 1
+            continue
+        k = key(text)
+        if started[gid] >= 2:
+            rec = {{"status": "failed", "error": "no record after 2 attempts"}}
+        else:
+            put(journal, {{"event": "started", "id": gid, "index": i, "attempt": started[gid] + 1}})
+            how = cfg["behaviour"].get(k, "")
+            if how == "hang":
+                time.sleep(3600)
+            if how == "crash":
+                os._exit(3)
+            rec = cfg["records"].get(k) or {{"status": "failed", "error": "stand-in: no recorded record"}}
+        rec = {{**cfg["base"], **rec, "id": gid, "gammaloop_id": cfg["gammaloop_id"]}}
+        put(path, rec)
+        put(journal, {{"event": "done", "id": gid, "index": i, "status": rec["status"]}})
+        counts[rec["status"]] += 1
+    put(journal, {{"event": "finished", "ok": counts["ok"], "failed": counts["failed"], "refused": counts["refused"],
+                  "skipped": counts["skipped"]}})
+
+
+graphs = {{}}
+for command in [c.strip() for c in line.split(";")]:
+    w = command.split()
+    if not w:
+        continue
+    if w[0] == "renormalize" and "--capabilities" in w:
+        Path(w[w.index("--capabilities") + 1]).write_text(json.dumps({{
+            "schema": "gammaloop.renormalize.capabilities/1", "gammaloop_id": cfg["gammaloop_id"],
+            "lorentz_schemes": ["conventional", "bmhv"], "record_schema": "gammaloop.renormalize.record/1"}}))
+    elif w[:2] == ["import", "graphs"]:
+        graphs[w[w.index("-p") + 1]] = w[2]
+    elif w[0] == "renormalize":
+        renormalize(graphs[w[w.index("-p") + 1]], Path(w[w.index("--records") + 1]), "--resume" in w)
+'''
+
+_BASE = {
+    "schema": "gammaloop.renormalize.record/1",
+    "lorentz_scheme": "bmhv",
+    "symbolic_couplings": True,
+    "record_level": "elements",
+    "depth_margin": 0,
+}
+
+
+class StandIn:
+    """The stand-in binary (:data:`_STAND_IN`) in ``directory``: :meth:`serve` sets the records it serves."""
+
+    def __init__(self, directory: Path, monkeypatch) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        self.binary = directory / "gammaloop"
+        self.binary.write_text(_STAND_IN.format(python=sys.executable))
+        self.binary.chmod(0o755)
+        self.config = directory / "config.json"
+        self.calls_path = directory / "calls.jsonl"
+        monkeypatch.setenv("HEPKIT_RENORM_TEST_GAMMALOOP", str(self.config))
+
+    def serve(self, records: dict, gammaloop_id: str = "recorded", behaviour: dict | None = None) -> None:
+        cfg = {
+            "records": records,
+            "gammaloop_id": gammaloop_id,
+            "behaviour": behaviour or {},
+            "calls": str(self.calls_path),
+            "base": _BASE,
+        }
+        self.config.write_text(json.dumps(cfg))
+
+    def calls(self) -> list[str]:
+        """The command lines of the forest runs (``renormalize --records``; capability queries left out)."""
+        if not self.calls_path.exists():
+            return []
+        lines = [json.loads(x) for x in self.calls_path.read_text().splitlines()]
+        return [x for x in lines if "--records" in x]
+
+
+@pytest.fixture
+def stand_in(tmp_path, monkeypatch):
+    return StandIn(tmp_path / "binary", monkeypatch)
+
+
+def compare(backend, model, store, classes, processes, samples=2):
+    """Every graph of ``classes`` through ``backend`` and through the package's one-loop back-end, on ``D = 6`` and
+    on physically projected ``D = 4`` samples: ``(compared keys, non-zero keys, failures)``."""
+    from hepkit_renorm.class_results import ClassComputer
+    from hepkit_renorm.fingerprint import Fingerprinter
+    from hepkit_renorm.loops import OneLoopBackend
+
+    mine = ClassComputer(model, store, 1, backend=backend, processes=processes)
+    ref = ClassComputer(model, store, 1, backend=OneLoopBackend(), processes=processes)
+    compared, nonzero, failures = 0, 0, []
+    for fields in classes:
+        for fp, physical in (
+            (Fingerprinter(model, dimension=6, seed=29), False),
+            (Fingerprinter(model, seed=31), True),
+        ):
+            smp = ref.samples(fp, fields, samples, salt=7, physical=physical)
+            want, got = ref.compute(fields, fp, smp), mine.compute(fields, fp, smp)
+            assert [g.name for g in want.graphs] == [g.name for g in got.graphs]
+            p = fp.field.p
+            for gw, gg in zip(want.graphs, got.graphs):
+                for rk in sorted(set(gw.laurent.coefficients) | set(gg.laurent.coefficients)):
+                    w, g = gw.laurent.coefficient(*rk) % p, gg.laurent.coefficient(*rk) % p
+                    compared += 1
+                    nonzero += bool(np.any(w) or np.any(g))
+                    if np.any((w - g) % p):
+                        failures.append((fields, fp.dimension, gw.name, rk, w.tolist(), g.tolist()))
+    return compared, nonzero, failures
+
+
+def class_records(model, store, fields):
+    """The package's graph records of a class (enumeration)."""
+    from hepkit_renorm.class_results import ClassComputer
+    from hepkit_renorm.loops import OneLoopBackend
+
+    _, recs = ClassComputer(model, store, 1, backend=OneLoopBackend()).records(fields)
+    return recs
+
+
+def backend_for(glb, tree, stand_in, tmp_path, classes, records, *, name="work", **kw):
+    sm, store = tree
+    stand_in.serve(records, kw.pop("gammaloop_id", "recorded"), kw.pop("behaviour", None))
+    return glb.GammaLoopBackend(sm, store, stand_in.binary, tmp_path / name, classes=classes, **kw)
+
+
+# ---------------------------------------------------------------------------------------------- record convention
+def _legs():
+    from hepkit_renorm.extraction import DiagramLegs
+
+    return DiagramLegs({0: 1, 1: 2}, {0: (1, 1), 1: (2, 1)}, {0: (1, 1)})
+
+
+def _labels(sm):
+    from hepkit_renorm.extraction import leg_labels
+    from hepkit_renorm.functional import standard_legs
+
+    return leg_labels(sm, standard_legs(sm.fields, ["W", "W"]))
+
+
+PG = "gammalooprs::P(0,spenso::mink(gammalooprs::dim))"
+GOOD = f"(-3𝑖/32)*𝜋^(-2)*UFO::GC_10*UFO::GC_9*spenso::dot({PG},{PG})"
+SCALAR = "(-3𝑖/32)*𝜋^(-2)*UFO::GC_9"
+# the symbols with the attributes GammaLoop's canonical strings carry (the PyPI Symbolica declares none of them)
+MINK = "spenso::{spenso::representation,spenso::self_dual}::mink"
+VEC = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P"
+HEDGE, DIM = "gammalooprs::{spenso::index}::hedge", "gammalooprs::{}::dim"
+
+
+def pibar(arg: str, slot: int = 0) -> str:
+    """``PiBar(mink(dim, hedge(slot, 1)), arg)``: an open Lorentz slot of leg ``slot + 1`` (as GammaLoop writes it)."""
+    return "spenso::{spenso::tensor}::PiBar(" + f"{MINK}({DIM},{HEDGE}({slot},1)),{arg})"
+
+
+P4 = f"{VEC}(0,{MINK}(4))"
+OPEN = f"{pibar(P4, 0)}*{pibar(P4, 1)}"
+"""One open Lorentz slot on each of two legs (samples of ``B B`` have exactly these labels)."""
+
+
+def _numbers():
+    from hepkit_renorm.extraction import Couplings
+
+    return Couplings({}, {"GC_9": {0: Expression.num(5)}, "GC_10": {0: Expression.num(7)}})
+
+
+def _values(sm, texts, fields=("B", "B"), seed=5):
+    """The translated ``c[0, 1]`` of each text (couplings 5 and 7) on two ``D = 6`` samples, mod ``p``."""
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    fp = Fingerprinter(sm, dimension=6, seed=seed)
+    smp = fp.samples(list(fields), 2)
+    return [
+        np.asarray(fp.evaluate(_translate(sm, t, _numbers())[(0, 1)], smp), dtype=np.int64) % fp.field.p for t in texts
+    ], fp.field.p
+
+
+def _couplings():
+    from hepkit_renorm.extraction import Couplings
+
+    return Couplings({}, {"GC_9": {0: E("x9")}, "GC_10": {0: E("x10")}})
+
+
+def _translate(sm, text, couplings=None, **kw):
+    from hepkit_renorm.extraction import record_keys, to_package
+
+    couplings = couplings or _couplings()
+    keys = record_keys({(0, 1): text}, 1, tag="eta", dimensions=("d", "dim", "dh"), **kw)
+    return {rk: to_package(e, _labels(sm), _legs(), couplings, dimension=("d", "dim")) for rk, e in keys.items()}
+
+
+def test_record_keys_divide_the_loop_factor(sm):
+    """``c[r, k] = -keys / c^L`` with ``c = -i/(16 pi^2)``: the pole of the ``W W`` sample key is rational, ``pi``
+    and ``i`` cancel; the finite part ``k = 0`` is not returned."""
+    from hepkit_renorm import tensors as tn
+    from hepkit_renorm.extraction import per_loop_factor, record_keys
+
+    assert (per_loop_factor() + tn.I / (16 * Expression.PI**2)).expand() == Expression.num(0)
+    keys = record_keys({(0, 1): GOOD, (0, 0): "UFO::GC_9"}, 1)
+    assert list(keys) == [(0, 1)]
+    # -(-3i/32 pi^-2) / (-i/(16 pi^2)) = -3/2
+    expected = E("-3/2*UFO::GC_10*UFO::GC_9") * E(f"spenso::dot({PG},{PG})")
+    assert (keys[(0, 1)] - expected).expand() == Expression.num(0)
+    value = _translate(sm, GOOD)[(0, 1)]
+    assert not value.contains(Expression.PI) and not value.contains(tn.I)
+
+
+@pytest.mark.parametrize("loops", [1, 2, 3])
+def test_record_keys_follow_the_contract_at_every_loop_count(loops):
+    """The gl_cli contract, section 3.1, written out here (not taken from :func:`per_loop_factor`): a record key is
+    ``N_L [K_f Rbar G]`` with ``N_L = i (-1)^(L+1) (16 pi^2)^-L``, and ``[K_f Rbar G]`` (the report's normalisation:
+    the Minkowski amplitude over ``i (16 pi^2)^-L``) is ``i^(L-1)`` times the package's ``c`` (the amplitude over
+    ``(i/(16 pi^2))^L``, :mod:`hepkit_renorm.laurent`). So the package's coefficient ``X`` comes back at every ``L``:
+    the sign alternates with ``L``, and a factor fitted at one loop (``expr / (-c)^L``) fails at ``L = 2``."""
+    from hepkit_renorm.extraction import record_keys
+
+    i, pi = Expression.I, Expression.PI
+    n_l = i * (-1) ** (loops + 1) / (16 * pi**2) ** loops
+    x = E("7/5*UFO::GC_9*UFO::GC_10")
+    key = (n_l * i ** (loops - 1) * x).expand()
+    out = record_keys({(1, 2): key, (0, 1): -key}, loops)
+    assert (out[(1, 2)] - x).expand() == Expression.num(0)
+    assert (out[(0, 1)] + x).expand() == Expression.num(0)
+
+
+def _toy_value(record, couplings, loops=None):
+    """``sum_{r, k} c[r, k] eta^r eps^-k`` of a toy record in the package's units (:func:`record_keys` with the
+    record's own loop count), with ``pb2 = pbar^2`` and ``ph2 = phat^2`` for the Minkowski squares of the external
+    momentum and the couplings replaced by ``couplings``."""
+    from hepkit_renorm.extraction import record_keys, record_loops
+
+    loops = record_loops(record) if loops is None else loops
+    keys = {(x["r"], x["k"]): x["value"] for x in record["keys"]}
+    out = Expression.num(0)
+    p = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P"
+    mink = "spenso::{spenso::representation,spenso::self_dual}::mink"
+    dot = "spenso::{symmetric,linear,scalar}::dot"
+    squares = {
+        f"{dot}({p}(0,{mink}(gammalooprs::{{}}::dim)),{p}(0,{mink}(gammalooprs::{{}}::dim)))": E("pb2+ph2"),
+        f"{dot}({p}(0,{mink}(UFO::{{}}::dh)),{p}(0,{mink}(UFO::{{}}::dh)))": E("ph2"),
+    }
+    for (r, k), c in record_keys(keys, loops, tag="eta", dimensions=("d", "dim", "dh")).items():
+        for text, value in squares.items():
+            c = c.replace(E(text), value)
+        for name, value in couplings.items():
+            c = c.replace(E(f"UFO::{{}}::{name}"), E(str(value)))
+        out = out + c * E("eta") ** r * E("eps") ** (-k)
+    return out.expand()
+
+
+def test_two_loop_toy_records_give_the_exact_toy_values(split):
+    """The real records of the report's two-loop toy (graph (a), ``loops`` 2, and the contact graph (c'), ``loops``
+    1; ``data/gammaloop_records/toy_two_loop.json``), each divided by the factor of ITS OWN loop count, equal the
+    toy's exact values graph by graph, and their physical sum is ``pbar^2 (eta/(72 eps^2) - 5 eta/(432 eps))``
+    (GENERAL_BOOKKEEPING). A normalisation fitted at one loop turns graph (a) and the sum (``-1/72``,
+    ``+29/432``); dividing graph (a) by the one-loop factor leaves ``pi`` (refused)."""
+    from hepkit_renorm.extraction import TranslationError
+
+    doc, recs = recorded("toy_two_loop.json")
+    a, c_prime = recs["graph_a"], recs["graph_c_prime"]
+    assert (a["loops"], c_prime["loops"]) == (2, 1)
+    one = {"GC_A": 1, "GC_B": 1, "GC_D": 1, "GC_DELTA": 1}
+    value_a = _toy_value(a, one)
+    value_c = _toy_value(c_prime, {"GC_A": 1, "GC_B": 1, "GC_HATDELTA1": Fraction(1, 6)})
+    oracle = doc["oracle"]
+    assert oracle["feynkit_graph_a_over_dot_graph_a"] == "GC_A*GC_B*GC_D*GC_DELTA"
+    assert (value_a - E(oracle["graph_a"])).expand() == Expression.num(0)
+    assert (value_c - E(oracle["graph_c_prime"])).expand() == Expression.num(0)
+    physical = (value_a + value_c).replace(E("ph2"), Expression.num(0)).expand()
+    assert (physical - E(oracle["sum_physical"])).expand() == Expression.num(0)
+    assert (physical - E("pb2*(eta/(72*eps^2)-5*eta/(432*eps))")).expand() == Expression.num(0)
+    with pytest.raises(TranslationError, match="pi left"):
+        _toy_value(a, one, loops=1)
+
+
+def test_a_record_without_its_loop_count_or_with_another_is_refused():
+    from hepkit_renorm.extraction import RecordError, record_loops
+
+    assert record_loops({"id": "a", "loops": 2}) == 2
+    for record in ({"id": "a"}, {"id": "a", "loops": 0}, {"id": "a", "loops": "1"}, {"id": "a", "loops": True}):
+        with pytest.raises(RecordError, match="no loop count"):
+            record_loops(record)
+    with pytest.raises(RecordError, match="2 loops, but the generated graph has 1"):
+        record_loops({"id": "a", "loops": 2}, 1)
+
+
+# ---------------------------------------------------------------------------------------------- translator
+@pytest.mark.parametrize(
+    "text, match",
+    [
+        (GOOD.replace("UFO::GC_9", "gammalooprs::mUV^2*UFO::GC_9"), "auxiliary mass gammalooprs::mUV"),
+        (GOOD.replace("UFO::GC_9", "UFO::M*UFO::GC_9"), "auxiliary mass UFO::M"),
+        (GOOD.replace("UFO::GC_9", "feynkit_generator_factor::AutG(2)*UFO::GC_9"), "placeholder"),
+        (GOOD.replace("UFO::GC_9", "spenso::nonsense(1)*UFO::GC_9"), "head spenso::nonsense"),
+        (GOOD.replace("UFO::GC_9", "UFO::nonsense*UFO::GC_9"), "unknown symbol UFO::nonsense"),
+        (GOOD.replace("𝜋^(-2)", "𝜋^(-1)"), "pi left"),
+        (GOOD.replace("UFO::GC_9", "UFO::eta*UFO::GC_9"), "eta inside a coefficient"),
+        (GOOD.replace("UFO::GC_9", "gammalooprs::ε*UFO::GC_9"), "ε inside a coefficient"),
+        (GOOD.replace("UFO::GC_9", "UFO::dh*UFO::GC_9"), "dh inside a coefficient"),
+        (
+            GOOD.replace(
+                f"spenso::dot({PG},{PG})", f"spenso::dot({PG},gammalooprs::K(0,spenso::mink(gammalooprs::dim)))"
+            ),
+            "loop momentum",
+        ),
+        (
+            GOOD.replace(
+                f"spenso::dot({PG},{PG})", f"spenso::dot({PG},gammalooprs::Q(7,spenso::mink(gammalooprs::dim)))"
+            ),
+            "internal edge",
+        ),
+        (
+            GOOD.replace(
+                f"spenso::dot({PG},{PG})", f"spenso::dot({PG},gammalooprs::P(3,spenso::mink(gammalooprs::dim)))"
+            ),
+            "outside the record's external basis",
+        ),
+        (GOOD.replace("gammalooprs::dim", "UFO::dx"), "Lorentz dimension"),
+    ],
+)
+def test_translator_refusals(sm, text, match):
+    from hepkit_renorm.extraction import TranslationError
+
+    with pytest.raises(TranslationError, match=match):
+        _translate(sm, text)
+
+
+@pytest.mark.parametrize(
+    "factor",
+    [
+        f"spenso::dot({PG},{PG})^-1",
+        f"spenso::dot({PG},{PG})^-2",
+        f"spenso::dot({PG},{PG})^(1/2)",
+        f"spenso::dot({PG},{PG})^(-3/2)",
+        "UFO::GC_10^-1",
+        "UFO::GC_10^(1/2)",
+    ],
+)
+def test_a_power_other_than_a_positive_integer_is_refused_never_dropped(split, sm, factor):
+    """Review finding B1: ``scalar * dot(P, P)^-1`` was read as ``scalar`` (the factor dropped), a fractional power
+    crashed. Every power other than a positive integer of a function or a coupling is a non-local (or non-polynomial)
+    factor: refused by :class:`NonLocalPower`; the same coefficient without it is accepted, and a positive integer
+    power is the product of its factors."""
+    from hepkit_renorm.extraction import NonLocalPower
+
+    assert _translate(sm, SCALAR)
+    with pytest.raises(NonLocalPower, match="power"):
+        _translate(sm, f"{SCALAR}*{factor}")
+    (base, once, square), q = _values(
+        sm,
+        [
+            f"{SCALAR}*{OPEN}",
+            f"{SCALAR}*spenso::dot({PG},{PG})*{OPEN}",
+            f"{SCALAR}*spenso::dot({PG},{PG})^2*{OPEN}",
+        ],
+    )
+    assert np.any(square) and np.array_equal((square * base) % q, (once * once) % q)
+
+
+def test_a_floating_point_number_is_refused(sm):
+    from hepkit_renorm.extraction import FloatCoefficient
+
+    with pytest.raises(FloatCoefficient, match="floating-point"):
+        _translate(sm, GOOD.replace("UFO::GC_9", "1.5*UFO::GC_9"))
+
+
+def test_locality_is_decided_after_canonicalisation(split, sm):
+    """Review finding M4 (FACTS 06:48 E4: raw keys hold terms with ``log`` or an auxiliary mass that cancel only after
+    canonicalisation). :func:`split_nonlocal` moves them to the coefficient of their signature; a key is non-local
+    only if such a coefficient is not zero as a value. Here ``log(mUV^2)`` multiplies ``dot(P, P)`` written once as a
+    scalar product and once as an explicit contraction with a dummy label: different raw terms, zero value, so the key
+    is local; with a factor 2 on one of them the coefficient survives and :class:`NonLocalKey` is raised."""
+    from hepkit_renorm.extraction import (
+        NonLocalKey,
+        TranslationError,
+        nonlocal_survivors,
+        record_keys,
+        split_nonlocal,
+        to_package,
+    )
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    fp = Fingerprinter(sm, dimension=6, seed=5)
+    smp = fp.samples(["B", "B"], 2)
+    explicit = (
+        "gammalooprs::P(0,spenso::mink(gammalooprs::dim,test_gammaloop_backend::mu7))*"
+        "gammalooprs::P(0,spenso::mink(gammalooprs::dim,test_gammaloop_backend::mu7))"
+    )
+    log = "symbolica::log(gammalooprs::mUV^2)"
+
+    def nonzero(c):
+        return bool(np.any(np.asarray(fp.evaluate(c, smp), dtype=np.int64) % fp.field.p))
+
+    def survivors(text):
+        (expr,) = record_keys({(0, 1): text}, 1, tag="eta", dimensions=("d", "dim", "dh")).values()
+        local, rest = split_nonlocal(expr)
+        package = {s: to_package(c, _labels(sm), _legs(), _numbers(), dimension=("d", "dim")) for s, c in rest.items()}
+        assert len(rest) == 1 and "log" in next(iter(rest))
+        assert nonzero(to_package(local, _labels(sm), _legs(), _numbers(), dimension=("d", "dim")))
+        return nonlocal_survivors(package, nonzero)
+
+    cancelling = f"{GOOD}*{OPEN} + {SCALAR}*UFO::GC_10*{log}*(spenso::dot({PG},{PG}) - {explicit})*{OPEN}"
+    assert survivors(cancelling) == []
+    surviving = f"{GOOD}*{OPEN} + {SCALAR}*UFO::GC_10*{log}*(2*spenso::dot({PG},{PG}) - {explicit})*{OPEN}"
+    assert len(survivors(surviving)) == 1
+    assert issubclass(NonLocalKey, TranslationError)
+
+
+def test_dummy_labels_are_relabelled_canonically(split, sm):
+    """Review finding B2: GammaLoop writes, in some runs only, function-valued dummy labels
+    ``gammalooprs::dummy(N)`` (here inside an adjoint colour chain ``f(coad(8, dummy(N)), in, out)``, as in two of the
+    42 four-gluon records), which Spenso refuses. :func:`relabel_dummies` renames every contracted label canonically
+    (the same label alike everywhere, open slots ``hedge`` kept); the translated value equals that of the same term
+    with the label written as a plain symbol, on samples."""
+    from symbolica.community.tensor import TensorExpression
+
+    from hepkit_renorm.extraction import relabel_dummies
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    coad = "spenso::{spenso::representation,spenso::self_dual}::coad"
+    hedge = "gammalooprs::{spenso::index}::hedge"
+    f = "spenso::{antisymmetric,real,spenso::tensor}::f"
+    chain = "spenso::{linear}::chain"
+
+    def term(label):
+        return (
+            f"{chain}({coad}(8,{hedge}(0,1)),{coad}(8,{hedge}(1,1)),{f}({coad}(8,{label}),spenso::{{}}::in,"
+            f"spenso::{{}}::out),{f}({coad}(8,{label}),spenso::{{}}::in,spenso::{{}}::out))"
+        )
+
+    raw = E(term("gammalooprs::{spenso::index}::dummy(1000445)"))
+    with pytest.raises(ValueError, match="predefined tensor"):
+        TensorExpression(raw).undo_chain()
+    cooked = E(term("gammalooprs::cooked_dummy_1000445"))
+    assert relabel_dummies(raw) == relabel_dummies(cooked)
+    text = f"{SCALAR}*{OPEN}*{term('gammalooprs::{spenso::index}::dummy(1000445)')}"
+    plain = f"{SCALAR}*{OPEN}*{term('spenso::{spenso::dummy-index}::d_0')}"
+    from hepkit_renorm.extraction import DiagramLegs, leg_labels
+    from hepkit_renorm.functional import standard_legs
+
+    labels = leg_labels(sm, standard_legs(sm.fields, ["G", "G"]))
+    legs = DiagramLegs({0: 1, 1: 2}, {0: (1, 1), 1: (2, 1)}, {0: (1, 1)})
+    from hepkit_renorm.extraction import record_keys, to_package
+
+    def value(t):
+        (expr,) = record_keys({(0, 1): t}, 1, dimensions=("d", "dim", "dh")).values()
+        return to_package(expr, labels, legs, _numbers(), dimension=("d", "dim"))
+
+    fp = Fingerprinter(sm, dimension=6, seed=11)
+    smp = fp.samples(["G", "G"], 2)
+    a, b = (np.asarray(fp.evaluate(value(t), smp), dtype=np.int64) % fp.field.p for t in (text, plain))
+    assert np.any(a) and np.array_equal(a, b)
+
+
+def test_linear_combinations_of_vectors_in_arguments_are_distributed(split, sm):
+    """GammaLoop writes ``PiBar(mink(dim, i), -1*P(0, mink(4)))``: the translator distributes the combination over
+    the (linear) head before it reads the vectors (:func:`~hepkit_renorm.extraction.linear_arguments`); the
+    translated value is minus that of ``PiBar(mink(dim, i), P(0, mink(4)))`` on samples."""
+    from hepkit_renorm.extraction import Couplings, linear_arguments
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    pi = pibar
+    p4, p4b = P4, f"{VEC}(1,{MINK}(4))"
+    combined = E(pi(f"-1*{p4}+3*{p4b}"))
+    assert (linear_arguments(combined) - (-E(pi(p4)) + 3 * E(pi(p4b)))).expand() == Expression.num(0)
+    assert linear_arguments(E(pi(p4))) == E(pi(p4))
+    numbers = Couplings({}, {"GC_9": {0: Expression.num(5)}})
+    fp = Fingerprinter(sm, dimension=6, seed=5)
+    smp = fp.samples(["B", "B"], 2)  # one Lorentz slot per leg, the labels of _labels
+    other = pi(p4, 1)
+    minus = fp.evaluate(_translate(sm, f"{SCALAR}*{other}*{pi(f'-1*{p4}')}", numbers)[(0, 1)], smp)
+    plus = fp.evaluate(_translate(sm, f"{SCALAR}*{other}*{pi(p4)}", numbers)[(0, 1)], smp)
+    assert np.any(plus % fp.field.p) and not np.any((minus + plus) % fp.field.p)
+
+
+def test_a_coupling_with_a_pole_term_is_refused(sm):
+    """A coupling read with every Laurent term: one with an ``eps^-1`` or an ``eps^+1`` term is refused where it is
+    used (its value cannot be substituted after the pole part, DESIGN_R3 T9); ``eps^0`` alone passes."""
+    from hepkit_renorm.extraction import Couplings, TranslationError
+
+    for power in (-1, 1):
+        couplings = Couplings({}, {"GC_9": {0: E("x9"), power: E("y")}, "GC_10": {0: E("x10")}})
+        with pytest.raises(TranslationError, match=rf"GC_9 has Laurent terms eps\^\[{power}\]"):
+            _translate(sm, GOOD, couplings)
+    couplings = Couplings({}, {"GC_9": {0: E("x9"), -1: E("0")}, "GC_10": {0: E("x10")}})
+    assert _translate(sm, GOOD, couplings)
+
+
+def test_zeta_constants_and_group_invariants(sm):
+    """``zeta(3..5)`` become the package's transcendental symbols; Idenso's Casimirs ``cas(2, coad(8))``,
+    ``cas(2, cof(3))`` and Dynkin indices ``idx(2, cof(3))``, ``idx(2, coad(8))`` are those of the package's generators
+    (computed here from :mod:`hepkit_renorm.groups`: ``T^a T^a``, ``f^acd f^bcd``, ``Tr(T^a T^b)``)."""
+    from hepkit_renorm.exact import default_field
+    from hepkit_renorm.extraction import ZETA, TranslationError
+    from hepkit_renorm.groups import su_generators, su_structure_constants
+
+    value = _translate(sm, SCALAR + "*symbolica::zeta(3)")[(0, 1)]
+    assert (value - ZETA[3] * _translate(sm, SCALAR)[(0, 1)]).expand() == Expression.num(0)
+    with pytest.raises(TranslationError, match="constant"):
+        _translate(sm, SCALAR + "*symbolica::zeta(7)")
+    field = default_field()
+    t, f = su_generators(3, field), su_structure_constants(3, field)
+    cases = [
+        ("spenso::cas(2,spenso::coad(8))", field.einsum("acd,bcd->ab", f, f)),
+        ("spenso::cas(2,spenso::cof(3))", field.einsum("aij,ajk->ik", t, t)),
+        ("spenso::idx(2,spenso::cof(3))", field.einsum("aij,bji->ab", t, t)),
+        ("spenso::idx(2,spenso::coad(8))", field.einsum("acd,bcd->ab", f, f)),
+    ]
+    for invariant, matrix in cases:
+        value = _translate(sm, f"{SCALAR}*{invariant}")[(0, 1)]
+        q = Fraction((value / _translate(sm, SCALAR)[(0, 1)]).expand().to_canonical_string())
+        assert np.array_equal(matrix % field.p, field.reduce(np.eye(len(matrix), dtype=np.int64) * field(q))), invariant
+
+
+def _written(sm):
+    """The tree model exactly as :class:`GammaLoopBackend` writes it in process."""
+    from hepkit_renorm.gammaloop_backend import _gauge
+    from hepkit_renorm.output import WriterOptions, tree_model
+
+    return tree_model(sm, WriterOptions(schema="v2", substitutions=_gauge(sm)))
+
+
+def test_ct_identifier_pdg_codes_map_to_package_fields(sm):
+    """Every PDG code of the written model (particles and antiparticles) maps to the package field that the written
+    VERTEX rules put on that leg (:func:`written_model_support.written_pdg_fields`, independent of the reverse map's
+    particle records that :func:`ct_identifier_fields` reads); a ``CTIdentifier`` of the ``G Q Qbar`` element recorded
+    from the engine reads as package names; an unknown code is refused."""
+    from written_model_support import written_pdg_fields
+
+    from hepkit_renorm.extraction import TranslationError, ct_identifier_fields
+
+    written = _written(sm)
+    rmap = written.reverse_map
+    expected = written_pdg_fields(written.data, rmap)
+    assert len(expected) >= 40 and {"W", "B", "G", "Q", "Qbar", "gh_W", "H", "Hdag"} <= set(expected.values())
+    for code, name in sorted(expected.items()):
+        ct = {"external_pdg_set": [code], "internal_pdg_set": [code], "vertex_roles": ["tree"]}
+        assert ct_identifier_fields(ct, rmap) == {"external": [name], "internal": [name], "vertex_roles": ["tree"]}
+    q = next(name for name, rec in rmap.particles.items() if rec.field == "Q")
+    code = rmap.particles[q].pdg_code
+    ct = {"external_pdg_set": [-code, 9000001, code], "internal_pdg_set": [9000001, code], "vertex_roles": ["tree"]}
+    assert ct_identifier_fields(ct, rmap) == {
+        "external": ["G", "Q", "Qbar"],
+        "internal": ["G", "Q"],
+        "vertex_roles": ["tree"],
+    }
+    assert ct_identifier_fields(dict(ct, internal_pdg_set=None), rmap)["internal"] is None
+    with pytest.raises(TranslationError, match="PDG code 4242"):
+        ct_identifier_fields(dict(ct, external_pdg_set=[4242]), rmap)
+
+
+# ---------------------------------------------------------------------------------------------- the stored form
+_UNBAR = re.compile(r"Bar\((\w+\([0-9,]+\))\)")
+
+
+def test_the_breaking_vertices_are_stored_full_minus_barred_plus_hatted(sm):
+    """FACTS 2026-12-01 11:21 (toy_fixture review) and the BRST conventions sheet, section 8: the tree model this
+    back-end writes in process has exactly 23 evanescent rules, the breaking vertices (role ``breaking``, operator
+    ``Delta1``); each is stored as ``g [Gamma.(p1 + p2)]_full P_c - g [Gamma.(p1 + p2)]_bar P_c - g Gamma_hat.p2
+    P_cbar``: the engine receives "full minus barred" (the hatted part of ``Delta_1`` in its full-minus-barred form)
+    plus a purely hatted term. No other rule (73 tree, 78 source) holds a ``Hat`` wrapper, ``dh`` or a full-minus-barred
+    pair (barred gauge and Yukawa vertices are four-dimensional). Whether
+    the engine means the same by "full minus barred" as the package (which rewrites ``g = gbar + ghat``) is the next
+    test."""
+    from written_model_support import breaking_form, coupling_sum_is_zero
+
+    written = _written(sm)
+    doc = written.data
+    structures = {x["name"]: x["structure"] for x in doc["lorentz_structures"]}
+    roles: dict[str, int] = {}
+    for rule in doc["vertex_rules"]:
+        roles[rule.get("role", "")] = roles.get(rule.get("role", ""), 0) + 1
+        text = " ".join(structures[n] for n in rule["lorentz_structures"])
+        evanescent = written.reverse_map.vertices[rule["name"]].evanescent
+        if rule.get("role") != "breaking":
+            assert "Hat(" not in text and "dh" not in text and not evanescent, rule["name"]
+            own = [structures[n] for n in rule["lorentz_structures"]]
+            unbarred = [_UNBAR.sub(r"\1", s) for s in own if "Bar(" in s]
+            assert not set(unbarred) & {s for s in own if "Bar(" not in s}, rule["name"]  # no full-minus-barred pair
+            continue
+        assert rule.get("operator") == "Delta1"
+        form = breaking_form(doc, rule)
+        full = sorted((p, leg, c) for p, s, leg, c in form if s == "full")
+        bar = sorted((p, leg, c) for p, s, leg, c in form if s == "bar")
+        hat = [(p, leg, c) for p, s, leg, c in form if s == "hat"]
+        assert len(form) == 5 and len(full) == len(bar) == 2 and len(hat) == 1, rule["name"]
+        assert [(p, leg) for p, leg, _ in full] == [(p, leg) for p, leg, _ in bar] and {leg for _, leg, _ in full} == {
+            1,
+            2,
+        }
+        assert all(coupling_sum_is_zero(doc, f[2], b[2]) for f, b in zip(full, bar))
+        assert hat[0][0] != full[0][0] and hat[0][1] == 2 and coupling_sum_is_zero(doc, full[0][2], hat[0][2])
+    assert roles == {"tree": 73, "source": 78, "breaking": 23}
+
+
+def _hatted(glb, backend):
+    from written_model_support import hatted_breaking
+
+    backend.written.data = hatted_breaking(backend.written.data)
+    backend._model_written()
+    return backend
+
+
+def test_the_breaking_vertex_means_the_same_through_the_engine_in_both_forms(split, tree, glb, stand_in, tmp_path):
+    """The same graphs through the engine with the breaking vertex in its stored form (full minus barred plus hatted)
+    and in its purely hatted form (:func:`written_model_support.hatted_breaking`), recorded from the binary
+    (``one_loop_ghost1.json.gz`` and ``one_loop_hatted.json.gz``): both equal the package's one-loop back-end (which reads
+    both forms alike, ``g = gbar + ghat``) on every graph and key, the tagged ``c[1, 1]`` included, on ``D = 6`` and
+    physical ``D = 4`` samples. So at one loop the engine means by "full minus barred" what the package means."""
+    sm, store = tree
+    doc_w, written_records = recorded("one_loop_ghost1.json.gz")
+    doc_h, hatted_records = recorded("one_loop_hatted.json.gz")
+    classes = [tuple(c) for c in doc_h["classes"]]
+    assert set(classes) <= {tuple(c) for c in doc_w["classes"]}
+    for doc, records, form in ((doc_w, written_records, "written"), (doc_h, hatted_records, "hatted")):
+        backend = backend_for(glb, tree, stand_in, tmp_path, classes, records, name=form, processes=PROCESSES)
+        if form == "hatted":
+            _hatted(glb, backend)
+        compared, nonzero, failures = compare(backend, sm, store, classes, PROCESSES)
+        assert not failures, (form, failures[:3])
+        assert nonzero >= doc["minimum_nonzero_keys"] and not backend.incomplete()
+    assert written_records.keys().isdisjoint(hatted_records.keys())  # other DOTs: the vertex numerators differ
+
+
+def test_the_two_forms_test_sees_the_full_minus_barred_part(split, tree, glb, stand_in, tmp_path):
+    """The control of the previous test: the breaking rules WITHOUT their full-minus-barred pairs
+    (:func:`written_model_support.dropped_breaking`, records of the binary in ``one_loop_dropped.json.gz``) give
+    values that differ from the package's, untagged and tagged keys alike: that part of the vertex does contribute
+    on these graphs, so the agreement of its two forms is not trivial."""
+    from written_model_support import dropped_breaking
+
+    sm, store = tree
+    doc, records = recorded("one_loop_dropped.json.gz")
+    classes = [tuple(c) for c in doc["classes"]]
+    backend = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=PROCESSES)
+    backend.written.data = dropped_breaking(backend.written.data)
+    backend._model_written()
+    _, _, failures = compare(backend, sm, store, classes, PROCESSES)
+    assert not backend.incomplete() and backend.statistics["diagrams"] == len(records)
+    assert {f[0] for f in failures} == set(classes)
+    assert {f[3][0] for f in failures} == {0, 1}  # untagged and tagged keys
+
+
+# ---------------------------------------------------------------------------------------------- recorded output
+@pytest.mark.parametrize("name", ["one_loop.json.gz", "one_loop_ghost1.json.gz", "one_loop_g4.json.gz"])
+def test_recorded_records_equal_the_package_back_end(split, tree, glb, stand_in, tmp_path, name):
+    """Recorded engine output of the binary (module docstring) through the back-end and the stand-in binary: every
+    graph of the recorded classes, every component tuple and key, equal to the package's one-loop back-end; every
+    component diagram had its record. ``one_loop.json.gz``: ``H Hdag``, ``G Q Qbar``, ``G G G`` (the colour ``f``);
+    ``one_loop_ghost1.json.gz``: ``B gh_B``, ``gh_G Q Qbar``, ``G G gh_G`` (tagged keys; Idenso's Levi-Civita tensor);
+    ``one_loop_g4.json.gz``: ``G G G G`` of a run whose records carry function-valued dummy labels."""
+    sm, store = tree
+    doc, records = recorded(name)
+    classes = [tuple(c) for c in doc["classes"]]
+    backend = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=PROCESSES)
+    compared, nonzero, failures = compare(backend, sm, store, classes, PROCESSES)
+    assert not failures, failures[:5]
+    assert backend.statistics["diagrams"] == doc["diagrams"] == len(records)
+    assert nonzero >= doc["minimum_nonzero_keys"] and compared >= nonzero and not backend.incomplete()
+    texts = [k["value"] for rec in records.values() for k in rec.get("keys", [])]
+    for needle in doc.get("contains", []):
+        assert any(needle in t for t in texts), needle
+
+
+@pytest.mark.parametrize("factor", [1, 2])
+def test_raw_logarithms_are_judged_after_canonicalisation_in_a_record(split, tree, glb, stand_in, tmp_path, factor):
+    """Review finding M4 on a real record: one ``H Hdag`` record gets the raw terms ``log(mUV^2) (D - E)``, ``D`` a
+    term of its own key with ``dot(P, P)`` and ``E`` the same term with the scalar product written as an explicit
+    contraction (equal tensors, different raw forms, as in FACTS 06:48 E4). With ``factor`` 1 the logarithm cancels
+    after canonicalisation: the class is served and equals the package; with ``factor`` 2 (``log(mUV^2) (2 D - E)``)
+    it survives and the graph is refused (:class:`~hepkit_renorm.extraction.NonLocalKey`)."""
+    sm, store = tree
+    _, records = recorded("one_loop.json.gz")
+    fields = ("H", "Hdag")
+    dot = f"spenso::{{symmetric,linear,scalar}}::dot({VEC}(0,{MINK}({DIM})),{VEC}(0,{MINK}({DIM})))"
+    explicit = f"{VEC}(0,{MINK}({DIM},spenso::{{spenso::dummy-index}}::d_77))^2"
+    term = "(𝑖/24)*UFO::{}::GC_44*UFO::{}::GC_45*𝜋^(-2)"
+    victim = next(
+        k for k, r in sorted(records.items()) if r["id"].startswith("H_Hdag-") and "GC_44" in r["keys"][0]["value"]
+    )
+    rec = json.loads(json.dumps(records[victim]))
+    log = "symbolica::log(gammalooprs::{}::mUV^2)"
+    rec["keys"][0]["value"] += f"+{term}*{log}*({factor}*{dot}-{explicit})"
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], {**records, victim: rec}, processes=PROCESSES)
+    if factor == 1:
+        compared, nonzero, failures = compare(backend, sm, store, [fields], PROCESSES)
+        assert not failures and nonzero and not backend.incomplete()
+    else:
+        with pytest.raises(glb.IncompleteClass, match="NonLocalKey") as info:
+            backend.prepare_many(class_records(sm, store, fields), sm)
+        ((_, _, (outcome,)),) = info.value.graphs
+        assert outcome.reason == "NonLocalKey" and "log" in outcome.detail
+
+
+def test_a_refused_graph_is_never_zero_and_its_class_is_incomplete(split, tree, glb, stand_in, tmp_path):
+    """Records of ``B gh_B`` refused by the engine's split guard (``refused`` / ``SplitLimit``, recorded with
+    ``max_split_gammas = 12``; ``one_loop_refused.json.gz``): every graph of the class is refused by name
+    (:class:`IncompleteClass` with the refusal's name), never served as zero; :meth:`incomplete` names the class;
+    a class without a refused diagram is still served."""
+    sm, store = tree
+    doc, refused = recorded("one_loop_refused.json.gz")
+    _, ok = recorded("one_loop.json.gz")
+    fields = tuple(doc["classes"][0])
+    assert all(rec["status"] == "refused" and rec["refusal"] == "SplitLimit" for rec in refused.values())
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields, ("H", "Hdag")], {**refused, **ok})
+    recs = class_records(sm, store, fields)
+    with pytest.raises(glb.IncompleteClass, match=r"cannot be served .*refused.*SplitLimit") as info:
+        backend.prepare_many(recs, sm)
+    assert info.value.classes == [fields]
+    assert {name for _, name, _ in info.value.graphs} == {
+        r.name or str(r.key) for r in recs if backend.outcomes[fields].get(r.key)
+    }
+    assert all(o.status == "refused" and o.reason == "SplitLimit" for _, _, os_ in info.value.graphs for o in os_)
+    assert set(backend.incomplete()) == {fields}
+    served = backend.prepare_many(class_records(sm, store, ("H", "Hdag")), sm)
+    assert served and any(pg.data for pg in served)
+
+
+@pytest.mark.parametrize(
+    "change, reason, match",
+    [
+        ({"lorentz_scheme": "conventional"}, "RecordError", "run field lorentz_scheme"),
+        ({"symbolic_couplings": False}, "RecordError", "run field symbolic_couplings"),
+        ({"depth_margin": 1}, "RecordError", "run field depth_margin"),
+        ({"loops": 2}, "RecordError", "2 loops, but the generated graph has 1"),
+        ({"loops": None}, "RecordError", "no loop count"),
+        ({"checks": None}, "RecordError", "engine checks"),
+        (
+            {"checks": {"auxiliary_mass": False, "logarithm": False, "master_constant": False, "float": True}},
+            "RecordError",
+            "float",
+        ),
+        (
+            {"checks": {"auxiliary_mass": False, "logarithm": False, "master_constant": True, "float": False}},
+            "RecordError",
+            "master_constant",
+        ),
+        ({"status": "refused", "refusal": None}, "RecordError", "without the name of its refusal"),
+        ({"status": "failed", "error": "panic: boom"}, "EngineFailure", "panic: boom"),
+        ({"status": "timed_out", "error": "the graph's wall limit"}, "TimedOut", "wall limit"),
+        ({"status": "started"}, "RecordError", "status 'started'"),
+    ],
+)
+def test_a_record_with_other_run_fields_checks_or_loops_refuses_its_graph(
+    split, tree, glb, stand_in, tmp_path, change, reason, match
+):
+    """Review finding M5 (and M2): every record is checked against the command this back-end ran (run fields), the
+    contract (``loops`` of the generated graph, the engine's ``checks``, a named refusal); one bad record refuses its
+    graph by name and nothing else."""
+    sm, store = tree
+    _, records = recorded("one_loop.json.gz")
+    fields = ("H", "Hdag")
+    recs = class_records(sm, store, fields)
+    clean = backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="clean")
+    clean.prepare_many(recs, sm)
+    first = sorted((k for k, d in clean.outcomes[fields].items() if d), key=repr)[0]
+    victim = dot_key(
+        next((clean.workdir / "sets").glob(f"*/dots/{clean.outcomes[fields][first][0].id}.dot")).read_text()
+    )
+    changed = dict(records)
+    changed[victim] = {k: v for k, v in {**records[victim], **change}.items() if v is not None or k == "refusal"}
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], changed, name="changed")
+    with pytest.raises(glb.IncompleteClass, match=re.escape(reason)) as info:
+        backend.prepare_many(recs, sm)
+    (bad,) = info.value.graphs
+    assert match in bad[2][0].detail and bad[2][0].reason == reason
+    good = [r for r in recs if r.key != bad[1] and r.name != bad[1]]
+    assert good and len(backend.prepare_many(good, sm)) == len(good)
+
+
+def test_translation_errors_and_dying_or_hanging_workers_refuse_one_graph(
+    split, tree, glb, stand_in, tmp_path, monkeypatch
+):
+    """Review findings M3 (a translator refusal refuses its graph, never drops the diagram), B2 (any error of one
+    record refuses that graph, never the batch) and M7 (a translation worker that dies, as a crash of native code
+    would, or hangs is stopped by the watchdog and refuses its graph): four diagrams of ``H Hdag`` with four different
+    faults, the other graphs served with the package's values."""
+    sm, store = tree
+    _, records = recorded("one_loop.json.gz")
+    fields = ("H", "Hdag")
+    recs = class_records(sm, store, fields)
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], records, processes=3, worker_timeout=3)
+    original = backend.translate
+    faults = {}
+
+    def faulty(record, diagram):
+        how = faults.get(record["id"])
+        if how == "refusal":
+            from hepkit_renorm.extraction import TranslationError
+
+            raise TranslationError("a refusal of the translator")
+        if how == "error":
+            raise ValueError("predefined tensor f requires three equal adjoint ports")
+        if how == "die":
+            os._exit(9)
+        if how == "hang":
+            time.sleep(600)
+        return original(record, diagram)
+
+    probe = backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="probe")
+    probe.prepare_many(recs, sm)
+    keys = sorted((k for k, d in probe.outcomes[fields].items() if d), key=repr)[:4]
+    ids = [probe.outcomes[fields][k][0].id for k in keys]
+    faults.update(zip(ids, ["refusal", "error", "die", "hang"]))
+    monkeypatch.setattr(backend, "translate", faulty)
+    with pytest.raises(glb.IncompleteClass) as info:
+        backend.prepare_many(recs, sm)
+    got = {o.id: o.reason for _, _, os_ in info.value.graphs for o in os_}
+    assert got == dict(zip(ids, ["TranslationError", "ValueError", "WorkerDied", "WorkerTimeout"]))
+    good = [r for r in recs if r.key not in keys]
+    assert good and any(pg.data for pg in backend.prepare_many(good, sm))
+
+
+def test_a_hanging_binary_is_stopped_and_its_graph_recorded_failed(split, tree, glb, stand_in, tmp_path):
+    """Review finding M7: a graph on which the binary hangs (the stand-in never ends it) is stopped by the watchdog
+    (no progress in the journals for ``graph_timeout`` seconds), the binary is started again with ``--resume``, hangs
+    on its second attempt, and the third start records it ``failed`` ("no record after 2 attempts", the contract's
+    rule); its graph is refused, the others are served; a crashing binary is started again the same way."""
+    sm, store = tree
+    _, records = recorded("one_loop.json.gz")
+    fields = ("H", "Hdag")
+    recs = class_records(sm, store, fields)
+    probe = backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="probe")
+    probe.prepare_many(recs, sm)
+    keys = sorted((k for k, d in probe.outcomes[fields].items() if d), key=repr)
+    dots = {
+        o.id: p
+        for o in (probe.outcomes[fields][k][0] for k in keys[:2])
+        for p in (probe.workdir / "sets").glob(f"*/dots/{o.id}.dot")
+    }
+    hang, crash = (dot_key(p.read_text()) for p in dots.values())
+    t0 = time.time()
+    backend = backend_for(
+        glb,
+        tree,
+        stand_in,
+        tmp_path,
+        [fields],
+        records,
+        name="hang",
+        behaviour={hang: "hang", crash: "crash"},
+        graph_timeout=2,
+    )
+    with pytest.raises(glb.IncompleteClass) as info:
+        backend.prepare_many(recs, sm)
+    assert time.time() - t0 < 120
+    outcomes = {o.id: o for _, _, os_ in info.value.graphs for o in os_}
+    assert sorted(o.reason for o in outcomes.values()) == ["EngineFailure", "EngineFailure"]
+    assert all("no record after 2 attempts" in o.detail for o in outcomes.values())
+    assert backend.statistics["stalled"] >= 2
+    good = [r for r in recs if r.key not in keys[:2]]
+    assert good and any(pg.data for pg in backend.prepare_many(good, sm))
+
+
+def test_resume_does_not_depend_on_the_number_of_processes(split, tree, glb, stand_in, tmp_path):
+    """Review finding M6: graph sets live in ``<workdir>/sets/<label>`` named by their ids only. A run with three
+    processes, then a run with one process in the same work directory: no binary call, the same values; a set left
+    unfinished (its journal without ``finished``) is the only one run again, with ``--resume``, by a run with two
+    processes."""
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    sm, store = tree
+    _, records = recorded("one_loop.json.gz")
+    classes = [("H", "Hdag"), ("G", "Q", "Qbar")]
+    fp = Fingerprinter(sm, dimension=6, seed=3)
+
+    def values(backend):
+        out = {}
+        for fields in classes:
+            recs = class_records(sm, store, fields)
+            smp = fp.samples(list(fields), 2)
+            for pg in backend.prepare_many(recs, sm):
+                lau = backend.evaluate(pg, fp, smp)
+                out[(fields, pg.graph.key)] = {rk: lau.coefficient(*rk).tolist() for rk in lau.coefficients}
+        return out
+
+    first = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=3)
+    v1 = values(first)
+    calls = len(stand_in.calls())
+    assert calls >= 2 and first.statistics["chunks"] == 3
+    again = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=1)
+    assert values(again) == v1 and len(stand_in.calls()) == calls
+    journal = sorted((tmp_path / "work" / "sets").glob("*/records.jsonl.journal"))[0]
+    journal.write_text("".join(x + "\n" for x in journal.read_text().splitlines() if '"finished"' not in x))
+    third = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=2)
+    assert values(third) == v1
+    new = stand_in.calls()[calls:]
+    assert len(new) == 1 and new[0].count("import graphs") == 1 and journal.parent.name in new[0]
+    assert "--resume" in new[0]
+
+
+def test_a_cached_value_is_not_taken_under_another_gammaloop_id(split, tree, glb, stand_in, tmp_path):
+    """Gate item (iv): the cache identity holds the binary's ``GAMMALOOP_ID`` (and the written model and settings):
+    a value put under one id is a miss under another, a hit under the same."""
+    from hepkit_renorm.class_results import ClassComputer, ResultCache
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    sm, store = tree
+    _, records = recorded("one_loop.json.gz")
+    fields = ("H", "Hdag")
+    fp = Fingerprinter(sm, dimension=6, seed=3)
+    cache = ResultCache(tmp_path / "cache")
+    a = backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="a", gammaloop_id="id-A")
+    computer = ClassComputer(sm, store, 1, backend=a)
+    _, recs = computer.records(fields)
+    smp = computer.samples(fp, fields, 2)
+    values = [(pg.graph, a.evaluate(pg, fp, smp)) for pg in a.prepare_many(recs, sm)]
+    graph, lau = next((g, v) for g, v in values if any(np.any(c) for c in v.coefficients.values()))
+    key_a = ResultCache.key(graph, a, fp, smp)
+    cache.put(key_a, lau, graph.name)
+    b = backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="b", gammaloop_id="id-B")
+    assert a.gammaloop_id == "id-A" and b.gammaloop_id == "id-B" and "id-A" in a.cache_id and "id-B" in b.cache_id
+    assert glb.SETTINGS and a.settings_sha256[:8] in a.cache_id
+    key_b = ResultCache.key(graph, b, fp, smp)
+    assert key_a != key_b and cache.get(key_b, fp, smp.n) is None
+    hit = cache.get(key_a, fp, smp.n)
+    assert hit is not None
+    assert all(np.array_equal(hit.coefficient(*rk), lau.coefficient(*rk)) for rk in lau.coefficients)
+    again = b.evaluate(b.prepare(graph, sm), fp, smp)  # the same records under the other id: the same value
+    assert all(np.array_equal(again.coefficient(*rk), lau.coefficient(*rk)) for rk in lau.coefficients)
+
+
+def test_read_records_and_record_problem(glb, tmp_path):
+    from hepkit_renorm.gammaloop_backend import read_records, record_problem
+
+    path = tmp_path / "records.jsonl"
+    checks = dict.fromkeys(glb.CHECK_FLAGS, False)
+    ok = dict(_BASE, id="a", status="ok", gammaloop_id="X", loops=1, keys=[], legs=[], checks=checks)
+    path.write_text(json.dumps(ok) + "\n" + '{"id": "b", "sta')  # a last line cut by a crash
+    records, finished = read_records(path, ["a", "b"])
+    assert list(records) == ["a"] and not finished
+    Path(f"{path}.journal").write_text(json.dumps({"event": "finished"}) + "\n")
+    assert read_records(path, ["a"])[1]
+    assert record_problem(ok, "X", 1) is None
+    assert "of binary 'X', not 'Y'" in record_problem(ok, "Y", 1)
+    assert "schema" in record_problem(dict(ok, schema="other"), "X", 1)
+    refused = dict(_BASE, id="a", status="refused", refusal="SplitLimit", gammaloop_id="X", loops=1)
+    assert record_problem(refused, "X", 1) is None
+    assert record_problem({k: v for k, v in ok.items() if k != "depth_margin"}, "X", 1) is None  # before v10
+
+
+def test_watched_map_contains_errors_deaths_and_hangs(glb):
+    """The watchdog of the worker processes (:func:`watched_map`): an exception, a dying worker and a hanging job are
+    each that job's outcome; the other jobs end normally, in order."""
+
+    def job(x):
+        if x == "error":
+            raise KeyError("k")
+        if x == "die":
+            os._exit(4)
+        if x == "hang":
+            time.sleep(600)
+        return x * 2
+
+    t0 = time.time()
+    out = glb.watched_map(job, ["a", "error", "die", "b", "hang", "c"], 2, 3)
+    assert time.time() - t0 < 60
+    assert [s for s, _ in out] == ["ok", "error", "died", "ok", "timeout", "ok"]
+    assert out[0][1] == "aa" and out[5][1] == "cc" and out[1][1].startswith("KeyError") and "exit code 4" in out[2][1]
+
+
+def test_registration_factory_and_refusals(glb, tree, stand_in, tmp_path):
+    """Importing the module registers the back-end; the driver's factory builds it on ``<output>/gammaloop`` with the
+    driver's workers and every class of ghost number 0 and 1 as one batch; it refuses a run without a binary and a
+    model with three families."""
+    from hepkit_renorm import builtin_model, driver
+    from hepkit_renorm.classes import leg_classes
+    from hepkit_renorm.driver import RunOptions, RunOptionsError
+
+    assert "gammaloop" in driver.LOOP_BACKENDS
+    sm, store = tree
+    stand_in.serve({}, "factory")
+    options = RunOptions(output=tmp_path, loop_backend="gammaloop", gammaloop=stand_in.binary, processes=3)
+    backend = driver.loop_backend_factory(options)(sm, store, 1, options)
+    assert isinstance(backend, glb.GammaLoopBackend) and backend.workdir == (tmp_path / "gammaloop").resolve()
+    assert backend.processes == 3 and backend.cache_id.startswith("GammaLoopBackend:factory:")
+    assert set(backend.batch) == {tuple(c.fields) for g in (0, 1) for c in leg_classes(sm, g)}
+    with pytest.raises(RunOptionsError, match="needs the GammaLoop binary"):
+        driver.LOOP_BACKENDS["gammaloop"](sm, store, 1, RunOptions(output=tmp_path, loop_backend="gammaloop"))
+    sm3 = builtin_model("sm")
+    with pytest.raises(RunOptionsError, match="one family"):
+        driver.LOOP_BACKENDS["gammaloop"](
+            sm3, None, 1, RunOptions(output=tmp_path, loop_backend="gammaloop", gammaloop=stand_in.binary)
+        )
+
+
+# ---------------------------------------------------------------------------------------------- the binary (G0)
+needs_binary = pytest.mark.skipif(BINARY is None, reason="HEPKIT_RENORM_GAMMALOOP (a GammaLoop binary) is not set")
+
+
+@needs_binary
+def test_g0_classes_through_the_binary(split, tree, glb, tmp_path):
+    """Gate item (i): the eleven classes of scout_swap 5.2 and the six classes with mixed groups of rule alpha
+    (:data:`MIXED_CLASSES`) through the binary, all component tuples, every graph and key against the package's
+    back-end, under a watchdog (a hang fails the run with a traceback)."""
+    sm, store = tree
+    classes = G0_CLASSES + MIXED_CLASSES
+    faulthandler.dump_traceback_later(int(os.environ.get("HEPKIT_RENORM_WATCHDOG", "7200")), exit=True)
+    try:
+        backend = glb.GammaLoopBackend(sm, store, BINARY, tmp_path, processes=PROCESSES, classes=classes)
+        compared, nonzero, failures = compare(backend, sm, store, classes, PROCESSES)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+    assert not failures, failures[:5]
+    # a graph served as zero (no generated diagram) is compared with the package's value like every other graph
+    assert nonzero > 0 and not backend.incomplete() and backend.statistics["not_ok_diagrams"] == 0
+    assert backend.statistics["diagrams"] > 0
+
+
+@needs_binary
+def test_quark_gluon_vertex_ratio_through_the_binary(split, tree, glb, tmp_path):
+    """The non-abelian over the abelian one-loop graph of the ``G D Dbar`` vertex through the binary is
+    ``(3/2) C_A / (C_F - C_A/2) = -27`` on every sample (the colour convention of the writer, Idenso and the
+    translator together)."""
+    from hepkit_renorm.class_results import ClassComputer
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    sm, store = tree
+    fields = ("G", "D", "Dbar")
+    backend = glb.GammaLoopBackend(sm, store, BINARY, tmp_path, processes=PROCESSES, classes=[fields])
+    computer = ClassComputer(sm, store, 1, backend=backend, processes=PROCESSES)
+    fp = Fingerprinter(sm, dimension=6, seed=5)
+    res = computer.compute(fields, fp, computer.samples(fp, fields, 3))
+    _, recs = computer.records(fields)
+    kinds = {}
+    for rec, graph in zip(recs, res.graphs):
+        lines = sorted(
+            "G" if "G" in p.fields else "D" if set(p.fields) == {"D", "Dbar"} else "other" for p in rec.propagators
+        )
+        if lines == ["D", "G", "G"]:
+            kinds["non-abelian"] = graph.laurent.coefficient(0, 1)
+        elif lines == ["D", "D", "G"]:
+            kinds["abelian"] = graph.laurent.coefficient(0, 1)
+    assert set(kinds) == {"non-abelian", "abelian"}
+    p = fp.field.p
+    assert np.all(kinds["abelian"] % p)
+    assert np.array_equal(kinds["non-abelian"] % p, (-27 * kinds["abelian"]) % p)
