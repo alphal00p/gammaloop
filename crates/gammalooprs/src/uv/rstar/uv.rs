@@ -114,6 +114,9 @@ impl<'a> MassiveUvEvaluator<'a> {
                 )
             },
         )?;
+        // After `catch_all` (the p-only must-error stays first), before the
+        // decorated graph, the cache lookup or the forest.
+        crate::uv::lorentz::ensure_conventional(&self.settings, "MassiveUvEvaluator::counterterm")?;
 
         let graph = self.decorated_graph(&call.argument, insertions)?;
         let support = &call.argument.remaining;

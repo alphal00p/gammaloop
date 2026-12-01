@@ -1,5 +1,6 @@
 //! Complete original-forest quotients grouped before physical integration.
 
+use crate::uv::lorentz::ensure_conventional;
 use std::{
     sync::{
         Arc, LazyLock,
@@ -278,6 +279,7 @@ impl PhysicalUvGroup {
     /// member's external frame. Any supplied projector and branch weights are
     /// already included. The caller still owns the final minus sign and K.
     pub fn integrate(&self, vakint: &Vakint, uv_settings: &UVgenerationSettings) -> Result<Atom> {
+        ensure_conventional(uv_settings, "PhysicalUvGroup::integrate")?;
         ensure!(
             self.representative.key.settings.as_ref()
                 == serde_json::to_string(&uv_settings.vakint)?,
