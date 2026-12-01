@@ -472,23 +472,40 @@ fn map_to_vakint(momenta: &[(usize, Atom)], contracted: Atom, open_slots: bool) 
             .map(|(_, momentum)| momentum.clone())
     };
     let unknown = std::cell::Cell::new(None);
+    // Each pair of edges' dot is built (and normalised: `dot` is linear) once
+    // and reused at every occurrence: the same atom as building it there.
+    let mut dots = std::collections::HashMap::<(i64, i64), Atom>::new();
     let mapped = contracted.replace_map(|part, _, out| {
         let AtomView::Fun(function) = part else {
             return;
         };
         // idenso writes a contracted pair as `g(Q(e, mink(D)), Q(f, mink(D)))`
         // (`AlgebraContraction::Fully`) or `dot(..)` of the same arguments.
-        let symbol = function.get_symbol();
-        let name = symbol.get_name();
-        if (name != names::METRIC && name != "spenso::dot") || function.get_nargs() != 2 {
+        if function.get_nargs() != 2 {
             return;
         }
-        let args = function.iter().collect::<Vec<_>>();
-        let (Some(a), Some(b)) = (bare_momentum(args[0]), bare_momentum(args[1])) else {
+        let symbol = function.get_symbol();
+        let name = symbol.get_name();
+        if name != names::METRIC && name != "spenso::dot" {
+            return;
+        }
+        let mut args = function.iter();
+        let (Some(a), Some(b)) = (
+            args.next().and_then(bare_momentum),
+            args.next().and_then(bare_momentum),
+        ) else {
             return;
         };
+        if let Some(dot) = dots.get(&(a, b)) {
+            **out = dot.clone();
+            return;
+        }
         match (lookup(a), lookup(b)) {
-            (Some(left), Some(right)) => **out = S.dot.call((&left, &right)),
+            (Some(left), Some(right)) => {
+                let dot = S.dot.call((&left, &right));
+                **out = dot.clone();
+                dots.insert((a, b), dot);
+            }
             _ => unknown.set(Some((a, b))),
         }
     });
@@ -1517,4 +1534,74 @@ fn evaluate_factorized_v1(
         contract_seconds,
         evaluate_seconds: started.elapsed().as_secs_f64(),
     })
+}
+
+#[cfg(test)]
+mod map_to_vakint_tests {
+    use super::*;
+
+    /// The former map of idenso's edge dots: one dot built at every
+    /// occurrence.
+    fn mapped_per_occurrence(momenta: &[(usize, Atom)], contracted: &Atom) -> Atom {
+        let lookup = |id: i64| {
+            momenta
+                .iter()
+                .find(|(edge, _)| *edge as i64 == id)
+                .map(|(_, momentum)| momentum.clone())
+        };
+        contracted.replace_map(|part, _, out| {
+            let AtomView::Fun(function) = part else {
+                return;
+            };
+            let symbol = function.get_symbol();
+            let name = symbol.get_name();
+            if (name != names::METRIC && name != "spenso::dot") || function.get_nargs() != 2 {
+                return;
+            }
+            let args = function.iter().collect::<Vec<_>>();
+            let (Some(a), Some(b)) = (bare_momentum(args[0]), bare_momentum(args[1])) else {
+                return;
+            };
+            if let (Some(left), Some(right)) = (lookup(a), lookup(b)) {
+                **out = S.dot.call((&left, &right));
+            }
+        })
+    }
+
+    /// Each edge pair's dot built once and reused gives the atom of building
+    /// it at every occurrence (repeated pairs, both orders, powers, sums,
+    /// both of idenso's spellings).
+    #[test]
+    fn memoised_edge_dots_equal_the_per_occurrence_map() {
+        crate::Vakint::initialize_vakint_symbols();
+        let q = symbolica::symbol!(names::MOMENTUM);
+        let mink = symbolica::function!(
+            symbolica::symbol!(names::MINK),
+            Atom::var(symbolica::symbol!("gammalooprs::dim"))
+        );
+        let edge = |e: i64| symbolica::function!(q, Atom::num(e), &mink);
+        let metric = symbolica::symbol!(names::METRIC);
+        let sdot = symbolica::symbol!("spenso::dot");
+        let g = |a: i64, b: i64| symbolica::function!(metric, edge(a), edge(b));
+        let d = |a: i64, b: i64| symbolica::function!(sdot, edge(a), edge(b));
+        let k = |i: i64| S.k.call(i);
+        let p = S.p.call(1);
+        let momenta = vec![
+            (0, p.clone()),
+            (1, k(1)),
+            (2, k(1) + &p),
+            (3, k(2) - k(1)),
+            (4, k(2) + Atom::num(2) * &p),
+        ];
+        let mut contracted = Atom::Zero;
+        for j in 0..30_i64 {
+            let (a, b) = (1 + j % 4, 1 + (j / 4) % 4);
+            contracted += Atom::num(j + 1)
+                * g(a, b).pow(Atom::num(1 + j % 3))
+                * d(b, a)
+                * (g(0, a) + Atom::num(j) * g(1, 1));
+        }
+        let mapped = map_to_vakint(&momenta, contracted.clone(), false).unwrap();
+        assert_eq!(mapped, mapped_per_occurrence(&momenta, &contracted));
+    }
 }

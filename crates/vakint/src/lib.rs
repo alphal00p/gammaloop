@@ -36,6 +36,8 @@ mod master_precision;
 pub mod matad;
 pub mod matad_numerics;
 pub mod p_integral;
+#[cfg(test)]
+mod request_build_tests;
 /// The p-integral stages as separate calls with captured boundaries
 /// ([`p_integral::stages`]).
 pub use p_integral::stages;
@@ -1218,6 +1220,215 @@ fn with_index_tail(head: AtomView) -> Result<Atom, VakintError> {
         builder = builder.add_arg(argument);
     }
     Ok(builder.add_arg(S.idx___).finish())
+}
+
+/// `target` with every function argument `idx___` replaced by the arguments
+/// `tail` (none: the argument disappears), as `replace_multiple` substitutes
+/// a matched sequence wildcard. `None` when `target` holds any other wildcard,
+/// or `idx___` other than as a whole function argument.
+fn substitute_index_tail(target: AtomView, tail: &[AtomView]) -> Option<Atom> {
+    let is_tail = |view: AtomView| matches!(view, AtomView::Var(v) if v.get_symbol() == S.idx___);
+    match target {
+        AtomView::Num(_) => Some(target.to_owned()),
+        AtomView::Var(v) => (v.get_symbol().get_wildcard_level() == 0).then(|| target.to_owned()),
+        AtomView::Fun(function) => {
+            if function.get_symbol().get_wildcard_level() > 0 {
+                return None;
+            }
+            let mut builder = FunctionBuilder::new(function.get_symbol());
+            for argument in function.iter() {
+                if is_tail(argument) {
+                    for index in tail {
+                        builder = builder.add_arg(*index);
+                    }
+                } else {
+                    builder = builder.add_arg(&substitute_index_tail(argument, tail)?);
+                }
+            }
+            Some(builder.finish())
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            Some(substitute_index_tail(base, tail)?.pow(substitute_index_tail(exponent, tail)?))
+        }
+        AtomView::Mul(product) => {
+            let mut factors = Vec::new();
+            for factor in product.iter() {
+                factors.push(substitute_index_tail(factor, tail)?);
+            }
+            Some(Atom::mul_many(factors.iter().map(|f| f.as_view())))
+        }
+        AtomView::Add(sum) => {
+            let mut terms = Vec::new();
+            for term in sum.iter() {
+                terms.push(substitute_index_tail(term, tail)?);
+            }
+            Some(Atom::add_many(terms.iter().map(|t| t.as_view())))
+        }
+    }
+}
+
+/// `numerator.replace_multiple(rules)` (each source and target as a pattern)
+/// without the pattern machinery, for the shape of the numerator
+/// substitutions the matchers build ([`with_index_tail`]): every source
+/// `f(c_1, .., c_m, idx___)` of a symbol without symmetry or linearity, its
+/// literal arguments `c_i` free of wildcards; every target free of wildcards
+/// except `idx___` as a whole function argument; no two sources of one symbol
+/// whose literal arguments are a prefix of one another (where the result of
+/// `replace_multiple` would depend on the order of the rules). A call
+/// `f(c_1, .., c_m, t..)` becomes its target with `idx___` replaced by the
+/// tail `t..`; every other subexpression is walked as `replace_multiple`
+/// walks it (a replaced call is not entered, functions' arguments are); the
+/// result is normalised once, as there: the same atom, without a pattern
+/// match at every subexpression (minutes on a five-loop numerator). `None`
+/// for any other shape (the caller then uses `replace_multiple`).
+fn replace_index_tail_heads(numerator: AtomView, rules: &[(Atom, Atom)]) -> Option<Atom> {
+    struct Head {
+        symbol: Symbol,
+        literals: Vec<Atom>,
+        target: Atom,
+    }
+    let wildcard_free = |view: AtomView| {
+        let mut free = true;
+        view.visitor(&mut |part| {
+            match part {
+                AtomView::Var(v) if v.get_symbol().get_wildcard_level() > 0 => free = false,
+                AtomView::Fun(f) if f.get_symbol().get_wildcard_level() > 0 => free = false,
+                _ => {}
+            }
+            free
+        });
+        free
+    };
+    let mut heads = Vec::with_capacity(rules.len());
+    for (source, target) in rules {
+        let AtomView::Fun(function) = source.as_view() else {
+            return None;
+        };
+        let symbol = function.get_symbol();
+        if symbol.get_wildcard_level() > 0
+            || symbol.is_symmetric()
+            || symbol.is_antisymmetric()
+            || symbol.is_cyclesymmetric()
+            || symbol.is_linear()
+        {
+            return None;
+        }
+        let arguments = function.iter().collect::<Vec<_>>();
+        let (last, literals) = arguments.split_last()?;
+        if !matches!(last, AtomView::Var(v) if v.get_symbol() == S.idx___)
+            || !literals.iter().all(|literal| wildcard_free(*literal))
+        {
+            return None;
+        }
+        let _ = substitute_index_tail(target.as_view(), &[])?;
+        heads.push(Head {
+            symbol,
+            literals: literals.iter().map(|literal| literal.to_owned()).collect(),
+            target: target.clone(),
+        });
+    }
+    for (i, a) in heads.iter().enumerate() {
+        for b in &heads[i + 1..] {
+            let n = a.literals.len().min(b.literals.len());
+            if a.symbol == b.symbol && a.literals[..n] == b.literals[..n] {
+                return None;
+            }
+        }
+    }
+    // Every rule the identity (`f(c.., idx___) -> f(c.., idx___)`, e.g. the
+    // second matching of an already canonical numerator): `replace_multiple`
+    // rebuilds the same tree and normalises it, which returns a normalised
+    // atom (every numerator here is one) unchanged.
+    if rules.iter().all(|(source, target)| source == target) {
+        return Some(numerator.to_owned());
+    }
+    // The image of one call `f(c.., t..)`, cached per rule and tail.
+    let call_image = |function: symbolica::atom::representation::FunView<'_>,
+                      images: &mut HashMap<(usize, Vec<Atom>), Atom>|
+     -> Option<Option<Atom>> {
+        let symbol = function.get_symbol();
+        for (index, head) in heads.iter().enumerate() {
+            if head.symbol != symbol || function.get_nargs() < head.literals.len() {
+                continue;
+            }
+            let mut arguments = function.iter();
+            if !head
+                .literals
+                .iter()
+                .all(|literal| arguments.next().is_some_and(|a| a == literal.as_view()))
+            {
+                continue;
+            }
+            let key = (index, arguments.map(|a| a.to_owned()).collect::<Vec<_>>());
+            if let Some(image) = images.get(&key) {
+                return Some(Some(image.clone()));
+            }
+            let tail = key.1.iter().map(|a| a.as_view()).collect::<Vec<_>>();
+            let image = substitute_index_tail(head.target.as_view(), &tail)?;
+            images.insert(key, image.clone());
+            return Some(Some(image));
+        }
+        Some(None)
+    };
+    // The replacement of one subexpression, normalised (`replace_map`).
+    let replace = |view: AtomView,
+                   images: &mut HashMap<(usize, Vec<Atom>), Atom>,
+                   refused: &mut bool|
+     -> Atom {
+        view.replace_map(|part, _, out| {
+            if let AtomView::Fun(function) = part {
+                match call_image(function, images) {
+                    Some(Some(image)) => **out = image,
+                    Some(None) => {}
+                    None => *refused = true,
+                }
+            }
+        })
+    };
+    let head_symbols = heads.iter().map(|head| head.symbol).collect::<Vec<_>>();
+    let mut images = HashMap::<(usize, Vec<Atom>), Atom>::new();
+    // A small sum or function call that holds a call to replace (a factor
+    // `Σ c dot(k(i), k(j))` of a five-loop numerator, repeated in most of its
+    // hundreds of thousands of terms) is replaced and normalised once and
+    // reused: normalising the whole tree around a normalised subexpression
+    // gives the same atom as normalising it around the raw replacement.
+    const SUBTREE_BYTES: usize = 1 << 16;
+    let mut subtrees = HashMap::<Atom, Atom>::new();
+    let mut refused = false;
+    let replaced = numerator.replace_map(|part, _, out| {
+        match part {
+            AtomView::Fun(function) => match call_image(function, &mut images) {
+                Some(Some(image)) => {
+                    **out = image;
+                    return;
+                }
+                Some(None) => {}
+                None => {
+                    refused = true;
+                    return;
+                }
+            },
+            AtomView::Add(_) => {}
+            _ => return,
+        }
+        if part.get_byte_size() > SUBTREE_BYTES
+            || !head_symbols
+                .iter()
+                .any(|symbol| part.contains_symbol(*symbol))
+        {
+            return;
+        }
+        let key = part.to_owned();
+        if let Some(image) = subtrees.get(&key) {
+            **out = image.clone();
+            return;
+        }
+        let image = replace(part, &mut images, &mut refused);
+        **out = image.clone();
+        subtrees.insert(key, image);
+    });
+    (!refused).then_some(replaced)
 }
 
 /// Attach the `idx___` index tail to every canonical loop momentum `k(i)`.
@@ -3584,13 +3795,41 @@ impl VakintTerm {
             })
             .collect::<Vec<_>>();
         let one_substitution_pattern = vk_parse!("1").unwrap().to_pattern();
-        new_numerator = new_numerator.replace_multiple(
-            casted_replacement_rules
-                .iter()
-                .map(|(source, target)| Replacement::new(source.to_owned(), target.to_owned()))
-                .collect::<Vec<_>>()
-                .as_slice(),
-        );
+        let phase = p_integral::phases::start();
+        let rules = replacement_rules
+            .numerator_substitutions
+            .iter()
+            .map(|(source, target)| (source.clone(), target.clone()))
+            .collect::<Vec<_>>();
+        let direct = replace_index_tail_heads(new_numerator.as_view(), &rules);
+        let route = if direct.is_some() {
+            "direct"
+        } else {
+            "patterns"
+        };
+        new_numerator = match direct {
+            Some(replaced) => replaced,
+            None => new_numerator.replace_multiple(
+                casted_replacement_rules
+                    .iter()
+                    .map(|(source, target)| Replacement::new(source.to_owned(), target.to_owned()))
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+            ),
+        };
+        if let Some(started) = phase {
+            p_integral::phases::report(
+                &format!(
+                    "front.numerator_substitutions route={route} rules={} identities={}",
+                    rules.len(),
+                    rules
+                        .iter()
+                        .filter(|(source, target)| source == target)
+                        .count()
+                ),
+                started.elapsed(),
+            );
+        }
 
         // If there is no casted_replacement_rules, this means that there was no canonization rule for the numerator, so we must manually set loop momenta to 1.
         // if casted_replacement_rules.len() == 0 {
@@ -3793,7 +4032,37 @@ impl VakintTerm {
         Ok(())
     }
 
+    /// The vectors `k(i, ..)` and `p(i, ..)` of `numerator` that carry one
+    /// index: every subexpression that the pattern `vec_(id_, idx_)` (a
+    /// function of two arguments, the first a number) matches with `vec_`
+    /// vakint's `k` or `p`, as `(name, i)`. One walk of the expression
+    /// instead of a pattern match at every subexpression (the numerator of a
+    /// five-loop gluon row holds GBs); the same set
+    /// ([`Self::identify_vectors_in_numerator_by_pattern`]).
     pub fn identify_vectors_in_numerator(
+        numerator: AtomView,
+    ) -> Result<Vec<(String, i64)>, VakintError> {
+        let mut vectors = HashSet::new();
+        numerator.visitor(&mut |part| {
+            if let AtomView::Fun(function) = part
+                && function.get_nargs() == 2
+                && (function.get_symbol() == S.k || function.get_symbol() == S.p)
+                && let Some(id @ AtomView::Num(_)) = function.iter().next()
+            {
+                vectors.insert((
+                    function.get_symbol().get_stripped_name().into(),
+                    get_integer_from_atom(id).unwrap(),
+                ));
+            }
+            true
+        });
+        Ok(vectors.into_iter().collect::<Vec<_>>())
+    }
+
+    /// [`Self::identify_vectors_in_numerator`] by the pattern match (the
+    /// former implementation; the reference of the tests).
+    #[cfg(test)]
+    pub(crate) fn identify_vectors_in_numerator_by_pattern(
         numerator: AtomView,
     ) -> Result<Vec<(String, i64)>, VakintError> {
         let mut vectors = HashSet::new();
@@ -5427,20 +5696,32 @@ impl VakintExpression {
         let topology_pattern = topology.to_pattern();
         let topology_power_pattern = topology.pow(Atom::var(S.n_)).to_pattern();
 
-        // An ordered set keeps the term order independent of hash seeds, so
-        // repeated evaluations issue identically ordered native requests.
+        // The shape every record produces (each summand one top-level
+        // `topo(x)` factor) is grouped in one pass over the summands; any
+        // other shape takes the pattern walk below.
         let phase = p_integral::phases::start();
-        let topo_variables = input
-            .pattern_match(&topology_pattern, None, None)
-            .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
-            .collect::<std::collections::BTreeSet<_>>();
-        p_integral::phases::end("front.split.topologies", phase);
+        let grouped = Self::group_by_top_level_topology(input);
+        p_integral::phases::end("front.split.top_level", phase);
+        let grouped = match grouped {
+            Some(grouped) => grouped,
+            None => {
+                // An ordered set keeps the term order independent of hash seeds, so
+                // repeated evaluations issue identically ordered native requests.
+                let phase = p_integral::phases::start();
+                let topo_variables = input
+                    .pattern_match(&topology_pattern, None, None)
+                    .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
+                    .collect::<std::collections::BTreeSet<_>>();
+                p_integral::phases::end("front.split.topologies", phase);
 
-        let topo_variables = topo_variables.iter().collect::<Vec<_>>();
-        let phase = p_integral::phases::start();
-        let grouped = Self::group_by_topology(input, &topo_variables)
-            .unwrap_or_else(|| input.coefficient_list::<i8>(&topo_variables));
-        p_integral::phases::end("front.split.group", phase);
+                let topo_variables = topo_variables.iter().collect::<Vec<_>>();
+                let phase = p_integral::phases::start();
+                let grouped = Self::group_by_topology(input, &topo_variables)
+                    .unwrap_or_else(|| input.coefficient_list::<i8>(&topo_variables));
+                p_integral::phases::end("front.split.group", phase);
+                grouped
+            }
+        };
         let mut identify = std::time::Duration::ZERO;
         for (integral, numerator) in grouped {
             if integral == Atom::num(1) {
@@ -5463,6 +5744,83 @@ impl VakintExpression {
         p_integral::phases::report("front.split.identify_vectors", identify);
 
         Ok(res)
+    }
+
+    /// [`Self::group_by_topology`] of the topologies that the pattern
+    /// `topo(props_)` finds in `input`, computed without that pattern walk
+    /// (which visits every subexpression of every numerator: tens of minutes
+    /// on a five-loop gluon row), for the shape every record produces: each
+    /// summand is `topo(x)` or a product with exactly one factor `topo(x)`
+    /// (one argument, itself free of `topo`), and no other factor holds a
+    /// `topo` anywhere. Then the topologies the pattern finds are exactly
+    /// these top-level factors, and the result is the same list: same keys,
+    /// same order (descending, as the ordered set's), the same sums built the
+    /// same way, zero sums dropped. Any other shape returns `None` and the
+    /// caller takes the pattern walk (which also produces the errors).
+    fn group_by_top_level_topology(input: AtomView) -> Option<Vec<(Atom, Atom)>> {
+        use symbolica::atom::AtomCore;
+        let is_topo = |a: AtomView| matches!(a, AtomView::Fun(f) if f.get_symbol() == S.topo);
+        let single = |a: AtomView| match a {
+            AtomView::Fun(f) if f.get_nargs() == 1 => {
+                !f.iter().next().is_some_and(|x| x.contains_symbol(S.topo))
+            }
+            _ => false,
+        };
+        let mut groups = std::collections::BTreeMap::<Atom, Vec<Atom>>::new();
+        let mut place = |term: AtomView| -> Option<()> {
+            if is_topo(term) {
+                if !single(term) {
+                    return None;
+                }
+                groups
+                    .entry(term.to_owned())
+                    .or_default()
+                    .push(Atom::num(1));
+                return Some(());
+            }
+            let AtomView::Mul(product) = term else {
+                return None;
+            };
+            let mut topo = None;
+            let mut rest = Vec::new();
+            for factor in product.iter() {
+                if is_topo(factor) {
+                    if !single(factor) || topo.replace(factor).is_some() {
+                        return None;
+                    }
+                } else if factor.contains_symbol(S.topo) {
+                    return None;
+                } else {
+                    rest.push(factor);
+                }
+            }
+            let topo = topo?;
+            let coefficient = if rest.is_empty() {
+                Atom::num(1)
+            } else {
+                Atom::mul_many(rest)
+            };
+            groups.entry(topo.to_owned()).or_default().push(coefficient);
+            Some(())
+        };
+        match input {
+            AtomView::Add(sum) => {
+                for term in sum.iter() {
+                    place(term)?;
+                }
+            }
+            term => place(term)?,
+        }
+        Some(
+            groups
+                .into_iter()
+                .rev()
+                .filter_map(|(topo, terms)| {
+                    let coefficient = Atom::add_many(terms);
+                    (!coefficient.is_zero()).then_some((topo, coefficient))
+                })
+                .collect(),
+        )
     }
 
     /// `coefficient_list` over the topology variables in one pass, for the
@@ -8149,7 +8507,7 @@ Evaluated (n_loops=1, mu_r=1) :
             return [None, None];
         };
         let symbol = function.get_symbol();
-        if function.get_nargs() != 2 || !Self::is_dot_notation_vector_head(symbol) {
+        if function.get_nargs() != 2 {
             return [None, None];
         }
         let mut arguments = function.iter();
@@ -8157,10 +8515,14 @@ Evaluated (n_loops=1, mu_r=1) :
         let unordered =
             symbol.is_symmetric() || symbol.is_antisymmetric() || symbol.is_cyclesymmetric();
         let is_number = |argument: AtomView| matches!(argument, AtomView::Num(_));
-        [
-            is_number(first).then_some(second),
-            (unordered && is_number(second)).then_some(first),
-        ]
+        let (first_binds, second_binds) = (is_number(first), unordered && is_number(second));
+        // the head test (symbol attributes and names) only where a number
+        // argument lets the pattern bind: a numerator's many scalar products
+        // `dot(k(i), k(j))` never reach it
+        if !(first_binds || second_binds) || !Self::is_dot_notation_vector_head(symbol) {
+            return [None, None];
+        }
+        [first_binds.then_some(second), second_binds.then_some(first)]
     }
 
     /// Whether `atom` contains an indexed vector ([`Self::indexed_vector_indices`])
