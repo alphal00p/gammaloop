@@ -25,7 +25,7 @@ use linnet::half_edge::involution::{Flow, HedgePair};
 use symbolica::graph::Graph as ColoredGraph;
 
 use gammaloop_integration_tests::{
-    CLIState, SERIAL_TEST_LOCK, clean_test, get_test_cli, get_tests_workspace_path, run_commands,
+    CLIState, SERIAL_TEST_LOCK, get_test_cli, run_commands, unique_test_workspace,
 };
 use symbolica::{
     atom::{Atom, AtomCore, AtomView},
@@ -118,12 +118,7 @@ fn count_graphs_in_processes(cli: &CLIState) -> (usize, Atom) {
 }
 
 fn setup_tth_select_cli(test_name: &str) -> Result<CLIState> {
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     run_commands(
         &mut cli,
         &[
@@ -139,12 +134,7 @@ fn setup_tth_select_cli(test_name: &str) -> Result<CLIState> {
 }
 
 fn setup_ddx_amplitude_select_cli(test_name: &str) -> Result<CLIState> {
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     run_commands(
         &mut cli,
         &[
@@ -160,12 +150,7 @@ fn setup_ddx_amplitude_select_cli(test_name: &str) -> Result<CLIState> {
 }
 
 fn setup_ddxg_raised_cut_select_cli(test_name: &str) -> Result<CLIState> {
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     run_commands(
         &mut cli,
         &[
@@ -615,19 +600,16 @@ fn selected_master_for_spec(
     ))
 }
 
-fn integrate_tth_low_stat(cli: &mut CLIState, workspace_name: &str) -> Result<()> {
-    integrate_tth_low_stat_for(cli, workspace_name, TTH_PROCESS_NAME, TTH_INTEGRAND_NAME)
+fn integrate_tth_low_stat(cli: &mut CLIState) -> Result<()> {
+    integrate_tth_low_stat_for(cli, TTH_PROCESS_NAME, TTH_INTEGRAND_NAME)
 }
 
 fn integrate_tth_low_stat_for(
     cli: &mut CLIState,
-    workspace_name: &str,
     process_name: &str,
     integrand_name: &str,
 ) -> Result<()> {
-    let workspace_path = get_tests_workspace_path()
-        .join(workspace_name)
-        .join("integration_workspace");
+    let workspace_path = cli.cli_settings.state.folder.join("integration_workspace");
     cli.run_command(&format!(
         "integrate -p {process_name} -i {integrand_name} --n-cores 1 --workspace-path {} --renderer tabled --batch-size 12 --no-stream-iterations --no-stream-updates --restart",
         workspace_path.display()
@@ -693,12 +675,8 @@ fn feyngen_str(
 fn closed_ghost_loops_preserve_statistics_weights() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     let test_name = "closed_ghost_loops_preserve_statistics_weights";
-    let mut cli = get_test_cli(
-        Some("sm_load.toml".into()),
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?
+        .into_cli(Some("sm_load.toml".into()), Some(test_name.to_string()))?;
     // The ghost bubble has one closed Grassmann minus and the external
     // fermion-ordering minus. Grouping the identical u/d bubbles keeps ratio1.
     assert_snapshot!(
@@ -723,12 +701,8 @@ fn closed_ghost_loops_preserve_statistics_weights() -> Result<()> {
 fn grouping_compares_numerators_only_under_equal_propagator_routing() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "grouping_compares_numerators_only_under_equal_propagator_routing";
-    let mut cli = get_test_cli(
-        Some("sm_load.toml".into()),
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?
+        .into_cli(Some("sm_load.toml".into()), Some(test_name.to_string()))?;
     // The two orientations of a charged G+/W+ loop have equal integrands under
     // the loop-momentum relabelling that preserves their propagators. Compared
     // at loop-basis positions carrying H and G+ propagators instead, their
@@ -756,7 +730,7 @@ fn grouping_compares_numerators_only_under_equal_propagator_routing() -> Result<
         )?;
         assert_eq!(total(&grouped), "175/6", "{grouping}: {grouped}");
     }
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
@@ -765,12 +739,7 @@ fn scalar_rescaling_cancels_the_charge_conjugate_pairs_that_sign_grouping_cancel
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name =
         "scalar_rescaling_cancels_the_charge_conjugate_pairs_that_sign_grouping_cancels";
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     cli.run_command("import model sm.json")?;
     // A d- and a u-quark triangle with couplings photon-gluon-gluon each
     // cancel against their reversed copy by charge conjugation (Furry): the
@@ -794,7 +763,7 @@ fn scalar_rescaling_cancels_the_charge_conjugate_pairs_that_sign_grouping_cancel
             "{grouping}"
         );
     }
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
@@ -802,12 +771,8 @@ fn scalar_rescaling_cancels_the_charge_conjugate_pairs_that_sign_grouping_cancel
 fn left_right_amplitude_symmetrization_permutes_bosons_across_states() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "left_right_amplitude_symmetrization_permutes_bosons_across_states";
-    let mut cli = get_test_cli(
-        Some("sm_load.toml".into()),
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?
+        .into_cli(Some("sm_load.toml".into()), Some(test_name.to_string()))?;
     // Tree-level g g > g g: the s, t and u channels and the contact graph,
     // each of unit weight when every leg is labelled.
     let process = "g g > g g | g QED==0 [{0}]";
@@ -861,7 +826,7 @@ fn left_right_amplitude_symmetrization_permutes_bosons_across_states() -> Result
         evaluate_overall_factor(factor.as_view()).expand(),
         Atom::num(-3)
     );
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
@@ -869,12 +834,8 @@ fn left_right_amplitude_symmetrization_permutes_bosons_across_states() -> Result
 fn amplitude_ghost_symmetrization_needs_the_external_fermion_opt_in() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "amplitude_ghost_symmetrization_needs_the_external_fermion_opt_in";
-    let mut cli = get_test_cli(
-        Some("sm_load.toml".into()),
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?
+        .into_cli(Some("sm_load.toml".into()), Some(test_name.to_string()))?;
     // Two tree-level attachments of opposite Grassmann sign. As on main,
     // identical external ghosts are permuted only with the external-fermion
     // opt-in, which also drops the external ordering sign.
@@ -903,7 +864,7 @@ fn amplitude_ghost_symmetrization_needs_the_external_fermion_opt_in() -> Result<
         feyngen_str(&mut cli, "amp", &format!("{process} {left_right} {opt_in}"), false)?,
         @"1 | 2 = 2"
     );
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
@@ -913,12 +874,7 @@ fn numerator_grouping_preserves_values_across_worker_counts() -> Result<()> {
     use gammaloop_api::{commands::inspect::Inspect, state::ProcessRef};
 
     let test_name = "numerator_grouping_preserves_values_across_worker_counts";
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     run_commands(
         &mut cli,
         &[
@@ -991,12 +947,7 @@ fn numerator_grouping_preserves_values_across_worker_counts() -> Result<()> {
 fn requested_master_basis_keeps_grouped_weight() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "requested_master_basis_keeps_grouped_weight";
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     run_commands(
         &mut cli,
         &[
@@ -1106,18 +1057,16 @@ fn requested_master_basis_keeps_grouped_weight() -> Result<()> {
             "{bases}: {error:?}"
         );
     }
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
 #[test]
 fn scalar_lu_generation_with_e2e_hack_compiles() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-    let mut cli = get_test_cli(
+    let mut cli = unique_test_workspace("scalar_lu_generation_with_e2e_hack")?.into_cli(
         Some("scalars_load.toml".into()),
-        get_tests_workspace_path().join("scalar_lu_generation_with_e2e_hack"),
         Some("scalar_lu_generation_with_e2e_hack".to_string()),
-        true,
     )?;
 
     (|| -> Result<()> {
@@ -1132,11 +1081,11 @@ fn scalar_lu_generation_with_e2e_hack_compiles() -> Result<()> {
 fn default_cross_section_dot_export_reimports_with_cut_inventories() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "default_cross_section_dot_export_reimports_with_cut_inventories";
-    let workspace = get_tests_workspace_path().join(test_name);
-    let export_dir = workspace.join("dot_export");
+    let workspace = unique_test_workspace(test_name)?;
+    let export_dir = workspace.path().join("dot_export");
     let mut cli = get_test_cli(
         Some("scalars_load.toml".into()),
-        workspace.join("state"),
+        workspace.path().join("state"),
         Some(test_name.to_string()),
         true,
     )?;
@@ -1184,7 +1133,7 @@ fn default_cross_section_dot_export_reimports_with_cut_inventories() -> Result<(
 
     // Splitting by initial states stays an explicit drawing export; import
     // refuses its runtime DOT instead of silently dropping the cuts.
-    let split_dir = workspace.join("split_dot_export");
+    let split_dir = workspace.path().join("split_dot_export");
     cli.run_command(&format!(
         "save dot {} --split-xs-by-initial-states",
         split_dir.display()
@@ -1201,23 +1150,18 @@ fn default_cross_section_dot_export_reimports_with_cut_inventories() -> Result<(
         format!("{split_error:?}").contains("does not carry canonical physical cuts"),
         "{split_error:?}"
     );
-    clean_test(&workspace);
+
     Ok(())
 }
 
 #[test]
 fn amplitude_standalone_export_reloads_and_evaluates() -> Result<()> {
-    let workspace = get_tests_workspace_path().join("amplitude_standalone_export");
-    let output_dir = workspace.join("standalone_export_check");
-    if workspace.exists() {
-        fs::remove_dir_all(&workspace)?;
-    }
+    let workspace = unique_test_workspace("amplitude_standalone_export")?;
+    let output_dir = workspace.path().join("standalone_export_check");
 
-    let mut cli = get_test_cli(
+    let mut cli = workspace.into_cli(
         Some("scalars_load.toml".into()),
-        workspace.clone(),
         Some("amplitude_standalone_export".to_string()),
-        true,
     )?;
     cli.run_command("set global kv global.generation.evaluator.store_atom=true")?;
     cli.run_command("generate amp scalar_1 > scalar_0 scalar_0 [{1}] --allowed-vertex-interactions V_3_SCALAR_022 V_3_SCALAR_122 -p triangle -i archive_eval")?;
@@ -1264,23 +1208,17 @@ fn amplitude_standalone_export_reloads_and_evaluates() -> Result<()> {
             .all(|value| value.re.is_finite() && value.im.is_finite())
     );
 
-    fs::remove_dir_all(workspace)?;
     Ok(())
 }
 
 #[test]
 fn cross_section_standalone_export_writes_archive_and_loader() -> Result<()> {
-    let workspace = get_tests_workspace_path().join("cross_section_standalone_export");
-    let output_dir = workspace.join("standalone_export_check");
-    if workspace.exists() {
-        fs::remove_dir_all(&workspace)?;
-    }
+    let workspace = unique_test_workspace("cross_section_standalone_export")?;
+    let output_dir = workspace.path().join("standalone_export_check");
 
-    let mut cli = get_test_cli(
+    let mut cli = workspace.into_cli(
         Some("sm_load.toml".into()),
-        workspace.clone(),
         Some("cross_section_standalone_export".to_string()),
-        true,
     )?;
     cli.run_command("set global kv global.generation.evaluator.store_atom=true")?;
     cli.run_command("generate xs z > d d~")?;
@@ -1363,7 +1301,6 @@ fn cross_section_standalone_export_writes_archive_and_loader() -> Result<()> {
         );
     }
 
-    fs::remove_dir_all(workspace)?;
     Ok(())
 }
 
@@ -1382,7 +1319,7 @@ fn select_tth_graph_before_generation_generates_and_integrates() -> Result<()> {
     assert_tth_generated_graph_count(&cli, 1)?;
     assert_eq!(tth_master_graph_names(&cli), vec![selected_master]);
 
-    integrate_tth_low_stat(&mut cli, test_name)?;
+    integrate_tth_low_stat(&mut cli)?;
     Ok(())
 }
 
@@ -1422,7 +1359,7 @@ fn select_tth_graph_after_generation_discards_and_regenerates() -> Result<()> {
     assert_tth_generated_graph_count(&cli, 1)?;
     assert_eq!(tth_master_graph_names(&cli), vec![selected_master]);
 
-    integrate_tth_low_stat(&mut cli, test_name)?;
+    integrate_tth_low_stat(&mut cli)?;
     Ok(())
 }
 
@@ -1466,7 +1403,6 @@ fn select_ddxg_graph_by_raised_cuts_before_generation_generates_and_integrates()
 
     integrate_tth_low_stat_for(
         &mut cli,
-        test_name,
         DDXG_RAISED_CUT_PROCESS_NAME,
         DDXG_RAISED_CUT_INTEGRAND_NAME,
     )?;
@@ -1539,7 +1475,6 @@ fn select_ddxg_graph_by_raised_cuts_after_generation_discards_and_regenerates() 
 
     integrate_tth_low_stat_for(
         &mut cli,
-        test_name,
         DDXG_RAISED_CUT_PROCESS_NAME,
         DDXG_RAISED_CUT_INTEGRAND_NAME,
     )?;
@@ -1576,7 +1511,6 @@ fn select_ddx_amplitude_graph_before_generation_generates_and_integrates() -> Re
 
     integrate_tth_low_stat_for(
         &mut cli,
-        test_name,
         DDX_AMPLITUDE_PROCESS_NAME,
         DDX_AMPLITUDE_INTEGRAND_NAME,
     )?;
@@ -1639,7 +1573,6 @@ fn select_ddx_amplitude_graph_after_generation_discards_and_regenerates() -> Res
 
     integrate_tth_low_stat_for(
         &mut cli,
-        test_name,
         DDX_AMPLITUDE_PROCESS_NAME,
         DDX_AMPLITUDE_INTEGRAND_NAME,
     )?;
@@ -1675,7 +1608,7 @@ fn select_tth_graph_copy_before_generation_generates_and_integrates() -> Result<
     ))?;
     assert_tth_generated_graph_count_for(&cli, output_process, output_integrand, 1)?;
 
-    integrate_tth_low_stat_for(&mut cli, test_name, output_process, output_integrand)?;
+    integrate_tth_low_stat_for(&mut cli, output_process, output_integrand)?;
     Ok(())
 }
 
@@ -1714,7 +1647,7 @@ fn select_tth_graph_copy_after_generation_preserves_source_and_integrates_target
     assert_tth_generated_graph_count_for(&cli, TTH_PROCESS_NAME, output_integrand, 1)?;
     assert_tth_generated_graph_count(&cli, 2)?;
 
-    integrate_tth_low_stat_for(&mut cli, test_name, TTH_PROCESS_NAME, output_integrand)?;
+    integrate_tth_low_stat_for(&mut cli, TTH_PROCESS_NAME, output_integrand)?;
     Ok(())
 }
 
@@ -1734,7 +1667,7 @@ fn select_tth_graph_copy_after_generation_preserves_source_and_integrates_target
 #[test]
 #[rustfmt::skip]
 fn cp_fix_from_symbolica()->Result<()>{
-    let mut cli = get_test_cli(None,get_tests_workspace_path().join("feyn_gen_generation_test"),Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("cp_fix_from_symbolica")?.into_cli(None, Some("feyngen".to_string()))?;
     cli.cli_settings.global.logfile_directive =
         "gammalooprs::feyngen::diagram_generator=debug".to_string();
     cli.cli_settings.sync_settings().unwrap();
@@ -1750,12 +1683,8 @@ fn cp_fix_from_symbolica()->Result<()>{
 
 #[test]
 fn test_generate_sm_full_a_ddx() -> Result<()> {
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join("test_generate_sm_full_a_ddx"),
-        Some("feyngen".to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace("test_generate_sm_full_a_ddx")?
+        .into_cli(None, Some("feyngen".to_string()))?;
     cli.run_command("import model sm-light_quarks_massless.json")?;
 
     // Retain the legacy light-massless flavor content for the statistics checks.
@@ -1799,12 +1728,8 @@ fn test_vacuum_amplitude_kaapo() -> Result<()> {
     use linnet::half_edge::subgraph::{Inclusion, SuBitGraph};
     use std::collections::BTreeMap;
 
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join("test_vacuum_amplitude_kaapo"),
-        Some("feyngen".to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace("test_vacuum_amplitude_kaapo")?
+        .into_cli(None, Some("feyngen".to_string()))?;
     cli.run_command("import model sm-default.json")?;
 
     // 4-loop vaccuum contribution to the neutron start equation of state
@@ -1878,7 +1803,7 @@ fn test_vacuum_amplitude_kaapo() -> Result<()> {
 #[test]
 #[rustfmt::skip]
 fn test_generate_sm_a_ddx() -> Result<()> {
-    let mut cli = get_test_cli(Some("sm_load.toml".into()), get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("test_generate_sm_a_ddx")?.into_cli(Some("sm_load.toml".into()), Some("feyngen".to_string()))?;
     // Choose the model to consider
     // cli.run_command("import model sm.json")?;
 
@@ -1919,9 +1844,9 @@ fn test_generate_sm_a_ddx() -> Result<()> {
 #[test]
 #[rustfmt::skip]
 fn test_generate_amplitude_1l_sm_jets() -> Result<()> {
-    let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("test_generate_amplitude_1l_sm_jets")?.into_cli(None, Some("feyngen".to_string()))?;
     cli.run_command("import model sm.json")?;
-    //cli.run_command(&format!("set global kv global.n_cores.feyngen=16"))?;
+    cli.run_command("set global kv global.n_cores.feyngen=8")?;
 
     // Targets confirmed by MadGraph
     assert_snapshot!(feyngen_str(&mut cli, "amp", "d d~ > d d~ | u d g ghg a QED==0 [QCD=1] --filter-zero-color --numerator-grouping no_grouping",false)?,@"20 | 0 = 0");
@@ -1944,7 +1869,7 @@ fn test_generate_amplitude_1l_sm_jets() -> Result<()> {
 #[test]
 #[rustfmt::skip]
 fn test_generate_amplitude_1l_sm_jets_with_grouping() -> Result<()> {
-    let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("test_generate_amplitude_1l_sm_jets_with_grouping")?.into_cli(None, Some("feyngen".to_string()))?;
     cli.run_command("import model sm.json")?;
     // cli.run_command(&format!("set global kv global.n_cores.feyngen=16"))?;
 
@@ -1970,7 +1895,7 @@ fn test_generate_amplitude_1l_sm_jets_with_grouping() -> Result<()> {
 #[test]
 #[rustfmt::skip]
 fn test_dis_isr() -> Result<()> {
-    let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("test_dis_isr")?.into_cli(None, Some("feyngen".to_string()))?;
     cli.run_command("import model sm.json")?;
     // cli.run_command(&format!("set global kv global.n_cores.feyngen=4"))?;
 
@@ -2031,11 +1956,9 @@ mod failing {
 
     #[test]
     fn simple_epem_ddx_generation() -> Result<()> {
-        let mut cli = get_test_cli(
+        let mut cli = unique_test_workspace("epem_ddx_generation")?.into_cli(
             Some("sm_load.toml".into()),
-            get_tests_workspace_path().join("epem_ddx_generation"),
             Some("epem_ddx_generation".to_string()),
-            true,
         )?;
 
         cli.run_command("generate amp e+ e- > d d~")?;
@@ -2045,12 +1968,8 @@ mod failing {
 
     #[test]
     fn from_symbolica() -> Result<()> {
-        let cli = get_test_cli(
-            Some("epem_ddx.toml".into()),
-            get_tests_workspace_path().join("epem_ddx"),
-            Some("epem_ddx".to_string()),
-            true,
-        )?;
+        let cli = unique_test_workspace("epem_ddx")?
+            .into_cli(Some("epem_ddx.toml".into()), Some("epem_ddx".to_string()))?;
 
         let ProcessCollection::CrossSections(x) = &cli.state.process_list.processes[0].collection
         else {
@@ -2086,8 +2005,6 @@ mod failing {
         }
         "#);
 
-        // clean_test(&cli.cli_settings.state.folder);
-
         Ok(())
     }
 
@@ -2095,12 +2012,8 @@ mod failing {
     // }
     #[test]
     fn graph_count_from_amplitude_load() -> Result<()> {
-        let mut cli = get_test_cli(
-            None,
-            get_tests_workspace_path().join("feyn_gen_generation_test"),
-            Some("feyngen".to_string()),
-            true,
-        )?;
+        let mut cli = unique_test_workspace("graph_count_from_amplitude_load")?
+            .into_cli(None, Some("feyngen".to_string()))?;
         cli.run_command("import model sm.json")?;
         cli.run_command("import graphs ./tests/resources/graphs/qqx_aaa_subtracted.dot")?;
         let (n_graphs, overall_factor_sum) = count_graphs_in_processes(&cli);
@@ -2112,7 +2025,7 @@ mod failing {
     #[test]
     #[rustfmt::skip]
     fn example_graph_count() -> Result<()> {
-        let mut cli = get_test_cli( Some("sm_load.toml".into()),get_tests_workspace_path().join("feyn_gen_generation_test"),Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("example_graph_count")?.into_cli(Some("sm_load.toml".into()), Some("feyngen".to_string()))?;
 
 
         // Choose the model to consider
@@ -2135,12 +2048,8 @@ mod failing {
 
     #[test]
     fn single_test() -> Result<()> {
-        let mut cli = get_test_cli(
-            Some("sm_load.toml".into()),
-            get_tests_workspace_path().join("feyn_gen_generation_test"),
-            Some("feyngen".to_string()),
-            true,
-        )?;
+        let mut cli = unique_test_workspace("single_test")?
+            .into_cli(Some("sm_load.toml".into()), Some("feyngen".to_string()))?;
 
         // assert_snapshot!(feyngen_str(&mut cli, "xs", "a > d d~ | d g ghG a QED^2==2 [{{3}} QCD=2] --symmetrize-left-right-states true --symmetric-left-right-polarizations true --numerator-grouping no_grouping --select-graphs GL23 GL24",true)?,@"16 | -41/2");
         // assert_snapshot!(feyngen_str(&mut cli, "xs", "a > d d~ | d g ghG a QED^2==2 [{{3}} QCD=2] --symmetrize-left-right-states true --symmetric-left-right-polarizations true  --select-graphs GL23 GL24",true)?,@"0 | 0 = 0");
@@ -2161,7 +2070,7 @@ mod failing {
     #[test]
     #[rustfmt::skip]
     fn test_slow_generate_sm_h_n_j() -> Result<()> {
-        let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("test_slow_generate_sm_h_n_j")?.into_cli(None, Some("feyngen".to_string()))?;
         cli.run_command("import model sm.json")?;
 
         assert_snapshot!(feyngen_str(&mut cli, "amp", "h > g g | h g b t ghg [{3}] --symmetrize-left-right-states true --symmetric-left-right-polarizations true --filter-zero-color --numerator-grouping no_grouping",false)?,@"1194 | -1260 = -1260");//good
@@ -2173,7 +2082,7 @@ mod failing {
     #[test]
     #[rustfmt::skip]
     fn test_generate_a_qqh() -> Result<()> {
-        let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("test_generate_a_qqh")?.into_cli(None, Some("feyngen".to_string()))?;
         cli.run_command("import model sm.json")?;
 
         // Cross sections
@@ -2196,7 +2105,7 @@ mod failing {
     #[test]
     #[rustfmt::skip]
     fn test_generate_aa_ttx_amplitude() -> Result<()> {
-        let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("test_generate_aa_ttx_amplitude")?.into_cli(None, Some("feyngen".to_string()))?;
         cli.run_command("import model sm.json")?;
 
         assert_snapshot!(feyngen_str(&mut cli, "amp", "a a > t t~ | a t g b ghg QED==2 [{0} QCD=0] --filter-zero-color --numerator-grouping no_grouping",false)?,@"2 | 2 = 2");
@@ -2215,7 +2124,7 @@ mod failing {
     #[test]
     #[rustfmt::skip]
     fn test_generate_aa_ttx_cross_section_slow_filter() -> Result<()> {
-        let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("test_generate_aa_ttx_cross_section_slow_filter")?.into_cli(None, Some("feyngen".to_string()))?;
         cli.run_command("import model sm.json")?;
 
         assert_snapshot!(feyngen_str(&mut cli, "xs", "a a > t t~ | a t g b ghg QED^2==4 [{{1}} QCD=0] --filter-zero-color --numerator-grouping no_grouping",false)?,@"4 | -4 = -4");
@@ -2228,12 +2137,9 @@ mod failing {
 
 #[test]
 fn unrestricted_sm_light_quarks_preserve_two_loop_inventory() -> Result<()> {
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join("unrestricted_sm_light_quarks_preserve_two_loop_inventory"),
-        Some("feyngen".to_string()),
-        true,
-    )?;
+    let mut cli =
+        unique_test_workspace("unrestricted_sm_light_quarks_preserve_two_loop_inventory")?
+            .into_cli(None, Some("feyngen".to_string()))?;
     cli.run_command("import model sm-full.json")?;
     cli.run_command("set global kv global.n_cores.feyngen=1")?;
 
@@ -2269,13 +2175,13 @@ fn unrestricted_sm_light_quarks_preserve_two_loop_inventory() -> Result<()> {
 #[test]
 #[rustfmt::skip]
 fn test_vacuum_amplitude_generation_full_sm_two_loop() -> Result<()> {
-    let mut cli = get_test_cli(None,get_tests_workspace_path().join("test_vacuum_amplitude_generation_full_sm_two_loop"),Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("test_vacuum_amplitude_generation_full_sm_two_loop")?.into_cli(None, Some("feyngen".to_string()))?;
 
     // Preserve the historical light-massless grouping fixture while retaining
     // the other quark/lepton masses, Yukawas and non-diagonal CKM parameters.
     cli.run_command("import model sm-light_quarks_massless.json")?;
 
-    cli.run_command("set global kv global.n_cores.feyngen=1")?;
+    cli.run_command("set global kv global.n_cores.feyngen=8")?;
 
     // Including all graphs
     // The restricted 513/477 graph inventory gives 1469/12 after
@@ -2308,7 +2214,7 @@ fn test_vacuum_amplitude_generation_full_sm_two_loop() -> Result<()> {
 #[test]
 #[rustfmt::skip]
 fn test_vacuum_amplitude_generation_full_sm_three_loop_raw() -> Result<()> {
-    let mut cli = get_test_cli(None,get_tests_workspace_path().join("test_vacuum_amplitude_generation_full_sm_three_loop_raw"),Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("test_vacuum_amplitude_generation_full_sm_three_loop_raw")?.into_cli(None, Some("feyngen".to_string()))?;
 
     // Choose the model to consider
     cli.run_command("import model sm-light_quarks_massless.json")?;
@@ -2325,12 +2231,12 @@ fn test_vacuum_amplitude_generation_full_sm_three_loop_raw() -> Result<()> {
 #[test]
 #[rustfmt::skip]
 fn test_vacuum_amplitude_generation_full_sm_three_loop_filtered() -> Result<()> {
-    let mut cli = get_test_cli(None,get_tests_workspace_path().join("test_vacuum_amplitude_generation_full_sm_three_loop_filtered"),Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("test_vacuum_amplitude_generation_full_sm_three_loop_filtered")?.into_cli(None, Some("feyngen".to_string()))?;
 
     // Choose the model to consider
     cli.run_command("import model sm-light_quarks_massless.json")?;
 
-    cli.run_command("set global kv global.n_cores.feyngen=1")?;
+    cli.run_command("set global kv global.n_cores.feyngen=8")?;
 
     // Only non-factorizable ones
     assert_snapshot!(feyngen_str(&mut cli, "amp", "{} > {} [{3}] --filter-zero-color --numerator-grouping no_grouping --max-n-bridges 0 --number-of-factorized-loop-subtopologies 1 1",false)?,@"3150 | -9861/16 = -9861/16");
@@ -2386,7 +2292,7 @@ fn test_vacuum_amplitude_generation_full_sm_three_loop_filtered() -> Result<()> 
 #[ignore]
 #[rustfmt::skip]
 fn test_vacuum_amplitude_generation_full_sm_three_loop_grouping() -> Result<()> {
-    let mut cli = get_test_cli(None,get_tests_workspace_path().join("test_vacuum_amplitude_generation_full_sm_three_loop_grouping"),Some("feyngen".to_string()),true)?;
+    let mut cli = unique_test_workspace("test_vacuum_amplitude_generation_full_sm_three_loop_grouping")?.into_cli(None, Some("feyngen".to_string()))?;
 
     // Choose the model to consider
     cli.run_command("import model sm-light_quarks_massless.json")?;
@@ -2405,7 +2311,7 @@ mod slow {
     #[test]
     #[rustfmt::skip]
     fn test_generate_epem_a_qqh() -> Result<()> {
-        let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("test_generate_epem_a_qqh")?.into_cli(None, Some("feyngen".to_string()))?;
         cli.run_command("import model sm.json")?;
 
         // Cross sections
@@ -2439,7 +2345,7 @@ mod slow {
     #[test]
     #[rustfmt::skip]
     fn test_generate_aa_ttx_cross_section() -> Result<()> {
-        let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("test_generate_aa_ttx_cross_section")?.into_cli(None, Some("feyngen".to_string()))?;
         cli.run_command("import model sm.json")?;
 
         assert_snapshot!(feyngen_str(&mut cli, "xs", "a a > t t~ | a t g b ghg QED^2==4 [{{1}} QCD=0] --filter-zero-color --numerator-grouping no_grouping",false)?,@"4 | -4 = -4");
@@ -2458,7 +2364,7 @@ mod slow {
     #[test]
     #[rustfmt::skip]
     fn test_vacuum_amplitude_generation() -> Result<()> {
-        let mut cli = get_test_cli(None, get_tests_workspace_path().join("feyn_gen_generation_test"), Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("test_vacuum_amplitude_generation")?.into_cli(None, Some("feyngen".to_string()))?;
         cli.run_command("import model sm.json")?;
         cli.run_command("set global kv global.n_cores.feyngen=16")?;
 
@@ -2494,7 +2400,7 @@ mod slow {
     #[test]
     #[rustfmt::skip]
     fn test_vaccuum_amplitude_generation_full_sm() -> Result<()> {
-        let mut cli = get_test_cli(None,get_tests_workspace_path().join("feyn_gen_generation_test"),Some("feyngen".to_string()),true)?;
+        let mut cli = unique_test_workspace("test_vaccuum_amplitude_generation_full_sm")?.into_cli(None, Some("feyngen".to_string()))?;
 
         // Choose the model to consider
         cli.run_command("import model sm-light_quarks_massless.json")?;
@@ -2537,12 +2443,7 @@ fn reference_diagram_key(
 fn scalar_three_loop_generator_preserves_the_fixed_acceptance_inventory() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "scalar_three_loop_generator_preserves_the_fixed_acceptance_inventory";
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     cli.run_command("import model scalars-default.json")?;
     cli.run_command("generate xs scalar_1 > {scalar_0 scalar_0, scalar_0 scalar_0 scalar_1} | scalar_0 scalar_1 [{{3}}] --allowed-vertex-interactions V_3_SCALAR_001 V_3_SCALAR_000 -p inventory -i all --only-diagrams")?;
     let ProcessCollection::CrossSections(cross_sections) =
@@ -2662,7 +2563,7 @@ fn scalar_three_loop_generator_preserves_the_fixed_acceptance_inventory() -> Res
         actual, expected,
         "native generation must preserve every fixed physical graph, weight and cut"
     );
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
@@ -2674,12 +2575,7 @@ fn scalar_three_loop_generator_preserves_the_fixed_acceptance_inventory() -> Res
 fn gg_hhh_generator_produces_the_fixed_gl15_pentagon() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "gg_hhh_generator_produces_the_fixed_gl15_pentagon";
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     cli.run_command("import model sm-default")?;
     // The original command without --select-graphs/--loop-momentum-bases;
     // `--filter-zero-color` replaces the removed `only_detect_zeroes` grouping.
@@ -2769,7 +2665,7 @@ fn gg_hhh_generator_produces_the_fixed_gl15_pentagon() -> Result<()> {
         "native generation must produce the fixed GL15 diagram exactly once among {} graphs, got {matches:?}",
         generated.len()
     );
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
@@ -2778,12 +2674,7 @@ const SCALAR_TWO_LOOP_CUTS_PROCESS: &str = "generate xs scalar_1 > {scalar_0 sca
 type CutEdgeSets = BTreeSet<BTreeSet<String>>;
 
 fn setup_scalar_two_loop_cuts_cli(test_name: &str) -> Result<CLIState> {
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     run_commands(
         &mut cli,
         &[
@@ -2908,7 +2799,7 @@ fn global_forced_cuts_select_runtime_cuts_without_pruning_generation() -> Result
     assert_eq!(unforced_built_with_force, BTreeSet::from([forced]));
     // Clearing the global filter restores every physical cut in the integrand.
     assert_eq!(forced_built_cleared, unforced_inventory);
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
@@ -3024,7 +2915,7 @@ fn global_forced_cuts_build_integrand_from_matching_graphs_only() -> Result<()> 
     );
     assert_eq!(stored_cut_edge_sets(&cli, "gfc_mixed"), stored);
     assert_eq!(integrand_cut_edge_sets(&cli, "gfc_mixed"), stored);
-    clean_test(&cli.cli_settings.state.folder);
+
     Ok(())
 }
 
@@ -3032,10 +2923,10 @@ fn global_forced_cuts_build_integrand_from_matching_graphs_only() -> Result<()> 
 fn selection_only_dot_round_trips_with_explicit_process_specification() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "selection_only_dot_round_trips_with_explicit_process_specification";
-    let workspace = get_tests_workspace_path().join(test_name);
+    let workspace = unique_test_workspace(test_name)?;
     let mut cli = get_test_cli(
         None,
-        workspace.join("state"),
+        workspace.path().join("state"),
         Some(test_name.to_owned()),
         true,
     )?;
@@ -3079,7 +2970,7 @@ fn selection_only_dot_round_trips_with_explicit_process_specification() -> Resul
             .all(|(_, spectators, cuts)| !spectators.is_empty() && *cuts == 0)
     );
     for (suffix, flags) in [("separate", ""), ("combined", "-c")] {
-        let destination = workspace.join(suffix);
+        let destination = workspace.path().join(suffix);
         cli.run_command(&format!("save dot '{}' {flags}", destination.display()))?;
         let source = destination.join("processes/cross_sections/spectators/lo");
         let count = cli.state.process_list.processes.len();
@@ -3125,7 +3016,7 @@ fn selection_only_dot_round_trips_with_explicit_process_specification() -> Resul
             .iter()
             .any(|(_, spectators, _)| !spectators.is_empty())
     );
-    let destination = workspace.join("alternatives");
+    let destination = workspace.path().join("alternatives");
     cli.run_command(&format!("save dot '{}' -c", destination.display()))?;
     let source = destination.join("processes/cross_sections/alternatives/lo");
     cli.run_command(&format!(
@@ -3153,7 +3044,7 @@ fn selection_only_dot_round_trips_with_explicit_process_specification() -> Resul
             .iter()
             .any(|(_, _, cuts)| *cuts > 0)
     );
-    let mixed_inputs = workspace.join("mixed_inputs");
+    let mixed_inputs = workspace.path().join("mixed_inputs");
     cli.run_command(&format!("save dot '{}' -c", mixed_inputs.display()))?;
     let mut graphs = Vec::new();
     for name in ["physical", "spectators"] {
@@ -3224,6 +3115,6 @@ fn selection_only_dot_round_trips_with_explicit_process_specification() -> Resul
         "{error:?}"
     );
     assert_eq!(inventories(&cli, "mixed"), before);
-    clean_test(&workspace);
+
     Ok(())
 }

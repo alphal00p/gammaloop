@@ -29,13 +29,17 @@ def main():
     cases = {
         "ghost": lambda c: "ghG" in c and not ({"d", "d~"} & c.keys()),
         "gluon": lambda c: set(c) == {"g"},
-        "quark": lambda c: bool({"d", "d~"} & c.keys()) and "ghG" not in c,
         "mixed": lambda c: bool({"d", "d~"} & c.keys()) and "ghG" in c,
     }
     selected = {
         label: next(i for i, content in enumerate(counts) if predicate(content))
         for label, predicate in cases.items()
     }
+    selected["quark"] = next(
+        i
+        for i, diagram in enumerate(result.diagrams)
+        if diagram.name == "D2881" and counts[i] == {"d": 2, "g": 9}
+    )
     selected["contract-regression"] = next(
         i
         for i, diagram in enumerate(result.diagrams)
@@ -53,7 +57,7 @@ def main():
         assert values["numerator"].structure.rank == 4
         assert values["projected_numerator"].structure.is_scalar
         assert values["reduced"].structure.is_scalar
-        assert len(values["reduced"].expand().to_expression()) > 0
+        assert values["expanded_term_count"] > 0
         print(
             f"Four-loop {label}: {result[index].name}, {dict(counts[index])}",
             flush=True,

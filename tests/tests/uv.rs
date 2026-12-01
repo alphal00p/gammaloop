@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
@@ -20,7 +20,8 @@ use gammaloop_api::{
     state::{CommandHistory, ProcessRef},
 };
 use gammaloop_integration_tests::{
-    CLIState, clean_test, get_test_cli, get_tests_workspace_path, workspace_root,
+    CLIState, clean_test, get_test_cli, get_tests_workspace_path, new_test_artifact_dir,
+    unique_test_workspace, workspace_root,
 };
 use gammalooprs::cff::orientations::GraphOrientation;
 use gammalooprs::integrands::{
@@ -79,7 +80,7 @@ const DEFAULT_INTEGRATED_UV_INTEGRATOR: IntegratedUvIntegratorSettings =
         n_start: 50_000,
         n_increase: 0,
         n_max: 400_000,
-        n_cores: 1,
+        n_cores: 8,
     };
 
 const SUNRISE_INTEGRATED_UV_INTEGRATOR: IntegratedUvIntegratorSettings =
@@ -106,7 +107,7 @@ const EPEM_A_BBX_INTEGRATED_UV_INTEGRATOR: IntegratedUvIntegratorSettings =
         n_start: 50_000,
         n_increase: 0,
         n_max: 400_000,
-        n_cores: 1,
+        n_cores: 8,
     };
 
 const DOTTED_DT_INTEGRATED_UV_INTEGRATOR: IntegratedUvIntegratorSettings =
@@ -420,10 +421,12 @@ fn run_integrated_uv_integration(
     let integration_result = Integrate {
         process: processes,
         integrand_name: integrand_names,
-        workspace_path: Some(get_tests_workspace_path().join(format!(
-            "{}/integration_workspace_{}",
-            case.test_name, case.integrand_name
-        ))),
+        workspace_path: Some(
+            cli.cli_settings
+                .state
+                .folder
+                .join(format!("integration_workspace_{}", case.integrand_name)),
+        ),
         n_cores: Some(case.integrator.n_cores),
         restart: true,
         renderer: gammaloop_api::commands::integrate::RendererOption::Tabled,
@@ -1098,12 +1101,9 @@ fn run_integrated_uv_case(case: &IntegratedUvCase<'_>) -> IntegratedUvCaseResult
         error: None,
     };
 
-    let cli_result = get_test_cli(
-        Some(format!("{}.toml", case.run_card).into()),
-        get_tests_workspace_path().join(case.test_name),
-        None,
-        true,
-    );
+    let cli_result = unique_test_workspace(case.test_name).and_then(|workspace| {
+        workspace.into_cli(Some(format!("{}.toml", case.run_card).into()), None)
+    });
     let mut cli = match cli_result {
         Ok(cli) => cli,
         Err(err) => {
@@ -1199,7 +1199,6 @@ fn run_integrated_uv_case(case: &IntegratedUvCase<'_>) -> IntegratedUvCaseResult
         outcome.error = Some(format!("{err:#}"));
     }
 
-    // clean_test(&cli.cli_settings.state.folder);
     outcome
 }
 
@@ -2737,12 +2736,8 @@ fn local_ct_cli(
     let test_name = format!(
         "{test_name}_{representation}_explicit_{explicit_orientation_sum_only}_project_local_4d_{project_local_4d}"
     );
-    let mut cli = get_test_cli(
-        Some(run_card.into()),
-        get_tests_workspace_path().join(&test_name),
-        Some(test_name),
-        true,
-    )?;
+    let mut cli =
+        unique_test_workspace(&test_name)?.into_cli(Some(run_card.into()), Some(test_name))?;
     let generation = &mut cli.cli_settings.global.generation;
     generation.three_dimensional_representations = vec![representation];
     generation.explicit_orientation_sum_only = explicit_orientation_sum_only;
@@ -2830,12 +2825,8 @@ fn local_ir_integrated_generation_succeeds_across_local_uv_routes() -> Result<()
             let test_name = format!(
                 "{name}_{representation}_integrated_explicit_{explicit_orientation_sum_only}_project_local_4d_{project_local_4d}_project_integrated_{project_integrated_uv_cts_onto_tensor_integrals}"
             );
-            let mut cli = get_test_cli(
-                Some(format!("{name}.toml").into()),
-                get_tests_workspace_path().join(&test_name),
-                Some(test_name),
-                true,
-            )?;
+            let mut cli = unique_test_workspace(&test_name)?
+                .into_cli(Some(format!("{name}.toml").into()), Some(test_name))?;
             let generation = &mut cli.cli_settings.global.generation;
             generation.three_dimensional_representations = vec![representation];
             generation.explicit_orientation_sum_only = explicit_orientation_sum_only;
@@ -2914,7 +2905,6 @@ fn local_ir_integrated_generation_succeeds_across_local_uv_routes() -> Result<()
                 ),
                 value,
             ));
-            clean_test(&cli.cli_settings.state.folder);
         }
         // External on-shell spinors can annihilate the quark self-energy's
         // finite addback. Its uncontracted nonzero atom has a separate unit oracle.
@@ -2979,12 +2969,8 @@ fn local_ir_threshold_counterterms_match_across_4d_representations() -> Result<(
     )> = None;
     for representation in [RepresentationMode::Cff, RepresentationMode::Ltd] {
         let label = format!("{name}_4d_{representation}_with_thresholds");
-        let mut cli = get_test_cli(
-            Some(format!("{name}.toml").into()),
-            get_tests_workspace_path().join(&label),
-            Some(label.clone()),
-            true,
-        )?;
+        let mut cli = unique_test_workspace(&label)?
+            .into_cli(Some(format!("{name}.toml").into()), Some(label.clone()))?;
         let generation = &mut cli.cli_settings.global.generation;
         generation.three_dimensional_representations = vec![representation];
         generation.explicit_orientation_sum_only = true;
@@ -3233,7 +3219,6 @@ fn local_ir_threshold_counterterms_match_across_4d_representations() -> Result<(
         } else {
             reference = Some((physical_surfaces, registry, comparable_evaluations));
         }
-        clean_test(&cli.cli_settings.state.folder);
     }
     Ok(())
 }
@@ -3283,12 +3268,7 @@ fn genuine_vacuum_tadpole_matches_all_local_uv_routes_and_vakint_inputs() -> Res
             let test_name = format!(
                 "genuine_vacuum_tadpole_{route}_project_integrated_{project_integrated_uv_cts_onto_tensor_integrals}"
             );
-            let mut cli = get_test_cli(
-                None,
-                get_tests_workspace_path().join(&test_name),
-                Some(test_name),
-                true,
-            )?;
+            let mut cli = unique_test_workspace(&test_name)?.into_cli(None, Some(test_name))?;
             let generation = &mut cli.cli_settings.global.generation;
             generation.explicit_orientation_sum_only = explicit_orientation_sum_only;
             generation.orientation_pattern = Default::default();
@@ -3368,7 +3348,6 @@ fn genuine_vacuum_tadpole_matches_all_local_uv_routes_and_vakint_inputs() -> Res
                 (route, project_integrated_uv_cts_onto_tensor_integrals),
                 value,
             ));
-            clean_test(&cli.cli_settings.state.folder);
         }
     }
 
@@ -3505,13 +3484,12 @@ impl OsRouteFixture {
 fn run_os_route(
     fixture: OsRouteFixture,
     (route, explicit, projected): (&str, bool, bool),
-    artifact_name: &str,
+    artifacts: &Path,
 ) -> Result<(Vec<InspectEvaluation>, CLIState)> {
     const EVALUATION_REPEATS: usize = 5;
     const EVALUATION_SECONDS: usize = 2;
     const EVALUATION_BATCHES: usize = 20;
     let (card, process_name, integrand_name, samples) = fixture.inputs();
-    let artifacts = gammaloop_integration_tests::new_test_artifact_dir(artifact_name)?;
     let mut cli = get_test_cli(
         Some(card.into()),
         artifacts.join("state"),
@@ -3717,10 +3695,13 @@ fn run_os_route(
 
 impl OsRouteFixture {
     fn check_uv_scaling(self, explicit: bool, projected: bool) -> Result<()> {
+        let (_, process, _, _) = self.inputs();
+        let artifacts = new_test_artifact_dir(&format!("os_uv_scaling_{process}"))?;
+        self.check_uv_scaling_at(explicit, projected, &artifacts)
+    }
+
+    fn check_uv_scaling_at(self, explicit: bool, projected: bool, artifacts: &Path) -> Result<()> {
         let (card, process, integrand, _) = self.inputs();
-        let artifacts = gammaloop_integration_tests::new_test_artifact_dir(&format!(
-            "os_uv_scaling_{process}"
-        ))?;
         let mut profiles = Vec::new();
         let mut retained_states = Vec::new();
         for bare in [false, true] {
@@ -3789,9 +3770,8 @@ impl OsRouteFixture {
         Ok(())
     }
 
-    fn check_routes(self, artifact_name: &str) -> Result<()> {
+    fn check_routes(self, profile_artifacts: &Path) -> Result<()> {
         let mut reference: Option<Vec<InspectEvaluation>> = None;
-        let profile_artifacts = gammaloop_integration_tests::new_test_artifact_dir(artifact_name)?;
         let profile_log = profile_artifacts.join("generation_profile.jsonl");
         let mut retained_states = Vec::new();
         for route_config in [
@@ -3800,8 +3780,7 @@ impl OsRouteFixture {
             ("orientation_direct", false, false),
         ] {
             let route = route_config.0;
-            let (values, cli) =
-                run_os_route(self, route_config, &format!("{artifact_name}/{route}"))?;
+            let (values, cli) = run_os_route(self, route_config, &profile_artifacts.join(route))?;
             if let Some(reference) = &reference {
                 for (point, (actual, expected)) in values.iter().zip(reference).enumerate() {
                     let difference = (actual.value.re - expected.value.re)
@@ -3949,19 +3928,22 @@ fn local_os_primitive_orientations_have_local_uv_controls() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     // The one-loop fixture has selectable production orientations. This
     // small control supplements the complete sums compared in every route.
-    OsRouteFixture::PrimitiveTopSelfEnergy.check_uv_scaling(false, false)
+    let workspace = unique_test_workspace("os_primitive_orientation_uv_scaling")?;
+    OsRouteFixture::PrimitiveTopSelfEnergy.check_uv_scaling_at(false, false, workspace.path())
 }
 
 #[test]
 fn local_os_integrated_generation_agrees_across_three_routes() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-    OsRouteFixture::PrimitiveTopSelfEnergy.check_routes("os_route_matrix")
+    let workspace = unique_test_workspace("os_route_matrix")?;
+    OsRouteFixture::PrimitiveTopSelfEnergy.check_routes(workspace.path())
 }
 
 #[test]
 fn local_os_fixed_boosted_integrated_generation_agrees_across_three_routes() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-    OsRouteFixture::PrimitiveBoostedTopSelfEnergy.check_routes("os_fixed_boosted_route_matrix")
+    let workspace = unique_test_workspace("os_fixed_boosted_route_matrix")?;
+    OsRouteFixture::PrimitiveBoostedTopSelfEnergy.check_routes(workspace.path())
 }
 
 #[test]
@@ -3969,8 +3951,8 @@ fn local_os_fixed_boosted_rotation_policy_survives_state_reload() -> Result<()> 
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     use gammalooprs::settings::runtime::RotationSetting;
 
-    let artifacts = gammaloop_integration_tests::new_test_artifact_dir("os_fixed_boosted_state")?;
-    let state_path = artifacts.join("state");
+    let workspace = unique_test_workspace("os_fixed_boosted_state")?;
+    let state_path = workspace.path().join("state");
     let mut cli = get_test_cli(
         Some("local_os_top_self_energy_boosted.toml".into()),
         &state_path,
@@ -3994,13 +3976,7 @@ fn local_os_fixed_boosted_rotation_policy_survives_state_reload() -> Result<()> 
     }
     .load()?;
     assert!(loaded.state_load_summary.is_some());
-    let mut loaded = CLIState {
-        state: loaded.state,
-        cli_settings: loaded.cli_settings,
-        default_runtime_settings: loaded.default_runtime_settings,
-        run_history: loaded.run_history,
-        session_state: loaded.session_state,
-    };
+    let mut loaded = CLIState::from(loaded);
     let actual = evaluate_momentum_sample(
         &mut loaded,
         LOCAL_OS_NAME,
@@ -4044,14 +4020,14 @@ fn local_os_fixed_boosted_rotation_policy_survives_state_reload() -> Result<()> 
                 .contains("fixed on-shell subtraction velocity")
         );
     }
-    clean_test(state_path);
     Ok(())
 }
 
 #[test]
 fn local_os_nested_generation_agrees_across_three_routes() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-    OsRouteFixture::AppendixB1NestedOsChild.check_routes("os_nested_route_matrix")
+    OsRouteFixture::AppendixB1NestedOsChild
+        .check_routes(&new_test_artifact_dir("os_nested_route_matrix")?)
 }
 
 #[test]
@@ -4060,7 +4036,7 @@ fn local_os_performance_projected_four_d() -> Result<()> {
     let (_, cli) = run_os_route(
         OsRouteFixture::PrimitiveTopSelfEnergy,
         ("projected_four_d", true, true),
-        "os_performance_projected_four_d",
+        &new_test_artifact_dir("os_performance_projected_four_d")?,
     )?;
     clean_test(&cli.cli_settings.state.folder);
     Ok(())
@@ -4072,7 +4048,7 @@ fn local_os_performance_explicit_direct() -> Result<()> {
     let (_, cli) = run_os_route(
         OsRouteFixture::PrimitiveTopSelfEnergy,
         ("explicit_direct", true, false),
-        "os_performance_explicit_direct",
+        &new_test_artifact_dir("os_performance_explicit_direct")?,
     )?;
     clean_test(&cli.cli_settings.state.folder);
     Ok(())
@@ -4084,7 +4060,7 @@ fn local_os_performance_orientation_direct() -> Result<()> {
     let (_, cli) = run_os_route(
         OsRouteFixture::PrimitiveTopSelfEnergy,
         ("orientation_direct", false, false),
-        "os_performance_orientation_direct",
+        &new_test_artifact_dir("os_performance_orientation_direct")?,
     )?;
     clean_test(&cli.cli_settings.state.folder);
     Ok(())
@@ -4096,7 +4072,7 @@ fn local_os_performance_nested_projected_four_d() -> Result<()> {
     let (_, cli) = run_os_route(
         OsRouteFixture::AppendixB1NestedOsChild,
         ("projected_four_d", true, true),
-        "os_performance_nested_projected_four_d",
+        &new_test_artifact_dir("os_performance_nested_projected_four_d")?,
     )?;
     clean_test(&cli.cli_settings.state.folder);
     Ok(())
@@ -4108,7 +4084,7 @@ fn local_os_performance_nested_explicit_direct() -> Result<()> {
     let (_, cli) = run_os_route(
         OsRouteFixture::AppendixB1NestedOsChild,
         ("explicit_direct", true, false),
-        "os_performance_nested_explicit_direct",
+        &new_test_artifact_dir("os_performance_nested_explicit_direct")?,
     )?;
     clean_test(&cli.cli_settings.state.folder);
     Ok(())
@@ -4120,7 +4096,7 @@ fn local_os_performance_nested_orientation_direct() -> Result<()> {
     let (_, cli) = run_os_route(
         OsRouteFixture::AppendixB1NestedOsChild,
         ("orientation_direct", false, false),
-        "os_performance_nested_orientation_direct",
+        &new_test_artifact_dir("os_performance_nested_orientation_direct")?,
     )?;
     clean_test(&cli.cli_settings.state.folder);
     Ok(())
@@ -4131,11 +4107,9 @@ fn local_ir_and_pole_part_wood_is_rejected_by_run_generate() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     const PROCESS: &str = "dgse";
     const INTEGRAND: &str = "dgse";
-    let mut cli = get_test_cli(
+    let mut cli = unique_test_workspace("local_ir_pole_part_wood_rejected")?.into_cli(
         Some("dgse_local_ir.toml".into()),
-        get_tests_workspace_path().join("local_ir_pole_part_wood_rejected"),
         Some("local_ir_pole_part_wood_rejected".to_string()),
-        true,
     )?;
     cli.cli_settings
         .global
@@ -4175,7 +4149,6 @@ fn local_ir_and_pole_part_wood_is_rejected_by_run_generate() -> Result<()> {
         "a rejected IR/PolePart generation must not publish a partial integrand"
     );
 
-    clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }
 
@@ -4183,11 +4156,9 @@ fn local_ir_and_pole_part_wood_is_rejected_by_run_generate() -> Result<()> {
 fn local_ir_child_under_positive_degree_muv_parent_is_rejected_by_run_generate() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     const NAME: &str = "nested_positive_degree_hu";
-    let mut cli = get_test_cli(
+    let mut cli = unique_test_workspace("local_ir_child_muv_parent_rejected")?.into_cli(
         Some("local_ir_child_muv_parent_rejected.toml".into()),
-        get_tests_workspace_path().join("local_ir_child_muv_parent_rejected"),
         Some("local_ir_child_muv_parent_rejected".to_string()),
-        true,
     )?;
     let uv = &cli.cli_settings.global.generation.uv;
     assert!(
@@ -4231,7 +4202,6 @@ fn local_ir_child_under_positive_degree_muv_parent_is_rejected_by_run_generate()
         "a rejected positive-degree H/U generation must not publish a partial integrand"
     );
 
-    clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }
 
@@ -5363,7 +5333,6 @@ fn run_dgse_local_ir_profiles_are_non_vacuous(
             }
         }
         let uv = cli_uv_profile_pass_fail(&mut uv_only, "dgse", "dgse")?;
-        clean_test(&uv_only.cli_settings.state.folder);
         assert_eq!(
             subtracted_uv.failed,
             0,
@@ -5444,8 +5413,6 @@ fn run_dgse_local_ir_profiles_are_non_vacuous(
         "subtracted and bare DGSE controls must profile the same UV LMBs, subsets, and orientations",
     );
 
-    clean_test(&subtracted.cli_settings.state.folder);
-    clean_test(&bare.cli_settings.state.folder);
     Ok(())
 }
 
@@ -5488,12 +5455,7 @@ fn dgse_local_ir_generation_orientation_filter_profiles_one_orientation() -> Res
         .stack_size(128 * 1024 * 1024)
         .spawn(move || -> Result<()> {
             let test_name = format!("dgse_local_ir_generation_orientation_filter_project_local_4d_{project_local_4d}");
-            let mut cli = get_test_cli(
-                Some("dgse_local_ir.toml".into()),
-                get_tests_workspace_path().join(&test_name),
-                Some(test_name.to_string()),
-                true,
-            )?;
+            let mut cli = unique_test_workspace(&test_name)?.into_cli(Some("dgse_local_ir.toml".into()), Some(test_name.to_string()))?;
             let generation = &mut cli.cli_settings.global.generation;
             generation.explicit_orientation_sum_only = false;
             generation.uv.final_integrand = FinalIntegrandDimension::ThreeD;
@@ -5615,7 +5577,6 @@ fn dgse_local_ir_generation_orientation_filter_profiles_one_orientation() -> Res
                 "the focused DGSE orientation failed its UV subtraction: {profile:?}"
             );
 
-            clean_test(&cli.cli_settings.state.folder);
             Ok(())
         })?;
     test.join()
@@ -5692,9 +5653,6 @@ fn massless_quark_self_energy_local_ir_profile_is_non_vacuous() -> Result<()> {
             subtracted_uv.profile_identity, bare_uv.profile_identity,
             "subtracted and bare massless-quark controls must profile the same UV LMBs, subsets, and orientations",
         );
-
-        clean_test(&subtracted.cli_settings.state.folder);
-        clean_test(&bare.cli_settings.state.folder);
     }
     Ok(())
 }
@@ -5762,9 +5720,6 @@ fn massless_gluon_self_energy_local_ir_profile_is_non_vacuous() -> Result<()> {
             subtracted_uv.profile_identity, bare_uv.profile_identity,
             "subtracted and bare massless-gluon controls must profile the same UV LMBs, subsets, and orientations",
         );
-
-        clean_test(&subtracted.cli_settings.state.folder);
-        clean_test(&bare.cli_settings.state.folder);
     }
     Ok(())
 }
@@ -5938,10 +5893,10 @@ fn soft_ct_state_survives_a_fresh_process_reload() -> Result<()> {
         println!(
             "project_local_4d={project_local_4d}, representation={representation}, summed_function_map={summed_function_map}"
         );
-        let state_path = get_tests_workspace_path().join(format!(
+        let workspace = unique_test_workspace(&format!(
             "soft_ct_fresh_process_state_project_local_4d_{project_local_4d}_{representation}_{summed_function_map}"
-        ));
-        clean_test(&state_path);
+        ))?;
+        let state_path = workspace.path().join("state");
         let outcome = (|| -> Result<()> {
             let executable = env::current_exe()?;
             for mode in ["save", "load"] {
@@ -5979,7 +5934,6 @@ fn soft_ct_state_survives_a_fresh_process_reload() -> Result<()> {
             }
             Ok(())
         })();
-        clean_test(&state_path);
         outcome?;
     }
     Ok(())
@@ -5991,11 +5945,9 @@ const LOCAL_OS_NAME: &str = "local_os_top_self_energy";
 #[test]
 fn massive_top_self_energy_local_os_dispatch_uses_projected_four_d() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-    let mut cli = get_test_cli(
+    let mut cli = unique_test_workspace("local_os_unintegrated_projected_four_d")?.into_cli(
         Some(LOCAL_OS_CARD.into()),
-        get_tests_workspace_path().join("local_os_unintegrated_projected_four_d"),
         Some("local_os_unintegrated_projected_four_d".to_string()),
-        true,
     )?;
     cli.cli_settings.global.generation.uv.generate_integrated = false;
     cli.run_command("run generate")?;
@@ -6009,7 +5961,6 @@ fn massive_top_self_energy_local_os_dispatch_uses_projected_four_d() -> Result<(
         [6, 21],
         1,
     )?;
-    clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }
 
@@ -6035,7 +5986,6 @@ fn paper_appendix_b1_os_child_projects_with_live_parent_momentum() -> Result<()>
             evaluate_momentum_sample(&mut cli, PROCESS, INTEGRAND, &momentum, None, f64::EPSILON)?;
         assert!(value.value.re.is_finite() && value.value.im.is_finite());
     }
-    clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }
 
@@ -6071,7 +6021,6 @@ fn paper_appendix_b1_os_child_direct_dispatch_keeps_mixed_prescriptions() -> Res
         [6, 21],
         1,
     )?;
-    clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }
 
@@ -6180,12 +6129,9 @@ fn local_ir_disconnected_completed_components_form_nonzero_union() -> Result<()>
                 "local_ir_dod2_scalar_spectacles_bare",
                 true, project_local_4d, explicit_orientation_sum_only, representation)?;
             let bare_uv = cli_uv_profile_pass_fail(&mut bare, NAME, NAME)?;
-            let mut ordinary_uv = get_test_cli(
-                Some("local_ir_dod2_scalar_spectacles.toml".into()),
-                get_tests_workspace_path().join(format!("local_ir_dod2_scalar_spectacles_muv_explicit_{explicit_orientation_sum_only}_project_local_4d_{project_local_4d}")),
-                Some(format!("local_ir_dod2_scalar_spectacles_muv_explicit_{explicit_orientation_sum_only}_project_local_4d_{project_local_4d}")),
-                true,
-            )?;
+            let test_name = format!("local_ir_dod2_scalar_spectacles_muv_explicit_{explicit_orientation_sum_only}_project_local_4d_{project_local_4d}");
+            let mut ordinary_uv = unique_test_workspace(&test_name)?
+                .into_cli(Some("local_ir_dod2_scalar_spectacles.toml".into()), Some(test_name))?;
             let generation = &mut ordinary_uv.cli_settings.global.generation;
             generation.three_dimensional_representations = vec![representation];
             generation.explicit_orientation_sum_only = explicit_orientation_sum_only;
@@ -6239,9 +6185,6 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                 "bare disconnected fixture must have a resolved per-orientation fit above the UV bound: {bare_uv:?}"
             );
 
-            clean_test(&spectacles.cli_settings.state.folder);
-            clean_test(&bare.cli_settings.state.folder);
-            clean_test(&ordinary_uv.cli_settings.state.folder);
             Ok(())
         })?;
         test.join()
@@ -6391,8 +6334,6 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                 "subtracted and bare consecutive controls must profile the same UV LMBs, subsets, and orientations",
             );
 
-            clean_test(&subtracted.cli_settings.state.folder);
-            clean_test(&bare.cli_settings.state.folder);
             Ok(())
         })?;
         test.join()
@@ -6677,32 +6618,37 @@ mod slow {
     #[test]
     fn local_os_nested_generation_matches_all_routes() -> Result<()> {
         let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-        OsRouteFixture::NestedOsTopSelfEnergy.check_routes("os_quark_nested_route_matrix")
+        OsRouteFixture::NestedOsTopSelfEnergy
+            .check_routes(&new_test_artifact_dir("os_quark_nested_route_matrix")?)
     }
 
     #[test]
     fn local_os_integrated_rainbow_generation_matches_all_routes() -> Result<()> {
         let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-        OsRouteFixture::IntegratedNestedOsTopSelfEnergy
-            .check_routes("os_integrated_rainbow_route_matrix")
+        OsRouteFixture::IntegratedNestedOsTopSelfEnergy.check_routes(&new_test_artifact_dir(
+            "os_integrated_rainbow_route_matrix",
+        )?)
     }
 
     #[test]
     fn local_os_soft_gluon_generation_matches_all_routes() -> Result<()> {
         let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-        OsRouteFixture::SoftGluonInOsTop.check_routes("os_soft_gluon_route_matrix")
+        OsRouteFixture::SoftGluonInOsTop
+            .check_routes(&new_test_artifact_dir("os_soft_gluon_route_matrix")?)
     }
 
     #[test]
     fn local_os_disjoint_generation_matches_all_routes() -> Result<()> {
         let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-        OsRouteFixture::DisjointOsTopSelfEnergies.check_routes("os_disjoint_route_matrix")
+        OsRouteFixture::DisjointOsTopSelfEnergies
+            .check_routes(&new_test_artifact_dir("os_disjoint_route_matrix")?)
     }
 
     #[test]
     fn local_os_three_loop_generation_matches_all_routes() -> Result<()> {
         let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-        OsRouteFixture::ThreeLoopOsTopSelfEnergy.check_routes("os_three_loop_route_matrix")
+        OsRouteFixture::ThreeLoopOsTopSelfEnergy
+            .check_routes(&new_test_artifact_dir("os_three_loop_route_matrix")?)
     }
 
     #[test]
@@ -7133,8 +7079,6 @@ mod slow {
             "subtracted and bare {name} controls must profile the same UV LMBs, subsets, and orientations",
         );
 
-        clean_test(&subtracted.cli_settings.state.folder);
-        clean_test(&bare.cli_settings.state.folder);
         Ok(())
     }
 
@@ -7227,8 +7171,6 @@ mod slow {
                 subtracted_uv.profile_identity, bare_uv.profile_identity,
                 "subtracted and bare Figure-13 B.1 controls must profile the same UV LMBs, subsets, and orientations",
             );
-            clean_test(&subtracted.cli_settings.state.folder);
-            clean_test(&bare.cli_settings.state.folder);
         }
         Ok(())
     }
@@ -7343,8 +7285,6 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
             subtracted_uv.profile_identity, bare_uv.profile_identity,
             "subtracted and bare nested-soft controls must profile the same UV LMBs, subsets, and orientations",
         );
-        clean_test(&nested_soft.cli_settings.state.folder);
-        clean_test(&bare.cli_settings.state.folder);
         Ok(())
             })?;
             test.join()
@@ -7750,9 +7690,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
             subtracted_uv.profile_identity, bare_uv.profile_identity,
             "subtracted and bare Appendix-B.1 controls must profile the same UV LMBs, subsets, and orientations",
         );
-        clean_test(&subtracted.cli_settings.state.folder);
         clean_test(&child_only.cli_settings.state.folder);
-        clean_test(&bare.cli_settings.state.folder);
         Ok(())
     })?;
             test.join()
@@ -7884,8 +7822,6 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                 );
 
                 }
-                clean_test(&child_uv.cli_settings.state.folder);
-                clean_test(&child_h.cli_settings.state.folder);
                 Ok(())
             })?;
             test.join()

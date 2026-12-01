@@ -673,6 +673,8 @@ struct LeadingDeveloperTitle {
 pub struct SiteBuilder {
     root: PathBuf,
     rendered_svgs: OnceLock<Arc<TempDir>>,
+    #[cfg(test)]
+    prebuilt_catalog_exporter: Option<PathBuf>,
     documented_commit: Option<String>,
     documented_timestamp: Option<u64>,
     watching: bool,
@@ -764,6 +766,8 @@ impl SiteBuilder {
         Ok(Self {
             root,
             rendered_svgs: OnceLock::new(),
+            #[cfg(test)]
+            prebuilt_catalog_exporter: None,
             documented_commit: None,
             documented_timestamp: None,
             watching: false,
@@ -2803,8 +2807,18 @@ impl SiteBuilder {
             }
         };
         // Execute a private copy: another Cargo may replace the shared binary meanwhile.
-        let exporter = self.catalog_exporter()?;
-        let mut command = Command::new(&exporter);
+        #[cfg(test)]
+        let prebuilt = self.prebuilt_catalog_exporter.as_deref();
+        #[cfg(not(test))]
+        let prebuilt: Option<&Path> = None;
+        let private_exporter;
+        let exporter = if let Some(prebuilt) = prebuilt {
+            prebuilt
+        } else {
+            private_exporter = self.catalog_exporter()?;
+            private_exporter.as_ref()
+        };
+        let mut command = Command::new(exporter);
         command.current_dir(&self.root).args([
             "--product",
             &product.id,
@@ -13063,16 +13077,27 @@ mod tests {
         scope.end_anchor = Some("review-end\n".to_owned());
         scope.digest = "42446349c33c38def204961159a7530e81db9dbc".to_owned();
 
-        for outside in ["original", "unrelated edit"] {
+        let catalogs = tempfile::tempdir().unwrap();
+        for (outside, catalog_source) in [
+            (
+                "original",
+                ComponentCatalogSource::Generate(catalogs.path()),
+            ),
+            (
+                "unrelated edit",
+                ComponentCatalogSource::Reuse(catalogs.path()),
+            ),
+        ] {
             fs::write(
                 &path,
                 format!("{outside}\nreview-start\nowned declaration\nreview-end\n{outside}\n"),
             )
             .unwrap();
-            builder.check().unwrap();
+            builder.check_with_catalogs(catalog_source).unwrap();
         }
         fs::write(&path, "review-start\nchanged declaration\nreview-end\n").unwrap();
-        let error = builder.check().unwrap_err();
+        let cached = ComponentCatalogSource::Reuse(catalogs.path());
+        let error = builder.check_with_catalogs(cached).unwrap_err();
         assert!(format!("{error:#}").contains("owner review or an explicit no-impact attestation"));
         let error = builder
             .build(BuildRequest {
@@ -13090,7 +13115,7 @@ mod tests {
         assert!(format!("{error:#}").contains("owner review or an explicit no-impact attestation"));
 
         builder.watching = true;
-        builder.check().unwrap();
+        builder.check_with_catalogs(cached).unwrap();
     }
 
     #[test]

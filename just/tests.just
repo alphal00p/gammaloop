@@ -109,7 +109,13 @@ _test-ci *args:
 
 # Run the Python API integration tests explicitly after preparing the Python env.
 test-python-api:
-    bash scripts/develop.sh --backend {{ quote(backend) }} test -p gammaloop-integration-tests --features python-api-tests --test test_python_api
+    #!/usr/bin/env bash
+    selected_backend={{ quote(backend) }}
+    # Auto uses the Nix runner that prepares the extension for these tests.
+    if [[ $selected_backend == auto ]]; then
+        export CARGO_DYNDRV_MODE=nix
+    fi
+    exec bash scripts/develop.sh --backend "$selected_backend" test -p gammaloop-integration-tests --features python-api-tests --test test_python_api
 
 [positional-arguments]
 test-fast *args:

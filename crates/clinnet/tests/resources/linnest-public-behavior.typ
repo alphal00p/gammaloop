@@ -4,15 +4,6 @@
 #import graph: *
 #import "map-style.typ" as feynman
 #import "@preview/cetz:0.5.1" as cetz
-#import "curved-arrow-behavior.typ": curved-arrow-behavior
-#curved-arrow-behavior
-#import "weighted-cut-behavior.typ": weighted-cut-behavior
-#weighted-cut-behavior
-#import "named-map-behavior.typ"
-#include "identity-target-behavior.typ"
-#include "cetz-bounds-behavior.typ"
-#include "marker-geometry-behavior.typ"
-#import "annotation-placement-behavior.typ"
 
 #let close(a, b, epsilon: 1e-6) = calc.abs(a - b) < epsilon
 #let same-pos(a, b) = close(a.x, b.x) and close(a.y, b.y)

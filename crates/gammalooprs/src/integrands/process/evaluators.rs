@@ -40,16 +40,19 @@ use spenso::{
     structure::{
         CanonicalLayout, Canonicalized, IndexedStructure, TensorStructure,
         abstract_index::AIND_SYMBOLS,
-        concrete_index::{DualConciousExpandedIndex, DualConciousIndex},
+        concrete_index::{DualConciousExpandedIndex, DualConciousIndex, FlatIndex},
         representation::{LibraryRep, RepName},
         slot::{IsAbstractSlot, Slot},
     },
     tensors::{
-        data::{SparseOrDense, StorageTensor},
+        data::{DataTensor, SparseTensor, StorageTensor},
         parametric::ParamTensor,
     },
 };
 use std::iter;
+use std::mem;
+use std::ops::Neg;
+use std::path::Path;
 use std::time::Instant;
 use std::{
     collections::{HashMap, HashSet},
@@ -59,11 +62,13 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use std::{mem::transmute, ops::Neg, path::Path};
+use symbolica::atom::representation::FunView;
+use symbolica::coefficient::CoefficientView;
 use symbolica::evaluate::Slot::{Const, Out, Param, Temp};
 use symbolica::evaluate::{
     ExportedInstructions, InliningPolicy, Instruction, JITCompiledEvaluator,
 };
+use symbolica::get_symbol;
 use symbolica::{
     domains::{dual::HyperDual, float::Complex as SymComplex, rational::Fraction},
     prelude::*,
@@ -492,8 +497,8 @@ impl SymjitComplexEvaluatorGL {
     pub fn evaluate(&mut self, args: &[Complex<F<f64>>], out: &mut [Complex<F<f64>>]) {
         unsafe {
             self.0.evaluate(
-                transmute::<&[Complex<F<f64>>], &[SymComplex<f64>]>(args),
-                transmute::<&mut [Complex<F<f64>>], &mut [SymComplex<f64>]>(out),
+                mem::transmute::<&[Complex<F<f64>>], &[SymComplex<f64>]>(args),
+                mem::transmute::<&mut [Complex<F<f64>>], &mut [SymComplex<f64>]>(out),
             );
         }
     }
@@ -540,9 +545,7 @@ impl EvaluatorStack {
         let alias_symbol = loop {
             let scope = NETWORK_SCALAR_ALIAS_SCOPE.fetch_add(1, Ordering::Relaxed);
             let name = format!("gammalooprs::evaluator_factor_{scope}");
-            if !symbolica::state::State::symbol_iter().any(|(symbol, existing)| {
-                existing == name || symbol.get_aliases().iter().any(|alias| alias == &name)
-            }) {
+            if get_symbol!(name.as_str()).is_none() {
                 break symbol!(name.as_str());
             }
         };
@@ -1596,11 +1599,6 @@ impl EvaluatorStack {
             });
             valid.then(|| shadow.list_dangling::<Aind>().ok()).flatten()
         };
-        let mut occupied_symbols = symbolica::state::State::symbol_iter()
-            .flat_map(|(symbol, name)| {
-                std::iter::once(name.to_owned()).chain(symbol.get_aliases().to_vec())
-            })
-            .collect::<HashSet<_>>();
         let mut next_index = 0usize;
         let mut combined = Vec::<Arc<NumeratorDefinition>>::new();
         let mut cached = HashMap::<Atom, Option<usize>>::new();
@@ -1667,7 +1665,7 @@ impl EvaluatorStack {
                                                 argument_symbol.get_name()
                                             );
                                             next_index += 1;
-                                            if occupied_symbols.insert(name.clone()) {
+                                            if get_symbol!(name.as_str()).is_none() {
                                                 break Atom::var(symbol!(&name));
                                             }
                                         }
@@ -1896,11 +1894,10 @@ impl EvaluatorStack {
                 format!("gammalooprs::numerator_joint_{scope}"),
                 format!("gammalooprs::numerator_joint_argument_{scope}"),
             ];
-            if !symbolica::state::State::symbol_iter().any(|(symbol, existing)| {
-                names.iter().any(|name| {
-                    existing == name || symbol.get_aliases().iter().any(|alias| alias == name)
-                })
-            }) {
+            if names
+                .iter()
+                .all(|name| get_symbol!(name.as_str()).is_none())
+            {
                 break (
                     SPENSO_TAG.tensor_symbol(&names[0]),
                     symbol!(&names[1]),
@@ -2032,7 +2029,7 @@ impl EvaluatorStack {
         // Each populated component keeps only its required backend arguments;
         // incoming physical family calls retain their complete signature.
         type FamilyComponents = (Vec<(usize, bool)>, HashMap<Atom, Vec<usize>>, usize);
-        let mut components = HashMap::<Vec<Atom>, FamilyComponents>::new();
+        let mut components = HashMap::<(usize, usize), FamilyComponents>::new();
         let mut shadows = HashMap::new();
         let mut generated = Vec::new();
         let mut component_collection_requests = 0usize;
@@ -2314,7 +2311,10 @@ impl EvaluatorStack {
                         .add_args(&formal_args)
                         .add_args(logical_slots.into_iter().map(|slot| slot.to_atom()))
                         .finish();
-                    components.insert(tags, (dimensions, populated, formal_args.len()));
+                    components.insert(
+                        (family_index, term_index),
+                        (dimensions, populated, formal_args.len()),
+                    );
                     Ok(shadow.into())
                 },
             )?;
@@ -2346,80 +2346,112 @@ impl EvaluatorStack {
             .as_fun_view()
             .unwrap()
             .get_symbol();
+        let lower_component_call = |call: FunView<'_>| -> Result<Atom> {
+            let mut args = call.iter();
+            let family = args.next().and_then(|family| usize::try_from(family).ok());
+            let term = args.next().and_then(|term| usize::try_from(term).ok());
+            let (Some(family), Some(term)) = (family, term) else {
+                return Err(eyre!("invalid numerator tensor component family tags"));
+            };
+            let (dimensions, populated, argument_count) = components
+                .get(&(family, term))
+                .ok_or_else(|| eyre!("unknown numerator tensor component family"))?;
+            if call.get_nargs() != argument_count + 3 {
+                return Err(eyre!("invalid numerator tensor component argument count"));
+            }
+            let AtomView::Fun(index) = call.get(argument_count + 2) else {
+                return Err(eyre!("invalid numerator tensor component index"));
+            };
+            let valid_index = index.get_symbol() == AIND_SYMBOLS.cind
+                && index.get_nargs() == dimensions.len()
+                && index
+                    .iter()
+                    .zip(dimensions)
+                    .all(|(index, (dimension, down))| {
+                        let index = if *down {
+                            let AtomView::Fun(wrapper) = index else {
+                                return false;
+                            };
+                            if wrapper.get_symbol() != down_symbol || wrapper.get_nargs() != 1 {
+                                return false;
+                            }
+                            wrapper.get(0)
+                        } else {
+                            index
+                        };
+                        matches!(index, AtomView::Num(number)
+                        if matches!(number.get_coeff_view(),
+                            CoefficientView::Natural(i, 1, 0, 1)
+                                if usize::try_from(i).is_ok_and(|i| i < *dimension)))
+                    });
+            if !valid_index {
+                return Err(eyre!("invalid numerator tensor component index"));
+            }
+            let index = AtomView::Fun(index);
+            let Some(positions) = populated.get(index.get_data()) else {
+                return Ok(Atom::Zero);
+            };
+            let mut lowered = FunctionBuilder::new(component_symbol)
+                .add_arg(family)
+                .add_arg(term)
+                .add_arg(index);
+            // Argument positions are sorted, so a single pass through the
+            // original call binds the selected formals without copying others.
+            let mut next_argument = 0;
+            for &position in positions {
+                let argument = args
+                    .nth(position - next_argument)
+                    .expect("a populated component uses its validated formal signature");
+                lowered = lowered.add_arg(argument);
+                next_argument = position + 1;
+            }
+            Ok(lowered.finish())
+        };
         let lower_components = |atom: Atom| -> Result<Atom> {
+            if let AtomView::Fun(call) = atom.as_view()
+                && call.get_symbol() == shadow_symbol
+            {
+                return lower_component_call(call);
+            }
+            if !atom.contains_symbol(shadow_symbol) {
+                return Ok(atom);
+            }
             let mut error = None;
             let atom = atom.replace_map(|view, _, out| {
-                let AtomView::Fun(function) = view else {
-                    return;
-                };
-                if function.get_symbol() != shadow_symbol {
-                    return;
+                if let AtomView::Fun(call) = view
+                    && call.get_symbol() == shadow_symbol
+                {
+                    match lower_component_call(call) {
+                        Ok(lowered) => **out = lowered,
+                        Err(report) => error = Some(report),
+                    }
                 }
-                let args = function
-                    .iter()
-                    .map(|arg| arg.to_owned())
-                    .collect::<Vec<_>>();
-                let Some((dimensions, populated, argument_count)) =
-                    args.get(..2).and_then(|tags| components.get(tags))
-                else {
-                    error = Some("unknown numerator tensor component family");
-                    return;
-                };
-                let valid_index = args
-                    .last()
-                    .and_then(|index| index.as_fun_view())
-                    .filter(|index| index.get_symbol() == AIND_SYMBOLS.cind)
-                    .is_some_and(|index| {
-                        index.get_nargs() == dimensions.len()
-                            && index
-                                .iter()
-                                .zip(dimensions)
-                                .all(|(index, (dimension, down))| {
-                                    let index = if *down {
-                                        let AtomView::Fun(wrapper) = index else {
-                                            return false;
-                                        };
-                                        if wrapper.get_symbol() != down_symbol
-                                            || wrapper.get_nargs() != 1
-                                        {
-                                            return false;
-                                        }
-                                        wrapper.iter().next().unwrap()
-                                    } else {
-                                        index
-                                    };
-                                    matches!(index, AtomView::Num(number)
-                                    if matches!(number.get_coeff_view(),
-                                        symbolica::coefficient::CoefficientView::Natural(i, 1, 0, 1)
-                                            if usize::try_from(i).is_ok_and(|i| i < *dimension)))
-                                })
-                    });
-                if args.len() != argument_count + 3 || !valid_index {
-                    error = Some("invalid numerator tensor component index or arguments");
-                    return;
-                }
-                let index = args.last().unwrap();
-                let call = if let Some(positions) = populated.get(index) {
-                    FunctionBuilder::new(component_symbol)
-                        .add_args(&args[..2])
-                        .add_arg(index)
-                        .add_args(positions.iter().map(|index| &args[2 + index]))
-                        .finish()
-                } else {
-                    Atom::Zero
-                };
-                out.set_from_view(&call.as_view());
             });
             if let Some(error) = error {
-                return Err(eyre!(error));
+                return Err(error);
             }
             Ok(atom)
         };
         let lower_shadow_components = |mut param: ParamTensor<ShadowedStructure<Aind>>| {
-            let tensor = param
-                .tensor
-                .map_data_ref_mut_result(|value| lower_components(std::mem::take(value)))?;
-            param.tensor = tensor.to_sparse();
+            param.tensor = match param.tensor {
+                DataTensor::Dense(dense) => {
+                    // Lowering an absent component gives an exact zero. The
+                    // source and destination share flat order, so keep the
+                    // surviving entries directly without allocating a second
+                    // dense buffer or converting each index through coordinates.
+                    let mut sparse = SparseTensor::empty(dense.structure, Atom::Zero);
+                    for (index, value) in dense.data.into_iter().enumerate() {
+                        let lowered = lower_components(value)?;
+                        if lowered != Atom::Zero {
+                            sparse.elements.insert(FlatIndex::from(index), lowered);
+                        }
+                    }
+                    DataTensor::Sparse(sparse)
+                }
+                DataTensor::Sparse(mut sparse) => DataTensor::Sparse(
+                    sparse.map_data_ref_mut_result(|value| lower_components(mem::take(value)))?,
+                ),
+            };
             Ok(param)
         };
         let atoms = atoms
@@ -2591,9 +2623,7 @@ impl EvaluatorStack {
         let alias_symbol = loop {
             let scope = NETWORK_SCALAR_ALIAS_SCOPE.fetch_add(1, Ordering::Relaxed);
             let name = format!("gammalooprs::evaluator_scalar_{scope}");
-            if !symbolica::state::State::symbol_iter().any(|(symbol, existing)| {
-                existing == name || symbol.get_aliases().iter().any(|alias| alias == &name)
-            }) {
+            if get_symbol!(name.as_str()).is_none() {
                 break symbol!(name.as_str());
             }
         };
@@ -3260,9 +3290,7 @@ impl GenericEvaluator {
         let alias_symbol = loop {
             let scope = NETWORK_SCALAR_ALIAS_SCOPE.fetch_add(1, Ordering::Relaxed);
             let name = format!("gammalooprs::evaluator_retained_scalar_{scope}");
-            if !symbolica::state::State::symbol_iter().any(|(symbol, existing)| {
-                existing == name || symbol.get_aliases().iter().any(|alias| alias == &name)
-            }) {
+            if get_symbol!(name.as_str()).is_none() {
                 break symbol!(name.as_str());
             }
         };
@@ -3631,8 +3659,8 @@ impl GenericEvaluatorFloat for f64 {
 
                 unsafe {
                     compiled.evaluate(
-                        transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
-                        transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(&mut out),
+                        mem::transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
+                        mem::transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(&mut out),
                     );
                 }
                 out[0]
@@ -3665,8 +3693,8 @@ impl GenericEvaluatorFloat for f64 {
                         .expect("compiled f64 backend should be activated before evaluation");
                     unsafe {
                         compiled.evaluate(
-                            transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
-                            transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(&mut out),
+                            mem::transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
+                            mem::transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(&mut out),
                         );
                     }
                 }

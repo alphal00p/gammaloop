@@ -1,5 +1,6 @@
 """Black-box contracts for the native shell entry point and its Nix helper."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -123,6 +124,42 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([r["program"] for r in records], ["cargo"])
         return records[0]
+
+    def test_cargo_bootstraps_pinned_tools_only_on_cache_miss(self):
+        (self.bin / "cargo").unlink()
+        for name in ("bash", "mkdir", "readlink", "sha256sum", "uname"):
+            (self.bin / name).symlink_to(shutil.which(name))
+        self.env.update(
+            USER="gammaloop-bootstrap-fixture", XDG_CACHE_HOME=str(self.home / "cache")
+        )
+        for name in ("with_dev_env.sh", "develop_cache.sh"):
+            shutil.copy2(REPOSITORY / "scripts" / name, self.root / "scripts" / name)
+        (self.root / "nix").mkdir()
+        for path in ("flake.lock", "nix/native-dev-env.nix", "nix/native-linker.nix"):
+            (self.root / path).write_text("bootstrap input")
+        (self.tools / "activate").write_text('export PATH="$TEST_TOOLS/bin:$PATH"\n')
+        self.stub("cargo", directory=self.tools / "bin")
+        self.stub(
+            "nix",
+            "args = sys.argv[1:]\n"
+            "assert args[0] == 'build' and args[-2] == '--file'\n"
+            "link = Path(args[args.index('--out-link') + 1])\n"
+            "link.symlink_to(os.environ['TEST_TOOLS'], target_is_directory=True)\n",
+        )
+        self.env["SYMBOLICA_LICENSE"] = "runtime-sentinel"
+        for lock, programs in (
+            ("bootstrap input", ["nix", "cargo"]),
+            ("bootstrap input", ["cargo"]),
+            ("updated bootstrap input", ["nix", "cargo"]),
+        ):
+            (self.root / "flake.lock").write_text(lock)
+            result, records = self.invoke(["--backend=cargo", "build", *LITERAL])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([record["program"] for record in records], programs)
+            self.assertEqual(records[-1]["args"][-len(LITERAL) :], LITERAL)
+            self.assertTrue(records[-1]["license"])
+            if programs[0] == "nix":
+                self.assertFalse(records[0]["license"])
 
     def enable_nix(self, *, vcs="git"):
         self.assertTrue((self.tools / "bin/jq").exists(), "run in nix develop")
@@ -630,6 +667,427 @@ class BootstrapTests(unittest.TestCase):
             "sentinel", result.stdout + result.stderr + self.log.read_text()
         )
         self.assert_cleaned(records)
+
+    @unittest.skipUnless(sys.platform == "linux" and os.geteuid() != 0, "Linux worker")
+    def test_auto_selects_hybrid_for_interactive_actions_on_system_store(self):
+        self.enable_nix()
+        config = self.root / "store.json"
+        config.write_text('{"version": 1, "store_mode": "system"}')
+        (self.bin / "jq").symlink_to(shutil.which("jq"))
+        (self.root / "scripts/develop_dyndrv.sh").write_text(
+            'dyndrv_main() { exec dyndrv "$@"; }\n'
+        )
+        self.stub("dyndrv")
+        self.env["CARGO_DYNDRV_STORE_CONFIG"] = str(config)
+        for action, args in (
+            ("build", []),
+            ("test", ["-p", "linnet"]),
+            ("list", ["-p", "linnet"]),
+            ("check", []),
+            ("clippy", []),
+            ("run", []),
+        ):
+            with self.subTest(action=action):
+                result, records = self.invoke([action, *args])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Backend: dyndrv", result.stderr)
+                self.assertEqual([r["program"] for r in records], ["dyndrv"])
+
+        for action, overrides, args in (
+            ("test", {}, ["--backend=nix", "test", "-p", "linnet"]),
+            ("doc", {}, ["doc"]),
+            ("check", {"CARGO_DYNDRV_STORE": "private"}, ["check"]),
+            ("check", {"CARGO_DYNDRV_MODE": "nix"}, ["check"]),
+            ("check", {"CI": "true"}, ["check"]),
+            ("check", {"GITHUB_ACTIONS": "true"}, ["check"]),
+        ):
+            with self.subTest(action=action, overrides=overrides):
+                self.env.update(overrides)
+                result, records = self.invoke(args)
+                self.assertIn("Backend: nix", result.stderr)
+                self.assertEqual(records[0]["program"], "nix")
+                for name in overrides:
+                    del self.env[name]
+
+        self.stub("just")
+        self.env["GAMMALOOP_CHECK_SYMBOLICA_FEATURE_ISOLATION"] = "1"
+        try:
+            result, records = self.invoke(["check"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([r["program"] for r in records], ["just", "dyndrv"])
+            self.assertNotIn("GAMMALOOP_SKIP_SYMBOLICA_PIN_GUARD", records[0]["env"])
+
+            result, records = self.invoke(["--backend=dyndrv", "check"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([r["program"] for r in records], ["just", "dyndrv"])
+            self.assertEqual(
+                records[0]["env"].get("GAMMALOOP_SKIP_SYMBOLICA_PIN_GUARD"), "1"
+            )
+        finally:
+            del self.env["GAMMALOOP_CHECK_SYMBOLICA_FEATURE_ISOLATION"]
+
+    @unittest.skipUnless(sys.platform == "linux" and os.geteuid() != 0, "Linux worker")
+    def test_develop_dyndrv_state_mode_and_split_target_forwarding(self):
+        self.enable_nix()
+        for tool in ("id", "realpath", "sha256sum", "shasum"):
+            target = shutil.which(tool)
+            if target and not (self.bin / tool).exists():
+                (self.bin / tool).symlink_to(target)
+        bootstrap = self.root / "bootstrap"
+        (bootstrap / "tools/bin").mkdir(parents=True)
+        (bootstrap / "tools/bin/python3").symlink_to(sys.executable)
+        self.stub(
+            "cargo-dyndrv-worker",
+            body=(
+                "with open(os.environ['TEST_LOG'], 'a') as extra:\n"
+                "    extra.write(json.dumps(dict("
+                "program='worker-env', cwd=os.getcwd(), root=os.environ.get('GAMMALOOP_WORKSPACE_ROOT'), "
+                "state=os.environ.get('CARGO_DYNDRV_STATE'), mode=os.environ.get('CARGO_DYNDRV_MODE'), "
+                "args=sys.argv[1:])) + '\\n')\n"
+            ),
+            directory=bootstrap / "tools/bin",
+        )
+        # Override only bootstrap resolution so real develop_dyndrv.sh logic runs.
+        (self.root / "scripts/develop_dyndrv.sh").write_text(
+            (REPOSITORY / "scripts/develop_dyndrv.sh")
+            .read_text()
+            .replace(
+                "bootstrap=$(dyndrv_bootstrap)",
+                f'bootstrap="{bootstrap}"',
+            )
+        )
+        self.env["CARGO_BUILD_BUILD_DIR"] = "/common/build/{workspace-path-hash}"
+        custom_state = self.root / "private-state"
+        self.env["CARGO_DYNDRV_STATE"] = str(custom_state)
+        result, records = self.invoke(["--backend=dyndrv", "build", "-p", "linnet"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        worker_env = next(r for r in records if r["program"] == "worker-env")
+        self.assertEqual(worker_env["mode"], "hybrid")
+        self.assertEqual(worker_env["state"], str(custom_state))
+        forwarded = worker_env["args"][worker_env["args"].index("--") + 1 :]
+        self.assertEqual(
+            forwarded[:3], ["build", "--target-dir", str(self.root / "target")]
+        )
+
+        result, records = self.invoke(["--backend=dyndrv", "test", "-p", "linnet"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        worker_env = next(r for r in records if r["program"] == "worker-env")
+        forwarded = worker_env["args"][worker_env["args"].index("--") + 1 :]
+        self.assertEqual(
+            forwarded[:4],
+            ["nextest", "run", "--target-dir", str(self.root / "target")],
+        )
+
+        # Cargo's `~/.cargo/config.toml` `{workspace-path-hash}` template also
+        # triggers split `--target-dir` forwarding without `CARGO_BUILD_BUILD_DIR`,
+        # unless overridden by a higher-precedence workspace config.
+        del self.env["CARGO_BUILD_BUILD_DIR"]
+        (self.home / ".cargo").mkdir(parents=True, exist_ok=True)
+        (self.home / ".cargo/config.toml").write_text(
+            '[build]\nbuild-dir = "/common/build/{workspace-path-hash}"\n'
+        )
+        result, records = self.invoke(["--backend=dyndrv", "build", "-p", "linnet"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        worker_env = next(r for r in records if r["program"] == "worker-env")
+        forwarded = worker_env["args"][worker_env["args"].index("--") + 1 :]
+        self.assertEqual(
+            forwarded[:3], ["build", "--target-dir", str(self.root / "target")]
+        )
+        (self.root / ".cargo").mkdir(exist_ok=True)
+        (self.root / ".cargo/config.toml").write_text('[build]\nbuild-dir = "target"\n')
+        result, records = self.invoke(["--backend=dyndrv", "build", "-p", "linnet"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        worker_env = next(r for r in records if r["program"] == "worker-env")
+        forwarded = worker_env["args"][worker_env["args"].index("--") + 1 :]
+        self.assertNotIn("--target-dir", forwarded)
+        shutil.rmtree(self.root / ".cargo")
+
+        # An ancestor-only `.cargo/config.toml` template (with no Cargo-home or
+        # workspace `.cargo` config) also triggers `--target-dir` forwarding.
+        shutil.rmtree(self.home / ".cargo")
+        nested_parent = self.root / "ancestor-holder"
+        nested_ws = nested_parent / "ws"
+        (nested_parent / ".cargo").mkdir(parents=True)
+        (nested_parent / ".cargo/config.toml").write_text(
+            '[build]\nbuild-dir = "/common/build/{workspace-path-hash}"\n'
+        )
+        nested_ws.mkdir()
+        ancestor_check = subprocess.run(
+            [
+                self.bash,
+                "-euo",
+                "pipefail",
+                "-c",
+                'root="$2"; source "$1"; dyndrv_has_split_build_dir "$3" build',
+                "_",
+                str(self.root / "scripts/develop_dyndrv.sh"),
+                str(nested_ws),
+                str(bootstrap / "tools/bin/python3"),
+            ],
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(ancestor_check.returncode, 0, ancestor_check.stderr)
+        shutil.rmtree(nested_parent)
+
+        result, records = self.invoke(["--backend=dyndrv", "doc"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        worker_env = next(r for r in records if r["program"] == "worker-env")
+        self.assertEqual(worker_env["mode"], "nix")
+
+        shared_cache = (
+            Path("/common/build-cache")
+            / subprocess.check_output(["id", "-un"], text=True).strip()
+        )
+        if shared_cache.is_dir() and os.access(shared_cache, os.W_OK):
+            self.env["CARGO_DYNDRV_STATE"] = "/shared/snapshotted-state"
+            result, records = self.invoke(["--backend=dyndrv", "check"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            worker_env = next(r for r in records if r["program"] == "worker-env")
+            self.assertEqual(worker_env["state"], str(shared_cache / "cargo-dyndrv"))
+
+        (self.bin / "id").unlink(missing_ok=True)
+        fake_id = self.stub("id", body="print('nonexistent-dyndrv-test-user-000')")
+        try:
+            self.env["CARGO_DYNDRV_STATE"] = "/shared/snapshotted-state"
+            result, _ = self.invoke(["--backend=dyndrv", "check"])
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("outside /shared", result.stderr)
+
+            shared_root = "/shared/fake-gammaloop-workspace"
+            expected_id = hashlib.sha256(shared_root.encode()).hexdigest()[:16]
+            expected_base = (
+                self.home.resolve()
+                / ".local/state/gammaloop-dyndrv-validation"
+                / expected_id
+            )
+            shell_validation = subprocess.run(
+                [
+                    self.bash,
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    f'root="{shared_root}"; source "$1"; dyndrv_validation_dir incremental',
+                    "_",
+                    str(self.root / "scripts/develop_dyndrv.sh"),
+                ],
+                env=self.env,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(
+                shell_validation.stdout.strip(), str(expected_base / "incremental")
+            )
+
+            fake_worker_tests = bootstrap / "worker-tests"
+            fake_worker_tests.mkdir(parents=True, exist_ok=True)
+            (fake_worker_tests / "test_integration.py").write_text(
+                "import argparse\n"
+                "from pathlib import Path\n"
+                "class Harness:\n"
+                "    @staticmethod\n"
+                "    def parser(description, directory, **options):\n"
+                "        p = argparse.ArgumentParser(description=description, allow_abbrev=False)\n"
+                "        p.add_argument('--directory', type=Path)\n"
+                "        return p\n"
+            )
+            py_runner = (
+                "import importlib.util, pwd, sys\n"
+                "from pathlib import Path\n"
+                f"spec = importlib.util.spec_from_file_location('tdi', {str(REPOSITORY / '.github/scripts/test_dyndrv_integration.py')!r})\n"
+                "mod = importlib.util.module_from_spec(spec)\n"
+                "orig_argv = sys.argv[:]\n"
+                "sys.argv = ['tdi', '--bootstrap', orig_argv[1]]\n"
+                "spec.loader.exec_module(mod)\n"
+                "mod.REPOSITORY = Path(orig_argv[2])\n"
+                "orig = pwd.getpwuid\n"
+                "class FakePw: pw_name = 'nonexistent-dyndrv-test-user-000'\n"
+                "pwd.getpwuid = lambda _uid: FakePw()\n"
+                "try:\n"
+                "    args = mod.Harness.parser('desc', 'gammaloop-integration').parse_args(orig_argv[3:])\n"
+                "    print(args.directory)\n"
+                "finally:\n"
+                "    pwd.getpwuid = orig\n"
+            )
+            py_validation = subprocess.run(
+                [sys.executable, "-c", py_runner, str(bootstrap), shared_root],
+                env={**self.env, "HOME": str(self.home)},
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(
+                py_validation.stdout.strip(),
+                str(expected_base / "gammaloop-integration"),
+            )
+
+            symlink_to_shared = self.root / "state-symlink-shared"
+            symlink_to_shared.symlink_to(Path("/shared/example/state"))
+            symlink_to_checkout = self.home / "state-symlink-checkout"
+            symlink_to_checkout.symlink_to(self.root / "target/state")
+            sentinel = self.root / "never-executed"
+            for bad_root, bad_state, expected_msg in (
+                (shared_root, "/shared/example/state", "outside /shared"),
+                (shared_root, str(symlink_to_shared), "outside /shared"),
+                (
+                    str(self.root),
+                    str(self.root / "target/state"),
+                    "outside the workspace checkout",
+                ),
+                (
+                    str(self.root),
+                    str(symlink_to_checkout),
+                    "outside the workspace checkout",
+                ),
+            ):
+                bad_env = {
+                    **self.env,
+                    "HOME": str(self.home),
+                    "XDG_STATE_HOME": bad_state,
+                }
+                shell_bad = subprocess.run(
+                    [
+                        self.bash,
+                        "-euo",
+                        "pipefail",
+                        "-c",
+                        (
+                            'root="$2"; source "$1"; '
+                            "dyndrv_prepare_validation_args incremental --directory; "
+                            "exec \"$3\" -c \"open(r'$4', 'w').close()\""
+                        ),
+                        "_",
+                        str(self.root / "scripts/develop_dyndrv.sh"),
+                        bad_root,
+                        sys.executable,
+                        str(sentinel),
+                    ],
+                    env=bad_env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertNotEqual(shell_bad.returncode, 0)
+                self.assertIn(expected_msg, shell_bad.stderr)
+                self.assertFalse(sentinel.exists())
+
+                py_bad = subprocess.run(
+                    [sys.executable, "-c", py_runner, str(bootstrap), bad_root],
+                    env=bad_env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertNotEqual(py_bad.returncode, 0)
+                self.assertIn(expected_msg, py_bad.stderr)
+
+            # Explicit `--directory` outside `/shared` and the checkout succeeds
+            # even when `XDG_STATE_HOME` points into `/shared`, while a bad
+            # explicit `--directory` fails before `exec`.
+            valid_override = self.home / "explicit-evidence"
+            poisoned_env = {
+                **self.env,
+                "HOME": str(self.home),
+                "XDG_STATE_HOME": "/shared/example/state",
+            }
+            py_override = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    py_runner,
+                    str(bootstrap),
+                    shared_root,
+                    "--directory",
+                    str(valid_override),
+                ],
+                env=poisoned_env,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(py_override.stdout.strip(), str(valid_override.resolve()))
+            shell_bad_override = subprocess.run(
+                [
+                    self.bash,
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    (
+                        'root="$2"; source "$1"; '
+                        'dyndrv_prepare_validation_args incremental --directory --directory "$3"; '
+                        "exec \"$4\" -c \"open(r'$5', 'w').close()\""
+                    ),
+                    "_",
+                    str(self.root / "scripts/develop_dyndrv.sh"),
+                    shared_root,
+                    str(symlink_to_shared),
+                    sys.executable,
+                    str(sentinel),
+                ],
+                env=self.env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(shell_bad_override.returncode, 0)
+            self.assertIn("outside /shared", shell_bad_override.stderr)
+            self.assertFalse(sentinel.exists())
+
+            for abbrev_flag, target_flag in (
+                ("--dir=/shared/example/state", "--directory"),
+                ("--evid=/shared/example/state", "--evidence"),
+            ):
+                shell_abbrev = subprocess.run(
+                    [
+                        self.bash,
+                        "-euo",
+                        "pipefail",
+                        "-c",
+                        (
+                            'root="$2"; source "$1"; '
+                            'dyndrv_prepare_validation_args incremental "$3" "$4"; '
+                            "exec \"$5\" -c \"open(r'$6', 'w').close()\""
+                        ),
+                        "_",
+                        str(self.root / "scripts/develop_dyndrv.sh"),
+                        shared_root,
+                        target_flag,
+                        abbrev_flag,
+                        sys.executable,
+                        str(sentinel),
+                    ],
+                    env=self.env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertNotEqual(shell_abbrev.returncode, 0)
+                self.assertIn("abbreviated option", shell_abbrev.stderr)
+                self.assertFalse(sentinel.exists())
+
+            py_abbrev = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    py_runner,
+                    str(bootstrap),
+                    shared_root,
+                    "--dir=/shared/example/state",
+                ],
+                env={**self.env, "HOME": str(self.home)},
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(py_abbrev.returncode, 0)
+        finally:
+            fake_id.unlink()
+            target_id = shutil.which("id")
+            if target_id:
+                (self.bin / "id").symlink_to(target_id)
 
     def test_nix_failure_never_falls_back_and_cleans_source_and_roots(self):
         self.enable_nix()

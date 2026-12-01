@@ -6,79 +6,39 @@
       "packages.x86_64-linux.cargoCheckArtifacts"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-browser" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-py"
-      "packages.x86_64-linux.crate-test-binaries-linnet-render-py"
-      "packages.x86_64-linux.crate-test-binaries-spynso3"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-clinnet" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-clinnet"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-core" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-gammaloop-api"
-      "packages.x86_64-linux.crate-test-binaries-gammaloop-tracing-filter"
-      "packages.x86_64-linux.crate-test-binaries-gammaloop-tracing-filter-macros"
-      "packages.x86_64-linux.crate-test-binaries-gammalooprs"
-      "packages.x86_64-linux.crate-test-binaries-three-dimensional-reps"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-docs" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-builder"
-      "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-catalogs"
-      "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-examples"
-      "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-macros"
-      "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-python-exporter"
-      "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-schema"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-feynkit" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-feynkit"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-amplitude"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-cff"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-generator"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-graph"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-kinematics"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-model"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-py"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-tensor"
-      "packages.x86_64-linux.crate-test-binaries-feynkit-ufo"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-integration" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-gammaloop-integration-tests"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-linnet" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-kurvst"
-      "packages.x86_64-linux.crate-test-binaries-linnest"
-      "packages.x86_64-linux.crate-test-binaries-linnet"
-      "packages.x86_64-linux.crate-test-binaries-linnet-py"
-      "packages.x86_64-linux.crate-test-binaries-linnet-render-py"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-python-api" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-gammaloop-integration-tests"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-spenso" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-idenso"
-      "packages.x86_64-linux.crate-test-binaries-spenso"
-      "packages.x86_64-linux.crate-test-binaries-spenso-hep-lib"
-      "packages.x86_64-linux.crate-test-binaries-spenso-macros"
-      "packages.x86_64-linux.crate-test-binaries-spynso3"
-      "packages.x86_64-linux.crate-test-binaries-symbolica-data"
-      "packages.x86_64-linux.crate-test-binaries-symbolica-notation"
-      "packages.x86_64-linux.crate-test-binaries-symbolica-utils"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-vakint" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-vakint"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "packages.x86_64-linux.alphal00p-docs-cargo-artifacts" = [
       "packages.x86_64-linux.cargoArtifacts"
       "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
+      "packages.x86_64-linux.linnest-wasm"
     ];
     "packages.x86_64-linux.cargoArtifacts" = [
       "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
@@ -86,438 +46,27 @@
     "packages.x86_64-linux.cargoCheckArtifacts" = [
       "packages.x86_64-linux.cargoArtifacts"
     ];
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-builder" = [
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-builder"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-catalogs" = [
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-catalogs"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-examples" = [
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-examples"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-macros" = [
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-macros"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-python-exporter" = [
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-python-exporter"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-schema" = [
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-schema"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-clinnet" = [
-      "packages.x86_64-linux.crate-test-dependencies-clinnet"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-amplitude" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-amplitude"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-cff" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-cff"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-generator" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-generator"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-graph" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-kinematics" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-kinematics"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-model" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-py" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-py"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-tensor" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-tensor"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-feynkit-ufo" = [
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-ufo"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-gammaloop-api" = [
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-gammaloop-integration-tests" = [
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-integration-tests"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-gammaloop-tracing-filter" = [
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-gammaloop-tracing-filter-macros" = [
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter-macros"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-gammalooprs" = [
-      "packages.x86_64-linux.crate-test-dependencies-gammalooprs"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-idenso" = [
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-kurvst" = [
-      "packages.x86_64-linux.crate-test-dependencies-kurvst"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-linnest" = [
-      "packages.x86_64-linux.crate-test-dependencies-linnest"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-linnet" = [
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-linnet-py" = [
-      "packages.x86_64-linux.crate-test-dependencies-linnet-py"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-linnet-render-py" = [
-      "packages.x86_64-linux.crate-test-dependencies-linnet-render-py"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-spenso" = [
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-spenso-hep-lib" = [
-      "packages.x86_64-linux.crate-test-dependencies-spenso-hep-lib"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-spenso-macros" = [
-      "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-spynso3" = [
-      "packages.x86_64-linux.crate-test-dependencies-spynso3"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-symbolica-data" = [
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-data"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-symbolica-notation" = [
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-symbolica-utils" = [
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-three-dimensional-reps" = [
-      "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-vakint" = [
-      "packages.x86_64-linux.crate-test-dependencies-vakint"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-builder" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-schema"
-      "packages.x86_64-linux.crate-test-dependencies-linnest"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-catalogs" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-macros"
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-schema"
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
-      "packages.x86_64-linux.crate-test-dependencies-gammalooprs"
-      "packages.x86_64-linux.crate-test-dependencies-vakint"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-examples" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-catalogs"
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-schema"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-cff"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-generator"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-kinematics"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-tensor"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-ufo"
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
-      "packages.x86_64-linux.crate-test-dependencies-gammalooprs"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-hep-lib"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
-      "packages.x86_64-linux.crate-test-dependencies-vakint"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-macros" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-schema"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-python-exporter" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-py"
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
-      "packages.x86_64-linux.crate-test-dependencies-linnet-py"
-      "packages.x86_64-linux.crate-test-dependencies-spynso3"
-      "packages.x86_64-linux.crate-test-dependencies-vakint"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-schema" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-clinnet" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-amplitude"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-cff"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-generator"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-kinematics"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-tensor"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-ufo"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-amplitude" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-cff" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-      "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-generator" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-amplitude"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-hep-lib"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-graph" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-kinematics"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnest"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-kinematics" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-model" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-py" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-amplitude"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-cff"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-generator"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-kinematics"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-tensor"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-ufo"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnest"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-linnet-py"
-      "packages.x86_64-linux.crate-test-dependencies-linnet-render-py"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
-      "packages.x86_64-linux.crate-test-dependencies-spynso3"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-tensor" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-ufo" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-gammaloop-api" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-cff"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-generator"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-ufo"
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter"
-      "packages.x86_64-linux.crate-test-dependencies-gammalooprs"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-gammaloop-integration-tests" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-generator"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
-      "packages.x86_64-linux.crate-test-dependencies-gammalooprs"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
-      "packages.x86_64-linux.crate-test-dependencies-vakint"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter-macros"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter-macros" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-gammalooprs" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-amplitude"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-cff"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-generator"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-kinematics"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-hep-lib"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
-      "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
-      "packages.x86_64-linux.crate-test-dependencies-vakint"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-idenso" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-kurvst" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-linnest" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-kurvst"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-linnet" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-linnet-py" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-linnest"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-linnet-render-py"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-linnet-render-py" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-linnest"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-data"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-spenso" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-spenso-hep-lib" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-spenso-macros" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-spynso3" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-linnest"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-      "packages.x86_64-linux.crate-test-dependencies-linnet-render-py"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-hep-lib"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
-      "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-symbolica-data" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-symbolica-notation" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-symbolica-utils" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-    ];
-    "packages.x86_64-linux.crate-test-dependencies-vakint" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.crate-test-dependencies-feynkit-tensor"
-      "packages.x86_64-linux.crate-test-dependencies-idenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso"
-      "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
+    "packages.x86_64-linux.dyndrv-ci-shared-units" = [
+      "packages.x86_64-linux.linnest-wasm"
+    ];
+    "packages.x86_64-linux.gammaloop" = [
+      "checks.x86_64-linux.gammaloop-fmt"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
+      "packages.x86_64-linux.linnest-wasm"
     ];
     "packages.x86_64-linux.gammaloop-python-module" = [
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
+    ];
+    "packages.x86_64-linux.linnest-wasm" = [
+      "packages.x86_64-linux.linnestWasmCargoArtifacts"
     ];
     "packages.x86_64-linux.nix-ci-check-alphal00p-docs" = [
       "packages.x86_64-linux.alphal00p-docs-cargo-artifacts"
       "packages.x86_64-linux.gammaloop-render-data"
+      "packages.x86_64-linux.notebook-host-wheel"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-doctest" = [
-      "packages.x86_64-linux.cargoArtifacts"
       "packages.x86_64-linux.cargoCheckArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
       "packages.x86_64-linux.gammaloop-render-data"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-browser" = [
@@ -539,7 +88,16 @@
       "checks.x86_64-linux.gammaloop-nextest-binaries-feynkit"
       "packages.x86_64-linux.gammaloop-render-data"
     ];
-    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration" = [
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-1" = [
+      "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+    ];
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-2" = [
+      "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+    ];
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-3" = [
+      "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+    ];
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-4" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-linnet" = [
@@ -556,6 +114,9 @@
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-vakint" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-vakint"
+    ];
+    "packages.x86_64-linux.notebook-host-wheel" = [
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
   };
   dependency-discovery = {
@@ -590,83 +151,13 @@
     "packages.x86_64-linux.cargoArtifacts"
     "packages.x86_64-linux.cargoCheckArtifacts"
     "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-builder"
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-catalogs"
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-examples"
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-macros"
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-python-exporter"
-    "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-schema"
-    "packages.x86_64-linux.crate-test-binaries-clinnet"
-    "packages.x86_64-linux.crate-test-binaries-feynkit"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-amplitude"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-cff"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-generator"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-graph"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-kinematics"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-model"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-py"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-tensor"
-    "packages.x86_64-linux.crate-test-binaries-feynkit-ufo"
-    "packages.x86_64-linux.crate-test-binaries-gammaloop-api"
-    "packages.x86_64-linux.crate-test-binaries-gammaloop-integration-tests"
-    "packages.x86_64-linux.crate-test-binaries-gammaloop-tracing-filter"
-    "packages.x86_64-linux.crate-test-binaries-gammaloop-tracing-filter-macros"
-    "packages.x86_64-linux.crate-test-binaries-gammalooprs"
-    "packages.x86_64-linux.crate-test-binaries-idenso"
-    "packages.x86_64-linux.crate-test-binaries-kurvst"
-    "packages.x86_64-linux.crate-test-binaries-linnest"
-    "packages.x86_64-linux.crate-test-binaries-linnet"
-    "packages.x86_64-linux.crate-test-binaries-linnet-py"
-    "packages.x86_64-linux.crate-test-binaries-linnet-render-py"
-    "packages.x86_64-linux.crate-test-binaries-spenso"
-    "packages.x86_64-linux.crate-test-binaries-spenso-hep-lib"
-    "packages.x86_64-linux.crate-test-binaries-spenso-macros"
-    "packages.x86_64-linux.crate-test-binaries-spynso3"
-    "packages.x86_64-linux.crate-test-binaries-symbolica-data"
-    "packages.x86_64-linux.crate-test-binaries-symbolica-notation"
-    "packages.x86_64-linux.crate-test-binaries-symbolica-utils"
-    "packages.x86_64-linux.crate-test-binaries-three-dimensional-reps"
-    "packages.x86_64-linux.crate-test-binaries-vakint"
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-builder"
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-catalogs"
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-examples"
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-macros"
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-python-exporter"
-    "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-schema"
-    "packages.x86_64-linux.crate-test-dependencies-clinnet"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-amplitude"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-cff"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-generator"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-graph"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-kinematics"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-model"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-py"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-tensor"
-    "packages.x86_64-linux.crate-test-dependencies-feynkit-ufo"
-    "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
-    "packages.x86_64-linux.crate-test-dependencies-gammaloop-integration-tests"
-    "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter"
-    "packages.x86_64-linux.crate-test-dependencies-gammaloop-tracing-filter-macros"
-    "packages.x86_64-linux.crate-test-dependencies-gammalooprs"
-    "packages.x86_64-linux.crate-test-dependencies-idenso"
-    "packages.x86_64-linux.crate-test-dependencies-kurvst"
-    "packages.x86_64-linux.crate-test-dependencies-linnest"
-    "packages.x86_64-linux.crate-test-dependencies-linnet"
-    "packages.x86_64-linux.crate-test-dependencies-linnet-py"
-    "packages.x86_64-linux.crate-test-dependencies-linnet-render-py"
-    "packages.x86_64-linux.crate-test-dependencies-spenso"
-    "packages.x86_64-linux.crate-test-dependencies-spenso-hep-lib"
-    "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
-    "packages.x86_64-linux.crate-test-dependencies-spynso3"
-    "packages.x86_64-linux.crate-test-dependencies-symbolica-data"
-    "packages.x86_64-linux.crate-test-dependencies-symbolica-notation"
-    "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
-    "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
-    "packages.x86_64-linux.crate-test-dependencies-vakint"
+    "packages.x86_64-linux.dyndrv-ci-shared-units"
+    "packages.x86_64-linux.gammaloop"
     "packages.x86_64-linux.gammaloop-python-module"
     "packages.x86_64-linux.gammaloop-render-data"
     "packages.x86_64-linux.gammaloop-ufo-python-runtime"
+    "packages.x86_64-linux.linnest-wasm"
+    "packages.x86_64-linux.linnestWasmCargoArtifacts"
     "packages.x86_64-linux.nix-ci-check-alphal00p-docs"
     "packages.x86_64-linux.nix-ci-check-gammaloop-doctest"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-browser"
@@ -674,12 +165,16 @@
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-core"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-docs"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-feynkit"
-    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration"
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-1"
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-2"
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-3"
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-4"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-linnet"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-python-api"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-spenso"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-vakint"
     "packages.x86_64-linux.nix-ci-passed"
+    "packages.x86_64-linux.notebook-host-wheel"
   ];
   systems = [
     "x86_64-linux"
@@ -741,9 +236,33 @@
       ];
       system = "x86_64-linux";
     };
-    gammaloop-nextest-integration = {
+    gammaloop-nextest-integration-1 = {
       in-repo = true;
-      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration";
+      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-1";
+      secrets = [
+        "SYMBOLICA_LICENSE_SIGNED"
+      ];
+      system = "x86_64-linux";
+    };
+    gammaloop-nextest-integration-2 = {
+      in-repo = true;
+      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-2";
+      secrets = [
+        "SYMBOLICA_LICENSE_SIGNED"
+      ];
+      system = "x86_64-linux";
+    };
+    gammaloop-nextest-integration-3 = {
+      in-repo = true;
+      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-3";
+      secrets = [
+        "SYMBOLICA_LICENSE_SIGNED"
+      ];
+      system = "x86_64-linux";
+    };
+    gammaloop-nextest-integration-4 = {
+      in-repo = true;
+      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-4";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];

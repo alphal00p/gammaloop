@@ -4,11 +4,12 @@ on:
     branches: [main]
 permissions:
   contents: read
-# Each push is measured independently. Do not coalesce main captures.
+# Evaluate each push independently so distinct main captures are preserved.
 jobs:
   notebooks:
     uses: ./.github/workflows/notebook-performance.yml
     with:
+      allow_identical_skip: false
       candidate: ${{ github.sha }}
       baseline: ${{ github.event.before }}
     secrets:
@@ -17,6 +18,7 @@ jobs:
   measure:
     uses: ./.github/workflows/performance.yml
     with:
+      allow_identical_skip: false
       candidate: ${{ github.sha }}
       baseline: ${{ github.event.before }}
     secrets:

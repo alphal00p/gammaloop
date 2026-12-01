@@ -1,3 +1,5 @@
+#set page(width: auto, height: auto, margin: 0pt)
+
 #import "crates/linnest/typst/src/curve.typ" as curve
 #import "crates/linnest/typst/src/lib.typ": draw, graph
 #import "crates/linnest/typst/src/impl/draw.typ" as drawing
@@ -337,13 +339,27 @@
   }
 }
 
-// Include this file, or import and render this value: canvas assertions need layout.
-#let curved-arrow-behavior = {
-  let accuracy = 1e-6
-  let epsilon = 1e-8
-  let source = curve.cubic((0, 0), (0, 2), (1, 3), (3, 3))
-  let sink = curve.cubic((3, 3), (5, 3), (6, 2), (6, 0))
-  let path = curve.path(source, sink)
+// Each runtime test selects an independent set of assertions. Compiling this
+// fixture directly still exercises every section.
+#let probe = sys.inputs.at("curved-arrow-probe", default: "all")
+#let placement-probes = range(5).map(index => "label-placement-" + str(index))
+#assert(probe in ("all", "paths", "native-geometry", "shaft-contacts", "shaft-rendering", "labels", "drawings", "painted-footprints") + placement-probes)
+#let selected(name) = probe == "all" or name == probe
+#let accuracy = 1e-6
+#let epsilon = 1e-8
+#let source = curve.cubic((0, 0), (0, 2), (1, 3), (3, 3))
+#let sink = curve.cubic((3, 3), (5, 3), (6, 2), (6, 0))
+#let path = curve.path(source, sink)
+#let test-cubic = (
+  start: (0, 0),
+  control-start: (0, 2),
+  control-end: (2, -2),
+  end: (2, 0),
+)
+#let curved = curve.from-cubic(test-cubic)
+#let straight = curve.from-cubic(curve.line-segment((0, 0), (2, 0)))
+
+#if selected("paths") {
   let geometry-checks = ()
 
   // Either single move raises the collision cost, but moving both lowers it.
@@ -537,26 +553,11 @@
       )
     }
   }
+}
 
+#if selected("native-geometry") {
   cetz.canvas({
     cetz.draw.get-ctx(ctx => {
-      let segment = (
-        start: (0, 0),
-        control-start: (0, 2),
-        control-end: (2, -2),
-        end: (2, 0),
-      )
-      let curved = curve.from-cubic(segment)
-      let straight = curve.from-cubic(curve.line-segment((0, 0), (2, 0)))
-      let head = (
-        anchor: "center",
-        fill: black,
-        stroke: black + 0.8pt,
-        length: 0.6,
-        width: 0.3,
-        inset: 0,
-        shorten-to: auto,
-      )
       let identity = cetz.matrix.ident(4)
       // Native flattening retains transformed coordinates, segment boundaries,
       // zero chords, the depth cap and the old left-to-right subdivision order.
@@ -816,6 +817,24 @@
           message: "closed multi-subpaths retain CeTZ primitive connector semantics")
         assert.eq(actual.ctx.prev, expected.ctx.prev)
       }
+      ()
+    })
+  })
+}
+
+#if selected("shaft-contacts") {
+  cetz.canvas({
+    cetz.draw.get-ctx(ctx => {
+      let head = (
+        anchor: "center",
+        fill: black,
+        stroke: black + 0.8pt,
+        length: 0.6,
+        width: 0.3,
+        inset: 0,
+        shorten-to: auto,
+      )
+      let identity = cetz.matrix.ident(4)
       let cases = ()
       let comparisons = ()
 
@@ -846,8 +865,8 @@
       // Interior heads overlay the entire shaft, even at repeated controls.
       // Exercise the full path, with a head spanning a cubic join, not a terminal half.
       for path in (
-        curve.from-cubic(segment + (control-start: segment.start)),
-        curve.from-cubic(segment + (control-end: segment.end)),
+        curve.from-cubic(test-cubic + (control-start: test-cubic.start)),
+        curve.from-cubic(test-cubic + (control-end: test-cubic.end)),
         curve.path(curved, curve.from-cubic(curve.line-segment(
           (2, 0),
           (2, 0.02),
@@ -1078,6 +1097,34 @@
         }
       }
 
+      // Compare drawable structure and points in CeTZ's resolved 3D coordinates.
+      for (case, actual, expected) in comparisons {
+        assert.eq(
+          actual,
+          expected,
+          message: case + ": unchanged shaft geometry",
+        )
+      }
+      ()
+    })
+  })
+}
+
+#if selected("shaft-rendering") {
+  cetz.canvas({
+    cetz.draw.get-ctx(ctx => {
+      let head = (
+        anchor: "center",
+        fill: black,
+        stroke: black + 0.8pt,
+        length: 0.6,
+        width: 0.3,
+        inset: 0,
+        shorten-to: auto,
+      )
+      let identity = cetz.matrix.ident(4)
+      let comparisons = ()
+
       // Both ends can shorten the same cubic, or consume the entire short shaft.
       for path in (
         curved,
@@ -1276,370 +1323,239 @@
         }
       }
 
-      // Measure the rendered frame for automatic clearance and the actual CeTZ
-      // anchor for explicit placement, never plain Typst text metrics.
-      let label-checks = ()
-      let halves = (
-        source: curve.segments(source),
-        sink: curve.segments(sink),
-        whole: curve.segments(path),
-      )
-      for (path-index, (path, paired)) in (
-        (straight, none),
-        (curved, none),
-        (path, (halves: halves, source: true, sink: true)),
-        (path, (halves: halves + (whole: none), source: true, sink: true)),
-        (source, (halves: halves, source: true, sink: false)),
-        (sink, (halves: halves, source: false, sink: true)),
-      ).enumerate() {
-        for side in ("left", "right") {
-          for (label-index, label) in (
-            [$k-p_2$],
-            [Hgyp],
-            [Hg\ yp],
-            box(width: 6pt, height: 6pt),
-            box(width: 36pt, height: 6pt),
-          ).enumerate() {
-            for (style-index, label-style) in (
-              (:),
-              (anchor: auto),
-              (anchor: "auto"),
-              (anchor: "center"),
-              (anchor: "east"),
-              (
-                wrap: body => box(width: 18pt, text(size: 9pt, body)),
-                padding: (left: 0.15, right: 0.25, top: 0.1, bottom: 0.2),
-              ),
-              (anchor: "east", angle: 13deg, padding: (left: 0.15, top: 0.2)),
-              (angle: -23deg, auto-scale: true),
-              (angle: 37deg, anchor: "north-east"),
-              (angle: -23deg, anchor: "south-west", auto-scale: true),
-            ).enumerate() {
-              label-checks.push((
-                repr((path-index, side, label-index, style-index)),
-                path,
-                (
-                  label: text(size: 6pt, label),
-                  label-style: label-style,
-                  label-side: side,
-                  label-gap: 0.2,
-                ),
-                paired,
-              ))
-            }
-          }
-        }
-      }
-
-      // Fixed xbox-opened2 sink geometry: label shifts are absolute on the full
-      // offset path. Before annealing, equal and independent shifts must not move
-      // the arrow, and its length must not change the label or endpoint clamps.
-      let endpoints = (
-        (3.7141557137182426, -3.510279312439297),
-        (1.5082746017729896, -2.213011602860704),
-      )
-      let native = ctx + (length: 2.6mm)
-      for (side, shift, kind) in (
-        ("right", -1, "incoming"), ("right", -0.4, "incoming"),
-        ("right", 1, "incoming"), ("left", -0.4, "incoming"),
-        ("right", -0.4, "outgoing"), ("right", 0.4, "paired"),
-        ("left", -0.4, "paired"),
-      ) {
-        let path = if kind == "paired" { path } else {
-          drawing._dangling-path(
-            endpoints.at(if kind == "incoming" { 0 } else { 1 }),
-            endpoints.at(if kind == "incoming" { 1 } else { 0 }),
-            0,
-            (dangling-tangent: "horizontal"),
-            dangling-at-start: kind == "incoming",
-          )
-        }
-        let fields = (
-          momentum-arrow-side: side,
-          momentum-arrow-offset: 0.4,
-          momentum-arrow-length: 0.7,
-          momentum-arrow-shift: shift,
+      // Compare drawable structure and points in CeTZ's resolved 3D coordinates.
+      for (case, actual, expected) in comparisons {
+        assert.eq(
+          actual,
+          expected,
+          message: case + ": unchanged shaft geometry",
         )
-        let reference = feynman.edge-style((momentum: [], fields: fields)).at(1).label-path
-        let reference-path = drawing._path-layer(path, reference, 0, 0, none, auto)
-        let reference-paint = cetz
+      }
+      ()
+    })
+  })
+}
+
+// The same fixed momentum cases feed the direct rendering checks and the
+// transformed label placement matrix.
+#let momentum-label-checks(native, check: false) = {
+  let label-checks = ()
+  // Fixed xbox-opened2 sink geometry: label shifts are absolute on the full
+  // offset path. Before annealing, equal and independent shifts must not move
+  // the arrow, and its length must not change the label or endpoint clamps.
+  let endpoints = (
+    (3.7141557137182426, -3.510279312439297),
+    (1.5082746017729896, -2.213011602860704),
+  )
+  for (side, shift, kind) in (
+    ("right", -1, "incoming"), ("right", -0.4, "incoming"),
+    ("right", 1, "incoming"), ("left", -0.4, "incoming"),
+    ("right", -0.4, "outgoing"), ("right", 0.4, "paired"),
+    ("left", -0.4, "paired"),
+  ) {
+    let path = if kind == "paired" { path } else {
+      drawing._dangling-path(
+        endpoints.at(if kind == "incoming" { 0 } else { 1 }),
+        endpoints.at(if kind == "incoming" { 1 } else { 0 }),
+        0,
+        (dangling-tangent: "horizontal"),
+        dangling-at-start: kind == "incoming",
+      )
+    }
+    let fields = (
+      momentum-arrow-side: side,
+      momentum-arrow-offset: 0.4,
+      momentum-arrow-length: 0.7,
+      momentum-arrow-shift: shift,
+    )
+    let reference = feynman.edge-style((momentum: [], fields: fields)).at(1).label-path
+    let reference-path = drawing._path-layer(path, reference, 0, 0, none, auto)
+    let reference-paint = if check { cetz
+      .process
+      .many(
+        native,
+        drawing
+          ._derived-path-elements(
+            reference-path,
+            reference,
+            auto,
+            true,
+            true,
+          )
+          .elements
+          .flatten(),
+        compute-bounds: false,
+      )
+      .drawables }
+    let full-style = reference + (
+      length: none, ratio: none, resolve-length: "none", shift: 0,
+    )
+    let full-path = drawing._path-layer(path, full-style, 0, 0, none, auto)
+    let full-length = curve.length(
+      full-path, accuracy: drawing._style-value(full-style, "accuracy"),
+    )
+    let paired = if kind == "paired" {
+      (
+        halves: drawing._split-edge-geometry(
+          source, sink, path, full-style, full-style, 0, 0, none,
+          drawing._style-value(full-style, "accuracy"),
+        ),
+        source: true,
+        sink: true,
+      )
+    } else { none }
+    for (gap, label, anchor) in (
+      (0.2, [$k-p_2$], auto),
+      (0.6, [Hg\ yp], "auto"),
+      (0, box(width: 6pt, height: 6pt), auto),
+      (-0.2, [$k-p_2$], auto),
+      (0.2, box(width: 36pt, height: 6pt), "center"),
+      (0.2, box(width: 36pt, height: 6pt), "east"),
+      (0.2, box(width: 36pt, height: 6pt), "north-east"),
+      (0.2, box(width: 36pt, height: 6pt), "south-west"),
+      (-0.2, box(width: 36pt, height: 6pt), "center"),
+    ) {
+      let momentum = text(size: 6pt, label)
+      let centers = ()
+      for requested in (
+        none, shift, shift - 1e-6, shift + 1e-6, -0.1, 0,
+        -full-length, full-length,
+      ) {
+        let label-shift = if requested == none { shift } else { requested }
+        let case = "momentum " + repr((side, shift, requested, gap, anchor, kind))
+        let fields = fields + (
+          momentum-label-gap: gap,
+          momentum-label-anchor: anchor,
+        ) + if requested == none { (:) } else {
+          (momentum-label-shift: requested)
+        }
+        let layers = feynman.edge-style((momentum: momentum, fields: fields))
+        let carrier = layers.last()
+        let arrow = carrier.label-path
+        let label-path = drawing._path-layer(path, arrow + (
+          length: none, ratio: none, resolve-length: "none", shift: 0,
+        ), 0, 0, none, auto)
+        label-checks.push((case, label-path, carrier + (label-path: none), paired))
+        if not check {
+          continue
+        }
+        assert.eq(layers.len(), 2, message: case + ": one paired momentum annotation")
+        assert.eq(
+          (carrier.length, carrier.ratio, carrier.resolve-length, carrier.shift),
+          (none, none, "none", 0),
+          message: case + ": full unshifted label carrier",
+        )
+        assert.eq(
+          carrier.label-shift,
+          label-shift,
+          message: case + ": requested absolute label shift",
+        )
+        assert.eq(carrier.stroke, none, message: case + ": invisible carrier")
+        assert.eq(carrier.mark, none, message: case + ": no duplicate head")
+        assert.eq(
+          arrow.at("label", default: none), none,
+          message: case + ": no label attached to arrow",
+        )
+        let arrow-path = drawing._path-layer(path, arrow, 0, 0, none, auto)
+        assert.eq(
+          arrow-path,
+          reference-path,
+          message: case + ": unchanged arrow path",
+        )
+        assert.eq(
+          cetz
+            .process
+            .many(
+              native,
+              drawing
+                ._derived-path-elements(arrow-path, arrow, auto, true, true)
+                .elements
+                .flatten(),
+              compute-bounds: false,
+            )
+            .drawables,
+          reference-paint,
+          message: case + ": unchanged shaft and chord head",
+        )
+        assert.eq(label-path, full-path, message: case + ": full offset path")
+        let frame = drawing._path-mid-frame(
+          label-path, drawing._style-value(carrier, "accuracy"),
+          shift: carrier.label-shift,
+        )
+        let rendered = cetz
           .process
           .many(
             native,
-            drawing
-              ._derived-path-elements(
-                reference-path,
-                reference,
-                auto,
-                true,
-                true,
-              )
-              .elements
+            inspect-layer-label-element(native, path, carrier, none, (:))
               .flatten(),
             compute-bounds: false,
           )
           .drawables
-        let full-style = reference + (
-          length: none, ratio: none, resolve-length: "none", shift: 0,
-        )
-        let full-path = drawing._path-layer(path, full-style, 0, 0, none, auto)
-        let full-length = curve.length(
-          full-path, accuracy: drawing._style-value(full-style, "accuracy"),
-        )
-        let paired = if kind == "paired" {
-          (
-            halves: drawing._split-edge-geometry(
-              source, sink, path, full-style, full-style, 0, 0, none,
-              drawing._style-value(full-style, "accuracy"),
-            ),
-            source: true,
-            sink: true,
+        let labels = rendered.filter(d => d.type == "content")
+        assert.eq(labels.len(), 1, message: case + ": one momentum label")
+        centers.push(labels.first().pos)
+        for length in (0.2, 0.8 * full-length, 2 * full-length) {
+          let case = case + " length " + repr(length)
+          let layers = feynman.edge-style((
+            momentum: momentum,
+            fields: fields + (momentum-arrow-length: length),
+          ))
+          assert.eq(
+            layers.at(1).label-path, arrow + (length: length),
+            message: case + ": only arrow length changes",
           )
-        } else { none }
-        for (gap, label, anchor) in (
-          (0.2, [$k-p_2$], auto),
-          (0.6, [Hg\ yp], "auto"),
-          (0, box(width: 6pt, height: 6pt), auto),
-          (-0.2, [$k-p_2$], auto),
-          (0.2, box(width: 36pt, height: 6pt), "center"),
-          (0.2, box(width: 36pt, height: 6pt), "east"),
-          (0.2, box(width: 36pt, height: 6pt), "north-east"),
-          (0.2, box(width: 36pt, height: 6pt), "south-west"),
-          (-0.2, box(width: 36pt, height: 6pt), "center"),
-        ) {
-          let momentum = text(size: 6pt, label)
-          let centers = ()
-          for requested in (
-            none, shift, shift - 1e-6, shift + 1e-6, -0.1, 0,
-            -full-length, full-length,
-          ) {
-            let label-shift = if requested == none { shift } else { requested }
-            let case = "momentum " + repr((side, shift, requested, gap, anchor, kind))
-            let fields = fields + (
-              momentum-label-gap: gap,
-              momentum-label-anchor: anchor,
-            ) + if requested == none { (:) } else {
-              (momentum-label-shift: requested)
-            }
-            let layers = feynman.edge-style((momentum: momentum, fields: fields))
-            let carrier = layers.last()
-            let arrow = carrier.label-path
-            assert.eq(layers.len(), 2, message: case + ": one paired momentum annotation")
-            assert.eq(
-              (carrier.length, carrier.ratio, carrier.resolve-length, carrier.shift),
-              (none, none, "none", 0),
-              message: case + ": full unshifted label carrier",
-            )
-            assert.eq(
-              carrier.label-shift,
-              label-shift,
-              message: case + ": requested absolute label shift",
-            )
-            assert.eq(carrier.stroke, none, message: case + ": invisible carrier")
-            assert.eq(carrier.mark, none, message: case + ": no duplicate head")
-            assert.eq(
-              arrow.at("label", default: none), none,
-              message: case + ": no label attached to arrow",
-            )
-            let arrow-path = drawing._path-layer(path, arrow, 0, 0, none, auto)
-            let label-path = drawing._path-layer(path, arrow + (
-              length: none, ratio: none, resolve-length: "none", shift: 0,
-            ), 0, 0, none, auto)
-            assert.eq(
-              arrow-path,
-              reference-path,
-              message: case + ": unchanged arrow path",
-            )
-            assert.eq(
-              cetz
-                .process
-                .many(
-                  native,
-                  drawing
-                    ._derived-path-elements(arrow-path, arrow, auto, true, true)
-                    .elements
-                    .flatten(),
-                  compute-bounds: false,
-                )
-                .drawables,
-              reference-paint,
-              message: case + ": unchanged shaft and chord head",
-            )
-            assert.eq(label-path, full-path, message: case + ": full offset path")
-            let frame = drawing._path-mid-frame(
-              label-path, drawing._style-value(carrier, "accuracy"),
-              shift: carrier.label-shift,
-            )
-            let rendered = cetz
-              .process
-              .many(
-                native,
-                inspect-layer-label-element(native, path, carrier, none, (:))
-                  .flatten(),
-                compute-bounds: false,
-              )
-              .drawables
-            let labels = rendered.filter(d => d.type == "content")
-            assert.eq(labels.len(), 1, message: case + ": one momentum label")
-            centers.push(labels.first().pos)
-            label-checks.push((case, label-path, carrier + (label-path: none), paired))
-            for length in (0.2, 0.8 * full-length, 2 * full-length) {
-              let case = case + " length " + repr(length)
-              let layers = feynman.edge-style((
-                momentum: momentum,
-                fields: fields + (momentum-arrow-length: length),
-              ))
-              assert.eq(
-                layers.at(1).label-path, arrow + (length: length),
-                message: case + ": only arrow length changes",
-              )
-              let carrier = layers.last()
-              let label-path = drawing._path-layer(path, carrier.label-path + (
-                length: none, ratio: none, resolve-length: "none", shift: 0,
-              ), 0, 0, none, auto)
-              assert.eq(
-                label-path, full-path,
-                message: case + ": length-independent path",
-              )
-              let shifted = drawing._path-mid-frame(
-                label-path, drawing._style-value(carrier, "accuracy"),
-                shift: carrier.label-shift,
-              )
-              assert.eq(
-                shifted.point, frame.point,
-                message: case + ": unchanged label point",
-              )
-              assert.eq(
-                cetz.vector.norm(shifted.tangent), cetz.vector.norm(frame.tangent),
-                message: case + ": unchanged label normal",
-              )
-              let resized = cetz.process.many(
-                native,
-                inspect-layer-label-element(native, path, carrier, none, (:)).flatten(),
-                compute-bounds: false,
-              ).drawables
-              if anchor in (auto, "auto") {
-                let center = resized.filter(d => d.type == "content").first().pos
-                let delta = cetz.vector.sub(center, labels.first().pos)
-                assert(calc.abs(cetz.vector.dot(delta, (..cetz.vector.norm(frame.tangent), 0))) < epsilon,
-                  message: case + ": finite-arrow clearance preserves the label arc coordinate")
-              } else {
-                assert.eq(resized, rendered, message: case + ": explicit anchor preserves final label placement")
-              }
-            }
-          }
-          for center in centers.slice(1, 4) {
-            assert(
-              cetz.vector.dist(centers.first(), center) < 8 * accuracy,
-              message: "equal/adjacent label continuity "
-                + repr((side, shift, gap, anchor, kind, centers)),
-            )
+          let carrier = layers.last()
+          let label-path = drawing._path-layer(path, carrier.label-path + (
+            length: none, ratio: none, resolve-length: "none", shift: 0,
+          ), 0, 0, none, auto)
+          assert.eq(
+            label-path, full-path,
+            message: case + ": length-independent path",
+          )
+          let shifted = drawing._path-mid-frame(
+            label-path, drawing._style-value(carrier, "accuracy"),
+            shift: carrier.label-shift,
+          )
+          assert.eq(
+            shifted.point, frame.point,
+            message: case + ": unchanged label point",
+          )
+          assert.eq(
+            cetz.vector.norm(shifted.tangent), cetz.vector.norm(frame.tangent),
+            message: case + ": unchanged label normal",
+          )
+          let resized = cetz.process.many(
+            native,
+            inspect-layer-label-element(native, path, carrier, none, (:)).flatten(),
+            compute-bounds: false,
+          ).drawables
+          if anchor in (auto, "auto") {
+            let center = resized.filter(d => d.type == "content").first().pos
+            let delta = cetz.vector.sub(center, labels.first().pos)
+            assert(calc.abs(cetz.vector.dot(delta, (..cetz.vector.norm(frame.tangent), 0))) < epsilon,
+              message: case + ": finite-arrow clearance preserves the label arc coordinate")
+          } else {
+            assert.eq(resized, rendered, message: case + ": explicit anchor preserves final label placement")
           }
         }
       }
-      for (transform-index, transform) in (
-        identity,
-        cetz.matrix.mul-mat(
-          cetz.matrix.transform-translate(3, 2, 0),
-          cetz.matrix.transform-rotate-z(37deg),
-        ),
-        cetz.matrix.transform-scale((-1.5, 0.6, 1)),
-        cetz.matrix.transform-shear-x(0.6),
-        cetz.matrix.transform-rotate-xyz(40deg, 30deg, 0deg),
-      ).enumerate() {
-        let local = native + (transform: transform)
-        for (case, path, style, paired) in label-checks {
-          let case = "label placement " + repr(transform-index) + " " + case
-          let label-style = style.label-style + (name: "checked-label")
-          let style = style + (label-style: label-style)
-          let anchor = label-style.at("anchor", default: auto)
-          let automatic = anchor in (auto, "auto")
-          let gap = calc.max(0, style.label-gap)
-          let accuracy = drawing._style-value(style, "accuracy")
-          let label-shift = style.at("label-shift", default: 0)
-          let frame = drawing._path-mid-frame(path, accuracy, shift: label-shift)
-          let total = curve.length(path, accuracy: accuracy)
-          let at = calc.clamp(total / 2 + label-shift, 0, total)
-          let (segment, t) = if at == 0 {
-            (curve.segments(path).first(), 0)
-          } else if at == total {
-            (curve.segments(path).last(), 1)
-          } else {
-            (curve.segments(curve.trim(
-              path, end-outset: total - at, accuracy: accuracy,
-            )).last(), 1)
-          }
-          let tolerance = if at in (0, total) { epsilon } else { 8 * accuracy }
-          assert(
-            cetz.vector.dist(frame.point, curve.cubic-point(segment, t)) < tolerance,
-            message: case + ": shifted arc-length point and full-path endpoint clamp",
-          )
-          let tangent = cetz.vector.norm(frame.tangent)
-          assert(
-            cetz.vector.dist(
-              tangent, cetz.vector.norm(curve.cubic-tangent(segment, t)),
-            ) < tolerance,
-            message: case + ": local tangent at shifted label point",
-          )
-          let normal = cetz.vector.scale(
-            (-tangent.at(1), tangent.at(0)),
-            if style.label-side == "right" { -1 } else { 1 },
-          )
-          let origin = cetz.matrix.mul4x4-vec3(transform, (..frame.point, 0))
-          let outward = cetz.vector.sub(
-            cetz.matrix.mul4x4-vec3(transform, (
-              ..cetz.vector.add(frame.point, normal),
-              0,
-            )),
-            origin,
-          )
-          let element = if paired == none {
-            inspect-layer-label-element(local, path, style, none, (:))
-          } else {
-            drawing._paired-layer-label-element(
-              local,
-              paired.halves,
-              if paired.source { style } else { none },
-              if paired.sink { style } else { none },
-              none,
-              (:),
-            )
-          }
-          let rendered = cetz.process.many(
-            local, element.flatten(), compute-bounds: false,
-          )
-          let point = (rendered.ctx.nodes.at("checked-label").anchors)(
-            if automatic { "center" } else { anchor },
-          )
-          let distance = if automatic {
-            (
-              cetz.vector.dot(cetz.vector.sub(point, origin), outward)
-                / cetz.vector.dot(outward, outward)
-            )
-          } else { gap }
-          assert(
-            cetz.vector.dist(
-              point,
-              cetz.vector.add(origin, cetz.vector.scale(outward, distance)),
-            ) < epsilon,
-            message: case + if automatic { ": centered legacy position" } else {
-              ": explicit anchor at shifted arc-length point plus signed normal gap"
-            },
-          )
-          let frames = rendered.drawables.filter(d => "content-frame" in d.tags)
-          assert.eq(frames.len(), 1, message: case + ": one rendered box")
-          if automatic {
-            let (start, _, commands) = frames.first().segments.first()
-            let points = (start, ..commands.map(command => command.last())).dedup()
-            let actual = attachment-distance(drawing._label-path-lines(local, path, accuracy), points) / calc.sqrt(outward.at(0) * outward.at(0) + outward.at(1) * outward.at(1))
-            assert(
-              calc.abs(actual - gap) < 8 * accuracy,
-              message: case + ": finite-path rendered clearance " + repr((actual, gap)),
-            )
-          }
-        }
+      for center in if check { centers.slice(1, 4) } else { () } {
+        assert(
+          cetz.vector.dist(centers.first(), center) < 8 * accuracy,
+          message: "equal/adjacent label continuity "
+            + repr((side, shift, gap, anchor, kind, centers)),
+        )
       }
+    }
+  }
+  if not check { label-checks }
+}
 
+#if selected("labels") {
+  cetz.canvas({
+    cetz.draw.get-ctx(ctx => {
+      let native = ctx + (length: 2.6mm)
+      momentum-label-checks(native, check: true)
       // Momentum arrows and labels use one collision choice, retaining their
       // independent manual shifts as a fixed relative arc-length displacement.
       for carrier in (curve.line((0, 0), (8, 0)), path) {
@@ -1888,17 +1804,184 @@
       assert.eq(offset-label.candidates.first().side, -1, message: "signed offsets choose the preferred automatic side")
       assert(offset-label.candidates.any(candidate => candidate.side == 1), message: "inferred sides remain free to flip")
 
-      // Compare drawable structure and points in CeTZ's resolved 3D coordinates.
-      for (case, actual, expected) in comparisons {
-        assert.eq(
-          actual,
-          expected,
-          message: case + ": unchanged shaft geometry",
-        )
-      }
       ()
     })
   })
+}
+
+#if probe == "all" or probe in placement-probes {
+  cetz.canvas({
+    cetz.draw.get-ctx(ctx => {
+      let identity = cetz.matrix.ident(4)
+      // Measure the rendered frame for automatic clearance and the actual CeTZ
+      // anchor for explicit placement, never plain Typst text metrics.
+      let label-checks = ()
+      let halves = (
+        source: curve.segments(source),
+        sink: curve.segments(sink),
+        whole: curve.segments(path),
+      )
+      for (path-index, (path, paired)) in (
+        (straight, none),
+        (curved, none),
+        (path, (halves: halves, source: true, sink: true)),
+        (path, (halves: halves + (whole: none), source: true, sink: true)),
+        (source, (halves: halves, source: true, sink: false)),
+        (sink, (halves: halves, source: false, sink: true)),
+      ).enumerate() {
+        for side in ("left", "right") {
+          for (label-index, label) in (
+            [$k-p_2$],
+            [Hgyp],
+            [Hg\ yp],
+            box(width: 6pt, height: 6pt),
+            box(width: 36pt, height: 6pt),
+          ).enumerate() {
+            for (style-index, label-style) in (
+              (:),
+              (anchor: auto),
+              (anchor: "auto"),
+              (anchor: "center"),
+              (anchor: "east"),
+              (
+                wrap: body => box(width: 18pt, text(size: 9pt, body)),
+                padding: (left: 0.15, right: 0.25, top: 0.1, bottom: 0.2),
+              ),
+              (anchor: "east", angle: 13deg, padding: (left: 0.15, top: 0.2)),
+              (angle: -23deg, auto-scale: true),
+              (angle: 37deg, anchor: "north-east"),
+              (angle: -23deg, anchor: "south-west", auto-scale: true),
+            ).enumerate() {
+              label-checks.push((
+                repr((path-index, side, label-index, style-index)),
+                path,
+                (
+                  label: text(size: 6pt, label),
+                  label-style: label-style,
+                  label-side: side,
+                  label-gap: 0.2,
+                ),
+                paired,
+              ))
+            }
+          }
+        }
+      }
+
+      let native = ctx + (length: 2.6mm)
+      label-checks += momentum-label-checks(native)
+      for (transform-index, transform) in (
+        identity,
+        cetz.matrix.mul-mat(
+          cetz.matrix.transform-translate(3, 2, 0),
+          cetz.matrix.transform-rotate-z(37deg),
+        ),
+        cetz.matrix.transform-scale((-1.5, 0.6, 1)),
+        cetz.matrix.transform-shear-x(0.6),
+        cetz.matrix.transform-rotate-xyz(40deg, 30deg, 0deg),
+      ).enumerate() {
+        if not selected(placement-probes.at(transform-index)) {
+          continue
+        }
+        let local = native + (transform: transform)
+        for (case, path, style, paired) in label-checks {
+          let case = "label placement " + repr(transform-index) + " " + case
+          let label-style = style.label-style + (name: "checked-label")
+          let style = style + (label-style: label-style)
+          let anchor = label-style.at("anchor", default: auto)
+          let automatic = anchor in (auto, "auto")
+          let gap = calc.max(0, style.label-gap)
+          let accuracy = drawing._style-value(style, "accuracy")
+          let label-shift = style.at("label-shift", default: 0)
+          let frame = drawing._path-mid-frame(path, accuracy, shift: label-shift)
+          let total = curve.length(path, accuracy: accuracy)
+          let at = calc.clamp(total / 2 + label-shift, 0, total)
+          let (segment, t) = if at == 0 {
+            (curve.segments(path).first(), 0)
+          } else if at == total {
+            (curve.segments(path).last(), 1)
+          } else {
+            (curve.segments(curve.trim(
+              path, end-outset: total - at, accuracy: accuracy,
+            )).last(), 1)
+          }
+          let tolerance = if at in (0, total) { epsilon } else { 8 * accuracy }
+          assert(
+            cetz.vector.dist(frame.point, curve.cubic-point(segment, t)) < tolerance,
+            message: case + ": shifted arc-length point and full-path endpoint clamp",
+          )
+          let tangent = cetz.vector.norm(frame.tangent)
+          assert(
+            cetz.vector.dist(
+              tangent, cetz.vector.norm(curve.cubic-tangent(segment, t)),
+            ) < tolerance,
+            message: case + ": local tangent at shifted label point",
+          )
+          let normal = cetz.vector.scale(
+            (-tangent.at(1), tangent.at(0)),
+            if style.label-side == "right" { -1 } else { 1 },
+          )
+          let origin = cetz.matrix.mul4x4-vec3(transform, (..frame.point, 0))
+          let outward = cetz.vector.sub(
+            cetz.matrix.mul4x4-vec3(transform, (
+              ..cetz.vector.add(frame.point, normal),
+              0,
+            )),
+            origin,
+          )
+          let element = if paired == none {
+            inspect-layer-label-element(local, path, style, none, (:))
+          } else {
+            drawing._paired-layer-label-element(
+              local,
+              paired.halves,
+              if paired.source { style } else { none },
+              if paired.sink { style } else { none },
+              none,
+              (:),
+            )
+          }
+          let rendered = cetz.process.many(
+            local, element.flatten(), compute-bounds: false,
+          )
+          let point = (rendered.ctx.nodes.at("checked-label").anchors)(
+            if automatic { "center" } else { anchor },
+          )
+          let distance = if automatic {
+            (
+              cetz.vector.dot(cetz.vector.sub(point, origin), outward)
+                / cetz.vector.dot(outward, outward)
+            )
+          } else { gap }
+          assert(
+            cetz.vector.dist(
+              point,
+              cetz.vector.add(origin, cetz.vector.scale(outward, distance)),
+            ) < epsilon,
+            message: case + if automatic { ": centered legacy position" } else {
+              ": explicit anchor at shifted arc-length point plus signed normal gap"
+            },
+          )
+          let frames = rendered.drawables.filter(d => "content-frame" in d.tags)
+          assert.eq(frames.len(), 1, message: case + ": one rendered box")
+          if automatic {
+            let (start, _, commands) = frames.first().segments.first()
+            let points = (start, ..commands.map(command => command.last())).dedup()
+            let actual = attachment-distance(drawing._label-path-lines(local, path, accuracy), points) / calc.sqrt(outward.at(0) * outward.at(0) + outward.at(1) * outward.at(1))
+            assert(
+              calc.abs(actual - gap) < 8 * accuracy,
+              message: case + ": finite-path rendered clearance " + repr((actual, gap)),
+            )
+          }
+        }
+      }
+
+      ()
+    })
+  })
+}
+
+#if selected("drawings") {
   // Exercise fixed-arrow and actual text-edge contact through the complete
   // drawing path. A clear ordinary carrier and invisible decoration stay inert.
   for mode in ("arrow", "shaft", "ordinary", "clear-ordinary", "hidden") {
@@ -1989,8 +2072,7 @@
   }), source-style: none, sink-style: none, node-label: none)
 }
 
-#curved-arrow-behavior
-
+#if selected("painted-footprints") [
 #cetz.canvas({
   cetz.draw.get-ctx(ctx => {
     // Preserve exact coordinates and primitive callback types when the native
@@ -2059,6 +2141,18 @@
   })
 })
 
+// Use one untrimmed candidate per carrier, with the same packed input as
+// label placement. The painting oracle still consumes the original paths.
+#let footprint-packets(paths, style) = paths.map(path =>
+  curve.layers(path, (0,), format: "cbor", unit: style.at("unit", default: 1))
+)
+
+// Native bounds are packed, while the fallback returns decoded arrays.
+#let footprint-bounds(ctx, packets, style) = {
+  let bounds = drawing._annotation-candidate-bounds(ctx, packets, style)
+  if type(bounds) == bytes { cbor(bounds) } else { bounds }
+}
+
 // Native candidate footprints retain exact painted geometry.
 #cetz.canvas(length: 1pt, {
   (ctx => {
@@ -2068,7 +2162,6 @@
       curve.path(curve.line((0, 0), (1, 1)), curve.line((3, 1), (5, 0))),
       curve.path(curve.move-to((0, 0)), curve.line-to((1, 1)), curve.close(),
         curve.move-to((3, 0)), curve.cubic-to((4, 1), (5, -2), (6, 0))),
-      curve.path(), curve.line((2, 2), (2, 2)),
     )
     let styles = (
       (mark: (end: (symbol: "straight", length: 0.8, width: 0.4)), mark-position: 1),
@@ -2092,21 +2185,38 @@
         let local = ctx + (transform: transform)
         local.style.bezier.stroke = red + 0.5pt
         let style = (stroke: black + 0.4pt) + options
+        let packets = footprint-packets(paths, style)
         if transform-index != 4 {
-          assert.ne(drawing._mark-carrier-footprint-spec(local, paths, style), none,
+          assert.ne(drawing._mark-carrier-footprint-spec(local, packets, style), none,
             message: "ordinary matrix case must exercise the native footprint kernel")
         }
-        let actual = drawing._annotation-candidate-bounds(local, paths, style)
+        let actual = footprint-bounds(local, packets, style)
         let expected = drawing._annotation-path-bounds(local, paths.map(path => drawing._derived-path(path, style, auto, true, true)))
         assert.eq(cbor.encode(actual), cbor.encode(expected), message: "native candidate footprints " + repr((transform-index, style-index)))
+        // Empty carriers keep the whole mixed batch on the painting fallback.
+        let mixed = paths + (curve.path(), curve.line((2, 2), (2, 2)))
+        let mixed-packets = footprint-packets(mixed, style)
+        assert.eq(drawing._mark-carrier-footprint-spec(local, mixed-packets, style), none)
+        assert.eq(cbor.encode(footprint-bounds(local, mixed-packets, style)),
+          cbor.encode(drawing._annotation-path-bounds(local, mixed.map(path =>
+            drawing._derived-path(path, style, auto, true, true)))))
       }
     }
     let empty-prefix = curve.path(curve.move-to((9, 9)), curve.move-to((0, 0)),
       curve.line-to((1, 0)), curve.line-to((2, 1)))
     let empty-style = (stroke: black + 0.4pt) + styles.first()
-    assert.eq(drawing._mark-carrier-footprint-spec(ctx, (empty-prefix,), empty-style), none)
-    assert.eq(cbor.encode(drawing._annotation-candidate-bounds(ctx, (empty-prefix,), empty-style)),
-      cbor.encode(drawing._annotation-path-bounds(ctx, (drawing._derived-path(empty-prefix, empty-style, auto, true, true),))))
+    let empty-only = (empty-prefix,)
+    assert.eq(cbor.encode(footprint-bounds(ctx, footprint-packets(empty-only, empty-style), empty-style)),
+      cbor.encode(drawing._annotation-path-bounds(ctx, empty-only.map(path =>
+        drawing._derived-path(path, empty-style, auto, true, true)))))
+    // Packing canonicalizes consecutive moves. A separate move-only carrier
+    // forces fallback while the original empty-prefix drawing remains in the comparison.
+    let fallback = (curve.path(curve.move-to((9, 9))), empty-prefix)
+    let packets = footprint-packets(fallback, empty-style)
+    assert.eq(drawing._mark-carrier-footprint-spec(ctx, packets, empty-style), none)
+    assert.eq(cbor.encode(footprint-bounds(ctx, packets, empty-style)),
+      cbor.encode(drawing._annotation-path-bounds(ctx, fallback.map(path =>
+        drawing._derived-path(path, empty-style, auto, true, true)))))
     (ctx: ctx)
   },)
 })
@@ -2138,29 +2248,31 @@
         let style = (stroke: black + 0.4pt,
           mark: (end: (symbol: "my-arrow", length: 0.8, width: 0.4, pos: 0.7), transform-shape: shape),
           mark-position: 1)
-        assert.ne(drawing._mark-carrier-footprint-spec(local, paths, style), none)
-        let actual = drawing._annotation-candidate-bounds(local, paths, style)
+        let packets = footprint-packets(paths, style)
+        assert.ne(drawing._mark-carrier-footprint-spec(local, packets, style), none)
+        let actual = footprint-bounds(local, packets, style)
         let expected = drawing._annotation-path-bounds(local, paths.map(path => drawing._derived-path(path, style, auto, true, true)))
         assert.eq(cbor.encode(actual), cbor.encode(expected), message: "custom content, hidden pieces and transforms")
       }
     }
     let relative = (stroke: black + 0.4pt,
       mark: (end: (symbol: "my-arrow", length: 0.8, width: 0.4, pos: 25%)))
-    assert.eq(drawing._mark-carrier-footprint-spec(custom, paths, relative), none)
-    assert.eq(cbor.encode(drawing._annotation-candidate-bounds(custom, paths, relative)),
+    assert.eq(drawing._mark-carrier-footprint-spec(custom, footprint-packets(paths, relative), relative), none)
+    assert.eq(cbor.encode(footprint-bounds(custom, footprint-packets(paths, relative), relative)),
       cbor.encode(drawing._annotation-path-bounds(custom, paths.map(path => drawing._derived-path(path, relative, auto, true, true)))))
     let unevaluated = ctx
     unevaluated.marks.marks.insert("unevaluated", _ => panic("zero carriers must not evaluate custom marks"))
     let zero-style = (stroke: black + 0.4pt, mark: (end: "unevaluated"))
     let collapsed = unevaluated + (transform: cetz.matrix.transform-scale((0, 0, 1)))
-    assert.eq(drawing._mark-carrier-footprint-spec(collapsed, paths, zero-style), none)
-    assert.eq(cbor.encode(drawing._annotation-candidate-bounds(collapsed, paths, zero-style)),
+    assert.eq(drawing._mark-carrier-footprint-spec(collapsed, footprint-packets(paths, zero-style), zero-style), none)
+    assert.eq(cbor.encode(footprint-bounds(collapsed, footprint-packets(paths, zero-style), zero-style)),
       cbor.encode(drawing._annotation-path-bounds(collapsed, paths.map(path => drawing._derived-path(path, zero-style, auto, true, true)))))
     let zero-unit = zero-style + (unit: 0)
     let multi = (paths.last(),)
-    assert.eq(drawing._mark-carrier-footprint-spec(unevaluated, multi, zero-unit), none)
-    assert.eq(cbor.encode(drawing._annotation-candidate-bounds(unevaluated, multi, zero-unit)),
+    assert.eq(drawing._mark-carrier-footprint-spec(unevaluated, footprint-packets(multi, zero-unit), zero-unit), none)
+    assert.eq(cbor.encode(footprint-bounds(unevaluated, footprint-packets(multi, zero-unit), zero-unit)),
       cbor.encode(drawing._annotation-path-bounds(unevaluated, multi.map(path => drawing._derived-path(path, zero-unit, auto, true, true)))))
     (ctx: ctx)
   },)
 })
+]

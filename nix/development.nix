@@ -3,6 +3,8 @@
   craneLib,
   workspace,
   workspaceRoot,
+  injectWheelDataDirectory ? true,
+  preparedWheelArtifact ? null,
   spec ? let
     rawSpec = builtins.getEnv "GAMMALOOP_DEVELOP_SPEC";
   in
@@ -203,7 +205,17 @@
     if matchingCrateArtifacts
     then workspace.cranePackageOutputs."crate-${package}"
     else dependenciesFor command "";
-  rustArgs = command: commonArgs // {cargoArtifacts = artifactsFor command;};
+  rustArgs = command: let
+    selectedSeed = artifactsFor command;
+  in
+    commonArgs
+    // {
+      cargoArtifacts = selectedSeed;
+      CARGO_BUILD_INCREMENTAL =
+        if matchingCrateArtifacts
+        then selectedSeed.CARGO_BUILD_INCREMENTAL or workspace.ciArgs.CARGO_BUILD_INCREMENTAL
+        else commonArgs.CARGO_BUILD_INCREMENTAL;
+    };
   wrapUfoCli =
     !isHost
     && (package == null || package == "gammaloop-api")
@@ -374,6 +386,9 @@ in
         }
       );
     wheel =
+      assert lib.assertMsg (
+        preparedWheelArtifact == null || (isHost && pkgs.stdenv.hostPlatform.isLinux)
+      ) "Prepared wheel artifacts require the Symbolica Community host on Linux";
       # A flake package must be a derivation even without a dispatcher request.
       # Only the wheel gets this default; native commands still select the workspace.
       if spec == {}
@@ -384,6 +399,7 @@ in
             craneLib
             workspace
             workspaceRoot
+            injectWheelDataDirectory
             ;
           spec = {
             package = "gammaloop-api";
@@ -405,13 +421,15 @@ in
             wheelArgs
             // {
               pname = "${commonArgs.pname}-wheel";
-              cargoArtifacts = wheelDependencies;
+              cargoArtifacts = if preparedWheelArtifact == null then wheelDependencies else null;
               doInstallCargoArtifacts = false;
-              nativeBuildInputs = wheelArgs.nativeBuildInputs ++ [pkgs.maturin];
+              nativeBuildInputs = wheelArgs.nativeBuildInputs ++ [pkgs.maturin]
+                ++ lib.optional (preparedWheelArtifact != null) python.pkgs.wheel;
               buildPhaseCargoCommand = ''
                 project_root="$PWD"
                 export CARGO_TARGET_DIR="$project_root/target"
                 cp ${wheelPyproject} ${lib.escapeShellArg pyprojectPath}
+                ${lib.optionalString injectWheelDataDirectory ''
                 # Configure only the packaged copy. An explicit caller setting wins;
                 # the checkout's Python sources and metadata remain untouched.
                 ${python}/bin/python3 - ${lib.escapeShellArg "${pyprojectRoot}/${pythonSource}/${pythonModule}/__init__.py"} <<'PY'
@@ -432,13 +450,25 @@ in
                              + repr(${builtins.toJSON (toString workspace.symbolicaRenderData)}) + ')\ndel _nix_os\n')
                 path.write_text("".join(lines))
                 PY
+                ''}
                 cd ${lib.escapeShellArg pyprojectRoot}
+                ${if preparedWheelArtifact == null then ''
                 maturin build --locked --offline \
                   --profile ${lib.escapeShellArg profile} \
                   --interpreter ${python}/bin/python3 \
                   --out "$project_root/wheels" \
                   ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "--compatibility linux --auditwheel skip"} \
                   ${lib.escapeShellArgs (featureArgs ++ args)}
+                '' else ''
+                  wheel_tree="$project_root/wheel-tree"
+                  mkdir -p "$wheel_tree" "$project_root/wheels"
+                  cp -RL ${lib.escapeShellArg pythonSource}/. "$wheel_tree/"
+                  install -D -m 0755 ${preparedWheelArtifact} "$wheel_tree/symbolica/core.abi3.so"
+                  maturin pep517 write-dist-info --locked --offline \
+                    --metadata-directory "$wheel_tree" --interpreter ${python}/bin/python3 \
+                    --compatibility linux --auditwheel skip
+                  wheel pack "$wheel_tree" --dest-dir "$project_root/wheels"
+                ''}
                 cd "$project_root"
               '';
               installPhaseCommand = ''
@@ -466,12 +496,18 @@ in
                             libraries += 1
                 assert libraries, "wheel contains no native extension"
                 PY
-                printf '%s\n' ${workspace.symbolicaRenderData} > "$out/nix-support/symbolica-data-directory"
+                ${lib.optionalString injectWheelDataDirectory ''
+                  printf '%s\n' ${workspace.symbolicaRenderData} > "$out/nix-support/symbolica-data-directory"
+                ''}
                 printf '%s\n' ${lib.escapeShellArgs (map toString runtimeLibraries)} > "$out/nix-support/runtime-libraries"
               '';
               # Preserve the extracted bytes: they document the exact packaged payload.
               dontStrip = true;
               dontPatchELF = true;
+            }
+            // lib.optionalAttrs (preparedWheelArtifact != null) {
+              disallowedReferences = [workspace.commonArgs.cargoVendorDir hostVendor];
+              disallowedRequisites = [workspace.commonArgs.cargoVendorDir hostVendor];
             }
           );
   }

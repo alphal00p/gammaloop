@@ -8933,6 +8933,8 @@ mod initial_state_cut_tests {
 
 #[cfg(test)]
 mod cff_tests {
+    use std::collections::btree_map::Entry;
+
     use super::*;
 
     fn parsed_fixture(name: &str) -> ParsedGraph {
@@ -10412,30 +10414,32 @@ mod cff_tests {
         )
         .unwrap();
 
+        // Map indices are local to a labeled base. Each complete public label
+        // must denote a single exact map.
+        let mut maps_by_label = BTreeMap::new();
         for orientation in &expression.orientations {
             assert!(orientation.data.numerator_map_index.is_some());
-            assert!(orientation.data.label.is_some());
-        }
-        let first = expression
-            .orientations
-            .first()
-            .expect("the source has residues");
-        assert!(
-            expression
-                .orientations
-                .iter()
-                .any(|orientation| { orientation.residue_map_key() != first.residue_map_key() }),
-            "the source must exercise distinct residue maps"
-        );
-        for (index, lhs) in expression.orientations.iter().enumerate() {
-            for rhs in expression.orientations.iter().skip(index + 1) {
-                // Map indices are local to a labeled base. Complete public
-                // labels distinguish exact maps without prescribing their format.
-                if lhs.residue_map_key() != rhs.residue_map_key() {
-                    assert_ne!(lhs.data.label, rhs.data.label);
+            let label = orientation
+                .data
+                .label
+                .as_deref()
+                .expect("every residue map has a public label");
+            let map = orientation.residue_map_key();
+            match maps_by_label.entry(label) {
+                Entry::Vacant(entry) => {
+                    entry.insert(map);
                 }
+                Entry::Occupied(entry) => assert_eq!(
+                    entry.get(),
+                    &map,
+                    "public label {label} was reused for a different residue map"
+                ),
             }
         }
+        assert!(
+            !maps_by_label.values().all_equal(),
+            "the source must exercise distinct residue maps"
+        );
     }
 
     #[test]

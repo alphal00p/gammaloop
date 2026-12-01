@@ -1857,7 +1857,7 @@ reviewed_at = "2026-11-18"
 review_ref = "8a91e0742ceac3f730d2426273956071fe2ef72d"
 products = ["gammaloop"]
 topics = ["nix", "ci", "cache", "testing"]
-review_triggers = ["flake.nix", "flake.lock", "nix/**", "nix-ci.nix", "just/ci.just", ".github/scripts/ci-report.mjs", ".github/scripts/performance_gate.py", ".github/scripts/run_performance.py", ".github/workflows/performance.yml", "benchmarks/performance/**", "CONTRIBUTING.typ"]
+review_triggers = ["flake.nix", "flake.lock", "nix/**", "nix-ci.nix", "just/ci.just", "scripts/develop*.sh", "scripts/with_dev_env.sh", ".github/scripts/ci-report.mjs", ".github/scripts/performance_gate.py", ".github/scripts/run_performance.py", ".github/workflows/performance.yml", "benchmarks/performance/**", "CONTRIBUTING.typ"]
 
 [[section.note.scope]]
 path = "just/ci.just"
@@ -1882,7 +1882,14 @@ anchor = "ci-checks-and-upload:"
 # cachePublication.local selection for both uploads and builds. Independent
 # review cleared the recipe; differing-schedule fixture tests cover both
 # added and removed selected jobs. Scientific/runtime boundaries stay intact.
-digest = "912fad2e71048f53f498d64c0c208e345cf84eed"
+# No architecture impact 2026-11-30: evaluate flake metadata once via
+# builtins.getFlake in ci-checks-and-upload instead of per-installable CLI
+# evaluations; selected checks, uploads, and runtime producer boundaries
+# remain unchanged.
+# Static CI graph regeneration includes the committed cargo-dyndrv unit graph.
+# Regeneration preserves the invoking checkout's CI toggle and writes
+# writable copies of all three generated files.
+digest = "329cbbed14be4a29a0f8c12bcb320028057d2f82"
 
 [[section.note]]
 id = "nix-crane-cache-reuse"
@@ -2001,7 +2008,11 @@ end_anchor = "# Exercise the embedded Typst watcher"
 # No-impact attestation 2026-11-02 against 501183a5: this producer range only
 # changes a comment to describe executable runners inheriting the user's license;
 # registry selection and reusable Cargo artifact construction are unchanged.
-digest = "9df75bc3ca6dfe2b39037c556154037aeddc7448"
+# Producer scope, 2026-11-29. Compile the renderer units against generated
+# WASM with the same store timestamps used by terminal launchers.
+# Reviewed 2026-11-29: refresh the synthetic dependency lockfile before
+# dropping cached gammaloop-api and clinnet objects that embed the old WASM.
+digest = "d1886f005e4ee738b3bb2c0317f795d05083d5c6"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2035,7 +2046,8 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # the site snapshot. The reusable Cargo producer still excludes those tests.
 # The site renderer reads the eight DOT integration fixtures illustrated in
 # the on-shell counterterm note. They belong to the documentation source.
-digest = "f5a4cac0fc420f63a0c02ec3ee50d25dbbd478c7"
+# The SM conventions audit retains its linked sewing test source.
+digest = "5142a3df2b820ac687654a176d76574ff0f3240d"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -2134,7 +2146,9 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # the production Cargo source subset.
 # Reviewed 2026-11-28. The core test source tier owns the parameter binding
 # fixtures and both OS mass reference inputs.
-digest = "2a642a81eb04ced999d8344f35207c41153ffc1a"
+# Source ownership scope, 2026-11-29. Use the shared ownTest inventory
+# and keep the gated GammaLoop modules and fixtures in test sources.
+digest = "e7f4a1eeb9c51a29343a67882aa5fdbb715497b4"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2201,9 +2215,12 @@ end_anchor = "\nin\n{\n  inherit"
 # matching supported publication.
 # This supplies the shared editor/timing configuration; all readiness, timing,
 # scientific assertions, producer ownership and publication policy stay intact.
+# Terminal scope, 2026-11-29. Stage the producer's generated WASM and
+# exercise installed resource discovery with the cached Community wheel.
 # Reviewed 2026-11-30. The latest publication check supplies the branch name
 # that GitHub Actions exports on main. It exercises channel selection at runtime.
-digest = "a37ceff36c6b5d05ffebbdb47013ea013efc8216"
+# The reusable producer stages generated WASM. The check installs the prebuilt host wheel.
+digest = "0381b6c6c2a701061934fa4c15bea38cdd6e3ec8"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"

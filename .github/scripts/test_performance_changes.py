@@ -16,6 +16,9 @@ class PerformanceChangesTests(unittest.TestCase):
             "vendor/clarabel/src/solver/mod.rs",
             ".github/scripts/notebook_cell_gate.py",
             "scripts/measure-notebook-cells.py",
+            "scripts/test_measure_notebook_cells.py",
+            "nix/documentation.nix",
+            "crates/spynso3/tests/fixtures/network.json",
         ):
             with self.subTest(path=path):
                 self.assertTrue(requires_measurement([path], NOTEBOOK_INPUTS))
@@ -37,7 +40,28 @@ class PerformanceChangesTests(unittest.TestCase):
                     ".github/scripts/test_performance_gate.py",
                     ".github/workflows/docs-pages.yml",
                     "nix-ci.nix",
+                    "nix/documentation.nix",
+                    "crates/alphal00p-docs-builder/src/lib.rs",
+                    "crates/gammalooprs/src/uv/approx/direct_3d/soft_tests.rs",
+                    "crates/gammalooprs/src/graph/parse/finalized_reference.json",
+                    "crates/gammalooprs/src/graph/snapshots/test.snap",
+                    "crates/spenso/src/iterators/tests/example.rs",
+                    "crates/example/fixtures/Cargo.toml",
                 ]
+            )
+        )
+
+    def test_notebook_gate_ignores_docs_prose_and_unit_test_sources(self):
+        self.assertFalse(
+            requires_measurement(
+                [
+                    "tests/resources/model.json",
+                    "crates/alphal00p-docs-builder/src/lib.rs",
+                    "crates/gammalooprs/src/uv/approx/direct_3d/soft_tests.rs",
+                    "crates/gammalooprs/src/graph/parse/finalized_reference.json",
+                    "crates/spenso/src/iterators/tests/example.rs",
+                ],
+                NOTEBOOK_INPUTS,
             )
         )
 
@@ -54,6 +78,9 @@ class PerformanceChangesTests(unittest.TestCase):
             "crates/vakint/form_src/vakint.frm",
             "crates/vakint/templates/integral.py",
             "crates/gammalooprs/assets/input.json",
+            "crates/feynkit-model/data/sm.json.zlib",
+            "vendor/clarabel/src/solver/mod.rs",
+            ".github/scripts/performance_summary.py",
             "assets/models/sm-default.json",
             ".cargo/config.toml",
             "flake.lock",

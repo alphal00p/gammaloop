@@ -15,6 +15,7 @@
   notebookCargoArtifacts,
   dummyCargoTarget,
   normalizeWorkspaceHackBuildScriptTimestampScript,
+  stripSelectedWorkspaceCargoArtifactsScript,
   workspacePackageSrcFor,
   workspaceMissingCargoTargetsScript,
   workspaceAnchorCargoTomlFor,
@@ -399,6 +400,8 @@ let
         (workspaceRoot + "/crates/kurvst/typst/examples/knot-logo.typ")
         (workspaceRoot + "/scripts/update-docs-pages.sh")
         (workspaceRoot + "/scripts/prepare-documentation-cells.py")
+        # The SM conventions audit links to a test excluded from production sources.
+        (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/sewing_tests.rs")
         # Published Idenso documentation validates links to these test sources.
         (workspaceRoot + "/crates/idenso/src/color/test/form_reference.rs")
         (workspaceRoot + "/crates/idenso/src/dirac/test/form_reference.rs")
@@ -576,6 +579,15 @@ let
     ''
   ) documentationRustComponents;
 
+  # Native Tidy/manual rendering and browser cells must use the same plugin
+  # built from the current Rust source, never the checked-in WASM snapshot.
+  stageDocumentationWasm = ''
+    plugin=${self.packages.${pkgs.stdenv.hostPlatform.system}.linnest-wasm}
+    install -D -p -m 0644 "$plugin/linnest.wasm" crates/linnest/typst/linnest.wasm
+    install -D -p -m 0644 "$plugin/ec-layout.wasm" crates/linnest/typst/ec-layout.wasm
+    install -D -p -m 0644 "$plugin/kurvst.wasm" crates/kurvst/typst/kurvst.wasm
+  '';
+
   # Keep real workspace outputs keyed only by Rust and build inputs so
   # documentation-only edits reuse the complete Cargo build. End on the
   # first consumer context after the isolated exporter/Rustdoc matrix.
@@ -589,10 +601,16 @@ let
       src = documentationWorkspaceBuildSrc;
       # Prime content-sensitive test dependency contexts without adding
       # authored documentation to this reusable source boundary.
-      postPatch = alphal00pDocsRealCargoArgs.postPatch + ''
+      postPatch = alphal00pDocsRealCargoArgs.postPatch + stageDocumentationWasm + ''
         install -D -m 0644 ${dummyCargoTarget} crates/alphal00p-docs-examples/build.rs
         install -D -m 0644 ${dummyCargoTarget} crates/alphal00p-docs-examples/src/lib.rs
       '';
+      # These inherited artifacts may contain the checked-in renderer. Rebuild
+      # their units once before consumers reuse the generated WASM fingerprints.
+      preBuild = alphal00pDocsRealCargoArgs.preBuild + stripSelectedWorkspaceCargoArtifactsScript {
+        cargoTargetDir = alphal00pDocsCargoTarget;
+        packagesToStrip = [ "gammaloop-api" "clinnet" ];
+      };
       buildPhaseCargoCommand = ''
         cargoWithProfile build --locked -p alphal00p-docs-catalogs --bin alphal00p-docs-catalogs
         ${documentationPythonExporterBuildCommands}
@@ -654,19 +672,11 @@ let
     ALPHAL00P_DOCS_SVG_ROOT = docsSvgAssets;
     cargoArtifacts = alphal00pDocsCargoArtifacts;
     src = documentationSrc;
-    # Native Tidy/manual rendering and browser cells must use the same plugin
-    # built from the current Rust source, never the checked-in WASM snapshot.
-    postPatch = alphal00pDocsRealCargoArgs.postPatch + ''
-      plugin=${self.packages.${pkgs.stdenv.hostPlatform.system}.linnest-wasm}
-      install -m 0644 "$plugin/linnest.wasm" crates/linnest/typst/linnest.wasm
-      install -m 0644 "$plugin/ec-layout.wasm" crates/linnest/typst/ec-layout.wasm
-      install -m 0644 "$plugin/kurvst.wasm" crates/kurvst/typst/kurvst.wasm
-    '';
+    postPatch = alphal00pDocsRealCargoArgs.postPatch + stageDocumentationWasm;
     nativeBuildInputs = (alphal00pDocsCargoArgs.nativeBuildInputs or [ ]) ++ [
       docsTypst
       pkgs.gitMinimal
       pkgs.jujutsu
-      pkgs.maturin
       docsPkgs.roboto
       pkgs.uv
     ];
@@ -682,21 +692,15 @@ let
   };
 
   alphal00pDocsInstalledWheelCommands = ''
+    (
+    unset SYMBOLICA_DATA_DIRECTORY
     linnet_python="$TMPDIR/alphal00p-docs-linnet-graph"
     export UV_CACHE_DIR="$TMPDIR/alphal00p-docs-uv-cache"
     export UV_OFFLINE=true
     uv venv "$linnet_python" --python "${nativeNotebookPython}/bin/python3" --system-site-packages
-    linnet_wheels="$TMPDIR/alphal00p-docs-linnet-wheels"
-    maturin build \
-      --offline \
-      --locked \
-      --profile ${docsCargoProfile} \
-      --interpreter "$linnet_python/bin/python" \
-      --out "$linnet_wheels" \
-      --manifest-path examples/notebooks/symbolica-host/Cargo.toml
     # The complete Community wheel embeds its graph renderer.
     uv pip install --offline --no-deps --python "$linnet_python/bin/python" \
-      "$linnet_wheels"/*.whl
+      ${self.packages.${pkgs.stdenv.hostPlatform.system}.notebook-host-wheel}/dist/*.whl
     # Exercise installed-wheel discovery offline with the pinned resource bytes
     # in the same package layout used by symbolica-fonts on PyPI.
     "$linnet_python/bin/python" - <<'PY'
@@ -718,6 +722,7 @@ let
     export MPLBACKEND=Agg
     "$linnet_python/bin/python" crates/feynkit-py/tests/installed_numerical_showcase.py \
       2>&1 | tee "$TMPDIR/native-notebook-tests.log"
+    )
   '';
 
   alphal00pDocsValidationCommands = ''

@@ -601,7 +601,7 @@ validation performed and any checks that could not be completed.
   Compilation uses the shared build profile (default `ci-optim`);
   `--cargo-profile` selects a Cargo profile and `--profile` selects a Nextest
   runtime profile.
-- With Nix available, tests reuse per-crate CI archives selected and validated
+- With `backend=nix`, tests reuse per-crate CI archives selected and validated
   by the Nix workspace graph. Explicit features outside the cached contexts
   are rejected before building. Runtime filters do not invalidate Nix archives.
   Nix builds or substitutes archives and a runner, then the runner executes
@@ -613,7 +613,8 @@ validation performed and any checks that could not be completed.
   constrain Cargo selection. One invocation avoids repeated compilation across
   per-package contexts and produces one JUnit report for the selected tests.
   Python API tests are opt-in through `just test-python-api`, which explicitly
-  enables `python-api-tests`; Cargo requires the prepared Python environment
+  enables `python-api-tests` and uses the prepared Nix runner in auto mode
+  when Nix is available. Cargo requires the prepared Python environment
   described under #link("#api-python-interop")[API / Python Interop].
 - `just test-all` and `just test-ci` retain whole-workspace selection.
   `just test-cargo CRATE` or `just backend=cargo test CRATE` explicitly selects
@@ -624,12 +625,14 @@ validation performed and any checks that could not be completed.
   ```
   The general form is `nix run .#test-CRATE -- REPORT_DIR NEXTEST_ARGS...`.
   `nix build .#test-CRATE` prepares that executable; reports are produced only
-  when it runs. With Nix, `just test` prints its fresh directory under
+  when it runs. With `backend=nix`, `just test` prints its fresh directory under
   `target/test-reports/`.
 - After changing CI feature contexts, run `just ci-update`.
   `just development-check` runs shell-command, wheel and publication regressions;
   `just test-nix-runner`
-  exercises real Nix archives, runtime selection and reuse.
+  exercises real Nix archives, runtime selection and reuse. The separate host
+  command `just test-dyndrv` exercises real dyndrv local patches, workspace edits
+  and store reuse; it cannot run inside a nested Nix build sandbox.
 - Pass emulated libtest arguments after `--`, for example
   `just test_gammaloop -- --skip TEST_NAME`.
 - Put targeted unit tests next to the implementation they exercise.
@@ -720,18 +723,17 @@ from the rendered PDF.
 <development-commands>
 
 Run native tests, builds, checks, Clippy, Rustdoc, CLI commands and PyO3 packaging
-through the root Just recipes. The default `backend=auto` selects
-Nix compilation and runtime runners whenever `nix` is available, or ordinary
-Cargo/Maturin otherwise. `scripts/develop.sh` selects the backend and prints
-`Backend: nix` or `Backend: cargo` before starting backend tooling. Cargo and
-Nextest run directly without a Python dispatcher. The Nix path bootstraps pinned
-shell tools from `flake.lock`, then `scripts/develop_nix.sh` invokes the native
-build derivations and test runners. Python owns wheel packaging and cache inspection. Rust command
-arrays remain shared in the shell. A failed Nix command is never retried through
-Cargo.
-`just backend=cargo COMMAND` explicitly selects host Cargo/Maturin tools. Use
-`nix develop -c just backend=cargo COMMAND` when that iteration needs the pinned
-toolchain and native libraries.
+through the root Just recipes. With `backend=auto`, a Linux non-root caller with
+Nix, `jq`, and a configured dyndrv system store uses Hybrid for builds, Nextest
+tests and listings, checks, Clippy, and runs. Other commands use Nix when
+available or Cargo/Maturin otherwise. Explicit backend choices take priority.
+The shell dispatcher prints the selected backend and shares the Cargo argument
+construction between Cargo and dyndrv. Failures propagate from the selected
+backend. The `ci-checks*` and `ci-upload*` recipes select the Nix CI workflow
+directly.
+`just backend=cargo COMMAND` uses host Cargo/Maturin tools when Cargo is on
+`PATH`. With Nix available and Cargo absent, the dispatcher loads the pinned
+native environment automatically.
 
 The shared profile in `.config/build-profile` is `ci-optim`, matching CI.
 CLI, crate builds, checks, tests and Python wheels all use it by default.
@@ -757,10 +759,17 @@ including raw Cargo commands. `just fmt` and `just clean` operate locally on
 sources and build output with the selected or bootstrap-provided tooling;
 they do not request Nix workspace artifact builds.
 
-From the feature workspace root, use `nix develop -c just COMMAND` when you need
-the pinned Just and development tools. Where the parent directory has an allowed
-shared `.envrc`, use `direnv exec .. nix develop -c just COMMAND` in noninteractive
-shells so its environment is loaded. Licensed runtime commands preserve a
+From the feature workspace root, run pinned native tools with
+`./scripts/with_dev_env.sh just COMMAND`, for example
+`./scripts/with_dev_env.sh just backend=cargo test linnet`. The launcher evaluates
+`flake.lock` and small Nix definitions directly. A warm launch reads an owned,
+GC-rooted environment from `/common/build-cache/$(id -un)/gammaloop-dev-env` when
+available, or from the user's cache directory. A change to the platform, lockfile
+or bootstrap selects a new entry and prunes stale sibling entries older than two
+weeks. For the complete interactive toolset and workflows that
+need its documentation tools or packaged renderer data, use `nix develop`.
+Where the parent has an allowed shared `.envrc`, prefix the command with
+`direnv exec ..` in noninteractive shells. Licensed runtime commands preserve a
 nonempty exported `SYMBOLICA_LICENSE`, then use `SYMBOLICA_LICENSE_SIGNED` if
 available, then read `${XDG_CONFIG_HOME:-$HOME/.config}/symbolica/license`.
 Resolve the license before changing the runtime home directory. Keep its value
@@ -834,6 +843,188 @@ Python wheels use the interpreter selected for packaging.
 binary, falling back to `debug` only when none is available. Select a profile
 explicitly with
 `--release`, `--dev-optim`, `--ci-optim` or `--debug`.
+
+=== cargo-dyndrv development
+<dyndrv-development>
+
+`backend=dyndrv` selects the worker revision pinned in `flake.lock`
+(`github:lcnbr/cargo-dyndrv`). GammaLoop supplies the compiler
+environment, runtime-variable policy, and wheel export hook. The bootstrap reads
+`flake.lock` directly to obtain its tools and lockfile vendor input.
+
+```bash
+just backend=dyndrv build-cli
+just backend=dyndrv test linnet
+just backend=dyndrv check
+just backend=dyndrv clippy
+just backend=dyndrv run --help
+just dyndrv-promote
+```
+
+Hybrid mounts the live workspace and uses native Cargo fingerprints and
+incremental state. The compiler wrapper delivers eligible store hits into
+Cargo's output directories. Misses compile locally, and eligible misses queue
+for `just dyndrv-promote`, which publishes canonical sandboxed results for
+later builds. A crate that depends on an unverifiable or locally compiled
+artifact stays local. Native library search inputs can also require local
+compilation.
+
+Hybrid uses Cargo's existing build-directory template. On `itphlies`, the
+physical intermediates stay in `/common/build-cache`. With the login
+`{workspace-path-hash}` template, the packaged worker accepts `--target-dir`
+for final outputs. CLI binaries and Nextest reports use the normal Cargo
+target layout and honor `CARGO_TARGET_DIR` and `--target-dir`. Without the
+template, the worker keeps them in its state directory. Hybrid's local linker
+can read the external build directory. Promoted results run in a Nix sandbox. Use
+`just backend=dyndrv clean` to discard the Hybrid build directory before
+measuring cold compiler reuse. Cargo owns the final files in an external target
+directory.
+
+The audited worker is available via `CARGO_DYNDRV_MODE=nix` with explicit
+`backend=dyndrv`. Rustdoc export and Python wheel packaging use that mode for
+their export hooks. The source staging, session records, and launchers described
+below apply to the audited worker.
+Rustdoc executes as the invoking user and exports HTML to `target/doc/`.
+Open the exported HTML on the host. Export merges the Cargo doc tree, so
+obsolete pages can remain until the documentation output is cleaned.
+
+Hybrid expects the Cargo workspace root and relative path dependencies within
+that workspace. The audited worker discovers external path dependencies and
+local patches, including external workspaces and their inherited settings. Change ordinary Cargo manifests
+or Cargo configuration to point at a local Symbolica checkout; no flake source
+list needs updating. Commands use `--locked`: update `Cargo.lock` through the
+normal Cargo workflow first when a patch or workspace change requires it. Each
+local source root must belong to JJ or Git. Staging copies live selected files,
+including dirty files and new nonignored modules, preserves unchanged content's
+timestamps, rewrites Cargo paths and prunes deleted files. Build output,
+virtual environments and credentials are excluded. Source symlinks must resolve
+within the declared, selected source trees.
+
+`just backend=dyndrv check` bypasses only the CI-specific immutable Symbolica
+source pin guard so local forks can be checked while retaining native
+workspace-hack feature assertions; `backend=auto` and ordinary backends run the
+complete guard. Automatic selection also requires `CI` and `GITHUB_ACTIONS` to
+be unset so CI callers remain on Nix.
+
+This backend requires Linux, a non-root user and enabled unprivileged user/mount
+namespaces. A Clan-managed `/etc/cargo-dyndrv/store.json` selects the shared system
+Nix daemon and store. The Clan `cargo-dyndrv-store` role enables content-addressed
+derivations and creates the administrator-owned `/build/cargo-dyndrv` mount point.
+Clients use equal logical source paths across UIDs, with private physical stages,
+targets and incremental working state. Ordinary users remain untrusted Nix users;
+the integration does not add them to `trusted-users`.
+
+Without that configuration, it uses a same-user private daemon and store.
+`CARGO_DYNDRV_STORE=private` explicitly selects this isolated mode;
+`CARGO_DYNDRV_STORE=system` selects the system daemon, which requires the Clan
+configuration to be active. `CARGO_DYNDRV_STORE_CONFIG` selects another
+configuration file. GammaLoop defaults state to
+`/common/build-cache/$USER/cargo-dyndrv` when the per-user build cache is writable,
+and uses `${XDG_STATE_HOME:-$HOME/.local/state}/cargo-dyndrv` elsewhere. Set
+`CARGO_DYNDRV_STATE` to select another private state directory. Paths under
+`/shared` resolve to the default per-user build cache on hosts that provide it.
+The worker requires owned directories with mode `0700`, outside the Cargo
+source roots. An explicit store or mode override to `private` or `nix`,
+respectively, disables automatic Hybrid selection.
+Use the `CARGO_DYNDRV_*` settings above for store selection and worker state;
+legacy `GAMMALOOP_DYNDRV_*` settings do not configure those policies. Existing
+state is not migrated or removed automatically.
+Audited targets remain isolated by workspace and build policy while compiler
+outputs can be shared in the selected store. Changing the toolchain, bootstrap metadata
+or worker code starts a separate target. A new target can still reuse unchanged
+immutable compiler outputs.
+Licenses remain runtime inputs and are omitted from compiler requests.
+
+Cargo's profiles and `CARGO_INCREMENTAL` select incremental compilation.
+The audited worker owns and retains each compiler's incremental
+state alongside its output. Failed builds retain incremental backing too, so
+collection cannot silently invalidate a Cargo-fresh dependency or cache.
+`CARGO_INCREMENTAL=0` explicitly disables it. The diagnostic
+`CARGO_DYNDRV_OBSERVE_INCREMENTAL=1` records actual object reuse; its additional
+hashing and held descriptors are excluded from normal performance claims.
+
+Compiler requests retain their complete owning source root, compiler dependencies
+and their source roots, declared generated inputs and additional roots referenced
+by compiler arguments or forwarded environment values. Dependency source roots
+remain available to procedural macros that read their own assets during downstream
+expansion. An external local Symbolica checkout therefore
+does not depend on unrelated edits in the GammaLoop checkout. Crates within one
+local source root still share that root's invalidation. Reads across source roots
+must declare the additional path through compiler arguments or environment;
+implicit reads of unrelated roots are outside this source contract. Files within
+each retained root are kept whole, including inputs read by procedural macros.
+`NIX_BUILD_TOP` describes the builder directory, not an additional source root;
+its value remains part of the compiler environment and request identity.
+
+Vendored registry/Git packages have individual read-only mounts at stable logical
+paths. Cargo's lockfile-specific directory index remains available to the session,
+but each compiler request captures only its selected package trees. Adding an
+unused locked dependency no longer changes an existing package's source path or
+compiler inputs. Changes to selected source bytes, versions or features still
+invalidate the corresponding requests.
+
+Compiler tools and native libraries have a separate environment and closure from
+session tools such as JJ, UV, Maturin and Nextest. Updating session tools alone
+does not change compiler inputs. The full bootstrap and vendor closure remain
+retained for command execution and launchers. Toolchain, feature, effective
+compiler environment and incremental state differences can still prevent sharing;
+no end-to-end speedup is promised.
+
+For Python, use `just backend=dyndrv python-wheel gammaloop` or
+`just backend=dyndrv python-develop community`. Maturin runs as the caller through
+the same compiler bridge. The selected interpreter must be standard CPython for
+the build machine; the bootstrap selects its matching interpreter package from
+the pinned nixpkgs. Wheels retain native runtime libraries and declared rendering
+resources through independent host-store roots
+at `target/wheels/.nix-WHEELNAME` and, for installs, the environment's
+`.nix-python/DISTRIBUTION`. Keep those roots while using the wheels. Workspace
+clean does not remove them. These are native Linux development wheels that depend
+on Nix-store libraries, with the same installation options as other backends.
+RPATH repair applies only to the finished wheel, preserving dependency compiler
+flags. Maturin's PyO3 environment and a different interpreter's compiler environment
+can still prevent reuse with ordinary Rust builds or another Python version;
+reuse across Cargo and Maturin requires matching compiler inputs.
+
+Audited build and run commands install launchers at the ordinary `target/PROFILE/BINARY`
+paths, so `./gammaloop` remains available after a CLI build. A launcher enters the
+same source/store namespace, preserves caller arguments and working directory,
+and holds the workspace lock while running. Keep its private state, retained
+executable and store roots while using it; the launcher is not a portable binary.
+The policy's `bootstrap-root` also retains its launcher tools in the host store.
+
+Each audited command prints its durable session path. State retains
+`workspaces/WORKSPACE/POLICY/sessions/`, `last-run.json`, staged sources and targets,
+compiler receipts and the daemon log for reuse and diagnosis. Nextest reports
+are also copied to the invoking workspace's `target/test-reports/dyndrv/`.
+`CARGO_DYNDRV_MODE=nix just backend=dyndrv clean` removes the audited target, owned launchers
+and compiler GC roots while preserving session evidence and other backends'
+replacement executables. `just dyndrv-gc` collects unreferenced
+private-store products; `just dyndrv-stop` stops the private daemon without
+deleting state. Both refuse to act while a worker command uses the daemon.
+In system-store mode these commands refuse to stop or collect the shared daemon;
+the Clan/NixOS services own its lifecycle and collection policy. Workspace clean
+only releases that workspace's roots and targets. Newly imported compiler inputs,
+metadata and outputs receive roots before delivery, keeping them valid during
+concurrent system garbage collection.
+Clean targets before collecting outputs no longer needed. Preserve sessions
+required for review before removing their state. `just test-dyndrv` runs the host
+integration test with the pinned bootstrap Python. It retains validation
+artifacts in the per-workspace `gammaloop-dyndrv-validation` directory in the
+shared build cache where available, or under `${XDG_STATE_HOME:-$HOME/.local/state}`
+when that path resolves outside `/shared` and the workspace checkout.
+`--directory` selects another location outside `/shared` and the checkout.
+
+Additional host qualification recipes are `just test-dyndrv-incremental`,
+`just test-dyndrv-invalidation`, `just test-dyndrv-extensions` and
+`just test-dyndrv-system`. They cover incremental recovery, compiler-input
+invalidation, Rustdoc/wheel export and shared-store behavior. These are commands
+to run against the candidate under review; historical donor results do not
+establish that this FeynKit revision passes them.
+
+An audited command leaves an `in-progress.json` marker until its compiler backing
+is retained. After a hard kill or interrupted retention, run
+`CARGO_DYNDRV_MODE=nix just backend=dyndrv clean` before reusing that target. Live Cargo children keep the workspace lock and daemon
+lease even if their worker dies, so collection waits for those children to exit.
 
 === Native Python packaging
 <native-python>
@@ -1017,7 +1208,7 @@ After changing dependencies or features, run `cargo hakari generate` and
 `cargo hakari verify` in `nix develop`. Commit the updated workspace-hack manifest
 and lockfile. After changing workspace manifests or test groups, run
 `just ci-update` before the checks and commit the regenerated
-`nix/ci-workspace-graph.json` and `nix-ci.nix`
+`nix/ci-workspace-graph.json`, `nix/dyndrv-ci-graph.json`, and `nix-ci.nix`
 with the change.
 
 Put your NixCI token in `~/.netrc`, or point `NIXCI_NETRC` at an existing file:

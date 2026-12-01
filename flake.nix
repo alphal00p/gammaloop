@@ -19,6 +19,11 @@
       url = "github:ipetkov/crane";
     };
 
+    cargo-dyndrv = {
+      url = "github:lcnbr/cargo-dyndrv/5e78b5ef19ae3dcba3fb3301b76e75a13e3f55bc";
+      flake = false;
+    };
+
     # Refresh deliberately with `just ci-cache-base REVISION` after a green run.
     ci-cache-base = {
       url = "github:alphal00p/gammaloop/9935a2b52d047daf5bbe6616c798fa07e364da6a";
@@ -126,6 +131,18 @@
         inherit pkgs craneLib workspace;
         workspaceRoot = ./.;
       };
+      notebookHostFor = preparedWheelArtifact: import ./nix/development.nix {
+        inherit pkgs craneLib workspace preparedWheelArtifact;
+        workspaceRoot = ./.;
+        injectWheelDataDirectory = false;
+        spec = {
+          package = "alphal00p-notebook-host";
+          profile = "ci-optim";
+        };
+      };
+      notebookHost = notebookHostFor (
+        if system == "x86_64-linux" then workspace.dyndrvCiNotebookLibrary else null
+      );
       developmentTools = import ./nix/development-tools.nix {inherit pkgs;};
       developmentDispatchPython = pkgs.python313.withPackages (ps: [ps.tomli-w]);
       developmentDispatchTools = [
@@ -166,6 +183,9 @@
           ./tydenso/Justfile
           ./scripts/develop.sh
           ./scripts/develop_nix.sh
+          ./scripts/develop_cache.sh
+          ./scripts/develop_dyndrv.sh
+          ./scripts/with_dev_env.sh
           ./scripts/python_wheel.py
           ./scripts/cache_publication.py
           ./nix/browser-check.py
@@ -176,6 +196,8 @@
           ./.github/workflows/docs-pages.yml
           ./.github/scripts/test_cache_publication.py
           ./.github/scripts/test_develop.py
+          ./.github/scripts/test_dyndrv_extensions.py
+          ./.github/scripts/test_dyndrv_integration.py
           ./.github/scripts/test_python_wheel.py
           ./.github/scripts/test_nix_crate_runner.py
         ];
@@ -193,7 +215,7 @@
           python3 ${developmentDispatchSource}/.github/scripts/test_export_test_timings.py
           (
             cd ${developmentDispatchSource}
-            shellcheck scripts/develop*.sh .github/scripts/run-nix-ci-check.sh
+            shellcheck scripts/develop*.sh scripts/with_dev_env.sh .github/scripts/run-nix-ci-check.sh
           )
           test -e ${workspace.allChecks.gammaloop-guppy-workspace-graph}
           mkdir -p "$out"
@@ -372,6 +394,7 @@
           "notebook-wasm-deps" = notebookWasm.notebookWasmDeps;
           "notebook-wasm-wheel" = notebookWasm.notebookWasmWheel;
           "notebook-ufo-wheel" = workspace.notebookUfoWheel;
+          "notebook-host-wheel" = notebookHost.wheel;
           "notebook-performance-dependencies" = workspace.notebookPerformancePython;
           "test-native-notebook-examples" = workspace.alphal00pDocsNativeNotebooks;
           "test-notebook-examples" = import ./nix/notebook-tests.nix {
@@ -395,8 +418,17 @@
           "nix-ci-passed" = nixCiPassed;
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
+          "dyndrv-ci-gammaloop" = workspace.dyndrvCiCli;
+          "dyndrv-ci-gammaloop-python-module" = workspace.dyndrvCiPythonModule;
+          "dyndrv-ci-notebook-host-wheel" = (notebookHostFor workspace.dyndrvCiNotebookLibrary).wheel;
+          "dyndrv-ci-graph-json" = workspace.dyndrvCiGraphJson;
+          "dyndrv-ci-shared-units" = workspace.dyndrvCiSharedUnits;
           "gammaloop-os-mass-reference-runtime" = osMassReferenceLauncher;
         }
+        // lib.optionalAttrs (system == "x86_64-linux") (
+          lib.mapAttrs' (group: value: lib.nameValuePair "dyndrv-ci-nextest-binaries-${group}" value.archives) workspace.dyndrvNextestGroups
+          // lib.mapAttrs' (group: value: lib.nameValuePair "dyndrv-ci-nextest-${group}" value.runner) workspace.dyndrvNextestGroups
+        )
         // cranePackageDependencyOutputs
         // cranePackageOutputs
         // craneTestDependencyOutputs
@@ -425,7 +457,7 @@
               python3 .github/scripts/test_cache_publication.py "$@"
               python3 .github/scripts/test_nix_crate_runner.py BrowserSelectionTests "$@"
               python3 .github/scripts/test_export_test_timings.py "$@"
-              shellcheck scripts/develop*.sh .github/scripts/run-nix-ci-check.sh
+              shellcheck scripts/develop*.sh scripts/with_dev_env.sh .github/scripts/run-nix-ci-check.sh
             '';
           };
         };
@@ -455,9 +487,9 @@
       };
 
       devShells = {
-        default = mkDevShell craneLib [clinnet-cli] "-C linker=${nixCc}";
-        full = mkDevShell craneLib [clinnet-cli rscls] "-C linker=${nixCc}";
-        clinnet = mkDevShell craneLib [clinnet-cli] "-C linker=${nixCc}";
+        default = mkDevShell craneLib [clinnet-cli] commonArgs.RUSTFLAGS;
+        full = mkDevShell craneLib [clinnet-cli rscls] commonArgs.RUSTFLAGS;
+        clinnet = mkDevShell craneLib [clinnet-cli] commonArgs.RUSTFLAGS;
         # The native development shell deliberately does not pull every target
         # standard library. Use this shell for Tydenso and other Wasm builds.
         wasm = mkDevShell wasmCraneLib [clinnet-cli pkgs.binaryen] null;

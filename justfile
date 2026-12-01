@@ -110,23 +110,25 @@ check-symbolica-feature-isolation:
         exit 1
       fi
     done
-    symbolica_source="$(sed -n '/^name = "symbolica"$/,/^\[\[package\]\]/s/^source = "\(.*\)"$/\1/p' "$root/Cargo.lock")"
-    if ! [[ "$symbolica_source" =~ ^git\+https://github\.com/symbolica-dev/symbolica\?branch=community#[0-9a-f]{40}$ ]]; then
-      echo "the root lock must select one Symbolica revision from the official community branch" >&2
-      exit 1
-    fi
-    for lock in "$root/Cargo.lock" "$root/tydenso/Cargo.lock" "$root/examples/notebooks/symbolica-host/Cargo.lock"; do
-      for package in symbolica numerica graphica; do
-        source="$symbolica_source"
-        version="3.0.1"
-        expected="$(printf 'version = "%s"\nsource = "%s"\n' "$version" "$source")"
-        resolved="$(sed -n "/^name = \"$package\"$/,/^\[\[package\]\]/p" "$lock" | grep -E '^(version|source) = ')"
-        if [ "$resolved" != "$expected" ]; then
-          echo "$lock must resolve exactly one $package at $version from $source; found ${resolved:-none}" >&2
-          exit 1
-        fi
+    if [[ "${GAMMALOOP_SKIP_SYMBOLICA_PIN_GUARD:-}" != "1" ]]; then
+      symbolica_source="$(sed -n '/^name = "symbolica"$/,/^\[\[package\]\]/s/^source = "\(.*\)"$/\1/p' "$root/Cargo.lock")"
+      if ! [[ "$symbolica_source" =~ ^git\+https://github\.com/symbolica-dev/symbolica\?branch=community#[0-9a-f]{40}$ ]]; then
+        echo "the root lock must select one Symbolica revision from the official community branch" >&2
+        exit 1
+      fi
+      for lock in "$root/Cargo.lock" "$root/tydenso/Cargo.lock" "$root/examples/notebooks/symbolica-host/Cargo.lock"; do
+        for package in symbolica numerica graphica; do
+          source="$symbolica_source"
+          version="3.0.1"
+          expected="$(printf 'version = "%s"\nsource = "%s"\n' "$version" "$source")"
+          resolved="$(sed -n "/^name = \"$package\"$/,/^\[\[package\]\]/p" "$lock" | grep -E '^(version|source) = ')"
+          if [ "$resolved" != "$expected" ]; then
+            echo "$lock must resolve exactly one $package at $version from $source; found ${resolved:-none}" >&2
+            exit 1
+          fi
+        done
       done
-    done
+    fi
 
     for manifest in tydenso/Cargo.toml examples/notebooks/symbolica-host/Cargo.toml; do
       cargo metadata --locked --format-version 1 --manifest-path "$root/$manifest" > /dev/null
@@ -165,10 +167,7 @@ check-spynso-wasm:
 
 # Check code without building
 check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    just check-symbolica-feature-isolation
-    bash scripts/develop.sh --backend {{ quote(backend) }} check --workspace --all-targets
+    GAMMALOOP_CHECK_SYMBOLICA_FEATURE_ISOLATION=1 bash scripts/develop.sh --backend {{ quote(backend) }} check --workspace --all-targets
 
 doc:
     bash scripts/develop.sh --backend {{ quote(backend) }} doc --workspace --no-deps
@@ -386,3 +385,77 @@ python-develop PACKAGE="gammaloop" *args:
 # Verify dispatch behavior without compiling workspace code.
 development-check:
     nix run .#development-tests
+
+# Stop the shared per-user dyndrv daemon after all of its commands have finished.
+dyndrv-stop:
+    bash scripts/develop.sh --backend dyndrv stop
+
+# Collect unreferenced products in the private dyndrv store.
+dyndrv-gc:
+    bash scripts/develop.sh --backend dyndrv gc
+
+# Publish queued Hybrid compiler work to the selected Nix store.
+dyndrv-promote:
+    bash scripts/develop.sh --backend dyndrv promote
+
+# Qualify dyndrv on the host, outside a nested Nix build sandbox.
+[positional-arguments]
+test-dyndrv-incremental *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{ quote(justfile_directory()) }}
+    export GAMMALOOP_WORKSPACE_ROOT="$root"
+    source scripts/develop_dyndrv.sh
+    dyndrv_prepare_validation_args incremental --directory "$@"
+    bootstrap=$(dyndrv_bootstrap)
+    exec "$bootstrap/tools/bin/python3" "$bootstrap/worker-tests/test_incremental.py" --bootstrap "$bootstrap" "${dyndrv_validation_extra_args[@]}" "$@"
+
+# After activating the Clan role, qualify reuse across two isolated user homes.
+[positional-arguments]
+test-dyndrv-system *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{ quote(justfile_directory()) }}
+    export GAMMALOOP_WORKSPACE_ROOT="$root"
+    source scripts/develop_dyndrv.sh
+    dyndrv_prepare_validation_args system-store --evidence "$@"
+    bootstrap=$(dyndrv_bootstrap)
+    exec "$bootstrap/tools/bin/python3" "$bootstrap/worker-tests/test_system.py" --bootstrap "$bootstrap" "${dyndrv_validation_extra_args[@]}" "$@"
+
+# Qualify registry sharing, Rust documentation and native Python packaging.
+[positional-arguments]
+test-dyndrv-extensions *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{ quote(justfile_directory()) }}
+    export GAMMALOOP_WORKSPACE_ROOT="$root"
+    source scripts/develop_dyndrv.sh
+    bootstrap=$(dyndrv_bootstrap)
+    exec "$bootstrap/tools/bin/python3" .github/scripts/test_dyndrv_extensions.py --bootstrap "$bootstrap" "$@"
+
+# Qualify dyndrv on the host, outside a nested Nix build sandbox.
+[positional-arguments]
+test-dyndrv *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{ quote(justfile_directory()) }}
+    export GAMMALOOP_WORKSPACE_ROOT="$root"
+    source scripts/develop_dyndrv.sh
+    bootstrap=$(dyndrv_bootstrap)
+    exec "$bootstrap/tools/bin/python3" .github/scripts/test_dyndrv_integration.py --bootstrap "$bootstrap" "$@"
+
+# Qualify local-source, lockfile and session-tool compiler invalidation boundaries.
+[positional-arguments]
+test-dyndrv-invalidation *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{ quote(justfile_directory()) }}
+    export GAMMALOOP_WORKSPACE_ROOT="$root"
+    source scripts/develop_dyndrv.sh
+    dyndrv_prepare_validation_args invalidation-matrix --directory "$@"
+    matrix_args=("${dyndrv_validation_extra_args[@]}")
+    dyndrv_prepare_validation_args invalidation-macro --directory "$@"
+    macro_args=("${dyndrv_validation_extra_args[@]}")
+    bootstrap=$(dyndrv_bootstrap)
+    "$bootstrap/tools/bin/python3" "$bootstrap/worker-tests/test_invalidation.py" --bootstrap "$bootstrap" "${matrix_args[@]}" "$@"
+    exec "$bootstrap/tools/bin/python3" "$bootstrap/worker-tests/test_macro_sources.py" --bootstrap "$bootstrap" "${macro_args[@]}" "$@"

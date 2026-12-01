@@ -47,21 +47,32 @@ ci-checks-and-upload:
     # Non-colocated JJ workspaces can select an exact Git-backed source so
     # documentation retains its revision and ignored build trees stay excluded.
     flake_ref="${GAMMALOOP_CI_FLAKE_REF:-.}"
-    system=$(nix eval --impure --raw --expr 'builtins.currentSystem')
-    selection=$(nix eval --impure --raw \
-        "$flake_ref#lib.$system.cachePublication.local" \
-        --apply 'builtins.concatStringsSep "\n"')
-    targets=()
-    while IFS= read -r target; do targets+=("$flake_ref#$target"); done <<< "$selection"
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
+    nix flake metadata --json "$flake_ref" > "$tmp/flake-metadata.json"
 
     # Scheduled builds include static checks, runtime launchers and their producers.
     # Building a runtime launcher does not run it; NixCI executes it after upload.
+    # Evaluate builtins.getFlake once rather than passing 100+ separate CLI
+    # installables, which would re-evaluate the entire flake per target under --impure.
     started=$SECONDS
     # Keep all selected closures rooted until the upload finishes, including
     # across the gap between realization and nix copy on a shared daemon.
-    nix build --impure --out-link "$tmp/result" --print-out-paths "${targets[@]}" > "$tmp/outputs"
+    GAMMALOOP_FLAKE_METADATA="$tmp/flake-metadata.json" nix build --impure \
+        --out-link "$tmp/result" \
+        --print-out-paths \
+        --expr '
+            let
+              flake = builtins.getFlake (builtins.fromJSON (builtins.readFile (builtins.getEnv "GAMMALOOP_FLAKE_METADATA"))).url;
+              targets = flake.lib.${builtins.currentSystem}.cachePublication.local;
+              step = value: parts:
+                if parts == []
+                then value
+                else step (builtins.getAttr (builtins.head parts) value) (builtins.tail parts);
+              select = name: step flake (builtins.filter builtins.isString (builtins.split "\\." name));
+            in
+              map select targets
+        ' > "$tmp/outputs"
     printf 'CI static checks and artifact preparation completed (%ss).\n' "$((SECONDS - started))"
 
     # Keep a throwaway XDG_CACHE_HOME so locally remembered unsigned narinfo cannot
@@ -83,14 +94,26 @@ ci-checks-and-upload:
 ci-graph-check:
     nix build .#checks.$(nix eval --impure --raw --expr 'builtins.currentSystem').gammaloop-guppy-workspace-graph
 
-# Regenerate both committed CI definitions after changing workspace manifests or groups.
+# Regenerate committed CI definitions after changing workspace manifests or groups.
 ci-update:
     #!/usr/bin/env bash
     set -euo pipefail
-    graph=$(nix build --no-link --print-out-paths .#ci-workspace-graph-json)
-    cp "$graph" nix/ci-workspace-graph.json
-    configuration=$(nix build --no-link --print-out-paths .#nix-ci-config)
-    cp "$configuration" nix-ci.nix
+    ci_ref="${GAMMALOOP_CI_FLAKE_REF:-.}"
+    enable=$(nix eval --impure --json --expr 'let value = (import ./nix-ci.nix).enable; in assert builtins.isBool value; value')
+    build_args=(--no-link --print-out-paths)
+    graph=$(nix build "${build_args[@]}" "$ci_ref#ci-workspace-graph-json")
+    install -m 0644 "$graph" nix/ci-workspace-graph.json
+    if [[ $(nix eval --impure --raw --expr builtins.currentSystem) == x86_64-linux ]]; then
+        dyndrv_graph=$(nix build "${build_args[@]}" "$ci_ref#dyndrv-ci-graph-json")
+        install -m 0644 "$dyndrv_graph" nix/dyndrv-ci-graph.json
+    fi
+    # Local regeneration sees the updated Guppy graph. An explicit revision
+    # already contains the Guppy graph used for its scheduling configuration.
+    configuration=$(nix build "${build_args[@]}" "$ci_ref#nix-ci-config")
+    updated=$(mktemp)
+    trap 'rm -f "$updated"' EXIT
+    sed -E "s/^  enable = (true|false);$/  enable = $enable;/" "$configuration" > "$updated"
+    install -m 0644 "$updated" nix-ci.nix
 
 # Pin a compatible application revision for per-crate compiler-state reuse.
 # The current CI implementation builds the seed once; source edits reuse it.

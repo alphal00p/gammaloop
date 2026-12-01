@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The host path deliberately needs only Bash and Cargo.
+# Use host Cargo when available, or bootstrap the pinned native tools.
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root"
@@ -11,18 +11,47 @@ case "${1-}" in
     --backend=*) backend=${1#*=}; shift ;;
 esac
 case "${1-}" in --backend|--backend=*) fail 'backend may be given only once before the action' ;; esac
-case "$backend" in auto|nix|cargo) ;; *) fail "invalid backend: $backend" ;; esac
-if [[ $backend == auto ]]; then
-    if command -v nix >/dev/null 2>&1; then backend=nix; else backend=cargo; fi
-fi
-[[ $backend != nix ]] || command -v nix >/dev/null 2>&1 || fail 'Nix was explicitly selected but is not installed'
+case "$backend" in auto|nix|cargo|dyndrv) ;; *) fail "invalid backend: $backend" ;; esac
 action=${1-}; [[ -n $action ]] || fail 'missing action'; shift
-case "$action" in test|list|build|check|clippy|doc|run|fmt|clean|python|upload-preview) ;; *) fail "unknown action: $action" ;; esac
+case "$action" in test|list|build|check|clippy|doc|run|fmt|clean|python|upload-preview|stop|gc|promote) ;; *) fail "unknown action: $action" ;; esac
+requested_backend=$backend
+if [[ $backend == auto ]]; then
+    backend=cargo
+    if command -v nix >/dev/null 2>&1; then
+        backend=nix
+        case "$action" in
+            test|list|build|check|clippy|run)
+                if [[ $OSTYPE == linux* && $EUID != 0 &&
+                      -z ${CI:-} && -z ${GITHUB_ACTIONS:-} &&
+                      ${CARGO_DYNDRV_MODE:-hybrid} == hybrid &&
+                      ${CARGO_DYNDRV_STORE:-system} == system ]] &&
+                    command -v jq >/dev/null 2>&1 &&
+                    jq -e '.version == 1 and .store_mode == "system"' \
+                        "${CARGO_DYNDRV_STORE_CONFIG:-/etc/cargo-dyndrv/store.json}" >/dev/null 2>&1; then
+                    backend=dyndrv
+                fi
+                ;;
+        esac
+    fi
+fi
+[[ $backend != nix && $backend != dyndrv ]] || command -v nix >/dev/null 2>&1 || fail 'Nix was explicitly selected but is not installed'
+case "$action" in stop|gc|promote) [[ $backend == dyndrv ]] || fail "$action requires backend=dyndrv" ;; esac
 if [[ -z ${GAMMALOOP_BUILD_PROFILE:-} ]]; then
     GAMMALOOP_BUILD_PROFILE=$(< "$root/.config/build-profile")
 fi
 export GAMMALOOP_BUILD_PROFILE
+if [[ $backend == cargo ]] && ! command -v cargo >/dev/null 2>&1 && command -v nix >/dev/null 2>&1 && [[ -z ${_GAMMALOOP_IN_DEV_ENV:-} ]]; then
+    export _GAMMALOOP_IN_DEV_ENV=1
+    exec "$BASH" "$root/scripts/with_dev_env.sh" "$BASH" "$root/scripts/develop.sh" --backend cargo "$action" "$@"
+fi
 echo "Backend: $backend" >&2
+if [[ $action == check && ${GAMMALOOP_CHECK_SYMBOLICA_FEATURE_ISOLATION:-} == 1 ]]; then
+    if [[ $requested_backend == dyndrv ]]; then
+        GAMMALOOP_SKIP_SYMBOLICA_PIN_GUARD=1 just check-symbolica-feature-isolation
+    else
+        just check-symbolica-feature-isolation
+    fi
+fi
 load_license() {
     if [[ -z ${SYMBOLICA_LICENSE:-} ]]; then
         if [[ -n ${SYMBOLICA_LICENSE_SIGNED:-} ]]; then
@@ -38,11 +67,19 @@ if [[ $backend == nix ]]; then
     nix_main "$@"
     exit
 fi
+if [[ $backend == dyndrv ]]; then
+    source "$root/scripts/develop_dyndrv.sh"
+    # Leave native command construction below shared with ordinary Cargo.
+    cargo_execute() { dyndrv_main "$@"; }
+else
+    cargo_execute() { exec cargo "$@"; }
+fi
 case "$action" in
-    python) load_license; exec python3 "$root/scripts/python_wheel.py" --backend cargo "$@" ;;
-    upload-preview) fail "$action requires Nix" ;;
-    fmt) exec cargo fmt --all "$@" ;;
-    clean) exec cargo clean "$@" ;;
+    python) load_license; if [[ $backend == dyndrv ]]; then dyndrv_main "$@"; exit; fi; exec python3 "$root/scripts/python_wheel.py" --backend cargo "$@" ;;
+    upload-preview) [[ $backend != dyndrv ]] || dyndrv_main "$@"; fail "$action requires Nix" ;;
+    stop|gc|promote) dyndrv_main "$@"; exit ;;
+    fmt) cargo_execute fmt --all "$@"; exit ;;
+    clean) cargo_execute clean "$@"; exit ;;
 esac
 load_license
 args=(); profile_set=false; selection=false; runtime_profile=ci_gammaloop; no_tests=fail
@@ -78,16 +115,17 @@ if [[ $action == test || $action == list ]]; then
     if [[ $runtime_profile == ci_slow ]]; then
         export RUST_MIN_STACK=134217728 RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-${NEXTEST_TEST_THREADS:-16}} GAMMALOOP_TESTS_NO_CLEAN_STATE=1
     fi
-    command=(cargo nextest run --locked --cargo-profile "$profile" ${args[@]+"${args[@]}"} --profile "$runtime_profile")
-    if [[ $action == list ]]; then command[2]=list; command+=(--message-format json); else command+=(--no-tests "$no_tests"); fi
-    exec "${command[@]}" -E "$expression" ${forwarded[@]+"${forwarded[@]}"}
+    command=(nextest run --locked --cargo-profile "$profile" ${args[@]+"${args[@]}"} --profile "$runtime_profile")
+    if [[ $action == list ]]; then command[1]=list; command+=(--message-format json); else command+=(--no-tests "$no_tests"); fi
+    cargo_execute "${command[@]}" -E "$expression" ${forwarded[@]+"${forwarded[@]}"}
+    exit
 fi
 # Cargo validates native flags. Inspect only the build prefix to supply defaults.
 for arg in "$@"; do
     [[ $arg != -- ]] || break
     case "$arg" in --profile|--profile=*|--release|-r) profile_set=true ;; -p|--package|--package=*|-p?*|--workspace) selection=true ;; esac
 done
-command=(cargo "$action" --locked)
+command=("$action" --locked)
 "$profile_set" || command+=(--profile "$GAMMALOOP_BUILD_PROFILE")
 "$selection" || command+=(-p gammaloop-api)
-exec "${command[@]}" "$@"
+cargo_execute "${command[@]}" "$@"

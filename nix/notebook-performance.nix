@@ -15,18 +15,23 @@ let
     withFfmpeg = false;
     withChromiumHeadlessShell = true;
   };
-  spec = builtins.fromJSON (builtins.getEnv "GAMMALOOP_DEVELOP_SPEC");
+  # The first comparison can use a base predating the fixed package output.
+  hostWheel = measured.notebook-host-wheel or measured.development-wheel;
+  renderData = measured.gammaloop-render-data or null;
 in
-assert pkgs.lib.assertMsg (spec == { package = "alphal00p-notebook-host"; profile = "ci-optim"; })
-  "Set GAMMALOOP_DEVELOP_SPEC to the ci-optim alphal00p-notebook-host specification";
-pkgs.runCommand "notebook-performance-python" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+pkgs.runCommand "notebook-performance-python" {
+  nativeBuildInputs = [ pkgs.makeWrapper ];
+  passthru = { inherit hostWheel; };
+} ''
   mkdir -p "$out/bin" "$out/site-packages"
-  for wheel in ${measured.development-wheel}/dist/*.whl ${measured.notebook-ufo-wheel}/*.whl; do
+  for wheel in ${hostWheel}/dist/*.whl ${measured.notebook-ufo-wheel}/*.whl; do
     ${python}/bin/python -m zipfile -e "$wheel" "$out/site-packages"
   done
   makeWrapper ${python}/bin/python "$out/bin/python" \
     --set PYTHONPATH "$out/site-packages" \
     --set PYTHONNOUSERSITE 1 \
+    ${pkgs.lib.optionalString (renderData != null)
+      "--set-default SYMBOLICA_DATA_DIRECTORY ${renderData}"} \
     --set MPLBACKEND Agg \
     --set PLAYWRIGHT_BROWSERS_PATH ${browsers} \
     --set FONTCONFIG_FILE ${docsPkgs.makeFontsConf { fontDirectories = [ docsPkgs.roboto docsPkgs.dejavu_fonts ]; }} \

@@ -114,6 +114,7 @@ jobs:
     if: needs.configuration.outputs.run-performance == 'true'
     uses: ./.github/workflows/performance.yml
     with:
+      allow_identical_skip: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       candidate: ${{ needs.configuration.outputs.candidate }}
       baseline: ${{ needs.configuration.outputs.baseline }}
     secrets:
@@ -125,6 +126,7 @@ jobs:
     if: needs.configuration.outputs.run-notebooks == 'true'
     uses: ./.github/workflows/notebook-performance.yml
     with:
+      allow_identical_skip: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       candidate: ${{ needs.configuration.outputs.candidate }}
       baseline: ${{ needs.configuration.outputs.baseline }}
     secrets:

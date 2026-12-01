@@ -5,19 +5,21 @@ use crate::{
     structure::{
         CanonicalLayout, HasName, HasStructure, TensorShell, TensorStructure, ToSymbolic,
         abstract_index::AIND_SYMBOLS,
-        concrete_index::FlatIndex,
+        concrete_index::{DualConciousExpandedIndex, FlatIndex},
         slot::{IsAbstractSlot, ParseableAind},
     },
     symbolica_init::in_symbolica_initializer,
     tensors::{
         data::{DataTensor, DenseTensor},
-        parametric::{ExpandedCoefficent, MixedTensor, ParamTensor, TensorCoefficient},
+        parametric::{MixedTensor, ParamTensor, TensorCoefficient},
         // symbolic::SymbolicTensor,
     },
 };
 use ::symbolica_utils::{IntoArgs, IntoSymbol};
 use eyre::Result;
-use symbolica::{atom::Atom, evaluate::FunctionMap, initialize};
+use symbolica::atom::{Atom, FunctionBuilder};
+use symbolica::evaluate::FunctionMap;
+use symbolica::initialize;
 
 mod atom_conversion;
 mod collect;
@@ -75,14 +77,28 @@ where
         &self,
         layout: &CanonicalLayout,
     ) -> Result<DenseTensor<Atom, Self::Structure>> {
-        self.shadow(|structure, id| {
-            let index = structure.co_expanded_index(id).unwrap();
-            let index = layout.canonical_to_logical(&index).into();
-            ExpandedCoefficent {
-                name: structure.name().map(|name| name.ref_into_symbol()),
-                index,
-                args: structure.args(),
+        let structure = self.structure();
+        let size = structure.size()?;
+        let mut data = Vec::with_capacity(size);
+        if size != 0 {
+            let name = structure
+                .name()
+                .expect("a nonempty shadow must have a coefficient head");
+            // Every component has the same head and arguments before the
+            // coordinate suffix. Pack those bytes once per tensor.
+            let mut prefix = FunctionBuilder::new(name.ref_into_symbol());
+            if let Some(args) = structure.args() {
+                prefix = prefix.add_args(args.ref_into_args());
             }
+            for flat in 0..size {
+                let index = structure.co_expanded_index(flat.into())?;
+                let logical: DualConciousExpandedIndex = layout.canonical_to_logical(&index).into();
+                data.push(prefix.clone().add_arg(Atom::from(logical)).finish());
+            }
+        }
+        Ok(DenseTensor {
+            data,
+            structure: structure.clone(),
         })
     }
 

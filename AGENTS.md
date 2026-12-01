@@ -18,12 +18,23 @@ Before editing Python, read the [Python guidance](CONTRIBUTING.typ#python-style)
 and use the Ruff formatter. For native tests, builds and PyO3 packaging, use the
 [development commands](CONTRIBUTING.typ#development-commands): `just test CRATE`,
 `just build CRATE`, and `just python-wheel` / `just python-develop`.
-The default `backend=auto` selects Nix when available and Cargo/Maturin otherwise;
-a Nix failure remains a failure. Rust command construction stays in the shared
-shell dispatcher.
+The default `backend=auto` uses Hybrid dyndrv for interactive Rust builds,
+tests, listings, checks, Clippy, and runs on Linux hosts with a configured system
+store. Other commands use Nix when available and Cargo/Maturin otherwise. The
+shared shell constructs Cargo arguments for both native backends. See the
+[dyndrv workflow](CONTRIBUTING.typ#dyndrv-development) for the local pin,
+store promotion, and state ownership.
 Native commands and wheels share `.config/build-profile`; use
 `just profile=dev COMMAND` or `just profile=release COMMAND` for explicit modes.
-Use `backend=cargo` to explicitly select iteration with host tools. Preserve
+Use `backend=cargo` for local Cargo iteration. Never use `nix develop` in agent
+shells: in non-colocated JJ workspaces it copies the full repository into
+`/nix/store` as a `path:` flake and re-evaluates `flake.nix` on every command.
+Run `just ...` directly when `just` is on `PATH`, or from the workspace root run
+`./scripts/with_dev_env.sh just backend=cargo COMMAND` to select the pinned
+native tools without importing the full checkout, including in non-colocated
+JJ workspaces. For example, run `./scripts/with_dev_env.sh just backend=cargo test linnet`.
+Use `direnv exec .. ./scripts/with_dev_env.sh just COMMAND` when the parent has
+an allowed shared environment. Preserve
 `SYMBOLICA_LICENSE` and the documented environment and wheel-lifetime rules.
 Nix prepares reusable archives and executable runners; licensed tests, doctests
 and documentation run as the invoking user on every invocation. Building or

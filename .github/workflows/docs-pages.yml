@@ -47,7 +47,6 @@ permissions:
   contents: read
 
 concurrency:
-  # Let Hestia finish its post-job upload before a later build starts.
   # Main, tags, schedules, and manual publication share one serial group so
   # gh-pages updates cannot race.
   group: documentation-publication
@@ -55,14 +54,14 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Independent workflows replace ref-scoped Hestia roots, so keep the Pages
-  # closure separate from the broader Nix producer set.
-  HESTIA_CACHE_VERSION_SALT: gammaloop-docs-no-closure-v1
-  HESTIA_DRAIN_TIMEOUT: 7200
+  # Restore the shared documentation producer published by nix.yml.
+  HESTIA_CACHE_VERSION_SALT: gammaloop-no-closure-v1
 
 jobs:
   build:
     name: Documentation quality
+    env:
+      NIXCI_NETRC_AVAILABLE: ${{ secrets.NIXCI_NETRC != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     outputs:
@@ -74,14 +73,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: NixOS/nix-installer-action@main
+        if: env.NIXCI_NETRC_AVAILABLE != 'true'
+
       - uses: ./.github/actions/nix-ci-cache
+        if: env.NIXCI_NETRC_AVAILABLE == 'true'
         with:
           netrc: ${{ secrets.NIXCI_NETRC }}
 
-      - uses: Mic92/hestia@v3
+      - uses: Mic92/hestia@v3.1.0
         with:
-          version: v3.0.0
-          drain-timeout: ${{ env.HESTIA_DRAIN_TIMEOUT }}
+          version: v3.1.0
+          read-only: true
           no-closure: true
           upstream-cache-filter: true
 
@@ -183,6 +186,8 @@ jobs:
           DOCS_RUNNER: ${{ steps.snapshot_source.outputs.runner || 'alphal00p-docs-publication' }}
           CHANNEL: ${{ steps.release.outputs.channel }}
           SNAPSHOT_TAG: ${{ steps.release.outputs.snapshot_tag }}
+          CARGO_BUILD_INCREMENTAL: "false"
+          CARGO_INCREMENTAL: "0"
           SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED || 'GAMMALOOP_USER' }}
         run: |
           set -euo pipefail
@@ -496,6 +501,10 @@ jobs:
           path: ${{ steps.publication_bundle.outputs.path }}
           include-hidden-files: true
           retention-days: 14
+
+      - name: Remove NixCI cache credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nixci.netrc"
 
   publish:
     name: Publish documentation history

@@ -9,20 +9,27 @@ backend without running tests.
 
 == Native development commands
 
-The root Just recipes default to `backend=auto`: native tests, builds and PyO3
-packaging use Nix compilation and runtime runners when Nix is available,
-otherwise Cargo/Nextest or Maturin. `scripts/develop.sh` resolves and prints the
-backend before starting backend tooling. Without Nix, Rust commands invoke
-Cargo and Nextest directly, with no Python dispatcher. With Nix it obtains
-pinned shell tools from `flake.lock`, then `scripts/develop_nix.sh` invokes the
-native build derivations and test runners. Python remains in the separate wheel
-and cache-inspection tools. A Nix failure is never retried through Cargo.
+The root Just recipes default to `backend=auto`. On configured Linux system-store
+hosts outside CI (`CI` and `GITHUB_ACTIONS` unset), Hybrid dyndrv handles
+interactive Rust builds, tests, listings, checks, Clippy and runs. Otherwise the
+dispatcher selects the Nix build derivations and runtime runners when Nix is
+available, or Cargo/Nextest and Maturin. The dispatcher prints the selected
+backend and propagates its failures.
 Use `just backend=cargo COMMAND`, `just test-cargo CRATE` or
 `just build-cargo CRATE` for explicit local Cargo iteration. An explicit Cargo
-override uses host tools. Use `nix develop -c just backend=cargo COMMAND` when
-local compilation needs the pinned toolchain and native libraries. See
+override uses host tools when Cargo is available and otherwise bootstraps the
+pinned native environment with Nix. Use `./scripts/with_dev_env.sh just
+backend=cargo COMMAND` to select the pinned toolchain and native libraries
+directly. This launcher caches a GC-rooted environment keyed by lockfile and
+bootstrap inputs, avoiding the full flake source import on each invocation. See
 #link("../../CONTRIBUTING.typ#development-commands")[Common Commands] for command
 scope, specialized workflow exceptions and local `fmt` / `clean` operations.
+
+`backend=dyndrv` explicitly selects the worker revision pinned in `flake.lock`.
+Hybrid uses the live workspace and Cargo's local build state, with optional
+compiler reuse from the system store. CI check and upload recipes use the Nix CI
+graph. See #link("../../CONTRIBUTING.typ#dyndrv-development")[the dyndrv workflow]
+for host requirements, qualification commands and retained state.
 
 The Nix shell backend snapshots paths tracked by JJ or Git and copies
 their live contents, including uncommitted edits. It excludes `target/` and
@@ -62,7 +69,7 @@ Python environment, as described in
 The Nix workspace graph owns archive selection, feature validation and platform
 filters. Explicit features outside the cached contexts are rejected before
 building. Cargo validates its own feature selections. `just ci-update`
-regenerates the workspace graph and scheduling configuration after context changes;
+regenerates the Guppy graph, static Cargo unit graph and NixCI scheduling configuration;
 there is no separate development-test metadata file.
 
 With Nix, the command builds or substitutes only that crate's archives and
@@ -176,19 +183,32 @@ and excluding ignored local build artifacts. Its default remains the local
 flake; the selected revision must match the code being qualified and pushed.
 
 The local selection is `configuration.onlyBuild` in `nix/ci.nix` for the current
-system: static checks, group Nextest producers, test dependency and binary
-producers, runtime launchers and support/barrier outputs. Use the preview below
+system. It includes static checks, group Nextest archives, runtime launchers
+and the support outputs they consume. On x86_64 Linux, Nextest, the native CLI,
+the Python module and the notebook host wheel build from the committed
+cargo-dyndrv unit graph. Their shared compiler units are prepared by
+`dyndrv-ci-shared-units`. Workspace lint, documentation and WASM retain their
+Crane inputs. Use the preview below
 to inspect the selection for the current workspace graph. Publication follows
 actual output references, including runtime closures and barriers;
 licensed test results remain local execution output. Request-specific native
-development builds and Python wheels are not default upload roots.
+development builds and wheels are outside this selection. The normal
+`gammaloop` CLI and fixed `notebook-host-wheel` are publication roots for
+hosted readiness. The notebook performance runner and installed-wheel
+documentation checks use that same pure Community wheel. The documentation
+checks exercise the wheel's installed resource layout.
 
 GitHub's shared producer job publishes `crane-ci-prebuild`, `gammaloop`,
 `gammaloop-python-module` and the `gammaloop-nextest-binaries` check under
 an 8 GiB raw NAR limit. Documentation jobs obtain their Cargo artifacts
-through the authenticated NixCI cache. Self-contained full merged archives drop input
-references, so this closure omits many intermediate archives selected by the
-local upload command. A successful GitHub producer publication does not imply
+through the authenticated NixCI cache. Its 8 GiB raw NAR limit applies to paths
+absent from the authenticated NixCI cache and the configured upstream cache, and
+the producer also logs its complete realized closure size. Matrix workers wait
+for the Hestia manifest when the producer publishes missing paths; with a fully
+substituted closure, workers use NixCI and upstream substitution directly.
+Self-contained full merged archives drop input references, so this closure omits
+many intermediate archives selected by the local upload command. A successful
+GitHub producer publication does not imply
 that every local CI producer is available from the cache. Closure size and
 coverage must be measured from realized outputs; a partial local store cannot
 establish the full publication size or all omitted producers.
@@ -204,10 +224,11 @@ roots are realized. Raw NAR bytes do not measure compressed transfer size.
 
 The tracked-source preview has a different flake identity from raw `.#`
 publication: revision, NAR hash and modification metadata can differ, and raw
-directory filters can include untracked files. The documentation runner embeds
-source metadata, so `publication.sourceRevisionDependent` lists it separately as
-not comparable across source identities. It is excluded from comparable-root
-realization counts and closure measurements. Reported bytes are a comparable-root
+directory filters can include untracked files. The documentation runner and
+shared-unit barrier include revision metadata, so
+`publication.sourceRevisionDependent` lists them separately. The preview reports
+their attributes without evaluating their derivations, so it can stay offline with
+import-from-derivation disabled. Reported bytes are a comparable-root
 subtotal; the entire local upload size remains unknown when roots are excluded,
 even when comparable coverage is complete. This does not change upload selection.
 
@@ -228,9 +249,13 @@ exception to read-only inspection.
   [`nix/documentation.nix`], [Documentation sources, reusable build artifacts and publication checks],
   [`nix/cargo-runtime.nix`], [Prepared Cargo environments for licensed doctest and documentation execution as the invoking user],
   [`nix/ci.nix`], [Test groups, required producers and NixCI scheduling],
-  [`nix/ci-workspace-graph.json`, `nix-ci.nix`], [Generated workspace graph and self-contained NixCI configuration],
+  [`nix/dyndrv-ci.nix`], [Static cargo-dyndrv compiler unit derivations],
+  [`scripts/*_dyndrv_ci_*.py`], [Export Cargo unit graphs, execute compiler plans and stage Nextest archives],
+  [`nix/ci-workspace-graph.json`, `nix/dyndrv-ci-graph.json`, `nix-ci.nix`], [Generated workspace and compiler unit graphs and self-contained NixCI configuration],
   [`scripts/develop.sh`], [Backend selection and tooling bootstrap],
   [`scripts/develop_nix.sh`], [Tracked source snapshots, Nix commands and native artifact retention],
+  [`scripts/with_dev_env.sh`, `nix/native-dev-env.nix`], [Cached lockfile-pinned native development tools],
+  [`scripts/develop_dyndrv.sh`, `nix/dyndrv-bootstrap.nix`, `nix/dyndrv.nix`], [Pinned worker bootstrap, compiler environment and explicit dyndrv dispatch],
   [`scripts/python_wheel.py`], [Python interpreter selection, wheel packaging and installation],
   [`justfile`, `just/tests.just`], [Public native development commands],
   [`just/ci.just`], [Local checks, uploads, regeneration and reporting],
@@ -245,16 +270,18 @@ which cannot parse the shared recipe attributes. Fast-test jobs also install
 Typst 0.15.1 and prebuilt Jujutsu 0.45.1 for drawing and provenance tests.
 These tools are verified before the test suite starts on Linux and macOS.
 Manual dispatches can set `run_native_tests = false` for static-check debugging.
-It defaults to true; main pushes always run the native tests. Nix's runtime suite
-is independent of this manual option.
+It defaults to true. Main pushes schedule the native tests when the changed
+paths include native build inputs or CI code. Nix's runtime suite is independent
+of this manual option.
 
 Nix Actions producers and matrix workers authenticate to the NixCI cache before
-realizing their exact inputs. They build one derivation at a time with two build
+realizing their exact inputs. They build one derivation at a time with four build
 cores and retain output roots through Hestia publication. Nix's automatic store
 collection keeps a 4–8 GiB free-space watermark; the producer checks for at least
 12 GiB free before compiling and reports free space after realization. The
-8 GiB producer-publication limit still applies to the final closure, independently
-of temporary compiler/store usage.
+8 GiB publication limit is independent of temporary compiler and store usage.
+Documentation Pages uses Hestia as a read-only substituter and uses the
+authenticated NixCI cache when credentials are configured.
 
 Automatic NixCI work covers tests, Clippy, doctests, formatting, graph validation,
 the full documentation publication check, necessary producers and final success.
@@ -305,8 +332,10 @@ multi-crate cycles: Linnet enables its own optional test features, and Spenso ow
 the macro integration test. Regenerate Hakari after dependency/feature changes so
 the shared cache does not retain unused build dependencies. Native package builds,
 test harnesses and documentation share the optimized CI profile, compatible
-features, Python interpreter and compiled library artifacts. Python extensions
-retain their ABI and extension settings. Documentation stub exporters remain
+features, Python interpreter and compiled library artifacts. On Linux, Nix
+builds and native development shells use GCC with Nix-wrapped mold to preserve
+library discovery and runtime search paths. Python extensions retain their ABI
+and extension settings. Documentation stub exporters remain
 separate because their global type registries can change the generated APIs when
 combined. Unit-test crates and Rustdoc snippets still require their own compilation.
 Clippy and doctests share check dependencies but retain workspace-wide source
@@ -371,7 +400,10 @@ limit, and a timeout fails. Compilation is outside that limit. Tests are
 classified by measured duration, rather than excluding every `slow` module.
 Other scalar cross-section tests remain eligible despite their `slow` module
 names; the GL16 quartic case belongs to the long lane. A fast suite can still take
-longer than four minutes because the limit applies to each test.
+longer than four minutes because the limit applies to each test. NixCI splits
+the `integration` group across four `hash:k/4` Nextest partitions
+(`gammaloop-nextest-integration-1..4`) that reuse the single
+`gammaloop-nextest-binaries-integration` archive.
 
 The required external NixCI core job runs the direct soft-gluon shared-family
 comparison with all Nextest slots reserved. Its reference evaluator exceeded
@@ -403,15 +435,28 @@ the Nix store.
 Nextest reservations continue to protect shared
 generated-state folders and large evaluator allocations. Four shards permit
 separate workers to run long cases concurrently; they do not remove these
-protections within a worker. Partitioning by hash is deterministic but does
-not guarantee an optimal balance of measured durations.
+protections within a worker. The full and slow profiles report a slow test
+at 60 minutes and terminate it at 120 minutes by default, with a 30-second
+grace period. The four-route massless soft-forest fixture keeps its
+separate deadline. Partitioning by hash is deterministic but does not
+guarantee an optimal balance of measured durations.
 
 The Spenso group also runs `spynso3` unit and integration tests for typed tensor
 APIs and shared Symbolica expressions. Spynso's embedded `typst/*.typ` files are
 production inputs to its package and dependent builds. Its display integration
 test mocks Typst and checks the missing-optional-renderer behavior.
 
-Merged artifacts are self-contained compressed archives. Recursive inheritance,
+Consumers overlay ordered dependency archives directly before Cargo runs,
+avoiding separately compressed intermediate merges. Consumers that overlay
+multiple archives publish self-contained compressed outputs. Compiler query
+caches are enabled for compatible seeded builds and compiler-state production.
+Cargo runtime launchers disable incremental compilation. The documentation
+producer and launchers install the same generated WASM with preserved store
+timestamps. The producer refreshes the synthetic dependency in the lockfile
+and rebuilds the `gammaloop-api` and `clinnet` units that embed those bytes.
+Cargo can rebuild these units when absolute asset paths recorded in the
+producer's dep-info are missing from the runtime's staged checkout.
+Recursive inheritance,
 writable extraction, Cargo fingerprints and epoch-1 timestamps must survive
 changes to archive handling. Stable publication outputs depend on the artifacts,
 not the commit. Runners retain the archives and runtime inputs needed to execute
@@ -777,14 +822,21 @@ Automatic paired benchmarks run for non-draft, same-repository PRs marked
 `final-review` when the pinned candidate/base diff changes Rust code, model
 or calculation inputs, dependencies, build settings or the benchmark itself.
 Documentation-only and integration-test-body changes skip the measurement.
+The gates use the same unit-test source boundaries as Nix, recorded in
+`nix/own-test-sources.toml`.
 Merge-group commits apply the same relevance test using the queue's head/base
-SHAs. The separate `Performance main` workflow measures every main push, including documentation-only merges, against the previous main SHA. These captures run independently of PR and merge-group gates. Ordinary feature-branch pushes
+SHAs. PR and merge-group CLI comparisons can record an explicit skip artifact
+when both the CLI store outputs and benchmark inputs match. The separate
+`Performance main` workflow records fresh CLI and notebook measurements against
+the previous main SHA for every main push. Its publisher requires sealed
+benchmark evidence. PR and merge-group notebook comparisons skip when the
+runtime derivations and notebook inputs match. Ordinary feature-branch pushes
 do not trigger this workflow. Manual benchmark dispatch remains available.
 
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
-cancels superseded work. Compiled CLI packages are reused from Nix caches, but
-the benchmark always measures fresh states. All fourteen fast cases run sequentially on
+cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
+the benchmark measures fresh states. All fourteen fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
 interference and reuse the two CLI packages built once before measurement.
 The runner gives each case separate work and output subdirectories. Every case

@@ -11,6 +11,7 @@
   workspaceRoot,
   workspaceGraph ? builtins.fromJSON (builtins.readFile (workspaceRoot + "/nix/ci-workspace-graph.json")),
   incrementalBaselineRoot ? null,
+  buildCompilerState ? false,
   testCargoProfile ? (pkgs.lib.removeSuffix "\n" (builtins.readFile (workspaceRoot + "/.config/build-profile"))),
 }: let
   inherit (pkgs) lib;
@@ -19,7 +20,7 @@
   documentation = import ./documentation.nix {
     inherit self pkgs docsPkgs craneLib workspaceRoot productionCargoSources ownTestSources localCargoPatchSources nonCargoBuildSources symbolicaRenderData
       ciArgs ciCargoProfile
-      dummyCargoTarget normalizeWorkspaceHackBuildScriptTimestampScript
+      dummyCargoTarget normalizeWorkspaceHackBuildScriptTimestampScript stripSelectedWorkspaceCargoArtifactsScript
       workspacePackageSrcFor workspaceMissingCargoTargetsScript
       workspaceAnchorCargoTomlFor workspacePrebuildDependencyPackages
       workspacePrebuildPackage workspacePrebuildPackageDir craneCiFeaturesFor;
@@ -67,8 +68,8 @@
   );
   productionCargoSources = lib.fileset.difference cargoSources ownTestSources;
 
-  cargoVendorDir = craneLib.vendorCargoDeps {
-    cargoLock = (workspaceRoot + "/Cargo.lock");
+  cargoVendorDirForLock = cargoLock: craneLib.vendorCargoDeps {
+    inherit cargoLock;
     overrideVendorGitCheckout = packages: drv:
       if lib.any (package: package.name == "symbolica-typst-plugin") packages
       then
@@ -98,6 +99,8 @@
         })
       else drv;
   };
+
+  cargoVendorDir = cargoVendorDirForLock (workspaceRoot + "/Cargo.lock");
 
   nonCargoBuildSources = lib.fileset.unions [
     (workspaceRoot + "/.config")
@@ -239,11 +242,12 @@
   # Manifest changes deliberately start a fresh cache; ordinary source edits reuse
   # only the matching package/context's compiler state, never old build outputs.
   incrementalBaseline =
-    if incrementalBaselineRoot == null
+    if incrementalBaselineRoot == null || buildCompilerState
     then null
     else import ./rust-workspace.nix {
       inherit self pkgs docsPkgs craneLib wasmCraneLib ciToolchain wasmTarget system nixCiArtifactBarrier workspaceGraph testCargoProfile;
       workspaceRoot = incrementalBaselineRoot;
+      buildCompilerState = true;
     };
   compatibleIncrementalBaseline =
     incrementalBaseline != null
@@ -498,6 +502,7 @@
     "linnet-render-py" = [
       "crates/linnet-render-py/fonts"
       "crates/linnet-render-py/data.json"
+      "crates/linnest/src/svg/interactive.js"
       "crates/linnet-render-py/src/view.py"
       "crates/linnet-render-py/src/view.js"
       "crates/linnet-render-py/src/iframe.js"
@@ -659,39 +664,8 @@
     ];
   };
 
-  workspacePackageExtraSourceRoots.ownTest = {
-    gammalooprs = [
-      "crates/gammalooprs/src/graph/parse/tests.rs"
-      "crates/gammalooprs/src/integrands/process/param_value_pairs/tests.rs"
-      "crates/gammalooprs/src/numerator/spensotests.rs"
-      "crates/gammalooprs/src/numerator/tests.rs"
-      "crates/gammalooprs/src/utils/test_utils.rs"
-      "crates/gammalooprs/src/uv/tests.rs"
-    ];
-    idenso = [
-      "crates/idenso/src/color/test"
-      "crates/idenso/src/dirac/test"
-      "crates/idenso/src/shorthands/schoonschip/test"
-      "crates/idenso/src/tensor/tests"
-      "crates/idenso/src/test_support.rs"
-    ];
-    linnet = [
-      "crates/linnet/src/half_edge/involution/test.rs"
-      "crates/linnet/src/half_edge/nodestore/test.rs"
-      "crates/linnet/src/half_edge/test_graphs.rs"
-      "crates/linnet/src/half_edge/tests.rs"
-      "crates/linnet/src/union_find/test.rs"
-    ];
-    spenso = [
-      "crates/spenso/src/data/tests.rs"
-      "crates/spenso/src/iterators/tests"
-      "crates/spenso/src/network/parsing/test.rs"
-      "crates/spenso/src/network/shadowing_tests.rs"
-      "crates/spenso/src/network/test.rs"
-      "crates/spenso/src/network/tests.rs"
-      "crates/spenso/src/shadowing/tests.rs"
-    ];
-  };
+  workspacePackageExtraSourceRoots.ownTest =
+    builtins.fromTOML (builtins.readFile ./own-test-sources.toml);
 
   workspacePackageExtraSourceRootsForSourcePackages = kind: sourcePackages: let
     roots = lib.concatMap (sourcePackage: workspacePackageExtraSourceRoots.${kind}.${sourcePackage} or []) sourcePackages;
@@ -705,7 +679,12 @@
   in sortedUnique (roots ++ fixtureTarget ++ stubTargets);
 
   workspacePackageExtraFilesetsForSourcePackages = kind: sourcePackages:
-    map (sourceRoot: workspaceRoot + "/${sourceRoot}") (workspacePackageExtraSourceRootsForSourcePackages kind sourcePackages);
+    map (sourceRoot: let
+      path = workspaceRoot + "/${sourceRoot}";
+    in
+      # A pinned compiler-state source may predate a registered test file.
+      if kind == "ownTest" then lib.fileset.maybeMissing path else path)
+    (workspacePackageExtraSourceRootsForSourcePackages kind sourcePackages);
 
   # Supply the host-owned assets expected by the native renderers. Keep this
   # runtime closure separate from compiled producers and notebook resource wheels.
@@ -1389,15 +1368,7 @@
     cargoToml = (workspaceRoot + "/crates/clinnet/Cargo.toml");
   };
 
-  # Host Rust target triple, e.g. x86_64-unknown-linux-gnu
-  rustTarget = pkgs.stdenv.hostPlatform.rust.rustcTarget;
-
-  # Env var name Cargo uses to pick the linker for this target
-  cargoLinkerVar = "CARGO_TARGET_${lib.toUpper (lib.replaceStrings ["-"] ["_"] rustTarget)}_LINKER";
-
-  # Force GCC as both C/C++ compiler and Rust linker.
-  nixCc = "${pkgs.gcc}/bin/gcc";
-  nixCxx = "${pkgs.gcc}/bin/g++";
+  inherit (import ./native-linker.nix {inherit pkgs;}) cargoLinkerVar nixCc nixCxx rustFlags;
 
   # Runtime library search path for locally-built binaries and for maturin/auditwheel
   runtimeLibPath = lib.makeLibraryPath [
@@ -1519,7 +1490,7 @@
     CC = nixCc;
     CXX = nixCxx;
     "${cargoLinkerVar}" = nixCc;
-    RUSTFLAGS = "-C linker=${nixCc}";
+    RUSTFLAGS = rustFlags;
 
     LD_LIBRARY_PATH = runtimeLibPath;
     DYLD_LIBRARY_PATH = runtimeLibPath;
@@ -1532,7 +1503,8 @@
     // {
       buildType = ciCargoProfile;
       CARGO_PROFILE = ciCargoProfile;
-      CARGO_BUILD_INCREMENTAL = "true";
+      # Artifact producers that restore or export a compiler-state seed opt in.
+      CARGO_BUILD_INCREMENTAL = "false";
       postBuild = ''
         # Query caches have their own output in stateful test producers. Other
         # archives share compiled libraries without retaining those large caches.
@@ -1558,17 +1530,29 @@
     fi
   '';
 
-  gammaloop-cli = pkgs.runCommand "gammaloop-api-${apiMeta.version}" {
+  gammaloopCliBuildReferences = [
+    cargoVendorDir
+    cargoArtifacts
+    cranePackageDependencyArtifacts."gammaloop-api"
+    gammaloopApiPackageArtifacts
+  ];
+  gammaloop-cli =
+    if useStaticCargoDyndrv then dyndrvCiCli else craneGammaloopCli;
+  craneGammaloopCli = pkgs.runCommand "gammaloop-api-${apiMeta.version}" {
     # Compressed artifacts hide native binary references until extraction.
     # Declare both the stdenv and forced GCC linker runtimes so Nix retains them.
     buildInputs = lib.unique (ciArgs.buildInputs ++ [pkgs.stdenv.cc.cc.lib pkgs.gcc.cc.lib]);
+    disallowedReferences = gammaloopCliBuildReferences;
+    disallowedRequisites = gammaloopCliBuildReferences;
+    NIX_NO_SELF_RPATH = 1;
     nativeBuildInputs = [
+      pkgs.removeReferencesTo
       pkgs.coreutils
       pkgs.findutils
       pkgs.gnutar
       pkgs.zstd
       craneLib.inheritCargoArtifactsHook
-    ];
+    ] ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.patchelf;
   } ''
     inheritCargoArtifacts ${gammaloopApiPackageArtifacts} target
     target="target/${ciCargoProfile}"
@@ -1591,12 +1575,18 @@
     fi
 
     install -D -m 0755 "$binary" "$out/bin/gammaloop"
-    install -D -m 0644 "$library" "$out/lib/$(basename "$library")"
+    installed_library="$out/lib/$(basename "$library")"
+    install -D -m 0644 "$library" "$installed_library"
+    ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+      patchelf --shrink-rpath "$out/bin/gammaloop" "$installed_library"
+    ''}
+    remove-references-to ${lib.escapeShellArgs (lib.concatMap
+      (path: ["-t" (toString path)]) gammaloopCliBuildReferences)} "$out/bin/gammaloop" "$installed_library"
   '';
   gammaloop-python-lib = craneLib.buildPackage (ciArgs
     // {
       cargoArtifacts = cranePythonBuildArtifacts;
-      CARGO_BUILD_INCREMENTAL = "true";
+      CARGO_BUILD_INCREMENTAL = cranePythonBuildArtifacts.CARGO_BUILD_INCREMENTAL or "false";
       pname = "gammaloop-api-python";
       src = cranePythonSrc;
       cargoExtraArgs = cranePythonCargoArgs;
@@ -1605,7 +1595,9 @@
     });
   gammaloop-python-lib-output = lib.getLib gammaloop-python-lib;
   pythonSitePackages = "${pkgs.python313.sitePackages}";
-  gammaloop-python-module = pkgs.runCommand "gammaloop-python-module" {} ''
+  gammaloop-python-module =
+    if useStaticCargoDyndrv then dyndrvCiPythonModule else craneGammaloopPythonModule;
+  craneGammaloopPythonModule = pkgs.runCommand "gammaloop-python-module" {} ''
     mkdir -p "$out/${pythonSitePackages}/gammaloop"
     cp ${(workspaceRoot + "/crates/gammaloop-api/python/gammaloop/__init__.py")} \
       "$out/${pythonSitePackages}/gammaloop/__init__.py"
@@ -2040,6 +2032,181 @@
       > "$out"
   '';
 
+  dyndrvCiDriver = (pkgs.extend ((import (self.inputs.cargo-dyndrv + "/flake.nix")).outputs {
+    self = {};
+    nixpkgs = {inherit lib;};
+  }).overlays.default).cargo-dyndrv;
+
+  dyndrvCiProfile = lib.removeSuffix "\n" (builtins.readFile (workspaceRoot + "/.config/build-profile"));
+  dyndrvNextestContextName = target: package: "nextest-${target.name}-${package}";
+  dyndrvNextestContexts = lib.listToAttrs (lib.concatMap (target:
+    map (package: let
+      context = nextestPackageContextFor target package;
+      packageTarget = target // {packages = [package];};
+      anchorPackage = testBinaryFeatureAnchorPackageFor context;
+    in lib.nameValuePair (dyndrvNextestContextName target package) {
+      inherit package target anchorPackage context;
+      prepare = pkgs.writeShellScript "prepare-${anchorPackage}-${package}" ''
+        set -euo pipefail
+        export PATH=${lib.makeBinPath [pkgs.coreutils]}
+        ${testBinaryFeatureAnchorSourceScriptFor context ""}
+        ${testBinaryFeatureAnchorDevDependencyScriptFor context package ""}
+      '';
+      spec = {
+        command = "test";
+        args = "--no-run " + nextestCargoArgsFor packageTarget;
+        rootPackage = package;
+      };
+    }) target.packages)
+    checkedNextestPackageGroups);
+  dyndrvNextestAnchorSources = lib.mapAttrs (_: entry:
+    pkgs.runCommand entry.anchorPackage {} ''
+      ${testBinaryFeatureAnchorSourceScriptFor entry.context "$out/"}
+    '')
+    (lib.mapAttrs' (_: entry: lib.nameValuePair entry.anchorPackage entry) dyndrvNextestContexts);
+  dyndrvCiNotebookDir = "examples/notebooks/symbolica-host";
+  dyndrvCiNotebookLock = workspaceRoot + "/${dyndrvCiNotebookDir}/Cargo.lock";
+  dyndrvCiNotebookVendor = cargoVendorDirForLock dyndrvCiNotebookLock;
+  dyndrvCiContexts = {
+    gammaloop = {
+      command = "build";
+      args = cargoPackageCiArgsFor "gammaloop-api" + " --lib --bins";
+      rootPackage = "gammaloop-api";
+    };
+    gammaloop-python-module = {
+      command = "build";
+      args = cranePythonCargoArgs;
+      rootPackage = "gammaloop-api";
+    };
+    notebook-host-wheel = {
+      command = "build";
+      args = ["--lib"];
+      manifest = "${dyndrvCiNotebookDir}/Cargo.toml";
+      vendorConfig = "${dyndrvCiNotebookVendor}/config.toml";
+      rootPackage = "alphal00p-notebook-host";
+    };
+  } // lib.mapAttrs (_: entry: entry.spec // {inherit (entry) prepare;}) dyndrvNextestContexts;
+  dyndrvCiGraphJson = pkgs.runCommand "gammaloop-dyndrv-ci-graph.json" {
+    nativeBuildInputs = [ciToolchain pkgs.python313];
+  } ''
+    cp -R ${cargoGraphGenerationSrc} source
+    chmod -R u+w source
+    cd source
+    install -D -m 0644 ${workspaceRoot + "/${dyndrvCiNotebookDir}/Cargo.toml"} ${dyndrvCiNotebookDir}/Cargo.toml
+    install -D -m 0644 ${dyndrvCiNotebookLock} ${dyndrvCiNotebookDir}/Cargo.lock
+    install -D -m 0644 ${dummyCargoTarget} ${dyndrvCiNotebookDir}/src/lib.rs
+    mkdir -p .cargo-home
+    cp ${cargoVendorDir}/config.toml .cargo-home/config.toml
+    export CARGO_HOME="$PWD/.cargo-home"
+    python3 ${../scripts/export_dyndrv_ci_graph.py} \
+      "${ciToolchain}/bin/cargo" "${lib.getExe dyndrvCiDriver}" "${nextestTargetTriple}" \
+      "${dyndrvCiProfile}" ${pkgs.writeText "dyndrv-ci-contexts.json" (builtins.toJSON dyndrvCiContexts)} "$out"
+  '';
+  useStaticCargoDyndrv = ci.useStaticCargoDyndrv && !buildCompilerState && ciCargoProfile == dyndrvCiProfile;
+  dyndrvCiGraph = builtins.fromJSON (builtins.readFile (workspaceRoot + "/nix/dyndrv-ci-graph.json"));
+  dyndrvCiDerivations = import ./dyndrv-ci.nix {
+    inherit pkgs craneLib cargoVendorDir rustFlags;
+    driver = dyndrvCiDriver;
+    toolchain = ciToolchain;
+    cargoLocks = [ (workspaceRoot + "/Cargo.lock") dyndrvCiNotebookLock ];
+    fallbackCargoVendorDir = dyndrvCiNotebookVendor;
+    graph = dyndrvCiGraph;
+    inherit (commonArgs) nativeBuildInputs buildInputs;
+    environment = {
+      inherit (commonArgs) CC CXX LD_LIBRARY_PATH;
+      inherit (ciArgs) NO_SYMBOLICA_OEM_LICENSE PYO3_PYTHON PYTHONPATH;
+    };
+    sourceFor = unit: package: let
+      usesGeneratedDrawingAssets = package.name == "gammaloop-api" && builtins.elem "cli" unit.features;
+      source = if dyndrvNextestAnchorSources ? ${package.name}
+        then dyndrvNextestAnchorSources.${package.name}
+        else if builtins.elem package.name workspaceMemberPackages
+        then workspacePackageSrcForSourcePackages {
+          sourcePackages = [package.name];
+          packageSourcePackages = lib.optional (unit.kind == ["bin"]) package.name;
+          testSourcePackages = lib.optional (unit.mode == "test" || lib.elem unit.kind [["example"] ["bench"]]) package.name;
+          # The example generator validates source locations in the compiled catalog.
+          extraFilesets = lib.optionals (
+            package.name == "alphal00p-docs-examples" && unit.mode == "run-custom-build"
+          ) (map (path: workspaceRoot + "/${path}") documentationCatalogAnnotatedItemSourcePaths);
+        }
+        else lib.fileset.toSource {
+          root = workspaceRoot;
+          fileset =
+            if package.directory == dyndrvCiNotebookDir
+            then lib.fileset.unions [
+              (workspaceRoot + "/${dyndrvCiNotebookDir}/Cargo.toml")
+              (workspaceRoot + "/${dyndrvCiNotebookDir}/src")
+            ]
+            else workspaceRoot + "/${package.directory}";
+        };
+    in if usesGeneratedDrawingAssets && unit.mode == "run-custom-build"
+      then pkgs.runCommand "gammaloop-api-drawing-build-source" {} ''
+        cp -R ${source} source
+        chmod -R u+w source
+        cd source
+        ${drawingTypstBundleAssets}
+        cd ..
+        mv source "$out"
+      ''
+      else source;
+  };
+  dyndrvCiUnits = dyndrvCiDerivations.roots;
+  dyndrvCiSharedUnits = let
+    archiveRoots = target: lib.concatMap
+      (package: dyndrvCiGraph.roots.${dyndrvNextestContextName target package}) target.packages;
+    archiveRootGroups = map archiveRoots (lib.filter (target: builtins.elem target.name ci.dyndrvNextestGroupNames)
+      checkedNextestPackageGroups);
+    scheduled = [
+      dyndrvCiGraph.roots.gammaloop
+      dyndrvCiGraph.roots.gammaloop-python-module
+      dyndrvCiGraph.roots.notebook-host-wheel
+    ]
+      ++ archiveRootGroups;
+    reachable = roots: map ({key}: key) (builtins.genericClosure {
+      startSet = map (key: {inherit key;}) roots;
+      operator = {key}: map (edge: {key = builtins.elemAt edge 1;})
+        dyndrvCiGraph.units.${key}.dependencies;
+    });
+    uses = lib.groupBy (key: key) (lib.concatMap reachable scheduled);
+    sharedKeys = builtins.attrNames (lib.filterAttrs (_: keys: builtins.length keys > 1) uses);
+    outputs = lib.concatMap (key: let unit = dyndrvCiDerivations.units.${key}; in
+      map (output: lib.nameValuePair "${key}-${output}" unit.${output}) unit.outputs
+    ) sharedKeys;
+    sharedClosure = pkgs.linkFarm "dyndrv-ci-shared-unit-closure"
+      (map ({name, value}: {inherit name; path = value;}) outputs);
+  in pkgs.runCommand "dyndrv-ci-shared-units" {
+    # A fresh barrier per CI revision realizes the same shared compilation
+    # outputs on one worker before all archive and product consumers start.
+    sourceRevision = self.rev or self.dirtyRev or "worktree";
+  } ''
+    ln -s ${sharedClosure} "$out"
+  '';
+  dyndrvCiArtifactFor = roots: artifactKind: let
+    paths = lib.concatMap (root: map (artifact: "${root}/${artifact.name}")
+      (lib.filter (artifact: artifact.kind == artifactKind) root.artifacts)) roots;
+  in assert lib.assertMsg (builtins.length paths == 1) "Expected one ${artifactKind} artifact for the requested CI target";
+    builtins.head paths;
+  dyndrvCiCli = pkgs.runCommand "dyndrv-ci-gammaloop" {
+    meta.mainProgram = "gammaloop";
+    nativeBuildInputs = [pkgs.patchelf];
+    disallowedReferences = [cargoVendorDir];
+    disallowedRequisites = [cargoVendorDir];
+  } ''
+    install -D -m 0755 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop "executable"} "$out/bin/gammaloop"
+    install -D -m 0644 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop "dynamic-library"} "$out/lib/libgammaloop_api.so"
+    patchelf --shrink-rpath "$out/bin/gammaloop" "$out/lib/libgammaloop_api.so"
+  '';
+  dyndrvCiPythonModule = pkgs.runCommand "dyndrv-ci-gammaloop-python-module" {
+    disallowedReferences = [cargoVendorDir];
+    disallowedRequisites = [cargoVendorDir];
+  } ''
+    install -D -m 0644 ${workspaceRoot + "/crates/gammaloop-api/python/gammaloop/__init__.py"} \
+      "$out/${pythonSitePackages}/gammaloop/__init__.py"
+    install -D -m 0644 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop-python-module "dynamic-library"} \
+      "$out/${pythonSitePackages}/gammaloop/_gammaloop.so"
+  '';
+  dyndrvCiNotebookLibrary = dyndrvCiArtifactFor dyndrvCiUnits.notebook-host-wheel "dynamic-library";
   guppyWorkspaceGraphCheck = assert checkedNextestPackageGroups != []; pkgs.runCommand "gammaloop-guppy-workspace-graph-check" {
     nativeBuildInputs = [
       pkgs.diffutils
@@ -2047,10 +2214,13 @@
   } ''
     diff -u ${(workspaceRoot + "/nix/ci-workspace-graph.json")} ${guppyWorkspaceGraphJson}
     diff -u ${(workspaceRoot + "/nix-ci.nix")} ${nixCiConfiguration}
+    ${lib.optionalString (system == "x86_64-linux") ''
+      diff -u ${(workspaceRoot + "/nix/dyndrv-ci-graph.json")} ${dyndrvCiGraphJson}
+    ''}
     mkdir -p "$out"
   '';
 
-  cargoArtifactMergeScript = artifacts: overwriteDirectories: ''
+  cargoArtifactMergeScript = artifacts: ''
       mkdir -p target
 
       make_target_writable() {
@@ -2075,7 +2245,7 @@
           make_target_writable
         elif [ -d "$artifact" ]; then
           make_target_writable
-          rsync -a --chmod=u+w${lib.optionalString overwriteDirectories " --ignore-times"} "$artifact/" target/
+          rsync -a --chmod=u+w --ignore-times "$artifact/" target/
           make_target_writable
         else
           echo "unsupported cargo artifact path: $artifact" >&2
@@ -2091,31 +2261,18 @@
 
   '';
 
-  mergeCargoArtifacts = name: inputs: let
+  mergeCargoArtifacts = inputs: let
     artifacts = lib.unique (lib.filter (artifact: artifact != null) inputs);
   in
     if builtins.length artifacts == 1
     then {cargoArtifacts = builtins.head artifacts;}
-    else if name == "gammaloop-crate-alphal00p-docs-examples-dependency-deps-inputs"
-      || name == "gammaloop-crate-alphal00p-docs-examples-dependency-inputs"
-    then {
-      # Both consumers already publish a full archive after stripping dummy
-      # artifacts. Restore the ordered inputs directly and normalize timestamps
-      # as Crane would through the intermediate archive.
+    else {
+      # Restore ordered inputs directly and normalize timestamps as Crane
+      # would through a standalone merge archive.
       mergeCargoArtifactsPostPatch = ''
-        ${cargoArtifactMergeScript artifacts true}
+        ${cargoArtifactMergeScript artifacts}
         find target -exec touch -h -d @1 {} +
       '';
-    }
-    else {
-      cargoArtifacts = pkgs.runCommand name {
-        nativeBuildInputs = [pkgs.rsync pkgs.zstd pkgs.gnutar craneLib.installCargoArtifactsHook];
-        doCompressAndInstallFullArchive = true;
-      } (cargoArtifactMergeScript artifacts false + ''
-        # Keep the merged closure compressed without retaining its input archives.
-        # Crane normalizes archive timestamps to epoch 1 for Cargo freshness.
-        compressAndInstallCargoArtifactsDir "$out" target ""
-      '');
     };
 
   workspacePackageCargoArtifactNames = package: let
@@ -2172,8 +2329,8 @@
     keepIncrementalState ? false,
     previousArtifacts ? null,
     ...
-  } @ args:
-    assert mergeCargoArtifactsPostPatch == null || (args.stripWorkspaceArtifacts or false); let
+  } @ args: let
+    useIncrementalState = keepIncrementalState || previousArtifacts != null;
     cleanedArgs = builtins.removeAttrs args [
       "mergeCargoArtifactsPostPatch"
       "keepIncrementalState"
@@ -2190,7 +2347,7 @@
         });
     unseeded = (craneLib.buildDepsOnly (
       cleanedArgs
-      // lib.optionalAttrs keepIncrementalState {
+      // lib.optionalAttrs useIncrementalState {
         CARGO_BUILD_INCREMENTAL = "true";
       }
       // {
@@ -2230,7 +2387,7 @@
 
         postBuild =
           postBuildScriptText
-          + lib.optionalString keepIncrementalState ''
+          + lib.optionalString useIncrementalState ''
             # Consumers need compiled dependencies, not their rustc query caches.
             # Keep compiler state in a separate output so the normal Crane delta
             # archive and downstream merges never inherit ancestors' state.
@@ -2248,7 +2405,7 @@
         # workspace artifacts cannot return through an incremental base link.
         # Match Crane's artifact and Nix source timestamps so Cargo does not
         # treat the compacted target as stale: its install hook uses epoch 1.
-        doCompressAndInstallFullArchive = args.stripWorkspaceArtifacts or false;
+        doCompressAndInstallFullArchive = (args.stripWorkspaceArtifacts or false) || mergeCargoArtifactsPostPatch != null;
 
         # Artifact outputs contain archives, not a lib directory. Embedding their
         # own output paths in helper binaries retains obsolete ancestor archives.
@@ -2256,7 +2413,7 @@
       }
     )).overrideAttrs ({
       cargoArtifacts = args.cargoArtifacts or null;
-    } // lib.optionalAttrs keepIncrementalState {
+    } // lib.optionalAttrs useIncrementalState {
       outputs = ["out" "incremental"];
     });
   in
@@ -2337,7 +2494,7 @@
           lib.filter workspacePackageIsProcMacro dependencySourcePackages;
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // (mergeCargoArtifacts "gammaloop-crate-${package}-dependency-deps-inputs" (
+          // (mergeCargoArtifacts (
               [cargoArtifacts]
               ++ rootPackageDependencyArtifactsFor package
               ++ map dependencyArtifactFor dependencySourcePackages
@@ -2372,7 +2529,7 @@
         preservedWorkspaceArtifactPackages = sourcePackages;
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // (mergeCargoArtifacts "gammaloop-crate-${package}-dependency-inputs" (
+          // (mergeCargoArtifacts (
               [cranePackageDependencyModeDependencyArtifacts.${package}]
               ++ map dependencyArtifactFor (lib.filter (sourcePackage: sourcePackage != package) sourcePackages)
             ))
@@ -2534,7 +2691,7 @@
         '';
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // (mergeCargoArtifacts "gammaloop-crate-test-dependencies-${context.key}-inputs" (
+          // (mergeCargoArtifacts (
               (if dependencyFrontier == []
                 then [cargoArtifacts workspaceHackBuildArtifacts]
                 else map (dependencyContext: self.${dependencyContext.key}) dependencyFrontier)
@@ -2542,7 +2699,7 @@
             ))
           // {
             pname = "gammaloop-crate-test-dependencies-${context.key}";
-            keepIncrementalState = true;
+            keepIncrementalState = buildCompilerState;
             previousArtifacts =
               if compatibleIncrementalBaseline
               then incrementalBaseline.craneTestDependencyArtifacts.${context.key} or null
@@ -2576,15 +2733,20 @@
           }))
     workspaceTestContexts);
 
-  craneTestBinaryArtifactFor = context: package:
+  craneTestBinaryArtifactFor = context: package: let
+    cargoArtifacts = craneTestDependencyArtifacts.${context.key};
+    inherit (cargoArtifacts) CARGO_BUILD_INCREMENTAL;
+  in
     buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
       // {
         # The library archive already recursively includes the shared dependencies.
-        cargoArtifacts = craneTestDependencyArtifacts.${context.key};
+        inherit cargoArtifacts CARGO_BUILD_INCREMENTAL;
         pname = "gammaloop-crate-test-binaries-${package}-${context.key}";
-        keepIncrementalState = true;
+        keepIncrementalState = buildCompilerState;
         previousArtifacts =
           if compatibleIncrementalBaseline
+            && incrementalBaseline.craneTestDependencyArtifacts ? ${context.key}
+            && CARGO_BUILD_INCREMENTAL == "true"
           then incrementalBaseline.craneTestBinaryArtifactFor context package
           else null;
         dummySrc = workspacePackageSrcForSourcePackages {
@@ -2666,7 +2828,7 @@
       pname = "gammaloop-api-python-build";
       dummySrc = cranePythonSrc;
       buildPhaseCargoCommand = "cargoWithProfile build ${cranePythonCargoArgs}";
-      keepIncrementalState = true;
+      keepIncrementalState = buildCompilerState;
       previousArtifacts =
         if compatibleIncrementalBaseline
         then incrementalBaseline.cranePythonBuildArtifacts
@@ -2886,7 +3048,74 @@
     then craneTestBinaryArtifacts.${package}
     else craneTestBinaryArtifactFor context package;
 
-  nextestPackageArchiveFor = target: package: let
+  dyndrvCiArchiveFor = {target, package, roots, prepare}: let
+    isTest = key: dyndrvCiGraph.units.${key}.mode == "test";
+    isBinary = key: let unit = dyndrvCiGraph.units.${key}; in
+      unit.mode == "build" && unit.kind == ["bin"];
+    testRoots = lib.filter isTest roots;
+    directTestDependencies = lib.concatMap (key:
+      map (edge: builtins.elemAt edge 1) dyndrvCiGraph.units.${key}.dependencies) testRoots;
+    binaryUnits = lib.unique (lib.filter isBinary (roots ++ directTestDependencies));
+    records = lib.concatMap (key: let root = dyndrvCiDerivations.units.${key}; in
+      map (artifact: {
+        package = root.packageName;
+        inherit (root) target kind features;
+        test = isTest key;
+        profile = dyndrvCiProfile;
+        binary = "${root}/${artifact.name}";
+      }) (lib.filter (artifact: artifact.kind == "executable") root.artifacts))
+      (testRoots ++ binaryUnits);
+    cargoAdapter = pkgs.writeShellScript "cargo" ''
+      exec ${pkgs.python313}/bin/python3 ${../scripts/archive_dyndrv_ci_tests.py} "$@"
+    '';
+    archiveTarget = target // {packages = [package];};
+    name = "gammaloop-nextest-binaries-${target.name}-${package}-${apiMeta.version}";
+  in pkgs.runCommand name {
+    nativeBuildInputs = [ciToolchain pkgs.cargo-nextest pkgs.python313];
+    # Cargo's --no-run also links examples. Keep these as build inputs only.
+    unstagedRoots = map (key: dyndrvCiDerivations.units.${key})
+      (lib.subtractLists (testRoots ++ binaryUnits) roots);
+  } ''
+    cp -R ${nextestSrcFor archiveTarget} source
+    chmod -R u+w source
+    cd source
+    ${workspaceMissingCargoTargetsScript}
+    ${prepare}
+    mkdir -p "$out" .cargo-home archive-bin
+    cp ${cargoVendorDir}/config.toml .cargo-home/config.toml
+    export CARGO_HOME="$PWD/.cargo-home" CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target"
+    export DYNDRV_REAL_CARGO=${ciToolchain}/bin/cargo
+    export DYNDRV_NEXTEST_MESSAGES="$PWD/compiled-artifacts.json"
+    python3 ${../scripts/archive_dyndrv_ci_tests.py} stage ${pkgs.writeText "nextest-artifact-paths.json" (builtins.toJSON records)}
+    ln -s ${cargoAdapter} archive-bin/cargo
+    PATH="$PWD/archive-bin:$PATH" CARGO="$PWD/archive-bin/cargo" cargo-nextest nextest archive \
+      --cargo-profile ${dyndrvCiProfile} -p ${lib.escapeShellArg package} --offline \
+      ${nextestFilterFor archiveTarget} --profile ${nextestProfile} --archive-file "$out/${nextestArchiveNameFor archiveTarget package}"
+  '';
+
+  dyndrvNextestArchiveFor = target: package: let
+    key = dyndrvNextestContextName target package;
+  in dyndrvCiArchiveFor {
+    inherit target package;
+    inherit (dyndrvNextestContexts.${key}) prepare;
+    roots = dyndrvCiGraph.roots.${key};
+  };
+  dyndrvNextestGroups = lib.listToAttrs (map (target:
+    lib.nameValuePair target.name {
+      archives = pkgs.linkFarm "dyndrv-ci-${target.name}-archives" (map (package: {
+        name = nextestArchiveNameFor target package;
+        path = "${dyndrvNextestArchiveFor target package}/${nextestArchiveNameFor target package}";
+      }) target.packages);
+      runner = nextestRunnerFor {inherit target; archiveFor = dyndrvNextestArchiveFor;};
+    })
+    checkedNextestPackageGroups);
+
+  nextestPackageArchiveFor = target: package:
+    if useStaticCargoDyndrv && builtins.elem target.name ci.dyndrvNextestGroupNames
+    then dyndrvNextestArchiveFor target package
+    else craneNextestPackageArchiveFor target package;
+
+  craneNextestPackageArchiveFor = target: package: let
     packageTarget = target // {packages = [package];};
     context = nextestPackageContextFor target package;
     packageCargoArtifacts = nextestPackageTestBinaryArtifactFor target package;
@@ -2998,17 +3227,24 @@
   # dependency archives restored by other crates and runtime checks.
   # This optional output can prime the local/post-build-hook cache;
   # ordinary NixCI publication does not eagerly restore every seed.
-  ciCompilerState = pkgs.linkFarm "gammaloop-ci-compiler-state" (
-    lib.mapAttrsToList (name: artifact: {
-      inherit name;
-      path = (artifact.incrementalBase or artifact).incremental;
-    }) (lib.filterAttrs (name: artifact:
-      builtins.elem "packages.${system}.${name}" ci.configuration.onlyBuild
-      && (artifact ? incrementalBase || artifact ? incremental))
-      (lib.mapAttrs (_: value: value.artifact or value)
-        (craneTestDependencyOutputs // craneTestBinaryPackageOutputs // nextestContextualTestOutputs
-          // {gammaloop-python-module = cranePythonBuildArtifacts;})))
-  );
+  ciCompilerState =
+    if buildCompilerState
+    then pkgs.linkFarm "gammaloop-ci-compiler-state" (
+      lib.mapAttrsToList (name: artifact: {
+        inherit name;
+        path = artifact.incremental;
+      }) (lib.filterAttrs (name: artifact:
+        builtins.elem "packages.${system}.${name}" ci.configuration.onlyBuild
+        && artifact ? incremental)
+        (lib.mapAttrs (_: value: value.artifact or value)
+          (craneTestDependencyOutputs // craneTestBinaryPackageOutputs // nextestContextualTestOutputs
+            // {gammaloop-python-module = cranePythonBuildArtifacts;})))
+    )
+    else (import ./rust-workspace.nix {
+      inherit self pkgs docsPkgs craneLib wasmCraneLib ciToolchain wasmTarget system
+        nixCiArtifactBarrier workspaceRoot workspaceGraph testCargoProfile;
+      buildCompilerState = true;
+    }).ciCompilerState;
 
   nextestBinarySetForTarget = target: nextestBinarySets."gammaloop-nextest-binaries-${target.name}";
 
@@ -3043,6 +3279,7 @@
     partition ? null,
     noTests ? "pass",
     listOnly ? false,
+    archiveFor ? nextestPackageArchiveFor,
   }:
     pkgs.writeShellApplication {
       name = "run-nextest-${target.name}";
@@ -3273,7 +3510,7 @@
                   --browser-report "$report_dir/browser" --)
               ''}
               "''${native_runner[@]}" cargo nextest ${if listOnly then "list" else "run"} \
-                --archive-file ${nextestPackageArchiveFor target package}/${nextestArchiveNameFor target package} \
+                --archive-file ${archiveFor target package}/${nextestArchiveNameFor target package} \
                 --extract-to . \
                 --extract-overwrite \
                 --workspace-remap . \
@@ -3445,6 +3682,20 @@
     })
     checkedNextestPackageGroups);
 
+  integrationPartitionChecks = lib.listToAttrs (map (index: let
+    name = "gammaloop-nextest-integration-${toString index}";
+  in {
+    inherit name;
+    value = nextestCheckFor {
+      inherit name;
+      target =
+        lib.findFirst (target: target.name == "integration")
+        (throw "integration test partitions require the integration group")
+        checkedNextestPackageGroups;
+      partition = "hash:${toString index}/${toString (builtins.length ci.integrationPartitions)}";
+    };
+  }) ci.integrationPartitions);
+
   nextestChecks =
     {
       gammaloop-nextest-binaries = nextestBinarySetAggregate;
@@ -3469,11 +3720,14 @@
     '';
   };
 
-  licensedRunChecks = nextestRunChecks // {
-    alphal00p-docs = documentation.alphal00pDocsCheck;
-    gammaloop-doctest = workspaceChecks.doctest;
-    gammaloop-nextest = nextestAggregate;
-  };
+  licensedRunChecks =
+    nextestRunChecks
+    // integrationPartitionChecks
+    // {
+      alphal00p-docs = documentation.alphal00pDocsCheck;
+      gammaloop-doctest = workspaceChecks.doctest;
+      gammaloop-nextest = nextestAggregate;
+    };
   licensedCheckNames = builtins.attrNames licensedRunChecks;
   runtimeCheckRunnerFor = name: check: pkgs.writeShellApplication {
     name = "nix-ci-check-${name}";
@@ -3564,6 +3818,7 @@
       "gammaloop-nextest-binaries"
     ]
     ++ map (target: "gammaloop-nextest-binaries-${target.name}") checkedNextestPackageGroups
+    ++ builtins.attrNames integrationPartitionChecks
   );
   # Main includes unmeasured slow tests in every package. Integration's fast
   # check and four long-test partitions cover the same full selection while
@@ -3635,6 +3890,12 @@ in {
     symbolicaRenderData
     nixCiConfiguration
     guppyWorkspaceGraphJson
+    dyndrvCiGraphJson
+    dyndrvCiSharedUnits
+    dyndrvNextestGroups
+    dyndrvCiCli
+    dyndrvCiPythonModule
+    dyndrvCiNotebookLibrary
     linnest-wasm
     linnestWasmCargoArtifacts
     cargoArtifacts
@@ -3651,6 +3912,7 @@ in {
     nextestCrateChecks
     impureCheckRunnerPackages
     commonArgs
+    ciArgs
     workspaceTestSrc
     nixCc
     nixCxx

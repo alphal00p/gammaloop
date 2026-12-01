@@ -39,25 +39,59 @@ the removed licensed `checks.*.gammaloop-nextest-*` attributes. Current executio
 uses the runners documented in the CI guide. The retained
 `checks.*.gammaloop-nextest-binaries-*` attributes prepare archives only.
 
-Native command dispatch defaults to `backend=auto`, selecting Nix when available
-and Cargo/Maturin otherwise. A Nix failure is not retried through Cargo. Native builds and
-wheels share `.config/build-profile`; matching profiles alone do not erase
+Native command dispatch defaults to `backend=auto`. It uses Hybrid dyndrv for
+local Rust iteration on configured Linux system-store hosts, and falls back to
+backend selection by Nix availability elsewhere. The dyndrv bootstrap and the
+ordinary Cargo launcher each retain a lockfile-keyed Nix environment.
+Their source inputs are independent of the per-crate CI producers. Native builds
+and wheels share `.config/build-profile`; matching profiles alone do not erase
 feature, ABI or interpreter differences. The contributor guide owns the
 #link("../../CONTRIBUTING.typ#development-commands")[development commands] and
 #link("../../CONTRIBUTING.typ#native-python")[wheel installation and GC-root rules].
 
-== Current source boundaries and docs-examples merges
+== Static cargo-dyndrv producers on x86_64 Linux
 
-Crate-owned unit test modules such as the parameter binding fixtures belong
-to owner test and workspace lint inputs. Production CLI, Python and reusable
-documentation Cargo sources exclude these modules. The documentation source
+The `dyndrv-ci-*` outputs expose the static producer graph on stock Nix.
+`just ci-update` exports Cargo unit graphs and the pinned cargo-dyndrv
+compiler plans for the CLI, Python module, notebook host wheel and Nextest
+package contexts.
+The workspace graph check compares the regenerated JSON with the committed
+copy. Evaluation reads that copy directly. Each unit hashes its compiler plan,
+profile, features and dependency identities. Ordinary Nix derivations bind
+those plans to filtered source trees, compiler inputs and build-script
+outputs. Shared exact recipes map to the same derivation.
+
+The Nextest packager feeds the prebuilt executable inventory to the pinned
+Nextest archive command and stages the resulting archive for the existing
+licensed runtime launcher. The compiler derivations exchange immutable
+artifacts directly. Nextest still compresses the terminal distribution
+archive. The notebook host uses Maturin to write wheel metadata and packs
+the prepared native library with the Python package. On x86_64 Linux the
+CLI, Python module, notebook host wheel and all Nextest groups use the
+static producers. A revision-scoped job realizes compiler units shared
+across archives and products before their consumer jobs start. Linux WASM
+and the publication prebuild keep their existing Crane inputs.
+
+Workspace Clippy runs Cargo with `--all-targets --no-deps -- --deny warnings`.
+The committed graph omits that workspace-wide lint context. The pinned
+planner reports Cargo `doc` and `doctest` units as unsupported. Clippy,
+Rustdoc, doctests and the documentation site check retain their Crane
+inputs. The licensed documentation commands run outside the Nix sandbox
+through their existing launchers.
+
+== Current source boundaries and archive merges
+
+Crate-owned unit test modules and their fixtures belong to the owner test and
+workspace lint inputs. Nix source filtering and the performance gates use the
+same `nix/own-test-sources.toml` inventory. Production CLI, Python and reusable
+documentation Cargo sources exclude those modules. The documentation source
 still stages its Cargo manifests, build scripts and required assets.
 
-The two docs-examples dependency builds restore their ordered parent artifacts
-directly during patching. They normalize timestamps to Crane's archive epoch
-before Cargo runs and still publish full final archives after stripping dummy
-artifacts. This removes the intermediate compression and extraction for those
-two merges while preserving standalone consumer archives.
+Per-crate dependency and test-dependency builds restore ordered parent
+artifacts directly during patching. They normalize timestamps to Crane's
+archive epoch before Cargo runs and publish self-contained archives after
+a multi-parent restore. Crate dependency builds still strip dummy artifacts.
+The docs-examples consumers originally used this pattern on their own.
 
 == Sources checked
 <sources-checked>
@@ -1953,8 +1987,14 @@ than exposing Nix's broad `/build` root as the persistent-cache namespace.
 
 The current `alphal00p-docs-pages` and `alphal00p-docs-snapshot-fixture` packages
 are independently runnable executables sharing the compiled Cargo producer.
-Each accepts an absent or empty local output directory. The full documentation
-runner invokes both on every run, installs their fresh trees through the Pages
+The Cargo producer and terminal launchers stage the same generated Linnest and
+Kurvst WASM with the store timestamps. The producer discards inherited renderer
+units before compiling against those bytes. The installed-wheel tests use the
+cached native Community wheel and stage the fonts in its installed package
+layout to exercise resource discovery.
+
+Each runner accepts an absent or empty local output directory. The full
+documentation runner invokes both on every run, installs their fresh trees through the Pages
 history updater, and checks latest and snapshot routes for all six products,
 the portal, developer pages and generated API material. NixCI schedules its
 runner after the required compiled producers; building or substituting those
