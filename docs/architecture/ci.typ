@@ -249,6 +249,8 @@ exception to read-only inspection.
   [`nix/documentation.nix`], [Documentation sources, reusable build artifacts and publication checks],
   [`nix/cargo-runtime.nix`], [Prepared Cargo environments for licensed doctest and documentation execution as the invoking user],
   [`nix/ci.nix`], [Test groups, required producers and NixCI scheduling],
+  [`nix/dyndrv-ci.nix`], [Static cargo-dyndrv compiler unit derivations],
+  [`scripts/*_dyndrv_ci_*.py`], [Export Cargo unit graphs, execute compiler plans and stage Nextest archives],
   [`nix/ci-workspace-graph.json`, `nix/dyndrv-ci-graph.json`, `nix-ci.nix`], [Generated workspace and compiler unit graphs and self-contained NixCI configuration],
   [`scripts/develop.sh`], [Backend selection and tooling bootstrap],
   [`scripts/develop_nix.sh`], [Tracked source snapshots, Nix commands and native artifact retention],

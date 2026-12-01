@@ -46,6 +46,9 @@
     "packages.x86_64-linux.cargoCheckArtifacts" = [
       "packages.x86_64-linux.cargoArtifacts"
     ];
+    "packages.x86_64-linux.dyndrv-ci-shared-units" = [
+      "packages.x86_64-linux.linnest-wasm"
+    ];
     "packages.x86_64-linux.gammaloop" = [
       "checks.x86_64-linux.gammaloop-fmt"
       "packages.x86_64-linux.dyndrv-ci-shared-units"

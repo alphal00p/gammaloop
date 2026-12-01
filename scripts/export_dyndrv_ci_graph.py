@@ -18,15 +18,16 @@ def json_command(*argv, env=None, cwd=None):
 
 def package_record(package, workspace):
     directory = Path(package["manifest_path"]).parent
-    version, _, prerelease = package["version"].partition("-")
-    major, minor, patch = version.split("+", 1)[0].split(".")
+    base = package["version"].split("+", 1)[0]
+    version, _, prerelease = base.partition("-")
+    major, minor, patch = version.split(".")
     environment = {
         "CARGO_PKG_NAME": package["name"],
         "CARGO_PKG_VERSION": package["version"],
         "CARGO_PKG_VERSION_MAJOR": major,
         "CARGO_PKG_VERSION_MINOR": minor,
         "CARGO_PKG_VERSION_PATCH": patch,
-        "CARGO_PKG_VERSION_PRE": prerelease.split("+", 1)[0],
+        "CARGO_PKG_VERSION_PRE": prerelease,
         "CARGO_PKG_AUTHORS": ":".join(package["authors"]),
         **{
             f"CARGO_PKG_{field.upper()}": package[field] or ""
@@ -80,7 +81,6 @@ def collect_context(
     package_records,
     nodes,
     root_package,
-    environment,
 ):
     units = graph["units"]
     keys = {}
@@ -117,8 +117,6 @@ def collect_context(
                 for dep in unit["dependencies"]
             ],
         }
-        if environment:
-            node["environment"] = environment
         key = hashlib.sha256(
             json.dumps(node, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
@@ -131,10 +129,7 @@ def collect_context(
         for index in graph["roots"]
         # Cargo includes these placeholders even with test --no-run.
         if units[index]["mode"] != "doctest"
-        and (
-            root_package is None
-            or packages[units[index]["pkg_id"]]["name"] == root_package
-        )
+        and packages[units[index]["pkg_id"]]["name"] == root_package
     ]
 
 
@@ -234,8 +229,7 @@ def export_graph(cargo, dyndrv, host, profile, contexts):
                 context_packages,
                 package_records,
                 nodes,
-                spec.get("rootPackage"),
-                spec.get("environment", {}),
+                spec["rootPackage"],
             )
 
     return {

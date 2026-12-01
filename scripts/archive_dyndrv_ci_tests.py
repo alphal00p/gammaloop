@@ -1,4 +1,4 @@
-"""Present prebuilt cargo-dyndrv test binaries to Nextest's archive command."""
+"""Present prebuilt cargo-dyndrv executables to Nextest's archive command."""
 
 import json
 import os
@@ -33,7 +33,13 @@ def stage_artifacts(records):
             if target["name"] == record["target"] and target["kind"] == record["kind"]
         )
         source = Path(record["binary"])
-        destination = target_dir / record["profile"] / "deps" / source.name
+        profile_dir = target_dir / record["profile"]
+        is_test = record["test"]
+        destination = (
+            profile_dir / "deps" / source.name
+            if is_test
+            else profile_dir / record["target"]
+        )
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
         destination.chmod(0o755)
@@ -48,7 +54,7 @@ def stage_artifacts(records):
                     "debuginfo": 0,
                     "debug_assertions": True,
                     "overflow_checks": True,
-                    "test": True,
+                    "test": is_test,
                 },
                 "features": record["features"],
                 "filenames": [str(destination)],

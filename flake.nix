@@ -423,10 +423,6 @@
           "dyndrv-ci-notebook-host-wheel" = (notebookHostFor workspace.dyndrvCiNotebookLibrary).wheel;
           "dyndrv-ci-graph-json" = workspace.dyndrvCiGraphJson;
           "dyndrv-ci-shared-units" = workspace.dyndrvCiSharedUnits;
-          "dyndrv-ci-linnet-test-binaries" = workspace.dyndrvCiTestBinaries.linnet;
-          "dyndrv-ci-vakint-test-binaries" = workspace.dyndrvCiTestBinaries.vakint;
-          "dyndrv-ci-run-nextest-linnet" = workspace.dyndrvCiNextestRunners.linnet;
-          "dyndrv-ci-run-nextest-vakint" = workspace.dyndrvCiNextestRunners.vakint;
           "gammaloop-os-mass-reference-runtime" = osMassReferenceLauncher;
         }
         // lib.optionalAttrs (system == "x86_64-linux") (

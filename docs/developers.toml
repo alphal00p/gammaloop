@@ -1887,7 +1887,9 @@ anchor = "ci-checks-and-upload:"
 # evaluations; selected checks, uploads, and runtime producer boundaries
 # remain unchanged.
 # Static CI graph regeneration includes the committed cargo-dyndrv unit graph.
-digest = "49a22ba1b07dd86bb0d404139cbd526bc0a35f84"
+# Regeneration preserves the invoking checkout's CI toggle and writes
+# writable copies of all three generated files.
+digest = "329cbbed14be4a29a0f8c12bcb320028057d2f82"
 
 [[section.note]]
 id = "nix-crane-cache-reuse"

@@ -11,6 +11,7 @@ def main():
     package = recipe["package"]
     unit = recipe["unit"]
     source = Path(recipe["source"])
+    build_top = Path(os.environ.get("NIX_BUILD_TOP", "/build"))
     directory = source / (package["directory"] or "")
     env = (
         os.environ
@@ -33,8 +34,13 @@ def main():
         env.update(
             {
                 "OPT_LEVEL": profile["opt_level"],
-                "DEBUG": str(profile["debuginfo"] != 0).lower(),
-                "PROFILE": "debug",
+                "DEBUG": str(
+                    profile["debuginfo"] not in (0, False, None, "none")
+                ).lower(),
+                # The exported custom profile (ci-optim) inherits dev.
+                "PROFILE": "release"
+                if profile["name"] in ("release", "bench")
+                else "debug",
                 "NUM_JOBS": os.environ.get("NIX_BUILD_CORES", "1"),
                 "CARGO_CFG_FEATURE": ",".join(unit["features"]),
                 "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(recipe["rustflags"]),
@@ -65,6 +71,15 @@ def main():
         ]
     else:
         plan = unit["plan"]
+        compiler_output = build_top / "compiler-output"
+        if unit["mode"] != "test":
+            # rustc leaves env! string literals as given. Use a sandbox path
+            # that preserves the workspace layout for compile-time readers.
+            compiler_source = build_top / "compiler-source"
+            compiler_source.symlink_to(source, target_is_directory=True)
+            manifest_directory = compiler_source / (package["directory"] or "")
+            env["CARGO_MANIFEST_DIR"] = str(manifest_directory)
+            env["CARGO_MANIFEST_PATH"] = str(manifest_directory / "Cargo.toml")
         env["CARGO_CRATE_NAME"] = next(
             arg.removeprefix("--crate-name=")
             for arg in plan["rustcArgs"]
@@ -76,7 +91,7 @@ def main():
         command = [
             recipe["rustc"],
             str(directory / unit["source"]),
-            "--out-dir=/build/compiler-output",
+            f"--out-dir={compiler_output}",
             *plan["rustcArgs"],
             "--check-cfg=cfg(docsrs,test)",
             f"--check-cfg=cfg(feature, values({declared}))",
@@ -125,7 +140,7 @@ def main():
             command = [recipe["envWrap"], str(flags / "env"), "--", *command]
         command = [
             recipe["compileWrap"],
-            "/build/compiler-output",
+            str(compiler_output),
             os.environ["out"],
             *command,
         ]

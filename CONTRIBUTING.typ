@@ -1208,7 +1208,7 @@ After changing dependencies or features, run `cargo hakari generate` and
 `cargo hakari verify` in `nix develop`. Commit the updated workspace-hack manifest
 and lockfile. After changing workspace manifests or test groups, run
 `just ci-update` before the checks and commit the regenerated
-`nix/ci-workspace-graph.json` and `nix-ci.nix`
+`nix/ci-workspace-graph.json`, `nix/dyndrv-ci-graph.json`, and `nix-ci.nix`
 with the change.
 
 Put your NixCI token in `~/.netrc`, or point `NIXCI_NETRC` at an existing file:

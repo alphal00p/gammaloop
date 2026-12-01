@@ -2067,14 +2067,7 @@
   dyndrvCiNotebookDir = "examples/notebooks/symbolica-host";
   dyndrvCiNotebookLock = workspaceRoot + "/${dyndrvCiNotebookDir}/Cargo.lock";
   dyndrvCiNotebookVendor = cargoVendorDirForLock dyndrvCiNotebookLock;
-  dyndrvCiContexts = lib.genAttrs ["linnet" "vakint"] (package: {
-    command = "test";
-    args = ["--no-run" "-p" package]
-      ++ lib.optionals (craneCiFeaturesFor package != []) [
-        "--features"
-        (lib.concatStringsSep "," (craneCiFeaturesFor package))
-      ];
-  }) // {
+  dyndrvCiContexts = {
     gammaloop = {
       command = "build";
       args = cargoPackageCiArgsFor "gammaloop-api" + " --lib --bins";
@@ -2091,8 +2084,6 @@
       manifest = "${dyndrvCiNotebookDir}/Cargo.toml";
       vendorConfig = "${dyndrvCiNotebookVendor}/config.toml";
       rootPackage = "alphal00p-notebook-host";
-      # Match the environment Maturin passes when compiling the extension.
-      environment.PYO3_BUILD_EXTENSION_MODULE = "1";
     };
   } // lib.mapAttrs (_: entry: entry.spec // {inherit (entry) prepare;}) dyndrvNextestContexts;
   dyndrvCiGraphJson = pkgs.runCommand "gammaloop-dyndrv-ci-graph.json" {
@@ -2112,7 +2103,7 @@
       "${dyndrvCiProfile}" ${pkgs.writeText "dyndrv-ci-contexts.json" (builtins.toJSON dyndrvCiContexts)} "$out"
   '';
   useStaticCargoDyndrv = ci.useStaticCargoDyndrv && !buildCompilerState && ciCargoProfile == dyndrvCiProfile;
-  dyndrvCiGraph = builtins.fromJSON (builtins.readFile ./dyndrv-ci-graph.json);
+  dyndrvCiGraph = builtins.fromJSON (builtins.readFile (workspaceRoot + "/nix/dyndrv-ci-graph.json"));
   dyndrvCiDerivations = import ./dyndrv-ci.nix {
     inherit pkgs craneLib cargoVendorDir rustFlags;
     driver = dyndrvCiDriver;
@@ -2162,15 +2153,16 @@
   };
   dyndrvCiUnits = dyndrvCiDerivations.roots;
   dyndrvCiSharedUnits = let
-    archiveRoots = target: lib.filter (key: dyndrvCiGraph.units.${key}.mode == "test")
-      (lib.concatMap (package: dyndrvCiGraph.roots.${dyndrvNextestContextName target package}) target.packages);
+    archiveRoots = target: lib.concatMap
+      (package: dyndrvCiGraph.roots.${dyndrvNextestContextName target package}) target.packages;
+    archiveRootGroups = map archiveRoots (lib.filter (target: builtins.elem target.name ci.dyndrvNextestGroupNames)
+      checkedNextestPackageGroups);
     scheduled = [
       dyndrvCiGraph.roots.gammaloop
       dyndrvCiGraph.roots.gammaloop-python-module
       dyndrvCiGraph.roots.notebook-host-wheel
     ]
-      ++ map archiveRoots (lib.filter (target: builtins.elem target.name ci.dyndrvNextestGroupNames)
-        checkedNextestPackageGroups);
+      ++ archiveRootGroups;
     reachable = roots: map ({key}: key) (builtins.genericClosure {
       startSet = map (key: {inherit key;}) roots;
       operator = {key}: map (edge: {key = builtins.elemAt edge 1;})
@@ -2187,10 +2179,12 @@
     # A fresh barrier per CI revision realizes the same shared compilation
     # outputs on one worker before all archive and product consumers start.
     sourceRevision = self.rev or self.dirtyRev or "worktree";
+    # Realize the remaining archive roots, including examples, as build inputs.
+    archiveRootOutputs = map (key: dyndrvCiDerivations.units.${key})
+      (lib.subtractLists sharedKeys (lib.unique (lib.concatLists archiveRootGroups)));
   } ''
     ln -s ${sharedClosure} "$out"
   '';
-  dyndrvCiNextestUnits = lib.getAttrs ["linnet" "vakint"] dyndrvCiUnits;
   dyndrvCiArtifactFor = roots: artifactKind: let
     paths = lib.concatMap (root: map (artifact: "${root}/${artifact.name}")
       (lib.filter (artifact: artifact.kind == artifactKind) root.artifacts)) roots;
@@ -2199,27 +2193,23 @@
   dyndrvCiCli = pkgs.runCommand "dyndrv-ci-gammaloop" {
     meta.mainProgram = "gammaloop";
     nativeBuildInputs = [pkgs.patchelf];
+    disallowedReferences = [cargoVendorDir];
+    disallowedRequisites = [cargoVendorDir];
   } ''
     install -D -m 0755 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop "executable"} "$out/bin/gammaloop"
     install -D -m 0644 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop "dynamic-library"} "$out/lib/libgammaloop_api.so"
     patchelf --shrink-rpath "$out/bin/gammaloop" "$out/lib/libgammaloop_api.so"
   '';
-  dyndrvCiPythonModule = pkgs.runCommand "dyndrv-ci-gammaloop-python-module" {} ''
+  dyndrvCiPythonModule = pkgs.runCommand "dyndrv-ci-gammaloop-python-module" {
+    disallowedReferences = [cargoVendorDir];
+    disallowedRequisites = [cargoVendorDir];
+  } ''
     install -D -m 0644 ${workspaceRoot + "/crates/gammaloop-api/python/gammaloop/__init__.py"} \
       "$out/${pythonSitePackages}/gammaloop/__init__.py"
     install -D -m 0644 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop-python-module "dynamic-library"} \
       "$out/${pythonSitePackages}/gammaloop/_gammaloop.so"
   '';
   dyndrvCiNotebookLibrary = dyndrvCiArtifactFor dyndrvCiUnits.notebook-host-wheel "dynamic-library";
-  dyndrvCiTestBinaries = lib.mapAttrs (name: roots:
-    pkgs.linkFarm "dyndrv-ci-${name}-test-binaries" (lib.concatMap (root:
-      map (artifact: {
-        inherit (artifact) name;
-        path = "${root}/${artifact.name}";
-      }) root.artifacts)
-    roots))
-    dyndrvCiNextestUnits;
-
   guppyWorkspaceGraphCheck = assert checkedNextestPackageGroups != []; pkgs.runCommand "gammaloop-guppy-workspace-graph-check" {
     nativeBuildInputs = [
       pkgs.diffutils
@@ -2228,7 +2218,7 @@
     diff -u ${(workspaceRoot + "/nix/ci-workspace-graph.json")} ${guppyWorkspaceGraphJson}
     diff -u ${(workspaceRoot + "/nix-ci.nix")} ${nixCiConfiguration}
     ${lib.optionalString (system == "x86_64-linux") ''
-      diff -u ${./dyndrv-ci-graph.json} ${dyndrvCiGraphJson}
+      diff -u ${(workspaceRoot + "/nix/dyndrv-ci-graph.json")} ${dyndrvCiGraphJson}
     ''}
     mkdir -p "$out"
   '';
@@ -3061,30 +3051,39 @@
     then craneTestBinaryArtifacts.${package}
     else craneTestBinaryArtifactFor context package;
 
-  dyndrvCiArchiveFor = {target, package, roots, prepare ? null}: let
-    records = lib.concatMap (root:
+  dyndrvCiArchiveFor = {target, package, roots, prepare}: let
+    isTest = key: dyndrvCiGraph.units.${key}.mode == "test";
+    isBinary = key: let unit = dyndrvCiGraph.units.${key}; in
+      unit.mode == "build" && unit.kind == ["bin"];
+    testRoots = lib.filter isTest roots;
+    directTestDependencies = lib.concatMap (key:
+      map (edge: builtins.elemAt edge 1) dyndrvCiGraph.units.${key}.dependencies) testRoots;
+    binaryUnits = lib.unique (lib.filter isBinary (roots ++ directTestDependencies));
+    records = lib.concatMap (key: let root = dyndrvCiDerivations.units.${key}; in
       map (artifact: {
         package = root.packageName;
         inherit (root) target kind features;
+        test = isTest key;
         profile = dyndrvCiProfile;
         binary = "${root}/${artifact.name}";
-      }) root.artifacts)
-    (lib.filter (root: root.mode == "test") roots);
+      }) (lib.filter (artifact: artifact.kind == "executable") root.artifacts))
+      (testRoots ++ binaryUnits);
     cargoAdapter = pkgs.writeShellScript "cargo" ''
       exec ${pkgs.python313}/bin/python3 ${../scripts/archive_dyndrv_ci_tests.py} "$@"
     '';
     archiveTarget = target // {packages = [package];};
-    name = if prepare == null
-      then "dyndrv-ci-${package}-nextest-archive"
-      else "gammaloop-nextest-binaries-${target.name}-${package}-${apiMeta.version}";
+    name = "gammaloop-nextest-binaries-${target.name}-${package}-${apiMeta.version}";
   in pkgs.runCommand name {
     nativeBuildInputs = [ciToolchain pkgs.cargo-nextest pkgs.python313];
+    # Cargo's --no-run also links examples. Keep these as build inputs only.
+    unstagedRoots = map (key: dyndrvCiDerivations.units.${key})
+      (lib.subtractLists (testRoots ++ binaryUnits) roots);
   } ''
     cp -R ${nextestSrcFor archiveTarget} source
     chmod -R u+w source
     cd source
     ${workspaceMissingCargoTargetsScript}
-    ${lib.optionalString (prepare != null) (toString prepare)}
+    ${prepare}
     mkdir -p "$out" .cargo-home archive-bin
     cp ${cargoVendorDir}/config.toml .cargo-home/config.toml
     export CARGO_HOME="$PWD/.cargo-home" CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target"
@@ -3097,19 +3096,12 @@
       ${nextestFilterFor archiveTarget} --profile ${nextestProfile} --archive-file "$out/${nextestArchiveNameFor archiveTarget package}"
   '';
 
-  dyndrvCiNextestRunners = lib.mapAttrs (package: roots: let
-    target = lib.findFirst (group: builtins.elem package group.packages)
-      (throw "No Nextest group for ${package}") checkedNextestPackageGroups;
-  in nextestRunnerFor {
-    target = target // {packages = [package];};
-    archiveFor = _: _: dyndrvCiArchiveFor {inherit target package roots;};
-  }) dyndrvCiNextestUnits;
   dyndrvNextestArchiveFor = target: package: let
     key = dyndrvNextestContextName target package;
   in dyndrvCiArchiveFor {
     inherit target package;
     inherit (dyndrvNextestContexts.${key}) prepare;
-    roots = dyndrvCiUnits.${key};
+    roots = dyndrvCiGraph.roots.${key};
   };
   dyndrvNextestGroups = lib.listToAttrs (map (target:
     lib.nameValuePair target.name {
@@ -3903,8 +3895,6 @@ in {
     guppyWorkspaceGraphJson
     dyndrvCiGraphJson
     dyndrvCiSharedUnits
-    dyndrvCiTestBinaries
-    dyndrvCiNextestRunners
     dyndrvNextestGroups
     dyndrvCiCli
     dyndrvCiPythonModule

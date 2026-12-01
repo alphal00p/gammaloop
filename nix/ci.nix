@@ -348,6 +348,9 @@
         ]
         ++ (if hasUfoWheel then ["packages.${system}.gammaloop-ufo-python-runtime"] else []);
     }
+    (if useStaticCargoDyndrv then {
+      ${dyndrvSharedUnitsAttr} = ["packages.${system}.linnest-wasm"];
+    } else {})
   ];
   missingWorkspaceCratePackageEdges =
     builtins.filter (

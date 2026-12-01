@@ -91,8 +91,11 @@
       # Insta resolves file!() relative to the runner's relocated workspace.
       rustflags =
         lib.splitString " " rustFlags
-        ++ lib.optional (unit.mode == "test" && package.directory != null)
-        "--remap-path-prefix=${source}/=";
+        ++ [
+          (if package.directory != null
+           then "--remap-path-prefix=${source}/="
+           else "--remap-path-prefix=${source}=/cargo/${package.name}-${package.version}")
+        ];
       cargo = "${toolchain}/bin/cargo";
       rustdoc = "${toolchain}/bin/rustdoc";
       targetEnv =
@@ -121,7 +124,6 @@
     };
   in
     pkgs.runCommand "dyndrv-${package.name}-${package.version}-${unit.mode}-${identity key}" (environment
-      // (unit.environment or {})
       // {
         outputs =
           if isScript

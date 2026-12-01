@@ -386,6 +386,9 @@ in
         }
       );
     wheel =
+      assert lib.assertMsg (
+        preparedWheelArtifact == null || (isHost && pkgs.stdenv.hostPlatform.isLinux)
+      ) "Prepared wheel artifacts require the Symbolica Community host on Linux";
       # A flake package must be a derivation even without a dispatcher request.
       # Only the wheel gets this default; native commands still select the workspace.
       if spec == {}

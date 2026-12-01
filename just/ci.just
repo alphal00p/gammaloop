@@ -99,17 +99,21 @@ ci-update:
     #!/usr/bin/env bash
     set -euo pipefail
     ci_ref="${GAMMALOOP_CI_FLAKE_REF:-.}"
-    build_args=(--max-jobs 8 --cores 16 --no-link --print-out-paths)
+    enable=$(nix eval --impure --json --expr 'let value = (import ./nix-ci.nix).enable; in assert builtins.isBool value; value')
+    build_args=(--no-link --print-out-paths)
     graph=$(nix build "${build_args[@]}" "$ci_ref#ci-workspace-graph-json")
-    cp "$graph" nix/ci-workspace-graph.json
+    install -m 0644 "$graph" nix/ci-workspace-graph.json
     if [[ $(nix eval --impure --raw --expr builtins.currentSystem) == x86_64-linux ]]; then
         dyndrv_graph=$(nix build "${build_args[@]}" "$ci_ref#dyndrv-ci-graph-json")
-        cp "$dyndrv_graph" nix/dyndrv-ci-graph.json
+        install -m 0644 "$dyndrv_graph" nix/dyndrv-ci-graph.json
     fi
     # Local regeneration sees the updated Guppy graph. An explicit revision
     # already contains the Guppy graph used for its scheduling configuration.
     configuration=$(nix build "${build_args[@]}" "$ci_ref#nix-ci-config")
-    cp "$configuration" nix-ci.nix
+    updated=$(mktemp)
+    trap 'rm -f "$updated"' EXIT
+    sed -E "s/^  enable = (true|false);$/  enable = $enable;/" "$configuration" > "$updated"
+    install -m 0644 "$updated" nix-ci.nix
 
 # Pin a compatible application revision for per-crate compiler-state reuse.
 # The current CI implementation builds the seed once; source edits reuse it.
