@@ -898,6 +898,84 @@ def test_a_refused_graph_is_never_zero_and_its_class_is_incomplete(split, tree, 
     assert served and any(pg.data for pg in served)
 
 
+@pytest.mark.parametrize("fault, reason", [("error", "RuntimeError"), ("die", "WorkerDied")])
+def test_a_class_whose_generation_failed_is_never_served(
+    split, tree, glb, stand_in, tmp_path, monkeypatch, fault, reason
+):
+    """Verification of swap_adapter, mutation v3a (``S/swap_adapter_verify.md`` section 2): the generation of ONE
+    component tuple of ``G Q Qbar`` raises (``error``) or kills its worker (``die``, as a crash of native code would),
+    in one batch with the healthy class ``H Hdag``. Every graph of ``G Q Qbar`` is refused by name
+    (:class:`IncompleteClass` naming the class and the failed tuple; never served, never zero, although the class's
+    other component tuples generated), no diagram of the class reaches the binary, :meth:`incomplete` lists the
+    class, and ``H Hdag`` is served."""
+    from hepkit_renorm.hepkit_graphs import component_tuples
+
+    sm, store = tree
+    _, records = recorded("one_loop.json.gz")
+    broken, healthy = ("G", "Q", "Qbar"), ("H", "Hdag")
+    backend = backend_for(glb, tree, stand_in, tmp_path, [broken, healthy], records, processes=2)
+    tuples = sorted(tuple(t) for t in component_tuples(backend.written, broken))
+    assert len(tuples) >= 2  # the other tuples of the class generate: the class is still not served
+    victim = tuples[0]
+    original = glb._generate
+
+    def faulty(job):
+        if job[0] == broken and tuple(job[1]) == victim:
+            if fault == "die":
+                os._exit(11)
+            raise RuntimeError("the generator gave up on this component tuple")
+        return original(job)
+
+    monkeypatch.setattr(glb, "_generate", faulty)
+    recs = class_records(sm, store, broken)
+    with pytest.raises(glb.IncompleteClass, match=re.escape(reason)) as info:
+        backend.prepare_many(recs, sm)
+    assert info.value.classes == [broken]
+    assert {name for _, name, _ in info.value.graphs} == {r.name or str(r.key) for r in recs}
+    for _, _, outcomes in info.value.graphs:
+        assert [(o.status, o.reason, o.id) for o in outcomes] == [("rejected", reason, " ".join(victim))]
+    assert set(backend.incomplete()) == {broken}
+    dots = [p.stem for p in (backend.workdir / "sets").glob("*/dots/*.dot")]
+    assert dots and not any(x.startswith("G_Q_Qbar-") for x in dots)
+    served = backend.prepare_many(class_records(sm, store, healthy), sm)
+    assert served and any(pg.data for pg in served)
+    with pytest.raises(glb.IncompleteClass):  # asked again: still refused (no regeneration, no zero)
+        backend.prepare_many(recs[:1], sm)
+
+
+def test_a_diagram_whose_odd_slots_are_undetermined_is_rejected_by_name(
+    split, tree, glb, stand_in, tmp_path, monkeypatch
+):
+    """Verification of swap_adapter, finding m1: a diagram whose slots of equal Grassmann-odd particles at a vertex
+    are not determined (:func:`~hepkit_renorm.hepkit_graphs.topology` says so) is ``rejected`` / ``Undetermined``,
+    never sent to the binary; its graph is refused by name and the other graphs of the class are served."""
+    sm, store = tree
+    _, records = recorded("one_loop.json.gz")
+    fields = ("G", "Q", "Qbar")
+    recs = class_records(sm, store, fields)
+    probe = backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="probe")
+    probe.prepare_many(recs, sm)
+    victim = sorted((k for k, d in probe.outcomes[fields].items() if d), key=repr)[0]
+    original = glb.topology
+
+    def undetermined(diagram, *args, **kw):
+        top, determined = original(diagram, *args, **kw)
+        return top, determined and top.key != victim
+
+    monkeypatch.setattr(glb, "topology", undetermined)
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="undetermined")
+    with pytest.raises(glb.IncompleteClass, match="Undetermined") as info:
+        backend.prepare_many(recs, sm)
+    ((got_fields, name, outcomes),) = info.value.graphs
+    assert got_fields == fields and name in {r.name or str(r.key) for r in recs if r.key == victim}
+    assert len(outcomes) == len(probe.outcomes[fields][victim])
+    assert all(o.status == "rejected" and o.reason == "Undetermined" for o in outcomes)
+    dots = {p.stem for p in (backend.workdir / "sets").glob("*/dots/*.dot")}
+    assert dots and {o.id for o in outcomes}.isdisjoint(dots)
+    good = [r for r in recs if r.key != victim]
+    assert good and any(pg.data for pg in backend.prepare_many(good, sm))
+
+
 @pytest.mark.parametrize(
     "change, reason, match",
     [
