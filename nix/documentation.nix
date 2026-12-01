@@ -400,7 +400,8 @@ let
         (workspaceRoot + "/crates/kurvst/typst/examples/knot-logo.typ")
         (workspaceRoot + "/scripts/update-docs-pages.sh")
         (workspaceRoot + "/scripts/prepare-documentation-cells.py")
-        # Published Idenso documentation validates links to these test sources.
+        # Published documentation validates links to these test sources.
+        (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/sewing_tests.rs")
         (workspaceRoot + "/crates/idenso/src/color/test/form_reference.rs")
         (workspaceRoot + "/crates/idenso/src/dirac/test/form_reference.rs")
         (workspaceRoot + "/crates/idenso/src/dirac/test/mod.rs")

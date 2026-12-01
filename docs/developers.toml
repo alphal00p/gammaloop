@@ -1882,7 +1882,11 @@ anchor = "ci-checks-and-upload:"
 # cachePublication.local selection for both uploads and builds. Independent
 # review cleared the recipe; differing-schedule fixture tests cover both
 # added and removed selected jobs. Scientific/runtime boundaries stay intact.
-digest = "912fad2e71048f53f498d64c0c208e345cf84eed"
+# No architecture impact 2026-11-30: evaluate flake metadata once via
+# builtins.getFlake in ci-checks-and-upload instead of per-installable CLI
+# evaluations; selected checks, uploads, and runtime producer boundaries
+# remain unchanged.
+digest = "34baab120c8f541870d7f30c5b3c911854313f09"
 
 [[section.note]]
 id = "nix-crane-cache-reuse"
@@ -2039,7 +2043,10 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # the site snapshot. The reusable Cargo producer still excludes those tests.
 # The site renderer reads the eight DOT integration fixtures illustrated in
 # the on-shell counterterm note. They belong to the documentation source.
-digest = "f5a4cac0fc420f63a0c02ec3ee50d25dbbd478c7"
+# Reviewed 2026-12-01: retain crates/gammalooprs/src/processes/cross_section/sewing_tests.rs
+# as a site source-link target after classifying it under own-test-sources.toml;
+# reusable Cargo producers still exclude crate-owned unit tests.
+digest = "4a3b5fedf491f5fd6084ce36154c510c69b4ceff"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -2210,8 +2217,9 @@ end_anchor = "\nin\n{\n  inherit"
 # Terminal scope, 2026-11-29. Stage the producer's generated WASM and
 # exercise installed resource discovery with the cached Community wheel.
 # Reviewed 2026-11-30. The latest publication check supplies the branch name
-# that GitHub Actions exports on main. It exercises channel selection at runtime.
-digest = "b6be3b80d865a8666b9cc2c076188545156663cf"
+# that GitHub Actions exports on main. It exercises channel selection at runtime,
+# combined with the cached Community wheel and generated WASM staging.
+digest = "0381b6c6c2a701061934fa4c15bea38cdd6e3ec8"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"

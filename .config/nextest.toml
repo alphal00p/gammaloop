@@ -208,8 +208,11 @@ threads-required = "num-test-threads"
 filter = "test(/(^|::)slow::/) and not test(=smoke::slow::test_z_decay)"
 threads-required = "num-test-threads"
 
+# Keep tests that already reserve >= 3 global slots out of the 2-slot
+# `integration` group: cargo-nextest 0.9.143 can starve queued group members
+# when a test combines `test-group` with `threads-required > max-threads`.
 [[profile.default.overrides]]
-filter = "test(integration)"
+filter = "test(integration) and not (test(=integrations::box_4e_multichannel_subtraction_reproduces_published_integral) or test(=integrations::scalar_sunrise) or test(=integrations::scalar_mercedes))"
 test-group = "integration"
 
 [[profile.default.overrides]]
@@ -219,7 +222,6 @@ test-group = "integration"
 
 [[profile.default.overrides]]
 filter = "test(/(^|::)epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes$/) or test(/(^|::)epem_a_ttx_msbar_nlo_matches_the_published_inclusive_ratio_in_all_local_uv_routes$/) or test(/(^|::)gamma_star_ddx_msbar_nlo_matches_the_published_graph_cross_sections$/) or test(/(^|::)gamma_star_ttx_msbar_nlo_matches_the_published_absolute_cross_sections$/) or test(=test_integrated_uv_cts::scalar_bubble_integrated) or test(=sunrise_scalar_1_uv) or test(=dotted_sunrise_uv) or test(=thermal_sunrise_uv)"
-test-group = "integration"
 threads-required = 10
 
 # The combined SVG probes share one compile. Bound the total number of
@@ -231,7 +233,6 @@ test-group = "memory-intensive"
 # Inclusive OS scale scans are a full-main workload; reserve a worker.
 [[profile.default.overrides]]
 filter = "test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross_section_and_auxiliary_scales)"
-test-group = "integration"
 threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
