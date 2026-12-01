@@ -1,8 +1,10 @@
 {
  "provenance": {
-  "description": "per-graph, per-(r, k) one-loop values that rule alpha changed (DESIGN section 3, items 1-3): the value of the parent commit (stage-A rule: every internal summation tagged) and the value under rule alpha, on the samples below; every graph of the listed classes was compared and only the differing entries are listed",
-  "parent_commit": "5cc12941f4c114cbd6c2f59974fe01b2313bd08b",
-  "old": "OneLoopBackend() at the parent commit (git archive of python/hepkit_renorm)",
+  "description": "per-graph, per-(r, k) one-loop values that rule alpha changed within the classes listed below (DESIGN section 3, items 1-3): the value of the stage-A rule (every internal summation tagged) and the value under rule alpha, on the samples below; every graph of the listed classes was compared and only the differing entries are listed; classes outside the list are not covered (rule alpha changes some of their values too)",
+  "parent_commit": "dc267f99b327843014fba3646d45c3357502c71c",
+  "old_values_commit": "5cc12941f4c114cbd6c2f59974fe01b2313bd08b",
+  "old_values_note": "the old values were computed at old_values_commit, whose loops.py and fingerprint.py are those of parent_commit, the parent of the change",
+  "old": "OneLoopBackend() at old_values_commit (git archive of python/hepkit_renorm)",
   "new": "OneLoopBackend() of the tag_alpha_py commit that adds this file (rule alpha)",
   "command": "class_values.py plain <out> 'G G;W W;B B;H Hdag;Q Qbar;L Lbar;G G G;W W W;G Q Qbar;W H Hdag;B H Hdag;G gh_G;W gh_W;B gh_B;gh_G Q Qbar;gh_B H Hdag;gh_B L Lbar;W W gh_B;G gh_G Q Qbar;gh_W L Ebar Hdag;gh_W Q Ubar H' 4,6 2 (in python/hepkit_renorm of each tree, PYTHONPATH=.), then make_changes.py old.json new.json",
   "generator": "SCRATCHPAD/automation/stageE/tag_alpha_py/{class_values,make_changes}.py"

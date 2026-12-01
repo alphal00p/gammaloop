@@ -60,20 +60,29 @@ Rule alpha and the canonical form
 The vertex rules and propagators of the package are in the canonical form of :class:`~hepkit_renorm.tensors.
 Simplifier`, whose last step splits every remaining full metric between free labels and every full scalar product
 into barred plus hatted parts (``g = gbar + ghat``, ``sp = spbar + sphat``). That is an identity when ``d = 4 + dh``
-but not under rule alpha, where a full metric also has the components outside the Dirac space. The back-end
-therefore restores the full objects before it builds the integrand (:func:`unsplit`): a pair ``c T gbar + c T ghat``
-(same coefficient, same cofactor) is the split of ``c T g``. This inverts the split exactly unless the unsplit rule
-itself has explicit barred or hatted metrics or scalar products next to full ones with the same cofactor: then a
-split full term and an explicit term can cancel or merge (an evanescent operator ``P(F) - F`` loses its full part
-in the canonical form), and nothing in the canonical form tells. The classical action ``S_0`` of the Standard Model
-and its breaking ``Delta_1`` have no such terms (their only explicit barred and hatted objects are the gammas and
-momenta of fermion bilinears), and the Rust extraction, which reads the written model (the readable form of the
-rules, :class:`~hepkit_renorm.tensors.Simplifier` with ``expand_projectors=False``, where full metrics stay full),
-agrees with this back-end on every ``(r, k)`` of their graphs (``tests/test_tag_alpha.py``). Counterterm vertices
-(order ``>= 1``) can have such terms, so a counterterm vertex with barred or hatted metrics or scalar products is
-refused (:meth:`OneLoopBackend.supports` is false, :meth:`~OneLoopBackend.prepare` raises) until the vertex rules
-reach the back-end in a form that keeps the full metrics; a pair with different coefficients is refused in any
-vertex.
+but not under rule alpha, where a full metric also has the components outside the Dirac space. How a rule is read
+therefore depends on what it is:
+
+* The classical action ``S_0`` and its breaking ``Delta_1`` (order 0, and the propagators) are written with full
+  metrics and scalar products; their only explicit barred and hatted objects are the gammas and momenta of fermion
+  bilinears. The back-end restores the full objects before it builds the integrand (:func:`unsplit`: a pair ``c T
+  gbar + c T ghat`` with the same coefficient and cofactor is the split of ``c T g``). ``tests/test_tag_alpha.py``
+  checks this against the readable form of every rule of the one-family Standard Model
+  (:class:`~hepkit_renorm.tensors.Simplifier` with ``expand_projectors=False``, where full metrics stay full), and
+  the Rust extraction, which reads the written model in that form, agrees with this back-end on every ``(r, k)`` of
+  the classes compared there.
+* A counterterm vertex (order ``>= 1``) is a stored object, written in the coordinates of the all-order basis
+  (barred representatives, hatted objects written hatted, never "full minus barred": ``MODEL_REPRESENTATION.md`` 1.4)
+  and inserted literally in them (a barred line traces ``4``, a hatted one ``dh``; ``GENERAL_BOOKKEEPING.md`` 2.5).
+  It is served when it is literal (:func:`literal`): no barred object in it has its hatted partner with the same
+  cofactor and coefficient, so that its canonical form is the rule as written (the toy's ``hatDelta = khat^2/6`` and
+  ``bd_DeltaS1 = -kbar^2/6``; every ``DeltaS1`` rule of the one-family Standard Model). A counterterm vertex with such
+  a pair is refused (:meth:`OneLoopBackend.supports` is false, :meth:`~OneLoopBackend.prepare` raises): the pair is
+  either the split of a full metric (``deltaS1``, ``bd_deltaS1`` with the full metrics of the continued invariants)
+  or an explicit barred plus hatted pair, and the canonical form does not say which. A rule given in the readable
+  form is read exactly (its full objects stay full) and refused only if it has such an explicit pair. The one form
+  the reading cannot see is the one the convention excludes: a full object minus its barred (hatted) part is read as
+  its hatted (barred) part.
 
 Exact evaluation
 ----------------
@@ -110,11 +119,16 @@ The one-loop back-end (:class:`OneLoopBackend`)
    ``<= omega(G)`` in the small quantities (external momenta and masses, counted by mass dimension;
    :meth:`GraphRecord.superficial_degree`) is kept (DESIGN S17). A term contributes to the pole iff its vacuum
    integral is logarithmic, ``int (k^2)^n / (k^2)^b`` with ``2n = 2b - 4``: power divergences are proportional to
-   the auxiliary mass ``M_UV`` and cancel in the pole (sec:integrals), and terms of higher degree converge. With the
-   exact mass dimension of every vertex the logarithmic terms are those of degree ``omega(G)``; with a vertex
-   dimension above the actual one (a dimension bound) ``omega(G)`` is too large, and keeping every degree up to it
-   still gives the exact pole. Each factor is split into parts of fixed degree in ``k`` (the small degree of a part
-   follows from the mass dimension of the factor), and the parts are combined.
+   the auxiliary mass ``M_UV`` and cancel in the pole (sec:integrals), and terms of higher degree converge. Each
+   factor is split into parts of fixed degree in ``k``, and the parts are combined. The small degree of a vertex or
+   propagator part is the mass dimension of its factor (``GraphVertex.dimension``, the actual dimension of the rule)
+   minus its degree in ``k``, the numbers :meth:`GraphRecord.superficial_degree` adds up, and that of a denominator
+   part its exact degree; so every combination of ``r`` slots over ``(k^2)^b`` has the small degree ``omega(G) - 4 +
+   2b - r``, whatever the vertex dimensions are. A combination is therefore logarithmic iff its small degree is
+   ``omega(G)``, which is the selection of stage A: here S17 holds by construction (a vertex dimension above the
+   actual one, a dimension bound, raises ``omega(G)`` and the small degrees alike). Keeping every degree ``<=
+   omega(G)`` matters only for parts whose small degree is below the share their factor declares; their logarithmic
+   combinations are kept (``tests/test_loops.py``).
 3. Tensor reduction (eq:tensor-red): ``k^{mu_1} .. k^{mu_2n} -> (k^2)^n / (d (d+2) .. (d+2n-2)) sum_pairings g g ..``;
    each pairing of the loop-momentum slots is a full metric contraction of the network.
 4. Vacuum integral (eq:logpole): ``int (k^2)^n / (k^2)^(n+2) -> i/(16 pi^2) / eps``; the pole coefficient is the
@@ -139,10 +153,10 @@ Higher loops
 vertex ``order`` and the forest of divergent subgraphs (:func:`divergent_subgraphs`) are part of the input, and an
 ``l``-loop back-end implements the same :class:`LoopBackend` methods. The one-loop back-end serves one-loop graphs
 at any order ``l`` of the request when every vertex is pole-free (``GraphVertex.laurent`` absent or ``None``: only
-``(0, 0)`` couplings; DESIGN S14) and no counterterm vertex carries barred or hatted metrics or scalar products
-(section "Rule alpha and the canonical form"), with the same value as at order 1 (units ``i/(16 pi^2)``, the
-vertices in units with their loop factors stripped), and refuses graphs with ``L != 1``. Its cache identity is
-``"OneLoopBackend:alpha"`` (``"OneLoopBackend:P"`` with the test hook).
+``(0, 0)`` couplings; DESIGN S14) and every counterterm vertex is literal (section "Rule alpha and the canonical
+form"), with the same value as at order 1 (units ``i/(16 pi^2)``, the vertices in units with their loop factors
+stripped), and refuses graphs with ``L != 1``. Its cache identity is ``"OneLoopBackend:alpha"``
+(``"OneLoopBackend:P"`` with the test hook; a subclass is named by its own class).
 """
 
 from __future__ import annotations
@@ -189,6 +203,7 @@ __all__ = [
     "embed_samples",
     "evaluate_graphs",
     "evaluate_jobs",
+    "literal",
     "local_uv",
     "unsplit",
 ]
@@ -545,22 +560,33 @@ def _with_dimension(fp: Fingerprinter, dimension: int) -> Fingerprinter:
     return _with_dimensions(fp, dimension, dimension)
 
 
-_SPLIT_PAIRS = {tn.gbar.get_name(): (tn.ghat, tn.g), tn.spbar.get_name(): (tn.sphat, tn.sp)}
-_UNSPLIT: dict[str, Expression] = {}
+_SPLIT_PAIRS = {tn.gbar.get_name(): (tn.gbar, tn.ghat, tn.g), tn.spbar.get_name(): (tn.spbar, tn.sphat, tn.sp)}
+_UNSPLIT: dict[str, tuple[Expression, bool]] = {}
 
 
 def unsplit(expr: Expression) -> Expression:
     """The full metrics and scalar products of a rule in the package's canonical form (module docstring, "Rule
     alpha and the canonical form"): every pair of terms ``c T gbar(a, b) + c T ghat(a, b)`` with the same
     coefficient ``c`` and cofactor ``T`` (dummies compared after canonical relabelling) becomes ``c T g(a, b)``, and
-    ``c T spbar(k, l) + c T sphat(k, l)`` becomes ``c T sp(k, l)``, repeatedly (several metrics in one term). A
-    barred or hatted object without its partner is kept; a partner with another coefficient is refused
-    (``NotImplementedError``): the canonical form does not say which part of such a sum is full."""
+    ``c T spbar(k, l) + c T sphat(k, l)`` becomes ``c T sp(k, l)``, repeatedly (several metrics in one term). An
+    object that occurs ``n`` times in a term (``sp(k, l)^2``, ...) is restored from its whole group, the terms ``T
+    B^j H^(n - j)`` with the same cofactor ``T`` (``B``, ``H`` its barred and hatted parts): the group must be the
+    split ``C T F^m B^b H^h`` of one product with ``m`` full factors (``c_(b + i) = C binom(m, i)``, checked term by
+    term), which it becomes. A barred or hatted object without its partner is kept; a group that is not such a split
+    (for one occurrence: a partner with another coefficient) is refused (``NotImplementedError``): the canonical form
+    does not say which part of such a sum is full."""
+    return _unsplit(expr)[0]
+
+
+def _unsplit(expr: Expression) -> tuple[Expression, bool]:
+    """:func:`unsplit` and whether it restored any full object (``False``: the rule is returned as it is, up to the
+    canonical names of its dummies)."""
     key = expr.to_canonical_string()
     hit = _UNSPLIT.get(key)
     if hit is not None:
         return hit
     terms: dict[str, tuple[Expression, list[Expression]]] = {}
+    merged = False
 
     def add(num: Expression, factors: list[Expression]) -> None:
         rest = Expression.num(1)
@@ -589,37 +615,55 @@ def unsplit(expr: Expression) -> Expression:
         for k in list(terms):
             if k not in terms:
                 continue
-            num, factors = terms[k]
-            for i, fa in enumerate(factors):
+            _, factors = terms[k]
+            for fa in factors:
                 pair = _SPLIT_PAIRS.get(fa.get_name()) if fa.get_type() == AtomType.Fn else None
                 if pair is None:
                     continue
-                hat, full = pair
-                partner = tn.canonical_relabel(_product(factors[:i] + [hat(*list(fa))] + factors[i + 1 :]))
-                pk = partner.to_canonical_string()
-                if pk not in terms:
-                    continue
-                if terms[pk][0] != num:
+                bar, hat, full = pair
+                args = list(fa)
+                parts = {bar(*args).to_canonical_string(), hat(*args).to_canonical_string()}
+                rest = [x for x in factors if x.to_canonical_string() not in parts]
+                n = len(factors) - len(rest)
+                # the group T B^j H^(n - j), j = 0 .. n, of the cofactor T of this object
+                group = []
+                for j in range(n + 1):
+                    gk = tn.canonical_relabel(_product(rest + [bar(*args)] * j + [hat(*args)] * (n - j)))
+                    gk = gk.to_canonical_string()
+                    group.append((gk, terms[gk][0] if gk in terms else Expression.num(0)))
+                present = [j for j, (_, c) in enumerate(group) if c != Expression.num(0)]
+                low, top = present[0], present[-1]
+                if low == top:
+                    continue  # a lone barred (or barred and hatted) product: kept
+                m, coeff = top - low, group[low][1]
+                if any(
+                    (group[low + i][1] - coeff * math.comb(m, i)).expand() != Expression.num(0) for i in range(m + 1)
+                ):
                     raise NotImplementedError(
                         f"the barred and hatted parts of {fa} * ... have different coefficients in {expr}: "
                         "the canonical form does not say which part is full"
                     )
-                del terms[k], terms[pk]
-                add(num, factors[:i] + [full(*list(fa))] + factors[i + 1 :])
-                changed = True
+                for gk, _ in group[low : top + 1]:
+                    del terms[gk]
+                add(coeff, rest + [full(*args)] * m + [bar(*args)] * low + [hat(*args)] * (n - top))
+                changed = merged = True
                 break
     out = Expression.num(0)
     for num, factors in terms.values():
         out = out + num * _product(factors)
-    _UNSPLIT[key] = out
-    return out
+    _UNSPLIT[key] = (out, merged)
+    return out, merged
 
 
-def _has_split(expr: Expression) -> bool:
-    """True if ``expr`` contains a barred or hatted metric or scalar product (``gbar``, ``ghat``, ``spbar``,
-    ``sphat``)."""
-    names = {tn.gbar.get_name(), tn.ghat.get_name(), tn.spbar.get_name(), tn.sphat.get_name()}
-    return any(fa.get_type() == AtomType.Fn and fa.get_name() in names for t in _terms(expr) for fa in _factors(t))
+def literal(expr: Expression) -> bool:
+    """True if a counterterm vertex function can be read literally under rule alpha (module docstring, "Rule alpha
+    and the canonical form"): :func:`unsplit` restores no full metric or scalar product in it (no barred object has
+    its hatted partner with the same cofactor and coefficient) and does not refuse it, so that the form the back-end
+    reads is the rule as written, whether it was given in the canonical or in the readable form."""
+    try:
+        return not _unsplit(expr)[1]
+    except NotImplementedError:
+        return False
 
 
 def _product(factors: Sequence[Expression]) -> Expression:
@@ -730,9 +774,9 @@ class _OneLoopData:
 
 
 class OneLoopBackend(LoopBackend):
-    """The one-loop back-end (module docstring): rule alpha. It serves one-loop graphs with pole-free vertices at
-    any order of the request (the forest of a one-loop graph is empty, so the bookkeeping and the other fields do not
-    matter).
+    """The one-loop back-end (module docstring): rule alpha. It serves one-loop graphs with pole-free vertices and
+    literal counterterm vertices (:func:`literal`) at any order of the request (the forest of a one-loop graph is
+    empty, so the bookkeeping and the other fields do not matter).
 
     ``identify_dimensions`` is a test hook: ``D_B = D_F``, the tag rule of stage A (module docstring), with its own
     cache identity."""
@@ -745,18 +789,21 @@ class OneLoopBackend(LoopBackend):
 
     @property
     def cache_id(self) -> str:
-        """``"OneLoopBackend:alpha"`` (``"OneLoopBackend:P"`` with ``identify_dimensions``)."""
-        return "OneLoopBackend:P" if self.identify_dimensions else "OneLoopBackend:alpha"
+        """``"OneLoopBackend:alpha"`` (``"OneLoopBackend:P"`` with ``identify_dimensions``). A subclass that does not
+        set its own ``cache_id`` is named by its qualified name with the same suffix, as the protocol default names
+        every back-end by its class: a subclass that changes values never shares cache entries with this one."""
+        return f"{type(self).__qualname__}:{'P' if self.identify_dimensions else 'alpha'}"
 
     def supports(self, graph: GraphRecord, request: LoopRequest = ONE_LOOP) -> bool:
         return graph.loops == 1 and request.order >= 1 and not _pole_vertices(graph) and not self._ambiguous(graph)
 
     def _ambiguous(self, graph: GraphRecord) -> list[int]:
-        """The counterterm vertices (order ``>= 1``) whose canonical form carries barred or hatted metrics or scalar
-        products: :func:`unsplit` is not exact on them (module docstring), so rule alpha refuses them."""
+        """The counterterm vertices (order ``>= 1``) that are not literal (module docstring, "Rule alpha and the
+        canonical form"): :func:`unsplit` would restore a full object in them, or refuses them; rule alpha refuses
+        them."""
         if self.identify_dimensions:
             return []
-        return [v for v, vert in enumerate(graph.vertices) if getattr(vert, "order", 0) >= 1 and _has_split(vert.value)]
+        return [v for v, vert in enumerate(graph.vertices) if vert.order >= 1 and not literal(vert.value)]
 
     # ------------------------------------------------------------------ preparation
     def prepare(self, graph: GraphRecord, model: Model, request: LoopRequest = ONE_LOOP) -> PreparedGraph:
@@ -771,8 +818,9 @@ class OneLoopBackend(LoopBackend):
             )
         if self._ambiguous(graph):
             raise NotImplementedError(
-                f"counterterm vertices {self._ambiguous(graph)} are in the canonical (split) form with barred or hatted "
-                "metrics or scalar products: rule alpha needs their full metrics, which the split form does not give"
+                f"counterterm vertices {self._ambiguous(graph)} are not literal: their canonical (split) form has a "
+                "barred metric or scalar product next to its hatted partner, which rule alpha cannot tell from the split "
+                "of a full one"
             )
         if not graph.is_one_particle_irreducible():
             raise ValueError("the graph is not one-particle irreducible")
@@ -1107,8 +1155,8 @@ class OneLoopBackend(LoopBackend):
 
 
 def _pole_vertices(graph: GraphRecord) -> list[int]:
-    """The vertices with Laurent couplings (``GraphVertex.laurent`` not ``None``; the attribute is optional)."""
-    return [v for v, vert in enumerate(graph.vertices) if getattr(vert, "laurent", None) is not None]
+    """The vertices with Laurent couplings (``GraphVertex.laurent`` not ``None``)."""
+    return [v for v, vert in enumerate(graph.vertices) if vert.laurent is not None]
 
 
 def _grid(degree: tuple[int, int, bool], identify: bool) -> list[tuple[int, int]]:
