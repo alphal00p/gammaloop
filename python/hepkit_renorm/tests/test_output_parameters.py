@@ -21,8 +21,13 @@ store with the option off:
 * (g) the flavoured toy (``toy_flavour``, two generations): ``"self"`` classes with components ``i <= j`` and
   conjugate couplings for ``j < i``, a Yukawa and a source class ``"pair"`` with real components for every ``i, j``,
   vertex functions equal to the option-off file;
-* (h) no two rules of the option-on file share (particles, coupling orders) (the marker order ``BDPOLE``), while the
-  option-off file has such pairs.
+* (h) no two rules of the option-on file share (particles, coupling orders) (the marker order ``BDPOLE``, on ``b_d``
+  of the pole entry only), while the option-off file has such pairs.
+
+After the review: the ``tree_coefficient`` of every basis operator reproduces ``S_0`` (physical chirality projected)
+on every class of the basis; the three-family Standard Model (slow) with the option on has the vertex functions of the
+option-off file in every group, writes no group that vanishes, declares no non-real value real, and says that it
+writes no ``tree_coefficient``.
 """
 
 from __future__ import annotations
@@ -43,9 +48,10 @@ from written_model_support import leg_labels, numeric, reduced_samples, written_
 
 from hepkit_renorm import LocalFunctional, builtin_model
 from hepkit_renorm import tensors as tn
-from hepkit_renorm.bases import all_order_basis, counterterm_basis, singular_basis
+from hepkit_renorm.bases import all_order_basis, counterterm_basis, external_classes, singular_basis
 from hepkit_renorm.brst import BRST
-from hepkit_renorm.fingerprint import Fingerprinter
+from hepkit_renorm.fingerprint import Fingerprinter, is_zero
+from hepkit_renorm.functional import Density, Monomial, Occurrence
 from hepkit_renorm.orders import feynman_gauge, loop_factor, prune
 from hepkit_renorm.output import WriterOptions, component_samples, write_model
 from hepkit_renorm.rules import vertex_rule
@@ -389,6 +395,70 @@ def test_no_two_rules_collide_on_particles_and_orders(off, on):
     assert _collisions(on) == []
     kinds = {o["name"]: o["kind"] for o in on.data["orders"]}
     assert kinds["BDPOLE"] == "coupling"
+    # the marker is on b_d of the pole entry, never on b_d of the finite one (nor on any other rule)
+    marked = defaultdict(set)
+    for v in on.data["vertex_rules"]:
+        marked[v["operator"]].add(dict(on.reverse_map.vertex(v["name"]).orders).get("BDPOLE"))
+    assert marked["bd_deltaS1"] == {1} and marked["bd_DeltaS1"] == {None}
+    assert all(m == {None} for op, m in marked.items() if op != "bd_deltaS1")
+
+
+# ---------------------------------------------------------------------------------------------- order 0
+def _physical(fields, monomials) -> list:
+    """Each chiral fermion leg projected on its physical chirality: ``P psi`` for a column spinor, ``psibar P'`` for a
+    row spinor (``P = P_L`` for a left-handed field)."""
+    out = []
+    for m in monomials:
+        c, occs = m.coefficient, []
+        for k, o in enumerate(m.occurrences):
+            info = fields[o.field]
+            spin = [j for j, sl in enumerate(info.slots) if sl.space.kind == "spinor"]
+            if info.kind not in ("fermion", "fermion_bar") or info.chirality not in ("L", "R") or not spin:
+                occs.append(o)
+                continue
+            j = spin[0]
+            old, new = o.slots[j], info.slots[j].space.label(9_400_000 + k)
+            left = info.chirality == "L"
+            if info.kind == "fermion":
+                c = c * (tn.PL if left else tn.PR)(old, new)
+            else:
+                c = c * (tn.PR if left else tn.PL)(new, old)
+            occs.append(Occurrence(o.field, o.slots[:j] + (new,) + o.slots[j + 1 :], o.derivatives))
+        out.append(Monomial(c, tuple(occs)))
+    return out
+
+
+def test_tree_coefficients_reproduce_s0(sm, store, basis0, on, externals):
+    """``sum_alpha tree_coefficient(alpha) Q_alpha`` (MODEL_REPRESENTATION 2.5, "Order 0") equals ``S_0`` in Feynman
+    gauge on every class of the basis, with every chiral fermion leg projected on its physical chirality (the
+    sterile partners and the gauge fixing are outside ``B_0``); the classes compared are those of the reconstruction
+    and those of ``S_0`` that the basis covers (the antighost terms of ``S_0`` go with the gauge source, as in
+    ``rhotilde``, inside the basis operators of the source classes)."""
+    block = on.data["extensions"]["hepkit_renorm"]["basis"]
+    free = basis0.free
+    recon = Density(free.fields)
+    for el in basis0:
+        c = ufo_value(block[el.name]["tree_coefficient"], externals)
+        if c != Expression.num(0):
+            recon = recon + el.functional.scale(c)
+    recon = LocalFunctional.integrate(recon)
+    expr = store.tree_action().expr
+    for name, value in feynman_gauge(sm).items():
+        expr = expr.replace(sm.param(name), Expression.num(value))
+    tree = LocalFunctional(free.fields, expr.expand())
+    tree = LocalFunctional.integrate(Density.from_monomials(free.fields, _physical(free.fields, tree.monomials())))
+    known = {c for el in basis0 for c in el.classes}
+    classes = sorted(set(external_classes(free, recon)) | {c for c in external_classes(free, tree) if c in known})
+    assert len(classes) > 30
+
+    def restrict(f, cls):
+        keep = [m for m in f.monomials() if sorted(m.fields()) == sorted(cls)]
+        return LocalFunctional.integrate(Density.from_monomials(f.fields, keep))
+
+    for cls in classes:
+        assert is_zero(
+            free, LocalFunctional.integrate(restrict(recon, cls) - restrict(tree, cls)), dimensions=(4, 6, 8, 10)
+        ), cls
 
 
 # ---------------------------------------------------------------------------------------------- (g) flavour
@@ -527,3 +597,69 @@ def test_flavoured_toy(toy, toy_store, hk):
             assert np.array_equal(vals[0], vals[1]), key
             compared += 1
     assert compared > 10
+
+
+# ---------------------------------------------------------------------------------------------- three families
+@pytest.mark.slow
+def test_three_family_standard_model():
+    """Gate item (g) on three generations: the committed three-family store written with the option off and on
+    (format version 1 files, the readers of the flavour tests; random exact complex flavour matrices). Every (operator,
+    particles, orders) group of the counterterm and breaking entries has the option-off vertex function; a group of the
+    option-off file without counterpart vanishes (the identically-zero ``bd_DeltaS1`` rules); the option-on file has no
+    group without counterpart (a group whose couplings vanish at the coefficients' values is not written, also with
+    coefficient matrices); no real-declared parameter has a non-real value; ``tree_coefficient`` is not written and the
+    ``lagrangian`` block says so."""
+    from parameter_support import conjugate
+    from test_output_flavour import FlavourConverter, rule_expression, stripped
+
+    sm3 = builtin_model("sm")
+    store3 = OrderStore.from_json(sm3, gzip.decompress((DATA / "sm_store.json.gz").read_bytes()).decode())
+    opt = WriterOptions(schema="v1", substitutions=feynman_gauge(sm3))
+    off_t = write_model(sm3, store3, opt)
+    on_t = write_model(sm3, store3, dataclasses.replace(opt, coefficient_parameters=True))
+    ext = on_t.data["hepkit_renorm"] if "hepkit_renorm" in on_t.data else on_t.data["extensions"]["hepkit_renorm"]
+    assert not any("tree_coefficient" in rec for rec in ext["basis"].values())
+    assert "not written for a model with several generations" in ext["lagrangian"]["tree"]
+    numbers = _entry_numbers(off_t)
+    p_off = resolve(off_t.data, externals_of(sm3, off_t, numbers))
+    p_on = resolve(on_t.data, externals_of(sm3, on_t, numbers))
+    records = internal_records(on_t.data)
+    nonreal = [
+        n
+        for n, rec in records.items()
+        if rec["parameter_type"] == "real"
+        and rec.get("expression")
+        and (p_on[n] - conjugate(p_on[n])).expand() != Expression.num(0)
+    ]
+    assert nonreal == []
+    for p in (p_off, p_on):
+        p.update({"eps": Expression.num(17), "eta": Expression.num(23), "pi": Expression.num(5)})
+        p[Expression.PI.get_name().split("::")[-1]] = Expression.num(5)
+    fp = Fingerprinter(sm3, dimension=6, seed=4)
+    groups: dict[tuple, dict[str, np.ndarray]] = defaultdict(dict)
+    for tag, written, params in (("off", off_t, p_off), ("on", on_t, p_on)):
+        couplings = {c["name"]: c for c in written.data["couplings"]}
+        lorentz = {x["name"]: x for x in written.data["lorentz_structures"]}
+        for key, rules in rule_groups(written).items():
+            if key[0] in ("S0", "Delta1"):
+                continue
+            rec = written.reverse_map.vertex(rules[0]["name"])
+            conv = FlavourConverter(sm3, fp.legs(list(rec.fields)), params)
+            value = sum((rule_expression(v, couplings, lorentz, conv) for v in rules), Expression.num(0))
+            value = value.replace(Expression.PI, Expression.num(5))
+            smp = component_samples(fp, rec.fields, rec.components, 2, salt=3)
+            groups[key][tag] = fp.evaluate(value.expand(), stripped(smp, rec.components)) % fp.field.p
+    compared, off_only, on_only = 0, [], []
+    for key, vals in groups.items():
+        if "on" not in vals:
+            assert not np.any(vals["off"]), key
+            off_only.append(key)
+        elif "off" not in vals:
+            on_only.append(key)
+        else:
+            assert np.array_equal(vals["off"], vals["on"]), key
+            compared += 1
+    assert on_only == [], on_only[:5]
+    assert all(key[0] == "bd_DeltaS1" for key in off_only), off_only[:5]
+    assert compared > 2000
+    print(f"(g, three families) groups compared {compared}; option-off groups without counterpart {len(off_only)}")
