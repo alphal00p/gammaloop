@@ -4,8 +4,9 @@
 Without a binary (default suite):
 
 * the record convention: the loop factor of the gl_cli contract (section 3.1) at ``L = 1, 2, 3`` written from the
-  contract's text, and the real two-loop record of the report's toy at its own loop count against the toy's exact
-  values (``1/72``, ``-5/432``; ``data/gammaloop_records/toy_two_loop.json``);
+  contract's text, and the real records of the report's toy, each at its own loop count with the inserted coupling
+  of contract 13 (``GC_HATDELTA1 = -c/6``), against the toy's exact values (``1/72``, ``-5/432``;
+  ``data/gammaloop_records/toy_two_loop.json``), the two conventions mixed giving ``-29/432``;
 * the translator's refusals (AMENDMENT R3-14, gate item (iii) of swap_adapter): an auxiliary mass, a placeholder of
   the generator, an unknown head or symbol, ``pi`` left after the loop factor, the tag or the regulator inside a
   coefficient, a loop momentum, the momentum of an internal edge, a coupling with a Laurent term other than ``eps^0``,
@@ -120,12 +121,15 @@ def tree(sm):
     return sm, tree_store(sm, BRST(sm))
 
 
-def dot_key(text: str) -> str:
-    """The sha256 of a DOT in its canonical form with its graph name blanked (the recorded fixtures' key of a
-    diagram)."""
+def dot_key(text: str, blank: tuple[str, ...] = ()) -> str:
+    """The sha256 of a DOT in its canonical form with its graph name (and the attributes ``blank``) blanked (the
+    recorded fixtures' key of a diagram)."""
     from hepkit_renorm.gammaloop_backend import canonical_dot
 
-    return hashlib.sha256(_NAME.sub('feynkit_name=""', canonical_dot(text), count=1).encode()).hexdigest()
+    canon = _NAME.sub('feynkit_name=""', canonical_dot(text), count=1)
+    for attr in blank:
+        canon = re.sub(attr + '="[^"]*"', attr + '=""', canon)
+    return hashlib.sha256(canon.encode()).hexdigest()
 
 
 def recorded(name: str):
@@ -139,7 +143,8 @@ def recorded(name: str):
 _STAND_IN = r'''#!{python}
 """A stand-in for the GammaLoop binary that follows the gl_cli contract (sections 2-6) and serves recorded records:
 the configuration (JSON, path in $HEPKIT_RENORM_TEST_GAMMALOOP) maps the digest of a DOT to its record and to a
-behaviour ("hang": the graph never ends; "crash": the process dies)."""
+behaviour ("hang": the graph never ends; "crash": the process dies); "blank" lists DOT attributes left out of the
+digest (the model's fingerprint, for a model whose coupling VALUES a test changes: the DOT holds their names)."""
 import collections, hashlib, json, os, re, sys, time
 from pathlib import Path
 
@@ -157,6 +162,8 @@ def key(text):
         return 'num_interface="' + json.dumps(sorted(entries), separators=(",", ":")).replace('"', '\\"') + '"'
 
     canon = NAME.sub('feynkit_name=""', INTERFACE.sub(sort, text), count=1)
+    for attr in cfg.get("blank", []):
+        canon = re.sub(attr + '="[^"]*"', attr + '=""', canon)
     return hashlib.sha256(canon.encode()).hexdigest()
 
 
@@ -212,7 +219,8 @@ for command in [c.strip() for c in line.split(";")]:
     if w[0] == "renormalize" and "--capabilities" in w:
         Path(w[w.index("--capabilities") + 1]).write_text(json.dumps({{
             "schema": "gammaloop.renormalize.capabilities/1", "gammaloop_id": cfg["gammaloop_id"],
-            "lorentz_schemes": ["conventional", "bmhv"], "record_schema": "gammaloop.renormalize.record/1"}}))
+            "lorentz_schemes": ["conventional", "bmhv"], "record_schema": "gammaloop.renormalize.record/1",
+            **cfg.get("capabilities", {{}})}}))
     elif w[:2] == ["import", "graphs"]:
         graphs[w[w.index("-p") + 1]] = w[2]
     elif w[0] == "renormalize":
@@ -240,13 +248,23 @@ class StandIn:
         self.calls_path = directory / "calls.jsonl"
         monkeypatch.setenv("HEPKIT_RENORM_TEST_GAMMALOOP", str(self.config))
 
-    def serve(self, records: dict, gammaloop_id: str = "recorded", behaviour: dict | None = None) -> None:
+    def serve(
+        self,
+        records: dict,
+        gammaloop_id: str = "recorded",
+        behaviour: dict | None = None,
+        *,
+        blank: tuple[str, ...] = (),
+        capabilities: dict | None = None,
+    ) -> None:
         cfg = {
             "records": records,
             "gammaloop_id": gammaloop_id,
             "behaviour": behaviour or {},
             "calls": str(self.calls_path),
             "base": _BASE,
+            "blank": list(blank),
+            "capabilities": capabilities or {},
         }
         self.config.write_text(json.dumps(cfg))
 
@@ -405,11 +423,16 @@ def test_record_keys_follow_the_contract_at_every_loop_count(loops):
     assert (out[(0, 1)] + x).expand() == Expression.num(0)
 
 
-def _toy_value(record, couplings, loops=None):
-    """``sum_{r, k} c[r, k] eta^r eps^-k`` of a toy record in the package's units (:func:`record_keys` with the
-    record's own loop count), with ``pb2 = pbar^2`` and ``ph2 = phat^2`` for the Minkowski squares of the external
-    momentum and the couplings replaced by ``couplings``."""
-    from hepkit_renorm.extraction import record_keys, record_loops
+def _toy_value(record, couplings, order, loops=None):
+    """``sum_{r, k} c[r, k] eta^r eps^-k`` of a toy record at the order ``order`` in the package's units, by the rule
+    of gl_cli contract 13, section 3.1: :func:`record_keys` with the record's OWN loop count ``L``, the couplings
+    replaced by ``couplings`` (an inserted coupling with its loop factor, ``i (16 pi^2)^-l v``), times
+    ``(16 pi^2)^(order - L)`` (:func:`~hepkit_renorm.gammaloop_backend.inserted_order_factor`) and ``(-i)^(order - L)``
+    (:meth:`~hepkit_renorm.laurent.Laurent.in_order`); ``pb2 = pbar^2`` and ``ph2 = phat^2`` for the Minkowski squares
+    of the external momentum."""
+    from hepkit_renorm import tensors as tn
+    from hepkit_renorm.extraction import TranslationError, record_keys, record_loops
+    from hepkit_renorm.gammaloop_backend import inserted_order_factor
 
     loops = record_loops(record) if loops is None else loops
     keys = {(x["r"], x["k"]): x["value"] for x in record["keys"]}
@@ -421,38 +444,59 @@ def _toy_value(record, couplings, loops=None):
         f"{dot}({p}(0,{mink}(gammalooprs::{{}}::dim)),{p}(0,{mink}(gammalooprs::{{}}::dim)))": E("pb2+ph2"),
         f"{dot}({p}(0,{mink}(UFO::{{}}::dh)),{p}(0,{mink}(UFO::{{}}::dh)))": E("ph2"),
     }
+    factor = inserted_order_factor(order, loops) * (-tn.I) ** (order - loops)
     for (r, k), c in record_keys(keys, loops, tag="eta", dimensions=("d", "dim", "dh")).items():
         for text, value in squares.items():
             c = c.replace(E(text), value)
         for name, value in couplings.items():
-            c = c.replace(E(f"UFO::{{}}::{name}"), E(str(value)))
+            c = c.replace(E(f"UFO::{{}}::{name}"), value)
+        c = (c * factor).expand()
+        if c.contains(Expression.PI):
+            raise TranslationError(f"pi left after the loop factor of the inserted couplings: {c}")
         out = out + c * E("eta") ** r * E("eps") ** (-k)
     return out.expand()
 
 
 def test_two_loop_toy_records_give_the_exact_toy_values(split):
     """The real records of the report's two-loop toy (graph (a), ``loops`` 2, and the contact graph (c'), ``loops``
-    1; ``data/gammaloop_records/toy_two_loop.json``), each divided by the factor of ITS OWN loop count, equal the
-    toy's exact values graph by graph, and their physical sum is ``pbar^2 (eta/(72 eps^2) - 5 eta/(432 eps))``
-    (GENERAL_BOOKKEEPING). A normalisation fitted at one loop turns graph (a) and the sum (``-1/72``,
-    ``+29/432``); dividing graph (a) by the one-loop factor leaves ``pi`` (refused)."""
-    from hepkit_renorm.extraction import TranslationError
+    1, with the inserted remainder coupling ``GC_HATDELTA1``; ``data/gammaloop_records/toy_two_loop.json``, the
+    engine's own toy model: its tree couplings carry no ``i``), each divided by the factor of ITS OWN loop count, in
+    the convention of gl_cli contract 13 (section 3.1): the remainder's coupling is ``GC_HATDELTA1 = -c/6 = i/(96
+    pi^2)`` (``c = -i/(16 pi^2)``) and (c') enters order 2 with ``(16 pi^2)^1`` and ``(-i)^1``. Graph (a), (c') and
+    their physical sum ``pbar^2 (eta/(72 eps^2) - 5 eta/(432 eps))`` equal the toy's exact values. The two
+    conventions mixed (the per-order coupling ``c/6`` of the forest's own test with the per-graph division) give the
+    known wrong ``-29/432``, ``c`` gives ``-89/432`` (contract 13, item 5); a normalisation fitted at one loop turns
+    graph (a); dividing graph (a) by the one-loop factor, or a remainder coupling without its loop factor, leaves
+    ``pi`` (refused)."""
+    from hepkit_renorm import tensors as tn
+    from hepkit_renorm.extraction import TranslationError, per_loop_factor
 
     doc, recs = recorded("toy_two_loop.json")
     a, c_prime = recs["graph_a"], recs["graph_c_prime"]
     assert (a["loops"], c_prime["loops"]) == (2, 1)
-    one = {"GC_A": 1, "GC_B": 1, "GC_D": 1, "GC_DELTA": 1}
-    value_a = _toy_value(a, one)
-    value_c = _toy_value(c_prime, {"GC_A": 1, "GC_B": 1, "GC_HATDELTA1": Fraction(1, 6)})
+    one = {name: Expression.num(1) for name in ("GC_A", "GC_B", "GC_D", "GC_DELTA")}
+    c = per_loop_factor()
+    assert (c + tn.I / (16 * Expression.PI**2)).expand() == Expression.num(0)
+    remainder = (-c / 6).expand()  # = i/(96 pi^2): the contract's i (16 pi^2)^-1 x 1/6
+    value_a = _toy_value(a, one, 2)
+    value_c = _toy_value(c_prime, {"GC_A": one["GC_A"], "GC_B": one["GC_B"], "GC_HATDELTA1": remainder}, 2)
     oracle = doc["oracle"]
     assert oracle["feynkit_graph_a_over_dot_graph_a"] == "GC_A*GC_B*GC_D*GC_DELTA"
     assert (value_a - E(oracle["graph_a"])).expand() == Expression.num(0)
     assert (value_c - E(oracle["graph_c_prime"])).expand() == Expression.num(0)
-    physical = (value_a + value_c).replace(E("ph2"), Expression.num(0)).expand()
-    assert (physical - E(oracle["sum_physical"])).expand() == Expression.num(0)
-    assert (physical - E("pb2*(eta/(72*eps^2)-5*eta/(432*eps))")).expand() == Expression.num(0)
+
+    def physical(value_c):
+        return (value_a + value_c).replace(E("ph2"), Expression.num(0)).expand()
+
+    assert (physical(value_c) - E(oracle["sum_physical"])).expand() == Expression.num(0)
+    assert (physical(value_c) - E("pb2*(eta/(72*eps^2)-5*eta/(432*eps))")).expand() == Expression.num(0)
+    for wrong, eps1 in (((c / 6).expand(), "-29/432"), (c, "-89/432")):  # the conventions mixed
+        value = _toy_value(c_prime, {"GC_A": one["GC_A"], "GC_B": one["GC_B"], "GC_HATDELTA1": wrong}, 2)
+        assert (physical(value) - E(f"pb2*(eta/(72*eps^2)+({eps1})*eta/eps)")).expand() == Expression.num(0)
     with pytest.raises(TranslationError, match="pi left"):
-        _toy_value(a, one, loops=1)
+        _toy_value(a, one, 2, loops=1)
+    with pytest.raises(TranslationError, match="pi left"):
+        _toy_value(c_prime, {"GC_A": one["GC_A"], "GC_B": one["GC_B"], "GC_HATDELTA1": E("1/6")}, 2)
 
 
 def test_a_record_without_its_loop_count_or_with_another_is_refused():

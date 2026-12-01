@@ -1,0 +1,498 @@
+"""The GammaLoop back-end at order ``l >= 2`` (:mod:`hepkit_renorm.gammaloop_backend`, package ``gl_adapter``): the
+general case on the two-loop toy's records (``data/gammaloop_records/toy_order2.json.gz``, served by the stand-in
+binary of ``test_gammaloop_backend.py``; the values themselves are tested in ``toy_two_loop/test_toy_gammaloop.py``).
+
+* the loop factor of the inserted couplings per record, ``(16 pi^2)^(l - L)``
+  (:func:`~hepkit_renorm.gammaloop_backend.inserted_order_factor`), and the tag of a coupling moved into the key
+  (:func:`~hepkit_renorm.gammaloop_backend.tag_powers`);
+* per-graph outcomes at order 2: a ``timed_out`` record (the binary's ``--wall-limit``), a ``refused`` one, a failed
+  one, a graph excluded by name before the forest (:data:`~hepkit_renorm.gammaloop_backend.EXCLUSIONS`: ``E5``):
+  each refuses its graph by name, never a zero; the other graph of the class is served;
+* resume at order 2 (a second back-end in the same work directory calls no binary) and the wall limit of the
+  command line per order (:data:`~hepkit_renorm.gammaloop_backend.WALL_LIMIT`);
+* the back-end's capabilities at order 2 (bookkeeping B* only, no finite parts, the binary's ``max_vacuum_loops``)
+  and its refusal of an order the binary does not serve.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from symbolica import E, Expression
+
+pytestmark = [
+    pytest.mark.requires_licence,
+    pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning"),
+]
+
+
+@pytest.fixture(scope="module")
+def split():
+    from symbolica.community import hepkit
+
+    doc = hepkit.Process.generate_diagrams.__doc__ or ""
+    if "lorentz_spaces" not in doc or "total_loop_order" not in doc:
+        pytest.skip("the installed HepKIT has no split Lorentz spaces (wheel of this branch needed)")
+
+
+@pytest.fixture(scope="module")
+def order1():
+    from toy_two_loop import model as toy
+
+    return toy.derive_order1()
+
+
+def _toy(order1, tmp_path, monkeypatch, *, change=None, name="work", **kw):
+    """A back-end of order 2 on the toy over the stand-in binary with the recorded records, the record of the
+    two-loop graph (a) changed by ``change`` (a dict merged into it) if given."""
+    from test_gammaloop_backend import recorded
+    from toy_two_loop.test_toy_gammaloop import make_backend, make_computer, stand_in, toy_store
+
+    binary, doc = stand_in(tmp_path, monkeypatch, "toy_order2.json.gz")
+    if change is not None:
+        _, records = recorded("toy_order2.json.gz")
+        records = {k: ({**v, **change} if v["loops"] == 2 else v) for k, v in records.items()}
+        records = {k: {x: y for x, y in v.items() if y is not None} for k, v in records.items()}
+        cfg = json.loads(binary.config.read_text())
+        cfg["records"] = records
+        binary.config.write_text(json.dumps(cfg))
+    store = toy_store(order1)
+    backend = make_backend(order1, store, binary.binary, tmp_path / name, **kw)
+    return backend, make_computer(order1, store, backend), binary
+
+
+def _graphs(order1, cc):
+    from toy_two_loop import model as toy
+
+    _, graphs = cc.records(toy.TOY_CLASS)
+    return graphs
+
+
+def _request():
+    from hepkit_renorm.backend import LoopRequest
+
+    return LoopRequest(order=2, bookkeeping="B")
+
+
+# ---------------------------------------------------------------------------------------------- factors
+def test_the_inserted_order_factor_and_the_tag_of_a_coupling():
+    """``(16 pi^2)^(l - L)`` per record (contract 13, section 3.1, item 3): 1 for a graph without insertion,
+    ``(16 pi^2)^2`` for a one-loop graph at order 3, refused below the graph's own loop count; a coupling's ``eta^n``
+    is collected per power, a non-integer power refused."""
+    from hepkit_renorm.extraction import TranslationError
+    from hepkit_renorm.gammaloop_backend import inserted_order_factor, tag_powers
+    from hepkit_renorm.store import EVANESCENT_TAG
+
+    pi = Expression.PI
+    assert inserted_order_factor(2, 2) == Expression.num(1)
+    assert (inserted_order_factor(2, 1) - 16 * pi**2).expand() == Expression.num(0)
+    assert (inserted_order_factor(3, 1) - 256 * pi**4).expand() == Expression.num(0)
+    with pytest.raises(ValueError, match="no data at order 1"):
+        inserted_order_factor(1, 2)
+    eta, x, y = EVANESCENT_TAG, E("x"), E("y")
+    assert tag_powers((x + eta * y + eta**3 * x * y).expand()) == {0: x, 1: y, 3: (x * y).expand()}
+    assert tag_powers(Expression.num(0)) == {}
+    with pytest.raises(TranslationError, match="tag to the power"):
+        tag_powers(eta ** E("1/2") * x)
+
+
+# ---------------------------------------------------------------------------------------------- outcomes
+@pytest.mark.parametrize(
+    "change, status, reason",
+    [
+        (
+            {
+                "status": "timed_out",
+                "error": "no result after 3600 s (wall limit)",
+                "wall_limit": 3600,
+                "keys": None,
+                "legs": None,
+                "checks": None,
+                "key_form": None,
+            },
+            "failed",
+            "TimedOut",
+        ),
+        (
+            {
+                "status": "refused",
+                "refusal": "NotPolynomialInTag",
+                "error": "a guard",
+                "keys": None,
+                "legs": None,
+                "checks": None,
+                "key_form": None,
+            },
+            "refused",
+            "NotPolynomialInTag",
+        ),
+        (
+            {"status": "failed", "error": "panic: boom", "keys": None, "legs": None, "checks": None, "key_form": None},
+            "failed",
+            "EngineFailure",
+        ),
+        ({"loops": 1}, "rejected", "RecordError"),
+        ({"key_form": 7}, "rejected", "RecordError"),
+    ],
+)
+def test_a_two_loop_graph_that_is_not_ok_is_refused_by_name(
+    split, order1, tmp_path, monkeypatch, change, status, reason
+):
+    """Per-graph outcomes at order 2 (as at one loop): the two-loop graph (a) recorded ``timed_out`` (the binary's
+    ``--wall-limit``), ``refused``, ``failed``, with another loop count or an unreadable ``key_form`` is refused by
+    name (:class:`IncompleteClass`), never a zero; its class is incomplete; the one-loop graph (c') is served."""
+    from hepkit_renorm.gammaloop_backend import IncompleteClass
+
+    backend, cc, _ = _toy(order1, tmp_path, monkeypatch, change=change)
+    graphs = _graphs(order1, cc)
+    with pytest.raises(IncompleteClass, match=reason) as info:
+        backend.prepare_many(graphs, order1.model, _request())
+    ((_, name, outcomes),) = info.value.graphs
+    assert [g.loops for g in graphs if (g.name or str(g.key)) == name] == [2]
+    assert [(o.status, o.reason) for o in outcomes] == [(status, reason)]
+    from toy_two_loop import model as toy
+
+    assert set(backend.incomplete()) == {toy.TOY_CLASS}
+    served = backend.prepare_many([g for g in graphs if g.loops == 1], order1.model, _request())
+    assert len(served) == 1 and served[0].loops == 1 and served[0].data
+
+
+def test_resume_and_the_wall_limit_at_order_two(split, order1, tmp_path, monkeypatch):
+    """A second back-end in the same work directory reads every finished set and calls no binary, with equal
+    values; the command line of order 2 carries ``--wall-limit`` (:data:`WALL_LIMIT`), and ``wall_limit=None``
+    leaves it out; the capabilities of the back-end at order 2."""
+    from hepkit_renorm.backend import BookkeepingError, Capabilities
+    from hepkit_renorm.fingerprint import Fingerprinter
+    from hepkit_renorm.gammaloop_backend import WALL_LIMIT
+    from toy_two_loop import model as toy
+
+    backend, cc, binary = _toy(order1, tmp_path, monkeypatch)
+    assert backend.capabilities == Capabilities(max_order=3, bookkeepings=frozenset({"B"}), exact_finite=False)
+    assert backend.wall_limit == WALL_LIMIT[2] == 3600 and backend.max_loops == 2
+    graphs = _graphs(order1, cc)
+    fp = Fingerprinter(order1.model, dimension=6, seed=3, values=toy.VALUES)
+    smp = fp.samples(list(toy.TOY_CLASS), 2)
+
+    def values(be):
+        return {
+            pg.graph.name: {rk: v.tolist() for rk, v in be.evaluate(pg, fp, smp).coefficients.items()}
+            for pg in be.prepare_many(graphs, order1.model, _request())
+        }
+
+    first = values(backend)
+    calls = binary.calls()
+    assert len(calls) == 1 and "--wall-limit 3600" in calls[0]
+    again, _, _ = _toy(order1, tmp_path, monkeypatch)
+    assert values(again) == first and len(binary.calls()) == 1
+    other, _, _ = _toy(order1, tmp_path, monkeypatch, name="nolimit", wall_limit=None)
+    assert values(other) == first and "--wall-limit" not in binary.calls()[-1]
+    with pytest.raises(BookkeepingError):
+        backend.prepare_many(graphs, order1.model, type(_request())(order=2, bookkeeping="A"))
+
+
+def test_an_order_beyond_the_binary_is_refused(split, order1, tmp_path, monkeypatch):
+    """A back-end of an order the binary's capabilities do not serve (``max_vacuum_loops``) is refused by name;
+    an unknown exclusion and a non-integer order too."""
+    from hepkit_renorm.gammaloop_backend import GammaLoopBackend, GammaLoopError
+    from toy_two_loop.test_toy_gammaloop import stand_in, toy_store
+
+    binary, _ = stand_in(tmp_path, monkeypatch, "toy_order2.json.gz")
+    store = toy_store(order1)
+    with pytest.raises(GammaLoopError, match="at most 3 loops"):
+        GammaLoopBackend(order1.model, store, binary.binary, tmp_path / "w4", order=4)
+    with pytest.raises(ValueError, match="unknown exclusions"):
+        GammaLoopBackend(order1.model, store, binary.binary, tmp_path / "w", order=2, exclusions=("E9",))
+    with pytest.raises(ValueError, match="integer >= 1"):
+        GammaLoopBackend(order1.model, store, binary.binary, tmp_path / "w", order=0)
+
+
+def test_e5_excludes_a_multi_loop_graph_with_three_vector_bosons_at_one_vertex(sm):
+    """:func:`~hepkit_renorm.gammaloop_backend.exclusion`: a diagram of two or more loops with a vertex of three
+    vector bosons (``G G G``, ``W W W``) is excluded by name (``E5``, FACTS 2026-12-01 16:57 UTC); the same diagram
+    at one loop, a vertex with two vector bosons and a fermion pair, or the exclusion lifted (``names=()``) is not."""
+    from hepkit_renorm.gammaloop_backend import exclusion
+
+    vertices = {"V3": ("G", "G", "G"), "VW": ("W", "W", "W"), "VF": ("G", "Q", "Qbar"), "VH": ("W", "W", "H")}
+    rmap = SimpleNamespace(vertex=lambda name: SimpleNamespace(fields=vertices[name]))
+    written = SimpleNamespace(reverse_map=rmap)
+
+    def diagram(*names):
+        return SimpleNamespace(vertices=[SimpleNamespace(interaction=n) for n in names])
+
+    assert exclusion(written, sm, diagram("VF", "V3", "VF"), 2) == "E5"
+    assert exclusion(written, sm, diagram("VW", "VH"), 3) == "E5"
+    assert exclusion(written, sm, diagram("VF", "V3", "VF"), 1) == ""
+    assert exclusion(written, sm, diagram("VF", "VH", "VF"), 2) == ""
+    assert exclusion(written, sm, diagram("VF", "V3"), 2, names=()) == ""
+
+
+def test_an_excluded_graph_is_refused_before_the_forest(split, order1, tmp_path, monkeypatch):
+    """A diagram that an exclusion names (here: every two-loop diagram, by a stand-in exclusion rule) is ``refused``
+    with the reason ``Excluded<name>`` and never reaches the binary (no DOT written); the other graph is served."""
+    from hepkit_renorm import gammaloop_backend as glb
+    from hepkit_renorm.gammaloop_backend import IncompleteClass
+
+    monkeypatch.setattr(glb, "exclusion", lambda written, model, diagram, loops, names=(): "E5" if loops == 2 else "")
+    backend, cc, _ = _toy(order1, tmp_path, monkeypatch, processes=1)
+    graphs = _graphs(order1, cc)
+    with pytest.raises(IncompleteClass, match="ExcludedE5") as info:
+        backend.prepare_many(graphs, order1.model, _request())
+    ((_, _, outcomes),) = info.value.graphs
+    assert [(o.status, o.reason) for o in outcomes] == [("refused", "ExcludedE5")] and "E5" in outcomes[0].detail
+    dots = list((backend.workdir / "sets").glob("*/dots/*.dot"))
+    assert len(dots) == 1 and outcomes[0].id not in dots[0].stem
+    assert backend.prepare_many([g for g in graphs if g.loops == 1], order1.model, _request())
+
+
+def test_singular_counterterms_are_never_generated_in_the_forest_form(split, order1, tmp_path, monkeypatch):
+    """The engine computes the children in place (forest form), so the generator gets ``role_counts`` with
+    ``ct_singular`` 0 at order ``l >= 2``: a ghost-number-0 singular counterterm ``E H H`` added to the store (it
+    would enter the class ``(E, gh_X)`` at order 2 in the vertex form, ``test_toy_generation.py``) is written into
+    the insertion model but generates no graph; the class is served with its two graphs."""
+    from hepkit_renorm.functional import Density, LocalFunctional, Occurrence
+    from hepkit_renorm.store import Role, StoreEntry
+    from test_gammaloop_backend import recorded
+    from toy_two_loop import model as toy
+    from toy_two_loop.test_toy_gammaloop import make_backend, make_computer, stand_in, toy_store
+
+    tab = order1.model.fields
+    store = toy_store(order1)
+    ehh = LocalFunctional.integrate(Density.monomial(tab, 1, Occurrence("E"), Occurrence("H"), Occurrence("H")))
+    store.add(StoreEntry("deltaS1_EHH", 1, Role.CT_SINGULAR, {-1: ehh}, "ghost-number-0 E H H (control)"))
+    binary, _ = stand_in(tmp_path, monkeypatch, "toy_order2.json.gz")
+    backend = make_backend(order1, store, binary.binary, tmp_path / "work")
+    assert any(r.get("operator") == "deltaS1_EHH" for r in backend.written.data["vertex_rules"])
+    _, graphs = make_computer(order1, store, backend).records(toy.TOY_CLASS)
+    prepared = backend.prepare_many(graphs, order1.model, _request())
+    assert len(prepared) == 2 and backend.statistics["diagrams"] == 2 and not backend.incomplete()
+    assert backend.statistics["skipped_other_bookkeeping"] == 2
+    _, records = recorded("toy_order2.json.gz")
+    assert len(records) == 2
+
+
+# ---------------------------------------------------------------------------------------------- the Standard Model
+SM_POINTS = [
+    {"g": 1, "gp": 1, "g_s": 1, "lambda": "5/7", "m2": "3/11"},
+    {"g": 2, "gp": 1, "g_s": 3, "lambda": "2/3", "m2": "1/5"},
+    {"g": 1, "gp": 2, "g_s": 5, "lambda": "1/9", "m2": "7/3"},
+]
+
+
+@pytest.mark.slow
+@pytest.mark.skipif("HEPKIT_RENORM_GAMMALOOP" not in __import__("os").environ, reason="HEPKIT_RENORM_GAMMALOOP not set")
+def test_sm_b_b_at_order_two_through_the_binary(split, sm, tmp_path):
+    """gl_adapter item 5: the one-family Standard-Model class ``B B`` at order 2 through the binary (the package's
+    insertion model of the frozen order-1 store at target 2; 113 graphs, 314 component diagrams; about 15 minutes
+    with 16 processes) against the first verified two-loop SM numbers (FACTS 2026-12-01 12:22 UTC; units ``i (16
+    pi^2)^-2`` of ``K_f T Rbar A``), with every Yukawa coupling 0, at three coupling points: key ``(0, 1)``, transverse
+    ``gbar pbar^2 - pbar pbar`` with ``-461/324 gp^4 - 13/12 g^2 gp^2 - 44/27 g_s^2 gp^2`` (two-loop graphs ``-407/108
+    gp^4 - 7/4 g^2 gp^2 - 44/9 g_s^2 gp^2``, ``DeltaS^(1)`` insertions ``190/81 gp^4 + 2/3 g^2 gp^2 + 88/27 g_s^2
+    gp^2``, the slice's split), no ``m2`` term; key ``(0, 2)`` only ``gbar phat^2`` with ``-(1/6)`` times the group
+    factors; no tagged key. The structures' normalisation is calibrated by the package's own one-loop ``B B``
+    (``-43/18 gp^2``); the package's ``c`` at ``L`` loops is ``i^(1 - L)`` times the report's normalisation.
+    ``HEPKIT_RENORM_GAMMALOOP_WORKDIR`` reuses a work directory (its finished sets: no binary call)."""
+    import gzip
+    import os
+    from fractions import Fraction
+    from pathlib import Path
+
+    import numpy as np
+    from conftest import DATA
+
+    from hepkit_renorm import tensors as tn
+    from hepkit_renorm.backend import LoopRequest
+    from hepkit_renorm.brst import BRST
+    from hepkit_renorm.class_results import ClassComputer
+    from hepkit_renorm.exact import default_field
+    from hepkit_renorm.fingerprint import Fingerprinter
+    from hepkit_renorm.functional import Density, LocalFunctional, Occurrence
+    from hepkit_renorm.gammaloop_backend import GammaLoopBackend
+    from hepkit_renorm.linalg import solve, split_gaussian
+    from hepkit_renorm.loops import OneLoopBackend
+    from hepkit_renorm.store import OrderStore, tree_store
+
+    tab, fields = sm.fields, ("B", "B")
+    store = OrderStore.from_json(sm, gzip.open(DATA / "sm_one_family_store.json.gz").read().decode())
+    store.target = 2
+    workdir = Path(os.environ.get("HEPKIT_RENORM_GAMMALOOP_WORKDIR") or tmp_path / "sm_bb")
+    processes = int(os.environ.get("HEPKIT_RENORM_PROCESSES", "16"))
+    be = GammaLoopBackend(sm, store, os.environ["HEPKIT_RENORM_GAMMALOOP"], workdir, order=2, processes=processes)
+    cc = ClassComputer(sm, store, 2, backend=be, bookkeeping="B")
+    one = ClassComputer(sm, tree_store(sm, BRST(sm)), 1, backend=OneLoopBackend())
+    _, recs = cc.records(fields)
+    prepared = be.prepare_many(recs, sm, LoopRequest(order=2, bookkeeping="B"))
+    assert (len(recs), be.statistics["diagrams"]) == (113, 314) and not be.incomplete()
+    assert sorted(pg.loops for pg in prepared).count(1) == 16
+
+    def structure(m1, m2, cross):
+        mu, nu, r, s = (tn.fresh(tn.LORENTZ) for _ in range(4))
+        H = tn.HEADS
+        coeff = H[m1](mu, s) * H[m2](nu, r) if cross else H[m1](mu, nu) * H[m2](r, s)
+        occ = (Occurrence("B", (mu,), (r,)), Occurrence("B", (nu,), (s,)))
+        return LocalFunctional.integrate(Density.monomial(tab, coeff, *occ))
+
+    mu, nu = (tn.fresh(tn.LORENTZ) for _ in range(2))
+    mass = Density.monomial(
+        tab, sm.param("m2") * tn.HEADS["gbar"](mu, nu), Occurrence("B", (mu,)), Occurrence("B", (nu,))
+    )
+    structs = {
+        "gbar pbar2": structure("gbar", "gbar", False),
+        "pbar pbar": structure("gbar", "gbar", True),
+        "gbar phat2": structure("gbar", "ghat", False),
+        "ghat pbar2": structure("ghat", "gbar", False),
+        "ghat phat2": structure("ghat", "ghat", False),
+        "pbar phat": structure("gbar", "ghat", True),
+        "phat phat": structure("ghat", "ghat", True),
+        "m2 gbar": LocalFunctional.integrate(mass),
+    }
+    F = default_field()
+
+    def fit(values_of, point):
+        per_sign = {}
+        for sign in (1, -1):
+            fp = Fingerprinter(sm, F, 6, seed=23, values=point, i_sign=sign)
+            smp = fp.samples(list(fields), 12, salt=13)
+            A = np.stack([fp.functional(f, smp) for f in structs.values()], axis=1)
+            per_sign[sign] = {rk: solve(A, v, F, require_unique=True) for rk, v in values_of(fp, smp).items()}
+        out = {}
+        for rk in per_sign[1]:
+            re, im = split_gaussian(per_sign[1][rk], per_sign[-1][rk], F)
+            out[rk] = {n: (F.reconstruct(int(re[j])), F.reconstruct(int(im[j]))) for j, n in enumerate(structs)}
+            out[rk] = {n: v for n, v in out[rk].items() if v != (0, 0)}
+        return out
+
+    def stratum(loops):
+        def values(fp, smp):
+            tot = {}
+            for pg in prepared:
+                if pg.loops == loops:
+                    for rk, v in be.evaluate(pg, fp, smp).in_order(2, fp).coefficients.items():
+                        tot[rk] = (tot.get(rk, 0) + v) % fp.field.p
+            return tot
+
+        return values
+
+    for raw in SM_POINTS:
+        point = {**{k: Fraction(v) for k, v in raw.items()}, "y_u": 0, "y_d": 0, "y_e": 0, "xi": 1}
+        g, gp, gs = point["g"], point["gp"], point["g_s"]
+        a1 = fit(lambda fp, smp: dict(one.laurent(fields, fp, smp).coefficients), point)[(0, 1)]["gbar pbar2"]
+        v1 = -Fraction(43, 18) * gp**2
+        ur, ui = Fraction(a1[0]) / v1, Fraction(a1[1]) / v1
+
+        def report(c, ur=ur, ui=ui):  # c = -i x value x unit, so value = i c / unit
+            zr, zi = -Fraction(c[1]), Fraction(c[0])
+            den = ur * ur + ui * ui
+            return ((zr * ur + zi * ui) / den, (zi * ur - zr * ui) / den)
+
+        def readout(values_of):
+            return {rk: {s: report(c) for s, c in per.items()} for rk, per in fit(values_of, point).items()}
+
+        total = readout(lambda fp, smp: dict(cc.laurent(fields, fp, smp).coefficients))
+        two, ins = readout(stratum(2)), readout(stratum(1))
+        want = {
+            "total": -Fraction(461, 324) * gp**4 - Fraction(13, 12) * g**2 * gp**2 - Fraction(44, 27) * gs**2 * gp**2,
+            "two": -Fraction(407, 108) * gp**4 - Fraction(7, 4) * g**2 * gp**2 - Fraction(44, 9) * gs**2 * gp**2,
+            "ins": Fraction(190, 81) * gp**4 + Fraction(2, 3) * g**2 * gp**2 + Fraction(88, 27) * gs**2 * gp**2,
+        }
+        double = -Fraction(95, 324) * gp**4 - Fraction(1, 12) * g**2 * gp**2 - Fraction(11, 27) * gs**2 * gp**2
+        for name, got in (("total", total), ("two", two), ("ins", ins)):
+            assert got[(0, 1)]["gbar pbar2"] == (want[name], 0), (raw, name, got[(0, 1)])
+            assert got[(0, 1)]["pbar pbar"] == (-want[name], 0), (raw, name, got[(0, 1)])
+            assert "m2 gbar" not in got[(0, 1)], (raw, name)
+        assert set(total) == {(0, 1), (0, 2)}, raw
+        assert total[(0, 2)] == {"gbar phat2": (double, 0)}, (raw, total[(0, 2)])
+
+
+def test_the_driver_factory_at_order_two(split, sm, tmp_path, monkeypatch):
+    """The driver's requirements (driver_orders report, section 7 item 2): the factory registered under
+    ``"gammaloop"`` declares its capabilities (``max_order`` 3, bookkeeping B*, poles only; the driver refuses an
+    order beyond them before the order-1 step), builds the back-end of order 2 on its own work directory and
+    prepares each class only when it is asked for (no batch of every class at ``l >= 2``); a prepared class raises
+    :class:`IncompleteClass` for a graph that is not served (the driver records the class refused). On the
+    one-family SM with its frozen order-1 store at target 2 (the toy's parameters need the toy's own families)."""
+    from hepkit_renorm import driver
+    from hepkit_renorm.backend import Capabilities
+    from hepkit_renorm.driver import RunOptions
+    from hepkit_renorm.gammaloop_backend import FACTORY_CAPABILITIES, GammaLoopBackend
+    from conftest import DATA
+    from toy_two_loop.test_toy_gammaloop import stand_in
+
+    from hepkit_renorm.store import OrderStore
+
+    import hepkit_renorm.gammaloop_backend as glb
+
+    glb._register()
+    factory = driver.LOOP_BACKENDS["gammaloop"]
+    assert factory.capabilities == FACTORY_CAPABILITIES == Capabilities(3, frozenset({"B"}), False)
+    if hasattr(driver, "check_capabilities"):  # the order loop of the driver (bmhv-order-l 8ccbbba9d)
+        with pytest.raises(driver.BackendCapabilityError, match="order 4"):
+            driver.check_capabilities("gammaloop", factory.capabilities, 4)
+        with pytest.raises(driver.BackendCapabilityError, match="bookkeeping A"):
+            driver.check_capabilities("gammaloop", factory.capabilities, 2, "A")
+        driver.check_capabilities("gammaloop", factory.capabilities, 2, "B")
+    binary, _ = stand_in(tmp_path, monkeypatch, "toy_order2.json.gz")
+    import gzip
+
+    store = OrderStore.from_json(sm, gzip.open(DATA / "sm_one_family_store.json.gz").read().decode())
+    store.target = 2
+    options = RunOptions(output=tmp_path, loop_backend="gammaloop", gammaloop=binary.binary, processes=2)
+    backend = factory(sm, store, 2, options)
+    assert isinstance(backend, GammaLoopBackend) and backend.order == 2 and backend.batch == []
+    assert backend.workdir == (tmp_path / "gammaloop_order2").resolve()
+    assert backend.capabilities.max_order == 3 and backend.capabilities.bookkeepings == frozenset({"B"})
+
+
+def test_the_translator_and_the_orders_declare_the_same_constants():
+    """``extraction.ZETA`` and ``orders.constant_symbol`` are the same symbols (found when the driver's order loop
+    loaded this back-end: Symbolica refused the second declaration of ``zeta3`` with other attributes), in either
+    import order (a fresh process each)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from hepkit_renorm.extraction import ZETA
+    from hepkit_renorm.orders import constant_symbol
+
+    assert all(ZETA[n] == constant_symbol(f"zeta{n}") for n in (3, 4, 5))
+    root = Path(__file__).resolve().parent.parent
+    for first, second in (("extraction", "orders"), ("orders", "extraction")):
+        code = f"import hepkit_renorm.{first}, hepkit_renorm.{second}; from hepkit_renorm.orders import constant_symbol"
+        code += "; constant_symbol('zeta3'); from hepkit_renorm.extraction import ZETA; print(ZETA[3])"
+        out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr[-2000:]
+
+
+def test_a_numerators_record_without_its_numerators_is_refused_by_name(split, order1, tmp_path, monkeypatch):
+    """At record level ``numerators`` an ``ok`` record without ``numerators_at_tag_zero`` is refused by name
+    (``RecordError``) for its graph only (never a crash of the batch); the other graph is served with its
+    numerators."""
+    from hepkit_renorm.gammaloop_backend import IncompleteClass
+    from test_gammaloop_backend import StandIn, recorded
+    from toy_two_loop.test_toy_gammaloop import make_backend, make_computer, toy_store
+
+    doc, records = recorded("toy_order2_numerators.json.gz")
+    records = {
+        k: ({x: y for x, y in v.items() if x != "numerators_at_tag_zero"} if v["loops"] == 2 else v)
+        for k, v in records.items()
+    }
+    binary = StandIn(tmp_path / "binary", monkeypatch)
+    binary.serve(
+        records,
+        doc["gammaloop_id"],
+        blank=tuple(doc["blank"]),
+        capabilities={"max_vacuum_loops": 3, "options": ["records", "symbolic-couplings", "resume", "wall-limit"]},
+    )
+    store = toy_store(order1)
+    backend = make_backend(order1, store, binary.binary, tmp_path / "work", record_level="numerators")
+    graphs = _graphs(order1, make_computer(order1, store, backend))
+    with pytest.raises(IncompleteClass, match="RecordError") as info:
+        backend.prepare_many(graphs, order1.model, _request())
+    ((_, _, outcomes),) = info.value.graphs
+    assert [(o.status, o.reason) for o in outcomes] == [("rejected", "RecordError")]
+    assert "without numerators_at_tag_zero" in outcomes[0].detail
+    (one,) = [g for g in graphs if g.loops == 1]
+    assert backend.prepare_many([one], order1.model, _request())
+    ((_, nums),) = backend.numerators.items()
+    assert [[n["value"] for n in run] for runs in nums.values() for run in runs] == [["0"]]
