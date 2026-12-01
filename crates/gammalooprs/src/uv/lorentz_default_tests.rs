@@ -612,6 +612,59 @@ fn pinned_rstar_settings_keys() -> Result<()> {
     )
 }
 
+/// The sunrise of the p-only pin (two loops, massless scalars).
+fn p_only_sunrise(model: &Model) -> Result<Graph> {
+    let mut graph: Graph = finalized_runtime_dot!(
+        digraph sunrise {
+            graph [projector=1];
+            node [num=1];
+            edge [particle="scalar_1" num=1];
+            e [style=invis];
+            e -> A:0 [id=3 sink="{ufo_order:0}"];
+            B:1 -> e [id=4 source="{ufo_order:0}"];
+            A -> B [id=0 source="{ufo_order:1}" sink="{ufo_order:1}"];
+            A -> B [id=1 lmb_id=0 source="{ufo_order:2}" sink="{ufo_order:2}"];
+            A -> B [id=2 lmb_id=1 source="{ufo_order:3}" sink="{ufo_order:3}"];
+        }, model
+    )?;
+    override_masses(&mut graph, &Atom::Zero);
+    Ok(graph)
+}
+
+/// The must-error of the counterterm cache under
+/// `GAMMALOOP_MASSIVE_ROUTES=p-only` (its `catch_all`): the error text, the
+/// `file:line` of the `catch_all` included, is the base's. The variable is
+/// read once per process, so this test sets it first and needs a process of
+/// its own (nextest).
+#[test]
+fn pinned_massive_guard_text() -> Result<()> {
+    use linnet::half_edge::subgraph::{SuBitGraph, SubSetOps};
+    // SAFETY: set before this test's process reads the variable or starts a
+    // thread of its own.
+    unsafe { std::env::set_var("GAMMALOOP_MASSIVE_ROUTES", "p-only") };
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let graph = p_only_sunrise(&model)?;
+    let support = graph
+        .no_dummy()
+        .subtract(&graph.external_filter::<SuBitGraph>());
+    let vakint = Vakint::new()?;
+    let cache = crate::uv::rstar::CountertermCache::default();
+    let Err(error) = cache.counterterm(&graph, &support, &model, &vakint, &pole_part_rustred())
+    else {
+        panic!("p-only must refuse a request to the counterterm cache");
+    };
+    assert_eq!(
+        cache.stats().misses,
+        0,
+        "the must-error precedes the lookup"
+    );
+    check_or_emit(
+        "massive_guard_text",
+        vec![("counterterm_cache", Pinned::Text(format!("{error}")))],
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Refusals of a non-conventional scheme and the scheme's settings surface.
 // ---------------------------------------------------------------------------
@@ -1889,6 +1942,61 @@ fn bmhv_is_refused_by_an_evaluation_and_a_child() -> Result<()> {
         ),
         &cache,
         before,
+    );
+    Ok(())
+}
+
+/// Under `GAMMALOOP_MASSIVE_ROUTES=p-only` the must-error stays first: a
+/// `bmhv` request to the counterterm cache or to the massive UV evaluator
+/// gets the `MASSIVE_GUARD` error with the conventional text (pinned against
+/// the base: `pinned_massive_guard_text`), not the scheme's refusal. The
+/// variable is read once per process: this test needs a process of its own.
+#[test]
+fn bmhv_keeps_the_p_only_must_error() -> Result<()> {
+    // SAFETY: set before this test's process reads the variable or starts a
+    // thread of its own.
+    unsafe { std::env::set_var("GAMMALOOP_MASSIVE_ROUTES", "p-only") };
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let graph = p_only_sunrise(&model)?;
+    let support = graph
+        .no_dummy()
+        .subtract(&graph.external_filter::<SuBitGraph>());
+    let vakint = Vakint::new()?;
+    let cache = CountertermCache::default();
+    let conventional = cache
+        .counterterm(&graph, &support, &model, &vakint, &pole_part_rustred())
+        .unwrap_err();
+    let bmhv = cache
+        .counterterm(&graph, &support, &model, &vakint, &bmhv_settings())
+        .unwrap_err();
+    assert!(bmhv.downcast_ref::<LorentzError>().is_none(), "{bmhv:?}");
+    assert!(
+        bmhv.to_string().starts_with("MASSIVE_GUARD refused"),
+        "{bmhv}"
+    );
+    assert_eq!(bmhv.to_string(), conventional.to_string());
+    assert_eq!(
+        cache.stats().misses,
+        0,
+        "the must-error precedes the lookup"
+    );
+
+    let nested = nested_bubble(&model)?;
+    let (plan, _) = conventional_plan(&nested, &model)?;
+    let call = plan
+        .counterterms
+        .iter()
+        .find(|call| call.argument.loops > 0)
+        .ok_or_else(|| eyre!("the nested bubble has a counterterm call"))?;
+    let insertions = vec![Atom::one(); call.argument.insertions.len()];
+    let error = MassiveUvEvaluator::new(&nested, &model, &vakint, &bmhv_settings())
+        .counterterm(call, &insertions)
+        .unwrap_err();
+    assert!(error.downcast_ref::<LorentzError>().is_none(), "{error:?}");
+    assert!(
+        error.to_string().contains("rule=massive_uv_evaluator"),
+        "{error}"
     );
     Ok(())
 }
