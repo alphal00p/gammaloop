@@ -274,7 +274,8 @@ impl Plan {
             }
             return deferred;
         }
-        let total = |round: &[usize], threads: &[usize]| total_reserve(self, round, threads, entries);
+        let total =
+            |round: &[usize], threads: &[usize]| total_reserve(self, round, threads, entries);
         for at in (1..round.len()).rev() {
             while threads[at] > 1 && total(round, threads) > room {
                 threads[at] -= 1;
@@ -1122,7 +1123,10 @@ mod tests {
             (round, threads, deferred)
         };
         // Alone: lowered until it fits.
-        assert_eq!(fit(&[0], &[16], 4 * GIB + GIB / 2, 16), (vec![0], vec![4], vec![]));
+        assert_eq!(
+            fit(&[0], &[16], 4 * GIB + GIB / 2, 16),
+            (vec![0], vec![4], vec![])
+        );
         // The others go to one thread first; the first keeps its threads.
         assert_eq!(
             fit(&[0, 2, 3], &[10, 4, 2], 11 * GIB, 16),
@@ -1147,7 +1151,11 @@ mod tests {
         )
         .unwrap();
         let (mut round, mut threads) = (vec![0, 1], vec![16, 8]);
-        assert!(fixed.fit_round(&mut round, &mut threads, &entries, GIB, 24).is_empty());
+        assert!(
+            fixed
+                .fit_round(&mut round, &mut threads, &entries, GIB, 24)
+                .is_empty()
+        );
         assert_eq!(threads, vec![16, 8]);
     }
 
