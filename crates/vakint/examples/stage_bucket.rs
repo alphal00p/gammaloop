@@ -16,16 +16,17 @@
 //! cargo run --profile ci-optim -p vakint --example stage_bucket -- \
 //!     (--input DIR | --manifest FILE) --output DIR --bucket NAME --required-order N \
 //!     [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs] \
-//!     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]
-//!      [--capture-readers C]]
+//!     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M
+//!      [--request-memory-gib R | --request-memory-per-input-kib P]] [--capture-readers C]]
 //! ```
 //!
 //! `--requests-in-flight K` (default 1: one request after another) runs up to
-//! `K` RustRed requests of the bucket at once, with `T` threads each (default
-//! `N / K`), and reads the captures on `C` threads (default `N`) ahead of the
-//! merge ([`vakint::PRequestConcurrency`]); with `--memory-budget-gib M` a request
-//! is started only while the resident memory plus `R` GiB (default `M / K`)
-//! stays within `M` GiB. The outputs are identical for every setting.
+//! `K` RustRed requests of the bucket at once, their `N` threads split by cost
+//! (or `T` each), and reads the captures on `C` threads (default `N`) ahead of
+//! the merge ([`vakint::PRequestConcurrency`]); with `--memory-budget-gib M` a
+//! request is started only while the resident memory plus the reserves of the
+//! requests in flight and its own (`R` GiB each, or `P` KiB per input entry,
+//! default 8) stay within `M` GiB. The outputs are identical for every setting.
 //!
 //! `--merge-only MODE` (directory input) merges only, through the public
 //! entry a caller that reads its member captures itself uses
@@ -52,8 +53,9 @@ use vakint::{
 
 const USAGE: &str = "usage: stage_bucket (--input DIR | --manifest FILE) --output DIR --bucket NAME \
                      --required-order N [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs] \
-                     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]] \
-                     [--capture-readers C]] [--merge-only step|settings|deferred:S [--split N]]";
+                     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M \
+                     [--request-memory-gib R | --request-memory-per-input-kib P]] [--capture-readers C]] \
+                     [--merge-only step|settings|deferred:S [--split N]]";
 
 struct Arguments {
     /// `--input DIR` ([`stages::run_bucket_directory`]) or `--manifest FILE`
@@ -139,6 +141,15 @@ fn arguments() -> Result<Arguments, String> {
                     "--threads-per-request" => concurrency.threads_per_request = number,
                     _ => concurrency.capture_readers = number,
                 }
+            }
+            "--request-memory-per-input-kib" => {
+                let text = value()?;
+                let kib = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|kib| kib.is_finite() && *kib > 0.0)
+                    .ok_or_else(|| format!("{flag} {text:?} is no positive number"))?;
+                concurrency.request_memory_per_input_bytes = (kib * 1024.0) as u64;
             }
             "--memory-budget-gib" | "--request-memory-gib" => {
                 let text = value()?;

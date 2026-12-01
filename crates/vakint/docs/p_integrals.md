@@ -665,15 +665,26 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
 - Request-level concurrency (`VakintSettings::p_request_concurrency`, `PRequestConcurrency`; default: one request
   after another, as above). With `max_in_flight = K > 1` (and a Symbolica license) the requests of one
   `reduce_folded_channels` call, and in stage d) the requests of every context of the capture as one list, run up to
-  `K` at once, each on its own thread with `threads_per_request` RustRed threads (default `n_cores / K`; the number
-  in flight is lowered so that `in flight × threads ≤ n_cores`). A memory budget `memory_budget_bytes` holds back the
-  next request while the resident memory plus `request_memory_bytes` (default `budget / K`) would exceed it (one
-  request always runs; running requests are never stopped, so the budget bounds admission, not the peak). Requests
-  start largest first (by their input entries and loop count) and their results are assembled in the fixed request
-  order: the values, captures, request statistics, digests and record texts equal the sequential run's for every
-  completion order (RustRed's results do not depend on its thread count). On a failure the requests after the first
-  failed one in request order are not started, the earlier ones finish, and that first error is returned, as on the
-  sequential path; requests after it may have run, which leaves only cache entries behind. With checkpoints, the
+  `K` at once, each on its own thread; the requests in flight hold at most `n_cores` RustRed threads together. By
+  default each request takes its share of the free threads by its estimated cost (input entries weighted by the loop
+  count; largest first; at least one, at most `MAX_AUTO_THREADS_PER_REQUEST` = 32, and at most twice its share of
+  all threads by its part of the remaining cost), the requests started when no other can start sharing every free
+  thread; `threads_per_request = T` fixes `T` (then `in flight × T ≤ n_cores`). A memory budget `memory_budget_bytes` bounds the peak: every
+  request carries a reserve, `request_memory_bytes` when set, else `request_memory_per_input_bytes` (default 8 KiB,
+  the largest growth measured per input entry at four loops was 7.6 kB) times its input entries, at least 64 MiB; a
+  request starts only while the resident memory plus the reserves of every request in flight and its own stay within
+  the budget (the resident memory already holds the growth of the requests in flight, so this errs on the safe
+  side); while the largest waiting request does not fit, smaller ones that fit start. The peak stays within the
+  budget as long as no request outgrows its reserve and nothing else in the process grows. A request that outgrows its
+  reserve is neither stopped nor slowed: the peak then exceeds the budget by what the requests in flight grew beyond
+  their reserves (the trace below records each request's reserve and the resident memory during it; inputs whose
+  requests grow more per entry need a larger `request_memory_per_input_bytes` or a fixed `request_memory_bytes`). One
+  request always runs, so a request whose reserve alone exceeds the budget runs alone. Requests start largest first and their results are
+  assembled in the fixed request order: the values, captures, request statistics, digests and record texts equal the
+  sequential run's for every completion order (RustRed's results do not depend on its thread count). On a failure
+  the requests after the first failed one in request order are not started, the earlier ones finish, and that first
+  error is returned, as on the sequential path; requests after it may have run, which leaves only cache entries
+  behind. With checkpoints, the
   channel replay or the tangent-field sweep (`rustred_p_sweep`, which groups a call's channels by presentation) the
   call stays sequential. A bucket job (`stages::run_bucket_directory` / `run_bucket_manifest`)
   then also reads and parses its captures on `capture_readers` threads (default `n_cores`), at most four per reader
@@ -685,9 +696,10 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
   of the files in another order; values, written captures and series are unaffected. `capture_readers = 1` keeps the
   sequential order. The per-request work counters (`rule_applications`, ...) depend on which request computed a
   shared step of the in-memory step cache first, so they change with the execution order; values never do. `VAKINT_P_REQUEST_TRACE=<file>`
-  appends one JSON line per concurrent request (start, end, threads, calling-thread CPU, resident memory) and per
-  merge (mode, shards, wall, push and finish seconds): diagnostics only. `stage_bucket` exposes the setting as `--requests-in-flight K
-  [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]`.
+  appends one JSON line per concurrent request (start, end, threads, reserve, calling-thread CPU, resident memory),
+  one per call (requests held back by the memory budget, peak reserves) and one per merge (mode, shards, wall, push
+  and finish seconds): diagnostics only. `stage_bucket` exposes the setting as `--requests-in-flight K
+  [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R | --request-memory-per-input-kib P]]]`.
 - The result is `(εG(1,1))^-L Σ c·I_M(x)` at `Q² = 1` (plan convention C3), which is exactly `reduced =
   (-1)^(Σa+r)·C_G`: the part's Wick sign `(-1)^(Σa+r)` belongs to the Forcer path only and is never applied again.
   Terms are rendered as `Σ coefficient(d = 4-2ε) · Π PGamma(m)^e · (1 | PMaster(name))` (convention C4), where

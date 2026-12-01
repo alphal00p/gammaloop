@@ -6,11 +6,28 @@
 //! request per folded channel. By default they run one after another on the
 //! calling thread, each with `n_cores` threads inside RustRed. With
 //! `max_in_flight > 1` up to that many requests run at once, each on its own
-//! thread with `threads_per_request` RustRed threads (by default
-//! `n_cores / max_in_flight`), so that the requests in flight never hold more
-//! than `n_cores` RustRed threads together. A memory budget, when set, holds
-//! back the next request while the process's resident memory plus one
-//! request's expected peak would exceed it (one request is always allowed).
+//! thread, and the requests in flight never hold more than `n_cores` RustRed
+//! threads together: each request takes its share of the free threads by its
+//! estimated cost (largest first; at most [`MAX_AUTO_THREADS_PER_REQUEST`]),
+//! or `threads_per_request` when that is set.
+//!
+//! A memory budget, when set, is a bound on the peak: every request carries a
+//! reserve (its expected peak growth: a fixed `request_memory_bytes`, or an
+//! estimate from the size of its inputs), and a request is started only while
+//! the resident memory plus the reserves of every request in flight plus its
+//! own stays within the budget. The resident memory already holds what the
+//! requests in flight have grown so far, so this counts them twice and errs on
+//! the safe side: the peak stays within the budget as long as no request
+//! outgrows its reserve and nothing else in the process grows. A request that
+//! outgrows its reserve is neither stopped nor slowed: the peak may then
+//! exceed the budget by what the requests in flight grew beyond their
+//! reserves (the trace, `VAKINT_P_REQUEST_TRACE`, records each request's
+//! reserve and the resident memory before, during and after it; inputs whose
+//! requests grow more per entry need a larger `request_memory_per_input_bytes`
+//! or a fixed `request_memory_bytes`). One request is always allowed (a
+//! request whose reserve alone exceeds the budget runs alone). While the largest waiting request does not fit, smaller ones that
+//! fit are started, and the requests started when no other can start share
+//! all the free threads.
 //!
 //! Requests are dispatched largest first (an estimate from the size of their
 //! inputs: it shortens the makespan, nothing else), and their results are
@@ -42,19 +59,27 @@ pub struct PRequestConcurrency {
     /// The most requests of one call in flight at once (capped at
     /// `n_cores`); `0` and `1` run them one after another.
     pub max_in_flight: usize,
-    /// RustRed threads of each request in flight; `0` (the default) takes
-    /// `n_cores / max_in_flight` (at least one). The number in flight is
-    /// lowered so that `in flight × threads ≤ n_cores`.
+    /// RustRed threads of each request in flight; `0` (the default): each
+    /// request takes its share of the free threads by its estimated cost
+    /// (largest first, at least one, at most
+    /// [`MAX_AUTO_THREADS_PER_REQUEST`]); with a fixed count the number in
+    /// flight is lowered so that `in flight × threads ≤ n_cores`.
     pub threads_per_request: usize,
     /// The resident-memory budget of the process in bytes, `0` for none: a
-    /// request is started only while the resident memory plus
-    /// `request_memory_bytes` stays within it, or when no request is in
-    /// flight. Requests already running are never stopped, so the budget
-    /// bounds admission, not the peak: it is exceeded when the requests in
-    /// flight together grow past it.
+    /// request is started only while the resident memory plus the reserves
+    /// of every request in flight and its own stays within it, or when no
+    /// request is in flight (module documentation). The peak stays within
+    /// the budget as long as no request outgrows its reserve; a request that
+    /// does is not stopped, and the peak exceeds the budget by its excess.
     pub memory_budget_bytes: u64,
-    /// The expected peak of one request in bytes (the headroom a new request
-    /// needs); `0` takes `memory_budget_bytes / max_in_flight`.
+    /// Bytes reserved per input entry of a request (its `(key, coefficient)`
+    /// rows over every basis) when `request_memory_bytes` is `0`; `0` takes
+    /// [`DEFAULT_REQUEST_MEMORY_PER_INPUT_BYTES`]. A request's reserve is at
+    /// least [`MIN_REQUEST_MEMORY_BYTES`].
+    pub request_memory_per_input_bytes: u64,
+    /// The same reserve for every request in bytes; `0` (the default)
+    /// estimates each request's reserve from its inputs
+    /// (`request_memory_per_input_bytes`).
     pub request_memory_bytes: u64,
     /// Threads reading and parsing a bucket's captures ahead of its merge
     /// (which absorbs them in file order either way); `0` (the default)
@@ -82,6 +107,7 @@ impl PRequestConcurrency {
             max_in_flight: 1,
             threads_per_request: 0,
             memory_budget_bytes: 0,
+            request_memory_per_input_bytes: 0,
             request_memory_bytes: 0,
             capture_readers: 0,
         }
@@ -96,8 +122,8 @@ impl PRequestConcurrency {
         }
     }
 
-    /// The same with a resident-memory budget (bytes) and the expected peak
-    /// of one request (`0`: the budget's share of one request in flight).
+    /// The same with a resident-memory budget (bytes) and a fixed reserve of
+    /// every request (`0`: estimated from its inputs).
     pub const fn with_memory_budget(self, budget_bytes: u64, request_bytes: u64) -> Self {
         Self {
             memory_budget_bytes: budget_bytes,
@@ -110,6 +136,14 @@ impl PRequestConcurrency {
     pub const fn with_capture_readers(self, readers: usize) -> Self {
         Self {
             capture_readers: readers,
+            ..self
+        }
+    }
+
+    /// The same with `bytes` reserved per input entry of a request.
+    pub const fn with_request_memory_per_input(self, bytes: u64) -> Self {
+        Self {
+            request_memory_per_input_bytes: bytes,
             ..self
         }
     }
@@ -128,23 +162,54 @@ impl PRequestConcurrency {
     }
 }
 
+/// The most RustRed threads a request takes when the threads are split by
+/// cost: measured on the largest request of a hard four-loop bucket, 64
+/// threads were slower than 8 (its sequential merge loop slows down next to
+/// many workers) and 32 slightly faster; a fixed `threads_per_request` is not
+/// capped.
+pub const MAX_AUTO_THREADS_PER_REQUEST: usize = 32;
+
+/// The default reserve per input entry of a request: the largest growth
+/// measured per input entry on the four-loop requests of two hard five-loop
+/// buckets was 7.6 kB (3 to 7.6 kB on the requests above 100,000 entries).
+pub const DEFAULT_REQUEST_MEMORY_PER_INPUT_BYTES: u64 = 8 << 10;
+
+/// The smallest reserve of a request (its thread, workspace and pool).
+pub const MIN_REQUEST_MEMORY_BYTES: u64 = 64 << 20;
+
 /// How one call runs its requests concurrently ([`plan`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Plan {
     /// Requests in flight at most.
     pub in_flight: usize,
-    /// RustRed threads of each request.
-    pub threads: usize,
-    /// Admission budget and headroom of one request (bytes).
-    memory: Option<(u64, u64)>,
+    /// RustRed threads of the requests in flight together.
+    pub cores: usize,
+    /// `threads_per_request` when set.
+    fixed_threads: Option<usize>,
+    memory: Option<MemoryPlan>,
+}
+
+/// The memory budget of a plan: the budget, a fixed reserve or the reserve
+/// per input entry.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+struct MemoryPlan {
+    budget: u64,
+    fixed: Option<u64>,
+    per_input: u64,
 }
 
 impl Plan {
-    /// Whether the resident memory leaves room for one more request.
-    fn memory_allows(&self) -> bool {
+    /// The reserve of a request with `entries` input entries; 0 without a
+    /// budget.
+    fn reserve(&self, entries: u64) -> u64 {
         match self.memory {
-            None => true,
-            Some((budget, request)) => resident_bytes().saturating_add(request) <= budget,
+            None => 0,
+            Some(MemoryPlan {
+                fixed: Some(fixed), ..
+            }) => fixed,
+            Some(MemoryPlan { per_input, .. }) => entries
+                .saturating_mul(per_input)
+                .max(MIN_REQUEST_MEMORY_BYTES),
         }
     }
 }
@@ -165,30 +230,28 @@ fn plan_for(concurrency: PRequestConcurrency, n_cores: usize, jobs: usize) -> Op
         return None;
     }
     let cores = n_cores.max(1);
-    let wanted = concurrency.max_in_flight.min(cores).min(jobs);
-    if wanted <= 1 {
-        return None;
+    let mut in_flight = concurrency.max_in_flight.min(cores).min(jobs);
+    let fixed_threads =
+        (concurrency.threads_per_request > 0).then(|| concurrency.threads_per_request.min(cores));
+    if let Some(threads) = fixed_threads {
+        in_flight = in_flight.min(cores / threads);
     }
-    let threads = if concurrency.threads_per_request > 0 {
-        concurrency.threads_per_request.min(cores)
-    } else {
-        (cores / wanted).max(1)
-    };
-    let in_flight = wanted.min(cores / threads);
     if in_flight <= 1 {
         return None;
     }
-    let memory = (concurrency.memory_budget_bytes > 0).then(|| {
-        let request = if concurrency.request_memory_bytes > 0 {
-            concurrency.request_memory_bytes
+    let memory = (concurrency.memory_budget_bytes > 0).then(|| MemoryPlan {
+        budget: concurrency.memory_budget_bytes,
+        fixed: (concurrency.request_memory_bytes > 0).then_some(concurrency.request_memory_bytes),
+        per_input: if concurrency.request_memory_per_input_bytes > 0 {
+            concurrency.request_memory_per_input_bytes
         } else {
-            concurrency.memory_budget_bytes / concurrency.max_in_flight.max(1) as u64
-        };
-        (concurrency.memory_budget_bytes, request)
+            DEFAULT_REQUEST_MEMORY_PER_INPUT_BYTES
+        },
     });
     Some(Plan {
         in_flight,
-        threads,
+        cores,
+        fixed_threads,
         memory,
     })
 }
@@ -226,15 +289,15 @@ pub(crate) fn merge_shards(settings: &crate::VakintSettings) -> usize {
     symbolica::license::LicenseManager::max_threads(settings.n_cores).clamp(1, 16)
 }
 
-/// The settings one request of a concurrent call runs with: the plan's
-/// threads as `n_cores` and the requests inside it sequential. Nothing else
-/// changes; no key, digest or record reads either field.
+/// The settings one request of a concurrent call runs with: its `threads` as
+/// `n_cores` and the requests inside it sequential. Nothing else changes; no
+/// key, digest or record reads either field.
 pub(crate) fn request_settings(
     settings: &crate::VakintSettings,
-    plan: &Plan,
+    threads: usize,
 ) -> crate::VakintSettings {
     crate::VakintSettings {
-        n_cores: plan.threads,
+        n_cores: threads.max(1),
         p_request_concurrency: PRequestConcurrency::sequential(),
         ..settings.clone()
     }
@@ -313,28 +376,97 @@ struct Finished<T> {
     resident_end: u64,
 }
 
+/// The threads of the requests `round` (in dispatch order) started together
+/// with `free` free threads: each its share of `free` by cost, at least one,
+/// at most [`MAX_AUTO_THREADS_PER_REQUEST`] and at most twice its share of
+/// all `cores` by its part of the `remaining` cost (so that a small request
+/// started alone does not take every free thread); what is left goes to the
+/// largest first. A fixed count is taken as it is. `round.len() <= free`.
+fn split_threads(
+    round: &[usize],
+    costs: &[u64],
+    free: usize,
+    cores: usize,
+    remaining: u128,
+    fixed: Option<usize>,
+) -> Vec<usize> {
+    if let Some(threads) = fixed {
+        return vec![threads; round.len()];
+    }
+    let total: u128 = round.iter().map(|&job| u128::from(costs[job])).sum::<u128>().max(1);
+    let remaining = remaining.max(1);
+    let caps: Vec<usize> = round
+        .iter()
+        .map(|&job| {
+            let fair = (2 * cores as u128 * u128::from(costs[job])).div_ceil(remaining);
+            (fair as usize).clamp(1, MAX_AUTO_THREADS_PER_REQUEST)
+        })
+        .collect();
+    let mut threads: Vec<usize> = round
+        .iter()
+        .zip(&caps)
+        .map(|(&job, &cap)| {
+            ((free as u128 * u128::from(costs[job]) / total) as usize).clamp(1, cap)
+        })
+        .collect();
+    // Never more than the free threads: take back from the smallest.
+    let mut used: usize = threads.iter().sum();
+    for slot in threads.iter_mut().rev() {
+        while used > free && *slot > 1 {
+            *slot -= 1;
+            used -= 1;
+        }
+    }
+    // The rest to the largest first, up to their caps.
+    let mut left = free.saturating_sub(used);
+    while left > 0 {
+        let mut given = false;
+        for (slot, cap) in threads.iter_mut().zip(&caps) {
+            if left > 0 && *slot < *cap {
+                *slot += 1;
+                left -= 1;
+                given = true;
+            }
+        }
+        if !given {
+            break;
+        }
+    }
+    threads
+}
+
 /// Run `task(index, threads)` for every request `0..costs.len()` under
 /// `plan`: requests dispatched by decreasing `costs` (ties in request order),
-/// at most `plan.in_flight` at once and while the memory budget allows, each
-/// on its own thread with the caller's Symbolica resource budgets, request
-/// scope ([`crate::Cancellation`]), strict scope and route counts
-/// (`p_integral::route_census`) and key-dump context. `failed` says whether a
-/// result is a failure: requests after the first failed one in request order
-/// are then not started (`None` in the result). `done` is called on the
-/// calling thread after each request with the number finished. A panic of a
-/// request is raised here once every request in flight has finished.
-/// `label` names the call in the trace.
+/// at most `plan.in_flight` at once, their threads split by cost
+/// ([`split_threads`]), and with a memory budget only while the resident
+/// memory plus the reserves of the requests in flight and of the new one
+/// (`entries`: the input entries of each request) stay within it (module
+/// documentation; a smaller request that fits may start while a larger one
+/// waits). Each request runs on its own thread with the caller's Symbolica
+/// resource budgets, request scope ([`crate::Cancellation`]), strict scope
+/// and route counts (`p_integral::route_census`) and key-dump context.
+/// `failed` says whether a result is a failure: requests after the first
+/// failed one in request order are then not started (`None` in the result).
+/// `done` is called on the calling thread after each request with the number
+/// finished. A panic of a request is raised here once every request in flight
+/// has finished. `label` names the call in the trace.
 pub(crate) fn run<T: Send>(
     plan: &Plan,
     label: &str,
     costs: &[u64],
+    entries: &[u64],
     task: impl Fn(usize, usize) -> T + Sync,
     failed: impl Fn(&T) -> bool,
     mut done: impl FnMut(usize),
 ) -> Vec<Option<T>> {
     let jobs = costs.len();
-    let mut order: Vec<usize> = (0..jobs).collect();
-    order.sort_by_key(|&index| (std::cmp::Reverse(costs[index]), index));
+    let mut pending: Vec<usize> = (0..jobs).collect();
+    pending.sort_by_key(|&index| (std::cmp::Reverse(costs[index]), index));
+    let reserves: Vec<u64> = (0..jobs)
+        .map(|index| plan.reserve(entries.get(index).copied().unwrap_or(0)))
+        .collect();
+    let smallest_reserve = reserves.iter().copied().min().unwrap_or(0);
+    let mut remaining: u128 = costs.iter().map(|&cost| u128::from(cost)).sum();
     let budget = ResourceBudget::capture_current();
     let request = crate::Cancellation::current();
     let census = crate::p_integral::route_census::Inherited::capture();
@@ -343,36 +475,109 @@ pub(crate) fn run<T: Send>(
     let stack = stack_bytes();
     let (sender, receiver) = mpsc::channel::<Finished<T>>();
     let mut results: Vec<Option<T>> = (0..jobs).map(|_| None).collect();
+    let mut threads_of = vec![0usize; jobs];
     let mut first_failure: Option<usize> = None;
     let mut panic = None;
     let mut finished = 0usize;
+    let mut held = vec![false; jobs];
+    // The resident memory sampled while each request ran (with a budget or
+    // the trace: on every admission round, at least every 200 ms).
+    let sampling = plan.memory.is_some() || tracing();
+    let mut resident_peak = vec![0u64; jobs];
+    let mut flying: Vec<usize> = Vec::new();
     let mut held_by_memory = 0usize;
     let mut peak_in_flight = 0usize;
+    let mut peak_reserved = 0u64;
+    let mut peak_resident = 0u64;
     let task = &task;
     let budget = &budget;
     let request = &request;
     let key_context = &key_context;
     std::thread::scope(|scope| {
-        let mut next = 0usize;
         let mut in_flight = 0usize;
+        let mut threads_in_use = 0usize;
+        let mut reserved = 0u64;
         loop {
+            if let Some(failure) = first_failure {
+                pending.retain(|&index| index < failure);
+            }
+            if panic.is_some() {
+                pending.clear();
+            }
+            // One admission round: the requests that may start now.
             let mut memory_blocked = false;
-            while in_flight < plan.in_flight && next < jobs && panic.is_none() {
-                let index = order[next];
-                if first_failure.is_some_and(|failure| index > failure) {
-                    next += 1;
+            let mut round = Vec::new();
+            let free_threads = plan.cores.saturating_sub(threads_in_use);
+            let sample = sampling.then(resident_bytes);
+            if let Some(sample) = sample {
+                for &index in &flying {
+                    resident_peak[index] = resident_peak[index].max(sample);
+                }
+            }
+            let resident = plan.memory.and(sample);
+            if let Some(resident) = resident {
+                peak_resident = peak_resident.max(resident);
+            }
+            let mut round_reserve = 0u64;
+            let mut position = 0;
+            let per_request = plan.fixed_threads.unwrap_or(1);
+            while in_flight + round.len() < plan.in_flight
+                && (round.len() + 1) * per_request <= free_threads
+                && position < pending.len()
+            {
+                let index = pending[position];
+                let fits = match (plan.memory, resident) {
+                    (Some(memory), Some(resident)) => {
+                        (in_flight == 0 && round.is_empty())
+                            || resident
+                                .saturating_add(reserved)
+                                .saturating_add(round_reserve)
+                                .saturating_add(reserves[index])
+                                <= memory.budget
+                    }
+                    _ => true,
+                };
+                if fits {
+                    round_reserve += reserves[index];
+                    round.push(pending.remove(position));
                     continue;
                 }
-                if in_flight > 0 && !plan.memory_allows() {
-                    memory_blocked = true;
+                memory_blocked = true;
+                if !held[index] {
+                    held[index] = true;
                     held_by_memory += 1;
+                }
+                // A smaller request may fit; none does when the smallest
+                // reserve does not.
+                let budget = plan.memory.map_or(u64::MAX, |memory| memory.budget);
+                if resident
+                    .unwrap_or(0)
+                    .saturating_add(reserved)
+                    .saturating_add(round_reserve)
+                    .saturating_add(smallest_reserve)
+                    > budget
+                {
                     break;
                 }
-                next += 1;
+                position += 1;
+            }
+            let split = split_threads(
+                &round,
+                costs,
+                free_threads,
+                plan.cores,
+                remaining,
+                plan.fixed_threads,
+            );
+            for (&index, &threads) in round.iter().zip(&split) {
                 in_flight += 1;
+                threads_in_use += threads;
+                threads_of[index] = threads;
+                flying.push(index);
+                reserved += reserves[index];
                 peak_in_flight = peak_in_flight.max(in_flight);
+                peak_reserved = peak_reserved.max(reserved);
                 let sender = sender.clone();
-                let threads = plan.threads;
                 std::thread::Builder::new()
                     .name(format!("vakint-p-request-{index}"))
                     .stack_size(stack)
@@ -410,7 +615,7 @@ pub(crate) fn run<T: Send>(
             if in_flight == 0 {
                 break;
             }
-            let message = if memory_blocked {
+            let message = if memory_blocked || sampling {
                 match receiver.recv_timeout(Duration::from_millis(200)) {
                     Ok(message) => message,
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -422,8 +627,6 @@ pub(crate) fn run<T: Send>(
                     Err(_) => break,
                 }
             };
-            in_flight -= 1;
-            finished += 1;
             let Finished {
                 index,
                 outcome,
@@ -433,18 +636,26 @@ pub(crate) fn run<T: Send>(
                 resident_start,
                 resident_end,
             } = message;
+            in_flight -= 1;
+            finished += 1;
+            flying.retain(|&flown| flown != index);
+            threads_in_use -= threads_of[index];
+            reserved -= reserves[index];
+            remaining = remaining.saturating_sub(u128::from(costs[index]));
             if tracing() {
                 trace_line(&serde_json::json!({
                     "call": label,
                     "index": index,
                     "cost": costs[index],
-                    "threads": plan.threads,
+                    "threads": threads_of[index],
+                    "reserve": reserves[index],
                     "start": started,
                     "end": ended,
                     "wall": ended - started,
                     "calling_thread_cpu": cpu,
                     "resident_start": resident_start,
                     "resident_end": resident_end,
+                    "resident_peak": resident_peak[index].max(resident_end),
                     "in_flight_after": in_flight,
                 }));
             }
@@ -469,9 +680,12 @@ pub(crate) fn run<T: Send>(
             "summary": true,
             "jobs": jobs,
             "in_flight": plan.in_flight,
-            "threads": plan.threads,
+            "cores": plan.cores,
+            "fixed_threads": plan.fixed_threads,
             "memory": plan.memory,
             "peak_in_flight": peak_in_flight,
+            "peak_reserved": peak_reserved,
+            "peak_resident_at_admission": peak_resident,
             "held_by_memory": held_by_memory,
             "finished": finished,
             "wall": clock.elapsed().as_secs_f64(),
@@ -700,29 +914,49 @@ mod tests {
 
     #[test]
     fn plans_share_the_thread_budget() {
-        let plan = plan_for(PRequestConcurrency::in_flight(4), 32, 100).unwrap();
-        assert_eq!((plan.in_flight, plan.threads), (4, 8));
-        let plan = plan_for(PRequestConcurrency::in_flight(64), 32, 100).unwrap();
-        assert_eq!((plan.in_flight, plan.threads), (32, 1));
-        let plan = plan_for(PRequestConcurrency::in_flight(8), 32, 3).unwrap();
-        assert_eq!((plan.in_flight, plan.threads), (3, 10));
-        let plan = plan_for(
-            PRequestConcurrency::in_flight(8).with_threads_per_request(6),
-            32,
-            100,
-        )
-        .unwrap();
-        assert_eq!((plan.in_flight, plan.threads), (5, 6));
-        assert!(plan_for(PRequestConcurrency::in_flight(8), 1, 100).is_none());
-        assert!(plan_for(PRequestConcurrency::in_flight(8), 32, 1).is_none());
-        assert!(
-            plan_for(
+        let shape = |plan: Plan| (plan.in_flight, plan.cores, plan.fixed_threads);
+        let plan = |concurrency, cores, jobs| plan_for(concurrency, cores, jobs).map(shape);
+        assert_eq!(plan(PRequestConcurrency::in_flight(4), 32, 100), Some((4, 32, None)));
+        assert_eq!(plan(PRequestConcurrency::in_flight(64), 32, 100), Some((32, 32, None)));
+        assert_eq!(plan(PRequestConcurrency::in_flight(8), 32, 3), Some((3, 32, None)));
+        assert_eq!(
+            plan(
+                PRequestConcurrency::in_flight(8).with_threads_per_request(6),
+                32,
+                100
+            ),
+            Some((5, 32, Some(6)))
+        );
+        assert_eq!(plan(PRequestConcurrency::in_flight(8), 1, 100), None);
+        assert_eq!(plan(PRequestConcurrency::in_flight(8), 32, 1), None);
+        assert_eq!(
+            plan(
                 PRequestConcurrency::in_flight(8).with_threads_per_request(32),
                 32,
                 100
-            )
-            .is_none()
+            ),
+            None
         );
+    }
+
+    #[test]
+    fn threads_follow_the_cost_and_never_exceed_the_free_ones() {
+        let costs = [100, 50, 10, 1];
+        let split = split_threads(&[0, 1, 2, 3], &costs, 32, 32, 161, None);
+        assert_eq!(split, vec![20, 10, 1, 1]);
+        // A small request started alone takes about its share of all the
+        // work, not every free thread; the largest takes at most the cap.
+        assert_eq!(split_threads(&[3], &costs, 32, 32, 161, None), vec![1]);
+        assert_eq!(split_threads(&[0], &costs, 128, 128, 100, None), vec![MAX_AUTO_THREADS_PER_REQUEST]);
+        // Equal requests, as many as free threads: one each.
+        assert_eq!(split_threads(&[0; 8], &[5], 8, 64, 40, None), vec![1; 8]);
+        // Never more than the free threads.
+        for free in 1..=20 {
+            let split = split_threads(&[0, 1, 2], &costs, free.max(3), 64, 161, None);
+            assert!(split.iter().sum::<usize>() <= free.max(3), "{split:?}");
+            assert!(split.iter().all(|&threads| threads >= 1));
+        }
+        assert_eq!(split_threads(&[0, 1], &costs, 12, 32, 161, Some(6)), vec![6, 6]);
     }
 
     #[test]
@@ -735,10 +969,11 @@ mod tests {
             &plan,
             "test",
             &costs,
+            &costs,
             |index, threads| {
                 assert_eq!(threads, 1);
                 started.lock().unwrap().push(index);
-                std::thread::sleep(Duration::from_millis((costs[index] % 3) as u64));
+                std::thread::sleep(Duration::from_millis(costs[index] % 3));
                 index * 2
             },
             |_| false,
@@ -758,7 +993,8 @@ mod tests {
         let results = run(
             &plan,
             "test",
-            &vec![0; 40],
+            &[0; 40],
+            &[0; 40],
             |index, _| {
                 std::thread::sleep(Duration::from_millis(2));
                 if index == 5 { Err(index) } else { Ok(index) }
@@ -771,32 +1007,79 @@ mod tests {
         assert!(results[12..].iter().all(Option::is_none));
     }
 
+    /// Run `jobs` requests of `entries` input entries each (costs by the same
+    /// numbers) under `plan`, each sleeping `millis`; the largest number of
+    /// requests in flight at once and the pairs of requests that overlapped.
+    fn overlaps(plan: &Plan, entries: &[u64], millis: u64) -> (usize, Vec<(usize, usize)>) {
+        let spans = std::sync::Mutex::new(vec![(Instant::now(), Instant::now()); entries.len()]);
+        let in_flight = std::sync::atomic::AtomicUsize::new(0);
+        let peak = std::sync::atomic::AtomicUsize::new(0);
+        run(
+            plan,
+            "test",
+            entries,
+            entries,
+            |index, _| {
+                let start = Instant::now();
+                let now = in_flight.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                peak.fetch_max(now, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(millis));
+                in_flight.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                spans.lock().unwrap()[index] = (start, Instant::now());
+            },
+            |_| false,
+            |_| {},
+        );
+        let spans = spans.into_inner().unwrap();
+        let mut pairs = Vec::new();
+        for a in 0..spans.len() {
+            for b in a + 1..spans.len() {
+                if spans[a].0 < spans[b].1 && spans[b].0 < spans[a].1 {
+                    pairs.push((a, b));
+                }
+            }
+        }
+        (peak.into_inner(), pairs)
+    }
+
     #[test]
-    fn a_memory_budget_admits_one_request_at_least() {
+    fn a_memory_budget_counts_the_reserve_of_every_request_in_flight() {
+        const GIB: u64 = 1 << 30;
+        // Room for three reserves of 1 GiB above what the process holds now.
+        let budget = resident_bytes() + 3 * GIB + GIB / 2;
+        let plan = plan_for(
+            PRequestConcurrency::in_flight(8).with_memory_budget(budget, GIB),
+            8,
+            12,
+        )
+        .unwrap();
+        let (peak, _) = overlaps(&plan, &[1; 12], 20);
+        assert_eq!(peak, 3);
+        // Reserves from the inputs: two requests of 2 GiB never run together
+        // within 2.5 GiB, the small ones (the 64 MiB floor) run beside them.
+        let budget = resident_bytes() + 2 * GIB + GIB / 2;
+        let plan = plan_for(
+            PRequestConcurrency::in_flight(4)
+                .with_memory_budget(budget, 0)
+                .with_request_memory_per_input(1 << 20),
+            4,
+            10,
+        )
+        .unwrap();
+        let mut entries = vec![2048, 2048];
+        entries.extend([1; 8]);
+        let (peak, pairs) = overlaps(&plan, &entries, 30);
+        assert!(!pairs.contains(&(0, 1)), "{pairs:?}");
+        assert!(peak >= 2, "the small requests run beside a large one");
+        // A budget below every reserve: one request at a time.
         let plan = plan_for(
             PRequestConcurrency::in_flight(4).with_memory_budget(1, 1),
             4,
             10,
         )
         .unwrap();
-        let in_flight = std::sync::atomic::AtomicUsize::new(0);
-        let peak = std::sync::atomic::AtomicUsize::new(0);
-        let results = run(
-            &plan,
-            "test",
-            &[0; 10],
-            |index, _| {
-                let now = in_flight.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                peak.fetch_max(now, std::sync::atomic::Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(2));
-                in_flight.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                index
-            },
-            |_| false,
-            |_| {},
-        );
-        assert_eq!(results.iter().flatten().count(), 10);
-        assert_eq!(peak.into_inner(), 1);
+        let (peak, pairs) = overlaps(&plan, &[0; 10], 2);
+        assert_eq!((peak, pairs.len()), (1, 0));
     }
 
     #[test]
@@ -806,6 +1089,7 @@ mod tests {
             run(
                 &plan,
                 "test",
+                &[0; 6],
                 &[0; 6],
                 |index, _| {
                     if index == 2 {
