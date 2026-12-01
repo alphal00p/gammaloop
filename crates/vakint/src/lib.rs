@@ -2643,6 +2643,14 @@ pub struct RustRedPSweepSettings {
     /// certificate is set in the package's editable `spec.json`; the result's
     /// statistics record what was certified.
     pub accept_uncertified: bool,
+    /// The loop floor: channels with fewer loops are reduced by the tables
+    /// alone, as with [`RustRedPSweepPolicy::Off`]; the policy applies from
+    /// this loop count on. `0`, the default, is no floor. A campaign of heavy
+    /// five-loop requests sets `Always`, a limit of `0`, a campaign directory
+    /// and `5`: the lighter requests of the same calls stay with the tables
+    /// instead of being swept inline or packaged. It changes no value (not in
+    /// the route identity).
+    pub min_loops: usize,
 }
 
 impl Default for RustRedPSweepSettings {
@@ -2652,6 +2660,7 @@ impl Default for RustRedPSweepSettings {
             cost_limit_core_hours: DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS,
             campaign_directory: None,
             accept_uncertified: false,
+            min_loops: 0,
         }
     }
 }
@@ -10693,6 +10702,7 @@ mod tests {
                 cost_limit_core_hours: 0.0,
                 campaign_directory: Some("/the-normalization-key-test/campaign".into()),
                 accept_uncertified: true,
+                min_loops: 5,
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,

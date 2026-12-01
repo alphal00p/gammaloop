@@ -619,6 +619,23 @@ pub(super) fn reduce_channels(
             reductions,
             refused,
         } = match policy {
+            // Below the loop floor: the tables alone, as with the sweep off.
+            _ if prepared.channel.loops < settings.rustred_p_sweep.min_loops => {
+                let all: Vec<PresentationId> = prepared.parts.keys().copied().collect();
+                Tables {
+                    reductions: if all.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![reduce_inputs(
+                            reducer,
+                            &prepared.channel,
+                            prepared.inputs(&all),
+                            &prepared.integrals,
+                        )?]
+                    },
+                    refused: Vec::new(),
+                }
+            }
             RustRedPSweepPolicy::Always => {
                 let (swept, covered): (Vec<_>, Vec<_>) = prepared
                     .parts

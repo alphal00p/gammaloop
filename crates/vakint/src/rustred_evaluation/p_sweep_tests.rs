@@ -40,6 +40,7 @@ fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -
             cost_limit_core_hours: limit,
             campaign_directory: directory.map(Path::to_path_buf),
             accept_uncertified: false,
+            min_loops: 0,
         },
         ..VakintSettings::default()
     }
@@ -233,6 +234,85 @@ fn a_request_of_several_loop_counts_names_all_its_packages_at_once() {
     loops.sort();
     assert_eq!(loops, [2, 3], "{outcome}");
     assert_eq!(last_stats().sweeps, 0);
+}
+
+/// The loop floor: with `min_loops` 3 only the three-loop unit of a request
+/// with two- and three-loop units is packaged, the two-loop one goes to the
+/// tables; with a floor above every loop count of the request nothing is
+/// swept or packaged and the value is the tables'. No floor is the default.
+#[test]
+fn units_below_the_loop_floor_stay_with_the_tables() {
+    assert_eq!(RustRedPSweepSettings::default().min_loops, 0);
+    let engine = Vakint::new().unwrap();
+    let atom = parse("ca*topo(P2L(p(1),1,1,2,1,1)) + cf*topo(P3L_LA(p(1),1,1,1,2,1,1,1,1))");
+    let floored = |floor: usize, directory: &Path| {
+        let mut settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory));
+        settings.rustred_p_sweep.min_loops = floor;
+        settings
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let outcome = campaign(
+        engine
+            .evaluate(&floored(3, directory.path()), atom.as_view())
+            .unwrap_err(),
+    );
+    let loops: Vec<usize> = outcome.units.iter().map(|unit| unit.loops).collect();
+    assert_eq!(loops, [3], "{outcome}");
+    assert_eq!(last_stats().sweeps, 0);
+    let packages = std::fs::read_dir(directory.path()).unwrap().count();
+    assert_eq!(packages, 1, "only the three-loop package is written");
+    let tables = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    let above = tempfile::tempdir().unwrap();
+    let value = engine
+        .evaluate(&floored(4, above.path()), atom.as_view())
+        .unwrap();
+    assert_eq!(last_stats().sweeps, 0);
+    assert_eq!(std::fs::read_dir(above.path()).unwrap().count(), 0);
+    assert_eq!(value, tables);
+}
+
+/// The loop floor at five loops, as a campaign of heavy five-loop rows sets it
+/// (`Always`, limit 0, `min_loops` 5): a request with a two-loop and a
+/// five-loop unit packages the five-loop one only. `VAKINT_TEST_P_LIBRARY_1_5`
+/// names the package of the scope 1-5; the five-loop build is needed.
+#[test]
+#[ignore = "five-loop package (VAKINT_TEST_P_LIBRARY_1_5, five-loop build)"]
+fn five_loop_floor_packages_only_the_five_loop_unit() {
+    use rustred_app::propagator::{PLibraryOptions, PLibrarySource, load_p_library};
+    let Some(library) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_5") else {
+        eprintln!(
+            "five_loop_floor_packages_only_the_five_loop_unit: skipped (VAKINT_TEST_P_LIBRARY_1_5 unset)"
+        );
+        return;
+    };
+    let library = load_p_library(
+        PLibrarySource::Directory(library.into()),
+        &PLibraryOptions {
+            verify_descent: false,
+        },
+    )
+    .unwrap();
+    let mut engine = Vakint::new().unwrap();
+    engine.inject_p_library(library).unwrap();
+    // A two-loop key and the 13-line corner of the row box p38 (the top of the
+    // ghost entry c-4363).
+    let atom = parse(
+        "ca*topo(P2L(p(1),1,1,2,1,1)) \
+         + cf*topo(P3e892c5a34c7100d_e11(p(1),1,1,1,1,1,1,1,1,1,1,1,1,1,0))",
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let mut settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    settings.rustred_p_sweep.min_loops = 5;
+    let outcome = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    let loops: Vec<usize> = outcome.units.iter().map(|unit| unit.loops).collect();
+    assert_eq!(loops, [5], "{outcome}");
+    assert_eq!(outcome.units[0].family, "P3e892c5a34c7100d_e11");
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
 }
 
 /// Stage d) sweeps one package per top presentation ACROSS its contexts (two

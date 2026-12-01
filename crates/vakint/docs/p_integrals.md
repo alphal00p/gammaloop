@@ -771,6 +771,11 @@ Five-loop p-integrals (vk5l WP4):
     the attempt, which is repeated per topology: wasted work, never a wrong value); `Always`: every topology the sweep
     supports (tests, comparisons), the others by the tables. A refusal of another kind, and a topology the sweep does
     not support (lines with a power shift), keep today's behaviour, including `rustred_p_uncovered = Retain`.
+  - Loop floor: `min_loops` (default `0`, no floor): channels with fewer loops go to the tables alone, as with `Off`;
+    the policy applies from that loop count on. A campaign of heavy five-loop requests sets `Always`, a limit of `0`,
+    a campaign directory and `min_loops = 5`, so that the one- to four-loop requests of the same calls stay with the
+    tables instead of being swept inline or packaged (with limit `0` and no floor, an entry's first light call would
+    already end in `PSweepCampaign`). The floor changes no value and is not in the route identity.
   - Unit: one sweep per top presentation of a call (in stage d, `stages::reduce`, of all contexts of the capture
     together: one package per top presentation across the contexts), one right-hand side per folded channel (and
     context), i.e. per spectator monomial and scale power (`spectator_terms` and the fold separate everything that is
