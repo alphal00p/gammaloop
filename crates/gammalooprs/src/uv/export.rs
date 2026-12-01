@@ -566,7 +566,7 @@ mod lorentz_admission_tests {
                 assert!(
                     matches!(
                         error.downcast_ref::<LorentzError>(),
-                        Some(LorentzError::UnsupportedOrchestrator(_))
+                        Some(LorentzError::UnsupportedOrchestrator { scheme: "bmhv", .. })
                     ),
                     "{orchestrator}, computed={computed}: {error:?}"
                 );
