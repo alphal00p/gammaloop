@@ -23,11 +23,30 @@ pub(crate) fn end(name: &str, started: Option<Instant>) {
     }
 }
 
-/// Print an accumulated duration (and an optional count).
+/// Print an accumulated duration (and an optional count), with the resident
+/// memory of the process at that moment.
 pub(crate) fn report(name: &str, elapsed: Duration) {
     if enabled() {
-        eprintln!("vakint-phase {name} {:.6}", elapsed.as_secs_f64());
+        eprintln!(
+            "vakint-phase {name} {:.6} rss_gib={:.2}",
+            elapsed.as_secs_f64(),
+            resident_gib()
+        );
     }
+}
+
+/// `VmRSS` of this process in GiB (0 when unreadable).
+pub(crate) fn resident_gib() -> f64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmRSS:"))
+                .and_then(|line| line.split_whitespace().nth(1))
+                .and_then(|value| value.parse::<f64>().ok())
+        })
+        .map_or(0.0, |kib| kib / 1048576.0)
 }
 
 /// Time `work` as `name`.
