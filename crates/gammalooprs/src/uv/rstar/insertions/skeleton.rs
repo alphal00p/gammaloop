@@ -2568,6 +2568,26 @@ mod restore_static_scalars_tests {
         }
     }
 
+    /// A value that cancels only after the substitution (two scalars of the same
+    /// pole, one series twice the other): the reference route returns the zero of
+    /// its expansion, the truncated route the zero of its sum; the same bytes at
+    /// every cut, as is the all-dropped zero.
+    #[test]
+    fn a_value_cancelling_after_the_substitution_is_the_same_zero() {
+        let c = (Atom::var(symbol!("beta::cA")) / eps() + Atom::num(3) + Atom::num(5) * eps()).expand();
+        let one = static_scalar(&c, 3).unwrap();
+        let two = static_scalar(&(Atom::num(2) * &c).expand(), 3).unwrap();
+        assert_ne!(static_scalars_in(&one), static_scalars_in(&two));
+        let base = (Atom::num(1) / eps() + Atom::num(7) + eps()).expand();
+        let value = (&base * (Atom::num(2) * &one * &one - &two * &one)).expand();
+        assert!(!value.is_zero());
+        for top in [-3, -1, 0, 2, 9] {
+            assert_same(&value, top, "cancelling");
+            assert!(restore_static_scalars(&value, Some(top)).unwrap() == Atom::Zero, "top {top}");
+        }
+        assert!(restore_static_scalars(&value, None).unwrap() == Atom::Zero);
+    }
+
     /// A value of another shape takes the reference route (a scalar inside a
     /// function argument, a scalar in a denominator): same result, no error.
     #[test]
