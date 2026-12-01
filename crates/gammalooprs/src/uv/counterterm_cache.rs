@@ -163,12 +163,6 @@ impl CachedError {
     }
 }
 
-/// Tests: `error` as the cache replays a stored error.
-#[cfg(test)]
-pub(crate) fn replay_for_tests(error: eyre::Report) -> eyre::Report {
-    CachedError(Arc::new(error)).replay()
-}
-
 /// Whether `error` carries a symbolica `ResourceLimitError` anywhere in its
 /// chain, also one inside a replayed [`CachedError`].
 pub(crate) fn is_resource_limit(error: &eyre::Report) -> bool {
@@ -731,8 +725,6 @@ impl CountertermCache {
         vakint: &Vakint,
         settings: &UVgenerationSettings,
     ) -> Result<Atom> {
-        // Every entry slot is identified with `d` (`counterterm_identity`).
-        ensure_conventional(settings, "CountertermCache::counterterm")?;
         // GAMMALOOP_MASSIVE_ROUTES=p-only: every massive R request (family
         // graph with a reference mass, decorated quotient, prewarm) passes here.
         crate::uv::rstar::MassiveRoutes::from_environment().catch_all(
@@ -751,6 +743,10 @@ impl CountertermCache {
                 )
             },
         )?;
+        // Every entry slot is identified with `d` (`counterterm_identity`):
+        // after `catch_all` (the p-only must-error stays first), before the
+        // lookup (a refusal is never looked up, counted or kept).
+        ensure_conventional(settings, "CountertermCache::counterterm")?;
         self.lookup(
             graph,
             support,
@@ -1906,6 +1902,12 @@ fn lorentz_refusal(error: &eyre::Report) -> Option<LorentzError> {
                 .and_then(|cached| lorentz_refusal(cached.cause()))
         })
     })
+}
+
+/// Tests: `error` as the cache replays a stored error.
+#[cfg(test)]
+pub(crate) fn replay_for_tests(error: eyre::Report) -> eyre::Report {
+    CachedError(Arc::new(error)).replay()
 }
 
 #[cfg(test)]
