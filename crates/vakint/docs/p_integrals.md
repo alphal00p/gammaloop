@@ -797,7 +797,8 @@ Five-loop p-integrals (vk5l WP4):
     `PSweepCampaign` again. A package is written once: a call of the same demand reports it from its files and keeps an
     operator's edit of its `spec.json` (workers, certificate). A result is used only if every value it used was
     certified (its statistics: `uncertified` is 0; a RustRed without that record gives `certified` and `values`, and a
-    result made in pieces then counts as not certified): otherwise `RustRedEvaluationError::PSweepUncertified`, unless
+    result made in pieces then counts as not certified; a result that records neither counts as not certified):
+    otherwise `RustRedEvaluationError::PSweepUncertified`, unless
     `accept_uncertified` is on. The right-hand sides of a package are in the canonical
     order of their channels, so its demand and digest do not depend on the process. `vakint.json` is information
     only.

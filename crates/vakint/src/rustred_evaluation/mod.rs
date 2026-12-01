@@ -205,13 +205,15 @@ pub enum RustRedEvaluationError {
     },
     /// A campaign result with values whose sweeps were not certified, or whose
     /// certification it does not record (the result's `statistics`:
-    /// `uncertified`, else `values` minus `certified`), refused unless
+    /// `uncertified`, else `values` minus `certified`; `uncertified = 0` here
+    /// means that the result records neither, `values` then being the count it
+    /// records, if any), refused unless
     /// [`crate::RustRedPSweepSettings::accept_uncertified`] is on.
     #[error(
-        "the campaign result {} has {uncertified} of its {values} values without a certificate (or without \
-         a record of one); run the package with certificate_points > 0, or set \
+        "the campaign result {} {}; run the package with certificate_points > 0, or set \
          rustred_p_sweep.accept_uncertified (p-integrals {integrals})",
-        directory.display()
+        directory.display(),
+        uncertified_text(*uncertified, *values)
     )]
     PSweepUncertified {
         directory: PathBuf,
@@ -267,6 +269,17 @@ pub enum RustRedEvaluationError {
         "RustRed common-mass exponent overflowed while adding reduction power {reduction} and scalar-numerator power {numerator}"
     )]
     MassExponentAdditionOverflow { reduction: i128, numerator: u32 },
+}
+
+/// What [`RustRedEvaluationError::PSweepUncertified`] says of the result.
+fn uncertified_text(uncertified: usize, values: usize) -> String {
+    if uncertified == 0 {
+        format!("records no certification of its values ({values} values recorded)")
+    } else {
+        format!(
+            "has {uncertified} of its {values} values without a certificate (or without a record of one)"
+        )
+    }
 }
 
 impl RustRedEvaluationError {

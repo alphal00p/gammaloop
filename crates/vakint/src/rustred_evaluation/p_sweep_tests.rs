@@ -447,8 +447,8 @@ fn a_remnant_lowered_with_the_sweep_off_is_accepted_with_the_sweep_on() {
     );
 }
 
-/// A campaign result whose values were not all certified is refused, unless
-/// the settings accept it.
+/// A campaign result whose values were not all certified, or that records no
+/// certification at all, is refused, unless the settings accept it.
 #[test]
 fn swept_an_uncertified_campaign_result_is_refused_by_default() {
     let engine = Vakint::new().unwrap();
@@ -475,6 +475,24 @@ fn swept_an_uncertified_campaign_result_is_refused_by_default() {
                 ..
             }) if uncertified == values && *values > 0
         ),
+        "{refused}"
+    );
+    // The same result without its statistics records no certification.
+    let result = package.join(rustred::propagator::sweep::RESULT_FILE);
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&result).unwrap()).unwrap();
+    value.as_object_mut().unwrap().remove("statistics").unwrap();
+    std::fs::write(&result, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    let refused = engine.evaluate(&settings, atom.as_view()).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepUncertified {
+                uncertified: 0,
+                values: 0,
+                ..
+            })
+        ) && refused.to_string().contains("records no certification"),
         "{refused}"
     );
     settings.rustred_p_sweep.accept_uncertified = true;

@@ -864,8 +864,9 @@ fn write_package(
 /// A campaign result of this demand must be certified at every value it used
 /// (the result's statistics: `uncertified` is 0; a RustRed that does not record
 /// it gives `certified` and `values`, and a value it does not count as
-/// certified is not), unless the settings accept an uncertified one. Another
-/// demand's result is left to RustRed's refusal.
+/// certified is not; a result that records neither counts as not certified),
+/// unless the settings accept an uncertified one. Another demand's result is
+/// left to RustRed's refusal.
 fn require_certified(
     settings: &VakintSettings,
     unit: &Unit,
@@ -894,16 +895,18 @@ fn require_certified(
             .and_then(serde_json::Value::as_u64)
             .map(|count| count as usize)
     };
-    let values = count("values").unwrap_or(0);
-    let uncertified = match count("uncertified") {
-        Some(uncertified) => uncertified,
-        None => values.saturating_sub(count("certified").unwrap_or(0)),
+    let values = count("values");
+    let uncertified = match (count("uncertified"), values, count("certified")) {
+        (Some(uncertified), _, _) => Some(uncertified),
+        (None, Some(values), Some(certified)) => Some(values.saturating_sub(certified)),
+        // No record of the certification: not certified.
+        _ => None,
     };
-    if uncertified > 0 {
+    if uncertified != Some(0) {
         return Err(RustRedEvaluationError::PSweepUncertified {
             directory: directory.to_owned(),
-            uncertified,
-            values,
+            uncertified: uncertified.unwrap_or(0),
+            values: values.unwrap_or(0),
             integrals: super::p_integral::named_integrals(&unit.integrals),
         }
         .into());
