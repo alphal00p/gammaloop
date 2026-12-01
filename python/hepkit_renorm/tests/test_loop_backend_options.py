@@ -88,7 +88,7 @@ def test_the_default_back_end_is_the_python_one():
     assert LOOP_BACKEND_NAMES == ("python", "gammaloop")
     assert LOOP_BACKEND_MODULES == {"python": None, "gammaloop": "hepkit_renorm.gammaloop_backend"}
     backend = loop_backend_factory(options)(builtin_model("sm_one_family"), None, 1, options)
-    assert type(backend) is OneLoopBackend and backend.cache_id == "OneLoopBackend"
+    assert type(backend) is OneLoopBackend and backend.cache_id == "OneLoopBackend:alpha"
 
 
 def test_gammaloop_without_a_registered_back_end_is_refused_by_name(tmp_path, capsys, monkeypatch):
@@ -209,7 +209,7 @@ def test_python_by_name_writes_the_bytes_of_the_default(tmp_path):
         report = json.loads((out / "run_report.json").read_text())
         assert report["options"]["loop_backend"] == "python" and report["options"]["gammaloop"] == "None"
         graphs = next(s for s in report["steps"] if s["name"] == "graphs")
-        assert graphs["summary"]["loop_backend"] == "python" and graphs["summary"]["cache_id"] == "OneLoopBackend"
+        assert graphs["summary"]["loop_backend"] == "python" and graphs["summary"]["cache_id"] == "OneLoopBackend:alpha"
 
 
 _STAND_IN = """

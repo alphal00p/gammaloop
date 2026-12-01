@@ -315,15 +315,16 @@ def test_cache_keys_per_request_and_round_trip(qed1, tmp_path):
     model, store = qed1
     fp = Fingerprinter(model, dimension=6, seed=4)
     backend = OneLoopBackend()
-    # order 1: the key of the parent commit
+    # order 1: the key of the parent commit, with the back-end's identity (rule alpha: "OneLoopBackend:alpha")
     one = ClassComputer(model, store, 1)
     assert one.request == ONE_LOOP
+    assert backend.cache_id == "OneLoopBackend:alpha"
     for fields in SMALL:
         smp = fp.samples(list(fields), 2)
         for g in one.records(fields)[1]:
             assert graph_digest(g) == _parent_graph_digest(g)
             h = hashlib.sha256()
-            for part in (CACHE_VERSION, "OneLoopBackend", _parent_graph_digest(g), samples_digest(fp, smp)):
+            for part in (CACHE_VERSION, backend.cache_id, _parent_graph_digest(g), samples_digest(fp, smp)):
                 h.update(part.encode())
                 h.update(b"\0")
             assert ResultCache.key(g, backend, fp, smp) == h.hexdigest()

@@ -445,8 +445,9 @@ def test_parallel_and_galois(sm, setup):
 
 
 def test_vertex_dimension_above_the_actual_one(sm, setup):
-    """``T`` keeps every term of degree ``<= omega`` and the pole comes from the logarithmic terms (DESIGN S17): a
-    vertex dimension above the actual one (a dimension bound) raises ``omega`` but not the pole."""
+    """A vertex dimension above the actual one (a dimension bound) raises ``omega`` but not the pole (DESIGN S17).
+    The small degree of a vertex part follows from the same declared dimension, so this holds by construction (also
+    for the stage-A selection of small degree exactly ``omega``); the selection itself is tested below."""
     import dataclasses
 
     graphs = [g for g, _, _ in _cff(sm, setup)[0].values()] + _vv_graphs(sm, setup, "W")[1]
@@ -461,6 +462,25 @@ def test_vertex_dimension_above_the_actual_one(sm, setup):
             assert raised.superficial_degree(sm.fields) == g.superficial_degree(sm.fields) + len(g.vertices)
             assert a.coefficients.keys() == b.coefficients.keys(), g.name
             assert all(np.array_equal(a.coefficients[k], b.coefficients[k]) for k in a.coefficients), g.name
+
+
+def test_combinations_keep_every_logarithmic_term_up_to_omega():
+    """``T^(omega)`` keeps every term of small degree ``<= omega`` and the pole takes the logarithmic ones (DESIGN
+    S17, module docstring step 2): a combination of parts whose small degrees add up to less than ``omega`` (a part
+    whose degree is below the share its factor declares) is kept when its vacuum integral is logarithmic, power
+    divergences and convergent terms are not. The stage-A selection (small degree exactly ``omega``) drops it."""
+    from hepkit_renorm.loops import _Factor, _Part
+
+    slot = tn.lor(7)
+    numerator = _Factor("vertex", (), frozenset(), [_Part(0, (), 0, [])])
+    first = _Factor("denominator 0", (), frozenset(), [_Part(0, (), 1, []), _Part(1, (slot,), 2, [])])
+    second = _Factor("denominator 1", (), frozenset(), [_Part(0, (), 1, [])])
+    factors = [numerator, first, second]
+    for omega in (0, 1, 2):
+        got = OneLoopBackend._combinations(factors, omega, 0)
+        assert [(chosen, denom) for chosen, denom, _ in got] == [((0, 0, 0), 1)], omega
+    power = _Factor("vertex", (), frozenset(), [_Part(0, (tn.lor(8), tn.lor(9)), 0, [])])  # k^2 over (k^2)^2
+    assert OneLoopBackend._combinations([power, first, second], 2, 0) == []
 
 
 def test_rejects_two_loops(sm, setup):

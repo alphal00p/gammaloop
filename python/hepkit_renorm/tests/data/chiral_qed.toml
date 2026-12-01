@@ -1,0 +1,11 @@
+# provenance: copy of SCRATCHPAD/automation/stageE/scout_delta/chiral_qed.toml (package remainders, 2026-12-01): abelian
+# chiral QED, one left-handed (P) and one right-handed (N) fermion of charge 1; read by tests/test_eq_m_lp.py.
+name = "chiral_qed"
+[gauge]
+X = { group = "U(1)", coupling = "e" }
+[fermions]
+P = { chirality = "L", X = "1" }
+N = { chirality = "R", X = "1" }
+[gauge_fixing]
+kind = "linear_covariant"
+xi = "xi"
