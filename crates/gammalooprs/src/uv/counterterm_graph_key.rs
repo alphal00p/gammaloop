@@ -1765,8 +1765,14 @@ mod tests {
         let value_b = (-&image).expand() * Atom::num(-1);
         assert!(matches!(value_b.as_view(), AtomView::Mul(_)), "{value_b}");
         assert!((&value_b - &image).expand().is_zero());
-        let (ca, cb) = (ga.canonicalize_delta(&value_a)?, gb.canonicalize_delta(&value_b)?);
-        assert!((&ca - &cb).expand().is_zero(), "one Δ in the canonical frame");
+        let (ca, cb) = (
+            ga.canonicalize_delta(&value_a)?,
+            gb.canonicalize_delta(&value_b)?,
+        );
+        assert!(
+            (&ca - &cb).expand().is_zero(),
+            "one Δ in the canonical frame"
+        );
         // F38 as it was: σ decides whether the canonical value is a product
         // or a sum, so the stored text depended on the first writer.
         assert_ne!(ca.to_canonical_string(), cb.to_canonical_string());
@@ -1813,7 +1819,10 @@ mod tests {
         let stored = delta_store::import(&old_row)
             .map_err(|reason| eyre::eyre!("an old row is refused: {reason}"))?;
         assert_eq!(&stored, old);
-        assert_ne!(old_row.value_sha, xa.value_sha, "not identical: compared by value");
+        assert_ne!(
+            old_row.value_sha, xa.value_sha,
+            "not identical: compared by value"
+        );
         assert_eq!(
             delta_store::stored_form(&stored).to_canonical_string(),
             xa.text
