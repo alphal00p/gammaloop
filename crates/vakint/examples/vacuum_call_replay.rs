@@ -103,6 +103,7 @@ fn forest_settings(nterms: i64) -> VakintSettings {
         rustred_artifact_path: None,
         rustred_resources: Default::default(),
         n_cores: 1,
+        p_request_concurrency: Default::default(),
         ordered_weight_arithmetic: Default::default(),
         rustred_application_options: Default::default(),
         ordered_cache: Default::default(),
