@@ -485,21 +485,27 @@ pub(crate) fn run<T: Send>(
 
 /// The state shared by an [`OrderedReader`] and its threads.
 struct ReaderState<R> {
-    /// Items read and not yet taken, by index.
-    ready: std::sync::Mutex<std::collections::BTreeMap<usize, std::thread::Result<R>>>,
+    /// Items read and not yet taken, by index, with the route counts
+    /// recorded while reading them.
+    ready: std::sync::Mutex<std::collections::BTreeMap<usize, std::thread::Result<(R, Counts)>>>,
     arrived: std::sync::Condvar,
     /// The number of items taken by the consumer.
     taken: std::sync::Mutex<usize>,
     room: std::sync::Condvar,
     next: std::sync::atomic::AtomicUsize,
     stop: std::sync::atomic::AtomicBool,
+    /// Nanoseconds inside `init` and `read`, summed over the readers.
+    read_nanos: std::sync::atomic::AtomicU64,
 }
+
+/// The route counts of one item read on a reader thread.
+type Counts = crate::p_integral::route_census::Counts;
 
 /// The items `0..count`, read by `read` on reader threads at most `window`
 /// items ahead of the consumer and yielded in item order
 /// ([`OrderedReader::spawn`]). Dropping the reader stops its threads (an item
-/// being read is finished first). A panic of `read` is raised by the
-/// iterator when it reaches that item.
+/// being read is finished first). A panic of `init` or `read` is raised by
+/// the iterator when it reaches that item.
 pub(crate) struct OrderedReader<R> {
     state: std::sync::Arc<ReaderState<R>>,
     count: usize,
@@ -507,17 +513,23 @@ pub(crate) struct OrderedReader<R> {
 }
 
 impl<R: Send> OrderedReader<R> {
-    /// Start `workers` reader threads in `scope` (each with the caller's
-    /// Symbolica resource budgets).
-    pub(crate) fn spawn<'scope, 'env, F>(
+    /// Start `workers` reader threads in `scope`. Each reads with the calling
+    /// thread's Symbolica resource budgets, vakint request scopes
+    /// ([`crate::Cancellation`]) and route-census strict scope, calls `init`
+    /// once before its first item (inside those scopes) for its own state, and
+    /// returns the route counts of each item with it (added to the consuming
+    /// thread's when the item is taken).
+    pub(crate) fn spawn<'scope, 'env, S, I, F>(
         scope: &'scope std::thread::Scope<'scope, 'env>,
         count: usize,
         workers: usize,
         window: usize,
+        init: &'scope I,
         read: &'scope F,
     ) -> Self
     where
-        F: Fn(usize) -> R + Sync,
+        I: Fn() -> S + Sync,
+        F: Fn(&mut S, usize) -> R + Sync,
         R: 'scope,
     {
         use std::sync::atomic::Ordering;
@@ -529,47 +541,63 @@ impl<R: Send> OrderedReader<R> {
             room: std::sync::Condvar::new(),
             next: std::sync::atomic::AtomicUsize::new(0),
             stop: std::sync::atomic::AtomicBool::new(false),
+            read_nanos: std::sync::atomic::AtomicU64::new(0),
         });
         let budget = std::sync::Arc::new(ResourceBudget::capture_current());
+        let request = std::sync::Arc::new(crate::Cancellation::current());
+        let census = crate::p_integral::route_census::Inherited::capture();
         for _ in 0..workers.min(count) {
-            let state = std::sync::Arc::clone(&state);
+            let shared = std::sync::Arc::clone(&state);
             let budget = std::sync::Arc::clone(&budget);
+            let request = std::sync::Arc::clone(&request);
             std::thread::Builder::new()
                 .name("vakint-capture-reader".to_owned())
                 .stack_size(stack_bytes())
                 .spawn_scoped(scope, move || {
                     budget.run_captured(|| {
+                        let mut own: Option<S> = None;
                         loop {
-                            if state.stop.load(Ordering::Relaxed) {
+                            if shared.stop.load(Ordering::Relaxed) {
                                 break;
                             }
-                            let index = state.next.fetch_add(1, Ordering::Relaxed);
+                            let index = shared.next.fetch_add(1, Ordering::Relaxed);
                             if index >= count {
                                 break;
                             }
                             {
                                 let mut taken =
-                                    state.taken.lock().unwrap_or_else(|p| p.into_inner());
+                                    shared.taken.lock().unwrap_or_else(|p| p.into_inner());
                                 while index >= *taken + window
-                                    && !state.stop.load(Ordering::Relaxed)
+                                    && !shared.stop.load(Ordering::Relaxed)
                                 {
                                     taken =
-                                        state.room.wait(taken).unwrap_or_else(|p| p.into_inner());
+                                        shared.room.wait(taken).unwrap_or_else(|p| p.into_inner());
                                 }
                             }
-                            if state.stop.load(Ordering::Relaxed) {
+                            if shared.stop.load(Ordering::Relaxed) {
                                 break;
                             }
+                            let clock = Instant::now();
                             let item =
                                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    read(index)
+                                    census.run(|| {
+                                        let mut work = || read(own.get_or_insert_with(init), index);
+                                        match &*request {
+                                            Some(request) => request.run(work),
+                                            None => work(),
+                                        }
+                                    })
                                 }));
-                            state
+                            shared.read_nanos.fetch_add(
+                                u64::try_from(clock.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                                Ordering::Relaxed,
+                            );
+                            shared
                                 .ready
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
                                 .insert(index, item);
-                            state.arrived.notify_all();
+                            shared.arrived.notify_all();
                         }
                     })
                 })
@@ -580,6 +608,16 @@ impl<R: Send> OrderedReader<R> {
             count,
             position: 0,
         }
+    }
+}
+
+impl<R> OrderedReader<R> {
+    /// Seconds inside `init` and `read` so far, summed over the readers.
+    pub(crate) fn read_seconds(&self) -> f64 {
+        self.state
+            .read_nanos
+            .load(std::sync::atomic::Ordering::Relaxed) as f64
+            * 1e-9
     }
 }
 
@@ -610,7 +648,10 @@ impl<R> Iterator for OrderedReader<R> {
             self.state.room.notify_all();
         }
         match item {
-            Ok(item) => Some(item),
+            Ok((item, counts)) => {
+                crate::p_integral::route_census::merge(&counts);
+                Some(item)
+            }
             Err(payload) => std::panic::resume_unwind(payload),
         }
     }
@@ -782,21 +823,22 @@ mod tests {
     #[test]
     fn ordered_reading_keeps_the_order_and_stops_when_dropped() {
         for workers in [1, 2, 7] {
-            let read = |index: usize| {
+            let init = || ();
+            let read = |_: &mut (), index: usize| {
                 std::thread::sleep(Duration::from_micros(((index * 13) % 5) as u64 * 100));
                 index * 3
             };
             let seen = std::thread::scope(|scope| {
-                OrderedReader::spawn(scope, 50, workers, 4, &read).collect::<Vec<_>>()
+                OrderedReader::spawn(scope, 50, workers, 4, &init, &read).collect::<Vec<_>>()
             });
             assert_eq!(seen, (0..50).map(|i| i * 3).collect::<Vec<_>>());
             let read_count = std::sync::atomic::AtomicUsize::new(0);
-            let read = |index: usize| {
+            let read = |_: &mut (), index: usize| {
                 read_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 index
             };
             let first = std::thread::scope(|scope| {
-                OrderedReader::spawn(scope, 500, workers, 4, &read)
+                OrderedReader::spawn(scope, 500, workers, 4, &init, &read)
                     .take(10)
                     .collect::<Vec<_>>()
             });
@@ -804,5 +846,32 @@ mod tests {
             // At most the window (and one claimed item per reader) ahead.
             assert!(read_count.into_inner() <= 10 + 4 + workers);
         }
+    }
+
+    /// Each reader thread calls `init` once, before its first item, and
+    /// keeps its state across its items.
+    #[test]
+    fn every_reader_has_its_own_state() {
+        let inits = std::sync::atomic::AtomicUsize::new(0);
+        let init = || {
+            inits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (std::thread::current().id(), 0usize)
+        };
+        let read = |state: &mut (std::thread::ThreadId, usize), index: usize| {
+            assert_eq!(state.0, std::thread::current().id());
+            state.1 += 1;
+            (index, state.1)
+        };
+        let seen = std::thread::scope(|scope| {
+            OrderedReader::spawn(scope, 40, 3, 8, &init, &read).collect::<Vec<_>>()
+        });
+        assert_eq!(
+            seen.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+            (0..40).collect::<Vec<_>>()
+        );
+        let inits = inits.into_inner();
+        assert!((1..=3).contains(&inits));
+        // Each reader's first item comes right after its `init`.
+        assert_eq!(seen.iter().filter(|(_, nth)| *nth == 1).count(), inits);
     }
 }

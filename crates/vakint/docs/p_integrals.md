@@ -686,7 +686,7 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
   sequential order. The per-request work counters (`rule_applications`, ...) depend on which request computed a
   shared step of the in-memory step cache first, so they change with the execution order; values never do. `VAKINT_P_REQUEST_TRACE=<file>`
   appends one JSON line per concurrent request (start, end, threads, calling-thread CPU, resident memory) and per
-  merge (wall, absorb seconds): diagnostics only. `stage_bucket` exposes the setting as `--requests-in-flight K
+  merge (mode, shards, wall, push and finish seconds): diagnostics only. `stage_bucket` exposes the setting as `--requests-in-flight K
   [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]`.
 - The result is `(εG(1,1))^-L Σ c·I_M(x)` at `Q² = 1` (plan convention C3), which is exactly `reduced =
   (-1)^(Σa+r)·C_G`: the part's Wick sign `(-1)^(Σa+r)` belongs to the Forcer path only and is never applied again.
@@ -819,6 +819,56 @@ Five-loop p-integrals (vk5l WP4):
 Not yet: caller families (`register_family`, run-time key computation) and `LocusPolicy` plumbing; the release of
 the `p_integral` area of vakint-external-data (M4); phase-level progress of a p request (the monitor counts its
 channels as cohorts).
+
+### Bucket merge for a caller that reads its members (`stages::BucketMerge`, `stages::read_in_order`)
+
+The bucket jobs (`stages::reduce_and_finalize_bucket`, `run_bucket_directory`, `run_bucket_manifest`) merge their
+lowered captures through `stages::BucketMerge`. A caller that reads, verifies and admits each member capture itself
+uses the same entry: `BucketMerge::new(&settings)` (the mode of the settings, `MergeMode::from_settings`: request-level
+concurrency off is exactly the loop `merged = first; merged.absorb(capture)` per capture; on, the deferred merge with
+the rows of every channel on `min(n_cores, 16)` shard threads), `push(capture)` per admitted capture in the caller's
+order (the first capture becomes the merge), `exact_through_bound()` at any point, `finish()` →
+`MergedBucket { capture, report, timings }`. The merged capture (bytes, fingerprint, provenance) and the `MergeReport`
+(`rows_in` the rows of every pushed capture; `cancelled`, `depth_lowered`, `contexts_only_*` summed over the steps;
+`rows_out`) equal the step-by-step absorb loop's in the same order, and `exact_through_bound()` equals that loop's
+bound after the same pushes: the bound reads only depths, truncations, witnesses, channel loop counts and the
+remnant's order, which every mode keeps current; rows, the remnant value, the order of the dispositions and diverged
+provenance are combined at `finish`. `MergeTimings` (serialisable): mode, shards, captures, absorbs, refused pushes,
+seconds in `push`, in `finish` and from creation to the end. A refused push (`Incompatible`: headers checked before
+anything is taken) leaves the merge unchanged; dropping the merge stops and joins its shard threads. Memory: the merge
+plus the capture pushed (step); one remnant value per capture more (deferred); with shards the rows live on the shard
+threads plus at most 256 queued channel parts per shard.
+
+`read_in_order(&settings, count, init, read, consume)` is the ordered parallel prefetch of the bucket jobs for such a
+caller: `read(state, index)` (the caller's read, verification and admission) runs on the `capture_readers` threads of
+the settings (one, on the calling thread, with the concurrency off), at most four items per reader ahead; `init`
+gives each reader thread its own state (e.g. its own database handle); `consume` takes the items in index order and
+the call returns its value with `ReadTimings` (items, readers, seconds reading, seconds waiting). Reader threads carry
+the caller's Symbolica resource budgets, vakint request scopes (`Cancellation`) and route-census strict scope, and the
+route counts they record go to the consuming thread; vakint's timing spans, p-reduction statistics, key-dump
+context, allocation-accounting registration and every thread-local of the caller's own crates are not carried (a
+caller re-enters its own scopes in `init` or around `read`); reading a capture consults none of them. Several readers
+register new symbols in another order than one reader (the channels of a context, hence the requests of a reduction
+and their listing, are ordered differently); merged, reduced and series bytes and the report are the same for every
+reader count, and one reader keeps the sequential order. When `consume` returns early (an error), the readers stop
+after the item at hand and are joined.
+
+Two phases, the members and then the carrier of a fold when it lowers the bound:
+
+```rust
+let mut merge = BucketMerge::new(&settings);
+let (members_read, read) = read_in_order(&settings, members.len(),
+    || open_read_only(db_path),                       // per reader thread
+    |db, i| read_member(db, &members[i]),             // read + verify + admit -> (capture, admission)
+    |items| -> Result<()> {
+        for item in items { let (capture, admission) = item?; admissions.push(admission); merge.push(capture)?; }
+        Ok(()) });
+members_read?;
+let before = merge.exact_through_bound();             // between the phases: equal to the absorb loop's
+if fold_lowers(declared, before) { merge.push(fold_carrier()?)?; }
+let after = merge.exact_through_bound();
+let merged = merge.finish()?;                          // merged.capture, merged.report, merged.timings
+```
 
 ## 7. Test plan
 
