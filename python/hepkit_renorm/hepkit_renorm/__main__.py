@@ -4,10 +4,21 @@
 Standard Model with one family, the report; ``sm``: three families with general complex Yukawa matrices;
 ``toy_flavour``: a two-generation U(1) toy). The outputs (tree-level and renormalised model files, the order store,
 the order data, ``run_report.json`` / ``run_report.txt`` and ``<name>_summary.txt``; with ``--mass-basis`` also the
-models in the mass basis) are written to ``--output``. The exit status is 0 when the run finished and every check
-passed, 1 when a check failed, 2 when the run stopped with an error (the report says where) or the options were
-refused before any computation (also a loop back-end named by ``--loop-backend`` that is not registered, and
-``--gammaloop`` with a back-end other than ``gammaloop``).
+models in the mass basis; with ``--target`` above the order the insertion model of the next order and the run
+manifest) are written to ``--output``. The exit status is 0 when the run finished and every check passed, 1 when a
+check failed, 2 when the run stopped with an error (the report and ``run_manifest.json`` say where: also a refused
+class, a class selection that lacks a class a step needs, an undetermined constant) or the options were refused
+before any computation (a loop back-end named by ``--loop-backend`` that is not registered, ``--gammaloop`` with a
+back-end other than ``gammaloop``, an order the loop back-end does not reach, an order ``>= 2`` without
+``--classes``, ``--resume`` in a directory of another run), 3 when the run stopped on purpose at the end of the scope
+of its class selection (``"through": "readouts"``; partial results).
+
+The order loop (:mod:`hepkit_renorm.driver`, module docstring): ``--order l`` and ``--target T`` (default ``l``;
+``T > l`` writes the bookkeeping-B* remainders to the depth ``T - l`` and the insertion model), ``--bookkeeping``,
+``--classes`` (the class selection of every order ``>= 2``: ``all`` or a JSON file), ``--start-store`` (an order store
+of an earlier run), ``--resume`` (continue the run of the manifest in ``--output``), ``--coefficient-parameters``,
+``--fit-dimensions``, ``--fit-check-dimension`` (the fingerprint dimensions of the remainder fits and of their
+verification; recorded in the manifest).
 """
 
 from __future__ import annotations
@@ -17,14 +28,92 @@ import os
 import sys
 import time
 
-from .driver import LOOP_BACKEND_NAMES, OrderNotSupported, RunOptions, RunOptionsError, renormalise
+from .driver import MAX_ORDER, LOOP_BACKEND_NAMES, OrderNotSupported, RunOptions, RunOptionsError, renormalise
+
+
+def _dimensions(text: str) -> tuple[int, ...]:
+    """``--fit-dimensions``: comma-separated fingerprint dimensions, each an integer >= 5 (above the four
+    dimensions of the physical subspace), none twice."""
+    try:
+        dims = tuple(int(x) for x in text.split(","))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"comma-separated integers, got {text!r}") from exc
+    if not dims or any(d < 5 for d in dims) or len(set(dims)) != len(dims):
+        raise argparse.ArgumentTypeError(f"distinct dimensions >= 5, got {text!r}")
+    return dims
+
+
+def _dimension(text: str) -> int:
+    """``--fit-check-dimension``: one fingerprint dimension, an integer >= 5."""
+    try:
+        d = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"an integer, got {text!r}") from exc
+    if d < 5:
+        raise argparse.ArgumentTypeError(f"a dimension >= 5, got {text!r}")
+    return d
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m hepkit_renorm", description=__doc__.split("\n\n")[0])
     ap.add_argument("spec", help="specification file (.toml) or built-in model name (e.g. sm_one_family)")
     ap.add_argument("-o", "--output", default="renormalised", help="output directory (default: ./renormalised)")
-    ap.add_argument("-l", "--order", type=int, default=1, help="target loop order (default 1; only 1 is supported)")
+    ap.add_argument(
+        "-l",
+        "--order",
+        type=int,
+        default=1,
+        help=f"loop order of the run (default 1; at most {MAX_ORDER}; an order >= 2 needs a loop back-end whose "
+        "capabilities reach it and --classes)",
+    )
+    ap.add_argument(
+        "--target",
+        type=int,
+        default=None,
+        help="target order T >= --order (default: the order): the B* remainders of every order l < T are written to "
+        "the depth T - l, and the insertion model of the next order",
+    )
+    ap.add_argument(
+        "--bookkeeping",
+        choices=("B", "A"),
+        default="B",
+        help="B (the bookkeeping B*, default) or A (needs a back-end with exact finite parts at orders >= 2)",
+    )
+    ap.add_argument(
+        "--classes",
+        default=None,
+        metavar="all|FILE",
+        help="class selection of every order >= 2: 'all' or a JSON file (hepkit_renorm.driver, 'Class selection'); "
+        "required for such orders",
+    )
+    ap.add_argument(
+        "--fit-dimensions",
+        type=_dimensions,
+        default=None,
+        metavar="D[,D...]",
+        help="fingerprint dimensions of the remainder fits and of the order-l >= 2 fits (default: those of "
+        "hepkit_renorm.matching.FIT_DIMENSIONS, 6,8,10; each fit is verified two dimensions above them)",
+    )
+    ap.add_argument(
+        "--fit-check-dimension",
+        type=_dimension,
+        default=None,
+        metavar="D",
+        help="the dimension in which those fits are verified on independent samples, besides their own (default: two "
+        "above the highest fit dimension; the one-loop back-end is many times slower in D = 8 than in D = 6)",
+    )
+    ap.add_argument("--start-store", default=None, metavar="FILE", help="start from the order store of an earlier run")
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="continue the run whose manifest is in --output (the same run; the graph values come from the cache)",
+    )
+    ap.add_argument(
+        "--coefficient-parameters",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="write the models in the internal-parameter form (default: on when --target > 1 or --order >= 2)",
+    )
     ap.add_argument(
         "-j",
         "--processes",
@@ -103,6 +192,14 @@ def main(argv: list[str] | None = None) -> int:
         loop_backend=args.loop_backend,
         gammaloop=args.gammaloop,
         log=None if args.quiet else log,
+        target=args.target,
+        bookkeeping=args.bookkeeping,
+        classes=args.classes,
+        coefficient_parameters=args.coefficient_parameters,
+        start_store=args.start_store,
+        resume=args.resume,
+        fit_dimensions=args.fit_dimensions,
+        fit_check_dimension=args.fit_check_dimension,
     )
     try:
         result = renormalise(args.spec, opts)
@@ -113,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {type(exc).__name__}: {exc}\nsee {os.path.join(args.output, 'run_report.txt')}", file=sys.stderr)
         return 2
     print(result.report.text())
+    if result.report.status == "partial":
+        return 3
     return 0 if result.report.passed else 1
 
 
