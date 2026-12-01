@@ -662,6 +662,32 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
   `onto_masters = true`, the native reduction limits. The request runs inside a reduction-math timing span. A key
   the library does not cover (`PError::Uncovered`, `MissingOwner`) fails closed with an error that names the vakint
   integrals of the channel (family and line powers, e.g. `P2L(1,1,1,1,1)`) next to RustRed's owner class and key.
+- Request-level concurrency (`VakintSettings::p_request_concurrency`, `PRequestConcurrency`; default: one request
+  after another, as above). With `max_in_flight = K > 1` (and a Symbolica license) the requests of one
+  `reduce_folded_channels` call, and in stage d) the requests of every context of the capture as one list, run up to
+  `K` at once, each on its own thread with `threads_per_request` RustRed threads (default `n_cores / K`; the number
+  in flight is lowered so that `in flight × threads ≤ n_cores`). A memory budget `memory_budget_bytes` holds back the
+  next request while the resident memory plus `request_memory_bytes` (default `budget / K`) would exceed it (one
+  request always runs; running requests are never stopped, so the budget bounds admission, not the peak). Requests
+  start largest first (by their input entries and loop count) and their results are assembled in the fixed request
+  order: the values, captures, request statistics, digests and record texts equal the sequential run's for every
+  completion order (RustRed's results do not depend on its thread count). On a failure the requests after the first
+  failed one in request order are not started, the earlier ones finish, and that first error is returned, as on the
+  sequential path; requests after it may have run, which leaves only cache entries behind. With checkpoints, the
+  channel replay or the tangent-field sweep (`rustred_p_sweep`, which groups a call's channels by presentation) the
+  call stays sequential. A bucket job (`stages::run_bucket_directory` / `run_bucket_manifest`)
+  then also reads and parses its captures on `capture_readers` threads (default `n_cores`), at most four per reader
+  ahead of the merge, which still absorbs them one at a time in file order, and combines the parts of the merge that
+  grow with every capture (remnant value, dispositions, provenance) once at the end: the merged capture and the merge
+  report are the sequential ones. Parsing on several threads registers new symbols (e.g. spectator symbols) in
+  another order than a sequential read, so the channels of a context are ordered differently in memory and their
+  requests are sent, and listed in the statistics, in another order within the context, as after a sequential read
+  of the files in another order; values, written captures and series are unaffected. `capture_readers = 1` keeps the
+  sequential order. The per-request work counters (`rule_applications`, ...) depend on which request computed a
+  shared step of the in-memory step cache first, so they change with the execution order; values never do. `VAKINT_P_REQUEST_TRACE=<file>`
+  appends one JSON line per concurrent request (start, end, threads, calling-thread CPU, resident memory) and per
+  merge (wall, absorb seconds): diagnostics only. `stage_bucket` exposes the setting as `--requests-in-flight K
+  [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]`.
 - The result is `(εG(1,1))^-L Σ c·I_M(x)` at `Q² = 1` (plan convention C3), which is exactly `reduced =
   (-1)^(Σa+r)·C_G`: the part's Wick sign `(-1)^(Σa+r)` belongs to the Forcer path only and is never applied again.
   Terms are rendered as `Σ coefficient(d = 4-2ε) · Π PGamma(m)^e · (1 | PMaster(name))` (convention C4), where

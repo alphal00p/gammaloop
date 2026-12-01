@@ -4522,3 +4522,297 @@ fn partition_after_a_depth_lowered_merge_keeps_each_loop_count_bound() {
     }
     assert_eq_exact("parts after a depth-lowered merge", &whole, &recombined);
 }
+
+/// The settings of a concurrent run: `requests` in flight, one RustRed
+/// thread each.
+fn concurrent(settings: &VakintSettings, requests: usize) -> VakintSettings {
+    VakintSettings {
+        n_cores: requests,
+        p_request_concurrency: crate::PRequestConcurrency::in_flight(requests),
+        ..settings.clone()
+    }
+}
+
+/// The request statistics of a stage-d call without its clocks and
+/// RustRed's work counters (which depend on the order in which requests
+/// share the step cache).
+fn request_records(stats: &ReduceStats) -> Vec<String> {
+    stats
+        .per_request
+        .iter()
+        .map(|request| {
+            let mut request = request.clone();
+            request.seconds = 0.0;
+            request.cache_hits = 0;
+            request.rule_applications = 0;
+            request.cached_integrals = 0;
+            request.cached_coefficient_terms = 0;
+            request.cached_coefficient_bytes = 0;
+            format!("{request:?}")
+        })
+        .collect()
+}
+
+/// Request-level concurrency ([`crate::PRequestConcurrency`]): with four
+/// requests in flight, every lowered fixture's stage d) gives a reduced
+/// capture written byte for byte as the sequential one (the request records
+/// in the same order, the same counters but RustRed's work counters), its stage e) the same
+/// series text, and the inline reduction of its channels the same values in
+/// the same order. Exercised only with a Symbolica license (without one the
+/// plan is sequential and the comparison is trivial).
+#[test]
+fn concurrent_requests_equal_the_sequential_run() {
+    let licensed = symbolica::license::LicenseManager::max_threads(4) >= 4;
+    let mut concurrent_calls = 0;
+    for (name, settings, _, capture) in lowered_fixtures() {
+        let parallel = concurrent(&settings, 4);
+        let requests = capture
+            .groups
+            .values()
+            .map(|group| group.folded.len())
+            .sum::<usize>();
+        let planned = crate::rustred_evaluation::p_concurrency::plan(&parallel, requests).is_some();
+        assert_eq!(planned, licensed && requests >= 2, "{name}");
+        concurrent_calls += usize::from(planned);
+        let sequential = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default());
+        let concurrent = reduce(&VAKINT, &parallel, &capture, &ReduceOptions::default());
+        let ((sequential, sequential_stats), (concurrent, concurrent_stats)) =
+            match (sequential, concurrent) {
+                (Ok(sequential), Ok(concurrent)) => (sequential, concurrent),
+                (Err(sequential), Err(concurrent)) => {
+                    assert_eq!(sequential.to_string(), concurrent.to_string(), "{name}");
+                    continue;
+                }
+                (sequential, concurrent) => panic!(
+                    "{name}: sequential {:?} / concurrent {:?}",
+                    sequential.err(),
+                    concurrent.err()
+                ),
+            };
+        let bytes = |capture: &ReducedCapture| {
+            let mut bytes = Vec::new();
+            capture.write(&mut bytes).unwrap();
+            bytes
+        };
+        assert_eq!(bytes(&sequential), bytes(&concurrent), "{name}");
+        assert_eq!(sequential.fingerprint(), concurrent.fingerprint(), "{name}");
+        assert_eq!(
+            request_records(&sequential_stats),
+            request_records(&concurrent_stats),
+            "{name}"
+        );
+        assert_eq!(
+            (
+                sequential_stats.channels,
+                sequential_stats.empty_channels,
+                sequential_stats.requests,
+                sequential_stats.input_pairs,
+                sequential_stats.output_terms,
+                &sequential_stats.p_route,
+            ),
+            (
+                concurrent_stats.channels,
+                concurrent_stats.empty_channels,
+                concurrent_stats.requests,
+                concurrent_stats.input_pairs,
+                concurrent_stats.output_terms,
+                &concurrent_stats.p_route,
+            ),
+            "{name}"
+        );
+        if let Some(order) = capture.exact_through_bound() {
+            let options = FinalizeOptions::new(order);
+            let series = |settings: &VakintSettings, reduced: &ReducedCapture| {
+                finalize(&VAKINT, settings, reduced, &options)
+                    .map(|(series, _)| series.write_text())
+                    .map_err(|error| error.to_string())
+            };
+            assert_eq!(
+                series(&settings, &sequential),
+                series(&parallel, &concurrent),
+                "{name}"
+            );
+        }
+        for folded in capture.groups.values().map(|group| &group.folded) {
+            let sequential = inline_reduced(&VAKINT, &settings, folded).map_err(|e| e.to_string());
+            let concurrent = inline_reduced(&VAKINT, &parallel, folded).map_err(|e| e.to_string());
+            assert_eq!(sequential, concurrent, "{name}: inline");
+        }
+    }
+    if licensed {
+        assert!(concurrent_calls > 0, "no fixture has two requests");
+    }
+}
+
+/// A bucket directory job with four requests in flight (the captures also
+/// read on four threads ahead of the merge) publishes the same reduced
+/// capture and series bytes, the same merge report and request records as
+/// the sequential job (here no capture introduces a new symbol, so the
+/// request order is the sequential one).
+#[test]
+fn concurrent_bucket_job_publishes_the_same_bytes() {
+    let base = rustred(4, LoopNormalizationFactor::MSbar);
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    let mut captures = Vec::new();
+    for (name, inputs) in direct_fixtures()
+        .into_iter()
+        .filter(|(_, fixture, ..)| {
+            fixture.integral_normalization_factor == settings.integral_normalization_factor
+                && fixture.number_of_terms_in_epsilon_expansion
+                    == settings.number_of_terms_in_epsilon_expansion
+        })
+        .map(|(name, _, inputs, _)| (name, inputs))
+    {
+        let Ok((capture, _)) = lower(
+            &VAKINT,
+            &settings,
+            StageInput::Direct(&inputs),
+            &LowerOptions::default(),
+        ) else {
+            continue;
+        };
+        captures.push((name, capture));
+    }
+    let (_, _, boundary, _) = boundary_fixtures()
+        .into_iter()
+        .find(|(name, ..)| name.starts_with(":1583"))
+        .unwrap();
+    captures.push((
+        "boundary".to_owned(),
+        lowered(
+            &settings,
+            StageInput::Boundary(&boundary, BoundaryOptions::default()),
+            "boundary",
+        ),
+    ));
+    assert!(captures.len() >= 2);
+    for (index, (_, capture)) in captures.iter().enumerate() {
+        std::fs::write(input.join(format!("c{index:03}.lowered.vks")), written(capture)).unwrap();
+    }
+    let (merged, _) =
+        LoweredCapture::merge_all(captures.iter().map(|(_, capture)| capture.clone())).unwrap();
+    let options = FinalizeOptions::new(merged.exact_through_bound().unwrap());
+    let run = |base: &VakintSettings, output: &std::path::Path| {
+        let stats = run_bucket_directory(
+            &VAKINT,
+            base,
+            &input,
+            output,
+            "bucket",
+            &ReduceOptions::default(),
+            &options,
+        )
+        .unwrap();
+        let read = |file: &str| std::fs::read(output.join("bucket.current").join(file)).unwrap();
+        (stats, read("bucket.reduced.vks"), read("bucket.series.txt"))
+    };
+    let (sequential, sequential_reduced, sequential_series) =
+        run(&base, &directory.path().join("sequential"));
+    let (concurrent, concurrent_reduced, concurrent_series) =
+        run(&concurrent(&base, 4), &directory.path().join("concurrent"));
+    assert_eq!(sequential_reduced, concurrent_reduced);
+    assert_eq!(sequential_series, concurrent_series);
+    assert_eq!(sequential.reduced_fingerprint, concurrent.reduced_fingerprint);
+    assert_eq!(sequential.series_digest, concurrent.series_digest);
+    assert_eq!(
+        serde_json::to_string(&sequential.merge).unwrap(),
+        serde_json::to_string(&concurrent.merge).unwrap()
+    );
+    assert_eq!(sequential.lowered, concurrent.lowered);
+    assert_eq!(
+        request_records(&sequential.reduce),
+        request_records(&concurrent.reduce)
+    );
+}
+
+/// The deferred bucket merge (used with request-level concurrency on)
+/// gives the merged capture, byte for byte, and the report of the
+/// step-by-step merge: captures with remnants, overlapping and cancelling
+/// rows (scaled copies), provenance keys that stay equal, diverge late, or
+/// carry unsorted `;` lists, in two merge orders.
+#[test]
+fn deferred_merge_equals_the_step_by_step_merge() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let mut bases = Vec::new();
+    for (_, fixture, inputs, _) in direct_fixtures() {
+        if fixture.integral_normalization_factor != settings.integral_normalization_factor
+            || fixture.number_of_terms_in_epsilon_expansion
+                != settings.number_of_terms_in_epsilon_expansion
+        {
+            continue;
+        }
+        if let Ok((capture, _)) = lower(
+            &VAKINT,
+            &settings,
+            StageInput::Direct(&inputs),
+            &LowerOptions::default(),
+        ) {
+            bases.push(capture);
+        }
+    }
+    let (_, _, boundary, _) = boundary_fixtures()
+        .into_iter()
+        .find(|(name, ..)| name.starts_with(":1583"))
+        .unwrap();
+    bases.push(lowered(
+        &settings,
+        StageInput::Boundary(&boundary, BoundaryOptions::default()),
+        "boundary",
+    ));
+    assert!(bases.len() >= 2);
+    let mut captures = Vec::new();
+    for round in 0..4 {
+        for (index, base) in bases.iter().enumerate() {
+            let mut capture = base.clone();
+            let factor = match (round + index) % 4 {
+                0 => Rational::from(1i64),
+                1 => Rational::from(-1i64),
+                2 => Rational::from((3i64, 7i64)),
+                _ => Rational::from(2i64),
+            };
+            capture.scale(&factor).unwrap();
+            let provenance = &mut capture.header.provenance;
+            provenance.insert("idx".to_owned(), format!("{}", round * 100 + index));
+            provenance.insert("level".to_owned(), "5".to_owned());
+            provenance.insert(
+                "late".to_owned(),
+                if round == 3 && index == 1 { "x;b" } else { "b;a" }.to_owned(),
+            );
+            if index % 2 == 1 {
+                provenance.insert("odd".to_owned(), format!("o{round}"));
+            }
+            captures.push(capture);
+        }
+    }
+    for order in [captures.clone(), captures.iter().rev().cloned().collect()] {
+        let step = merge_stream_with(order.clone().into_iter().map(Ok), false).unwrap();
+        for shards in [1, 2, 3, 7] {
+            let deferred = merge_stream_in(order.clone().into_iter().map(Ok), true, shards).unwrap();
+            assert_eq!(written(&step.0), written(&deferred.0), "{shards} shards");
+            assert_eq!(step.0.fingerprint(), deferred.0.fingerprint());
+            assert_eq!(step.0.groups, deferred.0.groups, "{shards} shards");
+            assert_eq!(step.0.remnant, deferred.0.remnant, "{shards} shards");
+            assert_eq!(step.0.header.provenance, deferred.0.header.provenance);
+            assert_eq!(step.1, deferred.1, "{shards} shards");
+            assert_eq!(step.2, deferred.2);
+        }
+    }
+    // One capture: nothing absorbed, nothing combined.
+    for shards in [1, 3] {
+        let single =
+            merge_stream_in(std::iter::once(Ok(captures[1].clone())), true, shards).unwrap();
+        assert_eq!(written(&single.0), written(&captures[1]));
+    }
+    // An error in the stream is returned (here: the second capture).
+    for shards in [1, 3] {
+        let failed = merge_stream_in(
+            [Ok(captures[0].clone()), Err(StageError::Invalid("test".to_owned()))].into_iter(),
+            true,
+            shards,
+        );
+        assert!(matches!(failed, Err(StageError::Invalid(text)) if text == "test"));
+    }
+}

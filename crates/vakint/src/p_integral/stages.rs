@@ -1097,6 +1097,13 @@ impl StageHeader {
     /// Merge `other` into this header: remnant modes combined
     /// ([`Self::combined_remnant_mode`]), provenance united, origin `merged`.
     fn merge_from(&mut self, other: &Self) -> Result<(), StageError> {
+        self.merge_fields(other)?;
+        merge_provenance(&mut self.provenance, &other.provenance);
+        Ok(())
+    }
+
+    /// [`Self::merge_from`] without the provenance.
+    fn merge_fields(&mut self, other: &Self) -> Result<(), StageError> {
         self.check_tensors(other)?;
         for (name, tensor) in &other.tensors {
             self.tensors.insert(name.clone(), tensor.clone());
@@ -1108,7 +1115,6 @@ impl StageHeader {
         self.remnant_mode = self.combined_remnant_mode(other)?;
         self.input_validity = weaker_inputs(&self.input_validity, &other.input_validity);
         self.vakint = merged_versions(&self.vakint, &other.vakint);
-        merge_provenance(&mut self.provenance, &other.provenance);
         self.origin = "merged".to_owned();
         Ok(())
     }
@@ -2011,6 +2017,18 @@ impl Remnant {
         debug_assert!(self.check_counts().is_ok(), "{:?}", self.check_counts());
     }
 
+    /// [`Self::absorb`] in a deferred bucket merge ([`DeferredMerge`]): the
+    /// value is collected into `values`, the dispositions are appended
+    /// unsorted.
+    fn absorb_deferred(&mut self, other: Remnant, values: &mut Vec<Atom>) {
+        values.push(other.value);
+        self.exact_through = min_order(self.exact_through, other.exact_through);
+        for (reason, count) in other.counts {
+            *self.counts.entry(reason).or_default() += count;
+        }
+        self.dispositions.extend(other.dispositions);
+    }
+
     /// The A6 invariant of a remnant: `counts[r]` is the number of
     /// `Remnant(r)` dispositions for every reason, no count is zero, and no
     /// disposition is a `Rows` leaf. `Err` names the first violation.
@@ -2149,6 +2167,63 @@ impl LoweredCapture {
         self.remnant.absorb(remnant);
         self.header.merge_from(&header)?;
         report.rows_out = self.size().rows;
+        report.cancelled = report.rows_in - report.rows_out - overlaps;
+        Ok(report)
+    }
+
+    /// [`Self::absorb`] inside a bucket merge that combines the parts whose
+    /// cost grows with every capture merged once at the end
+    /// ([`DeferredMerge::finish`]): the remnant value is collected instead of
+    /// summed and expanded, the dispositions are appended unsorted, the
+    /// provenance values are collected per key, and rows are counted without
+    /// the other sizes. Everything else, and the report, is exactly
+    /// [`Self::absorb`]'s; after [`DeferredMerge::finish`] the capture equals
+    /// the step-by-step merge.
+    fn absorb_deferred(
+        &mut self,
+        other: LoweredCapture,
+        pending: &mut DeferredMerge,
+    ) -> Result<MergeReport, StageError> {
+        self.header.check_compatible(&other.header)?;
+        let left_rows = row_count(&self.groups);
+        let right_rows = row_count(&other.groups);
+        let LoweredCapture {
+            header,
+            groups,
+            remnant,
+        } = other;
+        let mut report = MergeReport {
+            rows_in: left_rows + right_rows,
+            contexts_only_left: self
+                .groups
+                .keys()
+                .filter(|context| !groups.contains_key(*context))
+                .count(),
+            ..MergeReport::default()
+        };
+        let mut overlaps = 0;
+        for (context, group) in groups {
+            match self.groups.entry(context) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    report.contexts_only_right += 1;
+                    entry.insert(group);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let (lowered, common) = absorb_group(entry.get_mut(), group);
+                    report.depth_lowered += usize::from(lowered);
+                    overlaps += common;
+                }
+            }
+        }
+        prune(&mut self.groups, false);
+        pending.absorbed = true;
+        self.remnant.absorb_deferred(remnant, &mut pending.remnant_values);
+        self.header.merge_fields(&header)?;
+        pending.provenance(&self.header.provenance, &header.provenance);
+        for (key, value) in header.provenance {
+            self.header.provenance.entry(key).or_insert(value);
+        }
+        report.rows_out = row_count(&self.groups);
         report.cancelled = report.rows_in - report.rows_out - overlaps;
         Ok(report)
     }
@@ -2401,12 +2476,315 @@ impl LoweredCapture {
     }
 }
 
+/// The rows of the groups ([`CaptureSize::rows`] alone).
+fn row_count(groups: &BTreeMap<TerminalContext, LoweredGroup>) -> usize {
+    groups
+        .values()
+        .flat_map(|group| group.folded.values())
+        .flat_map(|inputs| inputs.by_basis.values())
+        .map(BTreeMap::len)
+        .sum()
+}
+
+/// The parts of a bucket merge ([`LoweredCapture::absorb_deferred`]) that
+/// the step-by-step merge recomputes at every capture, collected and
+/// combined once by [`Self::finish`]. Equal to the step-by-step merge:
+/// the remnant value is the expanded sum of all values (each step expands
+/// the sum so far: the same canonical sum), the dispositions are the stable
+/// sort of all of them in merge order (each step sorts the sorted list with
+/// the new ones appended), and a provenance key keeps its first value while
+/// every later value equals it, else becomes the sorted union of the
+/// `;`-separated parts of all its values (once a step has taken the union,
+/// every later step takes the union again: [`merge_provenance`]).
+#[derive(Default)]
+struct DeferredMerge {
+    absorbed: bool,
+    remnant_values: Vec<Atom>,
+    /// Per provenance key that diverged: the parts of all its values.
+    provenance: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl DeferredMerge {
+    /// Record the provenance `other` merged into `present` (before `present`
+    /// takes the keys it does not have).
+    fn provenance(
+        &mut self,
+        present: &BTreeMap<String, String>,
+        other: &BTreeMap<String, String>,
+    ) {
+        for (key, value) in other {
+            let Some(first) = present.get(key) else {
+                continue;
+            };
+            match self.provenance.get_mut(key) {
+                Some(parts) => parts.extend(value.split(';').map(str::to_owned)),
+                None if first != value => {
+                    self.provenance.insert(
+                        key.clone(),
+                        first
+                            .split(';')
+                            .chain(value.split(';'))
+                            .map(str::to_owned)
+                            .collect(),
+                    );
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Combine the collected parts into `merged`.
+    fn finish(self, merged: &mut LoweredCapture) {
+        if !self.absorbed {
+            return;
+        }
+        let remnant = &mut merged.remnant;
+        let value = std::mem::replace(&mut remnant.value, Atom::Zero);
+        remnant.value =
+            Atom::add_many(std::iter::once(&value).chain(self.remnant_values.iter())).expand();
+        remnant.dispositions.sort();
+        debug_assert!(remnant.check_counts().is_ok(), "{:?}", remnant.check_counts());
+        for (key, parts) in self.provenance {
+            merged
+                .header
+                .provenance
+                .insert(key, parts.into_iter().collect::<Vec<_>>().join(";"));
+        }
+    }
+}
+
+/// One message to a shard of [`merge_stream_sharded`]: the inputs of the
+/// channel with this id, set as they are (the channel of a context new to the
+/// merge, inserted whole as [`LoweredCapture::absorb`] inserts it) or added
+/// ([`super::massive::absorb_folded_inputs`]).
+enum ShardInput {
+    Set(usize, FoldedInputs),
+    Absorb(usize, FoldedInputs),
+}
+
+/// The deferred merge ([`merge_stream_with`]) with the rows of every channel
+/// merged on one of `shards` threads. The calling thread keeps the merged
+/// capture without rows (every channel's inputs empty) and applies to it
+/// exactly what [`LoweredCapture::absorb_deferred`] does, which needs the
+/// channels but not their rows ([`absorb_group`] on the row-free group,
+/// [`prune`], remnant, header, report); the rows of a channel go, in
+/// capture order, to the one shard that owns the channel, which adds them as
+/// [`absorb_group`] does and counts the keys already present. Every channel
+/// therefore receives the same additions in the same order as in the
+/// step-by-step merge; empty bases are dropped once at the end instead of
+/// after every capture (a basis emptied and filled again ends with the same
+/// rows). The report is the step-by-step one: `cancelled` summed over the
+/// steps telescopes to the rows in, minus the rows out, minus the keys found
+/// present.
+fn merge_stream_sharded(
+    mut captures: impl Iterator<Item = Result<LoweredCapture, StageError>>,
+    shards: usize,
+) -> Result<(LoweredCapture, MergeReport, usize), StageError> {
+    let Some(first) = captures.next() else {
+        return Err(StageError::Invalid("empty bucket".to_owned()));
+    };
+    let mut merged = first?;
+    let started = Instant::now();
+    let mut coordinating = std::time::Duration::ZERO;
+    let mut report = MergeReport {
+        rows_in: row_count(&merged.groups),
+        ..MergeReport::default()
+    };
+    let mut count = 1;
+    let mut pending = DeferredMerge::default();
+    // The channel ids of every context (a channel's shard is `id % shards`).
+    let mut ids = BTreeMap::<TerminalContext, BTreeMap<Channel, usize>>::new();
+    let mut next_id = 0usize;
+    let (overlaps, mut rows) = std::thread::scope(|scope| -> Result<_, StageError> {
+        let mut senders = Vec::with_capacity(shards);
+        let mut handles = Vec::with_capacity(shards);
+        for _ in 0..shards {
+            let (sender, receiver) = std::sync::mpsc::sync_channel::<ShardInput>(256);
+            senders.push(sender);
+            handles.push(
+                std::thread::Builder::new()
+                    .name("vakint-merge-shard".to_owned())
+                    .spawn_scoped(scope, move || {
+                        let mut channels = BTreeMap::<usize, FoldedInputs>::new();
+                        let mut overlaps = 0usize;
+                        for message in receiver {
+                            match message {
+                                ShardInput::Set(id, inputs) => {
+                                    channels.insert(id, inputs);
+                                }
+                                ShardInput::Absorb(id, inputs) => {
+                                    let target = channels.entry(id).or_default();
+                                    for (basis, keys) in &inputs.by_basis {
+                                        if let Some(present) = target.by_basis.get(basis) {
+                                            overlaps += keys
+                                                .keys()
+                                                .filter(|key| present.contains_key(*key))
+                                                .count();
+                                        }
+                                    }
+                                    super::massive::absorb_folded_inputs(target, inputs);
+                                }
+                            }
+                        }
+                        (channels, overlaps)
+                    })
+                    .expect("spawn a merge shard"),
+            );
+        }
+        let send = |message: ShardInput| {
+            let id = match &message {
+                ShardInput::Set(id, _) | ShardInput::Absorb(id, _) => *id,
+            };
+            // A shard only stops by a panic, raised below at its join.
+            let _ = senders[id % shards].send(message);
+        };
+        // The first capture: every channel's inputs to its shard, as they are.
+        for (context, group) in &mut merged.groups {
+            let channel_ids = ids.entry(context.clone()).or_default();
+            for (channel, inputs) in &mut group.folded {
+                let id = next_id;
+                next_id += 1;
+                channel_ids.insert(channel.clone(), id);
+                send(ShardInput::Set(id, std::mem::take(inputs)));
+            }
+        }
+        let mut outcome = Ok(());
+        for capture in captures.by_ref() {
+            let capture = match capture {
+                Ok(capture) => capture,
+                Err(error) => {
+                    outcome = Err(error);
+                    break;
+                }
+            };
+            let clock = Instant::now();
+            if let Err(error) = merged.header.check_compatible(&capture.header) {
+                outcome = Err(error);
+                break;
+            }
+            report.rows_in += row_count(&capture.groups);
+            let LoweredCapture {
+                header,
+                groups,
+                remnant,
+            } = capture;
+            report.contexts_only_left += merged
+                .groups
+                .keys()
+                .filter(|context| !groups.contains_key(*context))
+                .count();
+            for (context, mut group) in groups {
+                let folded = std::mem::take(&mut group.folded);
+                group.folded = folded
+                    .keys()
+                    .map(|channel| (channel.clone(), FoldedInputs::default()))
+                    .collect();
+                let channel_ids = ids.entry(context.clone()).or_default();
+                match merged.groups.entry(context) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        report.contexts_only_right += 1;
+                        entry.insert(group);
+                        for (channel, inputs) in folded {
+                            let id = next_id;
+                            next_id += 1;
+                            channel_ids.insert(channel, id);
+                            send(ShardInput::Set(id, inputs));
+                        }
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        let (lowered, _) = absorb_group(entry.get_mut(), group);
+                        report.depth_lowered += usize::from(lowered);
+                        for (channel, inputs) in folded {
+                            let id = *channel_ids.entry(channel).or_insert_with(|| {
+                                next_id += 1;
+                                next_id - 1
+                            });
+                            send(ShardInput::Absorb(id, inputs));
+                        }
+                    }
+                }
+            }
+            prune(&mut merged.groups, false);
+            ids.retain(|context, _| merged.groups.contains_key(context));
+            pending.absorbed = true;
+            merged
+                .remnant
+                .absorb_deferred(remnant, &mut pending.remnant_values);
+            if let Err(error) = merged.header.merge_fields(&header) {
+                outcome = Err(error);
+                break;
+            }
+            pending.provenance(&merged.header.provenance, &header.provenance);
+            for (key, value) in header.provenance {
+                merged.header.provenance.entry(key).or_insert(value);
+            }
+            count += 1;
+            coordinating += clock.elapsed();
+        }
+        drop(senders);
+        let mut overlaps = 0;
+        let mut rows = BTreeMap::new();
+        for handle in handles {
+            match handle.join() {
+                Ok((channels, found)) => {
+                    overlaps += found;
+                    rows.extend(channels);
+                }
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
+        outcome.map(|()| (overlaps, rows))
+    })?;
+    for (context, group) in &mut merged.groups {
+        let channel_ids = &ids[context];
+        for (channel, inputs) in &mut group.folded {
+            *inputs = rows.remove(&channel_ids[channel]).unwrap_or_default();
+        }
+    }
+    prune(&mut merged.groups, false);
+    pending.finish(&mut merged);
+    report.rows_out = merged.size().rows;
+    report.cancelled = report.rows_in - report.rows_out - overlaps;
+    crate::rustred_evaluation::p_concurrency::trace_line(&serde_json::json!({
+        "call": "merge",
+        "captures": count,
+        "shards": shards,
+        "wall": started.elapsed().as_secs_f64(),
+        "coordinating": coordinating.as_secs_f64(),
+    }));
+    Ok((merged, report, count))
+}
+
 /// Merge a stream of captures into the first, one at a time (the memory peak
 /// is the merged capture plus one). Returns the merge, the summed report and
 /// the number of captures; `Invalid("empty bucket")` for none.
 fn merge_stream(
-    mut captures: impl Iterator<Item = Result<LoweredCapture, StageError>>,
+    captures: impl Iterator<Item = Result<LoweredCapture, StageError>>,
 ) -> Result<(LoweredCapture, MergeReport, usize), StageError> {
+    merge_stream_with(captures, false)
+}
+
+/// [`merge_stream`]; `deferred`: each capture is absorbed by
+/// [`LoweredCapture::absorb_deferred`] and the parts whose cost grows with
+/// every capture merged (remnant value, dispositions, provenance) are
+/// combined once at the end ([`DeferredMerge`]), with the same merged
+/// capture and report as the step-by-step merge.
+fn merge_stream_with(
+    captures: impl Iterator<Item = Result<LoweredCapture, StageError>>,
+    deferred: bool,
+) -> Result<(LoweredCapture, MergeReport, usize), StageError> {
+    merge_stream_in(captures, deferred, 1)
+}
+
+/// [`merge_stream_with`]; deferred with `shards > 1`: [`merge_stream_sharded`].
+fn merge_stream_in(
+    mut captures: impl Iterator<Item = Result<LoweredCapture, StageError>>,
+    deferred: bool,
+    shards: usize,
+) -> Result<(LoweredCapture, MergeReport, usize), StageError> {
+    if deferred && shards > 1 {
+        return merge_stream_sharded(captures, shards);
+    }
     let Some(first) = captures.next() else {
         return Err(StageError::Invalid("empty bucket".to_owned()));
     };
@@ -2416,10 +2794,23 @@ fn merge_stream(
         ..MergeReport::default()
     };
     let mut count = 1;
+    let started = Instant::now();
+    let mut absorbing = std::time::Duration::ZERO;
+    let mut pending = deferred.then(DeferredMerge::default);
     for capture in captures {
         let capture = capture?;
-        let rows = capture.size().rows;
-        let step = merged.absorb(capture)?;
+        let absorb = Instant::now();
+        let (rows, step) = match pending.as_mut() {
+            None => {
+                let rows = capture.size().rows;
+                (rows, merged.absorb(capture)?)
+            }
+            Some(pending) => {
+                let rows = row_count(&capture.groups);
+                (rows, merged.absorb_deferred(capture, pending)?)
+            }
+        };
+        absorbing += absorb.elapsed();
         report.rows_in += rows;
         report.cancelled += step.cancelled;
         report.depth_lowered += step.depth_lowered;
@@ -2427,7 +2818,16 @@ fn merge_stream(
         report.contexts_only_right += step.contexts_only_right;
         count += 1;
     }
+    if let Some(pending) = pending {
+        pending.finish(&mut merged);
+    }
     report.rows_out = merged.size().rows;
+    crate::rustred_evaluation::p_concurrency::trace_line(&serde_json::json!({
+        "call": "merge",
+        "captures": count,
+        "wall": started.elapsed().as_secs_f64(),
+        "absorb": absorbing.as_secs_f64(),
+    }));
     Ok((merged, report, count))
 }
 
@@ -3852,16 +4252,38 @@ pub fn reduce(
     {
         let _timing = crate::timing::reduce();
         crate::rustred_evaluation::p_relations::install(settings, handle.relations_root.as_deref());
+        // Request-level concurrency (off by default): every channel of every
+        // context reduced concurrently, the results taken below in context
+        // and channel order, as the sequential loop makes them.
+        let requests_total = input.groups.values().map(|group| group.folded.len()).sum();
+        let mut concurrent = match crate::rustred_evaluation::p_concurrency::request_plan(settings, requests_total) {
+            Some(plan) => Some(
+                rr::reduce_folded_groups_captured(
+                    vakint,
+                    settings,
+                    &handle,
+                    &input.groups.values().map(|group| &group.folded).collect::<Vec<_>>(),
+                    &plan,
+                )?
+                .into_iter(),
+            ),
+            None => None,
+        };
         for (index, (context, group)) in input.groups.iter().enumerate() {
-            let mut requests = Vec::new();
-            let reduced = rr::reduce_folded_channels_captured(
-                vakint,
-                settings,
-                &handle,
-                group.folded.clone(),
-                &mut requests,
-            )?;
-            let last = rr::last_stats();
+            let (reduced, requests, last) = match concurrent.as_mut() {
+                Some(results) => results.next().expect("one result per context"),
+                None => {
+                    let mut requests = Vec::new();
+                    let reduced = rr::reduce_folded_channels_captured(
+                        vakint,
+                        settings,
+                        &handle,
+                        group.folded.clone(),
+                        &mut requests,
+                    )?;
+                    (reduced, requests, rr::last_stats())
+                }
+            };
             stats.prepare_seconds += last.prepare_seconds;
             stats.library_seconds += last.library_seconds;
             stats.channels += group.folded.len();
@@ -4290,7 +4712,15 @@ pub fn reduce_and_finalize_bucket(
 ) -> Result<BucketOutput, StageError> {
     let job = ResourceProbe::start();
     let merging = ResourceProbe::start();
-    let (merged, merge, captures) = merge_stream(captures.into_iter())?;
+    // Request-level concurrency on (not the default): the merge combines its
+    // growing parts once at the end (the same merged capture and report).
+    let deferred = crate::rustred_evaluation::p_concurrency::plan(settings, usize::MAX).is_some();
+    let shards = if deferred {
+        crate::rustred_evaluation::p_concurrency::merge_shards(settings)
+    } else {
+        1
+    };
+    let (merged, merge, captures) = merge_stream_in(captures.into_iter(), deferred, shards)?;
     let merge_resources = merging.finish();
     finalize_options.check_inputs(&merged.header)?;
     // Refuse a depth the merged capture cannot meet before any reduction
@@ -4583,15 +5013,36 @@ fn run_bucket_inputs(
         .ok_or_else(|| StageError::Invalid("empty bucket".to_owned()))?;
     let first = read_bucket_input(vakint, first)?;
     let settings = first.header().bucket_settings(base)?;
-    let captures =
-        std::iter::once(Ok(first)).chain(rest.iter().map(|input| read_bucket_input(vakint, input)));
-    let output = reduce_and_finalize_bucket(
-        vakint,
-        &settings,
-        captures,
-        reduce_options,
-        finalize_options,
-    )?;
+    // Request-level concurrency (off by default): the inputs are also read
+    // and parsed on `capture_readers` threads ahead of the merge, which still
+    // absorbs them one at a time in this order (the merge and its report are
+    // those of the sequential reading).
+    let readers = crate::rustred_evaluation::p_concurrency::capture_readers(&settings, rest.len());
+    let output = if readers > 1 {
+        let read = |index: usize| read_bucket_input(vakint, &rest[index]);
+        std::thread::scope(|scope| {
+            let captures = std::iter::once(Ok(first)).chain(
+                crate::rustred_evaluation::p_concurrency::OrderedReader::spawn(
+                    scope,
+                    rest.len(),
+                    readers,
+                    4 * readers,
+                    &read,
+                ),
+            );
+            reduce_and_finalize_bucket(vakint, &settings, captures, reduce_options, finalize_options)
+        })?
+    } else {
+        let captures = std::iter::once(Ok(first))
+            .chain(rest.iter().map(|input| read_bucket_input(vakint, input)));
+        reduce_and_finalize_bucket(
+            vakint,
+            &settings,
+            captures,
+            reduce_options,
+            finalize_options,
+        )?
+    };
     let mut reduced = Vec::new();
     output.reduced.write(&mut reduced)?;
     let series = output.series.write_text();
