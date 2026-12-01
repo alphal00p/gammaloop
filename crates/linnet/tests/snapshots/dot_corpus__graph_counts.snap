@@ -1,5 +1,6 @@
 ---
 source: crates/linnet/tests/dot_corpus.rs
+assertion_line: 143
 expression: counts
 ---
 crates/linnest/examples/gl303.dot 7/13/21
@@ -746,12 +747,17 @@ tests/resources/graphs/isopod.dot 10/12/24
 tests/resources/graphs/ladder_4loop.dot 14/17/34
 tests/resources/graphs/lbl_box.dot 8/8/16
 tests/resources/graphs/local_consecutive_soft_scalar_bubbles.dot 4/7/12
+tests/resources/graphs/local_disjoint_os_top_self_energies.dot 4/7/12
 tests/resources/graphs/local_ir_child_muv_parent_rejected.dot 4/7/12
 tests/resources/graphs/local_ir_dod2_scalar_spectacles.dot 4/7/12
 tests/resources/graphs/local_ir_gluon_self_energy.dot 2/4/6
 tests/resources/graphs/local_ir_quark_self_energy.dot 2/4/6
 tests/resources/graphs/local_nested_soft_top_self_energy.dot 4/7/12
+tests/resources/graphs/local_os_native_gl1_self_energy.dot 4/7/12
+tests/resources/graphs/local_os_native_gl2_self_energy.dot 4/7/12
+tests/resources/graphs/local_os_three_loop_top_self_energy.dot 6/10/18
 tests/resources/graphs/local_os_top_self_energy.dot 2/4/6
+tests/resources/graphs/local_soft_gluon_in_top_self_energy.dot 4/7/12
 tests/resources/graphs/ltd_topology_c.dot 14/15/30
 tests/resources/graphs/ltd_topology_f.dot 7/9/18
 tests/resources/graphs/ltd_topology_f_double.dot 5/9/16 5/9/16
