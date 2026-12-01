@@ -190,8 +190,17 @@ insertion evaluator and, through it, the Δ store key their values on that
 text), so settings texts and every cache key derived from them are unchanged;
 a non-default scheme is named in both. `bmhv` (BMHV, with the evanescent tag) is
 accepted by the settings but its kernel is not implemented: the orchestrator
-entry points refuse it with a named `LorentzError`, as do R\* and the complete
-counterterm cache, whose slot identity maps every Lorentz slot to $d$. Under a
+entry points refuse it with a named `LorentzError` (each text names the scheme
+and `generation.uv.lorentz_scheme`). Every entry that supports only the
+conventional scheme refuses it with `LorentzError::NeedsConventional` before it
+computes, looks up, counts or stores anything: R\* (each way to build a plan
+and each evaluation, also with settings other than the plan's), its direct
+integrations (`integrate_propagator`, `massive_vacuum_direct`), its
+propagator-insertion evaluator (each public method; its settings are fixed at
+`new`), the massive UV evaluator, physical UV groups, and the complete
+counterterm cache (its lookup after the p-only guard, and its prewarm), whose
+slot identity maps every Lorentz slot to $d$. A refusal raised inside a cache
+fill is returned by name and never kept. Under a
 non-conventional scheme only the hedge-poset `renormalization_part` is
 admitted; the legacy and compare orchestrators and parametric (3D) integrands
 are refused. The UV forest export of `save` goes through the same admission

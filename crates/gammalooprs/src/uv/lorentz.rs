@@ -201,22 +201,46 @@ pub struct BmhvSymbols {
 /// A refusal of the Lorentz-scheme layer, named so that callers and tests can
 /// tell the reasons apart (downcast an `eyre::Report` to this type).
 ///
+/// Every text names the scheme and the setting that selects it
+/// (`generation.uv.lorentz_scheme`).
+///
 /// ```
 /// use gammalooprs::uv::lorentz::LorentzError;
 ///
-/// let error = LorentzError::UnsupportedOrchestrator("compare".into());
-/// assert!(error.to_string().contains("compare"));
+/// let error = LorentzError::NeedsConventional {
+///     scheme: "bmhv",
+///     entry: "RStarPlan::counterterm",
+/// };
+/// let text = error.to_string();
+/// assert!(text.contains("generation.uv.lorentz_scheme = bmhv"));
+/// assert!(text.contains("RStarPlan::counterterm"));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LorentzError {
-    /// The scheme's kernel is not implemented yet.
-    #[error("the {0} Lorentz scheme of the UV forest is not implemented yet")]
-    NotImplemented(&'static str),
-    /// An orchestrator or an entry point that the scheme does not support.
+    /// The scheme's kernel is not implemented yet: refused by a kernel site
+    /// of the forest or by the admission of the renormalization part
+    /// (`site` tells them apart).
     #[error(
-        "the UV forest under a non-conventional Lorentz scheme supports only the hedge-poset renormalization part; refused: {0}"
+        "generation.uv.lorentz_scheme = {scheme}: the {scheme} Lorentz scheme of the UV forest is not implemented yet (refused at {site})"
     )]
-    UnsupportedOrchestrator(String),
+    NotImplemented {
+        /// The scheme's name as written in the settings.
+        scheme: &'static str,
+        /// The refusing site: a kernel site (`grow`, `t`, `Integrated::run`)
+        /// or the admission ([`UvLorentzScheme::admit`]).
+        site: &'static str,
+    },
+    /// An orchestrator or an entry point of the forest that the scheme does
+    /// not support.
+    #[error(
+        "generation.uv.lorentz_scheme = {scheme}: the UV forest under a non-conventional Lorentz scheme supports only the hedge-poset renormalization part; refused: {entry}"
+    )]
+    UnsupportedOrchestrator {
+        /// The scheme's name as written in the settings.
+        scheme: &'static str,
+        /// The refused entry point.
+        entry: String,
+    },
     /// An entry that supports only the conventional scheme (R\*, its
     /// insertion evaluator, the counterterm cache: they identify every
     /// Lorentz slot with `d`), refused by [`ensure_conventional`] before it
@@ -286,17 +310,22 @@ pub(crate) fn conventional_integration_algebra() -> AlgebraSettings {
 }
 
 impl LorentzCtx {
-    /// Resolve the scheme of `settings`; refuses a scheme whose kernel is not
+    /// Resolve the scheme of `settings` at `site` (the kernel site or the
+    /// admission that asks); refuses a scheme whose kernel is not
     /// implemented.
     pub(crate) fn new(
         settings: &UVgenerationSettings,
         _model: &Model,
+        site: &'static str,
     ) -> Result<Self, LorentzError> {
         match &settings.lorentz_scheme {
             UvLorentzScheme::Conventional {} => Ok(Self {
                 kind: LorentzKind::Conventional,
             }),
-            scheme @ UvLorentzScheme::Bmhv(_) => Err(LorentzError::NotImplemented(scheme.name())),
+            scheme @ UvLorentzScheme::Bmhv(_) => Err(LorentzError::NotImplemented {
+                scheme: scheme.name(),
+                site,
+            }),
         }
     }
 
@@ -395,6 +424,11 @@ impl ForestEntry {
     }
 }
 
+/// The site of [`LorentzError::NotImplemented`] raised by the admission of
+/// the hedge-poset renormalization part ([`UvLorentzScheme::admit`]), before
+/// any forest is built.
+pub(crate) const ADMISSION: &str = "the admission of renormalization_part";
+
 impl UvLorentzScheme {
     /// The admission of this scheme at an entry point of the forest. The
     /// conventional scheme is admitted at once, before the model is looked
@@ -411,27 +445,28 @@ impl UvLorentzScheme {
         if self.is_conventional() {
             return Ok(());
         }
+        let scheme = self.name();
         match entry {
             ForestEntry::RenormalizationPart => {}
             ForestEntry::ParametricIntegrands => {
-                return Err(LorentzError::UnsupportedOrchestrator(format!(
-                    "{} (three-dimensional final integrands)",
-                    entry.name()
-                )));
+                return Err(LorentzError::UnsupportedOrchestrator {
+                    scheme,
+                    entry: format!("{} (three-dimensional final integrands)", entry.name()),
+                });
             }
             ForestEntry::Export => {
-                return Err(LorentzError::UnsupportedOrchestrator(format!(
-                    "{} of the UV forest",
-                    entry.name()
-                )));
+                return Err(LorentzError::UnsupportedOrchestrator {
+                    scheme,
+                    entry: format!("{} of the UV forest", entry.name()),
+                });
             }
         }
         if orchestrator != UVOrchestrator::HedgePoset {
-            return Err(LorentzError::UnsupportedOrchestrator(format!(
-                "{} with orchestrator {orchestrator}",
-                entry.name()
-            )));
+            return Err(LorentzError::UnsupportedOrchestrator {
+                scheme,
+                entry: format!("{} with orchestrator {orchestrator}", entry.name()),
+            });
         }
-        LorentzCtx::new(settings, model).map(|_| ())
+        LorentzCtx::new(settings, model, ADMISSION).map(|_| ())
     }
 }

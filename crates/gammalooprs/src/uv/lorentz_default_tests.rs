@@ -9,8 +9,8 @@
 //!
 //! The expected values are the outputs of these same test bodies on the base
 //! commit of the refactor, stored with their provenance in
-//! `tests/resources/uv_lorentz_default/`. Set `GAMMALOOP_LORENTZ_PINS_EMIT=1`
-//! (and optionally `GAMMALOOP_LORENTZ_PINS_PROVENANCE`) to write the fixtures
+//! `tests/resources/uv_lorentz_default/`. Set `LORENTZ_PINS_EMIT=1`
+//! (and optionally `LORENTZ_PINS_PROVENANCE`) to write the fixtures
 //! instead of comparing with them; the switch is read by the tests only.
 //! Run on this tree, that command re-pins from the scheme itself. To emit on
 //! a base without the scheme, copy the `pinned_*` tests with their helpers
@@ -73,7 +73,7 @@ use crate::{
     numerator::{AppliedFeynmanRule, Numerator, aind::Aind},
     processes::AmplitudeGraph,
     settings::global::OrientationPattern,
-    utils::{GS, load_generic_model},
+    utils::{GS, load_generic_model, serde_utils::ShowDefaultsGuard},
     uv::{
         ApproximationType, BmhvSchemeSettings, LorentzError, RenormalizationPrescriptionSettings,
         UVOrchestrator, UVgenerationSettings, UvLorentzScheme,
@@ -85,7 +85,7 @@ use crate::{
             local_4d::contract_to_dots,
         },
         delta_store,
-        lorentz::LorentzCtx,
+        lorentz::{ADMISSION, LorentzCtx},
         rstar::{
             ClosedRootNormalization, CountertermCache, CountertermPrewarmPlan, CountertermRequest,
             GluonRowProjection, MassiveUvEvaluator, PhysicalUvGroup, PropagatorInsertionEvaluator,
@@ -97,8 +97,10 @@ use crate::{
     },
 };
 
-const EMIT: &str = "GAMMALOOP_LORENTZ_PINS_EMIT";
-const PROVENANCE: &str = "GAMMALOOP_LORENTZ_PINS_PROVENANCE";
+// Not `GAMMALOOP_*`: the Δ store's context hashes every `GAMMALOOP_*` variable
+// of the process (`delta_store::context_env`).
+const EMIT: &str = "LORENTZ_PINS_EMIT";
+const PROVENANCE: &str = "LORENTZ_PINS_PROVENANCE";
 
 fn fixture_path(case: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -518,6 +520,8 @@ fn pinned_three_loop_massive_banana() -> Result<()> {
 #[test]
 fn pinned_settings_serialisation() -> Result<()> {
     test_initialise()?;
+    // `SHOWDEFAULTS` is process-wide: other tests of the crate set it.
+    let _defaults_hidden = ShowDefaultsGuard::new(false);
     check_or_emit(
         "settings_serialisation",
         vec![
@@ -609,6 +613,87 @@ fn pinned_rstar_settings_keys() -> Result<()> {
             "insertion_settings_key",
             Pinned::Text(host_independent(&key)),
         )],
+    )
+}
+
+/// The settings shape that a production run writes into every Δ-row context
+/// (its `Debug` text): the pole part at every degree, RustRed and Forcer,
+/// `MSbar`, additional normalization `1`, no core count, no executable paths,
+/// no temporary directory, no Forcer cache, the temporary directory kept.
+fn production_settings_shape() -> UVgenerationSettings {
+    UVgenerationSettings {
+        renormalization_prescription: RenormalizationPrescriptionSettings {
+            log_divergent: ApproximationType::PolePart,
+            massive_power_divergent: ApproximationType::PolePart,
+            massless_power_divergent: ApproximationType::PolePart,
+            ..Default::default()
+        },
+        vakint: VakintSettings {
+            evaluation_methods: vec!["rustred".into(), "forcer".into()],
+            normalization: "MSbar".into(),
+            additional_normalization: "1".into(),
+            n_cores: 0,
+            form_exe_path: String::new(),
+            python_exe_path: String::new(),
+            forcer_cache: false,
+            clean_tmp_dir: false,
+            temporary_directory: None,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// The production-shaped settings: `Debug` (plain and alternate, the text of
+/// every Δ-row context and of the insertion keys) and serialisation (the
+/// counterterm cache's key text), and the default serialisation, all taken
+/// with the defaults hidden (`SHOWDEFAULTS` is process-wide).
+#[test]
+fn pinned_production_settings() -> Result<()> {
+    test_initialise()?;
+    let _defaults_hidden = ShowDefaultsGuard::new(false);
+    let settings = production_settings_shape();
+    check_or_emit(
+        "production_settings",
+        vec![
+            ("debug", Pinned::Text(format!("{settings:?}"))),
+            ("debug_alternate", Pinned::Text(format!("{settings:#?}"))),
+            ("json", Pinned::Text(serde_json::to_string(&settings)?)),
+            (
+                "default_json",
+                Pinned::Text(serde_json::to_string(&UVgenerationSettings::default())?),
+            ),
+            (
+                "insertion_settings_key",
+                Pinned::Text(
+                    PropagatorInsertionEvaluator::new(settings.clone())
+                        .settings_key()
+                        .to_owned(),
+                ),
+            ),
+        ],
+    )
+}
+
+/// The Δ store's key digest of fixed inputs (a fixed context digest, model
+/// fingerprint and graph bytes): the key format, the semantics and the byte
+/// layout of the key are unchanged.
+#[test]
+fn pinned_delta_key_sha() -> Result<()> {
+    test_initialise()?;
+    let (key_sha, graph_sha, bytes) = delta_store::key_sha(
+        delta_store::KIND_RSTAR_CHILD,
+        &[1; 32],
+        &[7; 32],
+        b"pinned graph bytes",
+    );
+    check_or_emit(
+        "delta_key_sha",
+        vec![
+            ("key_sha", Pinned::Text(delta_store::hex(&key_sha))),
+            ("graph_sha", Pinned::Text(delta_store::hex(&graph_sha))),
+            ("key_bytes", Pinned::Text(delta_store::hex(&bytes))),
+        ],
     )
 }
 
@@ -711,7 +796,10 @@ fn bmhv_is_refused_by_renormalization_part() -> Result<()> {
     let graph = scalar_sunrise(&model)?;
     assert_eq!(
         lorentz_error(renormalization_part(&graph, &model, &bmhv_settings())),
-        LorentzError::NotImplemented("bmhv")
+        LorentzError::NotImplemented {
+            scheme: "bmhv",
+            site: ADMISSION
+        }
     );
     for orchestrator in [UVOrchestrator::LegacyDagForest, UVOrchestrator::Compare] {
         let settings = UVgenerationSettings {
@@ -720,7 +808,7 @@ fn bmhv_is_refused_by_renormalization_part() -> Result<()> {
         };
         assert!(matches!(
             lorentz_error(renormalization_part(&graph, &model, &settings)),
-            LorentzError::UnsupportedOrchestrator(_)
+            LorentzError::UnsupportedOrchestrator { scheme: "bmhv", .. }
         ));
     }
     Ok(())
@@ -748,7 +836,7 @@ fn bmhv_is_refused_by_parametric_integrands() -> Result<()> {
         );
         assert!(matches!(
             lorentz_error(result),
-            LorentzError::UnsupportedOrchestrator(_)
+            LorentzError::UnsupportedOrchestrator { scheme: "bmhv", .. }
         ));
     }
     Ok(())
@@ -813,10 +901,13 @@ fn bmhv_has_no_kernel_yet() -> Result<()> {
     test_initialise()?;
     let model = load_generic_model("scalars");
     assert_eq!(
-        LorentzCtx::new(&bmhv_settings(), &model).unwrap_err(),
-        LorentzError::NotImplemented("bmhv")
+        LorentzCtx::new(&bmhv_settings(), &model, "grow").unwrap_err(),
+        LorentzError::NotImplemented {
+            scheme: "bmhv",
+            site: "grow"
+        }
     );
-    let conventional = LorentzCtx::new(&pole_part_rustred(), &model)?;
+    let conventional = LorentzCtx::new(&pole_part_rustred(), &model, "grow")?;
     assert_eq!(conventional.scalar_dimensions(), &[GS.dim]);
     Ok(())
 }
@@ -883,6 +974,7 @@ fn debug_text_names_a_non_default_scheme() -> Result<()> {
 #[test]
 fn lorentz_scheme_serialisation() -> Result<()> {
     test_initialise()?;
+    let _defaults_hidden = ShowDefaultsGuard::new(false);
     // Default: omitted, and an absent key deserialises to it.
     let default = UVgenerationSettings::default();
     assert!(!serde_json::to_string(&default)?.contains("lorentz_scheme"));
@@ -997,7 +1089,11 @@ fn algebra_site_inputs() -> Vec<(&'static str, Atom)> {
 
 fn conventional_ctx() -> Result<LorentzCtx> {
     let model = load_generic_model("scalars");
-    Ok(LorentzCtx::new(&UVgenerationSettings::default(), &model)?)
+    Ok(LorentzCtx::new(
+        &UVgenerationSettings::default(),
+        &model,
+        "test",
+    )?)
 }
 
 /// The local Taylor step's contraction (`contract_to_dots`, also the algebra of `t`).
@@ -1830,9 +1926,16 @@ fn bmhv_is_refused_by_the_forest_kernel() -> Result<()> {
     let (plan, _) = conventional_plan(&graph, &model)?;
     let vakint = Vakint::new()?;
     let mut forest = plan.uv_forest(&graph, &bmhv_settings());
-    assert_eq!(
-        lorentz_error(forest.integrate(&graph, &model, &vakint, &bmhv_settings())),
-        LorentzError::NotImplemented("bmhv")
+    let error = lorentz_error(forest.integrate(&graph, &model, &vakint, &bmhv_settings()));
+    assert!(
+        matches!(
+            error,
+            LorentzError::NotImplemented {
+                scheme: "bmhv",
+                site: "grow" | "t" | "Integrated::run"
+            }
+        ),
+        "{error:?}"
     );
     Ok(())
 }

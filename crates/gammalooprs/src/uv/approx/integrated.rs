@@ -303,7 +303,7 @@ impl Integrated<'_> {
         let scheme = current.renormalization_scheme();
         match scheme {
             ApproximationType::MUV | ApproximationType::PolePart => {
-                let lorentz = LorentzCtx::new(ctx.settings, ctx.model)?;
+                let lorentz = LorentzCtx::new(ctx.settings, ctx.model, "Integrated::run")?;
                 let simplify_stage = StageSpan::new("gamma.integrated.pre_simplify");
                 let integrand = integrand
                     .atom()

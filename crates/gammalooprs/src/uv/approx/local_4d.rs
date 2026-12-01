@@ -227,7 +227,7 @@ fn grow<S: super::ForestNodeLike>(
     let n_loops = graph.n_loops(current.subgraph());
 
     let numerator_stage = StageSpan::new("gamma.local.feynman_numerator");
-    let lorentz = LorentzCtx::new(ctx.settings, ctx.model)?;
+    let lorentz = LorentzCtx::new(ctx.settings, ctx.model, "grow")?;
     let mut t_arg = lorentz
         .numerator_dimensions(ctx.graph.numerator(&reduced, given.subgraph()))
         .get_single_atom()
@@ -565,7 +565,7 @@ fn t<S: super::ForestNodeLike>(
 ) -> Result<Local4dCts> {
     let _stage = StageSpan::new("gamma.local.taylor");
     let _ = (current, given);
-    let algebra = LorentzCtx::new(ctx.settings, ctx.model)?.local_algebra();
+    let algebra = LorentzCtx::new(ctx.settings, ctx.model, "t")?.local_algebra();
 
     let evalutated = taylor_at_unit_scale(rescaled, &algebra)?;
 
