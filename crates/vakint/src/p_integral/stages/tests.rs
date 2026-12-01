@@ -4784,7 +4784,12 @@ fn merge_test_captures(settings: &VakintSettings) -> Vec<LoweredCapture> {
             provenance.insert("level".to_owned(), "5".to_owned());
             provenance.insert(
                 "late".to_owned(),
-                if round == 3 && index == 1 { "x;b" } else { "b;a" }.to_owned(),
+                if round == 3 && index == 1 {
+                    "x;b"
+                } else {
+                    "b;a"
+                }
+                .to_owned(),
             );
             if index % 2 == 1 {
                 provenance.insert("odd".to_owned(), format!("o{round}"));
@@ -4962,15 +4967,25 @@ fn bucket_merge_equals_the_step_by_step_absorb() {
                             seen.push(merge.exact_through_bound());
                         }
                     }
-                    let label = format!("reversed {reversed} second {:?} {mode:?} readers {readers}", second.as_ref().map(Vec::len));
+                    let label = format!(
+                        "reversed {reversed} second {:?} {mode:?} readers {readers}",
+                        second.as_ref().map(Vec::len)
+                    );
                     assert_eq!(seen, bounds, "{label}");
                     assert_eq!(between, Some(bounds[members.len() - 1]), "{label}");
                     let merged = merge.finish().unwrap();
                     assert_eq!(written(&merged.capture), written(&reference), "{label}");
-                    assert_eq!(merged.capture.fingerprint(), reference.fingerprint(), "{label}");
+                    assert_eq!(
+                        merged.capture.fingerprint(),
+                        reference.fingerprint(),
+                        "{label}"
+                    );
                     assert_eq!(merged.capture.groups, reference.groups, "{label}");
                     assert_eq!(merged.capture.remnant, reference.remnant, "{label}");
-                    assert_eq!(merged.capture.header.provenance, reference.header.provenance, "{label}");
+                    assert_eq!(
+                        merged.capture.header.provenance, reference.header.provenance,
+                        "{label}"
+                    );
                     assert_eq!(merged.report, report, "{label}");
                     assert_eq!(merged.timings.captures, all.len());
                     assert_eq!(merged.timings.absorbs, all.len() - 1);
@@ -5013,10 +5028,19 @@ fn a_refused_push_leaves_the_bucket_merge_unchanged() {
                 let (bound, count) = (merge.exact_through_bound(), merge.captures());
                 let refused = merge.push(foreign.clone());
                 assert!(
-                    matches!(refused, Err(StageError::Incompatible { field: "normalization", .. })),
+                    matches!(
+                        refused,
+                        Err(StageError::Incompatible {
+                            field: "normalization",
+                            ..
+                        })
+                    ),
                     "{mode:?}: {refused:?}"
                 );
-                assert_eq!((merge.exact_through_bound(), merge.captures()), (bound, count));
+                assert_eq!(
+                    (merge.exact_through_bound(), merge.captures()),
+                    (bound, count)
+                );
             }
             merge.push(capture.clone()).unwrap();
         }
@@ -5076,10 +5100,13 @@ fn reader_threads_carry_the_documented_state() {
     use symbolica::utils::resources::{ResourceBudget, ResourceLimits};
     let caller = std::thread::current().id();
     let read_all = |readers: usize, read: &(dyn Fn(usize) -> bool + Sync)| {
-        let (seen, timings) =
-            read_in_order_with(readers, 12, || (), |_: &mut (), index| read(index), |items| {
-                items.collect::<Vec<_>>()
-            });
+        let (seen, timings) = read_in_order_with(
+            readers,
+            12,
+            || (),
+            |_: &mut (), index| read(index),
+            |items| items.collect::<Vec<_>>(),
+        );
         assert_eq!(seen.len(), 12);
         (seen, timings.readers)
     };
@@ -5090,20 +5117,34 @@ fn reader_threads_carry_the_documented_state() {
             max_elapsed: Some(std::time::Duration::ZERO),
         });
         let (seen, _) = expired.run(|| {
-            read_all(readers, &|_| symbolica::utils::resources::checkpoint().is_err())
+            read_all(readers, &|_| {
+                symbolica::utils::resources::checkpoint().is_err()
+            })
         });
-        assert!(seen.iter().all(|failed| *failed), "budget, {readers} readers");
-        let (seen, _) = read_all(readers, &|_| symbolica::utils::resources::checkpoint().is_err());
+        assert!(
+            seen.iter().all(|failed| *failed),
+            "budget, {readers} readers"
+        );
+        let (seen, _) = read_all(readers, &|_| {
+            symbolica::utils::resources::checkpoint().is_err()
+        });
         assert!(seen.iter().all(|failed| !*failed));
         // Request scopes: vakint's checkpoint sees a cancelled request.
         let cancelled = crate::Cancellation::default();
         cancelled.cancel();
         let (seen, _) = cancelled
             .run_coarse(|| read_all(readers, &|_| crate::execution::checkpoint().is_err()));
-        assert!(seen.iter().all(|failed| *failed), "request, {readers} readers");
+        assert!(
+            seen.iter().all(|failed| *failed),
+            "request, {readers} readers"
+        );
         // The strict scope.
-        let (seen, _) = route_census::in_strict_scope(|| read_all(readers, &|_| route_census::in_scope()));
-        assert!(seen.iter().all(|strict| *strict), "strict, {readers} readers");
+        let (seen, _) =
+            route_census::in_strict_scope(|| read_all(readers, &|_| route_census::in_scope()));
+        assert!(
+            seen.iter().all(|strict| *strict),
+            "strict, {readers} readers"
+        );
         let (seen, _) = read_all(readers, &|_| route_census::in_scope());
         assert!(seen.iter().all(|strict| !*strict));
         // Route counts recorded while reading are the consuming thread's.
@@ -5124,7 +5165,10 @@ fn reader_threads_carry_the_documented_state() {
             crate::rustred_evaluation::p_integral::key_dump_context_now().is_some()
         });
         if used > 1 {
-            assert!(seen.iter().all(|carried| !*carried), "key-dump context carried");
+            assert!(
+                seen.iter().all(|carried| !*carried),
+                "key-dump context carried"
+            );
         }
         // `init` once per reader; one reader reads on the calling thread.
         let inits = std::sync::Mutex::new(Vec::new());
@@ -5158,7 +5202,11 @@ fn reading_in_order_stops_at_the_first_failed_item() {
             || (),
             |_: &mut (), index| {
                 reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                if index == 7 { Err(format!("item {index}")) } else { Ok(index) }
+                if index == 7 {
+                    Err(format!("item {index}"))
+                } else {
+                    Ok(index)
+                }
             },
             |items| -> Result<usize, String> {
                 let mut sum = 0;
@@ -5171,7 +5219,10 @@ fn reading_in_order_stops_at_the_first_failed_item() {
         assert_eq!(outcome, Err("item 7".to_owned()));
         assert_eq!(timings.items, 8);
         let reads = reads.into_inner();
-        assert!(reads >= 8 && reads <= 8 + 4 * timings.readers + timings.readers, "{reads}");
+        assert!(
+            reads >= 8 && reads <= 8 + 4 * timings.readers + timings.readers,
+            "{reads}"
+        );
     }
 }
 
@@ -5250,11 +5301,15 @@ fn every_reader_count_writes_the_same_bytes_with_new_symbols() {
             "{file}"
         );
     }
-    let text = |output: &std::path::Path, file: &str| std::fs::read_to_string(output.join(file)).unwrap();
+    let text =
+        |output: &std::path::Path, file: &str| std::fs::read_to_string(output.join(file)).unwrap();
     // The same requests (in another order inside the contexts when the
     // four readers ran on four threads).
     let sorted = |output: &std::path::Path| {
-        let mut lines = text(output, "requests.txt").lines().map(str::to_owned).collect::<Vec<_>>();
+        let mut lines = text(output, "requests.txt")
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         lines.sort();
         lines
     };
@@ -5322,7 +5377,13 @@ fn reader_order_child() {
         .header()
         .bucket_settings(&rustred(4, LoopNormalizationFactor::MSbar))
         .unwrap();
-    let (reduced, stats) = reduce(&VAKINT, &settings, &merged.capture, &ReduceOptions::default()).unwrap();
+    let (reduced, stats) = reduce(
+        &VAKINT,
+        &settings,
+        &merged.capture,
+        &ReduceOptions::default(),
+    )
+    .unwrap();
     let options = FinalizeOptions::new(merged.capture.exact_through_bound().unwrap());
     let (series, _) = finalize(&VAKINT, &settings, &reduced, &options).unwrap();
     std::fs::create_dir_all(output).unwrap();
@@ -5353,7 +5414,12 @@ fn reader_order_child() {
     let requests = stats
         .per_request
         .iter()
-        .map(|request| format!("{} {} {}", request.loops, request.input_pairs, request.digest))
+        .map(|request| {
+            format!(
+                "{} {} {}",
+                request.loops, request.input_pairs, request.digest
+            )
+        })
         .collect::<Vec<_>>();
     std::fs::write(output.join("requests.txt"), requests.join("\n")).unwrap();
 }

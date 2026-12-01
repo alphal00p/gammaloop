@@ -42,7 +42,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use vakint::stages::{self, BucketMerge, FinalizeOptions, LoweredCapture, MergeMode, ReduceOptions};
+use vakint::stages::{
+    self, BucketMerge, FinalizeOptions, LoweredCapture, MergeMode, ReduceOptions,
+};
 use vakint::{
     EvaluationMethod, EvaluationOrder, PRequestConcurrency, RustRedEvaluationOptions,
     RustRedMasterMode, Vakint, VakintSettings,
@@ -272,7 +274,11 @@ fn merge_only(
     };
     let mut files = std::fs::read_dir(&arguments.input)
         .map_err(|error| format!("cannot list {}: {error}", arguments.input.display()))?
-        .map(|entry| entry.map(|entry| entry.path()).map_err(|error| error.to_string()))
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|error| error.to_string())
+        })
         .collect::<Result<Vec<_>, _>>()?;
     files.retain(|path| path.to_string_lossy().ends_with(".lowered.vks"));
     files.sort();
@@ -330,7 +336,9 @@ fn merge_only(
         "fingerprint": merged.capture.fingerprint(),
         "blake3": blake3::hash(&bytes).to_hex().to_string(),
     });
-    let summary_path = arguments.output.join(format!("{}.merge.json", arguments.bucket));
+    let summary_path = arguments
+        .output
+        .join(format!("{}.merge.json", arguments.bucket));
     std::fs::write(&summary_path, format!("{summary:#}\n")).map_err(|error| error.to_string())?;
     eprintln!("stage_bucket: {summary}");
     Ok(summary_path)
