@@ -1886,7 +1886,8 @@ anchor = "ci-checks-and-upload:"
 # builtins.getFlake in ci-checks-and-upload instead of per-installable CLI
 # evaluations; selected checks, uploads, and runtime producer boundaries
 # remain unchanged.
-digest = "34baab120c8f541870d7f30c5b3c911854313f09"
+# Static CI graph regeneration includes the committed cargo-dyndrv unit graph.
+digest = "49a22ba1b07dd86bb0d404139cbd526bc0a35f84"
 
 [[section.note]]
 id = "nix-crane-cache-reuse"
@@ -2043,10 +2044,8 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # the site snapshot. The reusable Cargo producer still excludes those tests.
 # The site renderer reads the eight DOT integration fixtures illustrated in
 # the on-shell counterterm note. They belong to the documentation source.
-# Reviewed 2026-12-01: retain crates/gammalooprs/src/processes/cross_section/sewing_tests.rs
-# as a site source-link target after classifying it under own-test-sources.toml;
-# reusable Cargo producers still exclude crate-owned unit tests.
-digest = "4a3b5fedf491f5fd6084ce36154c510c69b4ceff"
+# The SM conventions audit retains its linked sewing test source.
+digest = "5142a3df2b820ac687654a176d76574ff0f3240d"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -2147,7 +2146,7 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # fixtures and both OS mass reference inputs.
 # Source ownership scope, 2026-11-29. Use the shared ownTest inventory
 # and keep the gated GammaLoop modules and fixtures in test sources.
-digest = "61ff6b8a5d8df4b52e3d14dcb11dff76001cc743"
+digest = "e7f4a1eeb9c51a29343a67882aa5fdbb715497b4"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2217,8 +2216,8 @@ end_anchor = "\nin\n{\n  inherit"
 # Terminal scope, 2026-11-29. Stage the producer's generated WASM and
 # exercise installed resource discovery with the cached Community wheel.
 # Reviewed 2026-11-30. The latest publication check supplies the branch name
-# that GitHub Actions exports on main. It exercises channel selection at runtime,
-# combined with the cached Community wheel and generated WASM staging.
+# that GitHub Actions exports on main. It exercises channel selection at runtime.
+# The reusable producer stages generated WASM. The check installs the prebuilt host wheel.
 digest = "0381b6c6c2a701061934fa4c15bea38cdd6e3ec8"
 
 [[section.note.scope]]

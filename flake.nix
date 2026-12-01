@@ -140,7 +140,9 @@
           profile = "ci-optim";
         };
       };
-      notebookHost = notebookHostFor null;
+      notebookHost = notebookHostFor (
+        if system == "x86_64-linux" then workspace.dyndrvCiNotebookLibrary else null
+      );
       developmentTools = import ./nix/development-tools.nix {inherit pkgs;};
       developmentDispatchPython = pkgs.python313.withPackages (ps: [ps.tomli-w]);
       developmentDispatchTools = [

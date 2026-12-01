@@ -69,7 +69,7 @@ Python environment, as described in
 The Nix workspace graph owns archive selection, feature validation and platform
 filters. Explicit features outside the cached contexts are rejected before
 building. Cargo validates its own feature selections. `just ci-update`
-regenerates the workspace graph and scheduling configuration after context changes;
+regenerates the Guppy graph, static Cargo unit graph and NixCI scheduling configuration;
 there is no separate development-test metadata file.
 
 With Nix, the command builds or substitutes only that crate's archives and
@@ -183,8 +183,12 @@ and excluding ignored local build artifacts. Its default remains the local
 flake; the selected revision must match the code being qualified and pushed.
 
 The local selection is `configuration.onlyBuild` in `nix/ci.nix` for the current
-system: static checks, group Nextest producers, test dependency and binary
-producers, runtime launchers and support/barrier outputs. Use the preview below
+system. It includes static checks, group Nextest archives, runtime launchers
+and the support outputs they consume. On x86_64 Linux, Nextest, the native CLI,
+the Python module and the notebook host wheel build from the committed
+cargo-dyndrv unit graph. Their shared compiler units are prepared by
+`dyndrv-ci-shared-units`. Workspace lint, documentation and WASM retain their
+Crane inputs. Use the preview below
 to inspect the selection for the current workspace graph. Publication follows
 actual output references, including runtime closures and barriers;
 licensed test results remain local execution output. Request-specific native
@@ -220,10 +224,10 @@ roots are realized. Raw NAR bytes do not measure compressed transfer size.
 
 The tracked-source preview has a different flake identity from raw `.#`
 publication: revision, NAR hash and modification metadata can differ, and raw
-directory filters can include untracked files. The documentation runner embeds
-source metadata, so `publication.sourceRevisionDependent` lists it separately as
-not comparable across source identities. The preview reports its attribute
-without evaluating its derivation, so it can stay offline with
+directory filters can include untracked files. The documentation runner and
+shared-unit barrier include revision metadata, so
+`publication.sourceRevisionDependent` lists them separately. The preview reports
+their attributes without evaluating their derivations, so it can stay offline with
 import-from-derivation disabled. Reported bytes are a comparable-root
 subtotal; the entire local upload size remains unknown when roots are excluded,
 even when comparable coverage is complete. This does not change upload selection.
@@ -245,7 +249,7 @@ exception to read-only inspection.
   [`nix/documentation.nix`], [Documentation sources, reusable build artifacts and publication checks],
   [`nix/cargo-runtime.nix`], [Prepared Cargo environments for licensed doctest and documentation execution as the invoking user],
   [`nix/ci.nix`], [Test groups, required producers and NixCI scheduling],
-  [`nix/ci-workspace-graph.json`, `nix-ci.nix`], [Generated workspace graph and self-contained NixCI configuration],
+  [`nix/ci-workspace-graph.json`, `nix/dyndrv-ci-graph.json`, `nix-ci.nix`], [Generated workspace and compiler unit graphs and self-contained NixCI configuration],
   [`scripts/develop.sh`], [Backend selection and tooling bootstrap],
   [`scripts/develop_nix.sh`], [Tracked source snapshots, Nix commands and native artifact retention],
   [`scripts/with_dev_env.sh`, `nix/native-dev-env.nix`], [Cached lockfile-pinned native development tools],

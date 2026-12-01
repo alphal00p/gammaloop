@@ -2134,6 +2134,10 @@
           sourcePackages = [package.name];
           packageSourcePackages = lib.optional (unit.kind == ["bin"]) package.name;
           testSourcePackages = lib.optional (unit.mode == "test" || lib.elem unit.kind [["example"] ["bench"]]) package.name;
+          # The example generator validates source locations in the compiled catalog.
+          extraFilesets = lib.optionals (
+            package.name == "alphal00p-docs-examples" && unit.mode == "run-custom-build"
+          ) (map (path: workspaceRoot + "/${path}") documentationCatalogAnnotatedItemSourcePaths);
         }
         else lib.fileset.toSource {
           root = workspaceRoot;
@@ -2160,7 +2164,11 @@
   dyndrvCiSharedUnits = let
     archiveRoots = target: lib.filter (key: dyndrvCiGraph.units.${key}.mode == "test")
       (lib.concatMap (package: dyndrvCiGraph.roots.${dyndrvNextestContextName target package}) target.packages);
-    scheduled = [dyndrvCiGraph.roots.gammaloop dyndrvCiGraph.roots.gammaloop-python-module]
+    scheduled = [
+      dyndrvCiGraph.roots.gammaloop
+      dyndrvCiGraph.roots.gammaloop-python-module
+      dyndrvCiGraph.roots.notebook-host-wheel
+    ]
       ++ map archiveRoots (lib.filter (target: builtins.elem target.name ci.dyndrvNextestGroupNames)
         checkedNextestPackageGroups);
     reachable = roots: map ({key}: key) (builtins.genericClosure {

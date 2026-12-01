@@ -49,9 +49,9 @@ feature, ABI or interpreter differences. The contributor guide owns the
 #link("../../CONTRIBUTING.typ#development-commands")[development commands] and
 #link("../../CONTRIBUTING.typ#native-python")[wheel installation and GC-root rules].
 
-== Static cargo-dyndrv qualification on x86_64 Linux
+== Static cargo-dyndrv producers on x86_64 Linux
 
-The `dyndrv-ci-*` outputs exercise a second producer graph on stock Nix.
+The `dyndrv-ci-*` outputs expose the static producer graph on stock Nix.
 `just ci-update` exports Cargo unit graphs and the pinned cargo-dyndrv
 compiler plans for the CLI, Python module, notebook host wheel and Nextest
 package contexts.
@@ -66,11 +66,18 @@ Nextest archive command and stages the resulting archive for the existing
 licensed runtime launcher. The compiler derivations exchange immutable
 artifacts directly. Nextest still compresses the terminal distribution
 archive. The notebook host uses Maturin to write wheel metadata and packs
-the prepared native library with the Python package. The scheduled CLI,
-Python module, Linnet archive and Vakint archive use the static producers
-on x86_64 Linux. A revision-scoped job realizes their shared units before
-separate consumer jobs start. The other scheduled jobs use the existing
-Crane producers during qualification.
+the prepared native library with the Python package. On x86_64 Linux the
+CLI, Python module, notebook host wheel and all Nextest groups use the
+static producers. A revision-scoped job realizes compiler units shared
+across archives and products before their consumer jobs start. Linux WASM
+and the publication prebuild keep their existing Crane inputs.
+
+Workspace Clippy runs Cargo with `--all-targets --no-deps -- --deny warnings`.
+The committed graph omits that workspace-wide lint context. The pinned
+planner reports Cargo `doc` and `doctest` units as unsupported. Clippy,
+Rustdoc, doctests and the documentation site check retain their Crane
+inputs. The licensed documentation commands run outside the Nix sandbox
+through their existing launchers.
 
 == Current source boundaries and archive merges
 
