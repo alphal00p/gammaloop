@@ -25,6 +25,8 @@ evaluated with :func:`hepkit_renorm.output.component_samples`.
 from __future__ import annotations
 
 import itertools
+import json
+import re
 from collections.abc import Mapping, Sequence
 
 from symbolica import AtomType, Expression, S
@@ -716,3 +718,103 @@ def closure_check(
         if names != expected_names or any(s != 1 for s in signs):
             failures.append(("counterterm trees", fields, tup, names, expected_names, signs))
     return dict(counts), failures
+
+
+# ---------------------------------------------------------------------------------------------- stored form
+_BREAKING_TERM = re.compile(
+    r"(ProjM|ProjP)\(dummy\(1\),idx\(1,2\)\)\*Gamma\((dummy\(2\)|Bar\(dummy\(2\)\)|Hat\(dummy\(2\)\)),idx\(1,3\),"
+    r"dummy\(1\)\)\*P\((dummy\(2\)|Bar\(dummy\(2\)\)|Hat\(dummy\(2\)\)),([0-9]+)\)"
+)
+_SPACE = {"dummy(2)": "full", "Bar(dummy(2))": "bar", "Hat(dummy(2))": "hat"}
+
+
+def breaking_form(doc: Mapping, rule: Mapping) -> list[tuple[str, str, int, str]]:
+    """The stored form of a written breaking vertex rule (format version 2): one ``(projector, space, leg, coupling)``
+    per Lorentz structure, ``space`` ``full`` / ``bar`` / ``hat`` of the Dirac matrix and of the momentum contracted
+    with it (``Gamma(X(mu), i, j) P(X(mu), leg)`` with the same wrapper ``X``), ``coupling`` its coupling name (one
+    colour structure). Raises ``ValueError`` for any other structure (the form is not the one this reader knows)."""
+    structures = {x["name"]: x["structure"] for x in doc["lorentz_structures"]}
+    if len(rule["couplings"]) != 1:
+        raise ValueError(f"{rule['name']}: {len(rule['couplings'])} colour structures")
+    out = []
+    for name, coupling in zip(rule["lorentz_structures"], rule["couplings"][0]):
+        m = _BREAKING_TERM.fullmatch(structures[name])
+        if m is None or m.group(2) != m.group(3):
+            raise ValueError(f"{rule['name']}: structure {name} = {structures[name]!r} is not of the known form")
+        out.append((m.group(1), _SPACE[m.group(2)], int(m.group(4)), coupling))
+    return out
+
+
+def coupling_sum_is_zero(doc: Mapping, a: str, b: str) -> bool:
+    """Whether the couplings ``a`` and ``b`` of a written file add to zero (their UFO expressions, exactly)."""
+    exprs = {c["name"]: c.get("expression") for c in doc["couplings"]}
+    return (parse_ufo(exprs[a]) + parse_ufo(exprs[b])).expand() == Expression.num(0)
+
+
+def hatted_breaking(doc: Mapping) -> dict:
+    """A copy of a written model in which every breaking rule's "full minus barred" pairs (a ``full`` and a ``bar``
+    structure of the same projector and leg whose couplings add to zero, :func:`breaking_form`) are written as ONE
+    purely hatted structure (``Gamma(Hat(mu), ..) P(Hat(mu), leg)``) with the ``full`` structure's coupling: the
+    same vertex in the hatted form of GENERAL_BOOKKEEPING's barred-insertion rule. Raises ``ValueError`` if a rule
+    has a ``full`` structure without its ``bar`` partner."""
+    out = json.loads(json.dumps(doc))
+    structures = {x["name"]: x for x in out["lorentz_structures"]}
+    added: dict[str, dict] = {}
+    for rule in out["vertex_rules"]:
+        if rule.get("role") != "breaking":
+            continue
+        form = breaking_form(out, rule)
+        names, couplings = [], []
+        for (proj, space, leg, coupling), name in zip(form, rule["lorentz_structures"]):
+            if space == "bar":
+                partner = [c for p, s, lg, c in form if (p, s, lg) == (proj, "full", leg)]
+                if len(partner) != 1 or not coupling_sum_is_zero(out, partner[0], coupling):
+                    raise ValueError(f"{rule['name']}: a barred structure without its full partner")
+                continue
+            if space == "full":
+                partner = [c for p, s, lg, c in form if (p, s, lg) == (proj, "bar", leg)]
+                if len(partner) != 1 or not coupling_sum_is_zero(out, coupling, partner[0]):
+                    raise ValueError(f"{rule['name']}: a full structure without its barred partner")
+                hat = f"{name}_HATTED"
+                if hat not in structures and hat not in added:
+                    text = structures[name]["structure"].replace("dummy(2)", "Hat(dummy(2))")
+                    added[hat] = dict(structures[name], name=hat, structure=text)
+                name = hat
+            names.append(name)
+            couplings.append(coupling)
+        rule["lorentz_structures"], rule["couplings"] = names, [couplings]
+    out["lorentz_structures"] += list(added.values())
+    return out
+
+
+def written_pdg_fields(doc: Mapping, rmap) -> dict[int, str]:
+    """PDG code -> package field, read from the written VERTEX rules: each rule's ``particles`` (their codes from the
+    file's particle list, an antiparticle with the negated code) against the package fields of the same legs in the
+    reverse map's vertex record (the store entry's legs). Independent of the reverse map's particle records, which
+    :func:`hepkit_renorm.extraction.ct_identifier_fields` uses. Raises ``AssertionError`` on a contradiction."""
+    codes = {}
+    for p in doc["particles"]:
+        codes[p["name"]] = p["pdg_code"]
+        if p["antiname"] != p["name"]:
+            codes[p["antiname"]] = -p["pdg_code"]
+    out: dict[int, str] = {}
+    for rule in doc["vertex_rules"]:
+        rec = rmap.vertices[rule["name"]]
+        assert len(rec.fields) == len(rule["particles"]), rule["name"]
+        for particle, field_name in zip(rule["particles"], rec.fields):
+            code = codes[particle]
+            assert out.setdefault(code, field_name) == field_name, (rule["name"], particle, out[code], field_name)
+    return out
+
+
+def dropped_breaking(doc: Mapping) -> dict:
+    """A copy of a written model in which every breaking rule keeps only its purely hatted structures (the
+    full-minus-barred pairs of :func:`breaking_form` removed): a control that changes the vertex, so that a comparison
+    of the stored and the hatted form (:func:`hatted_breaking`) is shown to see that part of it."""
+    out = json.loads(json.dumps(doc))
+    for rule in out["vertex_rules"]:
+        if rule.get("role") == "breaking":
+            keep = [j for j, (_, space, _, _) in enumerate(breaking_form(out, rule)) if space == "hat"]
+            rule["lorentz_structures"] = [rule["lorentz_structures"][j] for j in keep]
+            rule["couplings"] = [[rule["couplings"][0][j] for j in keep]]
+    return out

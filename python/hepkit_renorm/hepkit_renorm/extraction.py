@@ -30,9 +30,17 @@ of :mod:`hepkit_renorm.tensors`, with the labels of the package's legs:
 * scalars: coupling and parameter names of the written file through :func:`coupling_map` (every Laurent term is read;
   a coupling with a term other than ``eps^0`` is refused where it is used, since its value cannot be substituted
   after the pole part: DESIGN_R3 T9), ``i``;
+* contracted dummy labels are renamed canonically first (:func:`relabel_dummies`; GammaLoop writes several kinds,
+  one of them function-valued in some runs only);
 * refused by name (:class:`TranslationError`, AMENDMENT R3-14): an auxiliary mass (``M``, GammaLoop's ``mUV``), a
   loop momentum, a scalar dimension, the regulator or the tag inside a coefficient, a placeholder of the generator
-  (``AutG``, ``GrassmannSign``, ...), ``pi`` and every head or symbol not listed above;
+  (``AutG``, ``GrassmannSign``, ...), ``pi`` and every head or symbol not listed above; any power other than a
+  positive integer of a function or of a scalar (:class:`NonLocalPower`: ``dot(P, P)^-1`` is never dropped); a
+  floating-point number (:class:`FloatCoefficient`);
+* locality is decided after canonicalisation, never on a raw term: :func:`split_nonlocal` collects the coefficient
+  of every logarithm and auxiliary mass, and the caller refuses the key (:class:`NonLocalKey`) only if such a
+  coefficient is not zero as a value (:func:`nonlocal_survivors`; a raw key can hold such terms that cancel, FACTS
+  2026-12-01 06:48 E4);
 * group invariants of Idenso's colour algebra: the Casimir ``cas(2, R)`` and the Dynkin index ``idx(2, R)`` of the
   fundamental and the adjoint of ``SU(N)`` as numbers (``Tr(T^a T^b) = delta^ab/2``). The constants ``zeta(3)``,
   ``zeta(4)``, ``zeta(5)`` become the symbols :data:`ZETA` (the transcendental channel of
@@ -53,7 +61,10 @@ metric ``diag(+1, -1, ..)`` on both sides). Per loop GammaLoop's integral is ``c
 
     keys(r, k)  =  -(c^L) * c_package[r, k]          c_package[r, k] = -keys(r, k) / c^L
 
-and no other map of the external invariants is needed, since both sides write them with the same metric.
+and no other map of the external invariants is needed, since both sides write them with the same metric. In the
+words of the gl_cli contract (section 3.1), ``keys = N_L [K_f Rbar G]`` with ``N_L = -i^(1-L) c^L = i (-1)^(L+1)
+(16 pi^2)^-L``: the sign alternates with ``L``. ``L`` is the record's own ``loops`` (:func:`record_loops`), never a
+number fitted at one loop and applied at another (DESIGN_R3 T19); a record without it is refused.
 :func:`record_keys` applies this to the keys with ``k >= 1`` (the finite part, ``k = 0``, is not a local datum of the
 package and is not returned) and checks that no ``pi`` is left. The factor and its sign are checked by running: every
 key of every graph of the recorded one-loop classes equals the package's one-loop back-end exactly
@@ -78,7 +89,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from symbolica import AtomType, Expression, S
@@ -94,6 +105,10 @@ __all__ = [
     "Couplings",
     "DiagramLegs",
     "Labels",
+    "FloatCoefficient",
+    "NonLocalKey",
+    "NonLocalPower",
+    "RecordError",
     "TranslationError",
     "coupling_map",
     "ct_identifier_fields",
@@ -101,10 +116,14 @@ __all__ = [
     "file_parameters",
     "leg_labels",
     "linear_arguments",
+    "nonlocal_survivors",
     "parse_ufo",
     "per_loop_factor",
     "record_keys",
+    "record_loops",
     "reduced_samples",
+    "relabel_dummies",
+    "split_nonlocal",
     "symmetric_colour_traces",
     "to_package",
     "ufo_scalar",
@@ -134,6 +153,25 @@ class TranslationError(ValueError):
     coupling whose Laurent terms cannot be substituted after the pole part."""
 
 
+class NonLocalPower(TranslationError):
+    """A power other than a positive integer of a function or a scalar symbol in a coefficient (``dot(P, P)^-1``,
+    ``dot(P, P)^(1/2)``, ``GC_9^-1``): a non-local (or non-polynomial) factor. Refused, never dropped."""
+
+
+class NonLocalKey(TranslationError):
+    """A key whose non-local part survives canonicalisation: the coefficient of a logarithm or of an auxiliary mass
+    (:func:`split_nonlocal`) is not zero as a value (:func:`nonlocal_survivors`)."""
+
+
+class FloatCoefficient(TranslationError):
+    """A floating-point number in a coefficient (a numerical master constant): not an exact datum."""
+
+
+class RecordError(TranslationError):
+    """A record that cannot be read as a key of the record convention: no or a wrong loop count (``loops``), run
+    fields other than the ones asked for, or engine checks that flag the record (:func:`record_loops`)."""
+
+
 def _short(expr: Expression) -> str:
     return expr.get_name().split("::")[-1]
 
@@ -145,14 +183,29 @@ def _terms(expr: Expression) -> list[Expression]:
     return list(expr) if expr.get_type() == AtomType.Add else [expr]
 
 
+_POSITIVE_INTEGER = re.compile(r"[1-9][0-9]*")
+
+
+def _positive_integer(ex: Expression) -> int | None:
+    """``n`` if ``ex`` is a positive integer, else ``None`` (a negative, zero, fractional or symbolic exponent)."""
+    if ex.get_type() != AtomType.Num:
+        return None
+    text = ex.to_canonical_string()
+    return int(text) if _POSITIVE_INTEGER.fullmatch(text) else None
+
+
 def _factors(term: Expression) -> list[Expression]:
-    """The factors of a product, a positive integer power of a function written as repeated factors."""
+    """The factors of a product, a positive integer power of a function written as repeated factors. Every other
+    power (negative, zero, fractional or symbolic exponent) stays ONE factor, which :func:`to_package` refuses by
+    :class:`NonLocalPower`: it is never expanded into "no factor" (a power ``f^-1`` of a function is a non-local
+    factor such as ``1/p^2``, never a local one)."""
     out = []
     for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
         if fa.get_type() == AtomType.Pow:
             base, ex = list(fa)
-            if base.get_type() == AtomType.Fn and ex.get_type() == AtomType.Num:
-                out.extend([base] * int(ex.to_canonical_string()))
+            n = _positive_integer(ex)
+            if base.get_type() == AtomType.Fn and n is not None:
+                out.extend([base] * n)
                 continue
         out.append(fa)
     return out
@@ -408,6 +461,123 @@ def linear_arguments(expr: Expression) -> Expression:
     return rebuild(expr)
 
 
+def _rebuild(atom: Expression, fn: Callable[[Expression, list[Expression]], Expression | None]) -> Expression:
+    """``atom`` rebuilt bottom-up; ``fn(function, rebuilt arguments)`` may return a replacement of a function."""
+    t = atom.get_type()
+    if t == AtomType.Fn:
+        args = [_rebuild(a, fn) for a in atom]
+        new = fn(atom, args)
+        return S(atom.get_name())(*args) if new is None else new
+    if t in (AtomType.Add, AtomType.Mul):
+        out = Expression.num(0 if t == AtomType.Add else 1)
+        for a in atom:
+            out = out + _rebuild(a, fn) if t == AtomType.Add else out * _rebuild(a, fn)
+        return out
+    if t == AtomType.Pow:
+        base, ex = list(atom)
+        return _rebuild(base, fn) ** _rebuild(ex, fn)
+    return atom
+
+
+_LABEL_SLOTS = ("mink", "bis", "cof", "coad")
+
+
+def relabel_dummies(expr: Expression) -> Expression:
+    """Every index label of a slot (``mink(D, i)``, ``bis(4, i)``, ``cof(N, i)``, ``coad(N, i)``) other than an open slot
+    ``hedge(h, j)`` renamed to the plain symbol ``hepkit_renorm::gl_dummy_<n>``, ``n`` the rank of the label's canonical
+    text among all such labels of ``expr`` (a canonical relabelling: the same label is renamed alike everywhere, so
+    every contraction is kept). GammaLoop's raw keys carry dummy labels of several kinds (``vertex(v, j)``,
+    ``edge(e, j)``, ``spenso::d_N``, and, in some runs only, the function-valued ``gammalooprs::dummy(N)``: gl_cli
+    contract 3.1); Spenso refuses a function-valued label in some predefined tensors (``f(coad(8, dummy(N)), in,
+    out)`` in an adjoint chain: "predefined tensor f requires three equal adjoint ports"). The value does not depend
+    on the names of contracted dummies."""
+    labels: dict[str, Expression] = {}
+
+    def collect(atom: Expression) -> None:
+        t = atom.get_type()
+        if t == AtomType.Fn:
+            args = list(atom)
+            if _short(atom) in _LABEL_SLOTS and len(args) == 2:
+                ix = args[1]
+                if not (ix.get_type() == AtomType.Fn and _short(ix) == "hedge"):
+                    labels.setdefault(ix.to_canonical_string(), ix)
+            for a in args:
+                collect(a)
+        elif t in (AtomType.Add, AtomType.Mul, AtomType.Pow):
+            for a in atom:
+                collect(a)
+
+    collect(expr)
+    if not labels:
+        return expr
+    new = {text: S(f"hepkit_renorm::gl_dummy_{n}") for n, text in enumerate(sorted(labels))}
+
+    def rename(fa: Expression, args: list[Expression]) -> Expression | None:
+        if _short(fa) in _LABEL_SLOTS and len(args) == 2:
+            text = list(fa)[1].to_canonical_string()
+            if text in new:
+                return S(fa.get_name())(args[0], new[text])
+        return None
+
+    return _rebuild(expr, rename)
+
+
+# Non-local scalar atoms of a raw key (FACTS 2026-12-01 06:48 E4: in GammaLoop's raw keys they can sit in terms that
+# cancel only after canonicalisation): logarithms and the auxiliary masses.
+_LOG = "log"
+
+
+def _nonlocal_atom(fa: Expression) -> bool:
+    base = list(fa)[0] if fa.get_type() == AtomType.Pow else fa
+    if base.get_type() == AtomType.Fn:
+        return _short(base) == _LOG
+    if base.get_type() == AtomType.Var:
+        return _short(base) in _AUXILIARY_MASSES
+    return False
+
+
+def split_nonlocal(expr: Expression) -> tuple[Expression, dict[str, Expression]]:
+    """``(local part, {signature: coefficient})``: every term of ``expr`` (expanded) with a logarithm or an
+    auxiliary mass (``M``, ``mUV``, ... and their powers) is moved to the coefficient of its "signature", the product
+    of those atoms (keyed by its canonical text). A raw key of GammaLoop may hold such terms that cancel only after
+    canonicalisation (FACTS 06:48 E4, gl_cli contract 3.1): the locality of a key is decided on the value of each
+    signature's coefficient (:func:`nonlocal_survivors`), never on a raw term."""
+    local = Expression.num(0)
+    groups: dict[str, list[Expression]] = {}
+    signatures: dict[str, Expression] = {}
+    for term in _terms(expr):
+        factors = list(term) if term.get_type() == AtomType.Mul else [term]
+        atoms = [fa for fa in factors if _nonlocal_atom(fa)]
+        if not atoms:
+            local = local + term
+            continue
+        signature = Expression.num(1)
+        for fa in atoms:
+            signature = signature * fa
+        rest = Expression.num(1)
+        for fa in factors:
+            if not _nonlocal_atom(fa):
+                rest = rest * fa
+        key = signature.to_canonical_string()
+        signatures[key] = signature
+        groups.setdefault(key, []).append(rest)
+    out = {}
+    for key, rests in sorted(groups.items()):
+        total = Expression.num(0)
+        for r in rests:
+            total = total + r
+        out[key] = total
+    return local, out
+
+
+def nonlocal_survivors(coefficients: Mapping[str, Expression], evaluate: Callable[[Expression], bool]) -> list[str]:
+    """The signatures of :func:`split_nonlocal` whose coefficient is not zero as a VALUE: ``evaluate(c)`` is true when
+    the package expression ``c`` is non-zero on the caller's samples (exact, prime field). Equal tensors written in
+    different raw forms (dummy labels, ``PiBar`` pairs, metric or ``dot`` forms) have equal values, so a signature
+    whose coefficient vanishes on generic samples cancels after canonicalisation."""
+    return [key for key, c in coefficients.items() if evaluate(c)]
+
+
 def explicit_indices(expr: Expression) -> Expression:
     """Every compact vector in a slot written as an explicit index contracted with the vector's component; a scalar
     product ``dot(u, v)`` or ``g(u, v)`` of two compact vectors as their contraction."""
@@ -502,6 +672,7 @@ def to_package(
 
     spaces = _Spaces(_names(dimension), _names(hat_dimension))
     expr = linear_arguments(expr)
+    expr = relabel_dummies(expr)
     expr = symmetric_colour_traces(expr)
     expr = TensorExpression(expr).undo_trace().to_expression()
     expr = TensorExpression(expr).undo_chain().to_expression()
@@ -549,6 +720,8 @@ def to_package(
         for fa in _factors(term):
             t = fa.get_type()
             if t == AtomType.Num:
+                if any(c in fa.to_canonical_string() for c in ".e"):
+                    raise FloatCoefficient(f"a floating-point number {fa} in a coefficient")
                 value = value * fa
                 continue
             if t == AtomType.Var:
@@ -556,10 +729,13 @@ def to_package(
                 continue
             if t == AtomType.Pow:
                 base, ex = list(fa)
-                if base.get_type() == AtomType.Var and ex.get_type() == AtomType.Num:
-                    value = value * _scalar(base, couplings) ** ex
+                n = _positive_integer(ex)
+                if base.get_type() == AtomType.Var and n is not None:
+                    value = value * _scalar(base, couplings) ** n
                     continue
-                raise TranslationError(f"power {fa}")
+                if base.get_type() == AtomType.Var and base == Expression.PI:
+                    _scalar(base, couplings)  # refused by name
+                raise NonLocalPower(f"power {fa}: only a positive integer power of a coupling or of a tensor is local")
             if t != AtomType.Fn:
                 raise TranslationError(f"factor {fa}")
             name, args = _short(fa), list(fa)
@@ -706,6 +882,22 @@ def record_keys(
                 raise TranslationError(f"key ({r}, {k}): {sym.get_name()} inside a coefficient")
         out[(r, k)] = value
     return out
+
+
+def record_loops(record: Mapping, expected: int | None = None) -> int:
+    """The loop count ``L`` of a GammaLoop record: its field ``loops`` (gl_cli contract v11, section 3.1: the keys of a
+    record are divided by the factor of ITS OWN ``L``, never by a factor fitted at another loop count). Raises
+    :class:`RecordError` if the field is missing (a record of a binary before contract v11), not a positive integer,
+    or not ``expected`` (the loop count of the graph the caller generated)."""
+    loops = record.get("loops")
+    if isinstance(loops, bool) or not isinstance(loops, int) or loops < 1:
+        raise RecordError(
+            f"record {record.get('id')!r}: no loop count (field 'loops' = {loops!r}; gl_cli contract v11): its keys "
+            "cannot be normalised"
+        )
+    if expected is not None and loops != expected:
+        raise RecordError(f"record {record.get('id')!r}: {loops} loops, but the generated graph has {expected}")
+    return loops
 
 
 def ct_identifier_fields(ct: Mapping, rmap) -> dict[str, object]:
