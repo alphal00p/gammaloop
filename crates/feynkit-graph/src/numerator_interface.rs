@@ -341,7 +341,7 @@ impl NumeratorInterface {
             .map(Self)
     }
 
-    pub(crate) fn canonical_ports(&self) -> Vec<String> {
+    pub(crate) fn canonical_port_strings(&self) -> Vec<String> {
         self.0.iter().map(AtomCore::to_canonical_string).collect()
     }
 
@@ -904,7 +904,7 @@ impl NumeratorInterface {
 
 impl Serialize for NumeratorInterface {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.canonical_ports().serialize(serializer)
+        self.canonical_port_strings().serialize(serializer)
     }
 }
 

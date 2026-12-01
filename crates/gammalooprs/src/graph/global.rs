@@ -1,7 +1,7 @@
 use feynkit_graph::NumeratorInterface;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use linnet::parser::GlobalData;
-use symbolica::atom::{Atom, AtomView};
+use symbolica::atom::Atom;
 
 use crate::graph::GroupId;
 use crate::graph::threshold_counterterms::ThresholdCountertermSpec;

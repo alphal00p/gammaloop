@@ -25,7 +25,8 @@ use crate::graph::{Graph, GroupId};
 use crate::model::Model;
 use crate::processes::AmplitudeGraph;
 
-use super::compact_slots::normalize_compact_slots;
+use super::compact_slots::{declared_param_locals, normalize_compact_slots};
+use super::string_utils;
 use super::{ParseGraph, StripParse};
 
 impl Graph {
@@ -88,7 +89,7 @@ impl Graph {
 
     fn from_dot_with(input: &str, model: &Arc<Model>) -> Result<Vec<Self>> {
         let diagnose = |error: DiagramError| {
-            Self::diagnose_source_momenta(input)
+            Self::diagnose_source_momenta(input, model)
                 .err()
                 .unwrap_or_else(|| error.into())
         };
@@ -100,7 +101,7 @@ impl Graph {
             .zip(set.global_data)
             .map(|(graph, global_data)| {
                 let mut parsed = DotGraph { graph, global_data };
-                normalize_compact_slots(&mut parsed)?;
+                normalize_compact_slots(&mut parsed, model)?;
                 DotDiagram::from_dot_graph(Arc::clone(model), parsed).map_err(&diagnose)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -110,7 +111,7 @@ impl Graph {
     /// Check GammaLoop's momentum conventions on the source expressions of a DOT
     /// document whose import failed. Tensor admission would otherwise report a
     /// malformed `Q` or `Q3` only through the tensor port it lacks.
-    fn diagnose_source_momenta(input: &str) -> Result<()> {
+    fn diagnose_source_momenta(input: &str, model: &Model) -> Result<()> {
         let set = DotGraphSet::from_string(input).map_err(|error| eyre!("{error}"))?;
         for (graph, global) in set.set.iter().zip(&set.global_data) {
             let statements = std::iter::once(&global.statements)
@@ -119,10 +120,9 @@ impl Graph {
             let mut expressions = Vec::new();
             for statements in statements {
                 for key in ["num", "projector", "overall_factor"] {
-                    if let Some(atom) = statements
-                        .get(key)
-                        .and_then(|value| value.strip_parse::<Atom>().ok())
-                    {
+                    if let Some(atom) = statements.get(key).and_then(|value| {
+                        string_utils::parse_expression_in_scope(value, model, &[]).ok()
+                    }) {
                         expressions.push(atom);
                     }
                 }
@@ -229,14 +229,16 @@ impl ParseGraph {
         if let Some(master) = attributes.graph.get("is_group_master") {
             global.is_group_master = master.strip_parse().context("is_group_master")?;
         }
+        let model = dot.diagram.model();
+        let local_names = declared_param_locals(attributes.graph.get("params"));
+        let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
         if let Some(params) = attributes.graph.get("params") {
             global.parameters = params
                 .split(';')
                 .map(str::trim)
                 .filter(|param| !param.is_empty())
                 .map(|param| {
-                    param
-                        .strip_parse::<Atom>()
+                    string_utils::parse_expression_in_scope(param, model, &local_scalars)
                         .with_context(|| format!("params entry {param}"))
                 })
                 .collect::<Result<_>>()?;
@@ -267,14 +269,18 @@ impl ParseGraph {
                 data.name = Some(name.clone());
             }
             if let Some(mass) = attributes.get("mass") {
-                let mass = mass.strip_parse::<Atom>().context("mass")?;
+                let mass = string_utils::parse_expression_in_scope(mass, model, &local_scalars)
+                    .context("mass")?;
                 data.particle = data.particle.clone().override_mass(mass);
             }
             if let Some(dod) = attributes.get("dod") {
                 data.dod = Some(dod.strip_parse().context("edge dod")?);
             }
             if let Some(power) = attributes.get("momtrop_edge_power") {
-                data.momtrop_edge_power = Some(power.strip_parse().context("momtrop_edge_power")?);
+                data.momtrop_edge_power = Some(
+                    string_utils::parse_expression_in_scope(power, model, &local_scalars)
+                        .context("momtrop_edge_power")?,
+                );
             }
             if let Some(power) = attributes.get("vakint_edge_power") {
                 data.vakint_edge_power = Some(

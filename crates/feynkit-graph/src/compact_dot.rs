@@ -827,8 +827,12 @@ mod tests {
         }"#;
         let diagram = FeynmanDiagram::from_dot(Arc::clone(&model), dot).unwrap();
         assert_eq!(
-            diagram.numerator().expression(),
-            &function!(symbols::momentum(), 0, function!(AIND_SYMBOLS.cind, 0))
+            diagram.numerator().unwrap().expression(),
+            &function!(
+                feynkit_kinematics::symbols::momentum(),
+                0,
+                function!(AIND_SYMBOLS.cind, 0)
+            )
         );
         assert_eq!(
             diagram.numerator_prefactor().expression(),
@@ -838,7 +842,7 @@ mod tests {
             FeynmanDiagram::from_dot(Arc::clone(&model), &diagram.to_dot().unwrap()).unwrap();
         assert_eq!(restored.to_json().unwrap(), diagram.to_json().unwrap());
 
-        let mut snapshot = diagram.serde_view();
+        let mut snapshot = diagram.serde_view().unwrap();
         snapshot.projector = "0".into();
         snapshot.projector_interface = Some(vec!["mink(lam)".into()]);
         let restored =

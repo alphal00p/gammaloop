@@ -1930,11 +1930,15 @@ mod tests {
 
         assert_eq!(
             options.prefactor,
-            parse!("feynkit_generation_options::weight") * symbols::momentum().call(1),
+            parse!("feynkit_generation_options::weight")
+                * feynkit_kinematics::symbols::momentum().call(1),
         );
         assert_eq!(
             options.projector,
-            Some(symbols::external_momentum().call(0) + parse!("experiment::P(0)")),
+            Some(
+                feynkit_kinematics::symbols::external_momentum().call(0)
+                    + parse!("experiment::P(0)")
+            ),
         );
     }
     #[test]
