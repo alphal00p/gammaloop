@@ -2,5 +2,5 @@ alphal00p documentation
 product=spenso
 channel=latest
 tag=
-commit=10d111899ced94d5cdb75d50595a4864777e4484
+commit=c875176d33f00aad7b4faed326342bde56f462c3
 route=/products/spenso/latest/
