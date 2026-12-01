@@ -1933,3 +1933,7 @@ mod timing_tests {
         assert!(stats.reuse_ns > 0);
     }
 }
+
+#[cfg(test)]
+#[path = "counterterm_pins.rs"]
+mod pin_tests;
