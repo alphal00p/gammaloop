@@ -30717,9 +30717,15 @@
     "kind": "Developers · developer current living engineering record heading"
   },
   {
-    "title": "Documentation compilation and runtime execution",
+    "title": "Static native CI on x86_64 Linux",
     "summary": "Nix and Crane artifact reuse",
-    "href": "developers/architecture/nix-crane-cache-reuse/#documentation-compilation-and-runtime-execution",
+    "href": "developers/architecture/nix-crane-cache-reuse/#static-native-ci-on-x86-64-linux",
+    "kind": "Developers · developer current living engineering record heading"
+  },
+  {
+    "title": "Crane documentation compilation and runtime execution",
+    "summary": "Nix and Crane artifact reuse",
+    "href": "developers/architecture/nix-crane-cache-reuse/#crane-documentation-compilation-and-runtime-execution",
     "kind": "Developers · developer current living engineering record heading"
   },
   {
