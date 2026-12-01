@@ -2,7 +2,8 @@
 <nixcrane-cargo-artifact-reuse>
 #quote(block: true)[
 #strong[Status:] Historical Rust CI investigation and current documentation
-cache record, reviewed 2026-09-14 against PR 108 and the documentation stack.
+cache record. The earlier measurements were reviewed 2026-09-14 against
+PR 108 and the documentation stack.
 The runtime contract below describes the FeynKit Nix port; the historical
 measurements do not validate this candidate.
 
@@ -69,15 +70,19 @@ archive. The notebook host uses Maturin to write wheel metadata and packs
 the prepared native library with the Python package. On x86_64 Linux the
 CLI, Python module, notebook host wheel and all Nextest groups use the
 static producers. A revision-scoped job realizes compiler units shared
-across archives and products before their consumer jobs start. Linux WASM
-and the publication prebuild keep their existing Crane inputs.
+across archives and products before their consumer jobs start. The snapshot
+fixture runs before Pages so it can populate their shared documentation
+inputs. Linux WASM retains its cross-target Crane archives.
 
-Workspace Clippy runs Cargo with `--all-targets --no-deps -- --deny warnings`.
-The committed graph omits that workspace-wide lint context. The pinned
-planner reports Cargo `doc` and `doctest` units as unsupported. Clippy,
-Rustdoc, doctests and the documentation site check retain their Crane
-inputs. The licensed documentation commands run outside the Nix sandbox
-through their existing launchers.
+Workspace Clippy follows Cargo's `--all-targets --no-deps -- --deny warnings` invocation.
+On x86_64 Linux the committed graph supplies the workspace Clippy and
+Rustdoc checks, the doctest compiler inputs, and the compiled documentation
+tools. The graph exporter adds Rustdoc plans to the Cargo unit graph. Product
+Rustdoc renders each crate separately and merges the search and source indexes
+once per product. Native launchers run licensed doctests and documentation
+commands outside the Nix sandbox. Hestia runs its separately profiled
+documentation watch suite in one Cargo derivation. Other platforms retain
+the Crane inputs.
 
 == Current source boundaries and archive merges
 
@@ -1518,9 +1523,32 @@ They consume the base dependency artifact to avoid starting completely
 cold, but they do not publish merged workspace target trees back to the
 cache.
 
-=== Documentation compilation and runtime execution
+=== Static native CI on x86_64 Linux
 
-Documentation publishing uses one reusable real-workspace Cargo artifact
+The x86_64 Linux CI selection uses the exported Cargo unit graph for Clippy,
+doctests and documentation. These jobs have per-unit Nix derivations and
+share dependencies with the existing CLI, wheel and Nextest producers.
+The Clippy graph includes build scripts and keeps the workspace's test
+harness contexts. The doctest runtime runs Rustdoc against the compiled
+library units and supplies Symbolica data and the caller's license.
+
+The documentation runner executes the prebuilt builder, catalog exporters,
+Python feature inventory exporters and examples harness. The examples build
+script owns the manuals, example registry, API stubs and annotated source
+files it reads. Product Rustdoc renders each Cargo target separately, then
+uses Rustdoc's `--merge=finalize` pass for search indexes and shared assets
+plus a tiny empty-crate stub pass for `{theme.css, help.html, settings.html}`. Website rendering and browser and installed-wheel validation still
+run with the caller's license.
+
+The shared scheduling barrier holds units consumed by multiple selected
+jobs. Only the scheduled WASM compiler path still uses Crane archives on
+x86_64 Linux. The remaining sections describe the Crane fallback and its
+historical experiments. See #link("ci.typ")[CI maintenance and measurements]
+for the current job selection and publication boundaries.
+
+=== Crane documentation compilation and runtime execution
+
+The Crane documentation fallback uses one reusable real-workspace Cargo artifact
 producer seeded with the native GammaLoop API library archive. It retains
 the generic catalogue exporter, each isolated
 Python inventory exporter, the content-test dependency contexts, the
@@ -1837,8 +1865,9 @@ workload and CDN hosting differ, so total timings are not an identical-workload
 benchmark. Run `nix run .#profile-notebook-startup -- REPORT SITE_URL` to repeat it.
 Kernel readiness alone is not computation completion.
 
-The focused native runner does not build GammaLoop reference exporters and also
-runs Clippy for the optional OneLOop adapter:
+The focused native runner covers the optional OneLOop adapter's Clippy
+context. On x86_64 Linux its launcher depends on the static Clippy unit.
+The selected documentation validation uses that same unit:
 
 ```sh
 nix run .#test-notebook-examples -- target/notebook-tests target/docs-pages

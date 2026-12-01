@@ -381,7 +381,6 @@
           "gammaloop-python-module" = nixCiArtifactBarrier "gammaloop-python-module" gammaloop-python-module;
           "gammaloop-ufo-python-runtime" = nextestUfoPython;
           "gammaloop-render-data" = symbolicaRenderData;
-          "alphal00p-docs-cargo-artifacts" = alphal00pDocsCargoArtifacts;
           "alphal00p-docs-svg-assets" = workspace.docsSvgAssets;
           "alphal00p-docs-pages" = alphal00pDocsPages;
           "alphal00p-docs-snapshot-fixture" = alphal00pDocsSnapshotFixture;
@@ -416,6 +415,9 @@
             nixCiArtifactBarrier "gammaloop-api-package-artifacts" gammaloopApiPackageArtifacts;
           inherit workspaceBuildArtifacts;
           "nix-ci-passed" = nixCiPassed;
+        }
+        // lib.optionalAttrs (system != "x86_64-linux") {
+          "alphal00p-docs-cargo-artifacts" = alphal00pDocsCargoArtifacts;
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
           "dyndrv-ci-gammaloop" = workspace.dyndrvCiCli;

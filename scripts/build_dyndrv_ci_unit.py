@@ -10,8 +10,14 @@ def main():
     recipe = json.loads(Path(os.environ["unitRecipePath"]).read_text())
     package = recipe["package"]
     unit = recipe["unit"]
-    source = Path(recipe["source"])
     build_top = Path(os.environ.get("NIX_BUILD_TOP", "/build"))
+    mode = unit["mode"]
+    rustdoc = mode in {"doc", "doctest"}
+    source = Path(
+        os.environ["GAMMALOOP_WORKSPACE_ROOT"]
+        if mode == "doctest"
+        else recipe["source"]
+    )
     directory = source / (package["directory"] or "")
     env = (
         os.environ
@@ -29,7 +35,7 @@ def main():
         (dep for dep in dependents if dep["mode"] == "run-custom-build"), None
     )
 
-    if unit["mode"] == "run-custom-build":
+    if mode == "run-custom-build":
         profile = unit["profile"]
         env.update(
             {
@@ -72,7 +78,7 @@ def main():
     else:
         plan = unit["plan"]
         compiler_output = build_top / "compiler-output"
-        if unit["mode"] != "test":
+        if mode == "build":
             # rustc leaves env! string literals as given. Use a sandbox path
             # that preserves the workspace layout for compile-time readers.
             compiler_source = build_top / "compiler-source"
@@ -89,18 +95,69 @@ def main():
             json.dumps(feature) for feature in package["declaredFeatures"]
         )
         command = [
-            recipe["rustc"],
+            recipe["rustdoc"] if rustdoc else recipe["rustc"],
             str(directory / unit["source"]),
-            f"--out-dir={compiler_output}",
             *plan["rustcArgs"],
             "--check-cfg=cfg(docsrs,test)",
             f"--check-cfg=cfg(feature, values({declared}))",
-            "-C",
-            f"metadata={recipe['identity']}",
-            "-C",
-            f"extra-filename=-{recipe['identity']}",
             *recipe["rustflags"],
         ]
+        if rustdoc:
+            if unit["kind"] == ["proc-macro"]:
+                command.extend(["--extern", "proc_macro"])
+            if mode == "doctest":
+                command.extend(["--test", "--test-run-directory", str(directory)])
+            else:
+                output = Path(os.environ["out"])
+                html = output / "doc"
+                command.extend(["--out-dir", str(html)])
+                if "rustdocHtml" in recipe:
+                    html_settings = recipe["rustdocHtml"]
+                    env["RUSTC_BOOTSTRAP"] = "1"
+                    command.extend(
+                        [
+                            "-Z",
+                            "unstable-options",
+                            "--merge=none",
+                            "--parts-out-dir",
+                            str(output / "parts"),
+                            "--extend-css",
+                            html_settings["css"],
+                            "--html-before-content",
+                            html_settings["header"],
+                            "-D",
+                            "rustdoc::broken_intra_doc_links",
+                            "-D",
+                            "rustdoc::invalid_html_tags",
+                            "-D",
+                            "rustdoc::bare_urls",
+                        ]
+                    )
+                    # Cargo generates one HTML root per product. Tell each
+                    # independent Rustdoc invocation which local roots exist.
+                    for crate in html_settings["crates"]:
+                        if crate != env["CARGO_CRATE_NAME"]:
+                            crate_dir = html / crate
+                            crate_dir.mkdir(parents=True, exist_ok=True)
+                            (crate_dir / "index.html").touch()
+        else:
+            command.extend(
+                [
+                    f"--out-dir={compiler_output}",
+                    "-C",
+                    f"metadata={recipe['identity']}",
+                    "-C",
+                    f"extra-filename=-{recipe['identity']}",
+                ]
+            )
+        if unit.get("action") == "clippy":
+            command[0] = recipe["clippy"]
+            command.extend([*unit["lints"], "--deny=warnings"])
+            config_dir = recipe["clippyConfigDir"]
+            if config_dir is not None and not any(
+                (directory / name).is_file() for name in ("clippy.toml", ".clippy.toml")
+            ):
+                env["CLIPPY_CONF_DIR"] = config_dir
         if package["source"] is not None:
             command.append("--cap-lints=allow")
         if unit["kind"] == ["bin"]:
@@ -138,13 +195,20 @@ def main():
             args = flags / "args-transitive"
             command.extend([f"@{flags / 'args-immediate'}", f"@{args}"])
             command = [recipe["envWrap"], str(flags / "env"), "--", *command]
-        command = [
-            recipe["compileWrap"],
-            str(compiler_output),
-            os.environ["out"],
-            *command,
-        ]
+        if not rustdoc:
+            command = [
+                recipe["compileWrap"],
+                str(compiler_output),
+                os.environ["out"],
+                *command,
+            ]
     subprocess.run(command, cwd=directory, env=env, check=True)
+    if mode == "doc" and "rustdocHtml" in recipe:
+        for crate in recipe["rustdocHtml"]["crates"]:
+            if crate != env["CARGO_CRATE_NAME"]:
+                placeholder = Path(os.environ["out"]) / "doc" / crate
+                (placeholder / "index.html").unlink()
+                placeholder.rmdir()
 
 
 if __name__ == "__main__":

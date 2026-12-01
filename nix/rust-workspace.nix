@@ -16,16 +16,18 @@
 }: let
   inherit (pkgs) lib;
   mkCargoRuntime = import ./cargo-runtime.nix {inherit pkgs craneLib;};
+  mkNativeCiRuntime = import ./native-ci-runtime.nix {inherit pkgs;};
 
   documentation = import ./documentation.nix {
     inherit self pkgs docsPkgs craneLib workspaceRoot productionCargoSources ownTestSources localCargoPatchSources nonCargoBuildSources symbolicaRenderData
-      ciArgs ciCargoProfile
+      ciArgs ciCargoProfile cargoVendorDir
       dummyCargoTarget normalizeWorkspaceHackBuildScriptTimestampScript stripSelectedWorkspaceCargoArtifactsScript
       workspacePackageSrcFor workspaceMissingCargoTargetsScript
       workspaceAnchorCargoTomlFor workspacePrebuildDependencyPackages
       workspacePrebuildPackage workspacePrebuildPackageDir craneCiFeaturesFor;
     nativeCargoArtifacts = cranePackageDependencyArtifacts."gammaloop-api";
     notebookCargoArtifacts = cranePackageDependencyArtifacts."feynkit-py";
+    staticDocs = if useStaticCargoDyndrv then dyndrvStaticDocs else null;
   };
   inherit (documentation) docsTypst docsFontPath documentationDeveloperScopeSources;
 
@@ -434,6 +436,28 @@
     assert builtins.all (match: match != null) sourceMatches;
     sortedUnique (map builtins.head sourceMatches);
 
+  documentationExampleInputs = let
+    registry = dyndrvDocsRegistry.product;
+    documentedFiles = lib.concatMap (product:
+      map (page: page.source) (product.pages or [])
+      ++ map (component: component.version_source) ((product.rust_components or []) ++ (product.python_components or []))
+      ++ map (component: "docs/api/python/${component.id}.pyi") (product.python_components or [])
+    ) registry;
+    manualContent = map (product:
+      lib.fileset.fileFilter (file: file.hasExt "typ")
+        (workspaceRoot + "/docs/products/${product.id}/content")
+    ) registry;
+  in manualContent ++ map (path: workspaceRoot + "/${path}") (sortedUnique (
+    [
+      "docs/examples.toml"
+      "docs/products/registry.toml"
+      # Published stubs for these products are relative symlinks.
+      "crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi"
+      "crates/linnet-py/python/symbolica/community/graph/__init__.pyi"
+    ]
+    ++ documentedFiles ++ documentationCatalogAnnotatedItemSourcePaths
+  ));
+
   workspacePackageExtraSourceRoots.production = {
     linnest = [
       "crates/linnest/src/svg/interactive.css"
@@ -453,12 +477,7 @@
       "crates/feynkit-py/src/ltd/display.js"
     ];
     "alphal00p-docs-catalogs" = documentationCatalogAnnotatedItemSourcePaths;
-    "alphal00p-docs-examples" = [
-      "docs/api/python"
-      "docs/examples.toml"
-      "docs/products"
-      "pyproject.toml"
-    ];
+
     "feynkit-model" = ["crates/feynkit-model/data/sm.json.zlib"];
     "gammaloop-api" = [
       "crates/linnest/build_assets.rs"
@@ -739,6 +758,7 @@
     testSourcePackages ? [],
     runtimeTestSourcePackages ? [],
     extraFilesets ? [],
+    includeDocumentationExamples ? true,
   }: let
     packageSources = lib.genAttrs (sourcePackages ++ packageSourcePackages ++ testSourcePackages ++ runtimeTestSourcePackages) (sourcePackage: let
       packageRoot = workspaceRoot + "/${workspaceMemberPackageDirs.${sourcePackage}}";
@@ -774,6 +794,8 @@
         ++ lib.concatMap (package: packageSources.${package}.tests) testSourcePackages
         ++ map (package: packageSources.${package}.snapshots) runtimeTestSourcePackages
         ++ (workspacePackageExtraFilesetsForSourcePackages "production" sourcePackages)
+        ++ lib.optionals (includeDocumentationExamples && lib.elem "alphal00p-docs-examples" sourcePackages)
+          documentationExampleInputs
         ++ (workspacePackageExtraFilesetsForSourcePackages "compileTimeTest" testSourcePackages)
         ++ (workspacePackageExtraFilesetsForSourcePackages "runtimeTest" runtimeTestSourcePackages)
         ++ (workspacePackageExtraFilesetsForSourcePackages "ownTest" testSourcePackages)
@@ -847,7 +869,12 @@
       ${normalizeWorkspaceHackBuildScriptTimestampInDummySrcScript}
     '';
 
-  workspacePackageSourceRestoreInDummySrcScriptFor = sourcePackages:
+  workspacePackageSourceRestoreInDummySrcScriptFor = sourcePackages: let
+    exampleSource = lib.fileset.toSource {
+      root = workspaceRoot;
+      fileset = lib.fileset.unions documentationExampleInputs;
+    };
+  in
     ''
       ${lib.concatMapStringsSep "\n" (sourcePackage: let
         packageDir = workspaceMemberPackageDirs.${sourcePackage};
@@ -865,6 +892,10 @@
       sourcePackages}
 
       ${workspacePackageExtraSourceRestoreInDummySrcScriptFor sourcePackages}
+      ${lib.optionalString (lib.elem "alphal00p-docs-examples" sourcePackages) ''
+        cp -R --no-preserve=ownership --remove-destination ${exampleSource}/. "$out/"
+        chmod -R u+w "$out"
+      ''}
     '';
 
   workspaceDependencyDummyCargoTargetsScriptFor = package: let
@@ -2067,6 +2098,25 @@
   dyndrvCiNotebookDir = "examples/notebooks/symbolica-host";
   dyndrvCiNotebookLock = workspaceRoot + "/${dyndrvCiNotebookDir}/Cargo.lock";
   dyndrvCiNotebookVendor = cargoVendorDirForLock dyndrvCiNotebookLock;
+  dyndrvDocsRegistry = builtins.fromTOML (builtins.readFile (workspaceRoot + "/docs/products/registry.toml"));
+  dyndrvDocComponentContext = product: component: "rustdoc-${product.id}-${component.package}";
+  dyndrvDocsProducts = lib.listToAttrs (lib.concatMap (product:
+    map (component: lib.nameValuePair (dyndrvDocComponentContext product component) product)
+      (product.rust_components or [])
+  ) dyndrvDocsRegistry.product);
+  dyndrvDocsContexts = lib.listToAttrs (lib.concatMap (product:
+    map (component: lib.nameValuePair (dyndrvDocComponentContext product component) {
+      command = "doc";
+      args = ["--no-deps" "--no-default-features" "-p" component.package]
+        ++ lib.optionals ((component.features or []) != []) ["--features" (lib.concatStringsSep "," component.features)];
+      action = "rustdoc";
+      rootPackage = component.package;
+    }) (product.rust_components or [])
+  ) dyndrvDocsRegistry.product);
+  dyndrvContext = command: rootPackage: args: {inherit command rootPackage args;};
+  dyndrvExporterContext = feature: command: dyndrvContext command "alphal00p-docs-python-exporter"
+    (["-p" "alphal00p-docs-python-exporter" "--features" feature]
+      ++ lib.optional (command == "test") "--no-run");
   dyndrvCiContexts = {
     gammaloop = {
       command = "build";
@@ -2085,7 +2135,35 @@
       vendorConfig = "${dyndrvCiNotebookVendor}/config.toml";
       rootPackage = "alphal00p-notebook-host";
     };
-  } // lib.mapAttrs (_: entry: entry.spec // {inherit (entry) prepare;}) dyndrvNextestContexts;
+    docs-catalogs = dyndrvContext "build" "alphal00p-docs-catalogs"
+      "-p alphal00p-docs-catalogs --bin alphal00p-docs-catalogs";
+    docs-reference = dyndrvContext "build" "alphal00p-docs-catalogs"
+      "-p alphal00p-docs-catalogs --features gammaloop-reference,vakint-reference --bin alphal00p-docs-gammaloop-reference --bin alphal00p-docs-vakint-reference";
+    docs-builder = dyndrvContext "build" "alphal00p-docs-builder" "-p alphal00p-docs-builder";
+    docs-examples = dyndrvContext "test" "alphal00p-docs-examples" "--no-run -p alphal00p-docs-examples";
+    notebook-clippy = dyndrvContext "check" "feynkit-py" "-p feynkit-py --features oneloop --lib"
+      // {action = "clippy";};
+    workspace-clippy = {
+      command = "check";
+      args = ciArgs.cargoExtraArgs + " --all-targets";
+      action = "clippy";
+    };
+    workspace-doc = {
+      command = "doc";
+      args = ciArgs.cargoExtraArgs + " --no-deps";
+      action = "rustdoc";
+    };
+    workspace-doctest = {
+      command = "test";
+      args = "--doc " + ciArgs.cargoExtraArgs + " --exclude alphal00p-docs-python-exporter";
+      action = "doctest";
+    };
+  } // dyndrvDocsContexts
+    // lib.listToAttrs (map (feature: lib.nameValuePair "docs-python-${feature}" (dyndrvExporterContext feature "build"))
+      ["gammaloop" "linnet" "spenso" "vakint" "feynkit"])
+    // lib.listToAttrs (map (feature: lib.nameValuePair "docs-python-test-${feature}" (dyndrvExporterContext feature "test"))
+      ["gammaloop" "linnet"])
+    // lib.mapAttrs (_: entry: entry.spec // {inherit (entry) prepare;}) dyndrvNextestContexts;
   dyndrvCiGraphJson = pkgs.runCommand "gammaloop-dyndrv-ci-graph.json" {
     nativeBuildInputs = [ciToolchain pkgs.python313];
   } ''
@@ -2104,6 +2182,20 @@
   '';
   useStaticCargoDyndrv = ci.useStaticCargoDyndrv && !buildCompilerState && ciCargoProfile == dyndrvCiProfile;
   dyndrvCiGraph = builtins.fromJSON (builtins.readFile (workspaceRoot + "/nix/dyndrv-ci-graph.json"));
+  dyndrvRustdocHtmlSettings = product: {
+    css = workspaceRoot + "/docs/assets/rustdoc.css";
+    header = pkgs.writeText "rustdoc-${product.id}-header.html"
+      ''<nav class="alphal00p-rustdoc-bar" aria-label="αLoop documentation"><span>${lib.escapeXML product.title} · Rust API</span></nav>'';
+  };
+  dyndrvRustdocProductKeys = product: lib.concatMap (component:
+    dyndrvCiGraph.roots.${dyndrvDocComponentContext product component}
+  ) product.rust_components;
+  dyndrvCiEnvironment = {
+    inherit (commonArgs) CC CXX LD_LIBRARY_PATH;
+    inherit (ciArgs) NO_SYMBOLICA_OEM_LICENSE PYO3_PYTHON PYTHONPATH;
+  };
+  clippyConfigFiles = dir: lib.filter builtins.pathExists
+    (map (file: workspaceRoot + "/${dir}${file}") ["clippy.toml" ".clippy.toml"]);
   dyndrvCiDerivations = import ./dyndrv-ci.nix {
     inherit pkgs craneLib cargoVendorDir rustFlags;
     driver = dyndrvCiDriver;
@@ -2111,11 +2203,21 @@
     cargoLocks = [ (workspaceRoot + "/Cargo.lock") dyndrvCiNotebookLock ];
     fallbackCargoVendorDir = dyndrvCiNotebookVendor;
     graph = dyndrvCiGraph;
+    rustdocHtmlFor = context: key: if dyndrvDocsProducts ? ${context} then let
+      product = dyndrvDocsProducts.${context};
+      keys = dyndrvRustdocProductKeys product;
+      previous = lib.take (lib.lists.findFirstIndex (candidate: candidate == key) null keys) keys;
+    in dyndrvRustdocHtmlSettings product // {
+      # Reproduce the local crate roots Cargo's sequential Rustdoc invocations see.
+      crates = map (candidate: lib.replaceStrings ["-"] ["_"] dyndrvCiGraph.units.${candidate}.target) previous;
+    } else null;
+    clippyConfigSources = let files = clippyConfigFiles ""; in
+      if files == [] then null else lib.fileset.toSource {
+        root = workspaceRoot;
+        fileset = lib.fileset.unions files;
+      };
     inherit (commonArgs) nativeBuildInputs buildInputs;
-    environment = {
-      inherit (commonArgs) CC CXX LD_LIBRARY_PATH;
-      inherit (ciArgs) NO_SYMBOLICA_OEM_LICENSE PYO3_PYTHON PYTHONPATH;
-    };
+    environment = dyndrvCiEnvironment;
     sourceFor = unit: package: let
       usesGeneratedDrawingAssets = package.name == "gammaloop-api" && builtins.elem "cli" unit.features;
       source = if dyndrvNextestAnchorSources ? ${package.name}
@@ -2123,12 +2225,15 @@
         else if builtins.elem package.name workspaceMemberPackages
         then workspacePackageSrcForSourcePackages {
           sourcePackages = [package.name];
-          packageSourcePackages = lib.optional (unit.kind == ["bin"]) package.name;
-          testSourcePackages = lib.optional (unit.mode == "test" || lib.elem unit.kind [["example"] ["bench"]]) package.name;
+          packageSourcePackages = lib.optional (unit.kind == ["bin"] || unit.mode == "check") package.name;
+          testSourcePackages = lib.optional (
+            unit.mode == "test" || (unit.action or "") == "clippy"
+            || lib.elem unit.kind [["test"] ["example"] ["bench"]]
+          ) package.name;
           # The example generator validates source locations in the compiled catalog.
-          extraFilesets = lib.optionals (
-            package.name == "alphal00p-docs-examples" && unit.mode == "run-custom-build"
-          ) (map (path: workspaceRoot + "/${path}") documentationCatalogAnnotatedItemSourcePaths);
+          includeDocumentationExamples = unit.mode == "run-custom-build";
+          extraFilesets = lib.optionals ((unit.action or "") == "clippy")
+            (clippyConfigFiles "${package.directory}/");
         }
         else lib.fileset.toSource {
           root = workspaceRoot;
@@ -2157,12 +2262,20 @@
       (package: dyndrvCiGraph.roots.${dyndrvNextestContextName target package}) target.packages;
     archiveRootGroups = map archiveRoots (lib.filter (target: builtins.elem target.name ci.dyndrvNextestGroupNames)
       checkedNextestPackageGroups);
-    scheduled = [
-      dyndrvCiGraph.roots.gammaloop
-      dyndrvCiGraph.roots.gammaloop-python-module
-      dyndrvCiGraph.roots.notebook-host-wheel
-    ]
-      ++ archiveRootGroups;
+    # The snapshot fixture runs before Pages. Count their compilation inputs
+    # once, alongside the other independently scheduled jobs.
+    docsContexts = lib.filter (context:
+      lib.hasPrefix "docs-" context || lib.hasPrefix "rustdoc-" context || context == "notebook-clippy"
+    ) (builtins.attrNames dyndrvCiContexts);
+    scheduled = map (context: dyndrvCiGraph.roots.${context}) [
+      "gammaloop"
+      "gammaloop-python-module"
+      "notebook-host-wheel"
+      "workspace-clippy"
+      "workspace-doctest"
+    ] ++ archiveRootGroups ++ [
+      (lib.concatMap (context: dyndrvCiGraph.roots.${context}) docsContexts)
+    ];
     reachable = roots: map ({key}: key) (builtins.genericClosure {
       startSet = map (key: {inherit key;}) roots;
       operator = {key}: map (edge: {key = builtins.elemAt edge 1;})
@@ -2187,6 +2300,85 @@
       (lib.filter (artifact: artifact.kind == artifactKind) root.artifacts)) roots;
   in assert lib.assertMsg (builtins.length paths == 1) "Expected one ${artifactKind} artifact for the requested CI target";
     builtins.head paths;
+  dyndrvDocsExecutable = context: target: dyndrvCiArtifactFor
+    (lib.filter (root: root.target == target) dyndrvCiUnits.${context}) "executable";
+  dyndrvStaticDocs = {
+    catalogs = dyndrvDocsExecutable "docs-catalogs" "alphal00p-docs-catalogs";
+    gammaloopReference = dyndrvDocsExecutable "docs-reference" "alphal00p-docs-gammaloop-reference";
+    vakintReference = dyndrvDocsExecutable "docs-reference" "alphal00p-docs-vakint-reference";
+    builder = dyndrvDocsExecutable "docs-builder" "alphal00p-docs-builder";
+    examples = dyndrvCiArtifactFor dyndrvCiUnits.docs-examples "executable";
+    exporter = feature: dyndrvCiArtifactFor dyndrvCiUnits."docs-python-${feature}" "executable";
+    exporterTest = feature: dyndrvCiArtifactFor dyndrvCiUnits."docs-python-test-${feature}" "executable";
+    notebookClippy = builtins.head dyndrvCiUnits.notebook-clippy;
+    notebookStubs = let
+      kernel = lib.findSingle (package: package.name == "symbolica")
+        (throw "the notebook host lock is missing Symbolica")
+        (throw "the notebook host lock selects multiple Symbolica kernels")
+        (builtins.fromTOML (builtins.readFile dyndrvCiNotebookLock)).package;
+      repository = lib.head (lib.splitString "#" (lib.removePrefix "git+" kernel.source));
+      vendorDirectory = builtins.hashString "sha256" repository;
+      stubs = workspaceRoot + "/${dyndrvCiNotebookDir}/python/symbolica";
+    in pkgs.runCommand "dyndrv-notebook-core-stubs-check" {} ''
+      cmp ${stubs + "/core.pyi"} ${dyndrvCiNotebookVendor}/${vendorDirectory}/symbolica-${kernel.version}/symbolica.pyi
+      test -f ${stubs + "/py.typed"} && test ! -s ${stubs + "/py.typed"}
+      mkdir "$out"
+    '';
+    rustdoc = pkgs.runCommand "dyndrv-product-rustdoc" {
+      disallowedReferences = [cargoVendorDir];
+      disallowedRequisites = [cargoVendorDir];
+    } ''
+      mkdir "$out"
+      ${lib.concatMapStringsSep "\n" (product: ''
+        cp -R ${dyndrvRustdocProduct product} "$out/${product.id}"
+      '') (lib.filter (product: (product.rust_components or []) != []) dyndrvDocsRegistry.product)}
+    '';
+  };
+  dyndrvRustdocProduct = product: let
+    components = lib.concatMap (component:
+      dyndrvCiUnits.${dyndrvDocComponentContext product component}
+    ) product.rust_components;
+    html = dyndrvRustdocHtmlSettings product;
+    lastCrate = lib.replaceStrings ["-"] ["_"] (lib.last components).target;
+    # The finalizer writes the indexes and static assets. Use a stub for
+    # the ordinary writer's theme and top-level help and settings pages.
+    sharedFiles = pkgs.runCommand "dyndrv-rustdoc-shared-${product.id}" {} ''
+      touch empty.rs
+      ${ciToolchain}/bin/rustdoc --crate-name ${lib.escapeShellArg lastCrate} \
+        --extend-css ${html.css} --html-before-content ${html.header} --out-dir doc empty.rs
+      install -D -t "$out" doc/{theme.css,help.html,settings.html}
+    '';
+  in pkgs.runCommand "dyndrv-rustdoc-${product.id}" {
+    disallowedReferences = [cargoVendorDir];
+    disallowedRequisites = [cargoVendorDir];
+  } ''
+    export RUSTC_BOOTSTRAP=1
+    mkdir -p "$out"
+    ${lib.concatMapStringsSep "\n" (component: ''
+      cp -R ${component}/doc/. "$out"
+      chmod -R u+w "$out"
+    '') components}
+    ${ciToolchain}/bin/rustdoc -Z unstable-options --merge=finalize \
+      ${lib.concatMapStringsSep " " (component: "--include-parts-dir ${component}/parts") components} \
+      --out-dir "$out"
+
+    cp ${sharedFiles}/* "$out/"
+  '';
+  dyndrvWorkspaceCheck = name: roots: pkgs.runCommand "dyndrv-workspace-${name}" {
+    inherit roots;
+  } ''mkdir -p "$out"'';
+  dyndrvWorkspaceDoctest = mkNativeCiRuntime {
+    pname = "gammaloop-workspace-doctest";
+    src = workspaceTestSrc;
+    nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ciToolchain];
+    environment = {
+      inherit (commonArgs) CC CXX LD_LIBRARY_PATH;
+      inherit (ciArgs) NO_SYMBOLICA_OEM_LICENSE;
+      SYMBOLICA_DATA_DIRECTORY = symbolicaRenderData;
+    };
+    buildPhaseCargoCommand = lib.concatMapStringsSep "
+" toString dyndrvCiUnits.workspace-doctest;
+  };
   dyndrvCiCli = pkgs.runCommand "dyndrv-ci-gammaloop" {
     meta.mainProgram = "gammaloop";
     nativeBuildInputs = [pkgs.patchelf];
@@ -2787,7 +2979,12 @@
       postPatch = workspaceMissingCargoTargetsScript;
     });
 
-  workspaceChecks = lib.mapAttrs (name: command:
+  workspaceChecks = craneWorkspaceChecks // lib.optionalAttrs useStaticCargoDyndrv {
+    clippy = dyndrvWorkspaceCheck "clippy" dyndrvCiUnits.workspace-clippy;
+    doc = dyndrvWorkspaceCheck "doc" dyndrvCiUnits.workspace-doc;
+    doctest = dyndrvWorkspaceDoctest;
+  };
+  craneWorkspaceChecks = lib.mapAttrs (name: command:
     (if name == "doctest" then mkCargoRuntime else craneLib.mkCargoDerivation) (ciArgs
       // {
         # Keep the workspace feature context coherent: native API artifacts can
@@ -3819,6 +4016,8 @@
     ]
     ++ map (target: "gammaloop-nextest-binaries-${target.name}") checkedNextestPackageGroups
     ++ builtins.attrNames integrationPartitionChecks
+    # The static Clippy job checks the same workspace and targets.
+    ++ lib.optional useStaticCargoDyndrv "gammaloop-check"
   );
   # Main includes unmeasured slow tests in every package. Integration's fast
   # check and four long-test partitions cover the same full selection while
