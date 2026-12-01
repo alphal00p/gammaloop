@@ -3,7 +3,7 @@
 {
   dependencies = {
     "checks.x86_64-linux.gammaloop-clippy" = [
-      "packages.x86_64-linux.cargoCheckArtifacts"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-browser" = [
       "packages.x86_64-linux.dyndrv-ci-shared-units"
@@ -35,16 +35,11 @@
     "checks.x86_64-linux.gammaloop-nextest-binaries-vakint" = [
       "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
-    "packages.x86_64-linux.alphal00p-docs-cargo-artifacts" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-      "packages.x86_64-linux.linnest-wasm"
+    "packages.x86_64-linux.alphal00p-docs-pages" = [
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
-    "packages.x86_64-linux.cargoArtifacts" = [
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
-    ];
-    "packages.x86_64-linux.cargoCheckArtifacts" = [
-      "packages.x86_64-linux.cargoArtifacts"
+    "packages.x86_64-linux.alphal00p-docs-snapshot-fixture" = [
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "packages.x86_64-linux.dyndrv-ci-shared-units" = [
       "packages.x86_64-linux.linnest-wasm"
@@ -61,12 +56,13 @@
       "packages.x86_64-linux.linnestWasmCargoArtifacts"
     ];
     "packages.x86_64-linux.nix-ci-check-alphal00p-docs" = [
-      "packages.x86_64-linux.alphal00p-docs-cargo-artifacts"
+      "packages.x86_64-linux.alphal00p-docs-pages"
+      "packages.x86_64-linux.alphal00p-docs-snapshot-fixture"
       "packages.x86_64-linux.gammaloop-render-data"
       "packages.x86_64-linux.notebook-host-wheel"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-doctest" = [
-      "packages.x86_64-linux.cargoCheckArtifacts"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
       "packages.x86_64-linux.gammaloop-render-data"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-browser" = [
@@ -147,10 +143,8 @@
     "checks.x86_64-linux.gammaloop-nextest-binaries-python-api"
     "checks.x86_64-linux.gammaloop-nextest-binaries-spenso"
     "checks.x86_64-linux.gammaloop-nextest-binaries-vakint"
-    "packages.x86_64-linux.alphal00p-docs-cargo-artifacts"
-    "packages.x86_64-linux.cargoArtifacts"
-    "packages.x86_64-linux.cargoCheckArtifacts"
-    "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
+    "packages.x86_64-linux.alphal00p-docs-pages"
+    "packages.x86_64-linux.alphal00p-docs-snapshot-fixture"
     "packages.x86_64-linux.dyndrv-ci-shared-units"
     "packages.x86_64-linux.gammaloop"
     "packages.x86_64-linux.gammaloop-python-module"

@@ -673,7 +673,6 @@ struct LeadingDeveloperTitle {
 pub struct SiteBuilder {
     root: PathBuf,
     rendered_svgs: OnceLock<Arc<TempDir>>,
-    #[cfg(test)]
     prebuilt_catalog_exporter: Option<PathBuf>,
     documented_commit: Option<String>,
     documented_timestamp: Option<u64>,
@@ -766,8 +765,8 @@ impl SiteBuilder {
         Ok(Self {
             root,
             rendered_svgs: OnceLock::new(),
-            #[cfg(test)]
-            prebuilt_catalog_exporter: None,
+            prebuilt_catalog_exporter: env::var_os("ALPHAL00P_DOCS_CATALOG_EXPORTER")
+                .map(PathBuf::from),
             documented_commit: None,
             documented_timestamp: None,
             watching: false,
@@ -2806,13 +2805,9 @@ impl SiteBuilder {
                 bail!("unsupported component catalog language {language:?}");
             }
         };
-        // Execute a private copy: another Cargo may replace the shared binary meanwhile.
-        #[cfg(test)]
-        let prebuilt = self.prebuilt_catalog_exporter.as_deref();
-        #[cfg(not(test))]
-        let prebuilt: Option<&Path> = None;
+        // A Cargo-built exporter needs a private copy because Cargo can replace it.
         let private_exporter;
-        let exporter = if let Some(prebuilt) = prebuilt {
+        let exporter = if let Some(prebuilt) = self.prebuilt_catalog_exporter.as_deref() {
             prebuilt
         } else {
             private_exporter = self.catalog_exporter()?;
@@ -3088,10 +3083,19 @@ impl SiteBuilder {
             cache_mode == RustdocCacheMode::Disabled || persistent_target_root.is_some(),
             "Rustdoc caching requires a persistent target"
         );
+        let prebuilt = env::var_os("ALPHAL00P_DOCS_PREBUILT_RUSTDOC").is_some();
         let target_root = self.root.join("target");
         fs::create_dir_all(&target_root)?;
         let temporary_target;
-        let target = if let Some(root) = persistent_target_root {
+        let target = if prebuilt {
+            ensure!(
+                cache_mode == RustdocCacheMode::Disabled,
+                "prebuilt Rustdoc requires a read-only target"
+            );
+            persistent_target_root
+                .context("prebuilt Rustdoc requires a target root")?
+                .join(&product.id)
+        } else if let Some(root) = persistent_target_root {
             // Share Cargo's compiled artifacts across products and watch
             // generations. The Rustdoc output itself is cleared per product so
             // each published sidecar contains only that product's root crates.
@@ -3102,13 +3106,24 @@ impl SiteBuilder {
                 .tempdir_in(target_root)?;
             temporary_target.path().to_path_buf()
         };
-        let rustdoc = target.join("doc");
+        let rustdoc = if prebuilt {
+            target.clone()
+        } else {
+            target.join("doc")
+        };
         let cache = prepare_persistent_rustdoc_cache(cache_mode, &target)?
             .map(|cache| cache.join(&product.id));
         let cached = cache.as_ref().filter(|cache| {
             cache_mode == RustdocCacheMode::Reuse && rustdoc_tree_complete(product, cache)
         });
-        let rustdoc_source = if let Some(cache) = cached {
+        let rustdoc_source = if prebuilt {
+            ensure!(
+                rustdoc_tree_complete(product, &rustdoc),
+                "prebuilt Rustdoc sidecar is incomplete for {}",
+                product.id
+            );
+            rustdoc
+        } else if let Some(cache) = cached {
             eprintln!("reusing cached Rustdoc for {}", product.id);
             cache.clone()
         } else {

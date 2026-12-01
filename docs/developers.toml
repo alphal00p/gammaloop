@@ -1941,7 +1941,7 @@ end_anchor = "docsFontPath ="
 # Reviewed 2026-11-22: the cell timing job adds Playwright and Typst to its own
 # environment. The native notebook tests and publication exporter retain their
 # existing package sets.
-digest = "26f2d50861c584387712e787ef7e75917731f91a"
+digest = "c6f4aefddc5c99a6783257bff2fa6c0e689e8c38"
 
 [[section.note.scope]]
 # Documentation-impact attestation 2026-08-26: the CI repair completes the
@@ -2148,7 +2148,7 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # fixtures and both OS mass reference inputs.
 # Source ownership scope, 2026-11-29. Use the shared ownTest inventory
 # and keep the gated GammaLoop modules and fixtures in test sources.
-digest = "e7f4a1eeb9c51a29343a67882aa5fdbb715497b4"
+digest = "e47719e3048c9a63288f6a6ef0b280591bdece92"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2220,7 +2220,7 @@ end_anchor = "\nin\n{\n  inherit"
 # Reviewed 2026-11-30. The latest publication check supplies the branch name
 # that GitHub Actions exports on main. It exercises channel selection at runtime.
 # The reusable producer stages generated WASM. The check installs the prebuilt host wheel.
-digest = "0381b6c6c2a701061934fa4c15bea38cdd6e3ec8"
+digest = "8c9f7ca2909255317afd450b1ec12ccedc55cc3a"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"

@@ -9,6 +9,7 @@
   localCargoPatchSources,
   nonCargoBuildSources,
   symbolicaRenderData,
+  staticDocs,
   ciArgs,
   ciCargoProfile,
   nativeCargoArtifacts,
@@ -27,6 +28,7 @@
 let
   inherit (pkgs) lib;
   mkCargoRuntime = import ./cargo-runtime.nix { inherit pkgs craneLib; };
+  mkNativeCiRuntime = import ./native-ci-runtime.nix { inherit pkgs; };
   docsCargoProfile = ciCargoProfile;
   documentationRevision = self.dirtyRev or (self.rev or (self.narHash or "local"));
   typst015 =
@@ -88,7 +90,9 @@ let
     url = "https://cdn.jsdelivr.net/pyodide/v314.0.0/full/python_stdlib.zip";
     hash = "sha256-EhXNI5onDBOj7LGoTIS3syQbr36n9UYV8A15/2nIJ4c=";
   };
-  notebookRuntimePackages = (builtins.fromJSON (builtins.readFile notebookRuntimeLock)).packages;
+  # Keep the pinned lock available to pure scheduling evaluation. The
+  # runtime still uses the same fixed-output download as the wheel exporter.
+  notebookRuntimePackages = (builtins.fromJSON (builtins.readFile ./notebook-runtime-lock.json)).packages;
   notebookRuntimeClosure = builtins.genericClosure {
     startSet = map (key: { inherit key; }) [
       "micropip"
@@ -726,6 +730,7 @@ let
   '';
 
   alphal00pDocsValidationCommands = ''
+    ${if staticDocs == null then ''
     python3 examples/notebooks/symbolica-host/sync-stubs.py --check
     cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-catalogs --features ${lib.escapeShellArg documentationCatalogFeatures} --bin alphal00p-docs-gammaloop-reference -- --check
     cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-catalogs --features ${lib.escapeShellArg documentationCatalogFeatures} --bin alphal00p-docs-vakint-reference -- --check
@@ -737,8 +742,26 @@ let
     cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features feynkit -- feynkit-community docs/api/python/feynkit-community.pyi --check
     cargo test --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features gammaloop
     cargo test --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features linnet
+    '' else ''
+      test -d ${staticDocs.notebookStubs}
+      ${staticDocs.gammaloopReference} --check
+      ${staticDocs.vakintReference} --check
+      ${staticDocs.examples}
+      ${lib.concatMapStringsSep "\n" ({ feature, component }: ''
+        ${staticDocs.exporter feature} ${component} docs/api/python/${component}.pyi --check
+      '') [
+        { feature = "gammaloop"; component = "gammaloop-python"; }
+        { feature = "linnet"; component = "linnet-graph"; }
+        { feature = "spenso"; component = "spynso3"; }
+        { feature = "vakint"; component = "vakint-community"; }
+        { feature = "feynkit"; component = "feynkit-community"; }
+      ]}
+      ${staticDocs.exporterTest "gammaloop"}
+      ${staticDocs.exporterTest "linnet"}
+      test -d ${staticDocs.notebookClippy}
+    ''}
     ${alphal00pDocsInstalledWheelCommands}
-    cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-builder -- check
+    ${docsBuilderCommand} check
   '';
 
   alphal00pDocsDeveloperAssertions = output: ''
@@ -763,7 +786,31 @@ let
   # runner already validates the shared authored/generated inputs, while
   # this fixture exercises the snapshot-specific route layout and HTML.
   # The publication runner below combines both results outside Nix builders.
-  alphal00pDocsSnapshotFixture = mkCargoRuntime (
+  mkDocsRuntime = args:
+    if staticDocs == null then mkCargoRuntime args else mkNativeCiRuntime {
+      inherit (args) pname src buildPhaseCargoCommand;
+      nativeBuildInputs = args.nativeBuildInputs ++ [ pkgs.bash pkgs.gnugrep pkgs.gnused ];
+      postPatch = if args.src == documentationSrc then stageDocumentationWasm else "";
+      environment =
+        lib.optionalAttrs (args.src == documentationSrc) {
+          inherit (args) ALPHAL00P_DOCS_SVG_ROOT TYPST_FONT_PATHS TYPST_PACKAGE_CACHE_PATH SYMBOLICA_DATA_DIRECTORY;
+          inherit (ciArgs) LD_LIBRARY_PATH;
+        }
+        // lib.filterAttrs (name: _: lib.elem name ["ALPHAL00P_DOCS_GIT_COMMIT" "ALPHAL00P_DOCS_GIT_TIMESTAMP"]) args;
+    };
+  docsBuilderCommand = if staticDocs == null
+    then "cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-builder --"
+    else staticDocs.builder;
+  prepareStaticDocs = lib.optionalString (staticDocs != null) ''
+    export ALPHAL00P_DOCS_CATALOG_EXPORTER=${staticDocs.catalogs}
+    export ALPHAL00P_DOCS_PREBUILT_RUSTDOC=1
+    cp -R ${staticDocs.rustdoc} "$TMPDIR/product-rustdoc"
+    chmod -R u+w "$TMPDIR/product-rustdoc"
+  '';
+  docsRustdocTargetArgument = if staticDocs == null
+    then lib.escapeShellArg alphal00pDocsCargoTargetRoot
+    else ''"$TMPDIR/product-rustdoc"'';
+  alphal00pDocsSnapshotFixture = mkDocsRuntime (
     alphal00pDocsDerivationArgs
     // {
       pname = "alphal00p-docs-snapshot-fixture";
@@ -781,13 +828,14 @@ let
         printf 'latest route\n' > "$out/products/gammaloop/latest/.note"
         printf 'product redirect\n' > "$out/products/gammaloop/index.html"
         printf 'historical snapshot\n' > "$out/products/gammaloop/snapshots/legacy/.note"
-        cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-builder -- \
+        ${prepareStaticDocs}
+        ${docsBuilderCommand} \
           build \
           --product all \
           --channel snapshot \
           --snapshot-tag v0.3.4 \
           --output "$out" \
-          --rustdoc-target-root ${lib.escapeShellArg alphal00pDocsCargoTargetRoot}
+          --rustdoc-target-root ${docsRustdocTargetArgument}
         test ! -e "$out/developers/removed-before-rebuild.txt"
         test ! -e "$out/.staging"
         grep -Fq 'latest route' "$out/products/gammaloop/latest/.note"
@@ -805,7 +853,7 @@ let
     }
   );
 
-  alphal00pDocsCheck = mkCargoRuntime {
+  alphal00pDocsCheck = mkDocsRuntime {
     pname = "alphal00p-docs-check";
     inherit (ciArgs) version;
     src = lib.fileset.toSource {
@@ -824,7 +872,7 @@ let
     buildPhaseCargoCommand = ''
       docs_first="$TMPDIR/alphal00p-docs-first"
       docs_snapshot="$TMPDIR/alphal00p-docs-snapshot"
-      GITHUB_REF_NAME=main ALPHAL00P_DOCS_CHANNEL=latest ALPHAL00P_DOCS_SNAPSHOT_TAG= \
+      GITHUB_REF_NAME=main ALPHAL00P_DOCS_CHANNEL=latest ALPHAL00P_DOCS_SNAPSHOT_TAG="" \
         ${lib.getExe alphal00pDocsPages} "$docs_first"
       ${lib.getExe alphal00pDocsSnapshotFixture} "$docs_snapshot"
 
@@ -917,8 +965,10 @@ let
         test -s "$product_root/latest/reference/python/index.html"
         test -n "$(find "$product_root/latest/reference/python" \
           -mindepth 2 -maxdepth 2 -name index.html -print -quit)"
-        ! grep -q "Rustdoc generation was skipped" \
-          "$product_root/latest/reference/rust/index.html"
+        if grep -q "Rustdoc generation was skipped" "$product_root/latest/reference/rust/index.html"; then
+          echo "Missing Rustdoc for $product" >&2
+          exit 1
+        fi
       done
       for product in gammaloop linnet spenso idenso vakint; do
         product_root="$out/products/$product"
@@ -962,8 +1012,10 @@ let
       done
       grep -Fq '"title": "graph.build"' \
         "$out/products/linnet/latest/search-index.json"
-      ! grep -Fq '"title": "Parameters"' \
-        "$out/products/linnet/latest/search-index.json"
+      if grep -Fq '"title": "Parameters"' "$out/products/linnet/latest/search-index.json"; then
+        echo "Unexpected Parameters entry in the Linnet search index" >&2
+        exit 1
+      fi
       grep -Fq 'href="../../../../gammaloop/latest/guides/kurvst/"' \
         "$out/products/linnet/latest/reference/typst/index.html"
       # The cell bundle requires the shared runtime staged by notebook export.
@@ -979,21 +1031,25 @@ let
     '';
   };
 
-  alphal00pDocsNativeNotebooks = mkCargoRuntime (
+  alphal00pDocsNativeNotebooks = mkDocsRuntime (
     alphal00pDocsDerivationArgs
     // {
       pname = "test-native-notebook-examples";
       cargoArtifacts = notebookCargoArtifacts;
       buildPhaseCargoCommand = ''
         ${alphal00pDocsInstalledWheelCommands}
-        cargo clippy --offline --locked --profile ${docsCargoProfile} \
-          -p feynkit-py --features oneloop --lib -- --deny warnings
+        ${if staticDocs == null then ''
+          cargo clippy --offline --locked --profile ${docsCargoProfile} \
+            -p feynkit-py --features oneloop --lib -- --deny warnings
+        '' else ''
+          test -d ${staticDocs.notebookClippy}
+        ''}
         cp "$TMPDIR/native-notebook-tests.log" "$out/"
       '';
     }
   );
 
-  alphal00pDocsPages = mkCargoRuntime (
+  alphal00pDocsPages = mkDocsRuntime (
     alphal00pDocsDerivationArgs
     // {
       pname = "alphal00p-docs-pages";
@@ -1015,6 +1071,7 @@ let
         if [[ -z "''${ALPHAL00P_DOCS_GIT_TIMESTAMP:-}" ]]; then
           export ALPHAL00P_DOCS_GIT_TIMESTAMP=${lib.escapeShellArg (toString self.lastModified)}
         fi
+        ${prepareStaticDocs}
         ${alphal00pDocsValidationCommands}
 
         docs_args=(
@@ -1022,12 +1079,12 @@ let
           --product all
           --channel "$ALPHAL00P_DOCS_CHANNEL"
           --output "$out"
-          --rustdoc-target-root ${lib.escapeShellArg alphal00pDocsCargoTargetRoot}
+          --rustdoc-target-root ${docsRustdocTargetArgument}
         )
         if [[ "$ALPHAL00P_DOCS_CHANNEL" == snapshot ]]; then
           docs_args+=(--snapshot-tag "$ALPHAL00P_DOCS_SNAPSHOT_TAG")
         fi
-        cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-builder -- "''${docs_args[@]}"
+        ${docsBuilderCommand} "''${docs_args[@]}"
         python3 scripts/check-docs-html.py "$out"
 
         test -s "$out/index.html"

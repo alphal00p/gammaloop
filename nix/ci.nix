@@ -318,10 +318,14 @@
         (nextestContextualTestDependencyAttr "python-api" "gammaloop-integration-tests")
       ];
       "checks.${system}.gammaloop-check" = ["packages.${system}.cargoCheckArtifacts"];
-      "checks.${system}.gammaloop-clippy" = ["packages.${system}.cargoCheckArtifacts"];
-      "checks.${system}.gammaloop-doc" = ["packages.${system}.cargoCheckArtifacts"];
-      "packages.${system}.alphal00p-docs-pages" = ["packages.${system}.alphal00p-docs-cargo-artifacts"];
-      "packages.${system}.alphal00p-docs-snapshot-fixture" = ["packages.${system}.alphal00p-docs-cargo-artifacts"];
+      "checks.${system}.gammaloop-clippy" =
+        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.cargoCheckArtifacts"];
+      "checks.${system}.gammaloop-doc" =
+        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.cargoCheckArtifacts"];
+      "packages.${system}.alphal00p-docs-pages" =
+        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.alphal00p-docs-cargo-artifacts"];
+      "packages.${system}.alphal00p-docs-snapshot-fixture" =
+        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.alphal00p-docs-cargo-artifacts"];
       "packages.${system}.alphal00p-docs-cargo-artifacts" = [
         (cratePackageDepsAttr "gammaloop-api")
         "packages.${system}.linnest-wasm"
@@ -332,14 +336,15 @@
       "checks.${system}.linnest-wasm" = ["packages.${system}.linnest-wasm"];
       "packages.${system}.gammaloop-llvm-coverage" = ["packages.${system}.gammaloop"];
       "packages.${system}.nix-ci-check-alphal00p-docs" = [
-        "packages.${system}.alphal00p-docs-cargo-artifacts"
         "packages.${system}.gammaloop-render-data"
         "packages.${system}.notebook-host-wheel"
-      ];
+      ] ++ (if useStaticCargoDyndrv then [
+        "packages.${system}.alphal00p-docs-pages"
+        "packages.${system}.alphal00p-docs-snapshot-fixture"
+      ] else ["packages.${system}.alphal00p-docs-cargo-artifacts"]);
       "packages.${system}.nix-ci-check-gammaloop-doctest" = [
-        "packages.${system}.cargoCheckArtifacts"
         "packages.${system}.gammaloop-render-data"
-      ];
+      ] ++ (if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.cargoCheckArtifacts"]);
       "packages.${system}.nix-ci-check-gammaloop-nextest" =
         nextestBinaryChecks
         ++ [
@@ -491,10 +496,14 @@ in {
     local = onlyBuild;
     # The docs runner embeds flake metadata that differs in tracked-path previews.
     sourceRevisionDependent = ["packages.${system}.nix-ci-check-alphal00p-docs"]
-      ++ (if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else []);
+      ++ (if useStaticCargoDyndrv then [
+        dyndrvSharedUnitsAttr
+        "packages.${system}.alphal00p-docs-pages"
+        "packages.${system}.alphal00p-docs-snapshot-fixture"
+      ] else []);
     producers = builtins.filter (job: !(builtins.elem job primaryChecks)) onlyBuild;
     github = [
-      "packages.${system}.crane-ci-prebuild"
+      (if useStaticCargoDyndrv then "packages.${system}.notebook-host-wheel" else "packages.${system}.crane-ci-prebuild")
       "packages.${system}.gammaloop"
       "packages.${system}.gammaloop-python-module"
       "checks.${system}.gammaloop-nextest-binaries"

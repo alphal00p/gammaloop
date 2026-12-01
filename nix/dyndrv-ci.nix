@@ -12,6 +12,8 @@
   buildInputs,
   environment,
   rustFlags,
+  rustdocHtmlFor,
+  clippyConfigSources,
 }: let
   inherit (pkgs) lib;
   readLock = path: (builtins.fromTOML (builtins.readFile path)).package;
@@ -37,6 +39,23 @@
     in "${vendor}/${directory}/${package.name}-${package.version}";
 
   rustc = "${toolchain}/bin/rustc";
+  rustdoc = "${toolchain}/bin/rustdoc";
+  rustdocWithBuildScript = pkgs.writeShellScript "dyndrv-ci-rustdoc" ''
+    args=()
+    for arg; do
+      case "$arg" in
+        @*/args-transitive)
+          while IFS= read -r flag && IFS= read -r value; do
+            # Rustdoc accepts native search paths. Library flags are already
+            # recorded in the linked Rust artifacts, and Rustdoc rejects -l.
+            if [[ "$flag" != -l ]]; then args+=("$flag" "$value"); fi
+          done < "''${arg#@}"
+          ;;
+        *) args+=("$arg");;
+      esac
+    done
+    exec ${rustdoc} "''${args[@]}"
+  '';
   targetEnvironments = lib.genAttrs ["" graph.host] (target:
     pkgs.runCommand "dyndrv-cargo-target-environment" {} ''
       ${driver.TARGET_ENV} ${rustc} ${lib.escapeShellArg target} "$out"
@@ -50,7 +69,11 @@
     then "${artifact.fileName}-${identity key}"
     else "${lib.concatStringsSep "." (lib.init parts)}-${identity key}.${lib.last parts}";
 
-  units = lib.mapAttrs (key: unit: let
+  checkedBinaries = lib.groupBy (unit: unit.package) (
+    lib.filter (unit: unit.kind == ["bin"])
+      (map (key: graph.units.${key}) (graph.roots.workspace-clippy or []))
+  );
+  unitFor = key: unit: rustdocHtml: let
     package = graph.packages.${unit.package};
     isScript = unit.mode == "run-custom-build";
     source = sourceForUnit unit package;
@@ -97,7 +120,11 @@
            else "--remap-path-prefix=${source}=/cargo/${package.name}-${package.version}")
         ];
       cargo = "${toolchain}/bin/cargo";
-      rustdoc = "${toolchain}/bin/rustdoc";
+      rustdoc =
+        if lib.elem unit.mode ["doc" "doctest"]
+          && lib.any (edge: graph.units.${builtins.elemAt edge 1}.mode == "run-custom-build") unit.dependencies
+        then toString rustdocWithBuildScript
+        else rustdoc;
       targetEnv =
         if isScript
         then
@@ -121,8 +148,32 @@
         if isScript
         then []
         else map ({key}: describe key) linkClosure;
+    } // lib.optionalAttrs ((unit.action or null) == "clippy") {
+      clippy = "${toolchain}/bin/clippy-driver";
+      clippyConfigDir = toString clippyConfigSources;
+    } // lib.optionalAttrs (rustdocHtml != null) {
+      inherit rustdocHtml;
     };
+    sharedRustdoc = pkgs.writeShellScript "dyndrv-rustdoc-shared-files" ''
+      exec ${recipe.rustdoc} \
+        --extend-css ${rustdocHtml.css} --html-before-content ${rustdocHtml.header} \
+        -D rustdoc::broken_intra_doc_links -D rustdoc::invalid_html_tags -D rustdoc::bare_urls "$@"
+    '';
+    sharedRustdocRecipe = pkgs.writeText "dyndrv-rustdoc-shared-files.json" (builtins.toJSON (
+      builtins.removeAttrs recipe ["rustdocHtml"] // { rustdoc = toString sharedRustdoc; }
+    ));
+    # Cargo defines CARGO_BIN_EXE for integration targets during check even
+    # though the unit graph omits the executable dependencies it adds to test.
+    checkedBinaryEnvironment = lib.optionals (
+      unit.mode == "check" && lib.elem unit.kind [["test"] ["bench"]]
+    ) (map (name: "CARGO_BIN_EXE_${name}=/build/target/${unit.profile.name}/${name}")
+      (lib.unique (map (binary: binary.target) (checkedBinaries.${unit.package} or []))));
+    runner = pkgs.writeShellScript "dyndrv-doctest-${package.name}" ''
+      export unitRecipePath=${pkgs.writeText "dyndrv-doctest-${package.name}.json" (builtins.toJSON recipe)}
+      exec ${pkgs.python313}/bin/python3 ${../scripts/build_dyndrv_ci_unit.py}
+    '';
   in
+    if unit.mode == "doctest" then runner else
     pkgs.runCommand "dyndrv-${package.name}-${package.version}-${unit.mode}-${identity key}" (environment
       // {
         outputs =
@@ -146,13 +197,20 @@
             );
           inherit (unit) target kind mode features;
           packageName = package.name;
+        } // lib.optionalAttrs (rustdocHtml != null) {
+          renderShared = pkgs.writeShellScript "dyndrv-rustdoc-shared-${package.name}" ''
+            export unitRecipePath=${sharedRustdocRecipe}
+            exec ${pkgs.python313}/bin/python3 ${../scripts/build_dyndrv_ci_unit.py}
+          '';
         };
       }) ''
-      python3 ${../scripts/build_dyndrv_ci_unit.py}
-    '')
-  graph.units;
+      ${lib.optionalString (checkedBinaryEnvironment != []) "env ${lib.escapeShellArgs checkedBinaryEnvironment} "}python3 ${../scripts/build_dyndrv_ci_unit.py}
+    '';
+  units = lib.mapAttrs (key: unit: unitFor key unit null) graph.units;
 in
   assert graph.version == 1; {
     inherit units;
-    roots = lib.mapAttrs (_: map (key: units.${key})) graph.roots;
+    roots = lib.mapAttrs (context: map (key: let
+      html = rustdocHtmlFor context key;
+    in if html == null then units.${key} else unitFor key graph.units.${key} html)) graph.roots;
   }

@@ -185,11 +185,13 @@ flake; the selected revision must match the code being qualified and pushed.
 The local selection is `configuration.onlyBuild` in `nix/ci.nix` for the current
 system. It includes static checks, group Nextest archives, runtime launchers
 and the support outputs they consume. On x86_64 Linux, Nextest, the native CLI,
-the Python module and the notebook host wheel build from the committed
-cargo-dyndrv unit graph. Their shared compiler units are prepared by
-`dyndrv-ci-shared-units`. Workspace lint, documentation and WASM retain their
-Crane inputs. Use the preview below
-to inspect the selection for the current workspace graph. Publication follows
+the Python module, the notebook host wheel, workspace Clippy, doctests and
+documentation use the committed cargo-dyndrv unit graph.
+`dyndrv-ci-shared-units` prepares compiler units needed by multiple jobs.
+The selected native jobs on this platform do not restore Crane archives.
+WASM still uses Crane for `wasm32-unknown-unknown`. Other platforms retain
+the Crane native producers. Use the preview below to inspect the selection
+for the current workspace graph. Publication follows
 actual output references, including runtime closures and barriers;
 licensed test results remain local execution output. Request-specific native
 development builds and wheels are outside this selection. The normal
@@ -198,10 +200,11 @@ hosted readiness. The notebook performance runner and installed-wheel
 documentation checks use that same pure Community wheel. The documentation
 checks exercise the wheel's installed resource layout.
 
-GitHub's shared producer job publishes `crane-ci-prebuild`, `gammaloop`,
-`gammaloop-python-module` and the `gammaloop-nextest-binaries` check under
-an 8 GiB raw NAR limit. Documentation jobs obtain their Cargo artifacts
-through the authenticated NixCI cache. Its 8 GiB raw NAR limit applies to paths
+On x86_64 Linux, GitHub's shared producer job publishes `notebook-host-wheel`,
+`gammaloop`, `gammaloop-python-module` and the `gammaloop-nextest-binaries`
+check under an 8 GiB raw NAR limit. The fallback selection publishes
+`crane-ci-prebuild` in place of the notebook host wheel. Documentation jobs obtain their compiler outputs
+through the authenticated NixCI cache. The 8 GiB raw NAR limit applies to paths
 absent from the authenticated NixCI cache and the configured upstream cache, and
 the producer also logs its complete realized closure size. Matrix workers wait
 for the Hestia manifest when the producer publishes missing paths; with a fully
@@ -308,15 +311,18 @@ These wrappers print their local report directory and accept an explicit
 destination as their first argument. The Nextest runner also accepts runtime
 selection arguments after that destination.
 
-`nix/cargo-runtime.nix` preserves Crane's vendoring, toolchain and artifact hooks
-in a prepared, unlicensed environment. Its runner resolves the caller's license
-and enters that environment with `nix develop` to unpack private sources and run
-the licensed phase locally. It sets the same three workspace-root overrides
-for that invocation, uses private home/cache/Cargo/temp directories, suppresses
-environment dumps, and removes
-temporary state on exit. License values are never evaluation inputs or
-derivation attributes. This boundary does not remove older derivations or
-outputs that already contained a license from existing stores or caches.
+`nix/native-ci-runtime.nix` stages private sources and resolves the caller's
+license for x86_64 Linux documentation and doctest runs. Doctests invoke
+Rustdoc with the linked libraries from Cargo's workspace doctest graph.
+Rustdoc compiles the snippets at runtime. Documentation invokes the prebuilt
+catalog exporters, Python inventory exporters, examples test harness and
+site builder. Per-crate Rustdoc produces HTML and search-index contributions
+for each product. The product assembly merges those contributions with the
+pinned Rustdoc and uses its ordinary writer for byte-identical search indexes
+and shared pages. The assembled tree is compared against ordinary Rustdoc.
+`nix/cargo-runtime.nix` supplies the prepared Cargo environment on other
+platforms. Both runtime paths use private scratch directories and resolve
+licenses outside evaluation and derivation attributes.
 
 The generic documentation packages `alphal00p-docs-pages` and
 `alphal00p-docs-snapshot-fixture` are executables accepting one absent or empty
@@ -338,8 +344,9 @@ library discovery and runtime search paths. Python extensions retain their ABI
 and extension settings. Documentation stub exporters remain
 separate because their global type registries can change the generated APIs when
 combined. Unit-test crates and Rustdoc snippets still require their own compilation.
-Clippy and doctests share check dependencies but retain workspace-wide source
-inputs, so their rebuild isolation differs from package test artifacts.
+On x86_64 Linux the Clippy and doctest compiler units use per-package source
+inputs. The doctest launcher stages the workspace test sources at runtime
+for snippets that read fixtures.
 
 Test-only Rust modules belong in the `ownTest` source list in
 `nix/rust-workspace.nix`. Production library inputs exclude those files; unit-test
