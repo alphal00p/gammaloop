@@ -14,7 +14,9 @@ index that is not an external half-edge read as a dummy.
 written in format version 2 (the generator route of :mod:`hepkit_renorm.hepkit_graphs`): per external component
 tuple and multiplet-level graph, the sum of the extraction over the component diagrams against the package's
 value of the graph's record on the same component data (``N0`` on ``D = 6`` samples, ``N1`` on ``D = 4`` samples,
-where the hatted external parts vanish, i.e. the physically projected ``N1``).
+where the hatted external parts vanish, i.e. the physically projected ``N1``), and every pole coefficient ``c[r, k]``
+of either back-end, unprojected, on both the ``D = 6`` and the ``D = 4`` samples (``ClassResult.rk_*``: under rule
+alpha the two back-ends agree on every key).
 """
 
 from __future__ import annotations
@@ -299,6 +301,10 @@ class ClassResult:
     class_n0_failures: list = field(default_factory=list)
     class_n1_failures: list = field(default_factory=list)
     errors: list = field(default_factory=list)
+    rk_compared: int = 0
+    rk_nonzero: int = 0
+    rk_failures: list = field(default_factory=list)
+    class_rk_failures: list = field(default_factory=list)
 
 
 def class_comparison(
@@ -420,6 +426,7 @@ def _compare(
         }
         labels = {D: wms.leg_labels(model, fp.legs(fields)) for D, fp in ((6, fp6), (4, fp4))}
         by_key: dict = defaultdict(lambda: {6: np.zeros(samples, dtype=np.int64), 4: np.zeros(samples, dtype=np.int64)})
+        by_rk: dict = defaultdict(dict)  # topology key -> {(r, k, D): values}: every pole coefficient, unprojected
         tops = {}
         for d in hm.process(inc, outg).generate_diagrams(**o):
             top, _ = _topology(d, written, model, fields, families, keys, idx)
@@ -454,21 +461,42 @@ def _compare(
             res.translation_seconds += time.perf_counter() - t1
             by_key[top.key][6] = (by_key[top.key][6] + v0) % fp6.field.p
             by_key[top.key][4] = (by_key[top.key][4] + v1) % fp4.field.p
+            for (tag, power), coefficient in lau.coefficients().items():
+                if power >= 0:
+                    continue
+                for D, fp in ((6, fp6), (4, fp4)):
+                    expr = to_package(coefficient.to_expression(), labels[D], dl, couplings)
+                    v = fp.evaluate(wms.numeric(expr), smp[D][1]) if expr != Expression.num(0) else 0
+                    acc = by_rk[top.key].get((tag, -power, D), np.zeros(samples, dtype=np.int64))
+                    by_rk[top.key][(tag, -power, D)] = (acc + v) % fp.field.p
             res.per_diagram.append((len(d.edges), t1 - t0))
         for key, top in tops.items():
             if key not in prepared:
                 prepared[key] = backend.prepare(record(top, families, model, propagators), model)
             jobs.append((prepared[key], fp6, smp[6][0]))
             jobs.append((prepared[key], fp4, smp[4][0]))
-            meta.append((tuple(tup), key, by_key[key]))
+            meta.append((tuple(tup), key, by_key[key], by_rk[key]))
         res.tuples += 1
-    res.graphs = len({key for _, key, _ in meta})
+    res.graphs = len({key for _, key, _, _ in meta})
     t0 = time.perf_counter()
     results = evaluate_jobs(jobs, backend=backend, processes=processes)
     res.package_seconds = time.perf_counter() - t0
     sums: dict = defaultdict(lambda: [0, 0, 0, 0])
-    for n, (tup, key, mine) in enumerate(meta):
+    rk_sums: dict = defaultdict(dict)  # tuple -> {(r, k, D): [package, extraction]}
+    for n, (tup, key, mine, mine_rk) in enumerate(meta):
         lau6, lau4 = results[2 * n], results[2 * n + 1]
+        rks = {(r, k) for r, k, _ in mine_rk} | set(lau6.coefficients) | set(lau4.coefficients)
+        for r, k in sorted(rks):
+            for D, lau, fp in ((6, lau6, fp6), (4, lau4, fp4)):
+                p = fp.field.p
+                want = lau.coefficient(r, k) % p
+                got = mine_rk.get((r, k, D), np.zeros(samples, dtype=np.int64)) % p
+                acc = rk_sums[tup].setdefault((r, k, D), [0, 0])
+                acc[0], acc[1] = (acc[0] + want) % p, (acc[1] + got) % p
+                res.rk_compared += 1
+                res.rk_nonzero += bool(np.any(want) or np.any(got))
+                if np.any((want - got) % p):
+                    res.rk_failures.append((tup, key, (r, k), D, [int(x) for x in want], [int(x) for x in got]))
         acc = sums[tup]
         acc[0] = (acc[0] + lau6.N0) % fp6.field.p
         acc[1] = (acc[1] + mine[6]) % fp6.field.p
@@ -483,6 +511,10 @@ def _compare(
         res.n1_nonzero += bool(np.any(want1) or np.any(mine[4]))
         if np.any((want1 - mine[4]) % fp4.field.p):
             res.n1_failures.append((tup, key, [int(x) for x in want1], [int(x) for x in mine[4]]))
+    for tup, entries in rk_sums.items():
+        bad = sorted((r, k, D) for (r, k, D), (w, m) in entries.items() if np.any(np.asarray(w - m) % fp6.field.p))
+        if bad:
+            res.class_rk_failures.append((tup, bad))
     for tup, (w0, m0, w1, m1) in sums.items():
         if np.any((w0 - m0) % fp6.field.p):
             res.class_n0_failures.append(tup)
