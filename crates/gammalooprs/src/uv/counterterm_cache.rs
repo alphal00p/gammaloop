@@ -1882,11 +1882,28 @@ impl CachedError {
     }
 
     /// The failure as the lookup that computed it returns it: a refusal of
-    /// the Lorentz scheme as itself (so that a caller can downcast it), any
-    /// other error as [`Self::replay`].
+    /// the Lorentz scheme as itself (so that a caller can downcast it), with
+    /// the context added inside the fill above it kept as text; any other
+    /// error as [`Self::replay`].
     fn replay_computed(&self) -> eyre::Report {
         match lorentz_refusal(&self.0) {
-            Some(refusal) => eyre::Report::new(refusal),
+            Some(refusal) => {
+                let context = self
+                    .0
+                    .chain()
+                    .take_while(|cause| {
+                        cause.downcast_ref::<LorentzError>().is_none()
+                            && cause.downcast_ref::<CachedError>().is_none()
+                    })
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                let refusal = eyre::Report::new(refusal);
+                if context.is_empty() {
+                    refusal
+                } else {
+                    refusal.wrap_err(context.join(": "))
+                }
+            }
             None => self.replay(),
         }
     }

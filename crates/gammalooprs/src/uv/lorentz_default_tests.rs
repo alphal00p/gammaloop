@@ -84,6 +84,7 @@ use crate::{
             },
             local_4d::contract_to_dots,
         },
+        counterterm_cache::KeyKind,
         delta_store,
         lorentz::{ADMISSION, LorentzCtx},
         rstar::{
@@ -1941,11 +1942,15 @@ fn bmhv_is_refused_by_the_forest_kernel() -> Result<()> {
 }
 
 /// The second safeguard of the cache: a refusal of the scheme raised inside a
-/// fill comes back by name (downcastable, not a replayed `CachedError`) and
-/// is never kept: the entry is dropped and the next lookup computes again.
+/// fill comes back by name (downcastable, not a replayed `CachedError`, with
+/// the context added inside the fill in its text) and is never kept: the entry
+/// is dropped, the next lookup computes again, and no row is written to the
+/// installed Δ store. The kind is a store-gated one (a bare insertion): the
+/// lookup reads the store once per round before its fill.
 #[test]
 fn a_refusal_inside_a_fill_is_never_cached() -> Result<()> {
     test_initialise()?;
+    let (reads, writes) = recording_store();
     let model = load_generic_model("scalars");
     let graph = scalar_sunrise(&model)?;
     let support = graph
@@ -1958,10 +1963,20 @@ fn a_refusal_inside_a_fill_is_never_cached() -> Result<()> {
     };
     let fills = AtomicUsize::new(0);
     for round in 1..=2 {
-        let result = cache.counterterm_with(&graph, &support, &model, "bmhv-fill".into(), || {
-            fills.fetch_add(1, Ordering::SeqCst);
-            Err(eyre::Report::new(refusal.clone()).wrap_err("inside the fill"))
-        });
+        let result = cache.counterterm_with_kind(
+            &graph,
+            &support,
+            &model,
+            "bmhv-fill".into(),
+            KeyKind::BareInsertion,
+            || {
+                fills.fetch_add(1, Ordering::SeqCst);
+                Err(eyre::Report::new(refusal.clone()).wrap_err("inside the fill"))
+            },
+        );
+        let text = format!("{:#}", result.as_ref().unwrap_err());
+        assert!(text.contains("inside the fill"), "{text}");
+        assert!(text.contains("RStarPlan::build_for_support"), "{text}");
         assert_eq!(lorentz_error(result), refusal);
         assert_eq!(
             fills.load(Ordering::SeqCst),
@@ -1969,6 +1984,11 @@ fn a_refusal_inside_a_fill_is_never_cached() -> Result<()> {
             "the refusal was cached"
         );
         assert_eq!(cache.stats().entries, 0, "the refusal was kept");
+        assert_eq!(
+            recording_store(),
+            (reads + round, writes),
+            "one store read per round, no store write"
+        );
     }
     Ok(())
 }
