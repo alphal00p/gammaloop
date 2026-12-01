@@ -243,31 +243,72 @@ impl Plan {
         }
     }
 
-    /// Lower the `threads` of the requests `round` (their input `entries`) one
-    /// at a time, from the request holding the most (ties: the larger
-    /// reserve), until their reserves fit in `room` bytes or each has one
-    /// thread; nothing without a budget or with a fixed reserve.
-    fn fit_threads(&self, round: &[usize], threads: &mut [usize], entries: &[u64], room: u64) {
-        if !matches!(self.memory, Some(MemoryPlan { fixed: None, .. })) {
-            return;
+    /// Fit the requests `round` (in dispatch order, the largest first; their
+    /// input `entries`) with their `threads` into `room` bytes of reserves,
+    /// favouring the first, which bounds the makespan: the others are lowered
+    /// to one thread (the smallest first); while the reserves still exceed
+    /// `room` and the first has more than one thread, the largest of the
+    /// others is deferred (removed from the round and returned, to start
+    /// later); then the first is lowered until it fits, or, when others were
+    /// deferred, takes the `free` threads left as long as its reserve fits
+    /// (at most [`MAX_AUTO_THREADS_PER_REQUEST`]). With fixed threads
+    /// (`threads_per_request`) only deferral applies. Without a budget or with
+    /// a fixed reserve nothing changes. The admission put every request of
+    /// the round in at one thread, so one thread each always fits.
+    fn fit_round(
+        &self,
+        round: &mut Vec<usize>,
+        threads: &mut Vec<usize>,
+        entries: &[u64],
+        room: u64,
+        free: usize,
+    ) -> Vec<usize> {
+        let mut deferred = Vec::new();
+        if !matches!(self.memory, Some(MemoryPlan { fixed: None, .. })) || round.is_empty() {
+            return deferred;
         }
-        let total = |threads: &[usize]| -> u64 {
-            round
-                .iter()
-                .zip(threads)
-                .map(|(&index, &threads)| self.reserve(entries[index], threads))
-                .fold(0u64, u64::saturating_add)
-        };
-        while total(threads) > room {
-            let Some(at) = (0..round.len())
-                .filter(|&at| threads[at] > 1)
-                .max_by_key(|&at| (threads[at], entries[round[at]]))
-            else {
-                break;
-            };
-            threads[at] -= 1;
+        if self.fixed_threads.is_some() {
+            while round.len() > 1 && total_reserve(self, round, threads, entries) > room {
+                deferred.push(round.remove(1));
+                threads.remove(1);
+            }
+            return deferred;
         }
+        let total = |round: &[usize], threads: &[usize]| total_reserve(self, round, threads, entries);
+        for at in (1..round.len()).rev() {
+            while threads[at] > 1 && total(round, threads) > room {
+                threads[at] -= 1;
+            }
+        }
+        while round.len() > 1 && threads[0] > 1 && total(round, threads) > room {
+            deferred.push(round.remove(1));
+            threads.remove(1);
+        }
+        while threads[0] > 1 && total(round, threads) > room {
+            threads[0] -= 1;
+        }
+        if !deferred.is_empty() {
+            let mut left = free.saturating_sub(threads.iter().sum());
+            while left > 0 && threads[0] < MAX_AUTO_THREADS_PER_REQUEST {
+                threads[0] += 1;
+                if total(round, threads) > room {
+                    threads[0] -= 1;
+                    break;
+                }
+                left -= 1;
+            }
+        }
+        deferred
     }
+}
+
+/// The reserves of the requests `round` on their `threads`.
+fn total_reserve(plan: &Plan, round: &[usize], threads: &[usize], entries: &[u64]) -> u64 {
+    round
+        .iter()
+        .zip(threads)
+        .map(|(&index, &threads)| plan.reserve(entries[index], threads))
+        .fold(0u64, u64::saturating_add)
 }
 
 /// The concurrent plan of a call with `jobs` requests under `settings`, or
@@ -647,7 +688,11 @@ pub(crate) fn run<T: Send>(
                 let room = memory
                     .budget
                     .saturating_sub(resident.saturating_add(reserved));
-                plan.fit_threads(&round, &mut split, &entries, room);
+                let deferred = plan.fit_round(&mut round, &mut split, &entries, room, free_threads);
+                // Back to the front of the queue, in dispatch order.
+                for (offset, index) in deferred.into_iter().enumerate() {
+                    pending.insert(offset, index);
+                }
             }
             for (&index, &threads) in round.iter().zip(&split) {
                 in_flight += 1;
@@ -1057,7 +1102,7 @@ mod tests {
     }
 
     #[test]
-    fn threads_are_lowered_until_the_reserves_fit() {
+    fn the_round_fits_its_reserves_favouring_the_largest_request() {
         const GIB: u64 = 1 << 30;
         // A reserve of t GiB on t threads for a million entries.
         let plan = plan_for(
@@ -1068,35 +1113,42 @@ mod tests {
             10,
         )
         .unwrap();
-        let entries = [1 << 20, 1 << 20, 1 << 19];
+        let entries = [1 << 20, 1 << 20, 1 << 19, 1 << 18];
         assert_eq!(plan.reserve(entries[0], 1), GIB);
         assert_eq!(plan.reserve(entries[0], 5), 5 * GIB);
-        let mut threads = vec![16];
-        plan.fit_threads(&[0], &mut threads, &entries, 4 * GIB + GIB / 2);
-        assert_eq!(threads, vec![4]);
-        // Two requests: threads taken from the one holding the most.
-        let mut threads = vec![16, 16];
-        plan.fit_threads(&[0, 1], &mut threads, &entries, 8 * GIB);
-        assert_eq!(threads, vec![4, 4]);
-        // Not even one thread each fits: one each (the reserve rule admitted
-        // them, a lone request always runs).
-        let mut threads = vec![8, 8];
-        plan.fit_threads(&[0, 1], &mut threads, &entries, GIB);
-        assert_eq!(threads, vec![1, 1]);
+        let fit = |round: &[usize], threads: &[usize], room: u64, free: usize| {
+            let (mut round, mut threads) = (round.to_vec(), threads.to_vec());
+            let deferred = plan.fit_round(&mut round, &mut threads, &entries, room, free);
+            (round, threads, deferred)
+        };
+        // Alone: lowered until it fits.
+        assert_eq!(fit(&[0], &[16], 4 * GIB + GIB / 2, 16), (vec![0], vec![4], vec![]));
+        // The others go to one thread first; the first keeps its threads.
+        assert_eq!(
+            fit(&[0, 2, 3], &[10, 4, 2], 11 * GIB, 16),
+            (vec![0, 2, 3], vec![10, 1, 1], vec![])
+        );
+        // Not enough for the first's threads: the largest other is deferred,
+        // and the first takes the free threads its reserve allows.
+        assert_eq!(
+            fit(&[0, 1, 3], &[12, 2, 2], 13 * GIB, 16),
+            (vec![0, 3], vec![12, 1], vec![1])
+        );
         // Enough room: unchanged.
-        let mut threads = vec![20, 6];
-        plan.fit_threads(&[0, 2], &mut threads, &entries, 64 * GIB);
-        assert_eq!(threads, vec![20, 6]);
-        // A fixed reserve does not depend on the threads.
+        assert_eq!(
+            fit(&[0, 2], &[20, 6], 64 * GIB, 26),
+            (vec![0, 2], vec![20, 6], vec![])
+        );
+        // A fixed reserve does not depend on the threads: unchanged.
         let fixed = plan_for(
             PRequestConcurrency::in_flight(4).with_memory_budget(100 * GIB, 2 * GIB),
             32,
             10,
         )
         .unwrap();
-        let mut threads = vec![16];
-        fixed.fit_threads(&[0], &mut threads, &entries, GIB);
-        assert_eq!(threads, vec![16]);
+        let (mut round, mut threads) = (vec![0, 1], vec![16, 8]);
+        assert!(fixed.fit_round(&mut round, &mut threads, &entries, GIB, 24).is_empty());
+        assert_eq!(threads, vec![16, 8]);
     }
 
     #[test]
