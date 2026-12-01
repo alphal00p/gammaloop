@@ -32,14 +32,15 @@ use idenso::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use symbolica::{
-    atom::{Atom, AtomCore, Symbol},
+    atom::{Atom, Symbol},
     domains::atom::AtomField,
     poly::series::Series,
 };
+use vakint::VakintExpression;
 
 use crate::{
     model::Model,
-    numerator::symbolica_ext::NumeratorAtomExt,
+    numerator::{AppliedFeynmanRule, Numerator},
     utils::GS,
     uv::{
         UVOrchestrator, UVgenerationSettings,
@@ -300,10 +301,14 @@ impl LorentzCtx {
     }
 
     /// The node numerator with its Lorentz slots mapped to the forest's
-    /// dimensions. Conventional: every `mink(*, i)` becomes `mink(d, i)`.
-    pub(crate) fn numerator_dimensions(&self, numerator: Atom) -> Atom {
+    /// dimensions. Conventional: every `mink(*, i)` becomes `mink(d, i)`
+    /// (`to_d_dim`, in place).
+    pub(crate) fn numerator_dimensions(
+        &self,
+        numerator: Numerator<AppliedFeynmanRule>,
+    ) -> Numerator<AppliedFeynmanRule> {
         match self.kind {
-            LorentzKind::Conventional => numerator.map_mink_dim(GS.dim),
+            LorentzKind::Conventional => numerator.to_d_dim(GS.dim),
         }
     }
 
@@ -322,47 +327,33 @@ impl LorentzCtx {
         }
     }
 
-    /// A numerator of a vacuum term before Vakint's topology
-    /// canonicalization. Conventional: unchanged.
-    pub(crate) fn before_canonicalize(&self, numerator: Atom) -> eyre::Result<Atom> {
+    /// The vacuum terms before Vakint's topology canonicalization.
+    /// Conventional: left as they are (no pass over the terms).
+    pub(crate) fn before_canonicalize(&self, _terms: &mut VakintExpression) -> eyre::Result<()> {
         match self.kind {
-            LorentzKind::Conventional => Ok(numerator),
+            LorentzKind::Conventional => Ok(()),
         }
     }
 
     /// The integrated value after Vakint and the restoration of GammaLoop's
     /// symbols. Conventional: the Clifford and metric reduction of
-    /// [`Integrated::reduce_integrated_numerator_with`]; a scalar `d` left after it
-    /// is a bug of the reduction (panic).
-    pub(crate) fn after_integration(&self, integrated: Atom) -> eyre::Result<Atom> {
+    /// [`Integrated::reduce_integrated_numerator_with`]. The caller's check
+    /// that no scalar `d` is left follows, as before the scheme existed.
+    pub(crate) fn after_integration(&self, integrated: &Atom) -> eyre::Result<Atom> {
         match self.kind {
-            LorentzKind::Conventional => {
-                let res = Integrated::reduce_integrated_numerator_with(
-                    &integrated,
-                    &self.pre_integration_algebra(),
-                )?;
-                if res
-                    .replace(GS.dim)
-                    .max_level(0)
-                    .match_iter()
-                    .next()
-                    .is_some()
-                {
-                    panic!(
-                        "The t_arg should not contain dim after expansion, found {}",
-                        res
-                    );
-                }
-                Ok(res)
-            }
+            LorentzKind::Conventional => Integrated::reduce_integrated_numerator_with(
+                integrated,
+                &self.pre_integration_algebra(),
+            ),
         }
     }
 
     /// The scalar dimension symbols that must be gone before any expansion
-    /// in `epsilon` (the truncation guard). Conventional: `[d]`.
-    pub(crate) fn scalar_dimensions(&self) -> Vec<Symbol> {
+    /// in `epsilon` (the truncation guard). Conventional: `[d]`, a slice of
+    /// the static symbol table (no allocation).
+    pub(crate) fn scalar_dimensions(&self) -> &'static [Symbol] {
         match self.kind {
-            LorentzKind::Conventional => vec![GS.dim],
+            LorentzKind::Conventional => std::slice::from_ref(&GS.dim),
         }
     }
 
@@ -375,7 +366,7 @@ impl LorentzCtx {
         integrated: &Atom,
         depth: usize,
     ) -> eyre::Result<Series<AtomField>> {
-        series_guarded(integrated, depth, &self.scalar_dimensions())
+        series_guarded(integrated, depth, self.scalar_dimensions())
     }
 }
 

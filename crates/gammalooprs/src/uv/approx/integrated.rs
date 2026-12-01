@@ -115,7 +115,8 @@ impl IntegratedCts {
 }
 
 fn series(expr: &Atom, depth: usize) -> Result<Series<AtomField>> {
-    series_guarded(expr, depth, &[GS.dim])
+    let expr = Integrated::regulated_for_expansion(expr, "integrated_counterterm_series")?;
+    Ok(expr.series(GS.dim_epsilon, 0, depth)?)
 }
 
 /// [`series`] whose truncation guard refuses every scalar symbol of
@@ -158,17 +159,44 @@ impl std::fmt::Display for DimensionAtTruncation {
 
 impl std::error::Error for DimensionAtTruncation {}
 
-/// [`scalar_dimension_in`] for the conventional scheme's `[d]`.
-#[cfg(test)]
+/// The first scalar occurrence of the dimension symbol `d` in `expression`
+/// (outside a Lorentz representation `mink(d, …)`, whose dimension the tensor
+/// algebra handles), as a short text; `None` when there is none.
 pub(crate) fn scalar_dimension(expression: &Atom) -> Option<String> {
-    scalar_dimension_in(expression, &[GS.dim])
+    if !expression.contains_symbol(GS.dim) {
+        return None;
+    }
+    let minkowski = Minkowski {}.to_symbolic([GS.dim]).get_symbol().unwrap();
+    let mut found = None;
+    expression.visitor(&mut |view| {
+        if found.is_some() {
+            return false;
+        }
+        match view {
+            AtomView::Fun(function) if function.get_symbol() == minkowski => false,
+            AtomView::Var(variable) if variable.get_symbol() == GS.dim => {
+                found = Some(view.to_owned().to_canonical_string());
+                false
+            }
+            _ => true,
+        }
+    });
+    // The enclosing context of the occurrence is more useful than `d` alone.
+    found.map(|_| {
+        let text = expression.to_canonical_string();
+        if text.chars().count() > 240 {
+            format!("{}…", text.chars().take(240).collect::<String>())
+        } else {
+            text
+        }
+    })
 }
 
-/// The first scalar occurrence of a dimension symbol of `dimensions` (`[d]`
-/// in the conventional scheme; [`LorentzCtx::scalar_dimensions`]) in
-/// `expression` (outside a Lorentz representation `mink(d, …)`, whose
-/// dimension the tensor algebra handles), as a short text; `None` when there
-/// is none.
+/// [`scalar_dimension`] for the scalar dimension symbols of a Lorentz scheme
+/// ([`LorentzCtx::scalar_dimensions`]: `[d]` in the conventional scheme): the
+/// first scalar occurrence of a symbol of `dimensions` in `expression`
+/// (outside a Lorentz representation `mink(d, …)`), as a short text; `None`
+/// when there is none. Reached only through [`LorentzCtx::epsilon_series`].
 pub(crate) fn scalar_dimension_in(expression: &Atom, dimensions: &[Symbol]) -> Option<String> {
     if !dimensions
         .iter()
@@ -191,7 +219,7 @@ pub(crate) fn scalar_dimension_in(expression: &Atom, dimensions: &[Symbol]) -> O
             _ => true,
         }
     });
-    // The enclosing context of the occurrence is more useful than `d` alone.
+    // The enclosing context of the occurrence is more useful than a symbol alone.
     found.map(|_| {
         let text = expression.to_canonical_string();
         if text.chars().count() > 240 {
@@ -381,9 +409,7 @@ impl Integrated<'_> {
         //     .evaluate(&vakint.1, integrand_vakint.as_view())
         //     .unwrap();
 
-        for term in &mut integrand_vakint.0 {
-            term.numerator = lorentz.before_canonicalize(std::mem::take(&mut term.numerator))?;
-        }
+        lorentz.before_canonicalize(&mut integrand_vakint)?;
         let topology_stage = StageSpan::new("gamma.integrated.topology_canonicalization");
         integrand_vakint.canonicalize(self.vakint_settings, &self.vakint.topologies, false)?;
         drop(topology_stage);
@@ -448,12 +474,25 @@ impl Integrated<'_> {
         drop(restore_stage);
 
         let cleanup_stage = StageSpan::new("gamma.integrated.final_gamma_metric_algebra");
-        res = lorentz.after_integration(res)?;
+        res = lorentz.after_integration(&res)?;
         drop(cleanup_stage);
         debug_tags!(#uv, #integrated, #vakint, #profile, #trace, #collect;
             log.expr = res,
             "Integrated UV chain cleanup through native tensor contraction"
         );
+
+        if res
+            .replace(GS.dim)
+            .max_level(0)
+            .match_iter()
+            .next()
+            .is_some()
+        {
+            panic!(
+                "The t_arg should not contain dim after expansion, found {}",
+                res
+            );
+        }
 
         // println!("\nIntegrated CT:\n{}\n", res);
         Ok(res)
@@ -549,12 +588,30 @@ impl Integrated<'_> {
         epsilon: symbolica::atom::Symbol,
         site: &'static str,
     ) -> Result<std::borrow::Cow<'a, Atom>> {
-        Self::regulated_for_expansion_guarded(expression, epsilon, &[GS.dim], site)
+        if scalar_dimension(expression).is_none() {
+            return Ok(std::borrow::Cow::Borrowed(expression));
+        }
+        let regulated = if epsilon == GS.dim_epsilon {
+            Self::dimensionally_regularized(expression)
+        } else {
+            Self::dimensionally_regularized(expression)
+                .replace(Atom::var(GS.dim_epsilon))
+                .with(Atom::var(epsilon))
+        };
+        if let Some(detail) = scalar_dimension(&regulated) {
+            debug_assert!(
+                false,
+                "dimension symbol present at truncation ({site}): {detail}"
+            );
+            return Err(eyre::Report::new(DimensionAtTruncation { site, detail }));
+        }
+        Ok(std::borrow::Cow::Owned(regulated))
     }
 
     /// [`Self::regulated_for_expansion_in`] whose guard refuses a scalar
     /// occurrence of any symbol of `dimensions` (a Lorentz scheme's
-    /// [`LorentzCtx::scalar_dimensions`]); only `d` is substituted.
+    /// [`LorentzCtx::scalar_dimensions`]); only `d` is substituted. Reached
+    /// only through [`LorentzCtx::epsilon_series`].
     pub(crate) fn regulated_for_expansion_guarded<'a>(
         expression: &'a Atom,
         epsilon: symbolica::atom::Symbol,

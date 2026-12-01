@@ -62,7 +62,7 @@ use symbolica::{
     atom::{Atom, AtomCore},
     function, parse,
 };
-use vakint::Vakint;
+use vakint::{Vakint, VakintExpression};
 
 use crate::{
     feyngen::feynkit::FeynmanDiagramGammaLoopExt,
@@ -70,7 +70,7 @@ use crate::{
     graph::{Graph, feynman_graph::FeynmanGraph, parse::IntoFinalizedRuntimeGraph},
     initialisation::test_initialise,
     model::Model,
-    numerator::aind::Aind,
+    numerator::{AppliedFeynmanRule, Numerator, aind::Aind},
     processes::AmplitudeGraph,
     settings::global::OrientationPattern,
     utils::{GS, load_generic_model},
@@ -817,7 +817,7 @@ fn bmhv_has_no_kernel_yet() -> Result<()> {
         LorentzError::NotImplemented("bmhv")
     );
     let conventional = LorentzCtx::new(&pole_part_rustred(), &model)?;
-    assert_eq!(conventional.scalar_dimensions(), vec![GS.dim]);
+    assert_eq!(conventional.scalar_dimensions(), &[GS.dim]);
     Ok(())
 }
 
@@ -1012,7 +1012,7 @@ fn pre_integration_site(expression: &Atom) -> Result<Atom> {
 
 /// The algebra after the vacuum integration.
 fn after_integration_site(expression: &Atom) -> Result<Atom> {
-    conventional_ctx()?.after_integration(expression.clone())
+    conventional_ctx()?.after_integration(expression)
 }
 
 fn algebra_site_outputs() -> Result<Vec<(String, Atom)>> {
@@ -1189,13 +1189,23 @@ fn conventional_arms_are_the_base_expressions() -> Result<()> {
     let pair = |slot: &Atom| momentum(1, slot) * momentum(2, slot);
     let numerator = pair(&mink_4.to_symbolic([index(1)])) + pair(&mink_d.to_symbolic([index(2)]));
     let expected = pair(&mink_d.to_symbolic([index(1)])) + pair(&mink_d.to_symbolic([index(2)]));
-    let mapped = ctx.numerator_dimensions(numerator.clone());
+    let mapped = ctx
+        .numerator_dimensions(Numerator {
+            state: AppliedFeynmanRule {
+                expr: numerator.clone(),
+                state: Default::default(),
+            },
+        })
+        .state
+        .expr;
     assert!(
         (&mapped - &expected).expand().is_zero(),
         "numerator dimensions: {mapped} != {expected}"
     );
-    assert_eq!(ctx.scalar_dimensions(), vec![GS.dim]);
-    assert_eq!(ctx.before_canonicalize(numerator.clone())?, numerator);
+    assert_eq!(ctx.scalar_dimensions(), &[GS.dim]);
+    let mut terms = VakintExpression(Vec::new());
+    ctx.before_canonicalize(&mut terms)?;
+    assert!(terms.0.is_empty());
     Ok(())
 }
 
