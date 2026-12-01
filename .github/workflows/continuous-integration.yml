@@ -254,12 +254,7 @@ jobs:
           echo "ALPHAL00P_DOCS_SVG_ROOT=$RUNNER_TEMP/docs-svg-assets" >> "$GITHUB_ENV"
 
       - name: Run fast tests
-        if: ${{ !startsWith(matrix.os, 'macos-') }}
-        run: just --unstable test-ci
-
-      - name: Run fast tests
-        if: startsWith(matrix.os, 'macos-')
-        run: just --unstable test-ci-mac
+        run: just --unstable test-ci-hosted
 
       - name: Export nextest timing metadata
         if: always()

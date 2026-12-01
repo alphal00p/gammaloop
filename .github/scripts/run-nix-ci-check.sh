@@ -42,9 +42,13 @@ case "$check_name" in
     alphal00p-docs|gammaloop-doctest|gammaloop-nextest|gammaloop-nextest-*)
         if [ "$build_status" -eq 0 ]; then
             mkdir -p "$result_dir/reports"
+            runner_args=("$PWD/$result_dir/reports")
+            if [[ "$check_name" == gammaloop-nextest-core ]]; then
+                runner_args+=(-E 'not group(=large-memory-worker)')
+            fi
             set +e
             "$RUNNER_TEMP/nix-check-result/bin/nix-ci-check-$check_name" \
-                "$PWD/$result_dir/reports" 2>&1 | tee "$result_dir/test-run.log"
+                "${runner_args[@]}" 2>&1 | tee "$result_dir/test-run.log"
             run_statuses=("${PIPESTATUS[@]}")
             set -e
             run_status=${run_statuses[0]}

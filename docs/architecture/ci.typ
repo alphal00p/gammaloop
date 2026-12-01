@@ -373,7 +373,13 @@ Other scalar cross-section tests remain eligible despite their `slow` module
 names; the GL16 quartic case belongs to the long lane. A fast suite can still take
 longer than four minutes because the limit applies to each test.
 
-Every main push runs the supported full suite through `hydraJobsMain`.
+The required external NixCI core job runs the direct soft-gluon shared-family
+comparison with all Nextest slots reserved. Its reference evaluator exceeded
+18 GiB in isolation. Hosted native and Nix core jobs exclude its
+`large-memory-worker` group. The disjoint finite-prefix comparison peaked at
+2.62 GiB and remains enabled on hosted workers with all slots reserved.
+
+Every main push also runs the supported hosted suite through `hydraJobsMain`.
 Non-integration package groups use `ci_full`. Integration runs its ordinary
 fast selection plus four disjoint `ci_slow` partitions, including all six
 mandatory soft-counterterm acceptance cases. These partitions reuse the
