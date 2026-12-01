@@ -1162,6 +1162,13 @@ impl StageHeader {
         &self.remnant_mode
     }
 
+    /// The header with the remnant mode `mode` (tests).
+    #[cfg(test)]
+    pub(crate) fn with_remnant_mode(mut self, mode: String) -> Self {
+        self.remnant_mode = mode;
+        self
+    }
+
     /// The RustRed p library identity (`PLibrary::identity`).
     pub fn library(&self) -> &str {
         &self.library
@@ -3998,6 +4005,15 @@ pub struct ReducedCapture {
 /// Retain` with the Retain master mode, as the p requests choose it) and
 /// `onto_masters=true`.
 fn reduction_line(settings: &VakintSettings) -> String {
+    format!(
+        "{}{}",
+        coverage_line(settings),
+        crate::rustred_evaluation::p_sweep::route_line(settings),
+    )
+}
+
+/// The coverage policy part of [`reduction_line`], without the sweep's route.
+fn coverage_line(settings: &VakintSettings) -> String {
     let retain = settings.rustred_p_uncovered == crate::RustRedPUncoveredPolicy::Retain
         && master_mode(settings) == RustRedMasterMode::Retain
         && settings
@@ -4006,9 +4022,8 @@ fn reduction_line(settings: &VakintSettings) -> String {
             .iter()
             .any(|method| matches!(method, EvaluationMethod::RustRed(_)));
     format!(
-        "uncovered={} onto_masters=true{}",
+        "uncovered={} onto_masters=true",
         if retain { "Retain" } else { "Reject" },
-        crate::rustred_evaluation::p_sweep::route_line(settings),
     )
 }
 
@@ -4693,12 +4708,14 @@ pub(crate) const NO_REMNANT_MODE: &str = "none";
 /// the coverage policy (`master=<Symbolic|Retain> uncovered=<Reject|Retain>
 /// onto_masters=true`). Under `Retain` a remnant is kept unexpanded, under
 /// `Symbolic` it is Laurent-expanded: a remnant finalised (added to rows) in
-/// another mode would equal neither control.
+/// another mode would equal neither control. The sweep is not part of it: the
+/// remnant is evaluated at lowering, where the sweep never runs, and the sweep
+/// changes no value (the reduction line records it).
 pub(crate) fn remnant_mode_line(settings: &VakintSettings) -> String {
     format!(
         "master={:?} {}",
         master_mode(settings),
-        reduction_line(settings)
+        coverage_line(settings)
     )
 }
 
@@ -4733,9 +4750,43 @@ pub fn reduce(
     {
         let _timing = crate::timing::reduce();
         crate::rustred_evaluation::p_relations::install(settings, handle.relations_root.as_deref());
-        // Request-level concurrency (off by default): every channel of every
-        // context reduced concurrently, the results taken below in context
-        // and channel order, as the sequential loop makes them.
+        // With the sweep on, the contexts go through one call: one package per
+        // top presentation across them (one right-hand side per context and
+        // channel); a campaign outcome of that call names the packages of all
+        // contexts.
+        let swept = if crate::rustred_evaluation::p_sweep::active(settings) {
+            let mut per_context = vec![Vec::new(); input.groups.len()];
+            let reduced = rr::reduce_contexts_captured(
+                vakint,
+                settings,
+                &handle,
+                input
+                    .groups
+                    .iter()
+                    .map(|(context, group)| (context.canonical(), group.folded.clone()))
+                    .collect(),
+                &mut per_context,
+            )?;
+            Some((reduced, per_context))
+        } else {
+            None
+        };
+        let mut swept = swept.map(|(reduced, per_context)| {
+            reduced
+                .into_iter()
+                .zip(per_context)
+                .map(Some)
+                .collect::<Vec<_>>()
+        });
+        if swept.is_some() {
+            let last = rr::last_stats();
+            stats.prepare_seconds += last.prepare_seconds;
+            stats.library_seconds += last.library_seconds;
+        }
+        // Request-level concurrency (off by default, and never with the sweep
+        // on: the plan is None then): every channel of every context reduced
+        // concurrently, the results taken below in context and channel order,
+        // as the sequential loop makes them.
         let requests_total = input.groups.values().map(|group| group.folded.len()).sum();
         let mut concurrent = match crate::rustred_evaluation::p_concurrency::request_plan(settings, requests_total) {
             Some(plan) => Some(
@@ -4751,6 +4802,36 @@ pub fn reduce(
             None => None,
         };
         for (index, (context, group)) in input.groups.iter().enumerate() {
+            if let Some(swept) = &mut swept {
+                let (reduced, requests) = swept[index].take().expect("each context once");
+                stats.channels += group.folded.len();
+                stats.empty_channels += group.folded.len() - reduced.len();
+                for mut request in requests {
+                    request.context = index;
+                    stats.input_pairs += request.input_pairs;
+                    stats.output_terms += request.output_terms;
+                    stats.per_request.push(request);
+                }
+                for (channel, reduced) in reduced {
+                    let Channel {
+                        loops,
+                        head,
+                        scale_power,
+                        coefficient,
+                    } = channel;
+                    entries.push(ReducedEntry {
+                        context: context.clone(),
+                        loops,
+                        head,
+                        scale_power,
+                        spectator: coefficient,
+                        channel: reduced,
+                    });
+                }
+                continue;
+            }
+            // Without the sweep (the swept path above takes every context when
+            // it is on), so no campaign outcome can arise here.
             let (reduced, requests, last) = match concurrent.as_mut() {
                 Some(results) => results.next().expect("one result per context"),
                 None => {

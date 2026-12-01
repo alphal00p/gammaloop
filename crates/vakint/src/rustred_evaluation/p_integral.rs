@@ -3242,6 +3242,36 @@ pub(crate) fn native_terms_digest(terms: &[ReducedTerm]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
+/// [`reduce_folded_channels_captured`] of several contexts with the sweep on
+/// ([`super::p_sweep::active`]): one sweep per top presentation across the
+/// contexts ([`super::p_sweep::reduce_contexts_captured`]). `contexts` holds the
+/// canonical text of each context and its folded channels; `stats` gets one
+/// list per context.
+pub(crate) fn reduce_contexts_captured(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    contexts: Vec<(String, BTreeMap<Channel, FoldedInputs>)>,
+    stats: &mut [Vec<RustRedRequestStats>],
+) -> Result<Vec<Vec<(Channel, ReducedChannel)>>, VakintError> {
+    let _timing = crate::timing::reduce();
+    with_stats(|stats| *stats = PReduceStats::default());
+    let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
+    let reducer = ChannelReducer {
+        handle,
+        options: request_options(settings),
+        step_cache: if contexts.iter().all(|(_, folded)| folded.is_empty()) {
+            None
+        } else {
+            vakint.ordered_step_cache(settings, &handle.cache)?
+        },
+        epsilon,
+    };
+    let context = handle.library.coefficient_context();
+    let epsilon_at_d = epsilon_at_d(context, handle, reducer.options.limits.exact_algebra)?;
+    super::p_sweep::reduce_contexts_captured(settings, &reducer, contexts, &epsilon_at_d, stats)
+}
+
 /// Stage d) captured (`crate::p_integral::stages::reduce`): the reductions
 /// of folded channels as [`reduce_folded_channels`] makes them in the
 /// coefficient fold (the same inputs, [`channel_inputs`]; the same

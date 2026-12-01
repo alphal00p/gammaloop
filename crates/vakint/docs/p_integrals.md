@@ -771,10 +771,15 @@ Five-loop p-integrals (vk5l WP4):
     the attempt, which is repeated per topology: wasted work, never a wrong value); `Always`: every topology the sweep
     supports (tests, comparisons), the others by the tables. A refusal of another kind, and a topology the sweep does
     not support (lines with a power shift), keep today's behaviour, including `rustred_p_uncovered = Retain`.
-  - Unit: one sweep per top presentation of a call, one right-hand side per folded channel, i.e. per spectator
-    monomial and scale power (`spectator_terms` and the fold separate everything that is not rational in `d`). The
+  - Unit: one sweep per top presentation of a call (in stage d, `stages::reduce`, of all contexts of the capture
+    together: one package per top presentation across the contexts), one right-hand side per folded channel (and
+    context), i.e. per spectator monomial and scale power (`spectator_terms` and the fold separate everything that is
+    not rational in `d`). The
     diagnostic `VAKINT_P_FOLD=off` and `basis` do not form such channels: with a policy other than `Off` they are
     refused by name. Channel replay (`VAKINT_P_CHANNEL_REPLAY`) is not used for swept channels.
+  - Staged captures: the reduction line records the policy (` sweep=<policy>`, nothing when `Off`), the remnant mode
+    does not. A capture with a remnant leaf lowered with the sweep on by an earlier vakint (its remnant mode ends in
+    ` sweep=<policy>`) is refused by the stage check (`remnant_mode differs`): lower it again.
   - Cost: `cost_limit_core_hours` (default 2) bounds RustRed's estimate of the whole exact result of one unit (values
     times primes, plus the learning). The estimate is a guide only: it was found 8 to 16 times too high at three
     loops and 3 to 4 times too low at five loops (RustRed recalibrates it), so an inline run or a package can be
@@ -782,15 +787,25 @@ Five-loop p-integrals (vk5l WP4):
     certificate of
     every value on. Above it nothing is run: the packages are written to `campaign_directory` and the call returns
     `RustRedEvaluationError::PSweepCampaign` (`directory`, per package the digest, the number of keys and the
-    estimate). `0` always writes a package; without a directory a sweep above the limit is an error. `n_cores = 1`
-    runs on the calling thread.
+    estimate). `0` always writes a package; without a directory a sweep above the limit is the error
+    `RustRedEvaluationError::PSweepOverLimit` (the integrals, the estimate and the limit). `n_cores = 1` runs on the
+    calling thread.
   - Campaign: each package is a subdirectory `<loops>L-<family>-<first 16 digits of the digest>` with RustRed's
     `spec.json` and `demand.json` and vakint's `vakint.json` (what the demand came from; not read back). Run
     `rustred tangent-sweep --spec <package>/spec.json` (or its plan / points / finish modes as a cluster array), which
     writes `<package>/result.json`, then repeat the evaluation with the same `campaign_directory`: vakint reads the
     results, and continues as if it had swept itself. The digest is RustRed's; a result of another demand is refused
-    (`RustRedEvaluationError::PSweep`). A call with any package still missing its result returns
-    `PSweepCampaign` again and runs nothing. `vakint.json` is information only.
+    (`RustRedEvaluationError::PSweep`). One outcome names the packages of all contexts of a staged reduction and of
+    all batches (one per loop count) of an evaluation; a batch or context that has a package sweeps nothing (the others
+    are evaluated meanwhile and their value is not returned). A call with any package still missing its result returns
+    `PSweepCampaign` again. A package is written once: a call of the same demand reports it from its files and keeps an
+    operator's edit of its `spec.json` (workers, certificate). A result is used only if every value it used was
+    certified (its statistics: `uncertified` is 0; a RustRed without that record gives `certified` and `values`, and a
+    result made in pieces then counts as not certified; a result that records neither counts as not certified):
+    otherwise `RustRedEvaluationError::PSweepUncertified`, unless
+    `accept_uncertified` is on. The right-hand sides of a package are in the canonical
+    order of their channels, so its demand and digest do not depend on the process. `vakint.json` is information
+    only.
   - Measured cost (2026-11-30, a busy shared machine; none of it comes from the estimate): one sweep of a three-loop
     top (a corner, a dot or a linear numerator) 8 to 30 s on one thread; the four-loop P4L_LA4 top (with its table
     comparison) 1009 s on one thread (570 s at a lower load); a five-loop 12-line key of the T266 presentation
@@ -800,8 +815,10 @@ Five-loop p-integrals (vk5l WP4):
     are of campaign size: they go through the campaign directory.
   - Builds: a five-loop key needs the arity-20 build (above). On a build without it the sweep is refused by name
     before anything runs (RustRed itself would otherwise work for hours and end in an `Unsupported`).
-  - Residual terminals: integrals of a node the package declares not closed stay `PResidual(node, k..)` as under the
-    tables; everything else is mapped to masters by RustRed, or the sweep is an error.
+  - Residual terminals: integrals of a node the package declares not closed are refused under
+    `rustred_p_uncovered = Reject` (the default), with the tables' typed refusal (`NodeNotClosed`) naming the terminal,
+    as the tables refuse its keys; under `Retain` they stay `PResidual(node, k..)`. Everything else is mapped to masters
+    by RustRed, or the sweep is an error.
 - Terminals: residual terminals render as `PResidual(node, k..)`; the finalizer resolves them through the p master
   source (`finalize_with`): five-loop channels use the engine's catalogue (`Vakint::set_p_master_catalogue`), one to
   four loops the Forcer table. Without a catalogue `Retain` returns them and `Symbolic`/`Numerical` refuse

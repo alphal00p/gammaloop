@@ -92,6 +92,7 @@ mod experimental;
 use monitor::MonitorContext;
 use rustred::solver::CandidateRoutedApplicationObserver;
 use std::fmt;
+use std::path::PathBuf;
 
 use symbolica::atom::{Atom, AtomView};
 use thiserror::Error;
@@ -187,6 +188,39 @@ pub enum RustRedEvaluationError {
         error: Box<rustred::propagator::error::PError>,
         integrals: String,
     },
+    /// The sweep of a p request costs more than
+    /// [`crate::RustRedPSweepSettings::cost_limit_core_hours`] and there is no
+    /// [`crate::RustRedPSweepSettings::campaign_directory`] for its package:
+    /// nothing was swept.
+    #[error(
+        "the sweep of the p-integrals {integrals} costs an estimated {:.2} core-hours, above rustred_p_sweep's \
+         limit of {:.2}, and there is no campaign_directory for its package",
+        *estimated_core_seconds as f64 / 3600.0,
+        *limit_core_seconds as f64 / 3600.0
+    )]
+    PSweepOverLimit {
+        integrals: String,
+        estimated_core_seconds: u64,
+        limit_core_seconds: u64,
+    },
+    /// A campaign result with values whose sweeps were not certified, or whose
+    /// certification it does not record (the result's `statistics`:
+    /// `uncertified`, else `values` minus `certified`; `uncertified = 0` here
+    /// means that the result records neither, `values` then being the count it
+    /// records, if any), refused unless
+    /// [`crate::RustRedPSweepSettings::accept_uncertified`] is on.
+    #[error(
+        "the campaign result {} {}; run the package with certificate_points > 0, or set \
+         rustred_p_sweep.accept_uncertified (p-integrals {integrals})",
+        directory.display(),
+        uncertified_text(*uncertified, *values)
+    )]
+    PSweepUncertified {
+        directory: PathBuf,
+        uncertified: usize,
+        values: usize,
+        integrals: String,
+    },
     #[error("RustRed application lock is poisoned")]
     CacheLockPoisoned,
     #[error("RustRed cache operation failed: {source}")]
@@ -235,6 +269,17 @@ pub enum RustRedEvaluationError {
         "RustRed common-mass exponent overflowed while adding reduction power {reduction} and scalar-numerator power {numerator}"
     )]
     MassExponentAdditionOverflow { reduction: i128, numerator: u32 },
+}
+
+/// What [`RustRedEvaluationError::PSweepUncertified`] says of the result.
+fn uncertified_text(uncertified: usize, values: usize) -> String {
+    if uncertified == 0 {
+        format!("records no certification of its values ({values} values recorded)")
+    } else {
+        format!(
+            "has {uncertified} of its {values} values without a certificate (or without a record of one)"
+        )
+    }
 }
 
 impl RustRedEvaluationError {

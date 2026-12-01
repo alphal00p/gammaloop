@@ -39,6 +39,7 @@ fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -
             policy,
             cost_limit_core_hours: limit,
             campaign_directory: directory.map(Path::to_path_buf),
+            accept_uncertified: false,
         },
         ..VakintSettings::default()
     }
@@ -158,12 +159,364 @@ fn a_sweep_above_the_limit_without_a_directory_is_an_error() {
             &settings(RustRedPSweepPolicy::Always, 0.0, None),
             parse("topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))").as_view(),
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
     assert!(
-        error.contains("core-hours") && error.contains("campaign_directory"),
+        matches!(
+            &error,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepOverLimit {
+                limit_core_seconds: 0,
+                ..
+            })
+        ),
         "{error}"
     );
+    let text = error.to_string();
+    assert!(
+        text.contains("core-hours") && text.contains("campaign_directory"),
+        "{text}"
+    );
+}
+
+/// The demand of one channel's package, as its sums of (powers, coefficient).
+fn package_sums(outcome: &PSweepCampaign) -> Vec<Vec<(Vec<i64>, String)>> {
+    assert_eq!(outcome.units.len(), 1, "{outcome}");
+    let demand: rustred::propagator::sweep::SweepDemand = serde_json::from_slice(
+        &std::fs::read(outcome.units[0].directory.join("demand.json")).unwrap(),
+    )
+    .unwrap();
+    demand.sums.into_iter().map(|sum| sum.terms).collect()
+}
+
+/// The right-hand sides of a unit are in the canonical order of their
+/// channels, whatever the order of the channel map (it follows the order in
+/// which symbols were registered): a demand, and so its digest and its
+/// package, are the same in every process.
+#[test]
+fn right_hand_sides_are_in_the_canonical_order_of_their_channels() {
+    // Registered in the reverse order of their names.
+    let _ = parse("p1canonicalzzz + p1canonicalaaa");
+    let engine = Vakint::new().unwrap();
+    let corner = "topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))";
+    let dotted = "topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))";
+    let package = |input: &str| {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+        package_sums(&campaign(
+            engine
+                .evaluate(&settings, parse(input).as_view())
+                .unwrap_err(),
+        ))
+    };
+    let first = package(&format!("p1canonicalaaa*{dotted}"));
+    let second = package(&format!("p1canonicalzzz*{corner}"));
+    for input in [
+        format!("p1canonicalzzz*{corner} + p1canonicalaaa*{dotted}"),
+        format!("p1canonicalaaa*{dotted} + p1canonicalzzz*{corner}"),
+    ] {
+        assert_eq!(
+            package(&input),
+            [first[0].clone(), second[0].clone()],
+            "{input}"
+        );
+    }
+}
+
+/// The packages of all loop counts of one request are named in one outcome.
+#[test]
+fn a_request_of_several_loop_counts_names_all_its_packages_at_once() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let atom = parse("ca*topo(P2L(p(1),1,1,2,1,1)) + cf*topo(P3L_LA(p(1),1,1,1,2,1,1,1,1))");
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let outcome = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    let mut loops: Vec<usize> = outcome.units.iter().map(|unit| unit.loops).collect();
+    loops.sort();
+    assert_eq!(loops, [2, 3], "{outcome}");
+    assert_eq!(last_stats().sweeps, 0);
+}
+
+/// Stage d) sweeps one package per top presentation ACROSS its contexts (two
+/// closures of different power and mass are two contexts of one bucket), one
+/// right-hand side per (context, channel); the swept reduction equals the
+/// tables' context by context.
+#[test]
+fn staged_reduction_sweeps_one_package_per_presentation_across_contexts() {
+    use crate::p_integral::stages::{
+        self, LowerOptions, ReduceOptions, RemnantPolicy, StageError, StageInput,
+    };
+    use crate::p_integral::{DirectClosureInput, MassiveClosure};
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let input = |numerator: &str| DirectClosureInput {
+        topology: parse("topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1),0,1))"),
+        routing: vec![
+            (parse("k(1)"), parse("k(1)")),
+            (parse("p(1)"), parse("p(1)")),
+        ],
+        numerator: parse(numerator),
+    };
+    let closure = |power: i64, mass: &str| MassiveClosure {
+        momentum: parse("p(1)"),
+        mass_squared: parse(mass),
+        power,
+    };
+    let inputs = vec![
+        (closure(2, "p5massa"), input("dot(k(1),p(1))^2")),
+        (
+            closure(3, "p5massb"),
+            input("dot(k(1),k(1))*dot(k(1),p(1))"),
+        ),
+    ];
+    let options = LowerOptions {
+        remnant: RemnantPolicy::capture_only(),
+        ..LowerOptions::default()
+    };
+    let (capture, lowered) =
+        stages::lower(&engine, &settings, StageInput::Direct(&inputs), &options).unwrap();
+    assert_eq!(lowered.contexts, 2);
+    let error =
+        stages::reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap_err();
+    let StageError::Vakint(error) = error else {
+        panic!("{error}")
+    };
+    let outcome = campaign(error);
+    assert_eq!(outcome.units.len(), 1, "{outcome}");
+    assert!(outcome.units[0].right_hand_sides >= 2, "{outcome}");
+    // Inline, the same values as the tables.
+    let digests = |policy| {
+        let settings = self::settings(policy, f64::INFINITY, None);
+        let (reduced, _) =
+            stages::reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap();
+        reduced
+            .entries()
+            .iter()
+            .map(|entry| (entry.context.clone(), entry.channel.digest.clone()))
+            .collect::<Vec<_>>()
+    };
+    let swept = digests(RustRedPSweepPolicy::Always);
+    assert_eq!(last_stats().sweeps, 1);
+    assert_eq!(swept, digests(RustRedPSweepPolicy::Off));
+}
+
+/// A staged capture of two contexts (two closures of different power and
+/// mass), lowered with `settings`.
+fn two_context_capture(
+    engine: &Vakint,
+    settings: &VakintSettings,
+) -> crate::p_integral::stages::LoweredCapture {
+    use crate::p_integral::stages::{self, LowerOptions, RemnantPolicy, StageInput};
+    use crate::p_integral::{DirectClosureInput, MassiveClosure};
+    let input = |numerator: &str| DirectClosureInput {
+        topology: parse("topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1),0,1))"),
+        routing: vec![
+            (parse("k(1)"), parse("k(1)")),
+            (parse("p(1)"), parse("p(1)")),
+        ],
+        numerator: parse(numerator),
+    };
+    let closure = |power: i64, mass: &str| MassiveClosure {
+        momentum: parse("p(1)"),
+        mass_squared: parse(mass),
+        power,
+    };
+    let inputs = vec![
+        (closure(2, "mergedmassa"), input("dot(k(1),p(1))^2")),
+        (
+            closure(3, "mergedmassb"),
+            input("dot(k(1),k(1))*dot(k(1),p(1))"),
+        ),
+    ];
+    let options = LowerOptions {
+        remnant: RemnantPolicy::capture_only(),
+        ..LowerOptions::default()
+    };
+    let (capture, lowered) =
+        stages::lower(engine, settings, StageInput::Direct(&inputs), &options).unwrap();
+    assert_eq!(lowered.contexts, 2);
+    capture
+}
+
+/// The bytes of a reduced capture and the sweeps of the call that made it.
+fn reduced_bytes(
+    engine: &Vakint,
+    settings: &VakintSettings,
+    capture: &crate::p_integral::stages::LoweredCapture,
+) -> (Vec<u8>, usize) {
+    use crate::p_integral::stages::{self, ReduceOptions};
+    let (reduced, _) =
+        stages::reduce(engine, settings, capture, &ReduceOptions::default()).unwrap();
+    let mut bytes = Vec::new();
+    reduced.write(&mut bytes).unwrap();
+    (bytes, last_stats().sweeps)
+}
+
+/// The settings with four requests in flight on four cores.
+fn with_request_concurrency(settings: &VakintSettings) -> VakintSettings {
+    VakintSettings {
+        n_cores: 4,
+        p_request_concurrency: crate::PRequestConcurrency::in_flight(4),
+        ..settings.clone()
+    }
+}
+
+/// Sweep and request concurrency both on: the requests stay sequential (no
+/// concurrent plan), the swept path takes the contexts, and the reduced
+/// capture is the one made with the concurrency off.
+#[test]
+fn swept_stage_d_with_request_concurrency_on_takes_the_swept_path() {
+    let engine = Vakint::new().unwrap();
+    let swept = settings(RustRedPSweepPolicy::Always, f64::INFINITY, None);
+    let capture = two_context_capture(&engine, &swept);
+    let both = with_request_concurrency(&swept);
+    assert!(crate::rustred_evaluation::p_concurrency::request_plan(&both, 2).is_none());
+    let (alone, sweeps) = reduced_bytes(&engine, &swept, &capture);
+    assert_eq!(sweeps, 1);
+    let (together, sweeps) = reduced_bytes(&engine, &both, &capture);
+    assert_eq!(sweeps, 1);
+    assert_eq!(alone, together);
+}
+
+/// Request concurrency on and the sweep off: the concurrent plan is made
+/// (with a Symbolica license), nothing is swept, and the reduced capture is the
+/// sequential one.
+#[test]
+fn stage_d_with_request_concurrency_on_and_the_sweep_off_sweeps_nothing() {
+    let engine = Vakint::new().unwrap();
+    let off = settings(RustRedPSweepPolicy::Off, 1.0, None);
+    let capture = two_context_capture(&engine, &off);
+    let parallel = with_request_concurrency(&off);
+    let licensed = symbolica::license::LicenseManager::max_threads(4) >= 4;
+    assert_eq!(
+        crate::rustred_evaluation::p_concurrency::request_plan(&parallel, 2).is_some(),
+        licensed
+    );
+    let (sequential, sweeps) = reduced_bytes(&engine, &off, &capture);
+    assert_eq!(sweeps, 0);
+    let (concurrent, sweeps) = reduced_bytes(&engine, &parallel, &capture);
+    assert_eq!(sweeps, 0);
+    assert_eq!(sequential, concurrent);
+}
+
+/// A package is written once: a repeated call of the same demand reports it
+/// from its files and keeps an operator's edit of its spec.
+#[test]
+fn a_repeated_call_keeps_an_edited_spec() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let atom = parse("topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))");
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let first = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    let spec = first.units[0].directory.join("spec.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    value["workers"] = serde_json::json!(7);
+    let edited = serde_json::to_vec_pretty(&value).unwrap();
+    std::fs::write(&spec, &edited).unwrap();
+    let second = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    assert_eq!(second, first);
+    assert_eq!(std::fs::read(&spec).unwrap(), edited);
+}
+
+/// A member with a remnant leaf lowered with the sweep off is accepted by a
+/// reduction with the sweep on: the remnant mode does not record the sweep
+/// (the remnant is evaluated at lowering, where the sweep never runs); the
+/// reduction line does. A remnant of another master mode is still refused, and
+/// so is one lowered with the sweep on by an earlier vakint, whose remnant
+/// mode recorded the policy.
+#[test]
+fn a_remnant_lowered_with_the_sweep_off_is_accepted_with_the_sweep_on() {
+    use crate::p_integral::stages::{StageHeader, remnant_mode_line};
+    let engine = Vakint::new().unwrap();
+    let off = settings(RustRedPSweepPolicy::Off, 1.0, None);
+    let on = settings(RustRedPSweepPolicy::WhenRefused, 1.0, None);
+    assert_eq!(remnant_mode_line(&off), remnant_mode_line(&on));
+    let lowered = StageHeader::of(&engine, &off)
+        .unwrap()
+        .with_remnant_mode(remnant_mode_line(&off));
+    lowered
+        .check_stage(&StageHeader::of(&engine, &on).unwrap(), &on)
+        .unwrap();
+    let mut symbolic = on.clone();
+    symbolic.evaluation_order =
+        EvaluationOrder(vec![EvaluationMethod::RustRed(RustRedEvaluationOptions {
+            master_mode: RustRedMasterMode::Symbolic,
+        })]);
+    assert!(
+        lowered
+            .check_stage(&StageHeader::of(&engine, &symbolic).unwrap(), &symbolic)
+            .is_err()
+    );
+    let earlier = StageHeader::of(&engine, &on)
+        .unwrap()
+        .with_remnant_mode(format!("{} sweep=WhenRefused", remnant_mode_line(&on)));
+    let refused = earlier
+        .check_stage(&StageHeader::of(&engine, &on).unwrap(), &on)
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("remnant_mode differs"),
+        "{refused}"
+    );
+}
+
+/// A campaign result whose values were not all certified, or that records no
+/// certification at all, is refused, unless the settings accept it.
+#[test]
+fn swept_an_uncertified_campaign_result_is_refused_by_default() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let atom = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let mut settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let outcome = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    let package = outcome.units[0].directory.clone();
+    // The operator switches the certificate off in the spec.
+    let spec = package.join("spec.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    value["certificate_points"] = serde_json::json!(0);
+    std::fs::write(&spec, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    let report = rustred_app::tangent_sweep(&spec, &rustred_app::TangentSweepMode::Exact).unwrap();
+    assert_eq!(report.report.status, "ok");
+    let refused = engine.evaluate(&settings, atom.as_view()).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepUncertified {
+                uncertified,
+                values,
+                ..
+            }) if uncertified == values && *values > 0
+        ),
+        "{refused}"
+    );
+    // The same result without its statistics records no certification.
+    let result = package.join(rustred::propagator::sweep::RESULT_FILE);
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&result).unwrap()).unwrap();
+    value.as_object_mut().unwrap().remove("statistics").unwrap();
+    std::fs::write(&result, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    let refused = engine.evaluate(&settings, atom.as_view()).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepUncertified {
+                uncertified: 0,
+                values: 0,
+                ..
+            })
+        ) && refused.to_string().contains("records no certification"),
+        "{refused}"
+    );
+    settings.rustred_p_sweep.accept_uncertified = true;
+    let value = engine.evaluate(&settings, atom.as_view()).unwrap();
+    assert_eq!(last_stats().sweep_results_read, 1);
+    let tables = engine
+        .evaluate(
+            &self::settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    assert_equal(&value, &tables, "an accepted uncertified result");
 }
 
 /// The two fold modes without exact folded channels refuse the setting.
@@ -570,6 +923,36 @@ fn swept_refused_keys_of_an_open_node_equal_the_complete_library() {
     }
 }
 
+/// With the coverage policy `Reject` (the default), a terminal that the sweep
+/// leaves in the sector of a node that is not closed is refused as the tables
+/// refuse its keys; with `Retain` it stays `PResidual` (every three-loop class
+/// of a copy of the four-loop package declared not closed).
+#[test]
+fn swept_terminals_of_open_nodes_follow_the_coverage_policy() {
+    let Some(package) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4") else {
+        eprintln!("VAKINT_TEST_P_LIBRARY_1_4 unset: skipped");
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let copy = scratch.path().join("package");
+    copy_package(Path::new(&package), &copy);
+    let labels = owner_labels(&copy);
+    let all = open_nodes_engine(&copy, &labels);
+    let corner = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let reject = settings(RustRedPSweepPolicy::WhenRefused, f64::INFINITY, None);
+    let refused = all.evaluate(&reject, corner.as_view()).unwrap_err();
+    assert!(
+        matches!(&refused, VakintError::RustRedEvaluation(error)
+            if matches!(error.p_refusal(), Some(PError::NodeNotClosed { .. }))),
+        "{refused}"
+    );
+    assert!(last_stats().sweeps > 0);
+    let mut retain = reject.clone();
+    retain.rustred_p_uncovered = crate::RustRedPUncoveredPolicy::Retain;
+    let value = all.evaluate(&retain, corner.as_view()).unwrap();
+    assert!(value.to_string().contains("PResidual"), "{value}");
+}
+
 /// A four-loop top, when the four-loop package is given.
 #[test]
 #[ignore = "a four-loop sweep (VAKINT_TEST_P_LIBRARY_1_4)"]
@@ -593,6 +976,10 @@ fn swept_five_loop_input() {
         std::env::var_os("VAKINT_TEST_P_LIBRARY_1_5"),
         std::env::var("VAKINT_SWEEP_INPUT"),
     ) else {
+        eprintln!(
+            "swept_five_loop_input: skipped (VAKINT_TEST_P_LIBRARY_1_5 and VAKINT_SWEEP_INPUT are not \
+             both set)"
+        );
         return;
     };
     let library = load_p_library(
