@@ -38,11 +38,12 @@
 //! except RustRed's per-request work counters (`rule_applications`, ...):
 //! the requests share the in-memory step cache, and which request computes a
 //! shared step first depends on the execution order (values never do). On a
-//! failure the requests after the first failed one in request order are not
-//! started, those before it all finish, and the error of the first failed
-//! request in request order is returned: the sequential run's error (requests
-//! after it may have run, which the sequential run would not have done; their
-//! only trace is in caches whose entries never change a value).
+//! failure (an error or a panic) the requests after the first failed one in
+//! request order are not started, those before it all finish, and the failure
+//! of the first failed request in request order is returned (its error) or
+//! raised (its panic): the sequential run's failure (requests after it may
+//! have run, which the sequential run would not have done; their only trace
+//! is in caches whose entries never change a value).
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -290,14 +291,21 @@ pub(crate) fn merge_shards(settings: &crate::VakintSettings) -> usize {
 }
 
 /// The settings one request of a concurrent call runs with: its `threads` as
-/// `n_cores` and the requests inside it sequential. Nothing else changes; no
-/// key, digest or record reads either field.
+/// `n_cores` (and as the worker count of an ordered weight arithmetic that
+/// fixes one, when that is larger) and the requests inside it sequential.
+/// Nothing else changes; no key, digest or record reads these fields.
 pub(crate) fn request_settings(
     settings: &crate::VakintSettings,
     threads: usize,
 ) -> crate::VakintSettings {
+    let threads = threads.max(1);
+    let ordered_weight_arithmetic = match settings.ordered_weight_arithmetic.threads() {
+        Some(fixed) if fixed > threads => settings.ordered_weight_arithmetic.with_threads(threads),
+        _ => settings.ordered_weight_arithmetic,
+    };
     crate::VakintSettings {
-        n_cores: threads.max(1),
+        n_cores: threads,
+        ordered_weight_arithmetic,
         p_request_concurrency: PRequestConcurrency::sequential(),
         ..settings.clone()
     }
@@ -445,11 +453,12 @@ fn split_threads(
 /// waits). Each request runs on its own thread with the caller's Symbolica
 /// resource budgets, request scope ([`crate::Cancellation`]), strict scope
 /// and route counts (`p_integral::route_census`) and key-dump context.
-/// `failed` says whether a result is a failure: requests after the first
-/// failed one in request order are then not started (`None` in the result).
-/// `done` is called on the calling thread after each request with the number
-/// finished. A panic of a request is raised here once every request in flight
-/// has finished. `label` names the call in the trace.
+/// `failed` says whether a result is a failure; a panic of a request is one
+/// too. The requests after the first failure in request order are not
+/// started (`None` in the result); once every request in flight has finished,
+/// the first failure in request order is raised if it is a panic, else the
+/// results are returned. `done` is called on the calling thread after each
+/// request with the number finished. `label` names the call in the trace.
 pub(crate) fn run<T: Send>(
     plan: &Plan,
     label: &str,
@@ -477,7 +486,7 @@ pub(crate) fn run<T: Send>(
     let mut results: Vec<Option<T>> = (0..jobs).map(|_| None).collect();
     let mut threads_of = vec![0usize; jobs];
     let mut first_failure: Option<usize> = None;
-    let mut panic = None;
+    let mut panics = std::collections::BTreeMap::new();
     let mut finished = 0usize;
     let mut held = vec![false; jobs];
     // The resident memory sampled while each request ran (with a budget or
@@ -500,9 +509,6 @@ pub(crate) fn run<T: Send>(
         loop {
             if let Some(failure) = first_failure {
                 pending.retain(|&index| index < failure);
-            }
-            if panic.is_some() {
-                pending.clear();
             }
             // One admission round: the requests that may start now.
             let mut memory_blocked = false;
@@ -668,7 +674,8 @@ pub(crate) fn run<T: Send>(
                     results[index] = Some(value);
                 }
                 Err(payload) => {
-                    panic.get_or_insert(payload);
+                    first_failure = Some(first_failure.map_or(index, |f| f.min(index)));
+                    panics.insert(index, payload);
                 }
             }
             done(finished);
@@ -691,7 +698,7 @@ pub(crate) fn run<T: Send>(
             "wall": clock.elapsed().as_secs_f64(),
         }));
     }
-    if let Some(payload) = panic {
+    if let Some(payload) = first_failure.and_then(|failure| panics.remove(&failure)) {
         std::panic::resume_unwind(payload);
     }
     results
@@ -960,6 +967,35 @@ mod tests {
     }
 
     #[test]
+    fn requests_take_an_explicit_arithmetic_worker_count_at_most() {
+        let settings = crate::VakintSettings {
+            n_cores: 16,
+            ordered_weight_arithmetic: crate::OrderedWeightArithmetic::default().with_threads(16),
+            ..Default::default()
+        };
+        let request = request_settings(&settings, 4);
+        assert_eq!(request.n_cores, 4);
+        assert_eq!(request.ordered_weight_arithmetic.threads(), Some(4));
+        assert!(request.p_request_concurrency.is_sequential());
+        let settings = crate::VakintSettings {
+            ordered_weight_arithmetic: crate::OrderedWeightArithmetic::default().with_threads(2),
+            ..settings
+        };
+        assert_eq!(
+            request_settings(&settings, 4).ordered_weight_arithmetic.threads(),
+            Some(2)
+        );
+        let settings = crate::VakintSettings {
+            ordered_weight_arithmetic: crate::OrderedWeightArithmetic::default(),
+            ..settings
+        };
+        assert_eq!(
+            request_settings(&settings, 4).ordered_weight_arithmetic.threads(),
+            None
+        );
+    }
+
+    #[test]
     fn results_come_back_in_request_order_and_stop_after_the_first_failure() {
         let plan = plan_for(PRequestConcurrency::in_flight(4), 4, 40).unwrap();
         let costs: Vec<u64> = (0..40).map(|i| (i * 7 % 11) as u64).collect();
@@ -1083,25 +1119,48 @@ mod tests {
     }
 
     #[test]
-    fn a_panic_is_raised_after_the_requests_in_flight() {
-        let plan = plan_for(PRequestConcurrency::in_flight(3), 3, 6).unwrap();
+    fn the_first_failure_in_request_order_wins_over_a_later_panic() {
+        let plan = plan_for(PRequestConcurrency::in_flight(3), 3, 8).unwrap();
+        // An error before a panic: the error is returned, the panic dropped.
+        let results = run(
+            &plan,
+            "test",
+            &[0; 8],
+            &[0; 8],
+            |index, _| {
+                std::thread::sleep(Duration::from_millis(if index == 1 { 20 } else { 1 }));
+                match index {
+                    1 => Err(index),
+                    2 => panic!("request {index}"),
+                    _ => Ok(index),
+                }
+            },
+            |value| value.is_err(),
+            |_| {},
+        );
+        assert!(matches!(results[0], Some(Ok(0))));
+        assert!(matches!(results[1], Some(Err(1))));
+        // A panic before an error: the panic is raised.
         let caught = std::panic::catch_unwind(|| {
             run(
                 &plan,
                 "test",
-                &[0; 6],
-                &[0; 6],
+                &[0; 8],
+                &[0; 8],
                 |index, _| {
-                    if index == 2 {
-                        panic!("request {index}");
+                    std::thread::sleep(Duration::from_millis(if index == 1 { 20 } else { 1 }));
+                    match index {
+                        1 => panic!("request {index}"),
+                        2 => Err(index),
+                        _ => Ok(index),
                     }
-                    index
                 },
-                |_| false,
+                |value: &Result<usize, usize>| value.is_err(),
                 |_| {},
             )
         });
-        assert!(caught.is_err());
+        let payload = caught.expect_err("the panic of request 1");
+        assert_eq!(payload.downcast_ref::<String>().map(String::as_str), Some("request 1"));
     }
 
     #[test]

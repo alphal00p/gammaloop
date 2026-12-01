@@ -1851,7 +1851,7 @@ pub(crate) struct PReduceStats {
 impl PReduceStats {
     /// Add the statistics of one request of a concurrent call
     /// ([`super::p_concurrency`]) to the caller's: every counter and time
-    /// summed, the replay notes appended.
+    /// summed (the sweep's too), the replay notes appended.
     pub(crate) fn absorb(&mut self, other: PReduceStats) {
         self.channels += other.channels;
         self.reductions += other.reductions;
@@ -1870,6 +1870,11 @@ impl PReduceStats {
         self.lowered += other.lowered;
         self.folded += other.folded;
         self.keys += other.keys;
+        self.sweeps += other.sweeps;
+        self.sweep_results_read += other.sweep_results_read;
+        self.sweep_sums += other.sweep_sums;
+        self.sweep_keys += other.sweep_keys;
+        self.sweep_seconds += other.sweep_seconds;
         self.dispatch.table += other.dispatch.table;
         self.dispatch.explicit += other.dispatch.explicit;
         self.dispatch.cached += other.dispatch.cached;
