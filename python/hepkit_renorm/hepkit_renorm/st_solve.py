@@ -4,7 +4,9 @@ sec:m-algorithm step 9; 03b sec:normalisation; 04z sec:st-solve).
 ``DeltaS^(l) = (1/(16 pi^2))^l sum_alpha r_alpha Q_alpha`` over a ghost-number-0 basis (default: the generated
 hermitian basis :func:`hepkit_renorm.bases.counterterm_basis`, or any :class:`~hepkit_renorm.bases.OperatorBasis`).
 The equation is imposed on fingerprint rows of every ghost-number-1 class (``D = 4``, physical external spinors):
-``sum_alpha r_alpha V_{b Q_alpha} = -V_{X_l}`` with ``X_l`` from the class data (:mod:`hepkit_renorm.matching`).
+``sum_alpha r_alpha V_{b Q_alpha} = -V_{X_l}`` with ``X_l`` from the class data (:mod:`hepkit_renorm.matching`), read
+as a vertex function of the order (:func:`~hepkit_renorm.matching.vertex_rows`: ``i^(l-1)`` times the readout of the
+amplitudes in ``(i/(16 pi^2))^l``; the readout itself at ``l = 1``).
 The solution is fixed up to the kernel of ``b`` (the closed directions); normalisation conditions remove it.
 
 Normalisation conditions (model independent)
@@ -60,7 +62,7 @@ from .brst import BRST
 from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
 from .functional import LocalFunctional
-from .matching import BREAKING, AnomalyReport, ClassData, OrderContext, data_rows, match_breaking
+from .matching import BREAKING, AnomalyReport, ClassData, OrderContext, match_breaking, vertex_rows
 from .parametric import ParametricMatrix, Polynomial
 from .spec import Model
 
@@ -466,7 +468,7 @@ def solve_restoring(
         fp = ctx.fingerprinter(field_, 4, i_sign)
         blocks = ctx.blocks(fp, counts, salt=31, physical=True)
         A = ctx.rows(fp, images, blocks)
-        X = data_rows(data, BREAKING, fp, space, blocks)
+        X = vertex_rows(ctx, data, BREAKING, fp, blocks)
         crows = [c.rows(ctx, basis, fp).padded(len(space)) for c in norm.conditions]
         if "selection" not in plan:
             _analyse(ctx, data, norm, A, X, crows, blocks, field_, plan)
