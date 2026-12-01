@@ -1,0 +1,30 @@
+{
+ "provenance": {
+  "command": "PYTHONPATH=.:tests python tests/data/remainders_p8/export_p8.py tests/data/remainders_p8",
+  "commit": "6d39edfa54569b6de0890dc891210c1ecb7d5799",
+  "inputs_sha256": {
+   "hepkit_renorm/orders.py": "d97660df284e487552fb74001227ab9ccdac88c4414f433f05fd788483450b38",
+   "tests/data/remainders_p8/export_p8.py": "f987e8aab2f98629d78e2b396400cea8c26334ff40c9c8f4a65eb38dfe055069",
+   "tests/data/toy_bstar_chain.json": "ebd55dcaf465e6eb6f58a3bb4bf70d1ca979ab35efc527d995e7854eb517b21a",
+   "tests/test_remainders.py": "0374c4caa266e0612848c977ae20c7c2fd2bc2a7a6250729069b70d76ac002c5"
+  },
+  "outputs_sha256": {
+   "chain.json": "69e07af153754cd7fc668ff89657109460365a6594ce5474cd73cb8f846e2246",
+   "locality.json": "16b8b4de4d580ea99381408fe5b776f23f1ae5c295b3b8a6a4f730a53d404506",
+   "stores.json": "e3e2cbb1efed57f913d4c0f7d3fcebb5bf6506233a91e623cfa535cb06a9b06a",
+   "witness.json": "de9d27372dd18f240156651853487bc6ae130e3626eb698625f88911fdac1482"
+  },
+  "overlay": [
+   "A  python/hepkit_renorm/tests/data/remainders_p8/MANIFEST.json",
+   "A  python/hepkit_renorm/tests/data/remainders_p8/README.md",
+   "A  python/hepkit_renorm/tests/data/remainders_p8/chain.json",
+   "A  python/hepkit_renorm/tests/data/remainders_p8/export_p8.py",
+   "A  python/hepkit_renorm/tests/data/remainders_p8/locality.json",
+   "A  python/hepkit_renorm/tests/data/remainders_p8/stores.json",
+   "A  python/hepkit_renorm/tests/data/remainders_p8/witness.json",
+   "M  python/hepkit_renorm/hepkit_renorm/orders.py",
+   "M  python/hepkit_renorm/tests/test_orders.py",
+   "M  python/hepkit_renorm/tests/test_remainders.py"
+  ]
+ }
+}

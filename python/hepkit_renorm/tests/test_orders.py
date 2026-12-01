@@ -158,13 +158,15 @@ def _taylor_in_d(fp, f: LocalFunctional, smp, power: int, degree: int = 3) -> li
 def test_tree_finite_against_an_independent_expansion():
     """V25: ``tree_finite(2, store, brst)``, the ``eps^0`` coefficient of ``V_{b_d deltaS^(2)} + V_{[S_q(C)]^(2)}``
     with ``d = 4 - 2 eps``, equals the expansion recomputed here from the ``d``-dependence of the vertex functions
-    (interpolation in ``d``; ``f(4 - 2 eps) eps^-j`` at ``eps^0`` is ``(-2)^j`` times the coefficient of ``(d -
-    4)^j``), in ``D = 4, 6``, on chiral QED with random ``C1``, ``DeltaS1`` and a ``d``-dependent ``C2 = {eps^-2,
-    eps^-1}``. Negative control: ``b_d`` taken at ``d = 4`` differs."""
+    (interpolation in ``d``; ``f(4 - 2 eps) eps^s`` at ``eps^e`` is ``(-2)^(e-s)`` times the coefficient of ``(d -
+    4)^(e-s)``), in ``D = 4, 6``, on chiral QED with random ``C1``, ``DeltaS1`` and a ``d``-dependent ``C2 = {eps^-2,
+    eps^-1}``; so are the pole coefficients ``eps^-2``, ``eps^-1`` of :func:`tree_series` (physics review F3: there the
+    ``[S_q(C)]^(2)`` pieces are non-zero, so a tree side without them differs). Negative controls: ``b_d`` taken at ``d
+    = 4`` differs at ``eps^0``; the expansion without ``S_q`` differs at a pole."""
     import random
 
     from hepkit_renorm.exact import default_field
-    from hepkit_renorm.orders import tree_finite
+    from hepkit_renorm.orders import tree_finite, tree_series
     from hepkit_renorm.quadratic import quadratic_pieces
 
     model = model_from_dict(QED_SPEC)
@@ -188,33 +190,48 @@ def test_tree_finite_against_an_independent_expansion():
             {-2: LocalFunctional.integrate(C22.scale(lf2)), -1: LocalFunctional.integrate(C21.scale(lf2))},
         )
     )
-    got = tree_finite(2, store, brst)
+    got = {0: tree_finite(2, store, brst)}
+    series = tree_series(2, store, brst, upto=0)
+    assert series.upto == 0
+    got.update({e: series.get(e, LocalFunctional(model.fields)) for e in (-2, -1)})
     # the independent pieces: b_d C2_j at eps^-j, and [S_q(C)]^(2) at eps^e, all without the loop factor
-    pieces = [(LocalFunctional.integrate(brst.b_d(C22)), -2), (LocalFunctional.integrate(brst.b_d(C21)), -1)]
-    pieces += [(LocalFunctional.integrate(f.scale(1 / lf2)), e) for e, f in quadratic_pieces(store, 2, brst).items()]
+    bd = [(LocalFunctional.integrate(brst.b_d(C22)), -2), (LocalFunctional.integrate(brst.b_d(C21)), -1)]
+    sq = [(LocalFunctional.integrate(f.scale(1 / lf2)), e) for e, f in quadratic_pieces(store, 2, brst).items()]
+    pieces = bd + sq
     assert any(tn_d_in(f) for f, e in pieces if e < 0)  # the expansion has something to do
+    assert any(e < 0 and not f.is_zero() for f, e in sq)  # S_q has pole pieces
     field = default_field()
     p = field.p
     point = OrderContext(model, brst=brst, fixed={"e": Fraction(3, 2), "xi": Fraction(1)})
-    controls = 0
+
+    def expansion(parts, fp, smp, e: int) -> list[int]:
+        want = [0] * smp.n
+        for f, shift in parts:
+            if e - shift < 0:
+                continue
+            coeff = _taylor_in_d(fp, f, smp, e - shift)
+            factor = pow(-2, e - shift, p) % p
+            want = [(w + factor * c) % p for w, c in zip(want, coeff)]
+        return want
+
+    controls = without_sq = 0
     for D in (4, 6):
         fp = point.fingerprinter(field, D)
-        for cls in got.leg_classes() or [("X", "gh_X")]:
-            smp = fp.samples(list(cls), 3, salt=25)
-            want = [0] * smp.n
-            at_four = [0] * smp.n
-            for f, e in pieces:
-                if e > 0:
-                    continue
-                coeff = _taylor_in_d(fp, f, smp, -e)
-                factor = pow(-2, -e, p) % p
-                want = [(w + factor * c) % p for w, c in zip(want, coeff)]
+        for e in (-2, -1, 0):
+            for cls in got[e].leg_classes() or [("X", "gh_X")]:
+                smp = fp.samples(list(cls), 3, salt=25)
+                want = expansion(pieces, fp, smp, e)
+                have = [int(v) % p for v in fp.functional(got[e], smp)]
+                assert have == want, (D, e, cls)
+                without_sq += expansion(bd, fp, smp, e) != want
                 if e == 0:
-                    at_four = [(w + c) % p for w, c in zip(at_four, _taylor_in_d(fp, f, smp, 0))]
-            have = [int(v) % p for v in fp.functional(got, smp)]
-            assert have == want, (D, cls)
-            controls += at_four != want
+                    at_four = [0] * smp.n
+                    for f, shift in pieces:
+                        if shift == 0:
+                            at_four = [(w + c) % p for w, c in zip(at_four, _taylor_in_d(fp, f, smp, 0))]
+                    controls += at_four != want
     assert controls  # the negative control differs somewhere
+    assert without_sq  # and a tree side without [S_q(C)]^(2) differs
 
 
 def tn_d_in(f: LocalFunctional) -> bool:

@@ -41,6 +41,7 @@ from hepkit_renorm.orders import (
     PlainStore,
     RemainderIdentityError,
     StructuralZero,
+    TagWitness,
     TagWitnessError,
     auxiliary_window,
     check_class_coverage,
@@ -48,6 +49,7 @@ from hepkit_renorm.orders import (
     check_insertable,
     check_prefix,
     check_strata,
+    c12_hatted_part,
     check_tag_witness,
     child_tag_record,
     counterterm_model,
@@ -148,7 +150,7 @@ def test_windows():
     L``; the insertion window of C7 one power of ``eta`` wider; nothing stored when ``T <= L``."""
     for L in range(1, 5):
         for T in range(1, 6):
-            assert remainder_keys(L, T) == tuple((n, 0) for n in range(max(T - L + 1, 0)))
+            assert remainder_keys(L, T) == (tuple((n, 0) for n in range(T - L + 1)) if T > L else ())
             aux = set(auxiliary_window(L, T))
             brute = {(r, k) for r in range(0, 12) for k in range(1, 6) if k <= L and r - k <= T - L}
             assert aux == (brute if T > L else set())
@@ -162,8 +164,11 @@ def test_windows():
 # ---------------------------------------------------------------------------------------------- plain stores
 PLAIN_CLASSES = {0: ("phi", "phi"), 1: ("gh", "phi")}
 PLAIN_BASIS = {
-    f"{'_'.join(c)}_{form}": {"class": list(c), "form": form} for c in PLAIN_CLASSES.values() for form in ("b", "e")
+    f"{'_'.join(c)}_{form}": {"class": list(c), "form": form}
+    for c in PLAIN_CLASSES.values()
+    for form in ("b", "e", "f")
 }
+PLAIN_GHOST = {"phi": 0, "gh": 1, "agh": -1, "psi": 0, "psibar": 0}
 
 
 def plain_name(ghost: int, mono: str) -> str:
@@ -195,7 +200,7 @@ def chain_store(family: str, *, records: list | None = None) -> PlainStore:
             out = plain_bstar_entries(ghost1=ghost1_remainders(keys, tree, order=L, target=T), hatted=hatted_plain)
             classes[f"hatDelta{L}"] = [PLAIN_CLASSES[1]]
         entries += out
-    return PlainStore(T, tuple(entries), PLAIN_BASIS, classes, frozenset({"agh"}))
+    return PlainStore(T, tuple(entries), PLAIN_BASIS, classes, frozenset({"agh"}), PLAIN_GHOST)
 
 
 def chain_trees(family: str) -> dict[int, dict[int, dict[str, Fraction]]]:
@@ -303,6 +308,67 @@ def test_plain_store_refusals():
     with pytest.raises(InsertabilityError, match="DeltaS<L> has the key \\(0, 0\\) only"):
         check_insertable(variant(add_entry(ds_key)), 3)
     check_insertable(variant(add_entry(PlainEntry("DeltaS1", 1, "ct_finite", {(0, 0): {"phi_phi_b": 1}}))), 3)
+    # review M6: a DeltaS on a FULL element and a hatDelta[0] on a full element are refused (form 'b' / 'e' only)
+    ds_full = PlainEntry("DeltaS1", 1, Role.CT_FINITE.value, {(0, 0): {"phi_phi_f": Fraction(1)}})
+    with pytest.raises(InsertabilityError, match="'DeltaS1', key \\(0, 0\\): a hatted coordinate"):
+        check_insertable(variant(add_entry(ds_full)), 3)
+    with pytest.raises(InsertabilityError, match=r"'hatDelta1', key \(0, 0\).*\['gh_phi_f'\]"):
+        check_insertable(variant(set_key("hatDelta1", "0", {"gh_phi_f": "1"})), 3)
+    with pytest.raises(ValueError, match="no form 'b'"):
+        PlainStore(3, (), {"x": {"class": ["phi", "phi"], "form": "full"}})
+
+
+def test_plain_store_refusals_by_name_and_stored_identities():
+    """Review M4, M5: B* entries are recognised by NAME (an ``E1`` or ``hatDelta1`` without bookkeeping ``B`` is
+    refused, so its keys cannot escape the windows; an ``E2`` labelled loop order 1; an auxiliary entry written as a
+    vertex); a truncated ``E1`` (the former sharp bound) and an ``E1`` shifted by one power of ``eta`` fail the stored
+    C6 identity ``E<L>[n] = -sum_{r-k=n} deltaS<L>_eta``; ``E<L>`` without ``deltaS<L>_eta`` and ``hatDelta<L>``
+    without ``Lambda<L>`` are refused."""
+    m2 = chain_store("M2@3")
+    check_insertable(m2, 3)
+    base = m2.to_dict()
+
+    def variant(change) -> PlainStore:
+        d = copy.deepcopy(base)
+        change(d)
+        return PlainStore.from_dict(d)
+
+    def entry(d, name):
+        return next(e for e in d["entries"] if e["name"] == name)
+
+    def no_flag(name, key=None, value=None):
+        def change(d):
+            e = entry(d, name)
+            e.pop("bookkeeping")
+            if key is not None:
+                e["laurent"][key] = value
+
+        return change
+
+    with pytest.raises(InsertabilityError, match="'E1': a B\\* entry has bookkeeping 'B'"):
+        check_insertable(variant(no_flag("E1", "1,-1", {"phi_phi_b": "1"})), 3)
+    with pytest.raises(InsertabilityError, match="'hatDelta1': a B\\* entry has bookkeeping 'B'"):
+        check_insertable(variant(no_flag("hatDelta1", "0", {"gh_phi_b": "1"})), 3)
+    with pytest.raises(InsertabilityError, match="'E2': loop order 1, the name says 2"):
+        check_insertable(variant(lambda d: entry(d, "E2").update(loop_order=1)), 3)
+    with pytest.raises(InsertabilityError, match="'Lambda1': a B\\* entry of this name is an auxiliary"):
+        check_insertable(variant(lambda d: entry(d, "Lambda1").pop("vertex")), 3)
+    assert entry(base, "E1")["laurent"].get("2,0")  # M2: E1 has eta^1 and eta^2
+    with pytest.raises(InsertabilityError, match="'E1', key \\(2, 0\\): .*truncated or shifted"):
+        check_insertable(variant(lambda d: entry(d, "E1")["laurent"].pop("2,0")), 3)
+
+    def shift(d):
+        lau = entry(d, "E1")["laurent"]
+        entry(d, "E1")["laurent"] = {k: v for k, v in (("0", lau.get("1,0", {})), ("1,0", lau.get("2,0", {})))}
+
+    with pytest.raises(InsertabilityError, match="'E1', key \\(0, 0\\): .*truncated or shifted"):
+        check_insertable(variant(shift), 3)
+    with pytest.raises(InsertabilityError, match="E1 but no deltaS1_eta"):
+        check_insertable(
+            variant(lambda d: d.update(entries=[e for e in d["entries"] if e["name"] != "deltaS1_eta"])), 3
+        )
+    with pytest.raises(InsertabilityError, match="hatDelta2 but no Lambda2"):
+        check_insertable(variant(lambda d: d.update(entries=[e for e in d["entries"] if e["name"] != "Lambda2"])), 3)
 
 
 def test_plain_class_coverage():
@@ -348,34 +414,72 @@ def test_plain_class_coverage():
         check_class_coverage(PlainStore.from_dict(d), forest, trees_set)
 
 
+def witness_of(*orders: int, clean: bool = True):
+    """A C12 result over one clean graph per order (or with a violation)."""
+    records = [GraphTagRecord(f"g{o}", 1, ((1, 1),), (), o) for o in orders]
+    if not clean:
+        records.append(GraphTagRecord("bad", 0, ((1, 1),), (), orders[0]))
+    return check_tag_witness(records, raise_on_violation=False)
+
+
 def test_structural_zero_records():
     """C10 (a') and its use in ``check_insertable``: a class of ``F^0_L`` may be recorded zero by structure only with
-    a passing admission check and a clean C12; a record with either missing or failed is refused."""
+    a passing admission check and a clean C12 witness (a :class:`TagWitness` over at least one graph and every order
+    up to the record's: review M3, physics F6); a record with either missing or failed, a bare boolean, an empty
+    witness, a witness without the record's order, a record on a ghost-number-1 class, and any record once a later
+    witness has a violation are refused; a record excuses ``F^0_L`` classes only (never a missing ``F^1_L``)."""
     s = chain_store("GF@3")
     forest, trees_set = chain_sets("GF@3")
     d = s.to_dict()
-    d["entries"] = [e for e in d["entries"] if e["name"] != "E2"]
+    d["entries"] = [e for e in d["entries"] if e["name"] not in ("E2", "deltaS2_eta")]
     d["remainder_classes"].pop("E2")
     no_e2 = PlainStore.from_dict(d)
     with pytest.raises(InsertabilityError, match="no E2"):
         check_insertable(no_e2, 3)
     with pytest.raises(ClassCoverageError, match=r"F\^0_2"):
         check_class_coverage(no_e2, forest, trees_set)
-    good = StructuralZero(2, (PLAIN_CLASSES[0],), admission=True, witness=True)
-    check_insertable(no_e2, 3, structural=[good])
+    w12 = witness_of(1, 2)
+    good = StructuralZero(2, (PLAIN_CLASSES[0],), admission=True, witness=w12)
+    assert good.valid and StructuralZero.from_dict(json.loads(json.dumps(good.to_dict()))) == good
+    check_insertable(no_e2, 3, structural=[good], witness=witness_of(1, 2, 3))
     check_class_coverage(no_e2, forest, trees_set, structural=[good])
-    for bad in (
-        StructuralZero(2, (PLAIN_CLASSES[0],), admission=True, witness=False),
-        StructuralZero(2, (PLAIN_CLASSES[0],), admission=None, witness=True),
+    for bad, why in (
+        (StructuralZero(2, (PLAIN_CLASSES[0],), admission=True, witness=True), "no C12 witness"),
+        (StructuralZero(2, (PLAIN_CLASSES[0],), admission=True, witness=None), "no C12 witness"),
+        (StructuralZero(2, (PLAIN_CLASSES[0],), admission=None, witness=w12), "admission check did not pass"),
+        (StructuralZero(2, (PLAIN_CLASSES[0],), True, witness_of(1, 2, clean=False)), "has violations"),
+        (StructuralZero(2, (PLAIN_CLASSES[0],), True, check_tag_witness([])), "checked no graph"),
+        (StructuralZero(2, (PLAIN_CLASSES[0],), True, witness_of(1)), r"no graph of the orders \[2\]"),
+        (StructuralZero(2, (PLAIN_CLASSES[1],), True, w12), "ghost number 1, not 0"),
+        (StructuralZero(2, (), True, w12), "names no class"),
     ):
-        with pytest.raises(InsertabilityError, match="admission .* C12"):
+        assert bad.valid is (why == "ghost number 1, not 0")
+        with pytest.raises(InsertabilityError, match=f"C12.*{why}"):
             check_insertable(no_e2, 3, structural=[bad])
-        with pytest.raises(ClassCoverageError, match="C10 \\(a'\\)"):
+        with pytest.raises(ClassCoverageError, match=f"{why}.*C10 \\(a'\\)"):
             check_class_coverage(no_e2, forest, trees_set, structural=[bad])
+    # a later C12 failure withdraws the record
+    later = witness_of(1, 2, 3, clean=False)
+    with pytest.raises(InsertabilityError, match="withdrawn"):
+        check_insertable(no_e2, 3, structural=[good], witness=later)
+    with pytest.raises(ClassCoverageError, match="withdrawn"):
+        check_class_coverage(no_e2, forest, trees_set, structural=[good], witness=later)
     # a record of other classes does not cover the missing one
-    other = StructuralZero(2, (("phi", "psi"),), admission=True, witness=True)
+    other = StructuralZero(2, (("phi", "psi"),), admission=True, witness=w12)
     with pytest.raises(ClassCoverageError, match=r"F\^0_2"):
         check_class_coverage(no_e2, forest, trees_set, structural=[other])
+    # never a ghost-number-1 class: a missing F^1 class is refused although a valid record stands for order 2
+    d = s.to_dict()
+    d["remainder_classes"]["hatDelta2"] = []
+    no_f1 = PlainStore.from_dict(d)
+    with pytest.raises(ClassCoverageError, match=r"F\^1 \(forest\)_2"):
+        check_class_coverage(no_f1, forest, trees_set, structural=[good])
+    # also when the record names that ghost-number-1 class and the store does not know the ghost numbers
+    d.pop("ghost_numbers")
+    blind = PlainStore.from_dict(d)
+    named = StructuralZero(2, (PLAIN_CLASSES[0], PLAIN_CLASSES[1]), admission=True, witness=w12)
+    with pytest.raises(ClassCoverageError, match=r"F\^1 \(forest\)_2"):
+        check_class_coverage(blind, forest, trees_set, structural=[named])
 
 
 def test_locality_and_identities_on_plain_data():
@@ -449,6 +553,16 @@ def test_tag_witness_on_records():
     assert "graph g2, ordinary child w: a hatted object in its pole" in w.violations
     with pytest.raises(TagWitnessError, match="graph g0"):
         check_tag_witness(bad)
+    # review m3: malformed keys are refused; the records and the witness round-trip through JSON
+    for key in ([-1, 1], [0, 0]):
+        with pytest.raises(ValueError, match="r >= 0 and k >= 1"):
+            check_tag_witness([{"graph": "x", "ghost_number": 0, "keys": [key]}])
+    with pytest.raises(ValueError, match="r >= 0 and k >= 1"):
+        ChildTagRecord("c", True, ((-1, 2),))
+    for rec in bad:
+        assert GraphTagRecord.from_dict(json.loads(json.dumps(rec.to_dict()))) == rec
+    ordered = check_tag_witness([GraphTagRecord("a", 1, (), (), 2), GraphTagRecord("b", 0, ((0, 1),), (), 1)])
+    assert ordered.orders == (1, 2) and TagWitness.from_dict(json.loads(json.dumps(ordered.to_dict()))) == ordered
 
 
 def _two_point(model, a: str, b: str, head, k: int = 1) -> LocalFunctional:
@@ -464,24 +578,88 @@ def toy():
     return model, BRST(model)
 
 
+def test_p8_fixtures_are_current():
+    """Review M9: the plain-data fixtures for the Rust port (``tests/data/remainders_p8``, README there) are what the
+    code produces now: every file regenerated in memory equals the committed bytes, and ``MANIFEST.json`` names their
+    sha256. Regenerate with the command in ``MANIFEST.json`` after a change of an expected value."""
+    import hashlib
+    import importlib.util
+
+    here = DATA / "remainders_p8"
+    spec = importlib.util.spec_from_file_location("remainders_p8_export", here / "export_p8.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    manifest = json.loads((here / "MANIFEST.json").read_text())["provenance"]
+    for name, text in mod.build().items():
+        assert (here / f"{name}.json").read_text() == text, name
+        assert hashlib.sha256(text.encode()).hexdigest() == manifest["outputs_sha256"][f"{name}.json"], name
+
+
 def test_hatted_detector_projects(toy):
-    """C12 (ii) decides "hatted" by projection: a child pole written "full minus barred" (``g - gbar``) has no hatted
-    head, which a syntactic scan misses, and is flagged; a barred one is not."""
+    """C12 (ii) with the coordinator's confirmed reading (FACTS 2026-12-01 15:02 UTC; review F1/M2): a full BOSONIC
+    object is not split, so an in-place child pole ``(k^2 - kbar^2) gbar`` written "full minus barred" is NOT flagged
+    (it is legitimate) and its C12 is clean; an explicit hatted head is flagged; a barred pole is not. The full
+    projection (:func:`hatted_part`, used for ``DeltaS``) still sees the rest-space part."""
     model, _ = toy
     H = tn.HEADS
     full_minus_barred = LocalFunctional.integrate(
         _two_point(model, "F", "F", H["g"]) - _two_point(model, "F", "F", H["gbar"])
     )
-    assert not any(h in str(full_minus_barred.expr) for h in ("ghat", "sphat", "gammahat"))
-    assert has_hatted_object(model, full_minus_barred)
+    assert not has_hatted_object(model, full_minus_barred)
+    assert c12_hatted_part(model, full_minus_barred).is_zero()
+    assert has_hatted_object(model, _two_point(model, "F", "F", H["ghat"]))
     assert not has_hatted_object(model, _two_point(model, "F", "F", H["gbar"]))
     assert is_zero(
         model, LocalFunctional.integrate(hatted_part(model, full_minus_barred) - _two_point(model, "F", "F", H["ghat"]))
     )
     rec = child_tag_record(model, "c", True, {(0, 1): full_minus_barred, (1, 1): LocalFunctional(model.fields)})
-    assert rec.keys == ((0, 1),) and rec.hatted
-    with pytest.raises(TagWitnessError, match="ordinary child c: a hatted object"):
-        check_tag_witness([GraphTagRecord("G", 0, ((0, 1),), (rec,))])
+    assert rec.keys == ((0, 1),) and not rec.hatted
+    assert check_tag_witness([GraphTagRecord("G", 0, ((0, 1),), (rec,), 2)]).clean
+    explicit = child_tag_record(model, "h", True, {(0, 1): _two_point(model, "F", "F", H["ghat"])})
+    with pytest.raises(TagWitnessError, match="ordinary child h: a hatted object"):
+        check_tag_witness([GraphTagRecord("G", 0, ((0, 1),), (explicit,))])
+
+
+def test_hatted_detector_on_chiral_qed(qed):
+    """The C12 (ii) detector on chiral QED: ``(k^2 - kbar^2) gbar`` on ``(X, X)`` (an evanescent photon
+    self-energy pole) is not flagged and a ghost-number-0 parent with it is clean; a Dirac child on ``W`` written with a
+    FULL gamma (positive control), with ``gammahat``, or "full minus barred" (``gamma - gammabar``) is flagged and
+    fails C12; a barred gamma is not."""
+    model = qed[0]
+    H = tn.HEADS
+    mu, nu, a, b = (tn.fresh(tn.LORENTZ) for _ in range(4))
+    photon = LocalFunctional.integrate(
+        Density.monomial(
+            model.fields,
+            (H["g"](a, b) - H["gbar"](a, b)) * H["gbar"](mu, nu),
+            Occurrence("X", (mu,), (a,)),
+            Occurrence("X", (nu,), (b,)),
+        )
+    )
+    assert not photon.is_zero() and not has_hatted_object(model, photon)
+    assert not is_zero(model, hatted_part(model, photon))  # the full projection would have flagged it
+    rec = child_tag_record(model, "photon", True, {(0, 1): photon})
+    assert check_tag_witness([GraphTagRecord("G", 0, ((0, 1), (0, 2)), (rec,), 2)]).clean
+    s, t, rho = tn.fresh(tn.SPINOR), tn.fresh(tn.SPINOR), tn.fresh(tn.LORENTZ)
+
+    def dirac(head) -> LocalFunctional:
+        return LocalFunctional.integrate(
+            Density.monomial(
+                model.fields, head(rho, s, t), Occurrence("Pbar", (s,)), Occurrence("X", (rho,)), Occurrence("P", (t,))
+            )
+        )
+
+    flagged = {
+        "gamma": dirac(H["gamma"]),
+        "gammahat": dirac(H["gammahat"]),
+        "gamma - gammabar": LocalFunctional.integrate(dirac(H["gamma"]) - dirac(H["gammabar"])),
+    }
+    for name, f in flagged.items():
+        assert has_hatted_object(model, f), name
+        child = child_tag_record(model, "vertex", True, {(0, 1): f})
+        with pytest.raises(TagWitnessError, match="ordinary child vertex: a hatted object"):
+            check_tag_witness([GraphTagRecord("G", 0, ((0, 1),), (child,))])
+    assert not has_hatted_object(model, dirac(H["gammabar"]))
 
 
 # ---------------------------------------------------------------------------------------------- the functional layer
@@ -518,6 +696,7 @@ def chain_results(model, brst, family: str) -> list[OrderResult]:
         else:
             res.ghost1 = fits
             res.tree = {int(e): functional_of(model, _coords(v), 1) for e, v in rec["tree"].items()}
+            res.tree_upto = T - L  # the reference's tree side is complete to eps^(T - L)
     return [out[L] for L in sorted(out)]
 
 
@@ -567,6 +746,7 @@ def test_chain_through_order_entries(toy, family):
     canon = {g: tuple(sorted(c, key=model.fields.order)) for g, c in FCLASS.items()}
     assert store.remainder_classes["E1"] == (canon[0],) and store.remainder_classes["hatDelta1"] == (canon[1],)
     check_insertable(store, T)
+    check_insertable(store, T, model=model)  # with the stored C6 identity E<L> = -sum deltaS<L>_eta
     back = OrderStore.from_json(model, store.to_json())
     assert back.target == T and back.remainder_classes == store.remainder_classes
 
@@ -654,7 +834,9 @@ def test_functional_identities(toy):
     zero = LocalFunctional(model.fields)
 
     def result(ghost1=None, ghost0=None, tree=None):
-        return OrderResult(2, None, None, target=3, model=model, brst=brst, ghost0=ghost0, ghost1=ghost1, tree=tree)
+        return OrderResult(
+            2, None, None, target=3, model=model, brst=brst, ghost0=ghost0, ghost1=ghost1, tree=tree, tree_upto=1
+        )
 
     with pytest.raises(RemainderIdentityError, match="P D_0"):
         order_entries(result(KeyFits(1, 2, {(1, 1): qbar}, (FCLASS[1],)), tree={}))
@@ -690,7 +872,7 @@ def test_transcendental_channels_are_kept(toy):
     z = constant_symbol("zeta3")
     fits0 = KeyFits(0, 3, {(1, 1): q0}, (FCLASS[0],), {"zeta3": {(1, 1): q0, (2, 1): q0}})
     fits1 = KeyFits(1, 3, {(1, 1): q1}, (FCLASS[1],), {"zeta3": {(1, 1): q1}})
-    res = OrderResult(3, None, None, target=4, model=model, brst=brst, ghost0=fits0, ghost1=fits1, tree={})
+    res = OrderResult(3, None, None, target=4, model=model, brst=brst, ghost0=fits0, ghost1=fits1, tree={}, tree_upto=1)
     by = {e.name: e for e in order_entries(res)}
     from symbolica import Expression
 
@@ -719,6 +901,30 @@ def test_transcendental_channels_are_kept(toy):
                 ghost0=KeyFits(0, 2, {(1, 1): q0}, (FCLASS[0],), {"zeta3": {(1, 1): q0}}),
             )
         )
+
+
+def test_direct_fit_check_covers_every_channel(toy):
+    """Review m4: C6's comparison of the direct diagonal fit with the sum of the per-key fits runs on every channel:
+    a ``zeta3`` part of the direct fit that the per-key fits do not have is refused; the consistent data pass."""
+    model, brst = toy
+    q0 = _two_point(model, "F", "F", tn.HEADS["gbar"])
+    zero = LocalFunctional(model.fields)
+
+    def result(direct_z):
+        fits = KeyFits(
+            0,
+            3,
+            {(1, 1): q0},
+            (FCLASS[0],),
+            {"zeta3": {(1, 1): q0}},
+            diagonal={0: q0, 1: zero},
+            diagonal_transcendental={"zeta3": {0: direct_z}},
+        )
+        return OrderResult(3, None, None, target=4, model=model, brst=brst, ghost0=fits)
+
+    order_entries(result(q0))
+    with pytest.raises(RemainderIdentityError, match="key \\(0, 0\\), channel 'zeta3'.*direct fit"):
+        order_entries(result(zero))
 
 
 def test_tree_classes_and_tree_series(toy):
@@ -753,6 +959,165 @@ def test_tree_classes_and_tree_series(toy):
     assert 0 in series
     classes = tree_classes(model, series, order=1, target=3)
     assert classes and all(sum(model.fields[x].ghost_number for x in c) == 1 for c in classes)
+
+
+def test_tree_depth_is_checked(toy):
+    """Physics review F2: the depth of the tree side is a check, not a convention. ``tree_series`` records ``upto``;
+    ``order_entries`` refuses a tree side of unknown depth and one shallower than ``T - l`` (naming the entry and the
+    missing powers), so ``hatDelta*[n >= 1]`` can never silently lose its ``eps^n`` tree part; the plain layer refuses
+    a declared depth below ``T - l``."""
+    model, brst = toy
+    res = chain_results(model, brst, "GFsq@3")[0]  # order 1, target 3: the tree is needed to eps^2
+    assert res.tree.get(1) is not None  # GFsq has a tree part at eps^1
+    order_entries(res)
+    res.tree_upto = None
+    with pytest.raises(ValueError, match="depth of the tree side is not recorded"):
+        order_entries(res)
+    res.tree_upto = 1
+    with pytest.raises(ValueError, match=r"hatDelta1: the tree side was expanded to eps\^1 only.*missing n = \[2\]"):
+        order_entries(res)
+    series = tree_series(1, OrderStore(model.fields, target=3), brst, singular={}, upto=0)
+    assert series.upto == 0 and isinstance(series, dict)
+    res.tree, res.tree_upto = series, None
+    with pytest.raises(ValueError, match=r"expanded to eps\^0 only.*missing n = \[1, 2\]"):
+        order_entries(res)
+    with pytest.raises(ValueError, match="expanded to eps\\^0 only"):
+        ghost1_remainders({}, {}, order=1, target=2, tree_upto=0)
+    ghost1_remainders({}, {}, order=1, target=2, tree_upto=1)
+
+
+def test_tree_part_at_the_deepest_key_is_checked():
+    """C10 (b) at ``n = T - L`` (review mutant 'skip the deepest key'): a wrong tree coefficient at ``eps^(T-L)`` is
+    refused, for ``L = 1`` (``n = 2``) and ``L = 2`` (``n = 1``) of GF@3."""
+    s = chain_store("GF@3")
+    forest, trees_set = chain_sets("GF@3")
+    for L, n in ((1, 2), (2, 1)):
+        trees = chain_trees("GF@3")
+        trees[L][n] = COORDINATES.add(trees[L].get(n, {}), {"gh_phi_b": Fraction(1, 5)})
+        with pytest.raises(ClassCoverageError, match=rf"order {L}, class \('gh', 'phi'\), key \({n}, 0\)"):
+            check_class_coverage(s, forest, trees_set, trees=trees)
+    trees = chain_trees("GF@3")
+    trees[1][0] = {"unknown_element": Fraction(1)}
+    with pytest.raises(ClassCoverageError, match="does not have"):
+        check_class_coverage(s, forest, trees_set, trees=trees)
+
+
+def test_prefix_refuses_an_uncertified_old_key():
+    """Review m1: ``check_prefix`` refuses an old store with a key outside its window, also when the new store carries
+    the same key (the docstring's promise)."""
+    s3, s4 = chain_store("GF@3"), chain_store("GF@4")
+    d3, d4 = s3.to_dict(), s4.to_dict()
+    for d in (d3, d4):
+        for e in d["entries"]:
+            if e["name"] == "Lambda1":
+                e["laurent"]["4,-1"] = {"gh_phi_e": "1"}
+    with pytest.raises(InsertabilityError, match=r"C11: the old store \(target 3\).*'Lambda1'"):
+        check_prefix(PlainStore.from_dict(d3), PlainStore.from_dict(d4))
+    # a one-loop store (target 1) holds the eq:m-LP hatDelta1 at its own target: a prefix of a target-2 store
+    one = PlainStore(1, (PlainEntry("hatDelta1", 1, "breaking", {(0, 0): {"gh_phi_e": 1}}, "B"),), PLAIN_BASIS)
+    two = PlainStore(2, (PlainEntry("hatDelta1", 1, "breaking", {(0, 0): {"gh_phi_e": 1}}, "B"),), PLAIN_BASIS)
+    check_prefix(one, two)
+
+
+def test_class_sums_round_trip():
+    """Review M8 (C7 data): ``ClassSums`` keeps ``residues`` and ``insertions`` through JSON."""
+    rec = CHAIN["families"]["GF@3"]["classes"][2]
+    keys = class_keys(rec)
+    cs = ClassSums(
+        ("phi", "phi"),
+        0,
+        2,
+        keys,
+        {2: keys},
+        {(("phi", "phi"), 1, 0, 1): {0: {"x": Fraction(1, 3)}}},
+        {(1, ("phi", "phi")): {(1, 1): {"x": Fraction(-2)}}},
+    )
+    back = ClassSums.from_dict(json.loads(json.dumps(cs.to_dict())))
+    assert back == cs
+
+
+def test_fit_keys_records_only_the_stated_classes(qed2):
+    """Review M1: ``fit_keys`` never records the fit universe as computed. Without ``classes`` and without a provider
+    that declares ``computed_classes`` nothing is recorded, so C10 (a) refuses the forest classes; with the
+    declaration only the declared classes are recorded (intersected with ``classes`` when both are given). The
+    window is empty here (``T = l``), so no fit runs."""
+    from hepkit_renorm.matching import KeyData
+
+    ctx = qed2
+    data = KeyData(2, {})
+    assert fit_keys(ctx, data, ghost_number=0, target=2, diagonal=False).classes == ()
+    data.computed_classes = [("X", "X")]
+    assert fit_keys(ctx, data, ghost_number=0, target=2, diagonal=False).classes == (("X", "X"),)
+    got = fit_keys(ctx, data, ghost_number=0, target=2, diagonal=False, classes=[("X", "X"), ("P", "Pbar")])
+    assert got.classes == (("X", "X"),)
+    # recorded as computed on (X, X) only: C10 (a) refuses the forest class (P, Pbar)
+    model = ctx.model
+    store = OrderStore(model.fields, target=3)
+    zero = LocalFunctional(model.fields)
+    store.add(StoreEntry("E1", 1, Role.CT_FINITE, {(0, 0): zero}, "", "B"))
+    store.add(StoreEntry("hatDelta1", 1, Role.BREAKING, {(0, 0): zero}, "", "B"))
+    store.record_classes("E1", got.classes)
+    store.record_classes("hatDelta1", [])
+    forest = {1: {0: [("X", "X"), ("P", "Pbar")], 1: []}}
+    with pytest.raises(ClassCoverageError, match=r"of F\^0_1 \(forest\) has no computed E1|F\^0_1"):
+        check_class_coverage(store, forest, {1: []})
+
+
+def test_singular_readout_and_explicit_d(toy):
+    """Physics review F4, F5: the written ``deltaS<l>`` (the matched ``C_j``) must equal ``-pole(j)`` of the per-key
+    fits on their classes (a sign flip is refused); an explicit ``d`` in a per-key fit is refused before the
+    projection; ``D_0`` written with a FULL metric (``g - gbar`` after the tree's ``-gbar``: its hatted part is not
+    syntactically hatted) is stored with hatted heads only (the projection of ``hatDelta*[0]``, mutation 4c)."""
+    from types import SimpleNamespace
+
+    model, brst = toy
+    H = tn.HEADS
+    q0 = _two_point(model, "F", "F", H["gbar"])
+    q0b = _two_point(model, "F", "F", H["ghat"])
+    keys = {(0, 1): q0, (0, 2): q0b, (1, 1): q0}
+
+    def neg(f):
+        return LocalFunctional.integrate(f.scale(-1))
+
+    def singular(c1, c2):
+        def fit(c):
+            return SimpleNamespace(functional=lambda m=RATIONAL, c=c: c, transcendental={})
+
+        return SimpleNamespace(context=SimpleNamespace(model=model, brst=brst), poles={1: fit(c1), 2: fit(c2)})
+
+    def result(sing):
+        return OrderResult(2, sing, None, target=3, model=model, brst=brst, ghost0=KeyFits(0, 2, keys, (FCLASS[0],)))
+
+    by = {e.name: e for e in order_entries(result(singular(neg(q0), neg(q0b))))}
+    assert set(by) == {"E2", "deltaS2_eta"}
+    with pytest.raises(RemainderIdentityError, match=r"deltaS2: eps\^-1, channel '1'.*differs from -pole\(1\)"):
+        order_entries(result(singular(q0, neg(q0b))))
+    with_d = LocalFunctional.integrate(q0.scale(tn.d - 4))
+    with pytest.raises(RemainderIdentityError, match="E2: key \\(1, 1\\).*explicit dimension d"):
+        order_entries(
+            OrderResult(
+                2, None, None, target=3, model=model, brst=brst, ghost0=KeyFits(0, 2, {(1, 1): with_d}, (FCLASS[0],))
+            )
+        )
+    # D_0 = (g - gbar) on (gh_X, F): stored as ghat
+    full = _two_point(model, "gh_X", "F", H["g"])
+    bar = _two_point(model, "gh_X", "F", H["gbar"])
+    res = OrderResult(
+        2,
+        None,
+        None,
+        target=3,
+        model=model,
+        brst=brst,
+        ghost1=KeyFits(1, 2, {(1, 1): full}, (FCLASS[1],)),
+        tree={0: neg(bar)},
+        tree_upto=1,
+    )
+    hat = {e.name: e for e in order_entries(res)}["hatDelta2"]
+    stored = hat.coefficient(0, 0)
+    assert "ghat" in str(stored.expr) and not any(h in str(stored.expr) for h in ("gbar", "g("))
+    assert same(model, unit(hat, (0, 0)), _two_point(model, "gh_X", "F", H["ghat"]))
+    check_eta_evanescent(hat)
 
 
 # ---------------------------------------------------------------------------------------------- chiral QED: C10 (b) and the writer
@@ -884,7 +1249,9 @@ def test_fit_keys_and_order_entries_at_order_two(qed2):
     assert set(fits0.keys) == set(auxiliary_window(2, 3)) and set(fits0.strata) == {1, 2}
     for rk in auxiliary_window(2, 3):
         assert same(model, fits0.strata[2][rk], keys0.get(rk, LocalFunctional(model.fields))), rk
-    res = OrderResult(2, None, None, target=3, model=model, brst=ctx.brst, ghost0=fits0, ghost1=fits1, tree={})
+    res = OrderResult(
+        2, None, None, target=3, model=model, brst=ctx.brst, ghost0=fits0, ghost1=fits1, tree={}, tree_upto=1
+    )
     by = {e.name: e for e in order_entries(res)}
     for n in (0, 1):
         want0 = LocalFunctional.integrate(
@@ -959,3 +1326,50 @@ def test_standard_entries_keep_the_transcendental_channels(qed2):
         at1 = LocalFunctional(model.fields, got.replace(z, Expression.num(1)))
         assert same(model, at0, rational), name
         assert same(model, LocalFunctional.integrate(at1 - at0), part), name
+
+
+# ---------------------------------------------------------------------------------------------- C10 (c): where the ghost equation is tested
+@pytest.mark.xfail(
+    strict=True,
+    reason="writer gap found in the fixing pass of `remainders` (2026-12-01): a B* entry is stored without its antighost "
+    "classes (src_A~ = src_A + d agh, GB 2.2; orders._stored), and insertion_model writes no agh vertex for its src_A "
+    "classes; output.py is not owned by this package (request to the coordinator)",
+)
+def test_writer_carries_the_agh_vertices_of_stored_source_classes():
+    """Review M7: the ghost-equation clause of C10 (c) holds identically after ``src_A -> src_A + d agh``; what can fail
+    is that the insertion model lacks the ``agh`` vertices of a stored ``src_A~`` class (GB 2.2: without them the
+    diagonal agreement fails). Non-abelian toy of ``test_bases`` (SU(2) x U(1)): ``hatDelta1`` = a combination of
+    all-order ghost-number-1 elements on ``src_X`` classes, stored as :func:`order_entries` stores it (antighost
+    classes checked to be the image of the others, then dropped); the insertion model must carry ``hatDelta1``
+    vertices with an ``agh_X`` leg. Control: the same entry stored with its antighost classes has them."""
+    from test_bases import TOY
+
+    from hepkit_renorm.orders import _stored
+    from hepkit_renorm.output import WriterOptions, insertion_model
+
+    model = model_from_dict(TOY)
+    brst = BRST(model)
+    ctx = OrderContext(model, brst=brst)
+    src = [e for e in ctx.all_order(1).elements if any("src_X" in c for c in e.classes[0])][:4]
+    f = LocalFunctional.integrate(sum((e.functional for e in src[1:]), src[0].functional))
+    assert any("agh_X" in c for c in f.leg_classes())
+    kept = _stored(model, f)  # the image check passes; the antighost classes are dropped
+    assert not any("agh_X" in c for c in kept.leg_classes())
+
+    def agh_vertices(value: LocalFunctional) -> int:
+        store = tree_store(model, brst)
+        store.target = 2
+        zero = LocalFunctional(model.fields)
+        store.add(
+            StoreEntry(
+                "hatDelta1", 1, Role.BREAKING, {(0, 0): LocalFunctional.integrate(value.scale(loop_factor(1)))}, "", "B"
+            )
+        )
+        store.add(StoreEntry("E1", 1, Role.CT_FINITE, {(0, 0): zero}, "", "B"))
+        vertices = insertion_model(model, store, WriterOptions(substitutions={})).data["hepkit_renorm"]["reverse_map"][
+            "vertices"
+        ]
+        return sum(1 for name, v in vertices.items() if name.startswith("hatDelta1") and "agh_X" in v["fields"])
+
+    assert agh_vertices(f) > 0  # control
+    assert agh_vertices(kept) > 0

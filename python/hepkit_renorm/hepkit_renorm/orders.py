@@ -60,6 +60,19 @@ loop number before any value reaches this module; nothing here fits or guesses a
 loop number are summed only after each carries its own factor. Values are compared as values (certified zero test or
 exact rationals), never as text.
 
+The map an adapter implements, per ``(L, l)`` (``L`` the loops of a graph ``G`` of an order-``l`` class, ``1 <= L <=
+l``; ``A_G[r, k]`` the coefficient of ``eta^r eps^-k`` of the graph's amplitude ``K_f T Rbar_eta G``, Feynman rule ``i
+V`` for every vertex, an inserted counterterm or remainder vertex of order ``l - L`` with the loop factor ``(1/(16
+pi^2))^(l - L)`` it is stored with): ``c[r, k] = sum_G (16 pi^2 / i)^l A_G[r, k]`` (for ``L = l`` this is ``(16 pi^2 /
+i)^L A_G``; for ``L < l`` the same, which is :meth:`~hepkit_renorm.laurent.Laurent.in_order` of the ``L``-loop units
+times the vertex's ``(1/(16 pi^2))^(l - L)``). An engine key is ``A_G`` only after the adapter divides out ``-i^(1 -
+L) (-i/(16 pi^2))^L`` (T19). Example of the phase (matching 'Units'): at ``l = 2`` a one-loop graph with one real
+one-loop counterterm vertex enters the class sum ``c`` with the factor ``-i`` relative to its one-loop units, and the
+fits read the vertex function ``i^(l-1) c = i c``. **Open (``S/r3/FACTS.md`` 2026-12-01 12:53 UTC, the ``gl_cli`` review):** where an inserted vertex's
+loop factor, factor of ``i`` and symmetry factor sit on the engine side (model vertex rule, coupling or graph weight)
+is fixed by ``S/gl_cli/CONTRACT.md`` section 3.1 once written; until then no class sum with an inserted vertex is
+trusted without an outside check.
+
 Plain data (the oracle of a port)
 ---------------------------------
 The formation of the remainders and every check of GB 2.9 that does not need the model are written on plain data:
@@ -88,21 +101,39 @@ b DeltaS^(l) = 0``), and ``hatDelta*[n] = D_n`` for ``n >= 0`` (``[0]`` in the h
 
 Checks C12 and C10 (a') (GB 2.9, 2.10, r2.3)
 --------------------------------------------
-C12 runs on per-graph records (:class:`GraphTagRecord`): the non-zero keys of each computed graph and, per proper
-subgraph, whether it is ordinary (no ghost-number-1 vertex), the keys of its pole atom and whether that atom has a
-hatted object. "Hatted" is decided by **projection, not by spelling**: every object of the space ``W`` in the atom is
-split into its barred and hatted parts and the hatted projection is tested for zero by value (a hatted part written as
-"full minus barred" has no ``mink(dh)`` slot and no ``ghat`` head, and a scan for those misses it; the review of
-``r4_slice2L``, M2). :func:`hatted_part` is that projection for atoms in the package's vocabulary (all objects read in
-``W``: the conservative reading, which may also flag the ``V_r`` part of an in-place child; a false alarm only
-withdraws C10 (a') and the classes are computed); producers of engine records set the flag with the same definition.
-C10 (a') records (:class:`StructuralZero`) are accepted only with a passing admission check and a clean C12; the
+C12 runs on per-graph records (:class:`GraphTagRecord`): the order and the non-zero keys of each computed graph and,
+per proper subgraph, whether it is ordinary (no ghost-number-1 vertex), the keys of its pole atom and whether that
+atom has a hatted object. "Hatted" follows the coordinator's confirmed reading (``S/r3/FACTS.md``, 2026-12-01 15:02
+UTC; GB 2.10 proof steps (2), (3), (5)): every full **Dirac** object of ``W`` (gamma matrices, slashes, spinor
+embeddings) is split into its barred and hatted parts and the hatted part is tested for zero by value, so a Dirac
+object written "full minus barred" (``gamma - gammabar``) is seen although it has no hatted head; explicit hatted
+objects (``ghat``, ``phat``, ``gammahat``, a ``mink(dh)`` slot), the tag ``eta`` and ``dh`` are inadmissible; full
+**bosonic** objects of ``V`` (metrics, momenta and their squares) are **not** split: the ordinary sector's algebra is
+built from full and barred metrics and momenta, the rest space appears only inside ``g - gbar`` (trace ``d - 4``),
+and an in-place child pole such as ``(k^2 - kbar^2) gbar`` is legitimate (it contracts in the parent to an untagged
+term). :func:`has_hatted_object` is that detector for atoms in the package's vocabulary (where every Dirac object is
+a ``gamma`` head, split by the canonical simplifier); producers of engine records set the flag with the same
+definition, and for engine atoms the projecting detector of ``gl_records`` (``records-fix`` ``f643e3111``) is the
+authority. Limit (FACTS 15:02): C12 reads the stored pole atom of a child, not the atom actually inserted; a child
+rewritten only at insertion shows in C1. C10 (a') records (:class:`StructuralZero`) are accepted only with a passing
+admission check and a clean C12 result (:class:`TagWitness` over at least one graph and every order up to the
+record's), and every later witness passed to the checks must be clean too (a later C12 failure withdraws them); the
 :class:`~hepkit_renorm.store.OrderStore` has no header field for them, so they are passed to the checks.
+
+B* entries are identified by name: ``E<L>``, ``hatDelta<L>`` (vertices), ``deltaS<L>_eta``, ``Lambda<L>``
+(auxiliary, ``vertex = False``) must carry bookkeeping ``B`` and the loop order of their name; the store checks
+refuse them otherwise. The ghost equation of a non-abelian factor (C10 (c)) holds identically for every
+antighost-free functional after ``src_A -> src_A + d agh`` (:func:`~hepkit_renorm.bases.shift_gauge_sources`), so the
+clause in :func:`check_class_coverage` only guards that shift; the real test is the antighost-image check of
+:func:`_stored` at formation (an antighost class of a remainder must be the image of its other classes) and the
+writer's ``agh`` vertices of every stored ``src_A~`` class.
 """
 
 from __future__ import annotations
 
 import itertools
+import json
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -151,8 +182,10 @@ __all__ = [
     "StructuralZero",
     "TagWitness",
     "TagWitnessError",
+    "TreeSeries",
     "Values",
     "auxiliary_window",
+    "c12_hatted_part",
     "child_tag_record",
     "bstar_entries",
     "check_class_coverage",
@@ -236,6 +269,8 @@ def remainder_keys(order: int, target: int) -> tuple[tuple[int, int], ...]:
     """The store keys ``(n, 0)``, ``0 <= n <= target - order``, of ``E<l>`` and ``hatDelta<l>`` (GB 2.7); empty
     when ``target <= order`` (no remainder of that order is ever inserted)."""
     _check_orders(order, target)
+    if target <= order:
+        return ()
     return tuple((n, 0) for n in range(target - order + 1))
 
 
@@ -384,7 +419,8 @@ class ClassSums:
     insertions: dict[tuple, dict[tuple[int, int], Any]] = field(default_factory=dict)
 
     def to_dict(self, encode: Callable[[Any], Any] = lambda v: {n: str(c) for n, c in v.items()}) -> dict:
-        """JSON form (keys ``"r,k"``; the default encoding is that of :data:`COORDINATES`)."""
+        """JSON form (keys ``"r,k"``; the default encoding is that of :data:`COORDINATES`); the stratum keys of
+        ``residues`` and ``insertions`` are written as JSON lists (:meth:`from_dict` reads them back as tuples)."""
 
         def keyed(per: Mapping) -> dict:
             return {f"{r},{k}": encode(v) for (r, k), v in sorted(per.items())}
@@ -395,7 +431,38 @@ class ClassSums:
             "order": self.order,
             "keys": keyed(self.keys),
             "by_loops": {str(m): keyed(per) for m, per in sorted(self.by_loops.items())},
+            "residues": [
+                {
+                    "stratum": json.loads(json.dumps(list(st))),
+                    "values": {str(r): encode(v) for r, v in sorted(per.items())},
+                }
+                for st, per in sorted(self.residues.items(), key=lambda kv: repr(kv[0]))
+            ],
+            "insertions": [
+                {"stratum": json.loads(json.dumps(list(st))), "values": keyed(per)}
+                for st, per in sorted(self.insertions.items(), key=lambda kv: repr(kv[0]))
+            ],
         }
+
+    @classmethod
+    def from_dict(cls, doc: Mapping, decode: Callable[[Any], Any] = lambda v: _coords(v)) -> ClassSums:
+        """Inverse of :meth:`to_dict` (default decoding: coordinate maps of exact rationals)."""
+
+        def tup(x):
+            return tuple(tup(y) for y in x) if isinstance(x, list) else x
+
+        def keyed(per: Mapping) -> dict:
+            return {tuple(int(x) for x in rk.split(",")): decode(v) for rk, v in per.items()}
+
+        return cls(
+            tuple(doc["class"]),
+            int(doc["ghost_number"]),
+            int(doc["order"]),
+            keyed(doc["keys"]),
+            {int(m): keyed(per) for m, per in doc.get("by_loops", {}).items()},
+            {tup(d["stratum"]): {int(r): decode(v) for r, v in d["values"].items()} for d in doc.get("residues", [])},
+            {tup(d["stratum"]): keyed(d["values"]) for d in doc.get("insertions", [])},
+        )
 
 
 def check_strata(sums: ClassSums, values: Values = COORDINATES) -> None:
@@ -459,9 +526,13 @@ def ghost1_remainders(
     target: int,
     values: Values = COORDINATES,
     what: str = "hatDelta",
+    tree_upto: int | None = None,
 ) -> GhostOneRemainders:
     """GB 2.4 on the ghost-number-1 class sums ``keys`` and the tree side ``tree`` (``{e: value}``, the coefficient
-    of ``eps^e`` of ``V_{T^(l)} + V_{b_d DeltaS^(l)}``, rational; a missing ``e`` is zero). Raises
+    of ``eps^e`` of ``V_{T^(l)} + V_{b_d DeltaS^(l)}``, rational; a missing ``e`` is zero). ``tree_upto``: the highest
+    power of ``eps`` the tree side was expanded to; when given, a tree shallower than ``target - order`` is refused
+    (``ValueError`` naming the entry and the missing powers: else ``hatDelta*[n]`` would silently lose its tree part;
+    the functional layer always passes it, :func:`bstar_entries`). Raises
     :class:`RemainderIdentityError` when ``D_{-j} = sum_{k-r=j} c1 + tree[-j]`` is not zero (``j = 1..order``; every
     channel, the tree counting for the rational one), naming the key; :class:`NonLocalRemainder` first (C5). Returns
     ``loop[n]``, ``tree[n]``, ``hat[n] = D_n`` (``0 <= n <= target - order``) and the auxiliary ``Lambda`` on the
@@ -473,6 +544,12 @@ def ghost1_remainders(
     bad_tree = [e for e in tree if not isinstance(e, int) or e < -order]
     if bad_tree:
         raise ValueError(f"{what}: tree exponents e >= -{order} at order {order}, got {bad_tree}")
+    if tree_upto is not None and tree_upto < target - order:
+        raise ValueError(
+            f"{what}: the tree side was expanded to eps^{tree_upto} only; hatDelta*[n] needs its tree part at eps^n "
+            f"for n <= {target - order} (missing n = {list(range(max(tree_upto + 1, 0), target - order + 1))}; "
+            f"tree_series(..., upto={target - order}), GB 2.4)"
+        )
     window = set(auxiliary_window(order, target))
     check_locality(
         {t: {rk: v for rk, v in per.items() if rk in window or rk[0] < rk[1]} for t, per in chans.items()},
@@ -504,15 +581,36 @@ def ghost1_remainders(
 
 
 # ---------------------------------------------------------------------------------------------- C12 (plain records)
+def _record_keys(keys, what: str) -> tuple[tuple[int, int], ...]:
+    """Keys ``(r, k)`` of a C12 record, validated (``r >= 0``, ``k >= 1``: a graph's or child's ultraviolet key)."""
+    out = tuple(tuple(int(x) for x in k) for k in keys)
+    bad = [k for k in out if len(k) != 2 or k[0] < 0 or k[1] < 1]
+    if bad:
+        raise ValueError(f"{what}: C12 keys (r, k) have r >= 0 and k >= 1, got {bad}")
+    return out
+
+
 @dataclass(frozen=True)
 class ChildTagRecord:
     """One proper subgraph of a computed graph: ``ordinary`` if it does not contain the ghost-number-1 vertex;
-    ``keys`` the non-zero keys ``(r, k)`` of its pole atom; ``hatted``: a hatted object in that atom."""
+    ``keys`` the non-zero keys ``(r, k)`` of its pole atom; ``hatted``: a hatted object in that atom (the confirmed
+    definition, :func:`has_hatted_object`)."""
 
     child: str
     ordinary: bool
     keys: tuple[tuple[int, int], ...] = ()
     hatted: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "keys", _record_keys(self.keys, f"child {self.child}"))
+
+    def to_dict(self) -> dict:
+        return {
+            "child": self.child,
+            "ordinary": self.ordinary,
+            "keys": [list(k) for k in self.keys],
+            "hatted": self.hatted,
+        }
 
     @classmethod
     def from_dict(cls, doc: Mapping) -> ChildTagRecord:
@@ -526,13 +624,33 @@ class ChildTagRecord:
 
 @dataclass(frozen=True)
 class GraphTagRecord:
-    """One computed graph: its ghost number, the non-zero keys ``(r, k)`` of ``K_f T_G Rbar_eta G`` and its
-    children (:class:`ChildTagRecord`)."""
+    """One computed graph: its ghost number, the non-zero keys ``(r, k)`` of ``K_f T_G Rbar_eta G``, its children
+    (:class:`ChildTagRecord`) and its order ``order`` (needed for a witness of C10 (a'), which must cover every order
+    up to the record's)."""
 
     graph: str
     ghost_number: int
     keys: tuple[tuple[int, int], ...] = ()
     children: tuple[ChildTagRecord, ...] = ()
+    order: int | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "keys", _record_keys(self.keys, f"graph {self.graph}"))
+        if self.order is not None and (not isinstance(self.order, int) or self.order < 1):
+            raise ValueError(
+                f"graph {self.graph}: the order of a computed graph is an integer >= 1, got {self.order!r}"
+            )
+
+    def to_dict(self) -> dict:
+        out = {
+            "graph": self.graph,
+            "ghost_number": self.ghost_number,
+            "keys": [list(k) for k in self.keys],
+            "children": [c.to_dict() for c in self.children],
+        }
+        if self.order is not None:
+            out["order"] = self.order
+        return out
 
     @classmethod
     def from_dict(cls, doc: Mapping) -> GraphTagRecord:
@@ -541,31 +659,46 @@ class GraphTagRecord:
             int(doc["ghost_number"]),
             tuple(tuple(k) for k in doc.get("keys", ())),
             tuple(ChildTagRecord.from_dict(c) for c in doc.get("children", ())),
+            None if doc.get("order") is None else int(doc["order"]),
         )
 
 
 @dataclass(frozen=True)
 class TagWitness:
-    """The result of C12: ``graphs`` checked, ``violations`` (one line each: graph, child, key)."""
+    """The result of C12: ``graphs`` checked, ``violations`` (one line each: graph, child, key), ``orders`` the
+    orders of the checked graphs (those whose record names one)."""
 
     graphs: int
     violations: tuple[str, ...]
+    orders: tuple[int, ...] = ()
 
     @property
     def clean(self) -> bool:
         return not self.violations
+
+    def to_dict(self) -> dict:
+        return {"graphs": self.graphs, "violations": list(self.violations), "orders": list(self.orders)}
+
+    @classmethod
+    def from_dict(cls, doc: Mapping) -> TagWitness:
+        return cls(int(doc["graphs"]), tuple(str(v) for v in doc["violations"]), tuple(int(o) for o in doc["orders"]))
 
 
 def check_tag_witness(records: Iterable[GraphTagRecord | Mapping], *, raise_on_violation: bool = True) -> TagWitness:
     """C12 (GB 2.9, r2.3), per graph: (i) a ghost-number-0 graph has keys ``(0, k)`` only; (ii) the pole atom of
     every ordinary child, in ghost-0 and ghost-1 parents alike, has no key with ``r >= 1`` and no hatted object. A
     violation names the graph, the child and the key; with ``raise_on_violation`` the first report raises
-    :class:`TagWitnessError` (it withdraws every record made under C10 (a'))."""
+    :class:`TagWitnessError` (it withdraws every record made under C10 (a')). A key with ``r < 0`` or ``k < 1`` is
+    refused when the record is read (``ValueError``). An empty set of records gives ``graphs = 0``, which no
+    :class:`StructuralZero` accepts."""
     out: list[str] = []
     n = 0
+    orders: set[int] = set()
     for rec in records:
         rec = rec if isinstance(rec, GraphTagRecord) else GraphTagRecord.from_dict(rec)
         n += 1
+        if rec.order is not None:
+            orders.add(rec.order)
         if rec.ghost_number == 0:
             out += [f"graph {rec.graph} (ghost number 0): tagged key {rk}" for rk in rec.keys if rk[0] >= 1]
         for ch in rec.children:
@@ -574,7 +707,7 @@ def check_tag_witness(records: Iterable[GraphTagRecord | Mapping], *, raise_on_v
             out += [f"graph {rec.graph}, ordinary child {ch.child}: tagged key {rk}" for rk in ch.keys if rk[0] >= 1]
             if ch.hatted:
                 out.append(f"graph {rec.graph}, ordinary child {ch.child}: a hatted object in its pole")
-    witness = TagWitness(n, tuple(out))
+    witness = TagWitness(n, tuple(out), tuple(sorted(orders)))
     if raise_on_violation and out:
         raise TagWitnessError("C12 (ordinary tag witness) fails: " + "; ".join(out))
     return witness
@@ -584,29 +717,73 @@ def check_tag_witness(records: Iterable[GraphTagRecord | Mapping], *, raise_on_v
 class StructuralZero:
     """C10 (a') (GB 2.10): the ghost-number-0 classes of order ``order`` on which ``E<order>`` is recorded zero by
     structure instead of computed, with the results it rests on: ``admission`` (the admission check O1-O4 of every
-    ghost-0 vertex family, chirality of every ``DeltaS<L'>`` included) and ``witness`` (C12 clean on everything
-    computed). A record with either result missing or failed is refused."""
+    ghost-0 vertex family, chirality of every ``DeltaS<L'>`` included; ``True`` only when it passed) and ``witness``
+    (the :class:`TagWitness` of :func:`check_tag_witness` on the computed graphs: clean, over at least one graph, and
+    with graphs of every order ``1..order``). A record whose admission is not ``True`` or whose witness is not such a
+    :class:`TagWitness` (a bare boolean included) is refused (:meth:`problem` names why); the checks also refuse it
+    when a later witness passed to them is not clean (a later C12 failure withdraws it)."""
 
     order: int
     classes: tuple[tuple[str, ...], ...]
     admission: bool | None
-    witness: bool | None
+    witness: TagWitness | None
     detail: str = ""
+
+    def problem(self) -> str | None:
+        """Why the record is not valid (``None``: valid on its own)."""
+        if self.admission is not True:
+            return f"the admission check did not pass (admission {self.admission!r})"
+        w = self.witness
+        if not isinstance(w, TagWitness):
+            return f"no C12 witness (a TagWitness of check_tag_witness is needed, got {w!r})"
+        if not w.clean:
+            return f"the C12 witness has violations: {'; '.join(w.violations)}"
+        if w.graphs < 1:
+            return "the C12 witness checked no graph"
+        missing = sorted(set(range(1, self.order + 1)) - set(w.orders))
+        if missing:
+            return f"the C12 witness has no graph of the orders {missing} (every order 1..{self.order} is needed)"
+        if not self.classes:
+            return "the record names no class"
+        if len(set(map(tuple, self.classes))) != len(self.classes):
+            return "the record lists a class twice"
+        return None
 
     @property
     def valid(self) -> bool:
-        return self.admission is True and self.witness is True
+        return self.problem() is None
+
+    def to_dict(self) -> dict:
+        return {
+            "order": self.order,
+            "classes": [list(c) for c in self.classes],
+            "admission": self.admission,
+            "witness": self.witness.to_dict() if isinstance(self.witness, TagWitness) else self.witness,
+            "detail": self.detail,
+        }
+
+    @classmethod
+    def from_dict(cls, doc: Mapping) -> StructuralZero:
+        w = doc.get("witness")
+        return cls(
+            int(doc["order"]),
+            tuple(tuple(c) for c in doc["classes"]),
+            doc.get("admission"),
+            TagWitness.from_dict(w) if isinstance(w, Mapping) else w,
+            str(doc.get("detail", "")),
+        )
 
 
 # ---------------------------------------------------------------------------------------------- the order step
 @dataclass
 class KeyFits:
     """The class sums of one ghost number of order ``order`` as local functionals per key (vertex functions in
-    ``(1/(16 pi^2))^order``): ``keys[(r, k)]`` the rational part, ``transcendental[t][(r, k)]`` the part with the
-    monomial ``t``; ``classes``: the classes the data were read on (computed zeros included); ``diagonal[n]``
-    (optional): the direct fit of ``sum_{r-k=n} c[r, k]`` (C6: compared with the sum of the per-key fits);
-    ``strata[m]`` (optional, for check C7): the rational per-key fits of the graphs with ``m`` loops alone
-    (:func:`fit_keys` with ``strata=True``; their sum is checked against ``keys``)."""
+        ``(1/(16 pi^2))^order``): ``keys[(r, k)]`` the rational part, ``transcendental[t][(r, k)]`` the part with the
+        monomial ``t``; ``classes``: the classes the data were read on (computed zeros included); ``diagonal[n]``
+        (optional): the direct fit of ``sum_{r-k=n} c[r, k]`` (C6: compared with the sum of the per-key fits), with its
+    transcendental parts in ``diagonal_transcendental[t][n]``;
+        ``strata[m]`` (optional, for check C7): the rational per-key fits of the graphs with ``m`` loops alone
+        (:func:`fit_keys` with ``strata=True``; their sum is checked against ``keys``)."""
 
     ghost_number: int
     order: int
@@ -615,6 +792,7 @@ class KeyFits:
     transcendental: dict[str, dict[tuple[int, int], LocalFunctional]] = field(default_factory=dict)
     diagonal: dict[int, LocalFunctional] | None = None
     strata: dict[int, dict[tuple[int, int], LocalFunctional]] | None = None
+    diagonal_transcendental: dict[str, dict[int, LocalFunctional]] = field(default_factory=dict)
 
     def channels(self) -> dict[str, dict[tuple[int, int], LocalFunctional]]:
         return {RATIONAL: dict(self.keys), **{t: dict(per) for t, per in self.transcendental.items()}}
@@ -640,7 +818,13 @@ def fit_keys(
     :class:`~hepkit_renorm.matching.KeyData`): also the per-key fits of every loop stratum alone (``m = l``: its
     ``keys``; ``m < l``: its ``lower[m]``), for check C7, checked to add up to the class fits (:func:`check_strata`).
     ``basis``: another basis than ``ctx.all_order(ghost_number)`` (elements with ``name``, ``functional``,
-    ``classes``; a model without the all-order basis, e.g. a toy)."""
+    ``classes``; a model without the all-order basis, e.g. a toy).
+
+    :attr:`KeyFits.classes` (what :func:`update_store` records as computed, and what C10 (a) compares with ``F^g_l``
+    and ``T_l``) is never the fit universe: it is ``classes`` when the caller names them (the caller states that the
+    data hold a computed result, computed zeros included, on each), intersected with ``data.computed_classes`` when
+    the provider declares that attribute; without ``classes`` it is ``data.computed_classes`` when declared and empty
+    otherwise (then C10 (a) refuses every class of ``F^g_l``: nothing is recorded that the data do not state)."""
     from .matching import KeyData
 
     order = ctx.order
@@ -660,11 +844,15 @@ def fit_keys(
 
     keys, trans = fit(data)
     diag = None
+    diag_trans: dict[str, dict[int, LocalFunctional]] = {}
     if diagonal:
         diag = {}
         for n in range(target - order + 1):
             readouts = [Readout.kf(n + k, k) for k in range(1, order + 1)]
-            diag[n] = match_local(ctx, data, readouts, basis, classes=cls, **fit_options).functional()
+            m = match_local(ctx, data, readouts, basis, classes=cls, **fit_options)
+            diag[n] = m.functional()
+            for t in m.monomials:
+                diag_trans.setdefault(t, {})[n] = m.functional(t)
     split = None
     if strata:
         if not isinstance(data, KeyData):
@@ -674,8 +862,16 @@ def fit_keys(
             split[m] = fit(KeyData(order, {}, exact=data.exact, lower={m: per}))[0]
         model = ctx.model
         check_strata(ClassSums(("all classes",), ghost_number, order, keys, split), functional_values(model))
-    usable = tuple(c for c in cls if len(c) >= 2 and not any(ctx.model.fields[x].kind in _NO_CLASS_LEG for x in c))
-    return KeyFits(ghost_number, order, keys, usable, trans, diag, split)
+    declared = getattr(data, "computed_classes", None)
+    if classes is not None:
+        computed = [tuple(c) for c in classes]
+        if declared is not None:
+            have = {tuple(sorted(c)) for c in declared}
+            computed = [c for c in computed if tuple(sorted(c)) in have]
+    else:
+        computed = [tuple(c) for c in declared] if declared is not None else []
+    usable = tuple(c for c in computed if len(c) >= 2 and not any(ctx.model.fields[x].kind in _NO_CLASS_LEG for x in c))
+    return KeyFits(ghost_number, order, keys, usable, trans, diag, split, diag_trans)
 
 
 @dataclass
@@ -684,7 +880,9 @@ class OrderResult:
     written when ``T > l``); ``ghost0``, ``ghost1``: the per-key class sums (:class:`KeyFits`); ``tree``: ``{e:
     V_{T^(l)} + V_{b_d DeltaS^(l)} at eps^e}`` without the loop factor (:func:`tree_series`); ``quadratic``: the
     pieces of ``[S_q(C)]^(l)`` with the loop factor (:func:`hepkit_renorm.quadratic.quadratic_pieces`; written as
-    ``Sq<l>``); ``remainder``: at ``l = 1`` the ``Evan[sum N_1]`` of eq:m-LP."""
+    ``Sq<l>``); ``remainder``: at ``l = 1`` the ``Evan[sum N_1]`` of eq:m-LP; ``tree_upto``: the power of ``eps`` the
+    tree side was expanded to (default: ``tree.upto`` of a :class:`TreeSeries`; a tree side of unknown or too small
+    depth is refused by :func:`bstar_entries`)."""
 
     order: int
     singular: SingularResult | None
@@ -699,6 +897,7 @@ class OrderResult:
     quadratic: dict[int, LocalFunctional] | None = None
     model: Any = None
     brst: Any = None
+    tree_upto: int | None = None
 
 
 def run_order(
@@ -956,8 +1155,10 @@ def bstar_entries(result: OrderResult, *, target: int) -> list[StoreEntry]:
         g0 = result.ghost0
         if g0.ghost_number != 0 or g0.order != lo:
             raise ValueError(f"E{lo}: ghost-number-0 data of order {lo} expected")
+        _check_explicit_d(g0.channels(), f"E{lo}")
         rem = ghost0_remainders(g0.channels(), order=lo, target=target, values=vals, what=f"E{lo}")
-        _check_direct(g0, rem.E[RATIONAL], vals, f"E{lo}", "c0")
+        _check_direct(g0, rem.E, vals, f"E{lo}", "c0")
+        _check_singular_readout(result, rem, vals, model)
         e_laurent = {
             (n, 0): _scaled(_with_constants(model, f, _part(rem.E, n), f"E{lo}"), lo)
             for n, f in rem.E[RATIONAL].items()
@@ -995,16 +1196,66 @@ def _part(per_channel: Mapping[str, Mapping], key) -> dict[str, Any]:
     return {t: per[key] for t, per in per_channel.items() if t != RATIONAL and key in per}
 
 
-def _check_direct(fits: KeyFits, sums: Mapping[int, LocalFunctional], vals: Values, what: str, name: str) -> None:
-    """C6: the direct fit of every diagonal ``sum_{r-k=n} c[r, k]`` equals the sum of the per-key fits."""
+def _check_direct(
+    fits: KeyFits, sums: Mapping[str, Mapping[int, LocalFunctional]], vals: Values, what: str, name: str
+) -> None:
+    """C6: the direct fit of every diagonal ``sum_{r-k=n} c[r, k]`` equals the sum of the per-key fits, in every
+    channel (``sums[channel][n]``; a channel or ``n`` missing on one side is a zero)."""
     if fits.diagonal is None:
         return
-    for n, direct in sorted(fits.diagonal.items()):
-        if n in sums and not vals.is_zero(LocalFunctional.integrate(direct - sums[n])):
-            raise RemainderIdentityError(
-                f"{what}: key ({n}, 0): the direct fit of sum_(r-k={n}) {name}[r, k] differs from the sum of the "
-                "per-key fits (C6)"
-            )
+    direct = {RATIONAL: dict(fits.diagonal), **{t: dict(per) for t, per in fits.diagonal_transcendental.items()}}
+    zero = vals.zero()
+    for t in sorted(set(direct) | set(sums)):
+        for n in sorted(set(fits.diagonal) | set(direct.get(t, {}))):
+            a, b = direct.get(t, {}).get(n, zero), sums.get(t, {}).get(n, zero)
+            if not vals.is_zero(LocalFunctional.integrate(a - b)):
+                raise RemainderIdentityError(
+                    f"{what}: key ({n}, 0), channel {t!r}: the direct fit of sum_(r-k={n}) {name}[r, k] differs from "
+                    "the sum of the per-key fits (C6)"
+                )
+
+
+def _check_explicit_d(channels: Mapping[str, Mapping[Any, LocalFunctional]], what: str) -> None:
+    """Class sums are Laurent coefficients: an explicit ``d`` in a per-key fit (or in ``D_0``) has no meaning there
+    and would be lost by the ``D = 4`` test of ``P D_0`` and the hatted projection (it could carry a physical
+    ``(d - 4) Y``): :class:`RemainderIdentityError` naming the entry, the key and the channel."""
+    for t, per in sorted(channels.items()):
+        for key, f in sorted(per.items()):
+            if tn.d in f.expr.get_all_symbols():
+                raise RemainderIdentityError(
+                    f"{what}: key {key}, channel {t!r}: an explicit dimension d in a Laurent coefficient (a basis "
+                    "element or a fit written with d; refused before the projection, GB 2.4 item 4)"
+                )
+
+
+def _check_singular_readout(result: OrderResult, rem: GhostZeroRemainders, vals: Values, model) -> None:
+    """GB 2.3: ``deltaS<l>`` (``C_j`` of the matching, written by :func:`order_entries`) equals the plain readout
+    ``-pole(j)`` of the per-key fits on the classes the fits hold (``E = deltaS - deltaS_eta`` needs both from the same
+    class data): :class:`RemainderIdentityError` naming ``j``, the channel and the class."""
+    sing = result.singular
+    lo = result.order
+    classes = result.ghost0.classes
+    if sing is None or not classes:
+        return
+    if lo == 1:
+        written = {1: {RATIONAL: sing.functional()}}
+    else:
+        written = {
+            j: {t: fit.functional(t) for t in [RATIONAL, *sorted(fit.transcendental)]}
+            for j, fit in sorted(sing.poles.items())
+        }
+    for j in range(1, lo + 1):
+        for t in sorted(set(rem.deltaS) | set(written.get(j, {}))):
+            a = written.get(j, {}).get(t, vals.zero())
+            b = rem.deltaS.get(t, {}).get(j, vals.zero())
+            diff = LocalFunctional.integrate(a - b)
+            for c in classes:
+                part = _restrict(model, diff, c)
+                if not (part.is_zero() or is_zero(model, part)):
+                    raise RemainderIdentityError(
+                        f"deltaS{lo}: eps^-{j}, channel {t!r}, class {c}: the matched C_{j} differs from -pole({j}) of "
+                        "the per-key fits (GB 2.3: deltaS and deltaS_eta from the same class data)"
+                    )
 
 
 def _model_of(result: OrderResult):
@@ -1037,8 +1288,18 @@ def _hat_entries(result: OrderResult, target: int, model, brst, vals: Values) ->
     if result.tree is None:
         raise ValueError(f"hatDelta{lo}: the tree side V_T + V_(b_d DeltaS) is needed (OrderResult.tree, tree_series)")
     simp = model.simplifier()
-    rem = ghost1_remainders(g1.channels(), result.tree, order=lo, target=target, values=vals, what=f"hatDelta{lo}")
-    _check_direct(g1, rem.loop[RATIONAL], vals, f"hatDelta{lo}", "c1")
+    upto = result.tree_upto if result.tree_upto is not None else getattr(result.tree, "upto", None)
+    if upto is None:
+        raise ValueError(
+            f"hatDelta{lo}: the depth of the tree side is not recorded (a TreeSeries from tree_series, or "
+            f"OrderResult.tree_upto); hatDelta*[n] needs its tree part for n <= {target - lo}"
+        )
+    _check_explicit_d(g1.channels(), f"hatDelta{lo}")
+    rem = ghost1_remainders(
+        g1.channels(), result.tree, order=lo, target=target, values=vals, what=f"hatDelta{lo}", tree_upto=upto
+    )
+    _check_direct(g1, rem.loop, vals, f"hatDelta{lo}", "c1")
+    _check_explicit_d({t: {(0, 0): per[0]} for t, per in rem.hat.items()}, f"hatDelta{lo} (D_0)")
     if result.restoring is not None:
         _check_bd_physical(model, brst, prune(model, result.restoring.functional()), f"DeltaS{lo}")
     for t, per in rem.hat.items():
@@ -1152,6 +1413,15 @@ def _eps_coefficients(f: LocalFunctional, shift: int) -> dict[int, LocalFunction
     return out
 
 
+class TreeSeries(dict):
+    """The tree side ``{e: functional}`` of :func:`tree_series` with the power ``upto`` it was expanded to (a missing
+    ``e <= upto`` is a computed zero; an ``e > upto`` was not computed)."""
+
+    def __init__(self, items=(), *, upto: int) -> None:
+        super().__init__(items)
+        self.upto = upto
+
+
 def tree_series(
     order: int,
     store: OrderStore,
@@ -1160,13 +1430,15 @@ def tree_series(
     singular: Mapping[int, LocalFunctional] | None = None,
     restoring: LocalFunctional | None = None,
     upto: int = 0,
-) -> dict[int, LocalFunctional]:
+) -> TreeSeries:
     """``{e: [V_{b_d deltaS^(l)} + V_{[S_q(C)]^(l)} (+ V_{b_d DeltaS^(l)})]_{eps^e}}``, ``-l <= e <= upto``, in
     ``(1/(16 pi^2))^l`` units (no loop factor): the tree side of the order-``l`` identities (GB 2.4), with the explicit
     ``d`` of ``b_d`` and of the coefficients expanded as ``d = 4 - 2 eps`` against every pole order (DESIGN 5.1,
     ``tree_finite``). ``singular``: ``{j: C_j}`` with ``deltaS^(l) = (1/(16 pi^2))^l sum_j C_j eps^-j`` (default:
     ``deltaS<l>`` of ``store`` without its loop factor); ``[S_q(C)]^(l)`` from the lower orders of ``store``;
-    ``restoring``: ``DeltaS^(l)`` in loop-factor units (its ``b_d`` is added, ``eps``-free apart from ``d``)."""
+    ``restoring``: ``DeltaS^(l)`` in loop-factor units (its ``b_d`` is added, ``eps``-free apart from ``d``). The result
+    is a :class:`TreeSeries` (a dict) that records ``upto``: :func:`bstar_entries` refuses a tree side shallower than
+    ``target - l``."""
     from .quadratic import quadratic_pieces
 
     if order < 1:
@@ -1190,7 +1462,7 @@ def tree_series(
         for e, g in _eps_coefficients(f, shift).items():
             if e <= upto:
                 out[e] = LocalFunctional.integrate(out[e] + g) if e in out else g
-    return {e: f for e, f in sorted(out.items()) if e >= -order}
+    return TreeSeries({e: f for e, f in sorted(out.items()) if e >= -order}, upto=upto)
 
 
 def tree_finite(order: int, store: OrderStore, brst, **kwargs) -> LocalFunctional:
@@ -1265,17 +1537,32 @@ def _hatted_anywhere(f: LocalFunctional) -> bool:
 
 
 def hatted_part(model, f: LocalFunctional) -> LocalFunctional:
-    """The hatted projection of ``f`` (C12 (ii), C4 on ``DeltaS``): every full object split into its barred and hatted
-    parts (:meth:`~hepkit_renorm.functional.Density.split_lorentz`), the terms with a hatted object kept
+    """The full hatted projection of ``f`` (C4 on ``DeltaS``, which must be four-dimensional): every full object,
+    bosonic ones included, split into its barred and hatted parts
+    (:meth:`~hepkit_renorm.functional.Density.split_lorentz`), the terms with a hatted object kept
     (:meth:`~hepkit_renorm.functional.Density.evanescent`). It is decided by value, so a hatted part written "full
-    minus barred" (``g - gbar``, ``sp - spbar``) is seen although it has no hatted head. Every object is read in ``W``
-    (module docstring, 'Checks C12 and C10 (a')')."""
+    minus barred" (``g - gbar``) is seen although it has no hatted head. **Not** the C12 detector (that is
+    :func:`has_hatted_object`, which keeps full bosonic objects whole)."""
     return LocalFunctional.integrate(f.evanescent(model.simplifier()))
 
 
+def c12_hatted_part(model, f: LocalFunctional) -> LocalFunctional:
+    """The part of ``f`` that C12 (ii) calls hatted (module docstring, 'Checks C12 and C10 (a')'; FACTS 2026-12-01
+    15:02 UTC): ``f`` in its canonical form, where every full Dirac object (``gamma``, also inside a slash or a
+    projector) is split into ``gammabar + gammahat`` and full bosonic metrics and momenta stay whole (they are
+    absorbed into field slots and derivatives, never split), restricted to the terms with an explicit hatted object
+    (``ghat``, ``gammahat``, ``sphat``)."""
+    canonical = LocalFunctional.integrate(f.simplify(model.simplifier()))
+    return LocalFunctional(
+        model.fields, sum((t for t in _terms(canonical.expr) if _is_hatted_term(t)), Expression.num(0))
+    )
+
+
 def has_hatted_object(model, f: LocalFunctional) -> bool:
-    """Whether :func:`hatted_part` of ``f`` is non-zero (certified zero test)."""
-    h = hatted_part(model, f)
+    """C12 (ii): whether :func:`c12_hatted_part` of ``f`` is non-zero (certified zero test). A Dirac object written
+    "full minus barred" and an explicit hatted head are flagged; ``g - gbar`` or ``(k^2 - kbar^2) gbar`` on bosonic
+    legs is not (an in-place child pole of ``V``, legitimate)."""
+    h = c12_hatted_part(model, f)
     return not (h.is_zero() or is_zero(model, h))
 
 
@@ -1283,7 +1570,8 @@ def child_tag_record(
     model, child: str, ordinary: bool, keys: Mapping[tuple[int, int], LocalFunctional]
 ) -> ChildTagRecord:
     """The :class:`ChildTagRecord` of a child whose pole atom is given per key ``(r, k)`` as local functionals in the
-    package's vocabulary: its non-zero keys (certified) and ``hatted`` from :func:`has_hatted_object` (projection)."""
+    package's vocabulary: its non-zero keys (certified) and ``hatted`` from :func:`has_hatted_object` (Dirac objects
+    split, bosonic ones whole)."""
     nonzero = tuple(sorted(rk for rk, f in keys.items() if not (f.is_zero() or is_zero(model, f))))
     hatted = any(has_hatted_object(model, keys[rk]) for rk in nonzero)
     return ChildTagRecord(child, ordinary, nonzero, hatted)
@@ -1363,15 +1651,18 @@ class PlainEntry:
 @dataclass
 class PlainStore:
     """A store on plain data (the oracle form of :class:`~hepkit_renorm.store.OrderStore` for a port): ``target``;
-    ``entries``; ``basis[name] = {"class": [fields], "form": "b" | "e" | ...}`` (form ``e``: a hatted element, every
-    monomial with a hatted object); ``remainder_classes`` per B* entry; ``excluded_fields`` the antighost and auxiliary
-    fields (C10 (c)). Classes are sorted tuples of field names."""
+    ``entries``; ``basis[name] = {"class": [fields], "form": "b" | "e" | "f"}`` (form ``b``: a barred
+    (four-dimensional) element; ``e``: a hatted element, every monomial with a hatted object; ``f``: an element with
+    a full object, neither; any other form is refused); ``remainder_classes`` per B* entry; ``excluded_fields`` the
+    antighost and auxiliary fields (C10 (c)); ``ghost_numbers`` (optional) the ghost number of each field (then a
+    C10 (a') record on a class of ghost number other than 0 is refused). Classes are sorted tuples of field names."""
 
     target: int
     entries: tuple[PlainEntry, ...]
     basis: Mapping[str, Mapping]
     remainder_classes: Mapping[str, Sequence[Sequence[str]]] = field(default_factory=dict)
     excluded_fields: frozenset[str] = frozenset()
+    ghost_numbers: Mapping[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.entries = tuple(self.entries)
@@ -1385,6 +1676,10 @@ class PlainStore:
         unknown = sorted({n for e in self.entries for v in e.laurent.values() for n in v} - set(self.basis))
         if unknown:
             raise ValueError(f"plain store: coordinates on unknown basis elements {unknown}")
+        bad = sorted(n for n, b in self.basis.items() if b.get("form") not in ("b", "e", "f"))
+        if bad:
+            raise ValueError(f"plain store: basis elements {bad} have no form 'b' (barred), 'e' (hatted) or 'f' (full)")
+        self.ghost_numbers = {str(k): int(v) for k, v in self.ghost_numbers.items()}
 
     def __iter__(self):
         return iter(self.entries)
@@ -1395,8 +1690,11 @@ class PlainStore:
     def element_class(self, name: str) -> tuple[str, ...]:
         return tuple(sorted(self.basis[name]["class"]))
 
+    def form(self, name: str) -> str:
+        return self.basis[name]["form"]
+
     def hatted(self, name: str) -> bool:
-        return self.basis[name].get("form") == "e"
+        return self.form(name) == "e"
 
     def classes_of(self, value: Mapping[str, Fraction]) -> set[tuple[str, ...]]:
         return {self.element_class(n) for n, c in value.items() if c}
@@ -1412,6 +1710,7 @@ class PlainStore:
             "basis": {n: {"class": list(b["class"]), "form": b.get("form", "")} for n, b in sorted(self.basis.items())},
             "remainder_classes": {n: [list(c) for c in cs] for n, cs in sorted(self.remainder_classes.items())},
             "excluded_fields": sorted(self.excluded_fields),
+            **({"ghost_numbers": dict(sorted(self.ghost_numbers.items()))} if self.ghost_numbers else {}),
         }
 
     @classmethod
@@ -1422,6 +1721,7 @@ class PlainStore:
             {n: dict(b) for n, b in doc["basis"].items()},
             {n: [tuple(c) for c in cs] for n, cs in doc.get("remainder_classes", {}).items()},
             frozenset(doc.get("excluded_fields", ())),
+            dict(doc.get("ghost_numbers", {})),
         )
 
 
@@ -1500,48 +1800,63 @@ def _check_hat00(store, e) -> None:
 
 
 def _deltas_hatted(store, e, model) -> bool:
+    """Whether ``DeltaS<L>[(0, 0)]`` is not four-dimensional: plain, a coordinate on an element that is not barred
+    (form ``e`` or ``f``); functional, its full hatted projection (with ``model``) or a hatted head (without)."""
     if isinstance(store, PlainStore):
-        return any(store.hatted(n) for n in e.coefficient((0, 0)))
+        return any(store.form(n) != "b" for n in e.coefficient((0, 0)))
     f = e.coefficient(0, 0)
     if model is None:
         return _hatted_anywhere(f)
-    # in loop-factor units: the zero test has no value for pi
-    return has_hatted_object(model, LocalFunctional.integrate(f.scale(loop_factor(-e.loop_order))))
+    # in loop-factor units: the zero test has no value for pi; the full projection (DeltaS is four-dimensional)
+    h = hatted_part(model, LocalFunctional.integrate(f.scale(loop_factor(-e.loop_order))))
+    return not (h.is_zero() or is_zero(model, h))
 
 
-def check_insertable(
-    store: OrderStore | PlainStore, target: int, *, structural: Iterable[StructuralZero] = (), model=None
-) -> None:
-    """S33 (DESIGN; GB 2.7, 2.9 C4, C11), on an :class:`~hepkit_renorm.store.OrderStore` or a :class:`PlainStore`:
-    the store can be inserted at ``target``. Refuses (:class:`InsertabilityError` naming entry and key) a store whose
-    recorded target is below ``target``; a missing ``hatDelta<L>`` for some ``L <= target - 1``; a missing ``E<L>``
-    unless a valid :class:`StructuralZero` of order ``L`` stands for it (C10 (a'); an invalid one is refused); a B*
-    vertex entry with a key other than ``(n, 0)`` or deeper than ``n <= T - L`` (``T`` the recorded target); an
-    auxiliary entry with a key outside ``1 <= k <= L``, ``r - k <= T - L``; a B* entry of loop order ``>= T``; a
-    ``hatDelta<L>[(0, 0)]`` with a four-dimensional coordinate (:func:`check_eta_evanescent`); a ``DeltaS<L>`` with a
-    key other than ``(0, 0)`` or with a hatted coordinate (with ``model``: decided by projection,
-    :func:`has_hatted_object`; without: a hatted head)."""
-    if not isinstance(target, int) or target < 1:
-        raise ValueError(f"the target is an integer >= 1, got {target!r}")
-    if store.target < target:
-        raise InsertabilityError(
-            f"the store was written for target {store.target}; target {target} needs the remainders to depth n <= "
-            f"{target} - L and the auxiliary keys of that window: rebuild the orders L <= {target - 1} (GB 2.7)"
-        )
-    names = {e.name: e for e in store}
-    zeros = _valid_zeros(structural, InsertabilityError)
-    for L in range(1, target):
-        if f"hatDelta{L}" not in names:
-            raise InsertabilityError(f"the store has no hatDelta{L}: target {target} inserts it (S33)")
-        if f"E{L}" not in names and L not in zeros:
-            raise InsertabilityError(
-                f"the store has no E{L} and no zero-by-structure record of it: target {target} inserts it (S33)"
-            )
+_BSTAR_NAMES = (
+    (re.compile(r"^E([1-9][0-9]*)$"), True),
+    (re.compile(r"^hatDelta([1-9][0-9]*)$"), True),
+    (re.compile(r"^deltaS([1-9][0-9]*)_eta$"), False),
+    (re.compile(r"^Lambda([1-9][0-9]*)$"), False),
+)
+
+
+def _bstar_name(name: str) -> tuple[int, bool] | None:
+    """``(L, vertex)`` of a B* entry name (``E<L>``, ``hatDelta<L>``: vertices; ``deltaS<L>_eta``, ``Lambda<L>``:
+    auxiliary); ``None`` for any other name."""
+    for pattern, vertex in _BSTAR_NAMES:
+        m = pattern.match(name)
+        if m:
+            return int(m.group(1)), vertex
+    return None
+
+
+def _check_bstar_keys(store, *, top: bool = False) -> None:
+    """The key windows of GB 2.7 on every B* entry of ``store`` at its recorded target (C4, C11), B* entries
+    identified by name (module docstring): bookkeeping ``B``, the vertex flag of their kind and the loop order of
+    their name; vertex keys ``(n, 0)``, ``0 <= n <= T - L``; auxiliary keys ``(r, -k)``, ``1 <= k <= L``, ``r >= 0``,
+    ``r - k <= T - L``; loop order ``< T``. Every other entry with bookkeeping ``B`` is held to the same windows.
+    ``top`` (C11 on a stored prefix): an entry of loop order ``>= T`` is not inserted at ``T`` and is passed over (the
+    eq:m-LP ``hatDelta<1>`` of a one-loop store of target 1); its name, flag and loop order are still checked."""
     T = store.target
     for e in store:
-        if e.bookkeeping != "B":
+        named = _bstar_name(e.name)
+        if named is not None:
+            L, vertex = named
+            if e.bookkeeping != "B":
+                raise InsertabilityError(
+                    f"entry {e.name!r}: a B* entry has bookkeeping 'B', got {e.bookkeeping!r} (the key checks would "
+                    "not see it)"
+                )
+            if e.vertex is not vertex:
+                kind = "a vertex" if vertex else "an auxiliary entry (vertex = False)"
+                raise InsertabilityError(f"entry {e.name!r}: a B* entry of this name is {kind}")
+            if e.loop_order != L:
+                raise InsertabilityError(f"entry {e.name!r}: loop order {e.loop_order}, the name says {L}")
+        elif e.bookkeeping != "B":
             continue
         L = e.loop_order
+        if L >= T and top:
+            continue
         if L >= T:
             raise InsertabilityError(f"entry {e.name!r}: a B* entry of loop order {L} in a store of target {T}")
         if e.vertex:
@@ -1557,6 +1872,123 @@ def check_insertable(
                     f"entry {e.name!r}: auxiliary keys {bad} outside the window (r, -k), 1 <= k <= {L}, r - k <= "
                     f"{T - L}"
                 )
+
+
+_CONSTANT_NAMES = ("zeta3", "zeta4", "zeta5")
+"""The transcendental monomials of :meth:`~hepkit_renorm.laurent.Constants.allowed` (orders 1 to 4)."""
+
+
+def _unit_channels(f: LocalFunctional, loop_order: int, what: str) -> dict[str, LocalFunctional]:
+    """A stored coefficient without its loop factor, split by the constant symbols it carries (linear in each):
+    ``{channel: functional}``; C5 on a stored entry: a constant not admitted at ``loop_order`` raises
+    :class:`InsertabilityError` naming ``what``."""
+    expr = f.scale(loop_factor(-loop_order)).expr.expand()
+    syms = {t: constant_symbol(t) for t in _CONSTANT_NAMES}
+    present = [t for t, z in syms.items() if z in expr.get_all_symbols()]
+    allowed = Constants.allowed(loop_order) if loop_order <= 4 else frozenset()
+    bad = [t for t in present if t not in allowed]
+    if bad:
+        raise InsertabilityError(f"{what}: the monomials {bad} are not admitted at order {loop_order} (C5, non-local)")
+    zero = Expression.num(0)
+    rational = expr
+    for z in syms.values():
+        rational = rational.replace(z, zero)
+    out = {RATIONAL: LocalFunctional(f.fields, rational)}
+    for t in present:
+        at1 = expr
+        for u, z in syms.items():
+            at1 = at1.replace(z, Expression.num(1) if u == t else zero)
+        out[t] = LocalFunctional.integrate(LocalFunctional(f.fields, at1) - out[RATIONAL])
+    return out
+
+
+def _check_stored_identities(store, model) -> None:
+    """C6 on stored data (GB 2.3, 2.7): for every ``L <= T - 1`` with ``E<L>`` stored, ``deltaS<L>_eta`` is stored and
+    ``E<L>[n] = -sum_{r-k=n} deltaS<L>_eta[(r, -k)]`` for every ``0 <= n <= T - L`` (a truncated or shifted ``E<L>``
+    fails here); with ``hatDelta<L>`` stored, ``Lambda<L>`` is stored (its tree part is C10 (b), :func:`check_class_
+    coverage` with ``trees``). Functional stores need ``model`` for the identity (certified zero test per channel; C5
+    on every B* coefficient)."""
+    T = store.target
+    names = {e.name: e for e in store}
+    plain = isinstance(store, PlainStore)
+    if not plain:
+        for e in store:
+            if _bstar_name(e.name) is not None:
+                for key, f in e.laurent.items():
+                    _unit_channels(f, e.loop_order, f"entry {e.name!r}, key {key}")
+    for L in range(1, T):
+        if f"hatDelta{L}" in names and f"Lambda{L}" not in names:
+            raise InsertabilityError(f"the store has hatDelta{L} but no Lambda{L} (its auxiliary keys, GB 2.7)")
+        E = names.get(f"E{L}")
+        if E is None:
+            continue
+        aux = names.get(f"deltaS{L}_eta")
+        if aux is None:
+            raise InsertabilityError(f"the store has E{L} but no deltaS{L}_eta (its auxiliary keys, GB 2.7)")
+        if not plain and model is None:
+            continue
+        for n in range(T - L + 1):
+            parts = [aux.coefficient(rk) for rk in aux.keys if rk[0] + rk[1] == n]
+            if plain:
+                total = COORDINATES.total([E.coefficient((n, 0)), *parts])
+                if not COORDINATES.is_zero(total):
+                    raise InsertabilityError(
+                        f"entry 'E{L}', key ({n}, 0): E{L}[{n}] + sum_(r-k={n}) deltaS{L}_eta[(r, -k)] = "
+                        f"{COORDINATES.describe(total)}, not zero (a truncated or shifted E{L}; C6, GB 2.3)"
+                    )
+                continue
+            total = E.coefficient(n, 0)
+            for f in parts:
+                total = LocalFunctional.integrate(total + f)
+            for t, g in _unit_channels(total, L, f"entry 'E{L}', key ({n}, 0)").items():
+                if not (g.is_zero() or is_zero(model, g)):
+                    raise InsertabilityError(
+                        f"entry 'E{L}', key ({n}, 0), channel {t!r}: E{L}[{n}] differs from -sum_(r-k={n}) "
+                        f"deltaS{L}_eta[(r, -k)] (a truncated or shifted E{L}; C6, GB 2.3)"
+                    )
+
+
+def check_insertable(
+    store: OrderStore | PlainStore,
+    target: int,
+    *,
+    structural: Iterable[StructuralZero] = (),
+    model=None,
+    witness: TagWitness | None = None,
+) -> None:
+    """S33 (DESIGN; GB 2.7, 2.9 C4, C5, C6, C11), on an :class:`~hepkit_renorm.store.OrderStore` or a
+    :class:`PlainStore`: the store can be inserted at ``target``. Refuses (:class:`InsertabilityError` naming entry and
+    key) a store whose recorded target is below ``target``; a missing ``hatDelta<L>`` for some ``L <= target - 1``; a
+    missing ``E<L>`` unless a valid :class:`StructuralZero` of order ``L`` stands for it (C10 (a'); an invalid one, one
+    on a class of ghost number other than 0, and any one when ``witness`` (a later C12 result) is not clean are
+    refused; whether its classes cover ``F^0_L`` is C10 (a), :func:`check_class_coverage`); a B* entry (by name) without
+    bookkeeping ``B``, with the wrong vertex flag or loop order; a B* vertex key other than ``(n, 0)`` or deeper than
+    ``n <= T - L`` (``T`` the recorded target); an auxiliary key outside ``1 <= k <= L``, ``r - k <= T - L``; a B* entry
+    of loop order ``>= T``; ``E<L>`` without ``deltaS<L>_eta`` or not equal to ``-sum_{r-k=n} deltaS<L>_eta`` at some
+    ``n`` (C6 on stored data; functional stores with ``model``), ``hatDelta<L>`` without ``Lambda<L>``; a constant
+    not admitted at the entry's order (C5, functional); a ``hatDelta<L>[(0, 0)]`` with a coordinate that is not
+    hatted (:func:`check_eta_evanescent`; plain: form ``e`` only); a ``DeltaS<L>`` with a key other than ``(0, 0)`` or
+    a coordinate that is not barred (plain: form ``b`` only; functional with ``model``: the full projection
+    :func:`hatted_part`; without: a hatted head)."""
+    if not isinstance(target, int) or target < 1:
+        raise ValueError(f"the target is an integer >= 1, got {target!r}")
+    if store.target < target:
+        raise InsertabilityError(
+            f"the store was written for target {store.target}; target {target} needs the remainders to depth n <= "
+            f"{target} - L and the auxiliary keys of that window: rebuild the orders L <= {target - 1} (GB 2.7)"
+        )
+    names = {e.name: e for e in store}
+    zeros = _valid_zeros(structural, InsertabilityError, store, witness)
+    for L in range(1, target):
+        if f"hatDelta{L}" not in names:
+            raise InsertabilityError(f"the store has no hatDelta{L}: target {target} inserts it (S33)")
+        if f"E{L}" not in names and L not in zeros:
+            raise InsertabilityError(
+                f"the store has no E{L} and no zero-by-structure record of it: target {target} inserts it (S33)"
+            )
+    _check_bstar_keys(store)
+    _check_stored_identities(store, model)
+    for e in store:
         if e.name.startswith("hatDelta"):
             _check_hat00(store, e)
     for e in store:
@@ -1564,16 +1996,45 @@ def check_insertable(
             if set(e.keys) != {(0, 0)}:
                 raise InsertabilityError(f"entry {e.name!r}: keys {list(e.keys)}; DeltaS<L> has the key (0, 0) only")
             if _deltas_hatted(store, e, model):
-                raise InsertabilityError(f"entry {e.name!r}, key (0, 0): a hatted coordinate (DeltaS<L> is barred)")
+                raise InsertabilityError(
+                    f"entry {e.name!r}, key (0, 0): a hatted coordinate (DeltaS<L> is barred; a full or hatted "
+                    "element is refused)"
+                )
 
 
-def _valid_zeros(structural: Iterable[StructuralZero], error: type) -> dict[int, StructuralZero]:
+def _class_ghost(store, cls: Sequence[str]) -> int | None:
+    """The ghost number of a class (``None`` on a plain store without ``ghost_numbers``)."""
+    if isinstance(store, PlainStore):
+        if not store.ghost_numbers:
+            return None
+        return sum(int(store.ghost_numbers[x]) for x in cls)
+    return sum(store.fields[x].ghost_number for x in cls)
+
+
+def _valid_zeros(
+    structural: Iterable[StructuralZero], error: type, store=None, witness: TagWitness | None = None
+) -> dict[int, StructuralZero]:
+    """The valid C10 (a') records by order; refuses (``error``) an invalid record (:meth:`StructuralZero.problem`),
+    two records of one order, a record on a class of ghost number other than 0 (when the store knows the ghost
+    numbers), and every record when ``witness`` (a C12 result of a later order) is not a clean :class:`TagWitness`."""
     zeros: dict[int, StructuralZero] = {}
     for z in structural:
-        if not z.valid:
+        problem = z.problem()
+        if problem is None and witness is not None:
+            if not isinstance(witness, TagWitness):
+                problem = f"the later C12 result is not a TagWitness ({witness!r})"
+            elif not witness.clean:
+                problem = f"withdrawn: a later C12 witness has violations: {'; '.join(witness.violations)}"
+        if problem is None and store is not None:
+            for c in z.classes:
+                g = _class_ghost(store, c)
+                if g is not None and g != 0:
+                    problem = f"the class {tuple(c)} has ghost number {g}, not 0 (E<L> is a ghost-number-0 entry)"
+                    break
+        if problem is not None:
             raise error(
                 f"order {z.order}: a zero-by-structure record of E{z.order} needs a passing admission check and a "
-                f"clean C12 witness (admission {z.admission}, C12 {z.witness}): refused (C10 (a'))"
+                f"clean C12 witness (admission, C12): {problem}: refused (C10 (a'))"
             )
         if z.order in zeros:
             raise error(f"order {z.order}: two zero-by-structure records of E{z.order}")
@@ -1583,9 +2044,10 @@ def _valid_zeros(structural: Iterable[StructuralZero], error: type) -> dict[int,
 
 def check_prefix(old: OrderStore | PlainStore, new: OrderStore | PlainStore, *, model=None) -> None:
     """C11 (GB 2.7, 2.9): ``new`` (rebuilt for a target ``>= old.target``) agrees with ``old`` on every key of the
-    certified window of ``old`` (an absent key is a zero), for every entry of ``old``; ``old`` itself holds only keys of
-    its window (:func:`check_insertable` at its own target). An :class:`~hepkit_renorm.store.OrderStore` needs
-    ``model`` (certified zero test). Raises :class:`InsertabilityError` naming the entry and the key."""
+    certified window of ``old`` (an absent key is a zero), for every entry of ``old``; both stores hold only keys of
+    their windows (the key checks of :func:`check_insertable` at their own targets: an uncertified key in ``old`` is
+    refused even when ``new`` carries it too). An :class:`~hepkit_renorm.store.OrderStore` needs ``model`` (certified
+    zero test). Raises :class:`InsertabilityError` naming the entry and the key."""
     if new.target < old.target:
         raise InsertabilityError(f"C11: the new store has target {new.target} < {old.target}")
     if type(old) is not type(new):
@@ -1593,6 +2055,11 @@ def check_prefix(old: OrderStore | PlainStore, new: OrderStore | PlainStore, *, 
     plain = isinstance(old, PlainStore)
     if not plain and model is None:
         raise ValueError("check_prefix on OrderStores needs the model (certified zero test)")
+    for which, st in (("old", old), ("new", new)):
+        try:
+            _check_bstar_keys(st, top=True)
+        except InsertabilityError as exc:
+            raise InsertabilityError(f"C11: the {which} store (target {st.target}): {exc}") from exc
     new_by = {e.name: e for e in new}
     T = old.target
     for e in old:
@@ -1670,6 +2137,7 @@ def check_class_coverage(
     brst=None,
     trees: Mapping[int, Mapping[int, Any]] | None = None,
     structural: Iterable[StructuralZero] = (),
+    witness: TagWitness | None = None,
 ) -> None:
     """C10 (GB 2.9, r2.1, r2.3) for every ``L <= T - 1`` (``T`` the store's target), on an
     :class:`~hepkit_renorm.store.OrderStore` or a :class:`PlainStore`. ``forest_classes[L][g]``: ``F^g_L``;
@@ -1681,10 +2149,12 @@ def check_class_coverage(
     recorded class of ``hatDelta<L>`` and every ``0 <= n <= T - L``, ``hatDelta<L>[n]`` minus its loop part (the
     stored ``Lambda<L>`` keys with ``r - k = n``) differs from the tree coefficient (hatted part for ``n = 0``), naming
     the key and the component; (c) a B* entry on a class with an antighost or auxiliary leg, and (with ``brst``) a
-    stored remainder that violates the ghost equation of a non-abelian factor after ``src_A -> src_A + d agh``."""
+    stored remainder that violates the ghost equation of a non-abelian factor after ``src_A -> src_A + d agh`` (a
+    guard of the shift only: module docstring). A C10 (a') record excuses classes of ``F^0_L`` only, never of ``F^1_L``
+    or ``T_L``; ``witness`` (a later C12 result) withdraws every record when it is not clean."""
     T = store.target
     recorded = store.remainder_classes
-    zeros = _valid_zeros(structural, ClassCoverageError)
+    zeros = _valid_zeros(structural, ClassCoverageError, store, witness)
     for L in range(1, T):
         f0 = {_canon(store, c) for c in forest_classes.get(L, {}).get(0, ())}
         f1 = {_canon(store, c) for c in forest_classes.get(L, {}).get(1, ())}
@@ -1720,6 +2190,14 @@ def check_class_coverage(
 
 def _check_tree_parts_plain(store: PlainStore, trees: Mapping[int, Mapping[int, Mapping[str, Fraction]]]) -> None:
     T = store.target
+    for L, per in sorted(trees.items()):
+        for n, v in sorted(per.items()):
+            unknown = sorted(set(v) - set(store.basis))
+            if unknown:
+                raise ClassCoverageError(
+                    f"order {L}, tree coefficient at eps^{n}: coordinates on elements {unknown} that the store's basis "
+                    "does not have (C10 (b))"
+                )
     names = {e.name: e for e in store}
     V = COORDINATES
     for L in range(1, T):
