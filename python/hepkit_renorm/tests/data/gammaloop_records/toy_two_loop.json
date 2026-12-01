@@ -1,0 +1,441 @@
+{
+ "provenance": {
+  "description": "The two graph records of the report's two-loop toy (sec:m-beyond) written by the GammaLoop binary of gl_cli at contract version 11 (field 'loops' in every record): graph (a) (two loops, the breaking insertion Delta_1 on the hatted bubble; id toy_2l_o2_0, loops 2) and the contact graph (c') (one loop, the order-1 remainder hatDelta1 = GC_HATDELTA1 khat^2; id toy_1l_o2_0, loops 1), both FeynKit-generated from the engine's toy model, and the toy's exact oracle values (per graph, keys of K_f T Rbar_eta G in the oracle's units, Euclidean measure exp(gamma_E eps) d^dk/pi^(d/2) per loop, squares read as Minkowski squares).",
+  "records": "binary gl-f4933b25fa91-clean-devoptim-ufo (S/gl_cli/GLB_READY at 2026-12-01 11:26 UTC; r3-cli f4933b25f), command (gl_cli post_gate.sh, 2026-12-01 11:26 UTC): run -c 'set global file S/gl_cli/probe/bmhv.toml; import model crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json; import graphs <the DOTs of gl_cli's test resources> -p toy -i graphs; renormalize -p toy -i graphs --records toy_num.jsonl --symbolic-couplings --record-level numerators'; copied unchanged from gl_cli's post-gate output post7/toy_num.jsonl (stage-E build cache, key gl_cli)",
+  "oracle": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_values.json of the engine line (branch engine, dce7e3e63; last changed in 881bb1450): keys graph_a, graph_c_prime, sum_physical, feynkit_graph_a_over_dot_graph_a copied unchanged; its own provenance: toy_nested.py and toy_two_loop.py of that directory (exact), verified by two independent exact computations. The physical sum pbar^2 (eta/(72 eps^2) - 5 eta/(432 eps)) is the number of GENERAL_BOOKKEEPING (Revision 2.3) and of the report's sec:m-beyond.",
+  "couplings": "graph (a)'s record is the oracle's graph (a) times GC_A GC_B GC_D GC_DELTA (oracle key feynkit_graph_a_over_dot_graph_a); the contact graph's vertex SU_HAT = phat^2 GC_HATDELTA1, and the oracle's remainder is khat^2/6 (uv_bmhv_toy.rs: 'the order-1 remainder hatDelta1 = gX khat^2/6'), so GC_HATDELTA1 = 1/6 with GC_A = GC_B = 1 in the package's units (the remainder's own loop factor is the package's, which T19's per-loop division of the one-loop record supplies).",
+  "computed_by": "swap_adapter fixing pass, 2026-12-01 (this file assembled from the two sources above, no value typed)"
+ },
+ "gammaloop_id": "gl-f4933b25fa91-clean-devoptim-ufo",
+ "records": {
+  "graph_a": {
+   "checks": {
+    "auxiliary_mass": false,
+    "float": false,
+    "logarithm": false,
+    "master_constant": false
+   },
+   "depth_margin": 0,
+   "elements": [
+    {
+     "ct_identifier": {
+      "external_pdg_set": [
+       -9103,
+       -9101,
+       9103,
+       9105
+      ],
+      "internal_pdg_set": [
+       9102,
+       9103,
+       9104,
+       9105
+      ],
+      "vertex_roles": [
+       "breaking",
+       "tree"
+      ]
+     },
+     "dod": -1,
+     "ghost_number": 1,
+     "loops": 1,
+     "prescription": null,
+     "support": [
+      2,
+      3,
+      5,
+      6
+     ],
+     "value": null,
+     "value_before_mass_identification": null
+    },
+    {
+     "ct_identifier": {
+      "external_pdg_set": [
+       -9103,
+       -9101,
+       9103,
+       9105
+      ],
+      "internal_pdg_set": [
+       9102,
+       9103,
+       9104,
+       9105
+      ],
+      "vertex_roles": [
+       "breaking",
+       "tree"
+      ]
+     },
+     "dod": -1,
+     "ghost_number": 1,
+     "loops": 1,
+     "prescription": null,
+     "support": [
+      2,
+      4,
+      5,
+      6
+     ],
+     "value": null,
+     "value_before_mass_identification": null
+    },
+    {
+     "ct_identifier": {
+      "external_pdg_set": [
+       9102,
+       9105
+      ],
+      "internal_pdg_set": [
+       9103
+      ],
+      "vertex_roles": [
+       "breaking",
+       "tree"
+      ]
+     },
+     "dod": 2,
+     "ghost_number": 1,
+     "loops": 1,
+     "prescription": "PolePart",
+     "support": [
+      3,
+      4
+     ],
+     "value": [
+      {
+       "k": 1,
+       "r": 0,
+       "value": "(𝑖/24)*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-2)"
+      },
+      {
+       "k": 1,
+       "r": 1,
+       "value": "(𝑖/48)*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-2)"
+      }
+     ],
+     "value_before_mass_identification": [
+      {
+       "k": 1,
+       "r": 0,
+       "value": "(𝑖/24)*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-2)"
+      },
+      {
+       "k": 1,
+       "r": 1,
+       "value": "(-𝑖/8)*UFO::{}::GC_D*UFO::{}::GC_DELTA*gammalooprs::{}::mUV^2*𝜋^(-2)+(𝑖/48)*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-2)+(𝑖/8)*UFO::{}::GC_D*UFO::{}::GC_DELTA*gammalooprs::{}::mUVexp^2*𝜋^(-2)"
+      }
+     ]
+    },
+    {
+     "ct_identifier": {
+      "external_pdg_set": [
+       -9101,
+       9105
+      ],
+      "internal_pdg_set": [
+       9102,
+       9103,
+       9104,
+       9105
+      ],
+      "vertex_roles": [
+       "breaking",
+       "tree"
+      ]
+     },
+     "dod": 1,
+     "ghost_number": 1,
+     "loops": 2,
+     "prescription": "PolePart",
+     "support": [
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "value": [
+      {
+       "k": 1,
+       "r": 0,
+       "value": "-1/13824*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-4)"
+      },
+      {
+       "k": 2,
+       "r": 0,
+       "value": "1/4608*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-4)"
+      },
+      {
+       "k": 1,
+       "r": 1,
+       "value": "-17/55296*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-4)"
+      },
+      {
+       "k": 2,
+       "r": 1,
+       "value": "1/9216*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-4)"
+      }
+     ],
+     "value_before_mass_identification": [
+      {
+       "k": 1,
+       "r": 0,
+       "value": "-1/13824*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-4)"
+      },
+      {
+       "k": 2,
+       "r": 0,
+       "value": "1/4608*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-4)"
+      },
+      {
+       "k": 1,
+       "r": 1,
+       "value": "-17/55296*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-4)"
+      },
+      {
+       "k": 2,
+       "r": 1,
+       "value": "1/9216*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-4)"
+      }
+     ]
+    }
+   ],
+   "gammaloop_id": "gl-f4933b25fa91-clean-devoptim-ufo",
+   "id": "toy_2l_o2_0",
+   "keys": [
+    {
+     "k": 1,
+     "r": 0,
+     "value": "-1/27648*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-4)"
+    },
+    {
+     "k": 2,
+     "r": 0,
+     "value": "1/9216*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-4)"
+    },
+    {
+     "k": 1,
+     "r": 1,
+     "value": "-17/110592*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-4)"
+    },
+    {
+     "k": 2,
+     "r": 1,
+     "value": "1/18432*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-4)"
+    }
+   ],
+   "keys_before_mass_identification": [
+    {
+     "k": 1,
+     "r": 0,
+     "value": "-1/27648*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-4)"
+    },
+    {
+     "k": 2,
+     "r": 0,
+     "value": "1/9216*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-4)"
+    },
+    {
+     "k": 1,
+     "r": 1,
+     "value": "-17/110592*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-4)"
+    },
+    {
+     "k": 2,
+     "r": 1,
+     "value": "1/18432*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_D*UFO::{}::GC_DELTA*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-4)"
+    }
+   ],
+   "legs": [
+    {
+     "edge": 0,
+     "flow": "sink",
+     "hedge": 0,
+     "momentum": 0,
+     "particle": "G",
+     "pdg": 9105
+    },
+    {
+     "edge": 1,
+     "flow": "source",
+     "hedge": 1,
+     "momentum": 1,
+     "particle": "E",
+     "pdg": 9101
+    }
+   ],
+   "loops": 2,
+   "lorentz_scheme": "bmhv",
+   "numerators_at_tag_zero": [
+    {
+     "support": [
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "value": "0"
+    },
+    {
+     "support": [
+      3,
+      4
+     ],
+     "value": "0"
+    },
+    {
+     "support": [
+      2,
+      3,
+      5,
+      6
+     ],
+     "value": "0"
+    },
+    {
+     "support": [
+      2,
+      4,
+      5,
+      6
+     ],
+     "value": "0"
+    }
+   ],
+   "record_level": "numerators",
+   "schema": "gammaloop.renormalize.record/1",
+   "status": "ok",
+   "symbolic_couplings": true
+  },
+  "graph_c_prime": {
+   "checks": {
+    "auxiliary_mass": false,
+    "float": false,
+    "logarithm": false,
+    "master_constant": false
+   },
+   "depth_margin": 0,
+   "elements": [
+    {
+     "ct_identifier": {
+      "external_pdg_set": [
+       -9101,
+       9105
+      ],
+      "internal_pdg_set": [
+       9102,
+       9104,
+       9105
+      ],
+      "vertex_roles": [
+       "breaking",
+       "tree"
+      ]
+     },
+     "dod": 1,
+     "ghost_number": 1,
+     "loops": 1,
+     "prescription": "PolePart",
+     "support": [
+      2,
+      3,
+      4
+     ],
+     "value": [
+      {
+       "k": 1,
+       "r": 0,
+       "value": "(-𝑖/96)*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_HATDELTA1*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-2)"
+      },
+      {
+       "k": 1,
+       "r": 1,
+       "value": "(𝑖/96)*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_HATDELTA1*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-2)"
+      }
+     ],
+     "value_before_mass_identification": [
+      {
+       "k": 1,
+       "r": 0,
+       "value": "(-𝑖/96)*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_HATDELTA1*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-2)"
+      },
+      {
+       "k": 1,
+       "r": 1,
+       "value": "(𝑖/96)*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_HATDELTA1*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-2)"
+      }
+     ]
+    }
+   ],
+   "gammaloop_id": "gl-f4933b25fa91-clean-devoptim-ufo",
+   "id": "toy_1l_o2_0",
+   "keys": [
+    {
+     "k": 1,
+     "r": 0,
+     "value": "(-𝑖/96)*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_HATDELTA1*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-2)"
+    },
+    {
+     "k": 1,
+     "r": 1,
+     "value": "(𝑖/96)*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_HATDELTA1*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-2)"
+    }
+   ],
+   "keys_before_mass_identification": [
+    {
+     "k": 1,
+     "r": 0,
+     "value": "(-𝑖/96)*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_HATDELTA1*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(UFO::{}::dh)))*𝜋^(-2)"
+    },
+    {
+     "k": 1,
+     "r": 1,
+     "value": "(𝑖/96)*UFO::{}::GC_A*UFO::{}::GC_B*UFO::{}::GC_HATDELTA1*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:p}::P(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))*𝜋^(-2)"
+    }
+   ],
+   "legs": [
+    {
+     "edge": 0,
+     "flow": "sink",
+     "hedge": 0,
+     "momentum": 0,
+     "particle": "G",
+     "pdg": 9105
+    },
+    {
+     "edge": 1,
+     "flow": "source",
+     "hedge": 1,
+     "momentum": 1,
+     "particle": "E",
+     "pdg": 9101
+    }
+   ],
+   "loops": 1,
+   "lorentz_scheme": "bmhv",
+   "numerators_at_tag_zero": [
+    {
+     "support": [
+      2,
+      3,
+      4
+     ],
+     "value": "0"
+    }
+   ],
+   "record_level": "numerators",
+   "schema": "gammaloop.renormalize.record/1",
+   "status": "ok",
+   "symbolic_couplings": true
+  }
+ },
+ "oracle": {
+  "graph_a": "pb2*(eta/(72*eps^2)-17*eta/(432*eps))+ph2*((1/36+eta/72)/eps^2-(1/108+17*eta/432)/eps)",
+  "graph_c_prime": "pb2*eta/(36*eps)+ph2*(eta-1)/(36*eps)",
+  "sum_physical": "pb2*(eta/(72*eps^2)-5*eta/(432*eps))",
+  "feynkit_graph_a_over_dot_graph_a": "GC_A*GC_B*GC_D*GC_DELTA"
+ }
+}
