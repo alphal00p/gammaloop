@@ -966,7 +966,7 @@ def _render_raw(model_json: str, dot: str) -> str:
     # two ImPrEd passes (the second continues from the first), as in the HepKIT DOT-rendering example
     settings = lp.RenderSettings(layouts=lp.LayoutSettings(seed=1, impred_steps=300, impred_spacing=2.4).then(
         impred_steps=300, impred_spacing=2.4))
-    return diagram.render(config=settings, style=hep.DiagramStyle(show_particle=True)).snapshot().to_svg()
+    return diagram.render(config=settings, style=hep.DiagramStyle(show_particle=True)).to_svg()
 
 
 def _font_size(svg_width: float) -> float:
