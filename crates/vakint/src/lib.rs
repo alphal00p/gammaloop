@@ -2617,8 +2617,14 @@ pub const DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS: f64 = 2.0;
 /// ([`VakintSettings::rustred_p_sweep`]): the solver for keys the p tables do
 /// not cover. One sweep reduces the weighted sums of one top topology, one
 /// right-hand side per channel (spectator), exactly in `d`, onto the masters
-/// of the p library. Every value is certified.
+/// of the p library. A sweep vakint runs itself certifies every value; a
+/// campaign result is used only if it records a certificate for every value,
+/// unless [`Self::accept_uncertified`] is on.
+///
+/// The struct is `non_exhaustive`: start from [`Default`] and set the fields,
+/// so that a later field does not break the caller.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct RustRedPSweepSettings {
     pub policy: RustRedPSweepPolicy,
     /// The estimated cost (RustRed's estimate of the WHOLE exact result; it is
