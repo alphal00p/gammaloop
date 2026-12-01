@@ -13,9 +13,11 @@
 //!
 //! A memory budget, when set, is a bound on the peak: every request carries a
 //! reserve (its expected peak growth: a fixed `request_memory_bytes`, or an
-//! estimate from the size of its inputs), and a request is started only while
-//! the resident memory plus the reserves of every request in flight plus its
-//! own stays within the budget. The resident memory already holds what the
+//! estimate from the size of its inputs and its threads, since a request's
+//! peak grows with its threads), and a request is started only while the
+//! resident memory plus the reserves of every request in flight plus its own
+//! (at one thread) stays within the budget; the threads it gets are then
+//! lowered, from the request holding the most, until the reserves fit. The resident memory already holds what the
 //! requests in flight have grown so far, so this counts them twice and errs on
 //! the safe side: the peak stays within the budget as long as no request
 //! outgrows its reserve and nothing else in the process grows. A request that
@@ -74,10 +76,15 @@ pub struct PRequestConcurrency {
     /// does is not stopped, and the peak exceeds the budget by its excess.
     pub memory_budget_bytes: u64,
     /// Bytes reserved per input entry of a request (its `(key, coefficient)`
-    /// rows over every basis) when `request_memory_bytes` is `0`; `0` takes
+    /// rows over every basis) at one RustRed thread, when
+    /// `request_memory_bytes` is `0`; `0` takes
     /// [`DEFAULT_REQUEST_MEMORY_PER_INPUT_BYTES`]. A request's reserve is at
     /// least [`MIN_REQUEST_MEMORY_BYTES`].
     pub request_memory_per_input_bytes: u64,
+    /// Bytes reserved in addition per input entry and per RustRed thread of
+    /// the request beyond the first (a request's peak grows with its
+    /// threads); `0` takes [`DEFAULT_REQUEST_MEMORY_PER_INPUT_THREAD_BYTES`].
+    pub request_memory_per_input_thread_bytes: u64,
     /// The same reserve for every request in bytes; `0` (the default)
     /// estimates each request's reserve from its inputs
     /// (`request_memory_per_input_bytes`).
@@ -109,6 +116,7 @@ impl PRequestConcurrency {
             threads_per_request: 0,
             memory_budget_bytes: 0,
             request_memory_per_input_bytes: 0,
+            request_memory_per_input_thread_bytes: 0,
             request_memory_bytes: 0,
             capture_readers: 0,
         }
@@ -141,10 +149,13 @@ impl PRequestConcurrency {
         }
     }
 
-    /// The same with `bytes` reserved per input entry of a request.
-    pub const fn with_request_memory_per_input(self, bytes: u64) -> Self {
+    /// The same with `bytes` reserved per input entry of a request at one
+    /// thread and `thread_bytes` more per entry and thread beyond the first
+    /// (`0`: the defaults).
+    pub const fn with_request_memory_per_input(self, bytes: u64, thread_bytes: u64) -> Self {
         Self {
             request_memory_per_input_bytes: bytes,
+            request_memory_per_input_thread_bytes: thread_bytes,
             ..self
         }
     }
@@ -170,10 +181,18 @@ impl PRequestConcurrency {
 /// capped.
 pub const MAX_AUTO_THREADS_PER_REQUEST: usize = 32;
 
-/// The default reserve per input entry of a request: the largest growth
-/// measured per input entry on the four-loop requests of two hard five-loop
-/// buckets was 7.6 kB (3 to 7.6 kB on the requests above 100,000 entries).
-pub const DEFAULT_REQUEST_MEMORY_PER_INPUT_BYTES: u64 = 8 << 10;
+/// The default reserve per input entry of a request at one thread: on the
+/// four-loop requests of two hard five-loop buckets the growth at one thread
+/// was 1.0 to 2.4 kB per input entry (requests above a million entries; the
+/// largest, 12.9 million entries, 2.4 kB).
+pub const DEFAULT_REQUEST_MEMORY_PER_INPUT_BYTES: u64 = 3 << 10;
+
+/// The default reserve per input entry and per thread beyond the first: the
+/// peak of a request grows with its threads (its replay runs on all of them);
+/// measured 0.06 to 0.24 kB per entry and thread on the largest requests of
+/// the same buckets (the largest: 28 GiB at one thread, about 73 GiB at 14
+/// and 93 GiB at 23).
+pub const DEFAULT_REQUEST_MEMORY_PER_INPUT_THREAD_BYTES: u64 = 320;
 
 /// The smallest reserve of a request (its thread, workspace and pool).
 pub const MIN_REQUEST_MEMORY_BYTES: u64 = 64 << 20;
@@ -191,26 +210,62 @@ pub(crate) struct Plan {
 }
 
 /// The memory budget of a plan: the budget, a fixed reserve or the reserve
-/// per input entry.
+/// per input entry (at one thread, and per thread beyond the first).
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 struct MemoryPlan {
     budget: u64,
     fixed: Option<u64>,
     per_input: u64,
+    per_input_thread: u64,
 }
 
 impl Plan {
-    /// The reserve of a request with `entries` input entries; 0 without a
-    /// budget.
-    fn reserve(&self, entries: u64) -> u64 {
+    /// The reserve of a request with `entries` input entries on `threads`
+    /// RustRed threads; 0 without a budget.
+    fn reserve(&self, entries: u64, threads: usize) -> u64 {
         match self.memory {
             None => 0,
             Some(MemoryPlan {
                 fixed: Some(fixed), ..
             }) => fixed,
-            Some(MemoryPlan { per_input, .. }) => entries
-                .saturating_mul(per_input)
-                .max(MIN_REQUEST_MEMORY_BYTES),
+            Some(MemoryPlan {
+                per_input,
+                per_input_thread,
+                ..
+            }) => {
+                let per_entry = per_input.saturating_add(
+                    per_input_thread.saturating_mul(threads.saturating_sub(1) as u64),
+                );
+                entries
+                    .saturating_mul(per_entry)
+                    .max(MIN_REQUEST_MEMORY_BYTES)
+            }
+        }
+    }
+
+    /// Lower the `threads` of the requests `round` (their input `entries`) one
+    /// at a time, from the request holding the most (ties: the larger
+    /// reserve), until their reserves fit in `room` bytes or each has one
+    /// thread; nothing without a budget or with a fixed reserve.
+    fn fit_threads(&self, round: &[usize], threads: &mut [usize], entries: &[u64], room: u64) {
+        if !matches!(self.memory, Some(MemoryPlan { fixed: None, .. })) {
+            return;
+        }
+        let total = |threads: &[usize]| -> u64 {
+            round
+                .iter()
+                .zip(threads)
+                .map(|(&index, &threads)| self.reserve(entries[index], threads))
+                .fold(0u64, u64::saturating_add)
+        };
+        while total(threads) > room {
+            let Some(at) = (0..round.len())
+                .filter(|&at| threads[at] > 1)
+                .max_by_key(|&at| (threads[at], entries[round[at]]))
+            else {
+                break;
+            };
+            threads[at] -= 1;
         }
     }
 }
@@ -247,6 +302,11 @@ fn plan_for(concurrency: PRequestConcurrency, n_cores: usize, jobs: usize) -> Op
             concurrency.request_memory_per_input_bytes
         } else {
             DEFAULT_REQUEST_MEMORY_PER_INPUT_BYTES
+        },
+        per_input_thread: if concurrency.request_memory_per_input_thread_bytes > 0 {
+            concurrency.request_memory_per_input_thread_bytes
+        } else {
+            DEFAULT_REQUEST_MEMORY_PER_INPUT_THREAD_BYTES
         },
     });
     Some(Plan {
@@ -475,10 +535,14 @@ pub(crate) fn run<T: Send>(
     let jobs = costs.len();
     let mut pending: Vec<usize> = (0..jobs).collect();
     pending.sort_by_key(|&index| (std::cmp::Reverse(costs[index]), index));
-    let reserves: Vec<u64> = (0..jobs)
-        .map(|index| plan.reserve(entries.get(index).copied().unwrap_or(0)))
+    let entries: Vec<u64> = (0..jobs)
+        .map(|index| entries.get(index).copied().unwrap_or(0))
         .collect();
-    let smallest_reserve = reserves.iter().copied().min().unwrap_or(0);
+    // The reserve of each request at one thread decides who may start; the
+    // threads it then gets are lowered until its reserve fits.
+    let least_reserves: Vec<u64> = entries.iter().map(|&n| plan.reserve(n, 1)).collect();
+    let smallest_reserve = least_reserves.iter().copied().min().unwrap_or(0);
+    let mut reserves = vec![0u64; jobs];
     let mut remaining: u128 = costs.iter().map(|&cost| u128::from(cost)).sum();
     let budget = ResourceBudget::capture_current();
     let request = crate::Cancellation::current();
@@ -542,13 +606,13 @@ pub(crate) fn run<T: Send>(
                             || resident
                                 .saturating_add(reserved)
                                 .saturating_add(round_reserve)
-                                .saturating_add(reserves[index])
+                                .saturating_add(least_reserves[index])
                                 <= memory.budget
                     }
                     _ => true,
                 };
                 if fits {
-                    round_reserve += reserves[index];
+                    round_reserve += least_reserves[index];
                     round.push(pending.remove(position));
                     continue;
                 }
@@ -571,7 +635,7 @@ pub(crate) fn run<T: Send>(
                 }
                 position += 1;
             }
-            let split = split_threads(
+            let mut split = split_threads(
                 &round,
                 costs,
                 free_threads,
@@ -579,10 +643,17 @@ pub(crate) fn run<T: Send>(
                 remaining,
                 plan.fixed_threads,
             );
+            if let (Some(memory), Some(resident)) = (plan.memory, resident) {
+                let room = memory
+                    .budget
+                    .saturating_sub(resident.saturating_add(reserved));
+                plan.fit_threads(&round, &mut split, &entries, room);
+            }
             for (&index, &threads) in round.iter().zip(&split) {
                 in_flight += 1;
                 threads_in_use += threads;
                 threads_of[index] = threads;
+                reserves[index] = plan.reserve(entries[index], threads);
                 flying.push(index);
                 reserved += reserves[index];
                 peak_in_flight = peak_in_flight.max(in_flight);
@@ -986,6 +1057,49 @@ mod tests {
     }
 
     #[test]
+    fn threads_are_lowered_until_the_reserves_fit() {
+        const GIB: u64 = 1 << 30;
+        // A reserve of t GiB on t threads for a million entries.
+        let plan = plan_for(
+            PRequestConcurrency::in_flight(4)
+                .with_memory_budget(100 * GIB, 0)
+                .with_request_memory_per_input(1 << 10, 1 << 10),
+            32,
+            10,
+        )
+        .unwrap();
+        let entries = [1 << 20, 1 << 20, 1 << 19];
+        assert_eq!(plan.reserve(entries[0], 1), GIB);
+        assert_eq!(plan.reserve(entries[0], 5), 5 * GIB);
+        let mut threads = vec![16];
+        plan.fit_threads(&[0], &mut threads, &entries, 4 * GIB + GIB / 2);
+        assert_eq!(threads, vec![4]);
+        // Two requests: threads taken from the one holding the most.
+        let mut threads = vec![16, 16];
+        plan.fit_threads(&[0, 1], &mut threads, &entries, 8 * GIB);
+        assert_eq!(threads, vec![4, 4]);
+        // Not even one thread each fits: one each (the reserve rule admitted
+        // them, a lone request always runs).
+        let mut threads = vec![8, 8];
+        plan.fit_threads(&[0, 1], &mut threads, &entries, GIB);
+        assert_eq!(threads, vec![1, 1]);
+        // Enough room: unchanged.
+        let mut threads = vec![20, 6];
+        plan.fit_threads(&[0, 2], &mut threads, &entries, 64 * GIB);
+        assert_eq!(threads, vec![20, 6]);
+        // A fixed reserve does not depend on the threads.
+        let fixed = plan_for(
+            PRequestConcurrency::in_flight(4).with_memory_budget(100 * GIB, 2 * GIB),
+            32,
+            10,
+        )
+        .unwrap();
+        let mut threads = vec![16];
+        fixed.fit_threads(&[0], &mut threads, &entries, GIB);
+        assert_eq!(threads, vec![16]);
+    }
+
+    #[test]
     fn requests_take_an_explicit_arithmetic_worker_count_at_most() {
         let settings = crate::VakintSettings {
             n_cores: 16,
@@ -1120,7 +1234,7 @@ mod tests {
         let plan = plan_for(
             PRequestConcurrency::in_flight(4)
                 .with_memory_budget(budget, 0)
-                .with_request_memory_per_input(1 << 20),
+                .with_request_memory_per_input(1 << 20, 0),
             4,
             10,
         )

@@ -671,11 +671,16 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
   all threads by its part of the remaining cost), the requests started when no other can start sharing every free
   thread; `threads_per_request = T` fixes `T` (then `in flight × T ≤ n_cores`). An ordered weight arithmetic with a
   fixed worker count gets at most the request's threads. A memory budget `memory_budget_bytes` bounds the peak: every
-  request carries a reserve, `request_memory_bytes` when set, else `request_memory_per_input_bytes` (default 8 KiB,
-  the largest growth measured per input entry at four loops was 7.6 kB) times its input entries, at least 64 MiB; a
-  request starts only while the resident memory plus the reserves of every request in flight and its own stay within
-  the budget (the resident memory already holds the growth of the requests in flight, so this errs on the safe
-  side); while the largest waiting request does not fit, smaller ones that fit start. The peak stays within the
+  request carries a reserve, `request_memory_bytes` when set, else its input entries (the `(key, coefficient)` rows
+  over every basis) times `request_memory_per_input_bytes` (default 3 KiB) plus `request_memory_per_input_thread_bytes`
+  (default 320 B) per RustRed thread beyond the first, at least 64 MiB: a request's peak grows with its threads (its
+  replay runs on all of them). Measured on the four-loop requests of two hard five-loop buckets: 1.0 to 2.4 kB per
+  entry at one thread, 0.06 to 0.24 kB more per entry and thread (the largest request, 12.9 million entries: 28 GiB
+  at one thread, about 73 GiB at 14 and 93 GiB at 23). A request starts only while the resident memory plus the
+  reserves of every request in flight and its own at one thread stay within the budget, and the threads it gets are
+  then lowered, from the request holding the most, until the reserves fit (the resident memory already holds the
+  growth of the requests in flight, so this errs on the safe side); while the largest waiting request does not fit,
+  smaller ones that fit start. The peak stays within the
   budget as long as no request outgrows its reserve and nothing else in the process grows. A request that outgrows its
   reserve is neither stopped nor slowed: the peak then exceeds the budget by what the requests in flight grew beyond
   their reserves (the trace below records each request's reserve and the resident memory during it; inputs whose
@@ -701,8 +706,8 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
   appends one JSON line per concurrent request (start, end, threads, reserve, calling-thread CPU, resident memory),
   one per call (requests held back by the memory budget, peak reserves) and one per merge (mode, shards, wall, push
   and finish seconds): diagnostics only. `stage_bucket` exposes the setting as `--requests-in-flight K
-  [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R | --request-memory-per-input-kib P]]
-  [--capture-readers C]`.
+  [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R | --request-memory-per-input-kib P
+  [--request-memory-per-input-thread-kib Q]]] [--capture-readers C]`.
 - The result is `(εG(1,1))^-L Σ c·I_M(x)` at `Q² = 1` (plan convention C3), which is exactly `reduced =
   (-1)^(Σa+r)·C_G`: the part's Wick sign `(-1)^(Σa+r)` belongs to the Forcer path only and is never applied again.
   Terms are rendered as `Σ coefficient(d = 4-2ε) · Π PGamma(m)^e · (1 | PMaster(name))` (convention C4), where
