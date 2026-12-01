@@ -21,7 +21,8 @@ A JSON document (or the same as a mapping)::
                  "superficial_degree": ..., "legs": [...], "vertices": [...], "propagators": [...],
                  "keys": {"r,k": {<structure>: {"re": "<rational>", "im": "<rational>"}, ...}, ...},
                  "transcendental": {<monomial>: {"r,k": {...}}, ...}}, ...],
-     "provenance": {...}}
+     "conventions": {"units": "<text>", ...},
+     "provenance": {"command": "<text>", "package_commit": "<commit>", "<source>_sha256": "<sha256>", ...}}
 
 ``keys`` are the data of one graph in the units of its own loop number (:mod:`hepkit_renorm.laurent`):
 ``K_f T G = (i/(16 pi^2))^L sum c[r, k] eta^r / eps^k`` (for a forest-form record, ``G`` includes its forest:
@@ -41,7 +42,13 @@ Checks on the records (when they are read)
   served values): for a bookkeeping-B record without exact finite parts, a pole key ``k >= 1`` may carry only the
   monomials of :meth:`Constants.allowed <hepkit_renorm.laurent.Constants.allowed>` at every recorded order; a record
   that does not is refused (:class:`~hepkit_renorm.laurent.NonLocalReadout`, naming the graph).
-* One record per graph; known structures; ``1 <= loops <=`` the highest recorded order.
+* One record per graph; known structures; ``1 <= loops <=`` the highest recorded order; a graph's ``class`` is the
+  list of the fields of its ``legs`` (checked again when the graph is served).
+* **Metadata.** ``conventions`` names the units (``units``, a non-empty text); ``provenance`` names the command that
+  made the records, the commit of the package it ran on (``package_commit``, at least seven hexadecimal digits) and
+  at least one source by its SHA-256 (a key ``<source>_sha256``, 64 hexadecimal digits). Records without them are
+  refused: a served number must say where it comes from.
+* Every refusal of this reading is :class:`MalformedRecords` (a ``ValueError``), apart from C1.
 
 What is served (and refused)
 ----------------------------
@@ -57,7 +64,8 @@ What is served (and refused)
   canonical form, parsed, minus the graph's expression expands to zero. A dummy label inside a vertex value would
   therefore make an equal value look different and refuse the graph (the safe side); the recorded graphs have none.
 * :meth:`evaluate` refuses (:class:`UnrecordedSetting`) a fingerprinter of another model or whose value of a recorded
-  parameter differs from the record, and samples of another class or leg order.
+  parameter differs from the record, and samples of another class or leg order; a record whose ``class`` no longer
+  matches its legs (changed after reading) is refused there and in :meth:`prepare` (:class:`MalformedRecords`).
 * :meth:`supports` is ``True`` exactly when :meth:`prepare` would serve the graph under the request (the checks that
   need the model, the Wick sign and the degree, are left to :meth:`prepare`).
 
@@ -86,12 +94,23 @@ from .graphs import ExternalEnd, GraphRecord
 from .laurent import Constants, Laurent, NonLocalReadout
 from .spec import Model
 
-__all__ = ["FORMAT", "NotRecorded", "RecordedLaurentBackend", "UnrecordedGraph", "UnrecordedSetting"]
+__all__ = [
+    "FORMAT",
+    "MalformedRecords",
+    "NotRecorded",
+    "RecordedLaurentBackend",
+    "UnrecordedGraph",
+    "UnrecordedSetting",
+]
 
 FORMAT = "hepkit_renorm recorded Laurent data, version 1"
 """The format string of the records this module reads."""
 
 _METRICS = ("g", "gbar", "ghat")
+
+
+class MalformedRecords(ValueError):
+    """Records that cannot be served as they are written (module docstring, "Checks on the records")."""
 
 
 class NotRecorded(BookkeepingError):
@@ -120,6 +139,39 @@ def _same(recorded: str, actual: Expression) -> bool:
     return (Expression.parse(recorded) - actual).expand() == Expression.num(0)
 
 
+_HEX = frozenset("0123456789abcdef")
+
+
+def _hexadecimal(text: object, length: int) -> bool:
+    return isinstance(text, str) and len(text) >= length and set(text[:length]) <= _HEX
+
+
+def _check_metadata(records: Mapping) -> None:
+    """The conventions and provenance blocks (module docstring, "Metadata")."""
+    conventions = records.get("conventions")
+    if not isinstance(conventions, Mapping) or not str(conventions.get("units", "")).strip():
+        raise MalformedRecords("the records have no conventions block with their units ('conventions': {'units': ...})")
+    prov = records.get("provenance")
+    if not isinstance(prov, Mapping):
+        raise MalformedRecords("the records have no provenance block")
+    if not str(prov.get("command", "")).strip():
+        raise MalformedRecords("the provenance names no command that made the records")
+    if not _hexadecimal(prov.get("package_commit"), 7):
+        raise MalformedRecords(f"the provenance names no package commit: {prov.get('package_commit')!r}")
+    hashes = {k: v for k, v in prov.items() if k.endswith("_sha256")}
+    if not hashes or not all(_hexadecimal(v, 64) and len(v) == 64 for v in hashes.values()):
+        raise MalformedRecords(f"the provenance names no source by its SHA-256 (64 hexadecimal digits): {hashes}")
+
+
+def _check_class(doc: Mapping) -> None:
+    """A graph's ``class`` is the list of the fields of its legs."""
+    fields = [leg["field"] for leg in doc["legs"]]
+    if list(doc["class"]) != fields:
+        raise MalformedRecords(
+            f"graph {doc.get('name')!r}: its class {list(doc['class'])} is not the fields of its legs {fields}"
+        )
+
+
 @dataclass(frozen=True)
 class _Record:
     """One graph of the records, with its keys as complex rationals per structure."""
@@ -144,21 +196,21 @@ def _coefficients(name: str, per_key: Mapping, structures: Mapping, exact: bool)
     for text, per in per_key.items():
         r, k = _parse_key(text)
         if r < 0:
-            raise ValueError(f"graph {name!r}: key {text} has a negative power of eta")
+            raise MalformedRecords(f"graph {name!r}: key {text} has a negative power of eta")
         if not exact and k < 1:
-            raise ValueError(
+            raise MalformedRecords(
                 f"graph {name!r}: key {text} is a finite key, but the records have no exact finite parts "
                 "(exact: false): the support of the keys must be pole keys k >= 1"
             )
         entry = {}
         for s, value in per.items():
             if s not in structures:
-                raise ValueError(f"graph {name!r}: key {text}: unknown structure {s!r}")
+                raise MalformedRecords(f"graph {name!r}: key {text}: unknown structure {s!r}")
             re, im = _fraction(value.get("re", "0")), _fraction(value.get("im", "0"))
             if re or im:
                 entry[s] = (re, im)
         if not entry:
-            raise ValueError(
+            raise MalformedRecords(
                 f"graph {name!r}: key {text} is listed with a zero coefficient (the support lists only non-zero keys)"
             )
         out[(r, k)] = entry
@@ -174,7 +226,8 @@ class RecordedLaurentBackend(LoopBackend):
         if not isinstance(records, Mapping):
             records = json.loads(Path(records).read_text())
         if records.get("format") != FORMAT:
-            raise ValueError(f"not a record file of this format: {records.get('format')!r} (expected {FORMAT!r})")
+            raise MalformedRecords(f"not a record file of this format: {records.get('format')!r} (expected {FORMAT!r})")
+        _check_metadata(records)
         self.records = records
         self.digest = hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()
         req = records["request"]
@@ -184,7 +237,7 @@ class RecordedLaurentBackend(LoopBackend):
         self.per_element_records = bool(req.get("records", False))
         self.form = req.get("form", "")
         if not self.orders or self.bookkeeping not in ("A", "B"):
-            raise ValueError("the records name no order or no bookkeeping 'A' / 'B'")
+            raise MalformedRecords("the records name no order or no bookkeeping 'A' / 'B'")
         self.model_name = records["model"]
         self.parameters = {name: _fraction(v) for name, v in records.get("parameters", {}).items()}
         self.structures = dict(records["structures"])
@@ -194,7 +247,7 @@ class RecordedLaurentBackend(LoopBackend):
                 or len(spec.get("fields", ())) != 2
                 or spec.get("derivatives") not in (0, 1)
             ):
-                raise ValueError(f"structure {s!r}: only metric(mu, nu) X d_mu d_nu Y forms are read: {spec}")
+                raise MalformedRecords(f"structure {s!r}: only metric(mu, nu) X d_mu d_nu Y forms are read: {spec}")
         self.capabilities = Capabilities(max(self.orders), frozenset({self.bookkeeping}), self.exact)
         self._records: list[_Record] = []
         seen = set()
@@ -202,7 +255,8 @@ class RecordedLaurentBackend(LoopBackend):
             name = doc["name"]
             loops = int(doc["loops"])
             if not 1 <= loops <= max(self.orders):
-                raise ValueError(f"graph {name!r}: {loops} loops, outside 1..{max(self.orders)}")
+                raise MalformedRecords(f"graph {name!r}: {loops} loops, outside 1..{max(self.orders)}")
+            _check_class(doc)
             keys = _coefficients(name, doc.get("keys", {}), self.structures, self.exact)
             trans = {
                 t: _coefficients(name, per, self.structures, self.exact)
@@ -211,10 +265,10 @@ class RecordedLaurentBackend(LoopBackend):
             self._check_c1(name, trans)
             ident = (name, tuple(doc["class"]), json.dumps(doc["vertices"], sort_keys=True))
             if ident in seen:
-                raise ValueError(f"graph {name!r} of class {doc['class']} is recorded twice")
+                raise MalformedRecords(f"graph {name!r} of class {doc['class']} is recorded twice")
             seen.add(ident)
             self._records.append(_Record(index, doc, loops, keys, trans))
-        self._functionals: dict[tuple[int, str], LocalFunctional] = {}
+        self._functionals: dict[tuple[str, str], tuple[object, LocalFunctional]] = {}
 
     def _check_c1(self, name: str, trans: Mapping) -> None:
         """Check C1 on a record (module docstring)."""
@@ -332,6 +386,7 @@ class RecordedLaurentBackend(LoopBackend):
             )
         why = []
         for rec in candidates:
+            _check_class(rec.doc)
             diff = self._differences(graph, rec.doc)
             if model is not None and not diff:
                 table = model.fields
@@ -362,17 +417,17 @@ class RecordedLaurentBackend(LoopBackend):
         return PreparedGraph(graph, rec.loops, graph.superficial_degree(model.fields), 0, rec)
 
     def _functional(self, model: Model, name: str) -> LocalFunctional:
-        key = (id(model.fields), name)
-        if key not in self._functionals:
-            spec = self.structures[name]
-            x, y = spec["fields"]
-            mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
-            occ = [Occurrence(x), Occurrence(y)]
-            occ[spec["derivatives"]] = Occurrence(occ[spec["derivatives"]].field, (), (mu, nu))
-            self._functionals[key] = LocalFunctional.integrate(
-                Density.monomial(model.fields, tn.HEADS[spec["metric"]](mu, nu), *occ)
-            )
-        return self._functionals[key]
+        cached = self._functionals.get((model.name, name))
+        if cached is not None and cached[0] is model.fields:
+            return cached[1]
+        spec = self.structures[name]
+        x, y = spec["fields"]
+        mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
+        occ = [Occurrence(x), Occurrence(y)]
+        occ[spec["derivatives"]] = Occurrence(occ[spec["derivatives"]].field, (), (mu, nu))
+        functional = LocalFunctional.integrate(Density.monomial(model.fields, tn.HEADS[spec["metric"]](mu, nu), *occ))
+        self._functionals[(model.name, name)] = (model.fields, functional)  # holds the table: its identity is checked
+        return functional
 
     def _check_point(self, fp: Fingerprinter) -> None:
         if fp.model.name != self.model_name:
@@ -394,6 +449,7 @@ class RecordedLaurentBackend(LoopBackend):
         if not isinstance(rec, _Record) or self._records[rec.index] is not rec:
             raise ValueError("the prepared graph was not prepared by this back-end")
         fp = fingerprinter
+        _check_class(rec.doc)
         self._check_point(fp)
         legs = [(leg.field, leg.momentum) for leg in samples.legs]
         if legs != [(r["field"], r["momentum"]) for r in rec.doc["legs"]]:
