@@ -16,7 +16,11 @@ internal-parameter form. Checks: the physical file has no remainder (rules, oper
 equals ``i V`` of the store coefficient key by key ``(r, e)`` (eta-polynomials included; fingerprints, ``D = 6``); the
 couplings of the insertion model are recomputed from its parameters alone with the tag identified; the auxiliary
 entry is in the extension only; both forms have equal vertex functions; the refusals (a B* operator with an explicit
-``d``, a key outside the window of the target, the tag inside a store coefficient).
+``d``, a key outside the window of the target, a B* entry without a target above its order, the tag inside a store
+coefficient). After the review: a ``d`` inside a pole coefficient (re-expanded into the keys, ``b_d`` of it written
+from every key), a finite part of the singular entry refused, a ``b_d`` entry that is not ``b_d`` of its source
+refused, a non-hermitian ghost-number-0 entry refused, the bytes of the parameter form independent of the process
+history.
 """
 
 from __future__ import annotations
@@ -25,7 +29,12 @@ import dataclasses
 import gzip
 import itertools
 import json
+import os
+import re
+import subprocess
+import sys
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -43,9 +52,10 @@ from written_model_support import (
 
 from hepkit_renorm import tensors as tn
 from hepkit_renorm.bases import all_order_basis
+from hepkit_renorm.brst import BRST
 from hepkit_renorm.fingerprint import Fingerprinter
 from hepkit_renorm.functional import Density, LocalFunctional
-from hepkit_renorm.orders import feynman_gauge
+from hepkit_renorm.orders import feynman_gauge, loop_factor, prune
 from hepkit_renorm.output import WriterError, WriterOptions, component_samples, insertion_model, write_model
 from hepkit_renorm.rules import is_vertex_class, vertex_rule
 from hepkit_renorm.store import EVANESCENT_TAG, OrderStore, Role, StoreEntry
@@ -147,19 +157,27 @@ def hk():
 
 
 # ---------------------------------------------------------------------------------------------- readers
-def _tag_powers(expr: Expression) -> dict[int, Expression]:
-    """``{r: c_r}`` of a polynomial ``sum_r c_r eta^r``."""
+EPS = S("test_output_orders::eps")
+
+
+def _powers(expr: Expression, x: Expression) -> dict[int, Expression]:
+    """``{r: c_r}`` of a Laurent polynomial ``sum_r c_r x^r``."""
     out: dict[int, Expression] = {}
     expr = expr.expand()
     for term in list(expr) if expr.get_type() == AtomType.Add else [] if expr == Expression.num(0) else [expr]:
         r = 0
         for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
-            if fa == EVANESCENT_TAG:
+            if fa == x:
                 r = 1
-            elif fa.get_type() == AtomType.Pow and next(iter(fa)) == EVANESCENT_TAG:
+            elif fa.get_type() == AtomType.Pow and next(iter(fa)) == x:
                 r = int(list(fa)[1].to_canonical_string())
-        out[r] = out.get(r, Expression.num(0)) + (term / EVANESCENT_TAG**r).expand()
+        out[r] = out.get(r, Expression.num(0)) + (term / x**r).expand()
     return out
+
+
+def _tag_powers(expr: Expression) -> dict[int, Expression]:
+    """``{r: c_r}`` of a polynomial ``sum_r c_r eta^r``."""
+    return _powers(expr, EVANESCENT_TAG)
 
 
 def parameters_of(sm, written) -> dict[str, Expression]:
@@ -174,8 +192,9 @@ def parameters_of(sm, written) -> dict[str, Expression]:
 
 def keyed_vertex_check(sm, store, written, params, *, dimension: int = 6, samples: int = 2, numbers=()):
     """Every vertex group (store entry, leg class) of a written file against ``i V`` of the store, key by key
-    ``(r, e)`` (the ``eps^e`` term of the Laurent blocks, split by powers of the tag), at every component choice;
-    a component without written rules must vanish. Returns ``(counts, failures)``."""
+    ``(r, e)`` (the ``eps^e`` term of the Laurent blocks, split by powers of the tag; a ``d`` in a store coefficient
+    re-expanded as ``4 - 2 eps`` into the keys), at every component choice; a component without written rules must
+    vanish. Returns ``(counts, failures)``."""
     doc = written.data
     table = sm.fields
     subs = [(sm.gauge_fixing.xi, Expression.num(v)) for v in feynman_gauge(sm).values()]
@@ -199,12 +218,14 @@ def keyed_vertex_check(sm, store, written, params, *, dimension: int = 6, sample
         if entry.role is Role.TREE:
             classes = [c for c in classes if is_vertex_class(table, c)]
         for cls in classes:
-            expected = {}
-            for key in entry.keys:
-                value = vertex_rule(entry.coefficient(key), tuple(cls), readable, eliminate=None).value
+            expected: dict[tuple[int, int], Expression] = {}
+            for r, e in entry.keys:
+                value = vertex_rule(entry.coefficient((r, e)), tuple(cls), readable, eliminate=None).value
                 for a, b in subs:
                     value = value.replace(a, b)
-                expected[key] = (tn.I * value).expand()
+                value = (tn.I * value).replace(tn.d, 4 - 2 * EPS)
+                for k, c in _powers(value, EPS).items():
+                    expected[(r, e + k)] = expected.get((r, e + k), Expression.num(0)) + c
             legs = fp.legs(cls)
             for choice in itertools.product(*(sorted(choices_of[f]) for f in cls)):
                 if any(
@@ -216,7 +237,7 @@ def keyed_vertex_check(sm, store, written, params, *, dimension: int = 6, sample
                 csmp = component_samples(fp, cls, choice, samples, salt=3)
                 rsmp = reduced_samples(sm, fp.samples(list(cls), samples, salt=3), choice)
                 got: dict[tuple[int, int], Expression] = {}
-                for e in sorted({k[1] for k in entry.keys} | {-2, -1, 0, 1}):
+                for e in sorted({k[1] for k in expected} | {-2, -1, 0, 1}):
                     w = written_vertex(doc, rules, leg_labels(sm, legs), params, e) if rules else Expression.num(0)
                     for r, c in _tag_powers(w).items():
                         got[(r, e)] = c
@@ -274,7 +295,11 @@ def test_auxiliary_entry_only_in_the_extension(files, store):
         assert not [v for v in d["vertex_rules"] if v["operator"] == "Lambda2"]
         aux = d["extensions"]["hepkit_renorm"]["auxiliary"]["Lambda2"]
         assert aux["role"] == "breaking" and aux["bookkeeping"] == "B" and aux["loop_order"] == 2
-        assert aux["laurent"] == store.entry("Lambda2").to_dict()["laurent"]
+        # the coefficients, keys spelt as in the order store, are the store's (canonical density strings)
+        lam = store.entry("Lambda2")
+        assert set(aux["laurent"]) == set(lam.to_dict()["laurent"]) == {"1,-1", "2,-1"}
+        for text, key in (("1,-1", (1, -1)), ("2,-1", (2, -1))):
+            assert LocalFunctional(lam.fields, Expression.parse(aux["laurent"][text])) == lam.coefficient(key)
         if written.options.coefficient_parameters:
             keys = {k for table in aux["coefficients"].values() for k in table}
             assert keys == {"t1em1", "t2em1"}
@@ -444,13 +469,29 @@ def test_keys_outside_the_window_are_refused(sm, store, bases):
     with pytest.raises(WriterError, match="E2.*window"):
         insertion_model(sm, bad, options(sm, bases, False))
     lam = store.entry("Lambda2")
-    aux = OrderStore(sm.fields, target=3)
-    for e in store:
-        if e.name in ("S0", "Delta1"):
-            aux.add(e)
-    aux.add(StoreEntry("Lambda2", 2, Role.BREAKING, {(3, -1): lam.coefficient((1, -1))}, "", "B", vertex=False))
-    with pytest.raises(WriterError, match="Lambda2.*window"):
-        write_model(sm, aux, options(sm, bases, False))
+    # auxiliary keys (r, -k): r - k <= T - L = 1 and 1 <= k <= L = 2, each condition alone
+    for key in ((3, -1), (0, -3), (1, 0)):
+        aux = OrderStore(sm.fields, target=3)
+        for e in store:
+            if e.name in ("S0", "Delta1"):
+                aux.add(e)
+        aux.add(StoreEntry("Lambda2", 2, Role.BREAKING, {key: lam.coefficient((1, -1))}, "", "B", vertex=False))
+        with pytest.raises(WriterError, match="Lambda2: keys " + re.escape(f"[{key}]") + " outside the window"):
+            write_model(sm, aux, options(sm, bases, False))
+
+
+def test_bstar_entries_need_a_target_above_their_order(sm, store, bases):
+    """A B* entry (remainder or auxiliary) of loop order ``L`` exists only for a store target ``T > L``."""
+    for name in ("E2", "Lambda2"):
+        low = OrderStore(sm.fields, target=2)
+        for e in store:
+            if e.name in ("S0", "Delta1"):
+                low.add(e)
+        entry = store.entry(name)
+        key = (0, 0) if name == "E2" else (1, -1)
+        low.add(StoreEntry(name, 2, entry.role, {key: entry.coefficient(key)}, "", "B", vertex=entry.vertex))
+        with pytest.raises(WriterError, match=rf"{name}: a bookkeeping-B\* entry of loop order 2 .* target is 2"):
+            insertion_model(sm, low, options(sm, bases, False))
 
 
 def test_complete_basis_rules_option(sm, store, bases):
@@ -547,3 +588,148 @@ def test_a_stored_decomposition_must_equal_the_writers(sm, store, bases, files):
     wrong[key][alpha] = wrong[key][alpha] * 2
     with pytest.raises(WriterError, match=f"deltaS2.*{alpha}"):
         write_model(sm, with_coefficients(wrong), options(sm, bases, True))
+
+
+# ---------------------------------------------------------------------------------------------- after the review
+def _base_store(sm, store, target: int = 2) -> OrderStore:
+    out = OrderStore(sm.fields, target=target)
+    for e in store:
+        if e.name in ("S0", "Delta1"):
+            out.add(e)
+    return out
+
+
+def _b_d(sm, f: LocalFunctional, order: int = 2) -> LocalFunctional:
+    """``b_d f`` of a coefficient of loop order ``order`` as the order step stores it (classes that cancel removed, in
+    loop-factor units)."""
+    image = BRST(sm).b_d(LocalFunctional.integrate(f.scale(loop_factor(-order))))
+    return LocalFunctional.integrate(prune(sm, LocalFunctional.integrate(image)).scale(loop_factor(order)))
+
+
+def test_d_in_a_pole_coefficient_is_re_expanded_with_its_b_d(sm, one_family, store, bases):
+    """The store allows ``d`` in a coefficient (the writer re-expands ``d = 4 - 2 eps``). A ``deltaS2`` stored at
+    ``(0, -2)`` as ``(d/4) X`` is ``X/eps^2 - X/(2 eps)``: its ``b_d`` entry, stored at ``(0, -2)`` only, is written in
+    the parameter form from every re-expanded key of ``deltaS2`` (the ``eps^-1`` piece of ``b_d`` included); both forms
+    give the store's vertex functions key by key, re-expanded, and the parameters of ``deltaS2`` are poles only."""
+    gg = _restrict(one_family.entry("deltaS1").coefficient(-1), G0[0])
+    pole = LocalFunctional.integrate(gg.scale(LOOP * 3 * tn.d / 4))
+    small = _base_store(sm, store)
+    small.add(StoreEntry("deltaS2", 2, Role.CT_SINGULAR, {-2: pole}))
+    small.add(StoreEntry("bd_deltaS2", 2, Role.BREAKING, {-2: _b_d(sm, pole)}, "", "A"))
+    for parameters in (False, True):
+        written = write_model(sm, small, options(sm, bases, parameters))
+        params = parameters_of(sm, written) if parameters else file_parameters(sm, written.data, written.reverse_map)
+        counts, failures = keyed_vertex_check(sm, small, written, params)
+        assert failures == [], (parameters, failures[:5])
+        assert counts["nonzero"] > 0
+        bd_rules = [v for v in written.data["vertex_rules"] if v["operator"] == "bd_deltaS2"]
+        couplings = {c["name"]: c for c in written.data["couplings"]}
+        powers = {
+            p for v in bd_rules for row in v["couplings"] for c in row if c for p in couplings[c]["laurent"]["terms"]
+        }
+        assert {"-2", "-1"} <= powers, powers
+        if parameters:
+            names = [p["name"] for p in written.data["parameters"] if p["name"].startswith("C2__")]
+            assert names and {n.split("__")[2] for n in names} == {"em2", "em1"}, names
+
+
+def test_a_finite_part_of_the_singular_entry_is_refused(sm, one_family, store, bases):
+    """``deltaS2`` stored at ``(0, -1)`` as ``(d/4) X`` has a finite part ``-X/2`` once ``d`` is re-expanded. The
+    parameter form gives ``deltaS<l>`` the pole keys of ``C<l>`` and ``DeltaS<l>`` the others (``C2__<alpha>__e0``):
+    refused, naming the entry and the key, with and without ``DeltaS2`` (no collision of parameter names); today's
+    form writes it."""
+    gg = _restrict(one_family.entry("deltaS1").coefficient(-1), G0[0])
+    finite = _restrict(one_family.entry("DeltaS1").coefficient(0), G0[0])
+    for with_finite in (False, True):
+        small = _base_store(sm, store)
+        small.add(
+            StoreEntry("deltaS2", 2, Role.CT_SINGULAR, {-1: LocalFunctional.integrate(gg.scale(LOOP * tn.d / 4))})
+        )
+        if with_finite:
+            small.add(StoreEntry("DeltaS2", 2, Role.CT_FINITE, {0: LocalFunctional.integrate(finite.scale(LOOP))}))
+        write_model(sm, small, options(sm, bases, False))
+        with pytest.raises(WriterError, match=r"deltaS2: keys \[\(0, 0\)\] after d = 4 - 2 eps is re-expanded"):
+            write_model(sm, small, options(sm, bases, True))
+
+
+def test_a_b_d_entry_that_is_not_b_d_of_its_source_is_refused(sm, store, bases):
+    """The rules of ``bd_deltaS2`` are written from the parameters of ``deltaS2``: a stored ``bd_deltaS2`` that is not
+    ``b_d deltaS2`` (here twice it) is refused naming the entry; ``b_d deltaS2`` itself is accepted and gives the
+    store's vertex functions with the marker ``BDPOLE`` on every rule."""
+    source = store.entry("deltaS2")
+    for factor in (1, 2):
+        small = _base_store(sm, store)
+        small.add(source)
+        bd = {key: LocalFunctional.integrate(_b_d(sm, source.coefficient(key)).scale(factor)) for key in source.keys}
+        small.add(StoreEntry("bd_deltaS2", 2, Role.BREAKING, bd, "", "A"))
+        if factor == 2:
+            with pytest.raises(
+                WriterError, match="bd_deltaS2: the coefficient of eta.0 eps.-2 .* not that of b_d deltaS2"
+            ):
+                write_model(sm, small, options(sm, bases, True))
+            continue
+        written = write_model(sm, small, options(sm, bases, True))
+        _, failures = keyed_vertex_check(sm, small, written, parameters_of(sm, written))
+        assert failures == []
+        rules = [v for v in written.data["vertex_rules"] if v["operator"] == "bd_deltaS2"]
+        assert rules and all(dict(written.reverse_map.vertex(v["name"]).orders).get("BDPOLE") == 1 for v in rules)
+
+
+def test_a_non_hermitian_ghost_zero_entry_is_refused(sm, one_family, store, bases):
+    """The parameter form writes real coordinates and hermitian ``"self"`` matrices at ghost number 0: an entry that is
+    not hermitian (``(1 + i) X`` on the gluon two-point class) is refused, naming the entry, the class and its
+    operators; today's form writes it as stored."""
+    gg = _restrict(one_family.entry("deltaS1").coefficient(-1), G0[0])
+    small = _base_store(sm, store)
+    small.add(StoreEntry("deltaS2", 2, Role.CT_SINGULAR, {-1: LocalFunctional.integrate(gg.scale(LOOP * (1 + tn.I)))}))
+    write_model(sm, small, options(sm, bases, False))
+    with pytest.raises(WriterError, match=r"deltaS2, key \(0, -1\): the coefficient is not hermitian .*G_G_b1"):
+        write_model(sm, small, options(sm, bases, True))
+
+
+_HISTORY = """
+import gzip, hashlib, sys
+from hepkit_renorm import builtin_model
+from hepkit_renorm.bases import all_order_basis
+history = sys.argv[1]
+if history == "toy first":
+    all_order_basis(builtin_model("toy_flavour"), 0)
+sm = builtin_model("sm_one_family")
+if history == "tree first":
+    from hepkit_renorm.brst import BRST
+    from hepkit_renorm.orders import feynman_gauge
+    from hepkit_renorm.output import WriterOptions, tree_model
+    tree_model(sm, WriterOptions(schema="v2", substitutions=feynman_gauge(sm)), brst=BRST(sm))
+from conftest import DATA
+from test_output_orders import order_two_store
+from hepkit_renorm.orders import feynman_gauge
+from hepkit_renorm.output import WriterOptions, insertion_model
+from hepkit_renorm.store import OrderStore
+store = order_two_store(sm, OrderStore.from_json(sm, gzip.open(DATA / "sm_one_family_store.json.gz").read().decode()))
+bases = {
+    0: all_order_basis(sm, 0, classes=[("G", "G"), ("Q", "Qbar"), ("G", "Q", "Qbar")]),
+    1: all_order_basis(sm, 1, classes=[("gh_G", "Q", "Qbar")]),
+}
+opt = WriterOptions(schema="v2", substitutions=feynman_gauge(sm), coefficient_parameters=True, bases=bases)
+text = insertion_model(sm, store, opt).json_string()
+print(hashlib.sha256(text.encode()).hexdigest())
+"""
+
+
+def test_parameter_form_does_not_depend_on_the_process_history():
+    """The insertion model of the synthetic store in the parameter form (with the classes ``Q Qbar`` and ``G Q Qbar``,
+    whose basis definitions carry two Kronecker deltas, and the auxiliary ``Lambda2``) has the same bytes written in a
+    fresh process, after the version-2 tree model (which changes Symbolica's symbol order and, with it, the dummy
+    labels of the canonical densities) and after the toy's all-order basis: the basis definitions and origins and the
+    auxiliary coefficients are printed with history-independent labels."""
+    tests = Path(__file__).parent
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(tests.parent), str(tests)]))
+    runs = [
+        subprocess.Popen(
+            [sys.executable, "-c", _HISTORY, history], cwd=tests.parent, env=env, text=True, stdout=subprocess.PIPE
+        )
+        for history in ("fresh", "tree first", "toy first")
+    ]
+    digests = [run.communicate()[0].strip().splitlines()[-1] for run in runs]
+    assert all(run.returncode == 0 for run in runs)
+    assert len(set(digests)) == 1, digests
