@@ -70,15 +70,19 @@ archive. The notebook host uses Maturin to write wheel metadata and packs
 the prepared native library with the Python package. On x86_64 Linux the
 CLI, Python module, notebook host wheel and all Nextest groups use the
 static producers. A revision-scoped job realizes compiler units shared
-across archives and products before their consumer jobs start. Linux WASM
-and the publication prebuild keep their existing Crane inputs.
+across archives and products before their consumer jobs start. The snapshot
+fixture runs before Pages so it can populate their shared documentation
+inputs. Linux WASM retains its cross-target Crane archives.
 
-Workspace Clippy runs Cargo with `--all-targets --no-deps -- --deny warnings`.
-The committed graph omits that workspace-wide lint context. The pinned
-planner reports Cargo `doc` and `doctest` units as unsupported. Clippy,
-Rustdoc, doctests and the documentation site check retain their Crane
-inputs. The licensed documentation commands run outside the Nix sandbox
-through their existing launchers.
+Workspace Clippy follows Cargo's `--all-targets --no-deps -- --deny warnings` invocation.
+On x86_64 Linux the committed graph supplies the workspace Clippy and
+Rustdoc checks, the doctest compiler inputs, and the compiled documentation
+tools. The graph exporter adds Rustdoc plans to the Cargo unit graph. Product
+Rustdoc renders each crate separately and merges the search and source indexes
+once per product. Native launchers run licensed doctests and documentation
+commands outside the Nix sandbox. Hestia runs its separately profiled
+documentation watch suite in one Cargo derivation. Other platforms retain
+the Crane inputs.
 
 == Current source boundaries and archive merges
 

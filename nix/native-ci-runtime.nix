@@ -5,10 +5,18 @@
   buildPhaseCargoCommand,
   postPatch ? "",
   environment ? {},
-}: let
+  disallowedRequisites ? [],
+}:
+assert pkgs.lib.assertMsg (
+  !(environment ? SYMBOLICA_LICENSE || environment ? SYMBOLICA_LICENSE_SIGNED)
+) "Native CI runtime licenses must come from the invoking user's environment"; let
   inherit (pkgs) lib;
 in pkgs.writeShellApplication {
   name = pname;
+  derivationArgs = lib.optionalAttrs (disallowedRequisites != []) {
+    inherit disallowedRequisites;
+    disallowedReferences = disallowedRequisites;
+  };
   runtimeInputs = [pkgs.coreutils pkgs.findutils] ++ nativeBuildInputs;
   text = ''
     set +x

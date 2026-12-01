@@ -10,12 +10,14 @@ def main():
     recipe = json.loads(Path(os.environ["unitRecipePath"]).read_text())
     package = recipe["package"]
     unit = recipe["unit"]
-    source = Path(recipe["source"])
     build_top = Path(os.environ.get("NIX_BUILD_TOP", "/build"))
     mode = unit["mode"]
     rustdoc = mode in {"doc", "doctest"}
-    if mode == "doctest":
-        source = Path(os.environ["GAMMALOOP_WORKSPACE_ROOT"])
+    source = Path(
+        os.environ["GAMMALOOP_WORKSPACE_ROOT"]
+        if mode == "doctest"
+        else recipe["source"]
+    )
     directory = source / (package["directory"] or "")
     env = (
         os.environ
@@ -134,9 +136,10 @@ def main():
                     # Cargo generates one HTML root per product. Tell each
                     # independent Rustdoc invocation which local roots exist.
                     for crate in html_settings["crates"]:
-                        crate_dir = html / crate
-                        crate_dir.mkdir(parents=True)
-                        (crate_dir / "index.html").touch()
+                        if crate != env["CARGO_CRATE_NAME"]:
+                            crate_dir = html / crate
+                            crate_dir.mkdir(parents=True, exist_ok=True)
+                            (crate_dir / "index.html").touch()
         else:
             command.extend(
                 [
@@ -150,7 +153,11 @@ def main():
         if unit.get("action") == "clippy":
             command[0] = recipe["clippy"]
             command.extend([*unit["lints"], "--deny=warnings"])
-            env["CLIPPY_CONF_DIR"] = recipe["clippyConfigDir"]
+            config_dir = recipe["clippyConfigDir"]
+            if config_dir is not None and not any(
+                (directory / name).is_file() for name in ("clippy.toml", ".clippy.toml")
+            ):
+                env["CLIPPY_CONF_DIR"] = config_dir
         if package["source"] is not None:
             command.append("--cap-lints=allow")
         if unit["kind"] == ["bin"]:

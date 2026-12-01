@@ -317,13 +317,16 @@
       ${nextestContextualTestBinaryAttr "python-api" "gammaloop-integration-tests"} = [
         (nextestContextualTestDependencyAttr "python-api" "gammaloop-integration-tests")
       ];
-      "checks.${system}.gammaloop-check" = ["packages.${system}.cargoCheckArtifacts"];
+      "checks.${system}.gammaloop-check" =
+        if useStaticCargoDyndrv then [] else ["packages.${system}.cargoCheckArtifacts"];
       "checks.${system}.gammaloop-clippy" =
         if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.cargoCheckArtifacts"];
       "checks.${system}.gammaloop-doc" =
         if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.cargoCheckArtifacts"];
       "packages.${system}.alphal00p-docs-pages" =
-        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.alphal00p-docs-cargo-artifacts"];
+        if useStaticCargoDyndrv
+        then ["packages.${system}.alphal00p-docs-snapshot-fixture"]
+        else ["packages.${system}.alphal00p-docs-cargo-artifacts"];
       "packages.${system}.alphal00p-docs-snapshot-fixture" =
         if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.alphal00p-docs-cargo-artifacts"];
       "packages.${system}.alphal00p-docs-cargo-artifacts" = [

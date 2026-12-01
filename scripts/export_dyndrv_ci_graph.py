@@ -86,11 +86,28 @@ def checked_test_roots(graph):
         elif unit["profile"]["panic"] == "unwind":
             tests.add(index)
     for indices in macros.values():
-        _, test = sorted(
-            indices, key=lambda i: (len(graph["units"][i]["dependencies"]), i)
-        )
-        tests.add(test)
+        if len(indices) == 2:
+            _, test = sorted(
+                indices, key=lambda i: (len(graph["units"][i]["dependencies"]), i)
+            )
+            tests.add(test)
     return tests
+
+
+def check_root_groups(graph):
+    groups = {}
+    for index in graph["roots"]:
+        unit = graph["units"][index]
+        target = unit["target"]
+        key = (
+            unit["pkg_id"],
+            target["name"],
+            tuple(target["kind"]),
+            unit["platform"],
+            tuple(unit["features"]),
+        )
+        groups.setdefault(key, []).append(index)
+    return groups
 
 
 def manifest_lints(manifest, workspace_manifest):
@@ -112,7 +129,7 @@ def manifest_lints(manifest, workspace_manifest):
     return [flag for _, flag in sorted(flags)]
 
 
-def rustdoc_plan(unit):
+def rustdoc_plan(unit, version):
     target = unit["target"]
     return {
         "dependencyArtifact": "rlib" if unit["mode"] == "doctest" else "metadata",
@@ -121,6 +138,8 @@ def rustdoc_plan(unit):
             f"--crate-name={target['name'].replace('-', '_')}",
             f"--edition={target['edition']}",
             *(f"--crate-type={kind}" for kind in target["crate_types"]),
+            *(["--crate-version", version] if unit["mode"] == "doc" else []),
+            *(["--document-private-items"] if target["kind"] == ["bin"] else []),
             *(
                 arg
                 for feature in unit["features"]
@@ -163,7 +182,7 @@ def collect_context(
         plan = planned["plan"]
         mode = unit["mode"]
         if mode in {"doc", "doctest"}:
-            plan = rustdoc_plan(unit)
+            plan = rustdoc_plan(unit, package["version"])
         if plan is None and mode != "run-custom-build":
             raise ValueError(f"{name}: {package_key} {mode}: {planned['unsupported']}")
         if mode == "check":
@@ -310,12 +329,29 @@ def export_graph(cargo, dyndrv, host, profile, contexts):
                     },
                     cwd=context_root,
                 )
-                if len(probe["roots"]) != len(graph["roots"]):
-                    raise ValueError("panic probe changed the Clippy root count")
-                test_checks = checked_test_roots(probe)
-                for unit in probe["units"]:
-                    unit["profile"]["panic"] = "unwind"
-                graph = probe
+                # Use the original check graph so ordinary and test-harness
+                # checks share the same workspace dependency metadata.
+                original_groups = check_root_groups(graph)
+                probe_groups = check_root_groups(probe)
+                if original_groups.keys() != probe_groups.keys():
+                    raise ValueError("panic probe changed the Clippy targets")
+                probe_tests = checked_test_roots(probe)
+                for key, indices in original_groups.items():
+                    probed = probe_groups[key]
+                    if len(indices) != len(probed):
+                        raise ValueError("panic probe changed the Clippy root count")
+                    # With a common panic strategy, Cargo sorts a target's
+                    # ordinary check before its test-harness check.
+                    test_count = sum(index in probe_tests for index in probed)
+                    test_checks.update(indices[len(indices) - test_count :])
+                if any(
+                    dep["index"] in test_checks
+                    for unit in graph["units"]
+                    for dep in unit["dependencies"]
+                ):
+                    raise ValueError(
+                        "Clippy harness check selected as dependency metadata"
+                    )
 
             if name == "workspace-clippy":
                 # Cargo schedules these as dependencies rather than roots, but

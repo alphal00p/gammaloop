@@ -36,7 +36,7 @@
       "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "packages.x86_64-linux.alphal00p-docs-pages" = [
-      "packages.x86_64-linux.dyndrv-ci-shared-units"
+      "packages.x86_64-linux.alphal00p-docs-snapshot-fixture"
     ];
     "packages.x86_64-linux.alphal00p-docs-snapshot-fixture" = [
       "packages.x86_64-linux.dyndrv-ci-shared-units"

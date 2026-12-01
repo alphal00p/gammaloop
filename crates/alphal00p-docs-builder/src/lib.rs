@@ -766,6 +766,7 @@ impl SiteBuilder {
             root,
             rendered_svgs: OnceLock::new(),
             prebuilt_catalog_exporter: env::var_os("ALPHAL00P_DOCS_CATALOG_EXPORTER")
+                .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             documented_commit: None,
             documented_timestamp: None,
@@ -3083,7 +3084,9 @@ impl SiteBuilder {
             cache_mode == RustdocCacheMode::Disabled || persistent_target_root.is_some(),
             "Rustdoc caching requires a persistent target"
         );
-        let prebuilt = env::var_os("ALPHAL00P_DOCS_PREBUILT_RUSTDOC").is_some();
+        let prebuilt = env::var_os("ALPHAL00P_DOCS_PREBUILT_RUSTDOC")
+            .filter(|v| !v.is_empty())
+            .is_some();
         let target_root = self.root.join("target");
         fs::create_dir_all(&target_root)?;
         let temporary_target;

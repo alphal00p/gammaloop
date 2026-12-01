@@ -10,6 +10,7 @@
   nonCargoBuildSources,
   symbolicaRenderData,
   staticDocs,
+  cargoVendorDir,
   ciArgs,
   ciCargoProfile,
   nativeCargoArtifacts,
@@ -82,17 +83,12 @@ let
       (workspaceRoot + "/crates/linnet-py/examples/native-loader.js")
     ];
   };
-  notebookRuntimeLock = pkgs.fetchurl {
-    url = "https://wasm.marimo.app/pyodide-lock.json?v=0.25.1&pyodide=v314.0.0";
-    hash = "sha256-WYu6E1MKQ3B2FesJJH5csJu/W/m1C/nJ9E1xT0YUdgc=";
-  };
+  notebookRuntimeLock = ./notebook-runtime-lock.json;
   notebookStdlib = pkgs.fetchurl {
     url = "https://cdn.jsdelivr.net/pyodide/v314.0.0/full/python_stdlib.zip";
     hash = "sha256-EhXNI5onDBOj7LGoTIS3syQbr36n9UYV8A15/2nIJ4c=";
   };
-  # Keep the pinned lock available to pure scheduling evaluation. The
-  # runtime still uses the same fixed-output download as the wheel exporter.
-  notebookRuntimePackages = (builtins.fromJSON (builtins.readFile ./notebook-runtime-lock.json)).packages;
+  notebookRuntimePackages = (builtins.fromJSON (builtins.readFile notebookRuntimeLock)).packages;
   notebookRuntimeClosure = builtins.genericClosure {
     startSet = map (key: { inherit key; }) [
       "micropip"
@@ -654,7 +650,9 @@ let
   watchCheck = craneLib.mkCargoDerivation (
     watchArgs
     // {
-      cargoArtifacts = watchCargoArtifacts;
+      # Hestia runs this watch-feature suite without a native Crane archive
+      # producer on the static backend. Keep the checks in one Cargo build.
+      cargoArtifacts = if staticDocs != null then null else watchCargoArtifacts;
       doNotLinkInheritedArtifacts = true;
       doInstallCargoArtifacts = false;
       postPatch = workspaceMissingCargoTargetsScript;
@@ -789,6 +787,7 @@ let
   mkDocsRuntime = args:
     if staticDocs == null then mkCargoRuntime args else mkNativeCiRuntime {
       inherit (args) pname src buildPhaseCargoCommand;
+      disallowedRequisites = [cargoVendorDir];
       nativeBuildInputs = args.nativeBuildInputs ++ [ pkgs.bash pkgs.gnugrep pkgs.gnused ];
       postPatch = if args.src == documentationSrc then stageDocumentationWasm else "";
       environment =

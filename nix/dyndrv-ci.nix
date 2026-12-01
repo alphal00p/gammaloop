@@ -56,6 +56,13 @@
     done
     exec ${rustdoc} "''${args[@]}"
   '';
+  rustdocInWorkspace = pkgs.writeShellScript "dyndrv-ci-rustdoc-in-workspace" ''
+    # Rustdoc uses the input filename verbatim in source page descriptions.
+    cd "$docWorkspace"
+    input="''${1#"$docWorkspace"/}"
+    shift
+    exec ${rustdocWithBuildScript} "$input" "$@"
+  '';
   targetEnvironments = lib.genAttrs ["" graph.host] (target:
     pkgs.runCommand "dyndrv-cargo-target-environment" {} ''
       ${driver.TARGET_ENV} ${rustc} ${lib.escapeShellArg target} "$out"
@@ -76,7 +83,7 @@
   unitFor = key: unit: rustdocHtml: let
     package = graph.packages.${unit.package};
     isScript = unit.mode == "run-custom-build";
-    source = sourceForUnit unit package;
+    source = if unit.mode == "doctest" then null else sourceForUnit unit package;
     direct = map (edge: {key = builtins.elemAt edge 1;}) unit.dependencies;
     linkClosure = builtins.genericClosure {
       startSet = direct;
@@ -114,14 +121,15 @@
       # Insta resolves file!() relative to the runner's relocated workspace.
       rustflags =
         lib.splitString " " rustFlags
-        ++ [
+        ++ lib.optionals (source != null) [
           (if package.directory != null
            then "--remap-path-prefix=${source}/="
            else "--remap-path-prefix=${source}=/cargo/${package.name}-${package.version}")
         ];
       cargo = "${toolchain}/bin/cargo";
       rustdoc =
-        if lib.elem unit.mode ["doc" "doctest"]
+        if unit.mode == "doc" then toString rustdocInWorkspace
+        else if unit.mode == "doctest"
           && lib.any (edge: graph.units.${builtins.elemAt edge 1}.mode == "run-custom-build") unit.dependencies
         then toString rustdocWithBuildScript
         else rustdoc;
@@ -150,18 +158,10 @@
         else map ({key}: describe key) linkClosure;
     } // lib.optionalAttrs ((unit.action or null) == "clippy") {
       clippy = "${toolchain}/bin/clippy-driver";
-      clippyConfigDir = toString clippyConfigSources;
+      clippyConfigDir = if clippyConfigSources == null then null else toString clippyConfigSources;
     } // lib.optionalAttrs (rustdocHtml != null) {
       inherit rustdocHtml;
     };
-    sharedRustdoc = pkgs.writeShellScript "dyndrv-rustdoc-shared-files" ''
-      exec ${recipe.rustdoc} \
-        --extend-css ${rustdocHtml.css} --html-before-content ${rustdocHtml.header} \
-        -D rustdoc::broken_intra_doc_links -D rustdoc::invalid_html_tags -D rustdoc::bare_urls "$@"
-    '';
-    sharedRustdocRecipe = pkgs.writeText "dyndrv-rustdoc-shared-files.json" (builtins.toJSON (
-      builtins.removeAttrs recipe ["rustdocHtml"] // { rustdoc = toString sharedRustdoc; }
-    ));
     # Cargo defines CARGO_BIN_EXE for integration targets during check even
     # though the unit graph omits the executable dependencies it adds to test.
     checkedBinaryEnvironment = lib.optionals (
@@ -175,6 +175,7 @@
   in
     if unit.mode == "doctest" then runner else
     pkgs.runCommand "dyndrv-${package.name}-${package.version}-${unit.mode}-${identity key}" (environment
+      // lib.optionalAttrs (unit.mode == "doc") { docWorkspace = toString source; }
       // {
         outputs =
           if isScript
@@ -197,11 +198,6 @@
             );
           inherit (unit) target kind mode features;
           packageName = package.name;
-        } // lib.optionalAttrs (rustdocHtml != null) {
-          renderShared = pkgs.writeShellScript "dyndrv-rustdoc-shared-${package.name}" ''
-            export unitRecipePath=${sharedRustdocRecipe}
-            exec ${pkgs.python313}/bin/python3 ${../scripts/build_dyndrv_ci_unit.py}
-          '';
         };
       }) ''
       ${lib.optionalString (checkedBinaryEnvironment != []) "env ${lib.escapeShellArgs checkedBinaryEnvironment} "}python3 ${../scripts/build_dyndrv_ci_unit.py}
