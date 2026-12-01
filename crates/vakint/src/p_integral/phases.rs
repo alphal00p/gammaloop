@@ -37,3 +37,54 @@ pub(crate) fn time<T>(name: &str, work: impl FnOnce() -> T) -> T {
     end(name, started);
     value
 }
+
+/// The size of an expression at a phase boundary (`VAKINT_P_PHASES=1`):
+/// `vakint-phase-info <name> terms=<top-level summands> bytes=<atom bytes>
+/// dots=<distinct dot products> vectors=<distinct momenta>` on stderr. Dot
+/// products: vakint's `dot(..)`, idenso's `spenso::dot(..)` and metrics
+/// `spenso::g(Q(..), Q(..))` of two momenta; momenta: vakint's `k(i)`, `p(i)`
+/// (with or without an index) and `Q(e, ..)`. Profiling only: one walk of
+/// the expression, nothing when the variable is unset.
+pub(crate) fn sizes(name: &str, atom: symbolica::atom::AtomView<'_>) {
+    use symbolica::atom::{AtomCore, AtomView};
+    if !enabled() {
+        return;
+    }
+    let started = Instant::now();
+    let terms = match atom {
+        AtomView::Add(sum) => sum.get_nargs(),
+        _ => 1,
+    };
+    let is_momentum = |view: AtomView<'_>| {
+        matches!(view, AtomView::Fun(f)
+            if f.get_symbol() == crate::symbols::S.k
+                || f.get_symbol() == crate::symbols::S.p
+                || f.get_symbol().get_name() == super::factorized::names::MOMENTUM)
+    };
+    let mut dots = std::collections::HashSet::new();
+    let mut vectors = std::collections::HashSet::new();
+    atom.visitor(&mut |part| {
+        if let AtomView::Fun(f) = part {
+            let symbol = f.get_symbol();
+            let name = symbol.get_name();
+            if symbol == crate::symbols::S.dot
+                || name == "spenso::dot"
+                || (name == super::factorized::names::METRIC
+                    && f.get_nargs() == 2
+                    && f.iter().all(|arg| is_momentum(arg)))
+            {
+                dots.insert(part.to_owned());
+            } else if is_momentum(part) {
+                vectors.insert(part.to_owned());
+            }
+        }
+        true
+    });
+    eprintln!(
+        "vakint-phase-info {name} terms={terms} bytes={} dots={} vectors={} walk_s={:.3}",
+        atom.get_byte_size(),
+        dots.len(),
+        vectors.len(),
+        started.elapsed().as_secs_f64()
+    );
+}

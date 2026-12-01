@@ -5429,14 +5429,19 @@ impl VakintExpression {
 
         // An ordered set keeps the term order independent of hash seeds, so
         // repeated evaluations issue identically ordered native requests.
+        let phase = p_integral::phases::start();
         let topo_variables = input
             .pattern_match(&topology_pattern, None, None)
             .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
             .collect::<std::collections::BTreeSet<_>>();
+        p_integral::phases::end("front.split.topologies", phase);
 
         let topo_variables = topo_variables.iter().collect::<Vec<_>>();
+        let phase = p_integral::phases::start();
         let grouped = Self::group_by_topology(input, &topo_variables)
             .unwrap_or_else(|| input.coefficient_list::<i8>(&topo_variables));
+        p_integral::phases::end("front.split.group", phase);
+        let mut identify = std::time::Duration::ZERO;
         for (integral, numerator) in grouped {
             if integral == Atom::num(1) {
                 return Err(VakintError::InvalidIntegralFormat(format!("{}", numerator)));
@@ -5444,13 +5449,18 @@ impl VakintExpression {
             if utils::could_match(&topology_power_pattern, integral.as_view()) {
                 return Err(VakintError::InvalidIntegralFormat(format!("{}", integral)));
             }
+            let phase = p_integral::phases::start();
             let vectors = VakintTerm::identify_vectors_in_numerator(numerator.as_view())?;
+            if let Some(started) = phase {
+                identify += started.elapsed();
+            }
             res.push(VakintTerm {
                 integral,
                 numerator,
                 vectors,
             });
         }
+        p_integral::phases::report("front.split.identify_vectors", identify);
 
         Ok(res)
     }
@@ -9059,6 +9069,12 @@ Evaluated (n_loops=1, mu_r=1) :
             let phase = p_integral::phases::start();
             let mut vakint_expr = VakintExpression::prepare_evaluation(input, self, settings)?;
             p_integral::phases::end("front.prepare_evaluation", phase);
+            if p_integral::phases::enabled() {
+                eprintln!(
+                    "vakint-phase-info terms_after_prepare {}",
+                    vakint_expr.0.len()
+                );
+            }
             let phase = p_integral::phases::start();
             MonitorContext::native_phase(observation.as_deref_mut(), "canonicalization", None);
             // A four-loop scalar integral equal to a shipped four-loop master is

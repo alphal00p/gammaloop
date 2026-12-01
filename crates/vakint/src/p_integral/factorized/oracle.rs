@@ -22,7 +22,15 @@ use super::{FactorizedError, FactorizedNumerator, Result};
 /// reduces colour (SU(3) numbers, as the beta's root callback).
 pub fn contract_with_idenso(expression: &Atom, colour: bool) -> Result<Atom> {
     let _step = crate::timing::contract();
-    Ok(contract_with_idenso_unexpanded(expression, colour)?.expand())
+    let phase = crate::p_integral::phases::start();
+    let unexpanded = contract_with_idenso_unexpanded(expression, colour)?;
+    crate::p_integral::phases::end("front.contract_unexpanded", phase);
+    crate::p_integral::phases::sizes("front.contract_unexpanded", unexpanded.as_view());
+    let phase = crate::p_integral::phases::start();
+    let expanded = unexpanded.expand();
+    crate::p_integral::phases::end("front.contract_expand", phase);
+    crate::p_integral::phases::sizes("front.contract_expand", expanded.as_view());
+    Ok(expanded)
 }
 
 /// [`contract_with_idenso`] without its final `expand`: the uncooked

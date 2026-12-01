@@ -322,7 +322,10 @@ fn contract_to_vakint_dots_with(
     };
     let seconds = started.elapsed().as_secs_f64();
     if !reduced_here {
+        let phase = crate::p_integral::phases::start();
         let mapped = map_to_vakint(&momenta, contracted, open_slots)?;
+        crate::p_integral::phases::end("front.map_to_vakint", phase);
+        crate::p_integral::phases::sizes("front.map_to_vakint", mapped.as_view());
         return Ok((mapped, seconds, false));
     }
     // Reduced here: a refusal of the mapping, or a loop momentum that kept an
@@ -903,7 +906,13 @@ fn vakint_input_parts(
 ) -> Result<(Atom, f64, bool)> {
     let (momenta, head) = vakint_momenta(value)?;
     let (scalar, seconds, reduced) = contract_to_vakint_dots_with(value, reduce)?;
-    match vakint_integrand(settings, value, prefactor, &momenta, &head, scalar) {
+    let phase = crate::p_integral::phases::start();
+    let integrand = vakint_integrand(settings, value, prefactor, &momenta, &head, scalar);
+    crate::p_integral::phases::end("front.integrand", phase);
+    if let Ok(input) = &integrand {
+        crate::p_integral::phases::sizes("front.integrand", input.as_view());
+    }
+    match integrand {
         Ok(input) => Ok((input, seconds, reduced)),
         // the reduced route's integrand refused: the former route, its own
         // integrand or its own error
