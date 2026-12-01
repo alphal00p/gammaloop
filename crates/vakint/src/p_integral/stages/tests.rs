@@ -4728,14 +4728,10 @@ fn concurrent_bucket_job_publishes_the_same_bytes() {
     );
 }
 
-/// The deferred bucket merge (used with request-level concurrency on)
-/// gives the merged capture, byte for byte, and the report of the
-/// step-by-step merge: captures with remnants, overlapping and cancelling
-/// rows (scaled copies), provenance keys that stay equal, diverge late, or
-/// carry unsorted `;` lists, in two merge orders.
-#[test]
-fn deferred_merge_equals_the_step_by_step_merge() {
-    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+/// The lowered captures of the direct fixtures at the depth and
+/// normalisation of `settings`, and one boundary capture: the bases of the
+/// merge tests.
+fn merge_bases(settings: &VakintSettings) -> Vec<LoweredCapture> {
     let mut bases = Vec::new();
     for (_, fixture, inputs, _) in direct_fixtures() {
         if fixture.integral_normalization_factor != settings.integral_normalization_factor
@@ -4746,7 +4742,7 @@ fn deferred_merge_equals_the_step_by_step_merge() {
         }
         if let Ok((capture, _)) = lower(
             &VAKINT,
-            &settings,
+            settings,
             StageInput::Direct(&inputs),
             &LowerOptions::default(),
         ) {
@@ -4758,11 +4754,20 @@ fn deferred_merge_equals_the_step_by_step_merge() {
         .find(|(name, ..)| name.starts_with(":1583"))
         .unwrap();
     bases.push(lowered(
-        &settings,
+        settings,
         StageInput::Boundary(&boundary, BoundaryOptions::default()),
         "boundary",
     ));
     assert!(bases.len() >= 2);
+    bases
+}
+
+/// Four rounds of the bases ([`merge_bases`]) scaled by 1, −1, 3/7 and 2
+/// in turn (rows that overlap and cancel), with provenance keys that stay
+/// equal, diverge late, carry unsorted `;` lists or appear on some captures
+/// only.
+fn merge_test_captures(settings: &VakintSettings) -> Vec<LoweredCapture> {
+    let bases = merge_bases(settings);
     let mut captures = Vec::new();
     for round in 0..4 {
         for (index, base) in bases.iter().enumerate() {
@@ -4779,7 +4784,12 @@ fn deferred_merge_equals_the_step_by_step_merge() {
             provenance.insert("level".to_owned(), "5".to_owned());
             provenance.insert(
                 "late".to_owned(),
-                if round == 3 && index == 1 { "x;b" } else { "b;a" }.to_owned(),
+                if round == 3 && index == 1 {
+                    "x;b"
+                } else {
+                    "b;a"
+                }
+                .to_owned(),
             );
             if index % 2 == 1 {
                 provenance.insert("odd".to_owned(), format!("o{round}"));
@@ -4787,6 +4797,18 @@ fn deferred_merge_equals_the_step_by_step_merge() {
             captures.push(capture);
         }
     }
+    captures
+}
+
+/// The deferred bucket merge (used with request-level concurrency on)
+/// gives the merged capture, byte for byte, and the report of the
+/// step-by-step merge: captures with remnants, overlapping and cancelling
+/// rows (scaled copies), provenance keys that stay equal, diverge late, or
+/// carry unsorted `;` lists, in two merge orders.
+#[test]
+fn deferred_merge_equals_the_step_by_step_merge() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let captures = merge_test_captures(&settings);
     for order in [captures.clone(), captures.iter().rev().cloned().collect()] {
         let step = merge_stream_with(order.clone().into_iter().map(Ok), false).unwrap();
         for shards in [1, 2, 3, 7] {
@@ -4815,4 +4837,589 @@ fn deferred_merge_equals_the_step_by_step_merge() {
         );
         assert!(matches!(failed, Err(StageError::Invalid(text)) if text == "test"));
     }
+}
+
+/// The step-by-step merge as a caller that reads its member captures itself
+/// writes it: the first capture becomes the merge, every later one is
+/// absorbed ([`LoweredCapture::absorb`]) and its step report summed;
+/// `rows_in` sums the rows of every capture. Also the bound after each
+/// capture.
+fn absorb_loop(captures: &[LoweredCapture]) -> (LoweredCapture, MergeReport, Vec<Option<i64>>) {
+    let mut merged: Option<LoweredCapture> = None;
+    let mut report = MergeReport::default();
+    let mut bounds = Vec::new();
+    for capture in captures {
+        report.rows_in += capture.size().rows;
+        match merged.as_mut() {
+            None => merged = Some(capture.clone()),
+            Some(acc) => {
+                let step = acc.absorb(capture.clone()).unwrap();
+                add_step(&mut report, &step);
+            }
+        }
+        bounds.push(merged.as_ref().unwrap().exact_through_bound());
+    }
+    let merged = merged.unwrap();
+    report.rows_out = merged.size().rows;
+    (merged, report, bounds)
+}
+
+/// Two fold-like carriers of `members` (captures without a value that only
+/// lower the bound): one keeps contexts and witnesses (a capture merged with
+/// its negation), one has none (scaled by zero); each declares an order
+/// below the members' bound.
+fn carriers(members: &[LoweredCapture]) -> Vec<LoweredCapture> {
+    let bound = absorb_loop(members).0.exact_through_bound().unwrap();
+    let mut negated = members[0].clone();
+    negated.scale(&Rational::from(-1i64)).unwrap();
+    let (mut cancelled, _) = LoweredCapture::merge_all([members[0].clone(), negated]).unwrap();
+    cancelled.declare_exact_through(bound - 1);
+    let mut zero = members[1].clone();
+    zero.scale(&Rational::from(0i64)).unwrap();
+    zero.declare_exact_through(bound - 2);
+    let carriers = vec![cancelled, zero];
+    assert!(carriers.iter().all(LoweredCapture::is_empty));
+    carriers
+}
+
+/// The public bucket merge ([`BucketMerge`]) equals the step-by-step absorb
+/// loop of a caller: merged capture bytes, fingerprint, groups, remnant,
+/// provenance and the summed report, and the bound after every push (the
+/// state between the phases), for one phase (the members), two phases (the
+/// members, then fold carriers that lower the bound) and two phases with an
+/// empty second one, in two capture orders, step by step and deferred with
+/// 1, 2 and 7 shards, the captures pushed as they are or read from their
+/// bytes on 1 and 3 readers ([`read_in_order_with`]).
+#[test]
+fn bucket_merge_equals_the_step_by_step_absorb() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let originals = merge_test_captures(&settings);
+    // Read back once: the reference and the pushes start from the same
+    // parsed captures as the readers.
+    let bytes = originals.iter().map(written).collect::<Vec<_>>();
+    let members = bytes
+        .iter()
+        .map(|bytes| LoweredCapture::read(&VAKINT, &mut bytes.as_slice()).unwrap())
+        .collect::<Vec<_>>();
+    let carriers = carriers(&members);
+    let modes = [
+        MergeMode::Step,
+        MergeMode::Deferred { shards: 1 },
+        MergeMode::Deferred { shards: 2 },
+        MergeMode::Deferred { shards: 7 },
+    ];
+    let mut cases = 0;
+    for reversed in [false, true] {
+        let mut members = members.clone();
+        if reversed {
+            members.reverse();
+        }
+        for second in [None, Some(Vec::new()), Some(carriers.clone())] {
+            let mut all = members.clone();
+            all.extend(second.clone().unwrap_or_default());
+            let (reference, report, bounds) = absorb_loop(&all);
+            if second.as_ref().is_some_and(|second| !second.is_empty()) {
+                // The carriers lower the bound (the fold rule's case).
+                assert!(bounds[all.len() - 1] < bounds[members.len() - 1]);
+            }
+            let all_bytes = all.iter().map(written).collect::<Vec<_>>();
+            for mode in modes {
+                for readers in [0, 1, 3] {
+                    let mut merge = BucketMerge::with_mode(mode);
+                    assert_eq!(merge.exact_through_bound(), None);
+                    let mut seen = Vec::new();
+                    let mut between = None;
+                    if readers == 0 {
+                        for capture in all.iter().cloned() {
+                            merge.push(capture).unwrap();
+                            seen.push(merge.exact_through_bound());
+                            if merge.captures() == members.len() {
+                                between = Some(merge.exact_through_bound());
+                            }
+                        }
+                    } else {
+                        // Phase one: the members through the readers; the
+                        // bound read between the phases; phase two: the
+                        // carriers, read in turn.
+                        let (outcome, timings) = read_in_order_with(
+                            readers,
+                            members.len(),
+                            || (),
+                            |_: &mut (), index| {
+                                LoweredCapture::read(&VAKINT, &mut all_bytes[index].as_slice())
+                            },
+                            |items| -> Result<(), StageError> {
+                                for capture in items {
+                                    merge.push(capture?)?;
+                                    seen.push(merge.exact_through_bound());
+                                }
+                                Ok(())
+                            },
+                        );
+                        outcome.unwrap();
+                        assert_eq!(timings.items, members.len());
+                        assert!(timings.readers >= 1 && timings.readers <= readers);
+                        between = Some(merge.exact_through_bound());
+                        for bytes in &all_bytes[members.len()..] {
+                            merge
+                                .push(LoweredCapture::read(&VAKINT, &mut bytes.as_slice()).unwrap())
+                                .unwrap();
+                            seen.push(merge.exact_through_bound());
+                        }
+                    }
+                    let label = format!(
+                        "reversed {reversed} second {:?} {mode:?} readers {readers}",
+                        second.as_ref().map(Vec::len)
+                    );
+                    assert_eq!(seen, bounds, "{label}");
+                    assert_eq!(between, Some(bounds[members.len() - 1]), "{label}");
+                    let merged = merge.finish().unwrap();
+                    assert_eq!(written(&merged.capture), written(&reference), "{label}");
+                    assert_eq!(
+                        merged.capture.fingerprint(),
+                        reference.fingerprint(),
+                        "{label}"
+                    );
+                    assert_eq!(merged.capture.groups, reference.groups, "{label}");
+                    assert_eq!(merged.capture.remnant, reference.remnant, "{label}");
+                    assert_eq!(
+                        merged.capture.header.provenance, reference.header.provenance,
+                        "{label}"
+                    );
+                    assert_eq!(merged.report, report, "{label}");
+                    assert_eq!(merged.timings.captures, all.len());
+                    assert_eq!(merged.timings.absorbs, all.len() - 1);
+                    assert_eq!(merged.timings.refused, 0);
+                    assert_eq!(merged.timings.mode, mode_name(mode));
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 2 * 3 * 4 * 3);
+}
+
+/// [`MergeMode::name`] of a mode as [`BucketMerge::with_mode`] caps it.
+fn mode_name(mode: MergeMode) -> &'static str {
+    BucketMerge::with_mode(mode).mode().name()
+}
+
+/// A refused push (another normalisation: `Incompatible`, checked before
+/// anything is taken) in the middle of a phase leaves the merge as it was:
+/// the bound and the count are unchanged, later pushes and the result are
+/// those of the step-by-step merge without the refused capture. An empty
+/// merge finishes with `Invalid("empty bucket")`; a merge dropped in the
+/// middle (with shards) stops its threads.
+#[test]
+fn a_refused_push_leaves_the_bucket_merge_unchanged() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let captures = merge_test_captures(&settings);
+    let (reference, report, _) = absorb_loop(&captures);
+    let mut foreign = captures[2].clone();
+    foreign.header.normalization = format!("{}-other", foreign.header.normalization);
+    for mode in [
+        MergeMode::Step,
+        MergeMode::Deferred { shards: 1 },
+        MergeMode::Deferred { shards: 3 },
+    ] {
+        let mut merge = BucketMerge::with_mode(mode);
+        for (index, capture) in captures.iter().enumerate() {
+            if index == 5 {
+                let (bound, count) = (merge.exact_through_bound(), merge.captures());
+                let refused = merge.push(foreign.clone());
+                assert!(
+                    matches!(
+                        refused,
+                        Err(StageError::Incompatible {
+                            field: "normalization",
+                            ..
+                        })
+                    ),
+                    "{mode:?}: {refused:?}"
+                );
+                assert_eq!(
+                    (merge.exact_through_bound(), merge.captures()),
+                    (bound, count)
+                );
+            }
+            merge.push(capture.clone()).unwrap();
+        }
+        let merged = merge.finish().unwrap();
+        assert_eq!(written(&merged.capture), written(&reference), "{mode:?}");
+        assert_eq!(merged.report, report, "{mode:?}");
+        assert_eq!(merged.timings.refused, 1);
+        assert_eq!(merged.timings.captures, captures.len());
+
+        assert!(matches!(
+            BucketMerge::with_mode(mode).finish(),
+            Err(StageError::Invalid(text)) if text == "empty bucket"
+        ));
+        // Cancellation: dropped after a few pushes.
+        let mut dropped = BucketMerge::with_mode(mode);
+        for capture in captures.iter().take(4) {
+            dropped.push(capture.clone()).unwrap();
+        }
+        drop(dropped);
+    }
+}
+
+/// The settings choose the mode: request-level concurrency off is the
+/// step-by-step merge; on (licensed) the deferred merge on
+/// `min(n_cores, 16)` shards.
+#[test]
+fn the_bucket_merge_mode_follows_the_settings() {
+    let base = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    assert_eq!(MergeMode::from_settings(&base), MergeMode::Step);
+    assert_eq!(BucketMerge::new(&base).mode(), MergeMode::Step);
+    let on = concurrent(&base, 4);
+    let licensed = crate::rustred_evaluation::p_concurrency::plan(&on, usize::MAX).is_some();
+    if licensed {
+        assert_eq!(
+            MergeMode::from_settings(&on),
+            MergeMode::Deferred {
+                shards: on.n_cores.min(16)
+            }
+        );
+    } else {
+        assert_eq!(MergeMode::from_settings(&on), MergeMode::Step);
+    }
+    assert_eq!(MergeMode::Step.name(), "step");
+    assert_eq!(MergeMode::Deferred { shards: 1 }.name(), "deferred");
+    assert_eq!(MergeMode::Deferred { shards: 4 }.name(), "sharded");
+}
+
+/// What a reader thread of [`read_in_order_with`] runs with: the caller's
+/// Symbolica resource budgets, vakint request scopes (cancellation) and
+/// route-census strict scope are carried, and its route counts reach the
+/// consuming thread; the key-dump context (like the other thread-local state
+/// the documentation lists as not carried) is the reader's own. `init` runs
+/// once per reader, and with one reader on the calling thread.
+#[test]
+fn reader_threads_carry_the_documented_state() {
+    use crate::p_integral::route_census::{self, Site};
+    use symbolica::utils::resources::{ResourceBudget, ResourceLimits};
+    let caller = std::thread::current().id();
+    let read_all = |readers: usize, read: &(dyn Fn(usize) -> bool + Sync)| {
+        let (seen, timings) = read_in_order_with(
+            readers,
+            12,
+            || (),
+            |_: &mut (), index| read(index),
+            |items| items.collect::<Vec<_>>(),
+        );
+        assert_eq!(seen.len(), 12);
+        (seen, timings.readers)
+    };
+    for readers in [1, 3] {
+        // Budgets: an elapsed limit of zero fails every checkpoint.
+        let expired = ResourceBudget::new(ResourceLimits {
+            max_process_rss_bytes: None,
+            max_elapsed: Some(std::time::Duration::ZERO),
+        });
+        let (seen, _) = expired.run(|| {
+            read_all(readers, &|_| {
+                symbolica::utils::resources::checkpoint().is_err()
+            })
+        });
+        assert!(
+            seen.iter().all(|failed| *failed),
+            "budget, {readers} readers"
+        );
+        let (seen, _) = read_all(readers, &|_| {
+            symbolica::utils::resources::checkpoint().is_err()
+        });
+        assert!(seen.iter().all(|failed| !*failed));
+        // Request scopes: vakint's checkpoint sees a cancelled request.
+        let cancelled = crate::Cancellation::default();
+        cancelled.cancel();
+        let (seen, _) = cancelled
+            .run_coarse(|| read_all(readers, &|_| crate::execution::checkpoint().is_err()));
+        assert!(
+            seen.iter().all(|failed| *failed),
+            "request, {readers} readers"
+        );
+        // The strict scope.
+        let (seen, _) =
+            route_census::in_strict_scope(|| read_all(readers, &|_| route_census::in_scope()));
+        assert!(
+            seen.iter().all(|strict| *strict),
+            "strict, {readers} readers"
+        );
+        let (seen, _) = read_all(readers, &|_| route_census::in_scope());
+        assert!(seen.iter().all(|strict| !*strict));
+        // Route counts recorded while reading are the consuming thread's.
+        route_census::reset();
+        read_all(readers, &|_| {
+            route_census::route(Site::RaisedCut);
+            true
+        });
+        assert_eq!(
+            route_census::take().get(Site::RaisedCut.key()).copied(),
+            Some(12),
+            "route counts, {readers} readers"
+        );
+        // Not carried: the key-dump context.
+        let _keys =
+            crate::rustred_evaluation::p_integral::key_dump_context_set(Some("caller".to_owned()));
+        let (seen, used) = read_all(readers, &|_| {
+            crate::rustred_evaluation::p_integral::key_dump_context_now().is_some()
+        });
+        if used > 1 {
+            assert!(
+                seen.iter().all(|carried| !*carried),
+                "key-dump context carried"
+            );
+        }
+        // `init` once per reader; one reader reads on the calling thread.
+        let inits = std::sync::Mutex::new(Vec::new());
+        let (_, timings) = read_in_order_with(
+            readers,
+            12,
+            || inits.lock().unwrap().push(std::thread::current().id()),
+            |_: &mut (), index| index,
+            |items| items.count(),
+        );
+        let inits = inits.into_inner().unwrap();
+        assert!(!inits.is_empty() && inits.len() <= timings.readers);
+        if timings.readers == 1 {
+            assert_eq!(inits, vec![caller]);
+        } else {
+            assert!(!inits.contains(&caller));
+        }
+    }
+}
+
+/// A consumer that stops at the first failed item: the items after it are
+/// not taken, the readers stop within their window, and the timings count
+/// the items taken.
+#[test]
+fn reading_in_order_stops_at_the_first_failed_item() {
+    for readers in [1, 2, 5] {
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let (outcome, timings) = read_in_order_with(
+            readers,
+            1000,
+            || (),
+            |_: &mut (), index| {
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if index == 7 {
+                    Err(format!("item {index}"))
+                } else {
+                    Ok(index)
+                }
+            },
+            |items| -> Result<usize, String> {
+                let mut sum = 0;
+                for item in items {
+                    sum += item?;
+                }
+                Ok(sum)
+            },
+        );
+        assert_eq!(outcome, Err("item 7".to_owned()));
+        assert_eq!(timings.items, 8);
+        let reads = reads.into_inner();
+        assert!(
+            reads >= 8 && reads <= 8 + 4 * timings.readers + timings.readers,
+            "{reads}"
+        );
+    }
+}
+
+/// The variable that makes [`reader_order_child`] run (else it passes at
+/// once): `<input directory>\t<readers>\t<output directory>`.
+const READER_ORDER_CHILD: &str = "VAKINT_TEST_READER_ORDER_CHILD";
+
+/// The merged, reduced and series bytes and the merge report of a bucket
+/// do not depend on the number of readers, also when later captures
+/// introduce new symbols, so that parsing on several threads registers them
+/// in another order and the channels of a context are ordered differently in
+/// memory (the case where the order of the requests inside a context
+/// changes). Each run is a fresh process (the symbol table is per process):
+/// the files carry spectator symbols no process has seen before, one per
+/// file; one reader registers them in file order, four readers (each item
+/// delayed so that the last file is parsed first) in the reverse order.
+#[test]
+fn every_reader_count_writes_the_same_bytes_with_new_symbols() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let bases = merge_bases(&settings);
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    for (index, base) in [0, 0, 1 % bases.len(), 0].into_iter().enumerate() {
+        // Scaled apart: every file's requests have their own digests.
+        let mut capture = bases[base].clone();
+        capture.scale(&Rational::from(index as i64 + 1)).unwrap();
+        let (header, mut body) = codec::split_lowered(&written(&capture));
+        let fresh = format!("vkmergefresh{index}");
+        for channel in &mut body.channels {
+            let spectator = body.atoms[channel.spectator as usize].clone();
+            body.atoms.push(format!("({spectator})*{fresh}"));
+            channel.spectator = (body.atoms.len() - 1) as u64;
+        }
+        std::fs::write(
+            input.join(format!("c{index}.lowered.vks")),
+            codec::seal_lowered_for_tests(&header, &body),
+        )
+        .unwrap();
+    }
+    let run = |readers: usize| {
+        let output = directory.path().join(format!("out{readers}"));
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "p_integral::stages::tests::reader_order_child",
+                "--exact",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(
+                READER_ORDER_CHILD,
+                format!("{}\t{readers}\t{}", input.display(), output.display()),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && output.join("series.txt").exists(),
+            "child with {readers} readers: {}\n{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        output
+    };
+    let one = run(1);
+    let four = run(4);
+    for file in [
+        "merged.lowered.vks",
+        "reduced.vks",
+        "series.txt",
+        "report.json",
+    ] {
+        assert_eq!(
+            std::fs::read(one.join(file)).unwrap(),
+            std::fs::read(four.join(file)).unwrap(),
+            "{file}"
+        );
+    }
+    let text =
+        |output: &std::path::Path, file: &str| std::fs::read_to_string(output.join(file)).unwrap();
+    // The same requests (in another order inside the contexts when the
+    // four readers ran on four threads).
+    let sorted = |output: &std::path::Path| {
+        let mut lines = text(output, "requests.txt")
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        lines.sort();
+        lines
+    };
+    assert_eq!(sorted(&one), sorted(&four));
+    if text(&four, "readers.txt") != "1" {
+        assert_ne!(text(&one, "order.txt"), text(&four, "order.txt"));
+    }
+}
+
+/// The child of [`every_reader_count_writes_the_same_bytes_with_new_symbols`]
+/// (runs only with [`READER_ORDER_CHILD`] set): read the files of the input
+/// directory in name order on the given readers (with more than one, item
+/// `i` waits `150 ms × (3 − i)` before it is parsed, so the last file
+/// registers its symbols first), merge them (step by step with one reader,
+/// deferred on three shards otherwise), reduce, finalise, and write the
+/// merged capture, the reduced capture, the series, the report, the readers
+/// used, the in-memory order of the files' channels and the request digests
+/// in request order.
+#[test]
+fn reader_order_child() {
+    let Ok(arguments) = std::env::var(READER_ORDER_CHILD) else {
+        return;
+    };
+    let fields = arguments.split('\t').collect::<Vec<_>>();
+    let (input, readers, output) = (
+        std::path::Path::new(fields[0]),
+        fields[1].parse::<usize>().unwrap(),
+        std::path::Path::new(fields[2]),
+    );
+    let mut files = std::fs::read_dir(input)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    files.sort();
+    let mode = if readers > 1 {
+        MergeMode::Deferred { shards: 3 }
+    } else {
+        MergeMode::Step
+    };
+    let mut merge = BucketMerge::with_mode(mode);
+    let (outcome, timings) = read_in_order_with(
+        readers,
+        files.len(),
+        || (),
+        |_: &mut (), index| {
+            if readers > 1 {
+                std::thread::sleep(std::time::Duration::from_millis(
+                    150 * (files.len() - 1 - index) as u64,
+                ));
+            }
+            let bytes = std::fs::read(&files[index]).unwrap();
+            LoweredCapture::read(&VAKINT, &mut bytes.as_slice())
+        },
+        |items| -> Result<(), StageError> {
+            for capture in items {
+                merge.push(capture?)?;
+            }
+            Ok(())
+        },
+    );
+    outcome.unwrap();
+    let merged = merge.finish().unwrap();
+    let settings = merged
+        .capture
+        .header()
+        .bucket_settings(&rustred(4, LoopNormalizationFactor::MSbar))
+        .unwrap();
+    let (reduced, stats) = reduce(
+        &VAKINT,
+        &settings,
+        &merged.capture,
+        &ReduceOptions::default(),
+    )
+    .unwrap();
+    let options = FinalizeOptions::new(merged.capture.exact_through_bound().unwrap());
+    let (series, _) = finalize(&VAKINT, &settings, &reduced, &options).unwrap();
+    std::fs::create_dir_all(output).unwrap();
+    std::fs::write(output.join("merged.lowered.vks"), written(&merged.capture)).unwrap();
+    let mut bytes = Vec::new();
+    reduced.write(&mut bytes).unwrap();
+    std::fs::write(output.join("reduced.vks"), bytes).unwrap();
+    std::fs::write(output.join("series.txt"), series.write_text()).unwrap();
+    std::fs::write(
+        output.join("report.json"),
+        serde_json::to_string(&merged.report).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(output.join("readers.txt"), timings.readers.to_string()).unwrap();
+    let order = merged
+        .capture
+        .groups
+        .values()
+        .flat_map(|group| group.folded.keys())
+        .filter_map(|channel| {
+            let text = channel.coefficient.to_canonical_string();
+            (0..files.len()).find(|index| text.contains(&format!("vkmergefresh{index}")))
+        })
+        .map(|index| index.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    std::fs::write(output.join("order.txt"), order).unwrap();
+    let requests = stats
+        .per_request
+        .iter()
+        .map(|request| {
+            format!(
+                "{} {} {}",
+                request.loops, request.input_pairs, request.digest
+            )
+        })
+        .collect::<Vec<_>>();
+    std::fs::write(output.join("requests.txt"), requests.join("\n")).unwrap();
 }
