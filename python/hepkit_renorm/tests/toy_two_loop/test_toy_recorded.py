@@ -36,7 +36,7 @@ from hepkit_renorm.functional import LocalFunctional
 from hepkit_renorm.laurent import NonLocalReadout, Readout
 from hepkit_renorm.loopdata import ResolvedLoopData, localise
 from hepkit_renorm.matching import OrderContext
-from hepkit_renorm.recorded_backend import RecordedLaurentBackend, UnrecordedGraph, UnrecordedSetting
+from hepkit_renorm.recorded_backend import MalformedRecords, RecordedLaurentBackend, UnrecordedGraph, UnrecordedSetting
 from hepkit_renorm.store import OrderStore
 from toy_two_loop import model as toy
 from toy_two_loop import recorded as rec
@@ -87,19 +87,73 @@ def _image(fp, z: tuple[Fraction, Fraction]) -> int:
     return fp.rep.complex(*z)
 
 
+HEX = set("0123456789abcdef")
+
+
+def _hex(text, n):
+    return isinstance(text, str) and len(text) >= n and set(text[:n]) <= HEX
+
+
 def test_the_records_name_their_provenance_and_the_oracle_copy():
-    """The provenance names the generator, the reference and the oracle with their SHA-256; the oracle's hash is
-    that of the copy in the tests (the records were cross-checked against this very file)."""
+    """The provenance names the generator, the command (with its condition on ``--engine-values``), the commits and
+    the sources with their SHA-256; the oracle's hash is that of the copy in the tests (the records were
+    cross-checked against this very file)."""
     doc = rec.records()
     prov = doc["provenance"]
-    for key in ("generator", "generator_sha256", "command", "package_commit", "reference", "reference_sha256"):
-        assert prov[key]
+    for key in ("generator", "command", "reference", "oracle", "engine_values"):
+        assert isinstance(prov[key], str) and prov[key].strip(), key
+    assert "git checkout" in prov["command"] and "NotInCheckout" in prov["command"]
+    assert _hex(prov["package_commit"], 40) and _hex(prov["engine_commit"], 40)
+    for key in ("generator_sha256", "reference_sha256", "oracle_sha256", "engine_values_sha256"):
+        assert _hex(prov[key], 64) and len(prov[key]) == 64, key
     assert prov["oracle_sha256"] == hashlib.sha256(ORACLE.read_bytes()).hexdigest()
     assert doc["model"] == toy.toy_model().name
     assert {k: Fraction(v) for k, v in doc["parameters"].items()} == {
         k: Fraction(v) for k, v in toy.VALUES.items() if k in doc["parameters"]
     }
     assert set(doc["parameters"]) == {"gF", "gA", "gB", "gD"}
+
+
+def test_the_conventions_and_check_blocks_are_those_of_the_data(norm):
+    """The metadata blocks hold what the data and the oracle say now: the units text and the map; per graph its loop
+    number, its inserted vertex and its factor (``-i kappa`` for (a), ``kappa`` for (c') in its own one-loop units);
+    ``kappa`` and the measured ``N_gamma``, ``N_cog`` of both leg orders; the physical oracle keys of the
+    generator's checks."""
+    doc = rec.records()
+    conv = doc["conventions"]
+    assert "(i/(16 pi^2))^L" in conv["units"] and "in_order" in conv["units"]
+    assert "tests/toy_two_loop/__init__.py" in conv["map"]
+    kappa = norm[toy.TOY_CLASS].kappa
+    assert Fraction(conv["kappa"]["value"]) == kappa and conv["kappa"]["formula"] == "2 gF gD gA gB"
+    expect = {"(a)": (2, (Fraction(0), -kappa)), "(c')": (1, (kappa, Fraction(0)))}
+    assert set(conv["graphs"]) == set(expect)
+    for label, (loops, factor) in expect.items():
+        entry = conv["graphs"][label]
+        assert entry["loops"] == loops and (Fraction(entry["factor"]["re"]), Fraction(entry["factor"]["im"])) == factor
+        assert bool(entry["inserted"]) == (label == "(c')") and "CONTRACT" in conv["graphs"]["(c')"]["engine"]
+        for g in [g for g in doc["graphs"] if g["label"] == label]:
+            assert g["loops"] == loops
+            assert (Fraction(g["reference"]["factor"]["re"]), Fraction(g["reference"]["factor"]["im"])) == factor
+    for cls in rec.ORIENTATIONS:
+        per = doc["normalisation"]["per_class"][" ".join(cls)]
+        assert (Fraction(per["N_gamma"]), Fraction(per["N_cog"])) == (norm[cls].n_gamma, norm[cls].n_cog)
+    checks = doc["checks"]["oracle_physical_keys"]
+    phys = rec.oracle_physical()
+    for name, piece in (("cog<gamma1>", "(a)"), ("cog<[hatDelta*1(C1[gamma1])]>", "(c')"), ("S_B", "S_B")):
+        got = {tuple(int(x) for x in rk.split(",")): Fraction(v) for rk, v in checks[name].items()}
+        assert got == phys[piece], name
+
+
+def test_kappa_is_the_coupling_product_at_the_toy_point(norm):
+    """The measured constant is the coupling product of the Feynman-rule count (``tests/toy_two_loop/__init__.py``,
+    "Conventions": ``K_1 = 2 gF gD``, ``K_cog = gA gB``, ``K_2 = -2i gF gD gA gB``), absolutely at the toy's
+    couplings: a factor 2 or a sign in the normalisation fails here."""
+    g = {k: Fraction(v) for k, v in toy.VALUES.items()}
+    for cls in rec.ORIENTATIONS:
+        assert norm[cls].n_gamma == 2 * g["gF"] * g["gD"]
+        assert norm[cls].n_cog == g["gA"] * g["gB"]
+        assert norm[cls].kappa == 2 * g["gF"] * g["gD"] * g["gA"] * g["gB"]
+        assert norm[cls].kappa > 0
 
 
 def test_the_recorded_reference_keys_are_the_oracle_keys():
@@ -161,7 +215,11 @@ def test_the_remainder_graph_is_the_package_one_loop_value(order1, store, norm, 
 @pytest.mark.parametrize("cls", rec.ORIENTATIONS)
 def test_graph_a_is_minus_i_n_gamma_n_cog_times_the_oracle(order1, store, norm, cls):
     """(a) with its child in place: ``-i N_gamma N_cog`` times the oracle's keys (``K_f T Rbar_eta`` of the graph,
-    ``pbar^2`` and ``phat^2``) computed now, on every key; physically also the oracle's own ``graph + child``."""
+    ``pbar^2`` and ``phat^2``) computed now, on every key; physically also the oracle's own ``graph + child``. The
+    factor ``-i N_gamma N_cog = -2i gF gD gA gB`` is also the Feynman-rule count of ``tests/toy_two_loop/__init__.py``
+    ("Conventions": ``i^9``, the Wick sign, ``V_A V_B V_C V_D``, the Wick rotation), not only the composition and
+    locality argument of :mod:`toy_two_loop.recorded`; :func:`test_kappa_is_the_coupling_product_at_the_toy_point`
+    asserts ``N_gamma N_cog`` absolutely."""
     graph = _graphs(order1, store, cls)["(a)"]
     got = rec.served(order1.model, cls, graph=graph)
     kappa = norm[cls].kappa
@@ -405,6 +463,21 @@ def test_records_that_break_c1_or_the_support_are_refused():
 
     with pytest.raises(ValueError, match="recorded twice"):
         RecordedLaurentBackend(_altered(twice))
+
+
+def test_a_class_that_is_not_the_legs_is_refused_when_served(order1, store):
+    """A record whose ``class`` no longer matches its legs (changed after reading) is refused by ``prepare`` and
+    ``evaluate`` (``MalformedRecords``); at reading the same is refused in ``test_recorded_backend.py``."""
+    doc = _altered(lambda d: None)
+    be = RecordedLaurentBackend(doc)
+    graph = _graphs(order1, store, toy.TOY_CLASS)["(a)"]
+    pg = be.prepare(graph, order1.model, B2)
+    _first(doc)["class"] = list(reversed(_first(doc)["class"]))
+    with pytest.raises(MalformedRecords, match="is not the fields of its legs"):
+        be.prepare(graph, order1.model, B2)
+    fp, smp = _fp_samples(order1.model, toy.TOY_CLASS)
+    with pytest.raises(MalformedRecords, match="is not the fields of its legs"):
+        be.evaluate(pg, fp, smp)
 
 
 def test_a_log_at_a_pole_in_served_data_fails_check_c1_of_the_class_computer(order1, store):

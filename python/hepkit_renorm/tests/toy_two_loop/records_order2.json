@@ -1151,6 +1151,40 @@
    }
   }
  ],
+ "conventions": {
+  "units": "Each graph in the units of its own loop number L: K_f T Rbar_eta G = (i/(16 pi^2))^L sum c[r, k] eta^r / eps^k (hepkit_renorm.laurent); an inserted order-l vertex carries its coupling in units (the loop factor (1/(16 pi^2))^l stripped, as the store's vertices reach the graphs); at order n a graph with L loops enters the class sum with (-i)^(n - L) (Laurent.in_order). c[r, k] = sum_s (re + i im) V_s with V_s the vertex function of the structure s on the samples: V(m gh_X dd E) = -m(p, p) (metric diag(+1, -1, ...)), i.e. +pbar_E^2 (gbar) and +phat_E^2 (ghat), Euclidean squares.",
+  "map": "tests/toy_two_loop/__init__.py, section Conventions: the one map between the package, the oracle and the engine; the docstring of tests/toy_two_loop/recorded.py gives it per recorded graph",
+  "kappa": {
+   "formula": "2 gF gD gA gB",
+   "value": "420"
+  },
+  "graphs": {
+   "(a)": {
+    "loops": 2,
+    "inserted": [],
+    "own_units": "c = -i kappa x oracle",
+    "at_order_2": "-i kappa x oracle",
+    "factor": {
+     "re": "0",
+     "im": "-420"
+    },
+    "engine": "uv_bmhv_toy.rs (DOT graph_a.dot, no couplings): key = -(c^2) x oracle, c = -i/(16 pi^2); so c_pkg = -i (16 pi^2)^2 kappa x key"
+   },
+   "(c')": {
+    "loops": 1,
+    "inserted": [
+     "hatDelta1, order 1, its coupling in units (2 gF gD x the oracle's Evan N1 = khat^2/6)"
+    ],
+    "own_units": "c = kappa x oracle",
+    "at_order_2": "-i kappa x oracle (Laurent.in_order)",
+    "factor": {
+     "re": "420",
+     "im": "0"
+    },
+    "engine": "DOT graph_c_prime.dot (vertex GC_HATDELTA1/6 khat^2, coupling symbolic): key = -c x GC_HATDELTA1 x oracle, so c_pkg = -kappa x key / (c GC_HATDELTA1); through the written model the value of GC_HATDELTA1 (and whether the 1/6 sits in the coupling or the structure) is the rule 'Inserted couplings' of S/gl_cli/CONTRACT.md 3.1: a factor 6 on (c') through that route is a convention of the written model, not an error of this record"
+   }
+  }
+ },
  "normalisation": {
   "per_class": {
    "E gh_X": {
@@ -1185,9 +1219,9 @@
  },
  "provenance": {
   "generator": "SCRATCHPAD/automation/stageE/exact_ref/make_records.py (relative to the stage-E ROOT)",
-  "generator_sha256": "79863947b14649e96341c2e2d90883ebc3e5e548a968b0973bcf932ba0cb0d5e",
-  "command": "python make_records.py --reference <toy_bstar_reference.json> --engine-values <toy_values.json> --out <file> (cwd python/hepkit_renorm/tests of the exact_ref snapshot, through gates/run.sh)",
-  "package_commit": "063abd920698f69f7d558f1a7f1a8fa2aee815a7 (dirty: owned files of exact_ref)",
+  "generator_sha256": "6d6a8a8ea38ca5bf4bc8eb687c937d4f9f6134f98b19588aa2694708a9d415df",
+  "command": "python make_records.py --reference <toy_bstar_reference.json> --engine-values <toy_values.json, a file tracked in a git checkout of the engine line, else refused (NotInCheckout)> --out <file> (cwd python/hepkit_renorm/tests of the exact_ref snapshot, through gates/run.sh)",
+  "package_commit": "ebed25693fe98a7a3fab0b335b59d7cf6763d2ac (dirty: owned files of exact_ref)",
   "reference": "SCRATCHPAD/automation/stageE/toy_bstar_ref/toy_bstar_reference.json",
   "reference_sha256": "24e0929250241c2ab27b3e4ac17e87c560624d8ed9254f8b5a24a2f249e02bd9",
   "oracle": "tests/oracles/toy_nested.py",
@@ -1196,6 +1230,6 @@
   "engine_values_sha256": "f1cd4918c67a204ca3422b2f7b8cf292ea079ab339c7215921535a4aa13e94aa",
   "engine_commit": "881bb145038a18363aeac3a3f0d50d3fd3e69a87",
   "python": "3.14.8",
-  "utc": "2026-12-01T12:05:13Z"
+  "utc": "2026-12-01T14:47:48Z"
  }
 }

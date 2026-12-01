@@ -6,8 +6,8 @@ the remainder ``hatDelta1``), in the package's units, as coefficients of the ver
 d_mu d_nu E`` and ``ghat(mu, nu) gh_X d_mu d_nu E``; its ``provenance`` key names the generator, the reviewed
 reference (``toy_bstar_ref``), the oracle and their SHA-256. :func:`backend` serves them
 (:class:`~hepkit_renorm.recorded_backend.RecordedLaurentBackend`); :func:`loop_backend_factory` is a factory for the
-driver (:func:`~hepkit_renorm.driver.register_loop_backend`): the package's one-loop back-end at order 1, the records
-at order 2.
+driver: the package's one-loop back-end at order 1, the records at order 2 (the driver must register it under a name
+of its own; never under ``"gammaloop"``, which names another back-end).
 
 Normalisation (computed at test time by :func:`normalisation`, never typed in)
 ------------------------------------------------------------------------------
@@ -29,12 +29,39 @@ locality of ``Rbar(a)`` gives the bare graph the same factor. At order 2 both gr
 N_cog`` times the oracle, and so do the class sums: ``eta/eps^2`` and ``eta/eps`` at ``pbar^2`` are ``-i N_gamma
 N_cog`` times ``1/72`` and ``-5/432``.
 
-Relation to the engine's keys: ``uv_bmhv_toy.rs`` of the engine line evaluates the same two graphs from DOT
-integrands without couplings, with the remainder's coupling set to ``c = -i/(16 pi^2)``, and asserts ``keys = -(c^2)
-x oracle`` for both; DESIGN_R3 T19 writes the same as ``keys = -i^(1 - L) c^L x R`` with ``L = 2``, i.e. ``R = i x
-oracle``. So the package's order-2 data of either graph are ``-N_gamma N_cog x R = -i N_gamma N_cog (16 pi^2)^2 x
-key``; at the toy's point ``N_gamma N_cog = 420`` is the coupling product ``2 gF gD gA gB`` that the DOT integrands
-leave out.
+Units of each recorded graph (the one place for the records; the map between the package, the oracle and the engine
+for the whole toy is ``tests/toy_two_loop/__init__.py``, section "Conventions", which these lines agree with)
+------------------------------------------------------------------------------------------------------------------
+Every record holds the data of its graph in the units of the graph's OWN loop number ``L``: ``K_f T Rbar_eta G =
+(i/(16 pi^2))^L sum c[r, k] eta^r / eps^k``, an inserted order-``l`` vertex with its coupling in units (the loop
+factor ``(1/(16 pi^2))^l`` stripped, as the store's vertices reach the graphs). At order 2 the class sum applies
+``(-i)^(2 - L)`` itself (:meth:`~hepkit_renorm.laurent.Laurent.in_order`). With ``kappa = N_gamma N_cog = 2 gF gD gA
+gB`` (420 at :data:`toy_two_loop.model.VALUES`) and ``O`` the oracle's keys:
+
+- **(a)**: ``L = 2``, no inserted vertex. Record ``c(a) = -i kappa O(a)``: the loop factor ``(16 pi^2)^-2`` and
+  ``i^2`` of the units, one more ``-i`` in the value. At order 2 unchanged.
+- **(c')**: ``L = 1``, one inserted order-1 vertex ``hatDelta1`` (coupling in units: ``2 gF gD`` times the oracle's
+  ``Evan N1 = khat^2/6``, the vertex value ``-14/3 sphat(1, 1)``). Record ``c(c') = kappa O(c')``, real: the loop
+  factor ``(16 pi^2)^-1`` and ``i`` of the units; the vertex's own ``(16 pi^2)^-1`` is stripped. At order 2 it is
+  ``-i kappa O(c')`` (the class sum's ``in_order``).
+
+Per structure ``s`` the coefficient multiplies the vertex function ``V_s``: on the package's samples ``V(m gh_X dd E)
+= -m(p, p) = +s_E`` (Euclidean square) but ``= -s_M`` as a function of the Minkowski square: one more sign against a
+key read as a polynomial in the Minkowski squares.
+
+The engine's keys, per graph with its own ``L`` (engine line, ``uv_bmhv_toy.rs`` and its DOT integrands without
+couplings; ``c = -i/(16 pi^2)``; read, not run here):
+
+- (a), ``L = 2`` (``graph_a.dot``): ``key(a) = -(c^2) O(a)``, so ``c(a) = -i (16 pi^2)^2 kappa key(a)``; in T19's form
+  ``key = -i^(1 - L) c^L R`` with ``R = i O``, ``c(a) = -kappa R(a)``.
+- (c'), ``L = 1`` with one inserted order-1 vertex (``graph_c_prime.dot``, vertex ``GC_HATDELTA1/6 khat^2``, coupling
+  symbolic): ``key(c') = -c GC_HATDELTA1 O(c')``, so ``c(c') = -kappa key(c') / (c GC_HATDELTA1)``. The forest's own
+  toy test sets ``GC_HATDELTA1 = c``, which puts (c') at order 2 like (a). Through the written model (the command
+  line, ``gl_cli``) the value of the inserted coupling, and whether the ``1/6`` sits in the coupling or in the
+  structure, is the rule "Inserted couplings" of ``S/gl_cli/CONTRACT.md`` section 3.1, which is still being settled:
+  **a factor 6 on (c') through that route is a convention of the written model, not an error of these records.** A
+  per-graph comparison (``gl_adapter``) therefore compares package units with package units on the same samples
+  (:func:`served`), never raw keys with a factor taken from another loop number (DESIGN_R3 T19).
 """
 
 from __future__ import annotations

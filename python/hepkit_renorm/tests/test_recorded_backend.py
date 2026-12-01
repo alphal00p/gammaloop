@@ -15,6 +15,7 @@ from hepkit_renorm.backend import BookkeepingError
 from hepkit_renorm.laurent import NonLocalReadout
 from hepkit_renorm.recorded_backend import (
     FORMAT,
+    MalformedRecords,
     NotRecorded,
     RecordedLaurentBackend,
     UnrecordedGraph,
@@ -36,7 +37,7 @@ def _variant(document, mutate):
 
 
 def test_the_errors_are_bookkeeping_errors():
-    assert issubclass(NotRecorded, BookkeepingError)
+    assert issubclass(NotRecorded, BookkeepingError) and issubclass(MalformedRecords, ValueError)
     assert issubclass(UnrecordedGraph, NotRecorded) and issubclass(UnrecordedSetting, NotRecorded)
 
 
@@ -98,3 +99,37 @@ def test_check_c1_admits_zeta3_at_order_three_only(document):
         RecordedLaurentBackend(_variant(document, with_monomial("zeta3", [2])))
     with pytest.raises(NonLocalReadout, match="'L'"):
         RecordedLaurentBackend(_variant(document, with_monomial("L", [3])))
+
+
+def test_a_class_that_is_not_the_fields_of_the_legs_is_refused(document):
+    """A graph's ``class`` must be the fields of its legs: the two leg orders' labels exchanged are refused."""
+
+    def exchanged(doc):
+        a, b = (g for g in doc["graphs"] if g["label"] == "(a)")
+        a["class"], b["class"] = b["class"], a["class"]
+
+    with pytest.raises(MalformedRecords, match="is not the fields of its legs"):
+        RecordedLaurentBackend(_variant(document, exchanged))
+
+
+@pytest.mark.parametrize(
+    "mutate, what",
+    [
+        (lambda d: d.pop("provenance"), "no provenance block"),
+        (lambda d: d.pop("conventions"), "no conventions block"),
+        (lambda d: d["conventions"].update(units=" "), "no conventions block"),
+        (lambda d: d["provenance"].update(command=""), "no command"),
+        (lambda d: d["provenance"].update(package_commit=""), "no package commit"),
+        (lambda d: d["provenance"].update(package_commit="unknown"), "no package commit"),
+        (
+            lambda d: [d["provenance"].pop(k) for k in list(d["provenance"]) if k.endswith("_sha256")],
+            "SHA-256",
+        ),
+        (lambda d: d["provenance"].update(generator_sha256="abc"), "SHA-256"),
+    ],
+)
+def test_records_without_their_metadata_are_refused(document, mutate, what):
+    """Records without the conventions (units) or the provenance (command, package commit, a source by its SHA-256)
+    are refused when read."""
+    with pytest.raises(MalformedRecords, match=what):
+        RecordedLaurentBackend(_variant(document, mutate))
