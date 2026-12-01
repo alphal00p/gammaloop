@@ -97,12 +97,12 @@ fn budget_checkpoint() {
     }
 }
 
-struct Symbols {
-    minkowski: Symbol,
-    bispinor: Symbol,
+pub(super) struct Symbols {
+    pub(super) minkowski: Symbol,
+    pub(super) bispinor: Symbol,
 }
 
-fn symbols() -> Symbols {
+pub(super) fn symbols() -> Symbols {
     Symbols {
         minkowski: LibraryRep::from(Minkowski {}).symbol(),
         bispinor: LibraryRep::from(Bispinor {}).symbol(),
@@ -112,14 +112,18 @@ fn symbols() -> Symbols {
 /// Free slots of an expression (multiset with the contracted pairs of a
 /// product removed): Minkowski slots, and whether a bispinor slot occurs.
 #[derive(Default)]
-struct Slots {
-    minkowski: Vec<Atom>,
-    bispinor: bool,
+pub(super) struct Slots {
+    pub(super) minkowski: Vec<Atom>,
+    pub(super) bispinor: bool,
     /// An explicit slot of another representation (colour, ...).
-    other: bool,
+    pub(super) other: bool,
 }
 
-fn free_slots(value: AtomView<'_>, matcher: &mut SlotMatcher, symbols: &Symbols) -> Slots {
+pub(super) fn free_slots(
+    value: AtomView<'_>,
+    matcher: &mut SlotMatcher,
+    symbols: &Symbols,
+) -> Slots {
     let mut out = Slots::default();
     match value {
         AtomView::Add(add) => {
@@ -214,7 +218,7 @@ fn once_only(mut slots: Vec<Atom>) -> Vec<Atom> {
 /// letters (stripped Lorentz representation), ports kept as slots: the
 /// bispinor representation (stripped) and the letters; `None` unless every
 /// bispinor factor is such a gamma and they form a single cycle.
-fn word_letters(
+pub(super) fn word_letters(
     factors: &[AtomView<'_>],
     slots: &[Slots],
     slash: &[bool],
@@ -289,7 +293,7 @@ fn word_letters(
 }
 
 /// `rep(dim, index)` -> `rep(dim)`.
-fn stripped_slot(slot: &Atom) -> Option<Atom> {
+pub(super) fn stripped_slot(slot: &Atom) -> Option<Atom> {
     let AtomView::Fun(function) = slot.as_view() else {
         return None;
     };
