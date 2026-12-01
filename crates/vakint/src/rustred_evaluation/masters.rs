@@ -1268,6 +1268,26 @@ impl MasterCatalog {
             .enumerate()
             .map(|(position, master)| (master.as_view(), position))
             .collect::<std::collections::HashMap<_, _>>();
+        // Whether the polynomial conversion would rewrite `factor`: it splits a
+        // power whose exponent holds a sum (`x^(a+b)` -> `x^a*x^b`, also after
+        // taking out an integer content, `x^(2*(a+b))`), inside products, sums
+        // and powers alike, so the factor would not be kept as written.
+        fn sum_in_exponent(factor: AtomView<'_>) -> bool {
+            match factor {
+                AtomView::Num(_) | AtomView::Var(_) | AtomView::Fun(_) => false,
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    let mut sum = false;
+                    exponent.visitor(&mut |part| {
+                        sum |= matches!(part, AtomView::Add(_));
+                        !sum
+                    });
+                    sum || sum_in_exponent(base)
+                }
+                AtomView::Mul(product) => product.iter().any(sum_in_exponent),
+                AtomView::Add(sum) => sum.iter().any(sum_in_exponent),
+            }
+        }
         let mut monomials = BTreeMap::<Vec<i32>, Vec<Atom>>::new();
         for term in terms {
             let factors = match term {
@@ -1277,6 +1297,9 @@ impl MasterCatalog {
             let mut exponents = vec![0i32; masters.len()];
             let mut rest = Vec::with_capacity(factors.len());
             for factor in factors {
+                if sum_in_exponent(factor) {
+                    return None;
+                }
                 if let Some(position) = index.get(&factor) {
                     exponents[*position] = exponents[*position].checked_add(1)?;
                     continue;
