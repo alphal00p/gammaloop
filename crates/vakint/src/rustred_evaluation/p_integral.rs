@@ -3242,16 +3242,6 @@ pub(crate) fn native_terms_digest(terms: &[ReducedTerm]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-/// Stage d) captured (`crate::p_integral::stages::reduce`): the reductions
-/// of folded channels as [`reduce_folded_channels`] makes them in the
-/// coefficient fold (the same inputs, [`channel_inputs`]; the same
-/// [`reduce_inputs`] with the ordered step cache), kept as RustRed returns
-/// them: native terminals ([`native_terminal`]), tags and coefficients in d,
-/// nonzero conditions, the vakint integrals and the `terms_blake3` digest.
-/// No Atom is rendered. A channel without nonzero inputs is skipped; a
-/// channel whose reduction has no term is kept with an empty term list. One
-/// [`RustRedRequestStats`] per reduction is appended to `stats` (its
-/// `context` is left 0 for the caller). No checkpoints and no channel replay.
 /// [`reduce_folded_channels_captured`] of several contexts with the sweep on
 /// ([`super::p_sweep::active`]): one sweep per top presentation across the
 /// contexts ([`super::p_sweep::reduce_contexts_captured`]). `contexts` holds the
@@ -3282,6 +3272,16 @@ pub(crate) fn reduce_contexts_captured(
     super::p_sweep::reduce_contexts_captured(settings, &reducer, contexts, &epsilon_at_d, stats)
 }
 
+/// Stage d) captured (`crate::p_integral::stages::reduce`): the reductions
+/// of folded channels as [`reduce_folded_channels`] makes them in the
+/// coefficient fold (the same inputs, [`channel_inputs`]; the same
+/// [`reduce_inputs`] with the ordered step cache), kept as RustRed returns
+/// them: native terminals ([`native_terminal`]), tags and coefficients in d,
+/// nonzero conditions, the vakint integrals and the `terms_blake3` digest.
+/// No Atom is rendered. A channel without nonzero inputs is skipped; a
+/// channel whose reduction has no term is kept with an empty term list. One
+/// [`RustRedRequestStats`] per reduction is appended to `stats` (its
+/// `context` is left 0 for the caller). No checkpoints and no channel replay.
 pub(crate) fn reduce_folded_channels_captured(
     vakint: &Vakint,
     settings: &VakintSettings,
