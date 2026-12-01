@@ -1,4 +1,5 @@
 use crate::symbols;
+use feynkit_kinematics::symbols as kinematics_symbols;
 use feynkit_model::Model;
 use idenso::color::CS;
 use idenso::dirac::AGS;
@@ -29,10 +30,10 @@ pub struct ExpressionParseError(String);
 
 static HEADS: LazyLock<HashMap<String, Symbol>> = LazyLock::new(|| {
     [
-        symbols::momentum(),
+        kinematics_symbols::momentum(),
         symbols::spatial_momentum(),
-        symbols::external_momentum(),
-        symbols::loop_momentum(),
+        kinematics_symbols::external_momentum(),
+        kinematics_symbols::loop_momentum(),
         symbols::denominator(),
         symbols::edge_index(),
         symbols::vertex_index(),
@@ -205,7 +206,7 @@ mod tests {
         assert_eq!(parsed, expected);
         assert_eq!(
             parse_expression("Q3(0,cind(1))", "local", None).unwrap(),
-            symbols::momentum().call((0, AIND_SYMBOLS.cind.call(1)))
+            kinematics_symbols::momentum().call((0, AIND_SYMBOLS.cind.call(1)))
         );
         assert_eq!(
             parse_expression("dot(Q(0),Q(1))", "gammalooprs", None).unwrap(),

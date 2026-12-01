@@ -3,7 +3,7 @@ use feynkit_model::Model;
 use symbolica::prelude::*;
 
 use color_eyre::Result;
-use eyre::{WrapErr, eyre};
+use eyre::WrapErr;
 
 fn escaped_dot_string(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());

@@ -4024,8 +4024,8 @@ fn staged_massive_fermion_os_counterterm_survives_state_reload() -> Result<()> {
     use gammalooprs::settings::runtime::RotationSetting;
 
     const STAGED_OS_NAME: &str = "staged_os_top";
-    let artifacts = gammaloop_integration_tests::new_test_artifact_dir("staged_os_top_state")?;
-    let state_path = artifacts.join("state");
+    let workspace = unique_test_workspace("staged_os_top_state")?;
+    let state_path = workspace.path().join("state");
     let mut cli = get_test_cli(
         Some("local_os_top_self_energy_boosted.toml".into()),
         &state_path,
@@ -4064,13 +4064,7 @@ fn staged_massive_fermion_os_counterterm_survives_state_reload() -> Result<()> {
     }
     .load()?;
     assert!(loaded.state_load_summary.is_some());
-    let mut loaded = CLIState {
-        state: loaded.state,
-        cli_settings: loaded.cli_settings,
-        default_runtime_settings: loaded.default_runtime_settings,
-        run_history: loaded.run_history,
-        session_state: loaded.session_state,
-    };
+    let mut loaded = CLIState::from(loaded);
     let actual = evaluate_momentum_sample(
         &mut loaded,
         STAGED_OS_NAME,

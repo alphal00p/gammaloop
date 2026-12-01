@@ -333,7 +333,9 @@ anchor = "pub struct Model {"
 # No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
 # confirmation): the stack's deferred parameter-label publication wraps model construction;
 # model ownership and fingerprints are unchanged.
-digest = "6d5ce0c07f7e9a25640dd30f7a54edc08e855c61"
+# Reviewed 2026-12-01: rebased onto main (#266 Model::scalar_symbol) with staged model
+# ownership, serialization, and fingerprints unchanged.
+digest = "6292e284e656715e8b8f9614ae02f6bb155fcf10"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -398,7 +400,10 @@ anchor = "pub struct FeynmanDiagram {"
 # comments drop references to the published stack's commit ids and the spectator-cut tests
 # drop their hash prefixes. FeynmanDiagram ownership, serialization and cut metadata are
 # unchanged.
-digest = "a716d871a33f9d0116086539d3ed863bc8246ae5"
+# Reviewed 2026-12-01: rebased onto main (#266 expression/port parsing via
+# symbols::parse_expression_in_scope and canonical_port_strings); staged graph
+# ownership and numerator provenance are unchanged.
+digest = "d238b34d7837d88be4672330d7f884281f6fbe33"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -435,7 +440,10 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # only with one-argument half-edge slots `hedge(h)` to `hedge(h,1)` before FeynKit reads it
 # and refuses a compact graph mixing the spellings; annotated and runtime DOT keep native
 # slots. architecture-current records the rule.
-digest = "f49f8bc83fbf9cad6cc512a4a49cf3b0815f9458"
+# Reviewed 2026-12-01: rebased onto main (#266); GammaLoop DOT import resolves
+# public expression names, graph-local params, and edge-local eid/source/sink
+# shorthands alongside compact one-argument slot normalization.
+digest = "a96426a1ac04860b092d58327cb353acfcce3ca9"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"
@@ -2229,7 +2237,9 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-11-30 (rebase over PR #388; pending owner confirmation):
 # workspace source tiers include both PR #388's on-shell reference fixtures and staged
 # generation fixtures; Crane cache and source-tier ownership are unchanged.
-digest = "11e2460425a0866d2010c5a3f4a1476ef3179c4d"
+# Reviewed 2026-12-01: rebased onto main (#397/#398 ownTest inventory and static
+# dyndrv test sources) while retaining staged generation test fixture inputs.
+digest = "6d8ce38e4722c121d08270bf5a80367a02fd04a9"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

@@ -2147,9 +2147,8 @@ enable_thresholds = false
         );
         assert!(matches!(
             parse_spec_with_model(&args, GenerationType::Amplitude, &model),
-            Err(ParseError::InvalidProjector(
-                AindError::MixedCompactSlots { .. }
-            ))
+            Err(ParseError::InvalidProjector(ref msg))
+                if msg.contains("mix the one- and two-argument")
         ));
         for zero in [
             "gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0,0)))",
@@ -2158,9 +2157,7 @@ enable_thresholds = false
             args.global_prefactor_projector = Some(zero.into());
             assert!(matches!(
                 parse_spec_with_model(&args, GenerationType::Amplitude, &model),
-                Err(ParseError::InvalidProjector(AindError::ZeroProjectorSlot(
-                    _
-                )))
+                Err(ParseError::InvalidProjector(ref msg)) if msg.contains("slot") || msg.contains("hedge")
             ));
         }
 

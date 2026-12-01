@@ -79,7 +79,7 @@ fn runtime_dot_resolves_model_names_and_preserves_explicit_local_names() {
             "graph [projector=\"1\"]",
             "graph [projector=\"1\" overall_factor=\"lam + gammalooprs::lam\"]",
         );
-    let graph = Graph::import_dot(&source, &model).unwrap().remove(0);
+    let graph = Graph::from_dot(&source, &model).unwrap().remove(0);
     let coupling = Atom::var(symbol!("UFO::lam"));
     assert_eq!(graph.underlying[NodeIndex(0)].num.expression(), &coupling);
     assert_eq!(
@@ -87,7 +87,7 @@ fn runtime_dot_resolves_model_names_and_preserves_explicit_local_names() {
         coupling + Atom::var(symbol!("gammalooprs::lam"))
     );
     let exported = graph.dot_serialize(&DotExportSettings::default());
-    let restored = Graph::import_dot(&exported, &model).unwrap().remove(0);
+    let restored = Graph::from_dot(&exported, &model).unwrap().remove(0);
     assert_eq!(restored.overall_factor, graph.overall_factor);
 }
 
@@ -96,14 +96,14 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
     test_initialise().unwrap();
     let sm = utils::load_generic_model("sm");
     let compact = r#"digraph local_mt_compact {
-        graph [params="MT" overall_factor="MT + UFO::MT" num="MT" projector="Q(0, mink(4, MT))" projector_interface="[\"mink(4, MT)\"]"]
+        graph [params="MT" overall_factor="MT + UFO::MT" num="MT * Q(0, mink(4, MT))" projector="Q(0, mink(4, MT)) * g(mink(4, hedge(4, 1)), mink(4, hedge(5, 1)))" projector_interface="[\"mink(4, MT)\", \"mink(4, hedge(4, 1))\", \"mink(4, hedge(5, 1))\"]"]
         ext [style=invis]
         ext -> a [id=0 particle=a]
-        a -> b [id=1 particle=t lmb_id=0 mass="MT" num="Q(eid, cind(0)) * g(bis(4, source(0)), bis(4, sink(0))) * g(cof(3, source(1)), dind(cof(3, sink(1))))"]
+        a -> b [id=1 particle=t lmb_id=0 mass="MT" num="Q(eid, cind(0)) * g(bis(4, source(1)), bis(4, sink(1))) * g(cof(3, source(1)), dind(cof(3, sink(1))))"]
         b -> a [id=2 particle=t]
         b -> ext [id=3 particle=a]
     }"#;
-    let compact_graph = Graph::import_dot(compact, &sm).unwrap().remove(0);
+    let compact_graph = Graph::from_dot(compact, &sm).unwrap().remove(0);
     let local_mt = Atom::var(symbol!("gammalooprs::MT"));
     let model_mt = Atom::var(symbol!("UFO::MT"));
     assert_eq!(
@@ -111,7 +111,20 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         vec![local_mt.clone()],
     );
     assert_eq!(compact_graph.overall_factor, &local_mt + &model_mt);
-    assert_eq!(compact_graph.global_prefactor.num.expression(), &local_mt);
+    assert!(
+        compact_graph
+            .global_prefactor
+            .num
+            .expression()
+            .contains(&local_mt)
+    );
+    assert!(
+        !compact_graph
+            .global_prefactor
+            .num
+            .expression()
+            .contains(&model_mt)
+    );
     assert!(
         compact_graph
             .global_prefactor
@@ -135,7 +148,7 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         b -> a [id=2 particle=t]
         b -> ext [id=3 particle=a]
     }"#;
-    let compound_graph = Graph::import_dot(compound_compact, &sm).unwrap().remove(0);
+    let compound_graph = Graph::from_dot(compound_compact, &sm).unwrap().remove(0);
     let expected_compound = function!(symbol!("gammalooprs::weight"), model_mt.clone());
     assert_eq!(
         compound_graph.param_builder.pairs.additional_params.params,
@@ -168,12 +181,10 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         )
         .replace("node [num=\"1\"]", "node [num=\"lam + UFO::eid\"]")
         .replace(
-            "v4 -> v5 [id=3 lmb_id=0 source=\"{ufo_order:1}\" sink=\"{ufo_order:1}\"]",
-            "v4 -> v5 [id=3 lmb_id=0 source=\"{ufo_order:1}\" sink=\"{ufo_order:1}\" num=\"(eid + source + sink + lam + UFO::eid) * Q(3, mink(4, source(0)))\" num_interface=\"[\\\"mink(4, source(0))\\\"]\"]",
+            "v4 -> v5 [id=3 lmb_id=0]",
+            "v4 -> v5 [id=3 lmb_id=0 num=\"(eid + source + sink + lam + UFO::eid) * Q(eid, mink(4, source(1))) * Q(eid, mink(4, source(1)))\"]",
         );
-    let graph = Graph::import_dot(&runtime, &custom_model)
-        .unwrap()
-        .remove(0);
+    let graph = Graph::from_dot(&runtime, &custom_model).unwrap().remove(0);
     let local_lam = Atom::var(symbol!("gammalooprs::lam"));
     let model_lam = Atom::var(symbol!("UFO::lam"));
     let model_eid = Atom::var(symbol!("UFO::eid"));
@@ -182,20 +193,22 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         graph.underlying[NodeIndex(0)].num.expression(),
         &(&local_lam + &model_eid)
     );
+    let loop_edge = graph.loop_momentum_basis.loop_edges[LoopIndex(0)];
     let (pair, _, edge) = graph
         .underlying
         .iter_edges()
-        .find(|(_, id, _)| *id == EdgeIndex(3))
+        .find(|(_, id, _)| *id == loop_edge)
         .unwrap();
     let HedgePair::Paired { source, sink } = pair else {
         panic!("internal loop edge must be paired");
     };
     let port = Minkowski {}
         .new_rep(4)
-        .to_symbolic([Atom::from(Aind::Hedge(source.0 as u16, 0))]);
+        .to_symbolic([Atom::from(Aind::Hedge(source.0 as u16, 1))]);
     let expected_edge_num =
-        (Atom::num(3 + source.0 as i64 + sink.0 as i64) + &local_lam + &model_eid)
-            * GS.emr_mom(EdgeIndex(3), port.clone());
+        (Atom::num(loop_edge.0 as i64 + source.0 as i64 + sink.0 as i64) + &local_lam + &model_eid)
+            * GS.emr_mom(loop_edge, port.clone())
+            * GS.emr_mom(loop_edge, port.clone());
     assert_eq!(edge.data.num.expression(), &expected_edge_num);
     assert_eq!(
         super::NumeratorInterface::export(&edge.data.num)
@@ -205,12 +218,10 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
     );
 
     let exported = graph.dot_serialize(&DotExportSettings::default());
-    let restored = Graph::import_dot(&exported, &custom_model)
-        .unwrap()
-        .remove(0);
+    let restored = Graph::from_dot(&exported, &custom_model).unwrap().remove(0);
     assert_eq!(restored.overall_factor, graph.overall_factor);
     assert_eq!(
-        restored.underlying[EdgeIndex(3)].num.expression(),
+        restored.underlying[loop_edge].num.expression(),
         edge.data.num.expression()
     );
 }

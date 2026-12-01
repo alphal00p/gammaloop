@@ -2936,7 +2936,8 @@ impl FeynmanDiagram {
                         name: vertex.name.clone(),
                         interaction: vertex.interaction,
                         numerator,
-                        num_interface: num_interface.map(|interface| interface.canonical_ports()),
+                        num_interface: num_interface
+                            .map(|interface| interface.canonical_port_strings()),
                     }
                 })
                 .collect(),
@@ -2959,7 +2960,7 @@ impl FeynmanDiagram {
                             directed: edge.directed,
                             numerator,
                             num_interface: num_interface
-                                .map(|interface| interface.canonical_ports()),
+                                .map(|interface| interface.canonical_port_strings()),
                             source_slot: edge.source_slot,
                             target_slot: edge.target_slot,
                         },
@@ -2971,12 +2972,13 @@ impl FeynmanDiagram {
             overall_factor: self.overall_factor.to_canonical_string(),
             numerator: numerator.to_canonical_string(),
             numerator_source,
-            num_interface: num_interface.map(|interface| interface.canonical_ports()),
+            num_interface: num_interface.map(|interface| interface.canonical_port_strings()),
             numerator_prefactor: numerator_prefactor.to_canonical_string(),
             numerator_prefactor_interface: numerator_prefactor_interface
-                .map(|interface| interface.canonical_ports()),
+                .map(|interface| interface.canonical_port_strings()),
             projector: projector.to_canonical_string(),
-            projector_interface: projector_interface.map(|interface| interface.canonical_ports()),
+            projector_interface: projector_interface
+                .map(|interface| interface.canonical_port_strings()),
             loop_momentum_basis: self.loop_momentum_basis().clone(),
             cuts: self.cuts.clone(),
             topology_threshold_candidates: self.topology_threshold_candidates.clone(),
@@ -5512,7 +5514,7 @@ mod tests {
                 NumeratorInterface::admit(expression.clone(), Some(interface.clone())).unwrap();
             let mut source = diagram.serde_view().unwrap();
             source.numerator_source = NumeratorSource::Explicit;
-            source.num_interface = Some(interface);
+            source.num_interface = Some(interface.canonical_port_strings());
             let source = serde_json::to_string(&source).unwrap();
             let restored = FeynmanDiagram::from_json(diagram.model_arc(), &source).unwrap();
             assert!(restored.numerator().unwrap().same_value(&declared));
@@ -5701,7 +5703,7 @@ mod tests {
         let (expression, interface) = NumeratorInterface::export(&prefactor);
         expected.numerator_prefactor = expression.to_canonical_string();
         expected.numerator_prefactor_interface =
-            interface.map(|interface| interface.canonical_ports());
+            interface.map(|interface| interface.canonical_port_strings());
         assert_eq!(
             replacement.to_json().unwrap(),
             serde_json::to_string_pretty(&expected).unwrap()
@@ -6026,7 +6028,7 @@ mod tests {
         source.numerator = "1".into();
         assert!(FeynmanDiagram::from_serde(diagram.model_arc(), source).is_err());
         let mut source = diagram.serde_view().unwrap();
-        source.num_interface = Some(NumeratorInterface(vec![port(37)]));
+        source.num_interface = Some(NumeratorInterface(vec![port(37)]).canonical_port_strings());
         assert!(FeynmanDiagram::from_serde(diagram.model_arc(), source).is_err());
         let dot = diagram.to_dot().unwrap();
         assert!(

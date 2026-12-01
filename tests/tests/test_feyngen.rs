@@ -26,8 +26,7 @@ use gammalooprs::processes::{
 
 use gammaloop_integration_tests as integration_tests;
 use gammaloop_integration_tests::{
-    CLIState, SERIAL_TEST_LOCK, get_test_cli, get_tests_workspace_path, run_commands,
-    unique_test_workspace,
+    CLIState, get_test_cli, get_tests_workspace_path, run_commands, unique_test_workspace,
 };
 use symbolica::atom::{Atom, AtomCore, AtomView};
 use symbolica::domains::float::Complex;

@@ -7,6 +7,7 @@ use std::io::Read;
 use std::io::Write;
 use std::process::Command;
 use std::process::Stdio;
+use symbolica::parser::ParseSettings;
 
 fn scalar(value: i64) -> SymbolicTensor<PartialStructure> {
     SymbolicTensor::infer(Atom::num(value)).unwrap()
