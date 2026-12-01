@@ -1650,14 +1650,9 @@ mod tests {
         Ok(())
     }
 
-    /// A closed quark loop (a triangle, its vertices told apart by weights) and
-    /// its reversal, which is no relabelling: one graph certificate (the
-    /// legacy ones differ), no transport, opposite loop orientation bits, and
-    /// the sign of the three reversed propagators.
-    #[test]
-    fn graph_key_identifies_reversed_closed_quark_loop() -> Result<()> {
-        test_initialise()?;
-        let model = load_generic_model("sm");
+    /// A closed quark loop (a triangle, its vertices told apart by weights)
+    /// and its reversal, both dressed (load the "sm" model first).
+    fn reversed_quark_triangles() -> Result<(Graph, Graph)> {
         let forward: Graph = finalized_runtime_dot!(
             digraph G {
                 graph [projector=1]; node [num=1]; edge [particle="g" num=1];
@@ -1693,6 +1688,18 @@ mod tests {
         let (wa, wb) = (weights(&a), weights(&b));
         dress(&mut a, &[3, 4, 5], &wa);
         dress(&mut b, &[3, 4, 5], &wb);
+        Ok((a, b))
+    }
+
+    /// A closed quark loop (a triangle, its vertices told apart by weights) and
+    /// its reversal, which is no relabelling: one graph certificate (the
+    /// legacy ones differ), no transport, opposite loop orientation bits, and
+    /// the sign of the three reversed propagators.
+    #[test]
+    fn graph_key_identifies_reversed_closed_quark_loop() -> Result<()> {
+        test_initialise()?;
+        let model = load_generic_model("sm");
+        let (a, b) = reversed_quark_triangles()?;
         let (ga, gb) = (graph_identity(&a, &model)?, graph_identity(&b, &model)?);
         assert_eq!(
             ga.key, gb.key,
@@ -1717,6 +1724,105 @@ mod tests {
         let value = function!(ETS.metric, slot(mink(), p0), slot(mink(), p1))
             * function!(GS.emr_mom, 2, slot(mink(), p2));
         assert_eq!(gb.restore_delta(&ga.canonicalize_delta(&value)?)?, -value);
+        Ok(())
+    }
+
+    /// F38: the two orientations of one key (σ_a σ_b = −1) store ONE text,
+    /// whichever writes first. Each writer computes its Δ with R*'s overall
+    /// sign, `(Σ)*-1`; the transport's σ = −1 cancels that factor for one
+    /// writer only, so the canonical values agree as values but not as
+    /// texts. The stored form (delta_store::export) is one text, a row of the
+    /// old form is still read, and a writer compares with it by value.
+    #[test]
+    fn opposite_orientation_writers_store_one_text() -> Result<()> {
+        use crate::uv::delta_store;
+        use sha2::{Digest, Sha256};
+        test_initialise()?;
+        let model = load_generic_model("sm");
+        let (a, b) = reversed_quark_triangles()?;
+        let (ga, gb) = (graph_identity(&a, &model)?, graph_identity(&b, &model)?);
+        assert_eq!(ga.key, gb.key);
+        let (ta, tb) = (ga.graph_transport().unwrap(), gb.graph_transport().unwrap());
+        assert_eq!(ta.sigma * tb.sigma, -1);
+        let ea = ends(&a);
+        let (p0, p1, p2) = (
+            hedge(ea[&0].1.unwrap()),
+            hedge(ea[&1].1.unwrap()),
+            hedge(ea[&2].0.unwrap()),
+        );
+        let eps = Atom::var(GS.dim_epsilon);
+        let g = |i: Aind, j: Aind| function!(ETS.metric, slot(mink(), i), slot(mink(), j));
+        let q = |i: Aind| function!(GS.emr_mom, 2, slot(mink(), i));
+        // writer a, as R* returns it: (Σ)*-1
+        let sum_a = Atom::add_many(&[
+            Atom::num(9) / Atom::num(8192) * g(p0, p1) * q(p2) * eps.pow(-2),
+            Atom::num(-9) / Atom::num(16384) * g(p0, p2) * q(p1) * eps.pow(-1),
+        ]);
+        let value_a = &sum_a * Atom::num(-1);
+        assert!(matches!(value_a.as_view(), AtomView::Mul(_)), "{value_a}");
+        // writer b: the same Δ in its occurrence, in the same (Σ)*-1 shape
+        let image = gb.restore_delta(&ga.canonicalize_delta(&value_a)?)?;
+        let value_b = (-&image).expand() * Atom::num(-1);
+        assert!(matches!(value_b.as_view(), AtomView::Mul(_)), "{value_b}");
+        assert!((&value_b - &image).expand().is_zero());
+        let (ca, cb) = (ga.canonicalize_delta(&value_a)?, gb.canonicalize_delta(&value_b)?);
+        assert!((&ca - &cb).expand().is_zero(), "one Δ in the canonical frame");
+        // F38 as it was: σ decides whether the canonical value is a product
+        // or a sum, so the stored text depended on the first writer.
+        assert_ne!(ca.to_canonical_string(), cb.to_canonical_string());
+        assert_ne!(
+            matches!(ca.as_view(), AtomView::Mul(_)),
+            matches!(cb.as_view(), AtomView::Mul(_))
+        );
+        let export = |value: &Atom| {
+            delta_store::export(value).map_err(|reason| eyre::eyre!("export: {reason}"))
+        };
+        let (xa, xb) = (export(&ca)?, export(&cb)?);
+        // either write order: the second writer's value is the stored row, byte for byte
+        for (first, second) in [(&xa, &xb), (&xb, &xa)] {
+            assert_eq!(first.text, second.text);
+            assert_eq!(first.value_sha, second.value_sha, "an identical confirm");
+            assert_eq!(first.export, second.export);
+            assert_eq!(first.blob_sha, second.blob_sha);
+        }
+        assert!(!xa.text.contains(")*-1"), "{}", xa.text);
+        // A row written before the stored form (the product as text) is still
+        // read, and each writer agrees with it by value (a confirm, no dispute).
+        let old = if matches!(ca.as_view(), AtomView::Mul(_)) {
+            &ca
+        } else {
+            &cb
+        };
+        let mut old_export = Vec::new();
+        old.as_view()
+            .export(&mut old_export)
+            .map_err(|error| eyre::eyre!("export: {error}"))?;
+        let old_row = delta_store::StoredRow {
+            tier: 0,
+            value_format: delta_store::value_format().to_owned(),
+            blob_sha: Sha256::digest(&old_export).into(),
+            value_export: old_export,
+            value_sha: Sha256::digest(old.to_canonical_string().as_bytes()).into(),
+            note: None,
+            writer_transport: String::new(),
+            writer_build: "before-stored-form".to_owned(),
+            writer_run_id: String::new(),
+            dep_builds: Vec::new(),
+            compute_s: 0.0,
+        };
+        let stored = delta_store::import(&old_row)
+            .map_err(|reason| eyre::eyre!("an old row is refused: {reason}"))?;
+        assert_eq!(&stored, old);
+        assert_ne!(old_row.value_sha, xa.value_sha, "not identical: compared by value");
+        assert_eq!(
+            delta_store::stored_form(&stored).to_canonical_string(),
+            xa.text
+        );
+        for (identity, graph, value) in [(&ga, &a, &value_a), (&gb, &b, &value_b)] {
+            let (_, equal) =
+                identity.verify_agree(graph, &support(graph), &model, &stored, value)?;
+            assert!(equal, "a writer agrees with the old row");
+        }
         Ok(())
     }
 
