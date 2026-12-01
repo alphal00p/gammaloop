@@ -2179,9 +2179,6 @@
     # A fresh barrier per CI revision realizes the same shared compilation
     # outputs on one worker before all archive and product consumers start.
     sourceRevision = self.rev or self.dirtyRev or "worktree";
-    # Realize the remaining archive roots, including examples, as build inputs.
-    archiveRootOutputs = map (key: dyndrvCiDerivations.units.${key})
-      (lib.subtractLists sharedKeys (lib.unique (lib.concatLists archiveRootGroups)));
   } ''
     ln -s ${sharedClosure} "$out"
   '';

@@ -505,5 +505,9 @@ in
               dontStrip = true;
               dontPatchELF = true;
             }
+            // lib.optionalAttrs (preparedWheelArtifact != null) {
+              disallowedReferences = [workspace.commonArgs.cargoVendorDir hostVendor];
+              disallowedRequisites = [workspace.commonArgs.cargoVendorDir hostVendor];
+            }
           );
   }
