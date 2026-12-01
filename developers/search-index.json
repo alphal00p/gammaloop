@@ -3012,9 +3012,15 @@
     "kind": "developer current living engineering record heading"
   },
   {
-    "title": "Current source boundaries and docs-examples merges",
+    "title": "Static cargo-dyndrv producers on x86_64 Linux",
     "summary": "Nix and Crane artifact reuse",
-    "href": "architecture/nix-crane-cache-reuse/#current-source-boundaries-and-docs-examples-merges",
+    "href": "architecture/nix-crane-cache-reuse/#static-cargo-dyndrv-producers-on-x86-64-linux",
+    "kind": "developer current living engineering record heading"
+  },
+  {
+    "title": "Current source boundaries and archive merges",
+    "summary": "Nix and Crane artifact reuse",
+    "href": "architecture/nix-crane-cache-reuse/#current-source-boundaries-and-archive-merges",
     "kind": "developer current living engineering record heading"
   },
   {
