@@ -2373,7 +2373,7 @@ mod tests {
     /// closure of a child, each refused by name before it integrates, looks
     /// up or stores anything.
     #[test]
-    fn bmhv_is_refused_inside_the_insertion_evaluator() -> Result<()> {
+    fn bmhv_is_refused_inside_propagator_insertions() -> Result<()> {
         use super::super::expression::{DiracBoundary, DiracKind};
         use crate::uv::lorentz_default_tests::{bmhv_settings, recording_store, refused_by};
         test_initialise()?;

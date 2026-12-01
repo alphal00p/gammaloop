@@ -1478,7 +1478,7 @@ fn quark_self_energy_diagram(model: &Model) -> Result<FeynmanDiagram> {
 /// lookup or store row (the bare insertion values that a conventional kernel
 /// would otherwise compute are never keyed under a `bmhv` settings text).
 #[test]
-fn bmhv_is_refused_by_the_insertion_evaluator() -> Result<()> {
+fn bmhv_is_refused_by_the_propagator_insertion_entries() -> Result<()> {
     test_initialise()?;
     let before = recording_store();
     let model = load_generic_model("sm");
@@ -1859,7 +1859,8 @@ fn bmhv_is_refused_by_physical_uv_groups() -> Result<()> {
 /// its identity, key or classification; a request evaluates through
 /// `counterterm`, which refuses after the p-only guard and before the lookup.
 /// `RStarPlan::uv_child_requests` returns requests (no `Result`): under `bmhv`
-/// they carry the `bmhv` settings and are refused by both.
+/// they carry the `bmhv` settings and are refused by both (the massive
+/// children route, under which the nested bubble has a request).
 #[test]
 fn bmhv_is_refused_by_prewarm_and_requests() -> Result<()> {
     test_initialise()?;
@@ -1895,7 +1896,13 @@ fn bmhv_is_refused_by_prewarm_and_requests() -> Result<()> {
         &cache,
         before,
     );
-    let requests = plan.uv_child_requests(&graph, &model, &bmhv_settings());
+    let requests = plan
+        .with_uv_children(UvChildrenRoute::Massive)
+        .uv_child_requests(&graph, &model, &bmhv_settings());
+    assert!(
+        !requests.is_empty(),
+        "the nested bubble has a child request on the massive children route"
+    );
     for request in &requests {
         refused_by(
             "CountertermCache::counterterm",
@@ -1904,14 +1911,12 @@ fn bmhv_is_refused_by_prewarm_and_requests() -> Result<()> {
             before,
         );
     }
-    if !requests.is_empty() {
-        refused_by(
-            "CountertermCache::extend_prewarm_plan",
-            cache.prewarm_levels(requests),
-            &cache,
-            before,
-        );
-    }
+    refused_by(
+        "CountertermCache::extend_prewarm_plan",
+        cache.prewarm_levels(requests),
+        &cache,
+        before,
+    );
     Ok(())
 }
 
@@ -2131,5 +2136,97 @@ fn bmhv_keeps_the_p_only_must_error() -> Result<()> {
         error.to_string().contains("rule=massive_uv_evaluator"),
         "{error}"
     );
+    Ok(())
+}
+
+/// The proper one-loop children of a plan (their supports).
+fn one_loop_children(plan: &RStarPlan) -> Vec<SuBitGraph> {
+    plan.counterterms
+        .iter()
+        .filter(|call| call.argument.loops == 1 && call.argument.insertions.is_empty())
+        .map(|call| call.argument.support.clone())
+        .collect()
+}
+
+/// R\*'s children with the Δ store in graph-key mode (`GAMMALOOP_DELTA_KEY=graph`,
+/// one-loop children persisted): the positive control (conventional) reads and
+/// writes the recording store; under `bmhv` the R\* entries leave it untouched
+/// and a fresh counterterm cache unused. The switches are read once per
+/// process: this test needs a process of its own (nextest).
+#[test]
+fn bmhv_leaves_the_store_of_rstar_children_untouched() -> Result<()> {
+    // SAFETY: set before this test's process reads the variables or starts a
+    // thread of its own.
+    unsafe {
+        std::env::set_var("GAMMALOOP_DELTA_KEY", "graph");
+        std::env::set_var("GAMMALOOP_DELTA_STORE_MIN_LOOPS", "1");
+    }
+    test_initialise()?;
+    let start = recording_store();
+    let model = load_generic_model("scalars");
+    let graph = nested_bubble(&model)?;
+    let (plan, cache) = conventional_plan(&graph, &model)?;
+    let vakint = Vakint::new()?;
+    let route = UvChildrenRoute::Rstar { min_loops: 0 };
+    let children = one_loop_children(&plan);
+    assert!(
+        !children.is_empty(),
+        "the nested bubble has a one-loop child"
+    );
+    for child in &children {
+        RStarPlan::rstar_child_counterterm(
+            &cache,
+            &graph,
+            child,
+            &model,
+            &vakint,
+            &pole_part_rustred(),
+            route,
+            UvChildClosure::Off,
+        )?;
+    }
+    plan.counterterm(&graph, &model, &vakint, &pole_part_rustred())?;
+    let control = recording_store();
+    assert!(
+        control.0 > start.0 && control.1 > start.1,
+        "positive control: conventional R* children read and write the store ({start:?} -> {control:?})"
+    );
+    let (fresh_plan, fresh) = conventional_plan(&graph, &model)?;
+    let bmhv = bmhv_settings();
+    refused_by(
+        "RStarPlan::counterterm",
+        fresh_plan.counterterm(&graph, &model, &vakint, &bmhv),
+        &fresh,
+        control,
+    );
+    refused_by(
+        "RStarPlan::counterterm",
+        plan.counterterm(&graph, &model, &vakint, &bmhv),
+        &fresh,
+        control,
+    );
+    refused_by(
+        "RStarPlan::evaluate_uv_children",
+        fresh_plan.evaluate_uv_children(&graph, &model, &Atom::one(), &vakint, &bmhv),
+        &fresh,
+        control,
+    );
+    for child in &children {
+        refused_by(
+            "RStarPlan::rstar_child_counterterm",
+            RStarPlan::rstar_child_counterterm(
+                &fresh,
+                &graph,
+                child,
+                &model,
+                &vakint,
+                &bmhv,
+                route,
+                UvChildClosure::Off,
+            ),
+            &fresh,
+            control,
+        );
+    }
     Ok(())
 }
