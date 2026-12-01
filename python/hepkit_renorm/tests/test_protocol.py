@@ -103,30 +103,21 @@ def test_stage_a_keys_change_only_through_the_cache_id(sm):
 
     fields, dim, seed, keys = FROZEN_KEYS
     got = []
-    for backend in (StageA(), OneLoopBackend()):
-        computer = ClassComputer(sm, tree_store(sm), backend=backend)
+    for be in (StageA(), OneLoopBackend()):
+        computer = ClassComputer(sm, tree_store(sm), backend=be)
         fp = Fingerprinter(sm, dimension=dim, seed=seed)
         smp = computer.samples(fp, fields, 2)
         _, recs = computer.records(fields)
-        got.append(tuple(ResultCache.key(pc.graph, backend, fp, smp) for g in recs for pc in flavour_pieces(g, sm)))
+        got.append(tuple(ResultCache.key(pc.graph, be, fp, smp) for g in recs for pc in flavour_pieces(g, sm)))
     assert keys in got and got[0] != got[1]
 
 
 def test_one_loop_backend_refuses_pole_vertices(sm, records):
-    """A vertex with Laurent couplings (``GraphVertex.laurent``, set by ``order_units``) is refused at every order;
-    the attribute is simulated on a copy of a vertex (the field does not exist before ``order_units``)."""
+    """A vertex with a Laurent coupling (``GraphVertex.laurent`` not ``None``) is refused at every order."""
     _, recs = records
     g = recs[0]
-
-    class PoleVertex:
-        def __init__(self, vertex):
-            self._vertex = vertex
-            self.laurent = {(0, -1): vertex.value}
-
-        def __getattr__(self, name):
-            return getattr(self._vertex, name)
-
-    marked = dataclasses.replace(g, vertices=(PoleVertex(g.vertices[0]),) + tuple(g.vertices[1:]))
+    pole = dataclasses.replace(g.vertices[0], laurent={(0, -1): g.vertices[0].value})
+    marked = dataclasses.replace(g, vertices=(pole,) + tuple(g.vertices[1:]))
     be = OneLoopBackend()
     assert be.supports(g, LoopRequest(order=2)) and be.supports(g)
     for order in (1, 2):

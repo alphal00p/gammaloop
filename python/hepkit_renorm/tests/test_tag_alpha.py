@@ -87,33 +87,62 @@ def _contracted(word) -> list[str]:
     return sorted({x for x in labs if labs.count(x) == 2})
 
 
-def _euclidean(n: int) -> list[np.ndarray]:
+class _Gauss:
+    """An exact complex matrix ``re + i im`` with integer parts (``int64``; the entries of these words stay small)."""
+
+    def __init__(self, re, im=None) -> None:
+        self.re = np.asarray(re, dtype=np.int64)
+        self.im = np.zeros_like(self.re) if im is None else np.asarray(im, dtype=np.int64)
+
+    def __matmul__(self, other: _Gauss) -> _Gauss:
+        return _Gauss(self.re @ other.re - self.im @ other.im, self.re @ other.im + self.im @ other.re)
+
+    def __add__(self, other: _Gauss) -> _Gauss:
+        return _Gauss(self.re + other.re, self.im + other.im)
+
+    def __sub__(self, other: _Gauss) -> _Gauss:
+        return _Gauss(self.re - other.re, self.im - other.im)
+
+    def times_i(self) -> _Gauss:
+        return _Gauss(-self.im, self.re)
+
+    def kron(self, other: _Gauss) -> _Gauss:
+        k = np.kron
+        return _Gauss(k(self.re, other.re) - k(self.im, other.im), k(self.re, other.im) + k(self.im, other.re))
+
+    def trace(self) -> tuple[int, int]:
+        return int(np.trace(self.re)), int(np.trace(self.im))
+
+
+def _euclidean(n: int) -> list[_Gauss]:
     """``2n`` anticommuting hermitian matrices squaring to one (Jordan-Wigner, built here independently)."""
-    sx, sy, sz, one = (
-        np.array(m, dtype=complex) for m in ([[0, 1], [1, 0]], [[0, -1j], [1j, 0]], [[1, 0], [0, -1]], np.eye(2))
-    )
+    sx, sy, sz = _Gauss([[0, 1], [1, 0]]), _Gauss([[0, 0], [0, 0]], [[0, -1], [1, 0]]), _Gauss([[1, 0], [0, -1]])
+    one = _Gauss(np.eye(2, dtype=np.int64))
     out = []
     for m in range(n):
         for s in (sx, sy):
-            mat = np.array([[1]], dtype=complex)
+            mat = _Gauss([[1]])
             for x in [sz] * m + [s] + [one] * (n - m - 1):
-                mat = np.kron(mat, x)
+                mat = mat.kron(x)
             out.append(mat)
     return out
 
 
 @functools.cache
-def _oracle_value(name: str, metric_dim: int, dirac_dim: int) -> complex:
-    """The word in the explicit two-dimension algebra: gammas of the even dimension ``dirac_dim`` (``gamma^0 = E_1``,
-    ``gamma^j = i E_(j+1)``) with zero components up to ``metric_dim``, metric ``diag(+1, -1, ...)``, every label
-    that occurs twice summed with the metric, ``tr 1 = 4``."""
+def _oracle_value(name: str, metric_dim: int, dirac_dim: int) -> tuple[Fraction, Fraction]:
+    """The word (real and imaginary part, exact) in the explicit two-dimension algebra: gammas of the even dimension
+    ``dirac_dim`` (``gamma^0 = E_1``, ``gamma^j = i E_(j+1)``) with zero components up to ``metric_dim``, metric
+    ``diag(+1, -1, ...)``, every label that occurs twice summed with the metric, ``tr 1 = 4``. Integer arithmetic
+    throughout: the projectors enter as ``2 PL = 1 - gamma5``, ``2 PR = 1 + gamma5``, their factors ``1/2`` and the
+    normalisation ``4 / size`` of the trace as one exact rational."""
     dirac, metrics, fixed = WORDS[name]
     eu = _euclidean(dirac_dim // 2)
-    gam = [eu[0]] + [1j * e for e in eu[1:]]
-    size = gam[0].shape[0]
-    zero = np.zeros((size, size), dtype=complex)
-    g5 = 1j * gam[0] @ gam[1] @ gam[2] @ gam[3]
-    pl, pr = (np.eye(size) - g5) / 2, (np.eye(size) + g5) / 2
+    gam = [eu[0]] + [e.times_i() for e in eu[1:]]
+    size = gam[0].re.shape[0]
+    zero, ident = _Gauss(np.zeros((size, size), dtype=np.int64)), _Gauss(np.eye(size, dtype=np.int64))
+    g5 = (gam[0] @ gam[1] @ gam[2] @ gam[3]).times_i()
+    named = {"g5": g5, "PL": ident - g5, "PR": ident + g5}
+    halves = sum(1 for f in dirac if f in ("PL", "PR"))
     eta = [1] + [-1] * (metric_dim - 1)
 
     def gamma(kind, c):
@@ -125,27 +154,26 @@ def _oracle_value(name: str, metric_dim: int, dirac_dim: int) -> complex:
         return eta[a] if a == b and inside else 0
 
     summed = _contracted(WORDS[name])
-    total = 0j
+    re, im = 0, 0
     for comps in itertools.product(range(metric_dim), repeat=len(summed)):
         c = dict(zip(summed, comps)) | fixed
-        weight = complex(np.prod([eta[c[x]] for x in summed]))
+        weight = 1
+        for x in summed:
+            weight *= eta[c[x]]
         for kind, a, b in metrics:
             weight *= metric(kind, c[a], c[b])
         if weight == 0:
             continue
         if dirac:
-            mat = np.eye(size, dtype=complex)
+            mat = ident
             for f in dirac:
-                mat = mat @ {"g5": g5, "PL": pl, "PR": pr}[f] if isinstance(f, str) else mat @ gamma(f[0], c[f[1]])
-            weight *= np.trace(mat) * 4 / size
-        total += weight
-    return total
-
-
-def _exact(z: complex) -> tuple[Fraction, Fraction]:
-    out = (Fraction(round(z.real * 8), 8), Fraction(round(z.imag * 8), 8))
-    assert abs(complex(float(out[0]), float(out[1])) - z) < 1e-9, z
-    return out
+                mat = mat @ (named[f] if isinstance(f, str) else gamma(f[0], c[f[1]]))
+            t_re, t_im = mat.trace()
+            re, im = re + weight * t_re, im + weight * t_im
+        else:
+            re += weight
+    scale = Fraction(4, size * 2**halves) if dirac else Fraction(1)
+    return re * scale, im * scale
 
 
 def _solve(rows: list[list[Fraction]], rhs: list[Fraction]) -> list[Fraction]:
@@ -170,7 +198,7 @@ def _oracle_polynomial(name: str):
     monomials = [(i, j) for i in range(n + 1) for j in range(n + 1 - i)]
     points = [(4 + 2 * i, j) for i, j in monomials]
     rows = [[Fraction(u) ** i * Fraction(x) ** j for i, j in monomials] for u, x in points]
-    values = [_exact(_oracle_value(name, u + x, u)) for u, x in points]
+    values = [_oracle_value(name, u + x, u) for u, x in points]
     re = _solve(rows, [v[0] for v in values])
     im = _solve(rows, [v[1] for v in values])
     return dict(zip(monomials, zip(re, im)))
