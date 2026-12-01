@@ -401,7 +401,11 @@ fn split_threads(
     if let Some(threads) = fixed {
         return vec![threads; round.len()];
     }
-    let total: u128 = round.iter().map(|&job| u128::from(costs[job])).sum::<u128>().max(1);
+    let total: u128 = round
+        .iter()
+        .map(|&job| u128::from(costs[job]))
+        .sum::<u128>()
+        .max(1);
     let remaining = remaining.max(1);
     let caps: Vec<usize> = round
         .iter()
@@ -923,9 +927,18 @@ mod tests {
     fn plans_share_the_thread_budget() {
         let shape = |plan: Plan| (plan.in_flight, plan.cores, plan.fixed_threads);
         let plan = |concurrency, cores, jobs| plan_for(concurrency, cores, jobs).map(shape);
-        assert_eq!(plan(PRequestConcurrency::in_flight(4), 32, 100), Some((4, 32, None)));
-        assert_eq!(plan(PRequestConcurrency::in_flight(64), 32, 100), Some((32, 32, None)));
-        assert_eq!(plan(PRequestConcurrency::in_flight(8), 32, 3), Some((3, 32, None)));
+        assert_eq!(
+            plan(PRequestConcurrency::in_flight(4), 32, 100),
+            Some((4, 32, None))
+        );
+        assert_eq!(
+            plan(PRequestConcurrency::in_flight(64), 32, 100),
+            Some((32, 32, None))
+        );
+        assert_eq!(
+            plan(PRequestConcurrency::in_flight(8), 32, 3),
+            Some((3, 32, None))
+        );
         assert_eq!(
             plan(
                 PRequestConcurrency::in_flight(8).with_threads_per_request(6),
@@ -954,7 +967,10 @@ mod tests {
         // A small request started alone takes about its share of all the
         // work, not every free thread; the largest takes at most the cap.
         assert_eq!(split_threads(&[3], &costs, 32, 32, 161, None), vec![1]);
-        assert_eq!(split_threads(&[0], &costs, 128, 128, 100, None), vec![MAX_AUTO_THREADS_PER_REQUEST]);
+        assert_eq!(
+            split_threads(&[0], &costs, 128, 128, 100, None),
+            vec![MAX_AUTO_THREADS_PER_REQUEST]
+        );
         // Equal requests, as many as free threads: one each.
         assert_eq!(split_threads(&[0; 8], &[5], 8, 64, 40, None), vec![1; 8]);
         // Never more than the free threads.
@@ -963,7 +979,10 @@ mod tests {
             assert!(split.iter().sum::<usize>() <= free.max(3), "{split:?}");
             assert!(split.iter().all(|&threads| threads >= 1));
         }
-        assert_eq!(split_threads(&[0, 1], &costs, 12, 32, 161, Some(6)), vec![6, 6]);
+        assert_eq!(
+            split_threads(&[0, 1], &costs, 12, 32, 161, Some(6)),
+            vec![6, 6]
+        );
     }
 
     #[test]
@@ -982,7 +1001,9 @@ mod tests {
             ..settings
         };
         assert_eq!(
-            request_settings(&settings, 4).ordered_weight_arithmetic.threads(),
+            request_settings(&settings, 4)
+                .ordered_weight_arithmetic
+                .threads(),
             Some(2)
         );
         let settings = crate::VakintSettings {
@@ -990,7 +1011,9 @@ mod tests {
             ..settings
         };
         assert_eq!(
-            request_settings(&settings, 4).ordered_weight_arithmetic.threads(),
+            request_settings(&settings, 4)
+                .ordered_weight_arithmetic
+                .threads(),
             None
         );
     }
@@ -1160,7 +1183,10 @@ mod tests {
             )
         });
         let payload = caught.expect_err("the panic of request 1");
-        assert_eq!(payload.downcast_ref::<String>().map(String::as_str), Some("request 1"));
+        assert_eq!(
+            payload.downcast_ref::<String>().map(String::as_str),
+            Some("request 1")
+        );
     }
 
     #[test]

@@ -3048,12 +3048,22 @@ pub(crate) fn reduce_folded_groups_captured(
     handle: &PLibraryHandle,
     groups: &[&BTreeMap<Channel, FoldedInputs>],
     plan: &super::p_concurrency::Plan,
-) -> Result<Vec<(Vec<(Channel, ReducedChannel)>, Vec<RustRedRequestStats>, PReduceStats)>, VakintError>
-{
+) -> Result<
+    Vec<(
+        Vec<(Channel, ReducedChannel)>,
+        Vec<RustRedRequestStats>,
+        PReduceStats,
+    )>,
+    VakintError,
+> {
     let jobs: Vec<(usize, &Channel, &FoldedInputs)> = groups
         .iter()
         .enumerate()
-        .flat_map(|(group, folded)| folded.iter().map(move |(channel, inputs)| (group, channel, inputs)))
+        .flat_map(|(group, folded)| {
+            folded
+                .iter()
+                .map(move |(channel, inputs)| (group, channel, inputs))
+        })
         .collect();
     let costs: Vec<u64> = jobs
         .iter()
@@ -3083,11 +3093,14 @@ pub(crate) fn reduce_folded_groups_captured(
         |(reduced, _, _)| reduced.is_err(),
         |_| {},
     );
-    let mut out: Vec<(Vec<(Channel, ReducedChannel)>, Vec<RustRedRequestStats>, PReduceStats)> =
-        groups
-            .iter()
-            .map(|_| (Vec::new(), Vec::new(), PReduceStats::default()))
-            .collect();
+    let mut out: Vec<(
+        Vec<(Channel, ReducedChannel)>,
+        Vec<RustRedRequestStats>,
+        PReduceStats,
+    )> = groups
+        .iter()
+        .map(|_| (Vec::new(), Vec::new(), PReduceStats::default()))
+        .collect();
     for ((group, _, _), result) in jobs.iter().zip(results) {
         let Some((reduced, requests, statistics)) = result else {
             unreachable!("a request is skipped only after a failed one")

@@ -2224,7 +2224,8 @@ impl LoweredCapture {
         }
         prune(&mut self.groups, false);
         pending.absorbed = true;
-        self.remnant.absorb_deferred(remnant, &mut pending.remnant_values);
+        self.remnant
+            .absorb_deferred(remnant, &mut pending.remnant_values);
         self.header.merge_fields(&header)?;
         pending.provenance(&self.header.provenance, &header.provenance);
         for (key, value) in header.provenance {
@@ -2514,11 +2515,7 @@ struct DeferredMerge {
 impl DeferredMerge {
     /// Record the provenance `other` merged into `present` (before `present`
     /// takes the keys it does not have).
-    fn provenance(
-        &mut self,
-        present: &BTreeMap<String, String>,
-        other: &BTreeMap<String, String>,
-    ) {
+    fn provenance(&mut self, present: &BTreeMap<String, String>, other: &BTreeMap<String, String>) {
         for (key, value) in other {
             let Some(first) = present.get(key) else {
                 continue;
@@ -2550,7 +2547,11 @@ impl DeferredMerge {
         remnant.value =
             Atom::add_many(std::iter::once(&value).chain(self.remnant_values.iter())).expand();
         remnant.dispositions.sort();
-        debug_assert!(remnant.check_counts().is_ok(), "{:?}", remnant.check_counts());
+        debug_assert!(
+            remnant.check_counts().is_ok(),
+            "{:?}",
+            remnant.check_counts()
+        );
         for (key, parts) in self.provenance {
             merged
                 .header
@@ -4788,13 +4789,20 @@ pub fn reduce(
         // concurrently, the results taken below in context and channel order,
         // as the sequential loop makes them.
         let requests_total = input.groups.values().map(|group| group.folded.len()).sum();
-        let mut concurrent = match crate::rustred_evaluation::p_concurrency::request_plan(settings, requests_total) {
+        let mut concurrent = match crate::rustred_evaluation::p_concurrency::request_plan(
+            settings,
+            requests_total,
+        ) {
             Some(plan) => Some(
                 rr::reduce_folded_groups_captured(
                     vakint,
                     settings,
                     &handle,
-                    &input.groups.values().map(|group| &group.folded).collect::<Vec<_>>(),
+                    &input
+                        .groups
+                        .values()
+                        .map(|group| &group.folded)
+                        .collect::<Vec<_>>(),
                     &plan,
                 )?
                 .into_iter(),
