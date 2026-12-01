@@ -161,7 +161,7 @@ def collect_context(
 ):
     units = graph["units"]
     keys = {}
-    selected = set(graph["roots"])
+    primary_packages = {units[index]["pkg_id"] for index in graph["roots"]}
     action = spec.get("action")
     workspace_manifest = tomllib.loads((workspace / "Cargo.toml").read_text())
 
@@ -214,7 +214,11 @@ def collect_context(
                 if units[dep["index"]]["mode"] != "doc"
             ],
         }
-        if index in selected and action == "clippy":
+        if (
+            action == "clippy"
+            and mode != "run-custom-build"
+            and unit["pkg_id"] in primary_packages
+        ):
             manifest = tomllib.loads(Path(package["manifest_path"]).read_text())
             node["action"] = action
             node["lints"] = manifest_lints(manifest, workspace_manifest)

@@ -319,8 +319,8 @@ Rustdoc compiles the snippets at runtime. Documentation invokes the prebuilt
 catalog exporters, Python inventory exporters, examples test harness and
 site builder. Per-crate Rustdoc produces HTML and search-index contributions
 for each product. The product assembly merges those contributions with the
-pinned Rustdoc and uses its ordinary writer for byte-identical search indexes
-and shared pages. The assembled tree is compared against ordinary Rustdoc.
+pinned Rustdoc's `--merge=finalize` pass and copies `{theme.css, help.html, settings.html}`
+from a tiny empty-crate stub pass.
 `nix/cargo-runtime.nix` supplies the prepared Cargo environment on other
 platforms. Both runtime paths use private scratch directories and resolve
 licenses outside evaluation and derivation attributes.

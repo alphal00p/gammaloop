@@ -1536,9 +1536,8 @@ The documentation runner executes the prebuilt builder, catalog exporters,
 Python feature inventory exporters and examples harness. The examples build
 script owns the manuals, example registry, API stubs and annotated source
 files it reads. Product Rustdoc renders each Cargo target separately, then
-uses Rustdoc's metadata merge for shared assets. Product assembly uses
-Rustdoc's ordinary writer for the exact search-index bytes and shared pages,
-then compares the assembled tree with ordinary Rustdoc output. Website rendering and browser and installed-wheel validation still
+uses Rustdoc's `--merge=finalize` pass for search indexes and shared assets
+plus a tiny empty-crate stub pass for `{theme.css, help.html, settings.html}`. Website rendering and browser and installed-wheel validation still
 run with the caller's license.
 
 The shared scheduling barrier holds units consumed by multiple selected
