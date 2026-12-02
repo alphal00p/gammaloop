@@ -113,6 +113,21 @@ fn evaluation(detail: impl Into<String>) -> FactorizedError {
     }
 }
 
+/// Whether `error` is an outcome of the tangent-field sweep (only produced
+/// while `rustred_p_sweep.policy` is not `Off`).
+fn is_sweep_outcome(error: &crate::VakintError) -> bool {
+    use crate::rustred_evaluation::RustRedEvaluationError as E;
+    matches!(
+        error,
+        crate::VakintError::RustRedEvaluation(
+            E::PSweepCampaign(_)
+                | E::PSweep { .. }
+                | E::PSweepOverLimit { .. }
+                | E::PSweepUncertified { .. }
+        )
+    )
+}
+
 /// The vakint momentum of every edge (module documentation, step 2), and
 /// `p(1)`.
 fn vakint_momenta(value: &FactorizedNumerator) -> Result<(Vec<(usize, Atom)>, Atom)> {
@@ -1198,16 +1213,24 @@ pub fn evaluate_factorized(
     // tensor. A refusal there, or of its value by the result check, takes the
     // former route: the whole evaluation (canonicalisation and tensor prepass
     // included) of the former integrand, with its own value or its own error.
+    // A sweep outcome of the integral entry (packages written, a sweep over
+    // the limit, a campaign result refused or failed) is returned as it is,
+    // without the former route.
     let mut reduced_result = None;
     if reduced {
-        reduced_result = vakint
-            .evaluate_integral(settings, input.as_view())
-            .ok()
-            .filter(|result| {
-                !forced(OpenTensorFallback::Integral)
-                    && super::backstop::check_result(value, prefactor, settings, result, true)
-                        .is_ok()
-            });
+        reduced_result = match vakint.evaluate_integral(settings, input.as_view()) {
+            Ok(result) => Some(result),
+            // a sweep outcome is this call's outcome: the former route would
+            // build another demand
+            Err(error) if is_sweep_outcome(&error) => {
+                return Err(FactorizedError::from_vakint("", error));
+            }
+            Err(_) => None,
+        }
+        .filter(|result| {
+            !forced(OpenTensorFallback::Integral)
+                && super::backstop::check_result(value, prefactor, settings, result, true).is_ok()
+        });
         if reduced_result.is_none() {
             log_open_tensor(
                 value,
