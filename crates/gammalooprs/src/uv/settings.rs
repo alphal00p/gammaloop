@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeSet,
     fmt::{Display, Formatter},
+    sync::OnceLock,
 };
 
 use crate::utils::{
@@ -459,6 +460,51 @@ pub struct VakintSettings {
     pub p_master_basis: VakintPMasterBasis,
 }
 
+/// vakint's tangent-field sweep of the p requests of this process
+/// ([`vakint::VakintSettings::rustred_p_sweep`]): what
+/// [`VakintSettings::true_settings`] hands to every vakint call. vakint's
+/// default (policy `Off`) unless the caller set it once, before the first
+/// `true_settings` of the process ([`set_rustred_p_sweep`]).
+///
+/// It is not a field of [`VakintSettings`]: the serialised settings, their
+/// schema, their bincode and their `Debug` text (the Δ store context) stay as
+/// they were, and with it unset every vakint call receives exactly the
+/// settings it received before. The sweep changes no value (exact results,
+/// certified at every value), only which reducer reduces a request.
+static RUSTRED_P_SWEEP: OnceLock<vakint::RustRedPSweepSettings> = OnceLock::new();
+
+/// The sweep settings every later [`VakintSettings::true_settings`] of this
+/// process passes to vakint (policy, cost limit, campaign directory, loop
+/// floor). Refused when they are already set, or when a `true_settings` has
+/// already run with the default: no two vakint calls of one process see two
+/// policies.
+pub fn set_rustred_p_sweep(sweep: vakint::RustRedPSweepSettings) -> eyre::Result<()> {
+    set_sweep_slot(&RUSTRED_P_SWEEP, sweep)
+}
+
+/// The sweep settings in force ([`set_rustred_p_sweep`]; vakint's default
+/// when nothing was set). The first read fixes them for the process.
+pub fn rustred_p_sweep() -> &'static vakint::RustRedPSweepSettings {
+    sweep_slot(&RUSTRED_P_SWEEP)
+}
+
+fn set_sweep_slot(
+    slot: &OnceLock<vakint::RustRedPSweepSettings>,
+    sweep: vakint::RustRedPSweepSettings,
+) -> eyre::Result<()> {
+    slot.set(sweep).map_err(|sweep| {
+        eyre::eyre!(
+            "the vakint p sweep settings of this process are fixed already ({:?}): set them once, before the first \
+             vakint call; refused {sweep:?}",
+            slot.get()
+        )
+    })
+}
+
+fn sweep_slot(slot: &OnceLock<vakint::RustRedPSweepSettings>) -> &vakint::RustRedPSweepSettings {
+    slot.get_or_init(vakint::RustRedPSweepSettings::default)
+}
+
 impl VakintSettings {
     fn is_default_n_cores(value: &usize) -> bool {
         show_defaults_helper(*value == vakint::default_n_cores())
@@ -480,7 +526,8 @@ impl VakintSettings {
             rustred_product_limits: Default::default(),
             rustred_momentum_match_limits: Default::default(),
             rustred_p_uncovered: Default::default(),
-            rustred_p_sweep: Default::default(),
+            // the caller's sweep ([`set_rustred_p_sweep`]); vakint's default (Off) unless set
+            rustred_p_sweep: rustred_p_sweep().clone(),
             rustred_p_relation_cache: Default::default(),
             rustred_p_outside: Default::default(),
             p_checkpoint_dir: None,
@@ -818,6 +865,50 @@ mod tests {
             toml::from_str::<VakintSettings>(&toml::to_string(&settings).unwrap()).unwrap(),
             settings
         );
+    }
+
+    /// The caller's p sweep (beta's BETA_P_SWEEP): unset, `true_settings`
+    /// hands vakint its default sweep (Off) and the serialised settings, their
+    /// `Debug` text (the Δ store context) and their schema have no sweep field;
+    /// set, the slot passes policy, limit, campaign and floor through, once.
+    #[test]
+    fn the_p_sweep_passes_through_and_is_off_unless_set() {
+        // this process never sets the global slot: vakint's default (Off)
+        let settings = VakintSettings::default();
+        assert_eq!(
+            settings.true_settings().rustred_p_sweep,
+            vakint::RustRedPSweepSettings::default()
+        );
+        assert_eq!(
+            super::rustred_p_sweep().policy,
+            vakint::RustRedPSweepPolicy::Off
+        );
+        let debug = format!("{settings:?}");
+        assert!(!debug.contains("sweep"), "{debug}");
+        assert!(!toml::to_string(&settings).unwrap().contains("sweep"));
+        let schema = serde_json::to_string(&schemars::schema_for!(VakintSettings)).unwrap();
+        assert!(!schema.contains("sweep"));
+        // a slot of its own (the global one is the process's): set once, then fixed
+        let slot = std::sync::OnceLock::new();
+        let mut sweep = vakint::RustRedPSweepSettings::default();
+        sweep.policy = vakint::RustRedPSweepPolicy::Always;
+        sweep.cost_limit_core_hours = 0.0;
+        sweep.campaign_directory = Some("/x/p-sweep/L5-a".into());
+        sweep.min_loops = 5;
+        super::set_sweep_slot(&slot, sweep.clone()).unwrap();
+        assert_eq!(super::sweep_slot(&slot), &sweep);
+        assert!(
+            super::set_sweep_slot(&slot, sweep.clone()).is_err(),
+            "set twice"
+        );
+        // a slot read before any set is fixed at the default
+        let read = std::sync::OnceLock::new();
+        assert_eq!(
+            super::sweep_slot(&read),
+            &vakint::RustRedPSweepSettings::default()
+        );
+        let error = super::set_sweep_slot(&read, sweep).unwrap_err().to_string();
+        assert!(error.contains("fixed already"), "{error}");
     }
 
     #[test]
