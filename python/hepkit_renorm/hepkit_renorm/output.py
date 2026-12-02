@@ -1398,7 +1398,11 @@ def _is_particle_side(table: FieldTable, info: FieldInfo) -> bool:
 
 
 def _layout(model: Model, written: set[str], props, native: str | None) -> _Layout:
+    """The layout of the written fields ``written`` (the fields of some vertex). A written BRST source names the
+    particle of its field (``source_of``), so that field is laid out too, also when it has no vertex of its own (the
+    two-loop toy's ``src_X``: ``X`` couples to nothing; it is then written as a particle with its propagator only)."""
     table = model.fields
+    written = set(written) | {table[n].source_of for n in written if table[n].is_source}
     partner: dict[str, str] = {}
     for prop in props:
         x, y = prop.fields

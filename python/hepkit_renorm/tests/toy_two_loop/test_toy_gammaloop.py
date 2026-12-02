@@ -588,6 +588,9 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
         output=tmp_path / "out",
         order=2,
         target=2,
+        # the toy's hatDelta1 comes from the toy fixture, not from a fit of the loop: "not recorded", inserted on purpose
+        insert_unverified=True,
+        coefficient_parameters=False,  # the toy has no all-order basis: its models are written in the direct form
         loop_backend="gammaloop_toy",
         classes=sel,
         cache=False,

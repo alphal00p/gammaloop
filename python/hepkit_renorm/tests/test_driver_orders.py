@@ -38,22 +38,32 @@ from hepkit_renorm.brst import BRST
 from hepkit_renorm.class_results import ClassComputer
 from hepkit_renorm.diagrams import graph_propagators
 from hepkit_renorm.driver import (
+    EXACT,
     LOOP_BACKEND_NAMES,
     MANIFEST,
+    NOT_RECORDED,
+    STORE_RECORD,
+    UNVERIFIED,
+    VERIFIED,
     BackendCapabilityError,
+    ChecksFailed,
     ClassRefused,
+    InsertionMissing,
     OrderNotSupported,
     RunOptions,
     RunOptionsError,
+    TranscendentalTreeSide,
+    UnverifiedRemainders,
     add_loop_backend,
     check_coverage,
+    load_store,
     loop_backend_factory,
     renormalise,
     run_from_store,
 )
 from hepkit_renorm.exact import default_field
 from hepkit_renorm.fingerprint import Fingerprinter, is_zero
-from hepkit_renorm.functional import LocalFunctional
+from hepkit_renorm.functional import Density, LocalFunctional, Occurrence
 from hepkit_renorm.laurent import Laurent
 from hepkit_renorm.loops import OneLoopBackend
 from hepkit_renorm.matching import OrderContext
@@ -73,8 +83,10 @@ from hepkit_renorm.store import OrderStore, Role, StoreEntry, tree_store
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
 PROCESSES = int(os.environ.get("HEPKIT_RENORM_PROCESSES", "4"))
 FIT = (6,)
-"""The fingerprint dimensions of the remainder fits of the chiral-QED runs (``--fit-dimensions 6``), verified in the
-same dimension (``--fit-check-dimension 6``): the one-loop back-end is many times slower in ``D = 8``."""
+"""The fingerprint dimensions of the remainder fits of the chiral-QED runs (``--fit-dimensions 6``), not verified
+(``--no-fit-verification``: a verification needs another dimension, ``D = 8``, where the one-loop back-end is many
+times slower): the stores record every remainder class "fitted, not verified", and the order-2 tests that insert
+them say so (``insert_unverified``)."""
 REMAINDERS = ("E1", "hatDelta1", "deltaS1_eta", "Lambda1")
 ONE_LOOP_ENTRIES = ("deltaS1", "DeltaS1", "bd_deltaS1", "bd_DeltaS1")
 
@@ -218,6 +230,9 @@ def test_start_stores_are_continued_or_rerun(tmp_path):
         driver._plan(RunOptions(output=tmp_path, order=1, target=2), model, store=store(2, [1]))
     with pytest.raises(RunOptionsError, match=r"holds the orders \[2\], not 1..2"):
         driver._plan(RunOptions(output=tmp_path, order=2, target=3, classes="all"), model, store=store(3, [2]))
+    # review M2: a store of a target above the run's could only be stored for that target: refused at the start
+    with pytest.raises(RunOptionsError, match=r"written for target 3, above the run's target 2: .* --target 3"):
+        driver._plan(RunOptions(output=tmp_path, order=2, target=2, classes="all"), model, store=store(3, [1]))
     assert not any(tmp_path.iterdir())
 
 
@@ -243,6 +258,205 @@ def test_added_back_ends_have_names_of_their_own():
         main(["chiral_qed.toml", "--loop-backend", "recorded"])
 
 
+def test_a_back_end_without_declared_capabilities_is_refused_up_front(tmp_path):
+    """Review M3: a factory that declares no ``capabilities`` may be assumed to reach one loop only
+    (``UNDECLARED_MAX_ORDER``), so an order ``>= 2`` with it is refused before any computation, naming the back-end
+    (before, the refusal came when the back-end was built, after the whole order 1); order 1 is accepted. The
+    package's own back-end declares its capabilities."""
+    model = _qed()
+    add_loop_backend("undeclared", _stand_in(None))
+    with pytest.raises(BackendCapabilityError, match="the loop back-end 'undeclared' declares no capabilities"):
+        run_from_store(
+            model,
+            _synthetic_store(model, BRST(model)),
+            RunOptions(
+                output=tmp_path / "a", order=2, classes="all", loop_backend="undeclared", insert_unverified=True
+            ),
+        )
+    with pytest.raises(BackendCapabilityError, match=r"order 2 needs two-loop graphs: the loop back-end 'undeclared'"):
+        renormalise(model, RunOptions(output=tmp_path / "b", order=2, classes="all", loop_backend="undeclared"))
+    assert not any(tmp_path.iterdir())
+    driver._static_checks(RunOptions(output=tmp_path / "c", loop_backend="undeclared"))  # order 1: accepted
+    assert driver.UNDECLARED_MAX_ORDER == 1
+    assert isinstance(driver.loop_backend_factory(RunOptions()).capabilities, Capabilities)
+
+
+def test_the_verification_dimension_is_never_a_fit_dimension(tmp_path, capsys):
+    """Review M4: a verification in one of the fit dimensions cannot see a part of the data that vanishes only there
+    (``-(D - 6) X`` with fits and verification in ``D = 6``): refused by name before any computation (options and
+    command line), as is a verification dimension without verification; a verification in another dimension and
+    fits without verification are accepted, and the run block records the verification dimension."""
+    model = _qed()
+    cases = (
+        (
+            dict(fit_dimensions=(6,), fit_check_dimension=6),
+            r"verification dimension 6 is one of the fit dimensions \[6\]",
+        ),
+        (dict(fit_check_dimension=8), r"verification dimension 8 is one of the fit dimensions \[6, 8, 10\]"),
+        (dict(fit_dimensions=(6,), fit_check_dimension=8, fit_verification=False), "the fits are not verified"),
+    )
+    for opts, what in cases:
+        with pytest.raises(RunOptionsError, match=what):
+            driver._static_checks(RunOptions(output=tmp_path / "x", target=2, **opts))
+        with pytest.raises(RunOptionsError, match=what):
+            renormalise(model, RunOptions(output=tmp_path / "x", target=2, **opts))
+    out = str(tmp_path / "y")
+    assert (
+        main(["sm_one_family", "-o", out, "--target", "2", "--fit-dimensions", "6", "--fit-check-dimension", "6"]) == 2
+    )
+    assert "is one of the fit dimensions" in capsys.readouterr().err
+    assert not any(tmp_path.iterdir())
+    for opts, check in (
+        (dict(fit_dimensions=(6,), fit_check_dimension=8), 8),
+        (dict(fit_dimensions=(6,)), 8),
+        (dict(), 12),
+        (dict(fit_dimensions=(6,), fit_verification=False), None),
+    ):
+        o = RunOptions(output=tmp_path / "z", target=2, **opts)
+        driver._static_checks(o)
+        plan = driver._plan(o, model)
+        assert plan.run["verification_dimension"] == check and driver._verification_dimension(o) == check
+
+
+def _num(q) -> Expression:
+    q = Fraction(q)
+    return Expression.num(q.numerator) / Expression.num(q.denominator)
+
+
+def _scaled(f: LocalFunctional, order: int = 1) -> LocalFunctional:
+    return LocalFunctional.integrate(f.scale(loop_factor(order)))
+
+
+def _synthetic_store(model, brst, *, delta=None, hat=None, hat_classes=(), target=2, orders=(1,)) -> OrderStore:
+    """A store of chiral QED for target ``target`` with the entries of the orders ``orders`` the loop writes, zero
+    unless given: ``deltaS1 = delta / eps`` and ``hatDelta1[(0, 0)] = hat`` (package units; the loop factor is applied
+    here), the classes ``hat_classes`` recorded for ``hatDelta1``. Synthetic: not the result of a computation."""
+    st = tree_store(model, brst)
+    st.target = target
+    z = LocalFunctional(model.fields)
+    for L in orders:
+        d = delta if (L == 1 and delta is not None) else z
+        h = hat if (L == 1 and hat is not None) else z
+        st.add(StoreEntry(f"deltaS{L}", L, Role.CT_SINGULAR, {(0, -1): _scaled(d, L)}, "synthetic"))
+        st.add(StoreEntry(f"deltaS{L}_eta", L, Role.CT_SINGULAR, {(0, -1): z}, "synthetic", "B", False))
+        st.add(StoreEntry(f"E{L}", L, Role.CT_FINITE, {(0, 0): z}, "synthetic", "B"))
+        st.add(StoreEntry(f"hatDelta{L}", L, Role.BREAKING, {(0, 0): _scaled(h, L)}, "synthetic", "B"))
+        st.add(StoreEntry(f"Lambda{L}", L, Role.BREAKING, {(0, -1): z}, "synthetic", "B", False))
+        st.record_classes(f"E{L}", [])
+        st.record_classes(f"hatDelta{L}", hat_classes if L == 1 else [])
+    return st
+
+
+def _record(status, classes=("gh_X P Pbar",), failed=None) -> dict:
+    out = {"fits": {"E1": {}, "hatDelta1": {c: {"fit_dimensions": [6], "status": status} for c in classes}}}
+    if failed:
+        out["failed_checks"] = failed
+    return out
+
+
+GH_P_PBAR = ("gh_X", "P", "Pbar")
+
+
+def test_remainders_fitted_but_not_verified_are_not_inserted(tmp_path):
+    """Review M4, the status "fitted, not verified": an order ``l >= 2`` refuses, before any computation, to insert
+    a store whose remainder classes are recorded "fitted, not verified" or carry no record at all (naming the
+    entries and classes), unless ``insert_unverified`` says so (then the run goes on and a check and the manifest
+    record it); verified and exact classes are inserted; a run that fits without verification and would insert its own
+    order 1 at order 2 is refused; a start store that records failed checks of the orders it would insert is refused
+    (minor m2)."""
+    model = _qed()
+    brst = BRST(model)
+    store = _synthetic_store(model, brst, hat_classes=[GH_P_PBAR])
+    add_loop_backend("zero_two_loop", _zero_two_loop)
+    sel = {"order": 2, "ghost_number_0": [], "ghost_number_1": [["X", "gh_X"]], "through": "readouts", "reason": "test"}
+
+    def opts(out, **kw):
+        return RunOptions(
+            output=tmp_path / out,
+            order=2,
+            classes=sel,
+            loop_backend="zero_two_loop",
+            cache=False,
+            processes=1,
+            fit_dimensions=FIT,
+            fit_verification=False,
+            coefficient_parameters=False,
+            **kw,
+        )
+
+    with pytest.raises(
+        UnverifiedRemainders, match=r"hatDelta1: 1 class\(es\), e.g. 'gh_X P Pbar' \(fitted, not verified\)"
+    ) as err:
+        run_from_store(model, store, opts("a"), brst=brst, record=_record(UNVERIFIED))
+    assert err.value.classes == {"hatDelta1": ["gh_X P Pbar"]}
+    with pytest.raises(UnverifiedRemainders, match=r"not recorded") as err:
+        run_from_store(model, store, opts("b"), brst=brst)
+    assert set(err.value.classes) == {"E1", "hatDelta1"}
+    with pytest.raises(ChecksFailed, match=r"records failed checks .* order 2 is refused"):
+        run_from_store(model, store, opts("c"), brst=brst, record=_record(VERIFIED, failed={"1": ["a check"]}))
+    with pytest.raises(UnverifiedRemainders, match=r"order 2 would insert the remainders of order 1"):
+        driver._plan(RunOptions(output=tmp_path / "d", order=2, target=2, classes="all", fit_verification=False), model)
+    assert not any(tmp_path.iterdir())
+    for status in (VERIFIED, EXACT):
+        res = run_from_store(model, store, opts(status[:5]), brst=brst, record=_record(status))
+        assert res.report.status == "partial" and not any("not verified" in c.name for c in res.report.checks)
+    res = run_from_store(model, store, opts("e", insert_unverified=True), brst=brst, record=_record(UNVERIFIED))
+    assert res.report.status == "partial" and res.manifest["run"]["insert_unverified"] is True
+    (check,) = [c for c in res.report.checks if "with fits not verified" in c.name]
+    assert "NOT a production result" in check.detail
+    assert res.manifest["orders"]["2"]["inserted_unverified"] == {"hatDelta1": [["gh_X P Pbar", UNVERIFIED]]}
+    assert driver._unverified(store, _record(VERIFIED), 2) == {}
+    assert driver._unverified(store, {}, 2)["hatDelta1"] == [["gh_X P Pbar", NOT_RECORDED]]
+
+
+def test_the_pole_identity_is_not_skipped_above_order_one(tmp_path, capsys):
+    """Review minor m3: from order 2 on the pole identity is the check of the inserted remainders and of
+    ``[S_q(C)]^(l)``, and at ``T = l`` nothing else asserts it: ``pole_identity=False`` (``--no-pole-identity``) is
+    refused at orders ``>= 2`` before any computation, and accepted at order 1."""
+    model = _qed()
+    add_loop_backend("zero_two_loop", _zero_two_loop)
+    opts = RunOptions(
+        output=tmp_path / "a",
+        order=2,
+        classes="all",
+        loop_backend="zero_two_loop",
+        pole_identity=False,
+        insert_unverified=True,
+    )
+    with pytest.raises(RunOptionsError, match="the pole identity cannot be skipped at order 2"):
+        run_from_store(model, _synthetic_store(model, BRST(model)), opts)
+    args = ["sm_one_family", "-o", str(tmp_path / "b"), "--order", "2", "--classes", "all", "--no-pole-identity"]
+    assert main(args + ["-q"]) == 2 and "cannot be skipped" in capsys.readouterr().err
+    assert not any(tmp_path.iterdir())
+    driver._static_checks(RunOptions(output=tmp_path / "c", pole_identity=False))
+
+
+def test_a_check_that_fails_without_raising_stops_the_next_order():
+    """Review minor m2: a check of order ``l`` that fails without raising (recorded only) stops the loop before order
+    ``l + 1`` by :class:`~hepkit_renorm.driver.ChecksFailed`, naming the check; the order loop itself on a stand-in run
+    whose order 1 records one failed check."""
+    from types import SimpleNamespace
+
+    class Run:
+        failed_checks = driver._Run.failed_checks
+        refuse_failed_checks = driver._Run.refuse_failed_checks
+
+        def __init__(self, fail):
+            self.report, self.ran, self.fail = driver.RunReport("m", 2, {}), [], fail
+
+        def run_order(self, lo):
+            self.ran.append(lo)
+            self.report.checks.append(driver.Check(f"check of order {lo}", not (self.fail and lo == 1), "", lo))
+            return lo, None, None
+
+    run = Run(True)
+    with pytest.raises(ChecksFailed, match=r"order 2 is refused: 1 check\(s\) .*\['check of order 1'\]") as err:
+        driver._loop(run, SimpleNamespace(rerun=False, first=1, order=3))
+    assert run.ran == [1] and err.value.failed == ["check of order 1"]
+    run = Run(False)
+    assert driver._loop(run, SimpleNamespace(rerun=False, first=1, order=3))[3] and run.ran == [1, 2, 3]
+
+
 # ---------------------------------------------------------------------------------------------- chiral QED, order 1
 @pytest.fixture(scope="module")
 def qed_runs(tmp_path_factory):
@@ -253,7 +467,7 @@ def qed_runs(tmp_path_factory):
     cache = d / "cache"
     common = ["-j", str(PROCESSES), "--no-pole-identity", "--cache", str(cache), "--fit-dimensions", "6", "-q"]
     common += ["--schema", "v2"]
-    common += ["--fit-check-dimension", "6"]
+    common += ["--no-fit-verification"]
     status = {t: main([str(spec), "-o", str(d / f"t{t}"), "--target", str(t)] + common) for t in (1, 2)}
     return {"dir": d, "spec": spec, "cache": cache, "status": status}
 
@@ -323,8 +537,26 @@ def test_order_one_at_target_two_writes_the_remainders(qed_runs):
     assert "F^1_1 not storable, no B* part: [['gh_X']]" in c10["detail"]
     m = _manifest(out)
     assert m["status"] == "done" and m["run"]["target"] == 2 and m["run"]["coefficient_parameters"] is True
-    assert m["run"]["fit_dimensions"] == list(FIT) and m["run"]["fit_check_dimension"] == FIT[0]
+    assert m["run"]["fit_dimensions"] == list(FIT) and m["run"]["fit_check_dimension"] is None
+    assert m["run"]["fit_verification"] is False and m["run"]["verification_dimension"] is None
     assert {"remainders", "store", "coverage", "model"} <= set(m["orders"]["1"]["steps"])
+    # the fit record (review M4): per remainder class its fit dimensions, no verification, "fitted, not verified";
+    # in the store's driver block and the manifest
+    _, record = load_store(model, out / "chiral_qed_store.json")
+    assert record == json.loads((out / "chiral_qed_store.json").read_text())[STORE_RECORD]
+    for name in ("E1", "hatDelta1"):
+        per = record["fits"][name]
+        assert sorted(per) == sorted(" ".join(c) for c in store.remainder_classes[name]), name
+        assert all(
+            v == {"fit_dimensions": [6], "verification_dimension": None, "status": UNVERIFIED} for v in per.values()
+        )
+    assert m["orders"]["1"]["fits"]["status"] == UNVERIFIED and not record.get("failed_checks")
+    # a one-leg class (the ghost tadpole (gh_X,), with one-loop graphs) carries no B* record and no B* part: a one-leg
+    # vertex cannot sit in a one-particle-irreducible graph (driver.check_coverage)
+    for name in ("E1", "hatDelta1"):
+        assert all(len(c) >= 2 for c in store.remainder_classes[name])
+        for k in store.entry(name).keys:
+            assert all(len(c) >= 2 for c in store.entry(name).coefficient(k).leg_classes()), (name, k)
 
 
 @pytest.mark.slow
@@ -439,7 +671,7 @@ def qed_t3(qed_runs):
         processes=PROCESSES,
         pole_identity=False,
         fit_dimensions=FIT,
-        fit_check_dimension=FIT[0],
+        fit_verification=False,
     )
     return renormalise(model, opts), out
 
@@ -497,7 +729,8 @@ def test_the_loop_checks_the_store_before_it_inserts(qed_t3, tmp_path):
     the key, before the graphs; the manifest records both."""
     model = _qed()
     store = qed_t3[0].store
-    add_loop_backend("one_loop_stand_in", _stand_in(None))  # no declared capabilities: checked when built
+    # declares two loops but builds the one-loop back-end: refused when built, at the start of the order
+    add_loop_backend("one_loop_stand_in", _stand_in(Capabilities(2, frozenset({"B"}), False)))
     nonzero = LocalFunctional.integrate(store.entry("DeltaS1").coefficient(0, 0).scale(Expression.num(3) / 7))
     e1_entry, eta = store.entry("E1"), store.entry("deltaS1_eta")
     plus = LocalFunctional.integrate(e1_entry.coefficient(1, 0) + nonzero)
@@ -506,11 +739,12 @@ def test_the_loop_checks_the_store_before_it_inserts(qed_t3, tmp_path):
     e1 = _replaced(
         e1, "deltaS1_eta", {**eta.laurent, (2, -1): LocalFunctional.integrate(eta.coefficient(2, -1) - nonzero)}
     )
-    opts = dict(order=2, target=3, classes="all", loop_backend="one_loop_stand_in", processes=1)
+    opts = dict(order=2, target=3, classes="all", loop_backend="one_loop_stand_in", processes=1, insert_unverified=True)
     with pytest.raises(BackendCapabilityError, match="order 2 needs two-loop graphs"):
         run_from_store(model, e1, RunOptions(output=tmp_path / "accepted", **opts))
     m = _manifest(tmp_path / "accepted")
-    assert m["orders"]["2"]["steps"] == ["insertable"] and m["error"]["type"] == "BackendCapabilityError"
+    assert m["orders"]["2"]["steps"] == ["insertable", "insertion_model"]
+    assert m["error"]["type"] == "BackendCapabilityError"
     pole = _replaced(store, "E1", {(0, -1): nonzero})
     with pytest.raises(InsertabilityError, match=r"'E1': keys \[\(0, -1\)\]"):
         run_from_store(model, pole, RunOptions(output=tmp_path / "refused", **opts))
@@ -541,7 +775,7 @@ def test_the_coverage_step_refuses_a_store_that_misses_a_forest_class(qed_runs, 
         processes=PROCESSES,
         pole_identity=False,
         fit_dimensions=FIT,
-        fit_check_dimension=FIT[0],
+        fit_verification=False,
     )
     with pytest.raises(ClassCoverageError, match=r"class \('gh_X', 'P', 'Pbar'\) of F\^1 \(forest\)_1 has no computed"):
         renormalise(_qed(), opts)
@@ -619,7 +853,7 @@ def test_resume_needs_the_same_run(qed_runs, tmp_path):
         pole_identity=False,
         target=2,
         fit_dimensions=FIT,
-        fit_check_dimension=FIT[0],
+        fit_verification=False,
     )
     renormalise(model, RunOptions(**common))
     res = renormalise(model, RunOptions(resume=True, **common))
@@ -668,7 +902,7 @@ def test_order_two_on_zero_data_reaches_the_pole_identity(qed_runs, tmp_path):
     renormalisation constants are zero, the pole identity fails exactly where the tree side ``[S_q(C)]^(2)`` has a pole
     (recorded as failed checks, never raised), the run is ``partial`` and the later steps are named as not run."""
     model = _qed()
-    store = _store(model, qed_runs["dir"] / "t2")
+    store, record = load_store(model, qed_runs["dir"] / "t2" / "chiral_qed_store.json")
     add_loop_backend("zero_two_loop", _zero_two_loop)
     sel = {
         "order": 2,
@@ -686,14 +920,20 @@ def test_order_two_on_zero_data_reaches_the_pole_identity(qed_runs, tmp_path):
         cache=False,
         processes=PROCESSES,
         fit_dimensions=FIT,
-        fit_check_dimension=FIT[0],
+        fit_verification=False,
     )
-    res = run_from_store(model, store, opts, brst=BRST(model))
+    # the target-2 store's remainders are "fitted, not verified": refused before anything is computed or written
+    with pytest.raises(UnverifiedRemainders, match="would insert remainders whose fits are not verified") as err:
+        run_from_store(model, store, opts, brst=BRST(model), record=record)
+    assert set(err.value.classes) == {"E1", "hatDelta1"} and not any(tmp_path.iterdir())
+    opts = dataclasses.replace(opts, insert_unverified=True)
+    res = run_from_store(model, store, opts, brst=BRST(model), record=record)
+    assert any(c.name.startswith("remainders inserted at order 2 with fits not verified") for c in res.report.checks)
     assert res.report.status == "partial" and not res.report.passed
     m = _manifest(tmp_path)
     o2 = m["orders"]["2"]
     assert m["status"] == "partial" and o2["status"] == "partial"
-    assert o2["steps"] == ["insertable", "graphs", "readouts", "poles", "pole_identity"]
+    assert o2["steps"] == ["insertable", "insertion_model", "graphs", "readouts", "poles", "pole_identity"]
     assert set(o2["not_run"]) == {"breaking", "restoring", "remainders", "store", "coverage", "model"}
     assert o2["loop_backend"] == {
         "name": "zero_two_loop",
@@ -724,11 +964,12 @@ def test_order_two_on_zero_data_runs_every_step_to_the_target_three_store(qed_t3
     zeros by construction: this checks the wiring of the order-2 step, not physics."""
     model = _qed()
     _, t3 = qed_t3
-    store = _store(model, t3)
+    store, record = load_store(model, t3 / "chiral_qed_store.json")
     assert not driver.quadratic_pieces(store, 2, BRST(model))  # the premise: no tree side at order 2
     add_loop_backend("zero_two_loop", _zero_two_loop)
     sel = {"order": 2, "ghost_number_0": "all", "ghost_number_1": "all"}
     opts = RunOptions(
+        insert_unverified=True,
         output=tmp_path,
         order=2,
         target=3,
@@ -737,14 +978,23 @@ def test_order_two_on_zero_data_runs_every_step_to_the_target_three_store(qed_t3
         cache=False,
         processes=PROCESSES,
         fit_dimensions=FIT,
-        fit_check_dimension=FIT[0],
+        fit_verification=False,
     )
-    res = run_from_store(model, store, opts, brst=BRST(model))
+    res = run_from_store(model, store, opts, brst=BRST(model), record=record)
     assert res.report.status == "done", res.report.error
     m = _manifest(tmp_path)
     assert m["status"] == "done"
     steps = m["orders"]["2"]["steps"]
-    for name in ("insertable", "graphs", "readouts", "poles", "pole_identity", "breaking", "restoring"):
+    for name in (
+        "insertable",
+        "insertion_model",
+        "graphs",
+        "readouts",
+        "poles",
+        "pole_identity",
+        "breaking",
+        "restoring",
+    ):
         assert name in steps
     assert steps[-4:] == ["remainders", "store", "coverage", "model"], steps
     assert res.report.results["2"]["breaking"]["nonzero"] == 0
@@ -765,6 +1015,258 @@ def test_order_two_on_zero_data_runs_every_step_to_the_target_three_store(qed_t3
     assert any(c.name.startswith("insertion model of order 3 loads") and c.passed for c in res.report.checks)
 
 
+# ---------------------------------------------------------------------------------------------- order 2, non-zero data
+class _Serving(_ZeroTwoLoop):
+    """A stand-in back-end serving zero for every graph except one graph of the class ``cls`` (the first one asked
+    for, with ``loops`` loops if given): its key ``key`` (rational, or of the monomial ``monomial``) is the vertex
+    function ``functional`` on the samples (times the amplitude phase of the order: class data are amplitudes)."""
+
+    def __init__(self, cls, functional, key, *, order=2, loops=None, monomial=None):
+        self.cls, self.f, self.key, self.order, self.loops, self.monomial = (
+            tuple(sorted(cls)),
+            functional,
+            key,
+            order,
+            loops,
+            monomial,
+        )
+        self.capabilities = Capabilities(order, frozenset({"B"}), False)
+        self.cache_id = f"Serving{order}"
+        self.first = None
+
+    def supports(self, graph, request=LoopRequest()):
+        return request.order <= self.order and request.bookkeeping == "B"
+
+    def evaluate(self, prepared, fp, samples):
+        from hepkit_renorm.matching import amplitude_phase
+
+        legs = tuple(sorted(leg.field for leg in prepared.graph.legs))
+        if legs == self.cls and (self.loops is None or prepared.loops == self.loops):
+            if self.first in (None, prepared.graph.name):
+                self.first = prepared.graph.name
+                vals = fp.functional(self.f, samples) * amplitude_phase(self.order, fp) % fp.field.p
+                rational, trans = (
+                    ({self.key: vals}, {}) if self.monomial is None else ({}, {self.monomial: {self.key: vals}})
+                )
+                return Laurent(prepared.loops, fp.field, samples.n, rational, trans, False)
+        return super().evaluate(prepared, fp, samples)
+
+
+def _serving(name, backend):
+    backend.seen = []
+
+    def factory(model, store, order, options):
+        backend.seen.append((order, options.insertion_model))
+        return backend
+
+    factory.capabilities = backend.capabilities
+    add_loop_backend(name, factory)
+
+
+def _sq_setup(model, brst):
+    """The synthetic order-1 store of the S_q test and the hand-derived ``[S_q(C)]^(2)`` (test docstring)."""
+    tab = model.fields
+    mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
+    e2 = model.param("e") ** 2
+    a, c = Fraction(3, 7), Fraction(5, 11)
+    F = LocalFunctional.integrate(Density.monomial(tab, 1, Occurrence("gh_X", (), (mu,)), Occurrence("src_X", (mu,))))
+    G = LocalFunctional.integrate(Density.monomial(tab, 1, Occurrence("X", (mu,)), Occurrence("X", (mu,), (nu, nu))))
+    delta = LocalFunctional.integrate(F.scale(_num(a) * e2) + G.scale(_num(c) * e2))
+    ctx = OrderContext(model, 1, brst=brst)
+    (hat,) = [e for e in ctx.all_order(1).elements if e.name == "gh_X_P~s_Pbar_e1"]
+    store = _synthetic_store(
+        model, brst, delta=delta, hat=hat.functional.scale(_num(Fraction(2, 9)) * e2), hat_classes=[GH_P_PBAR]
+    )
+    # [S_q(C)]^(2) at eps^-2, by hand (test docstring): a c e^4 S_q(F, G) = -2 a c e^4 int (d_mu gh_X) box X^mu
+    hand = LocalFunctional.integrate(
+        Density.monomial(tab, -2, Occurrence("gh_X", (), (mu,)), Occurrence("X", (mu,), (nu, nu))).scale(
+            _num(a * c) * e2 * e2
+        )
+    )
+    return store, hand
+
+
+def _check_handed_insertion_model(res, order, ins, operators) -> None:
+    """What a back-end receives from order 2 on (``options.insertion_model``, FOR_ADAPTERS): an ``InsertionModel`` of
+    the order, the model of one format-2 ``insertion_model`` call, written to the file named (absolute path, sha256 as
+    in the manifest, the same document as the model); every vertex family of the order's graphs (``inserted_families``)
+    is one of its operators, and ``operators`` are."""
+    import hashlib
+
+    from hepkit_renorm.output import WrittenModel
+
+    rec = res.manifest["orders"][str(order)]["insertion_model"]
+    assert isinstance(ins, driver.InsertionModel) and ins.order == order and isinstance(ins.model, WrittenModel)
+    assert ins.path.is_absolute() and str(ins.path) == rec["path"] and ins.sha256 == rec["sha256"]
+    assert hashlib.sha256(ins.path.read_bytes()).hexdigest() == ins.sha256
+    assert json.loads(ins.path.read_text()) == ins.model.data and ins.model.data["schema_version"] == 2
+    written = {v.get("operator") for v in ins.model.data["vertex_rules"]}
+    families = set(res.manifest["orders"][str(order)]["inserted_families"])
+    assert operators <= written and {f for f in families if f not in ("Delta1", "DeltaToy")} <= written, (
+        written,
+        families,
+    )
+    assert len(ins.model.load().vertex_rules) == len(ins.model.data["vertex_rules"])
+
+
+def test_order_two_inserts_the_lower_order_vertices_and_the_quadratic_piece(tmp_path):
+    """Review M1 (mutants r3a, r2b): order 2 on NON-ZERO data that sees the inserted order-1 vertices and the
+    quadratic Slavnov-Taylor piece ``[S_q(C)]^(2)`` through the loop.
+
+    Model: chiral QED. In an abelian model the true counterterms carry no source term beyond what the field
+    rescalings leave invariant, so ``[S_q(C)]^(2)`` vanishes identically (chiral QED: run, ``quadratic_pieces`` of its
+    order-1 store is empty); the smallest setting that exposes it is chiral QED with a synthetic order-1 counterterm
+    that has a source term, as the ghost renormalisation of a non-abelian model brings: ``deltaS1 = (a F + c G) e^2 /
+    eps`` (times ``1/(16 pi^2)``) with ``F = int (d_mu gh_X) src_X^mu``, ``G = int X_mu box X^mu``, ``a = 3/7``,
+    ``c = 5/11``, and ``hatDelta1 = (2/9) e^2 Q`` with ``Q = gh_X_P~s_Pbar_e1`` (hatted, class ``(gh_X, P, Pbar)``).
+
+    By hand (``brst.quadratic_bilinear``: ``S_q(A, B) = int sum s_X (dL A / d src_X)(dL B / dX)``, the source pair
+    ``(X, src_X)`` with sign ``+1``): ``F = -int src_X^mu d_mu gh_X`` (two odd factors exchanged), so ``dL F / d
+    src_X^mu = -d_mu gh_X``; ``dG / dX_mu = 2 box X^mu``; hence ``S_q(F, G) = -2 int (d_mu gh_X) box X^mu``, while
+    ``S_q(F, F) = 0`` (``F`` has no ``X``) and ``S_q(G, .) = 0`` (``G`` has no source). With ``C^(1) = deltaS1``:
+    ``[S_q(C)]^(2) = S_q(C^(1), C^(1)) = -2 a c e^4 int (d_mu gh_X) box X^mu / eps^2`` in ``(1/(16 pi^2))^2``, on the
+    class ``(X, gh_X)`` and at ``eps^-2`` only.
+
+    The pole identity of order 2 (GB 2.4, C2) is ``pole(j) = -V_(b_d deltaS^(2) + S_q)`` per ``j``; the stand-in
+    serves zero on every graph (so ``deltaS^(2) = 0``) except one graph of ``(X, gh_X)``, whose ``eps^-2`` key is
+    ``-V`` of the hand value. With the right sign of ``S_q`` the identity holds at ``eps^-1`` and ``eps^-2`` on every
+    class; served with the opposite sign it fails on ``(X, gh_X)`` at ``eps^-2``. The order-2 graphs insert
+    ``hatDelta1``: its family is in the graph generation, and the step ``graphs`` finds graphs with a ``hatDelta1``
+    vertex in the ghost-number-1 classes where a ``(gh_X, P, Pbar)`` vertex closes a fermion loop (``(X, gh_X)``:
+    one; ``(gh_X, P, Pbar)``: one), none in a ghost-number-0 class; a ``families`` option that leaves the non-zero
+    ``hatDelta1`` out is refused (:class:`~hepkit_renorm.driver.InsertionMissing`)."""
+    from hepkit_renorm.quadratic import quadratic_pieces
+
+    model = _qed()
+    brst = BRST(model)
+    store, hand = _sq_setup(model, brst)
+    q = quadratic_pieces(store, 2, brst)
+    assert sorted(q) == [-2]
+    want = LocalFunctional.integrate(hand.scale(loop_factor(2)))
+    assert is_zero(model, LocalFunctional.integrate(q[-2] - want))
+    sel = {"order": 2, "ghost_number_0": "all", "ghost_number_1": "all", "through": "poles", "reason": "test"}
+
+    backends = {}
+
+    def run(out, sign, **kw):
+        name = f"serving_{out}"
+        backends[out] = _Serving(("X", "gh_X"), LocalFunctional.integrate(hand.scale(-sign)), (0, 2))
+        _serving(name, backends[out])
+        opts = RunOptions(
+            output=tmp_path / out,
+            order=2,
+            classes=sel,
+            loop_backend=name,
+            cache=False,
+            processes=PROCESSES,
+            fit_dimensions=FIT,
+            fit_verification=False,
+            insert_unverified=True,
+            coefficient_parameters=False,
+            **kw,
+        )
+        return run_from_store(model, store, opts, brst=brst)
+
+    res = run("right", 1)
+    served = backends["right"]
+    identity = {c.name.split("eps^-")[1][0]: c for c in res.report.checks if c.name.startswith("pole identity")}
+    assert set(identity) == {"1", "2"} and all(c.passed for c in identity.values()), [
+        c.detail for c in identity.values()
+    ]
+    inserted = res.report.results["2"]["graphs_with_inserted_vertices"]
+    assert inserted["X gh_X"] == {"hatDelta1": 1} and inserted["gh_X P Pbar"] == {"hatDelta1": 1}, inserted
+    assert all(sum(model.fields[x].ghost_number for x in c.split()) == 1 for c in inserted)
+    assert "hatDelta1" in res.manifest["orders"]["2"]["inserted_families"]
+    # the back-end gets the insertion model of the driver's one format-2 call for the order (its single source of the
+    # inserted vertices): the written model, the file's absolute path and sha256 (as in the manifest)
+    ((order, ins),) = served.seen
+    _check_handed_insertion_model(res, order, ins, {"hatDelta1"})
+    assert res.manifest["orders"]["2"]["classes"]["graphs_with_inserted_vertices"] == inserted
+    wrong = run("wrong", -1)
+    (failed,) = [c for c in wrong.report.checks if c.name.startswith("pole identity at eps^-2")]
+    assert not failed.passed and "failed: ['X gh_X']" in failed.detail
+    assert [c.passed for c in wrong.report.checks if c.name.startswith("pole identity at eps^-1")] == [True]
+    # a families option that leaves the inserted remainder out is refused before the graphs
+    from hepkit_renorm.diagrams import store_families
+
+    def without_hat(m, st, order, bookkeeping):
+        return [f for f in store_families(m, st, order, bookkeeping) if not f.name.startswith("hatDelta")]
+
+    with pytest.raises(InsertionMissing, match=r"the non-zero store entries \['hatDelta1'\]") as err:
+        run("dropped", 1, families=without_hat)
+    assert err.value.missing == ["hatDelta1"]
+    assert _manifest(tmp_path / "dropped")["orders"]["2"]["steps"] == ["insertable", "insertion_model"]
+    # an insertion model that would not carry an inserted family (here: the writer's output without the hatDelta1
+    # rules) is refused before the back-end generates anything from it
+    real = driver.insertion_model
+
+    def stripped(*args, **kwargs):
+        w = real(*args, **kwargs)
+        w.data["vertex_rules"] = [v for v in w.data["vertex_rules"] if v.get("operator") != "hatDelta1"]
+        return w
+
+    driver.insertion_model, saved = stripped, real
+    try:
+        with pytest.raises(InsertionMissing, match=r"the vertex families \['hatDelta1'\] .* not operators"):
+            run("stripped", 1)
+    finally:
+        driver.insertion_model = saved
+
+
+def test_a_transcendental_part_of_x_l_is_refused_never_dropped(tmp_path):
+    """Review M5: at order 3 ``zeta3`` is admitted (C1); a ``zeta3`` part of the finite readout of a ghost-number-1
+    class enters ``X_3``, ``DeltaS^(3)`` and the remainders, which this loop carries on the rational channel only:
+    the loop stops after the readouts by :class:`~hepkit_renorm.driver.TranscendentalTreeSide` naming the class and
+    the monomial (before, ``X_3`` took the rational part and dropped it). Synthetic data: a target-3 store of chiral
+    QED with zero orders 1, 2, and a stand-in serving ``zeta3`` times an all-order element at the key ``(1, 1)`` of
+    one three-loop graph of ``(X, gh_X)``; the readouts keep it per monomial."""
+    model = _qed()
+    brst = BRST(model)
+    store = _synthetic_store(model, brst, target=3, orders=(1, 2))
+    ctx = OrderContext(model, 3, brst=brst)
+    (el,) = [x for x in ctx.all_order(1).elements if x.name == "X_gh_X_b1"]
+    f = LocalFunctional.integrate(el.functional.scale(model.param("e") ** 6))
+    _serving("zeta3", _Serving(("X", "gh_X"), f, (1, 1), order=3, loops=3, monomial="zeta3"))
+    sel = {"order": 3, "ghost_number_0": [], "ghost_number_1": [["X", "gh_X"]], "through": "all", "reason": "test"}
+    opts = RunOptions(
+        output=tmp_path,
+        order=3,
+        target=3,
+        classes=sel,
+        loop_backend="zeta3",
+        cache=False,
+        processes=1,
+        fit_dimensions=FIT,
+        fit_verification=False,
+        insert_unverified=True,
+        coefficient_parameters=False,
+    )
+    with pytest.raises(
+        TranscendentalTreeSide, match=r"ghost-number-1 classes \['X gh_X'\] have transcendental parts .*zeta3"
+    ):
+        run_from_store(model, store, opts, brst=brst)
+    m = _manifest(tmp_path)
+    assert m["orders"]["3"]["steps"] == ["insertable", "insertion_model", "graphs", "readouts"]
+    assert m["orders"]["3"]["transcendental_breaking"] == {"X gh_X": ["zeta3"]}
+    doc = json.loads((tmp_path / "chiral_qed_order3_classes.json").read_text())
+    assert set(doc["classes"]["X gh_X"]["finite_transcendental"]) == {"zeta3"}
+
+
+def test_a_one_leg_class_carries_no_bstar_part():
+    """Minor (Q3 of the package, review m1): a one-leg class such as the ghost tadpole ``(gh_X,)`` has graphs but no
+    B* record, because a one-leg vertex cannot sit in a one-particle-irreducible graph (its line is a bridge);
+    :func:`~hepkit_renorm.driver.check_coverage` lists it as not storable and refuses a B* entry with a part on it."""
+    model = _qed()
+    brst = BRST(model)
+    tad = LocalFunctional.integrate(Density.monomial(model.fields, 1, Occurrence("gh_X")))
+    assert not tad.is_zero()
+    forest = {1: {0: [], 1: [("gh_X",)]}}
+    counts = check_coverage(_synthetic_store(model, brst), model, brst, forest=forest, tree={1: []}, trees={1: {}})
+    assert counts["F^1_1 not storable, no B* part"] == [["gh_X"]] and counts["F^1_1"] == 0
+    with pytest.raises(ClassCoverageError, match=r"hatDelta1\(0, 0\) has a part on \[\('gh_X',\)\]"):
+        check_coverage(_synthetic_store(model, brst, hat=tad), model, brst, forest=forest, tree={1: []}, trees={1: {}})
+
+
 # ---------------------------------------------------------------------------------------------- the two-loop toy
 TOY_REASON = (
     "the two-loop toy of 02_method sec:m-beyond is not a BRST model (its vertices are store entries, no "
@@ -777,10 +1279,15 @@ def toy():
     """The toy's order-1 store in its B* form for target 2: ``hatDelta1 = hatDelta*^(1)[0]`` (GB 3.1), key ``(0, 0)``,
     the class of the subgraph recorded; ``Lambda1`` the auxiliary keys of that class in the window ``r - k <= 1``
     (``c[0, 1] = N0``, ``c[1, 1] = N1``, no ``c[2, 1]`` at one loop); ``E1`` recorded zero by structure (C10 (a')):
-    the admission holds (no ghost-number-0 vertex of the toy has a hatted object or a fermion, O1-O4 of GB 2.10) and
-    the C12 witness is computed here on what the toy's order 1 computes, the graphs of the class ``(F, gh_X)`` (their
-    keys; a one-loop graph has no child; the toy computes no ghost-number-0 graph, so ``E1 = 0`` rests on the
-    admission). The records' back-end is added under its own name with the capabilities of the records."""
+    the admission is the fixture's statement (no ghost-number-0 vertex of the toy has a hatted object or a fermion,
+    O1-O4 of GB 2.10; the package has no admission check), and the C12 witness is a real C12 result
+    (:func:`~hepkit_renorm.orders.check_tag_witness`) on graphs computed here by the one-loop back-end: every one-loop
+    graph of every ghost-number-0 class the record names (C12 (i): keys ``(0, k)`` only, checked on their computed
+    keys) and of the subgraph class ``(F, gh_X)``; a one-loop graph has no proper subgraph, so C12 (ii) has no child
+    to see (stated, not vacuous: the witness covers exactly the classes of the record). The record names the
+    ghost-number-0 classes with one-loop graphs and at most three legs (cost); the four-leg ones carry no ``E1``
+    statement at all, which a run whose scope ends after the readouts does not need (no C10). The records' back-end
+    is added under its own name with the capabilities of the records."""
     import numpy as np
     from toy_two_loop import model as toy_model
     from toy_two_loop import recorded as rec
@@ -808,23 +1315,42 @@ def toy():
         )
     )
     store.record_classes("hatDelta1", [toy_model.SUBGRAPH_CLASS])
-    one = toy_model.computer(model, toy_model.tree_store(model, order1.brst), 1)
+    tree = toy_model.tree_store(model, order1.brst)
+    one = ClassComputer(
+        model,
+        tree,
+        1,
+        families=toy_model.families(model, tree, 1),
+        propagators=graph_propagators(model, tree),
+        processes=1,
+    )
     fp = Fingerprinter(model, default_field(), toy_model.FIT_DIMENSION, values=toy_model.VALUES)
-    ghost0 = tuple(tuple(c.fields) for c in driver.leg_classes(model, 0, physical=False) if one.records(c.fields)[1])
+    # the ghost-number-0 classes with one-loop graphs and at most three legs (C12 on their graphs takes about a
+    # second; the four-leg classes with two S legs take minutes each in the one-loop back-end): the record names these
+    ghost0 = tuple(
+        tuple(c.fields)
+        for c in driver.leg_classes(model, 0, physical=False)
+        if len(c.fields) <= 3 and one.records(c.fields)[1]
+    )
     sub = toy_model.SUBGRAPH_CLASS
     records = []
-    for g in one.compute(sub, fp, one.samples(fp, sub, 2)).graphs:
-        keys = tuple(sorted(rk for rk, v in g.laurent.coefficients.items() if np.any(np.asarray(v) % fp.field.p)))
-        records.append(GraphTagRecord(g.name, 1, keys, (), 1))
+    for cls, g_number in [(c, 0) for c in ghost0] + [(sub, 1)]:
+        for g in one.compute(cls, fp, one.samples(fp, cls, 2)).graphs:
+            keys = tuple(sorted(rk for rk, v in g.laurent.coefficients.items() if np.any(np.asarray(v) % fp.field.p)))
+            records.append(GraphTagRecord(g.name, g_number, keys, (), 1))
     witness = check_tag_witness(records)
     assert witness.clean and witness.graphs == len(records) > 0 and witness.orders == (1,)
+    assert ghost0 and sum(r.ghost_number == 0 for r in records) >= len(ghost0)
+    # the detector sees a tagged key of a ghost-number-0 graph (negative control of the witness)
+    tagged = [GraphTagRecord("probe", 0, ((1, 1),), (), 1)]
+    assert not check_tag_witness(records + tagged, raise_on_violation=False).clean
     zero = StructuralZero(
         1,
         ghost0,
         True,
         witness,
-        "toy: S0 and the cubic singlet vertices carry no hatted object and no fermion (O1-O4 of GB 2.10 hold); C12 on "
-        "the computed graphs of order 1 (class (F, gh_X))",
+        "toy: S0 and the cubic singlet vertices carry no hatted object and no fermion (O1-O4 of GB 2.10: the fixture's "
+        "statement); C12 computed on the one-loop graphs of every recorded class and of (F, gh_X)",
     )
     return {"model": model, "order1": order1, "store": store, "zero": zero, "toy": toy_model, "rec": rec}
 
@@ -833,6 +1359,7 @@ def _toy_options(toy, out, selection) -> RunOptions:
     tm, rec = toy["toy"], toy["rec"]
 
     def factory(model, store, order, options):
+        toy.setdefault("handed", []).append((order, options.insertion_model))
         return rec.loop_backend_factory(model, store, order, options)
 
     factory.capabilities = rec.backend().capabilities
@@ -842,6 +1369,9 @@ def _toy_options(toy, out, selection) -> RunOptions:
         output=out,
         order=2,
         target=2,
+        # the toy's hatDelta1 comes from the toy fixture, not from a fit of the loop: "not recorded", inserted on purpose
+        insert_unverified=True,
+        coefficient_parameters=False,  # the toy has no all-order basis: its models are written in the direct form
         loop_backend="recorded",
         classes=selection,
         cache=False,
@@ -939,6 +1469,15 @@ def test_the_toy_at_order_two_through_the_loop(toy, toy_run):
     c1 = _functional(model, got["C"]["1"])
     phys_c1 = LocalFunctional.integrate(c1.physical(model.simplifier()))
     assert _equal(model, phys_c1, LocalFunctional.integrate(gbar.scale(Expression.num(-35) / 6)), 4)
+    # review M1: the class sum holds the graph (c') with the inserted order-1 vertex hatDelta1, generated from the
+    # store the loop holds (its vertex families and its graph computer are built from that one store)
+    assert result.report.results["2"]["graphs_with_inserted_vertices"] == {"gh_X E": {"hatDelta1": 1}}
+    assert "hatDelta1" in json.loads((out / MANIFEST).read_text())["orders"]["2"]["inserted_families"]
+    # the recorded back-end got the driver's format-2 insertion model of order 2 (the decision of 2026-12-01 23:35 UTC
+    # and 2026-12-02 01:25 UTC): the written model with the toy's hatDelta1 vertex, its file and digest
+    ((order, ins),) = [h for h in toy["handed"] if h[1] is not None and h[1].path.parent == out.resolve()]
+    _check_handed_insertion_model(result, order, ins, {"hatDelta1"})
+    assert [p["name"] for p in ins.model.data["particles"] if p.get("source_of")] == ["src_X"]  # W1: in place
 
 
 def test_the_toy_run_is_partial_with_the_steps_not_run_named(toy, toy_run):
@@ -954,7 +1493,7 @@ def test_the_toy_run_is_partial_with_the_steps_not_run_named(toy, toy_run):
     assert o2["loop_backend"]["name"] == "recorded" and o2["loop_backend"]["identity"] == rec.backend().cache_id
     assert o2["loop_backend"]["identity"].startswith("RecordedLaurentBackend[")
     assert o2["classes"]["selected"] == {"0": [], "1": [["gh_X", "E"]]} and o2["classes"]["finished"] == [["gh_X", "E"]]
-    assert o2["steps"] == ["insertable", "graphs", "readouts"]
+    assert o2["steps"] == ["insertable", "insertion_model", "graphs", "readouts"]
     assert set(o2["not_run"]) == {
         "poles",
         "pole_identity",
@@ -1014,7 +1553,7 @@ def test_a_whole_basis_step_needs_every_class_with_a_graph(toy, tmp_path, throug
     )
     m = _manifest(tmp_path)
     assert m["status"] == "failed" and m["error"]["type"] == "IncompleteClassSelection"
-    assert m["orders"]["2"]["steps"] == ["insertable", "graphs", "readouts"]
+    assert m["orders"]["2"]["steps"] == ["insertable", "insertion_model", "graphs", "readouts"]
     assert {tuple(c) for c in m["orders"]["2"]["classes"]["missing"]["0"]} == set(err.value.missing)
     assert (tmp_path / "toy_two_loop_order2_classes.json").exists()
 
@@ -1052,6 +1591,36 @@ def test_bstar_keys_keep_the_recorded_remainder_graph(toy):
     for e in toy["store"]:
         t3b.add(deeper if e.name == "hatDelta1" else e)
     assert not be.supports(c_prime(t3b), request)
+
+
+def test_a_graph_whose_legs_are_not_its_class_is_refused(toy, tmp_path, monkeypatch):
+    """The driver's own check of every graph's external legs against its class (package mutant m9, review m6 (e)):
+    when the graph generation hands the loop, for the selected class ``(E, gh_X)``, graphs of another class (here those
+    of ``(F, gh_X)``), the class is refused naming the graph and its legs, with no class sum."""
+    real = driver.ClassComputer
+
+    class Swapped(real):
+        def records(self, fields):
+            if sorted(fields) == sorted(toy["toy"].TOY_CLASS):
+                return super().records(toy["toy"].SUBGRAPH_CLASS)
+            return super().records(fields)
+
+    monkeypatch.setattr(driver, "ClassComputer", Swapped)
+    sel = {
+        "order": 2,
+        "ghost_number_0": [],
+        "ghost_number_1": [["E", "gh_X"]],
+        "through": "readouts",
+        "reason": TOY_REASON,
+    }
+    with pytest.raises(
+        ClassRefused, match=r"gh_X E: ValueError: graph .*: external legs \['F', 'gh_X'\]|external legs"
+    ):
+        run_from_store(toy["model"], toy["store"], _toy_options(toy, tmp_path, sel), brst=toy["order1"].brst)
+    m = _manifest(tmp_path)
+    assert list(m["orders"]["2"]["classes"]["refused"]) == ["gh_X E"] and not m["orders"]["2"]["classes"]["finished"]
+    assert "external legs" in m["orders"]["2"]["classes"]["refused"]["gh_X E"]
+    assert not (tmp_path / "toy_two_loop_order2_classes.json").exists()
 
 
 def test_the_records_class_is_the_class_of_their_legs(toy):

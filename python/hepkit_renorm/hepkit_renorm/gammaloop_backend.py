@@ -1506,7 +1506,7 @@ def _factory(model: Model, store: OrderStore, order: int, options) -> GammaLoopB
     then served from it). Order ``l >= 2``: each class prepared when the driver asks for it, nothing else (two-loop
     graphs take minutes to hours each)."""
     from .classes import leg_classes
-    from .driver import RunOptionsError
+    from .driver import InsertionModel, RunOptionsError
 
     if options.gammaloop is None:
         raise RunOptionsError("the loop back-end 'gammaloop' needs the GammaLoop binary (--gammaloop <binary>)")
@@ -1520,6 +1520,14 @@ def _factory(model: Model, store: OrderStore, order: int, options) -> GammaLoopB
             f"order {order}: the loop back-end 'gammaloop' needs the driver's insertion model of the order "
             "(RunOptions.insertion_model, S/driver_orders/FOR_ADAPTERS.md item 2); it never writes one itself"
         )
+    if isinstance(handed, InsertionModel):
+        # the driver hands a driver.InsertionModel (its model, path, sha256): the back-end takes its WrittenModel, which
+        # keeps the writer's `written` forms (the antighost vertices of the remainders, F2); a file would lose them
+        handed = handed.model
+    # the driver's class computer of an order l >= 2 takes the run's families (RunOptions.families) when given: the
+    # back-end's enumeration must be the same one (a graph it lacks is refused by name, F1)
+    run_families = getattr(options, "families", None) if order >= 2 else None
+    families = run_families(model, store, order, options.bookkeeping) if run_families is not None else None
     return GammaLoopBackend(
         model,
         store,
@@ -1531,6 +1539,7 @@ def _factory(model: Model, store: OrderStore, order: int, options) -> GammaLoopB
         log=options.log,
         insertion_model=handed,
         wall_limits=getattr(options, "gammaloop_wall_limits", None),
+        families=families,
     )
 
 

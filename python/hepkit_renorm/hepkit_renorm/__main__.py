@@ -18,7 +18,9 @@ The order loop (:mod:`hepkit_renorm.driver`, module docstring): ``--order l`` an
 ``--classes`` (the class selection of every order ``>= 2``: ``all`` or a JSON file), ``--start-store`` (an order store
 of an earlier run), ``--resume`` (continue the run of the manifest in ``--output``), ``--coefficient-parameters``,
 ``--fit-dimensions``, ``--fit-check-dimension`` (the fingerprint dimensions of the remainder fits and of their
-verification; recorded in the manifest).
+verification, never one of the fit dimensions; recorded in the manifest and, per class, in the store),
+``--no-fit-verification`` (fits only: the store records them "fitted, not verified") and ``--insert-unverified``
+(insert such remainders all the same; recorded).
 """
 
 from __future__ import annotations
@@ -100,7 +102,20 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         metavar="D",
         help="the dimension in which those fits are verified on independent samples, besides their own (default: two "
-        "above the highest fit dimension; the one-loop back-end is many times slower in D = 8 than in D = 6)",
+        "above the highest fit dimension; never one of the fit dimensions: a part that vanishes only there would go "
+        "unseen; the one-loop back-end is many times slower in D = 8 than in D = 6)",
+    )
+    ap.add_argument(
+        "--no-fit-verification",
+        action="store_true",
+        help="make the fits in --fit-dimensions only and verify none of them: the store records every remainder class "
+        "as 'fitted, not verified', which the next order refuses to insert without --insert-unverified",
+    )
+    ap.add_argument(
+        "--insert-unverified",
+        action="store_true",
+        help="insert remainders whose fits are recorded 'fitted, not verified' or not recorded at all (recorded in the "
+        "manifest and the run report; never for a production result)",
     )
     ap.add_argument("--start-store", default=None, metavar="FILE", help="start from the order store of an earlier run")
     ap.add_argument(
@@ -136,7 +151,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--no-pole-identity",
         action="store_true",
-        help="skip the check of the ghost-number-1 poles (the most expensive loop pass)",
+        help="skip the check of the ghost-number-1 poles (the most expensive loop pass; order 1 only: refused at "
+        "orders >= 2, where nothing else asserts the pole identity)",
     )
     ap.add_argument("--cohomology", action="store_true", help="also compute the cohomology dimension of b (slow)")
     ap.add_argument("--schema", choices=("v1", "v2"), default="v1", help="schema of the written models")
@@ -200,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
         resume=args.resume,
         fit_dimensions=args.fit_dimensions,
         fit_check_dimension=args.fit_check_dimension,
+        fit_verification=not args.no_fit_verification,
+        insert_unverified=args.insert_unverified,
     )
     try:
         result = renormalise(args.spec, opts)

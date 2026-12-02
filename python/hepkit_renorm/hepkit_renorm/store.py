@@ -225,6 +225,25 @@ _FULL_HEADS = (tn.g, tn.gamma, tn.sp, tn.p)
 _NO_CLASS_LEG = ("antighost", "auxiliary")
 
 
+def _split_no_class_legs(model: Model, f: LocalFunctional) -> tuple[LocalFunctional, LocalFunctional]:
+    """``f`` split into its monomials without and with an antighost or auxiliary leg."""
+    monos = f.monomials()
+    kinds = [any(model.fields[x].kind in _NO_CLASS_LEG for x in m.fields()) for m in monos]
+    kept = [m for m, bad in zip(monos, kinds) if not bad]
+    held = [m for m, bad in zip(monos, kinds) if bad]
+    return (
+        LocalFunctional.integrate(Density.from_monomials(f.fields, kept)),
+        LocalFunctional.integrate(Density.from_monomials(f.fields, held)),
+    )
+
+
+def _source_image(model: Model, f: LocalFunctional) -> LocalFunctional:
+    """``f[src_A -> src_A + d agh]`` (:func:`hepkit_renorm.bases.shift_gauge_sources`)."""
+    from .bases import shift_gauge_sources  # the bases import the store
+
+    return shift_gauge_sources(model, f)
+
+
 def _digest(definition: str) -> str:
     return hashlib.sha256(definition.encode()).hexdigest()[:12]
 
@@ -636,7 +655,14 @@ class StoreEntry:
         :attr:`OrderStore.basis`), each checked against the fields. Both sides are ``d``-free, so the identity must
         hold in every dimension. Raises :class:`DecompositionError` naming the entry and the first key that differs,
         ``ValueError`` if the entry has no decomposition, names an element ``basis`` lacks, lives over other fields
-        than ``model``, or the dimensions are too low."""
+        than ``model``, or the dimensions are too low.
+
+        A bookkeeping-B* remainder (bookkeeping ``"B"``, a vertex: ``E<L>``, ``hatDelta<L>``) is a functional of
+        ``src_A~ = src_A + d agh`` stored through its classes without an antighost or auxiliary leg
+        (``GENERAL_BOOKKEEPING`` 2.2), while every basis element carries its antighost image: its coefficient is
+        compared as ``F[src_A -> src_A + d agh]`` (:func:`hepkit_renorm.bases.shift_gauge_sources` of those classes,
+        as the writer continues it), and a class with an antighost or auxiliary leg that the entry holds itself must
+        be exactly that image."""
         dims = _decomposition_dimensions(dimensions)
         if self.coefficients is None:
             raise ValueError(f"entry {self.name!r} has no basis decomposition")
@@ -649,15 +675,27 @@ class StoreEntry:
         for n in self.basis_names():
             basis[n].check_fields(fields)
         elements = {n: basis[n].functional(fields) for n in self.basis_names()}
+        remainder = self.bookkeeping == "B" and self.vertex
         for key, coords in self.coefficients.items():
             total = Density(fields)
             for name, c in coords.items():
                 total = total + elements[name].scale(c)
-            difference = LocalFunctional.integrate(self.laurent[key] - total)
-            if not is_zero(model, difference, field=field, dimensions=dims):
-                raise DecompositionError(
-                    f"entry {self.name!r}: the Laurent coefficient {key} differs from its decomposition on the basis"
-                )
+            stored = self.laurent[key]
+            differences = [LocalFunctional.integrate(stored - total)]
+            if remainder:
+                kept, held = _split_no_class_legs(model, stored)
+                image = _source_image(model, kept)
+                # the coefficient continued in src_A~; the antighost classes it holds itself must be that image
+                differences = [LocalFunctional.integrate(image - total)]
+                if not held.is_zero():
+                    _, image_held = _split_no_class_legs(model, image)
+                    differences.append(LocalFunctional.integrate(held - image_held))
+            for difference in differences:
+                if not is_zero(model, difference, field=field, dimensions=dims):
+                    raise DecompositionError(
+                        f"entry {self.name!r}: the Laurent coefficient {key} differs from its decomposition on the "
+                        "basis" + (" (compared in src_A~, GENERAL_BOOKKEEPING 2.2)" if remainder else "")
+                    )
 
     @property
     def fields(self) -> FieldTable:
