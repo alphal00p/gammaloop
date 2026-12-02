@@ -92,18 +92,28 @@ def toy_store(order1, *, remainder: str = "hatted"):
     return store
 
 
-def make_backend(order1, store, binary, workdir, **kw):
+def written_insertion_model(model, store):
+    """The format-2 insertion model of ``store`` as the driver writes it for the back-end (one ``insertion_model``
+    call; the back-end never writes one: review of gl_adapter, Q1). Written here, in the tests only."""
+    from hepkit_renorm.matching import feynman_gauge
+    from hepkit_renorm.output import WriterOptions, insertion_model
+
+    return insertion_model(model, store, WriterOptions(schema="v2", substitutions=feynman_gauge(model)))
+
+
+def make_backend(order1, store, binary, workdir, *, written=None, **kw):
     from hepkit_renorm.gammaloop_backend import GammaLoopBackend
     from toy_two_loop import model as toy
 
+    kw.setdefault("families", toy.families(order1.model, store, 2, "B"))
     return GammaLoopBackend(
         order1.model,
         store,
         binary,
         workdir,
         order=2,
-        families=toy.families(order1.model, store, 2, "B"),
         classes=[toy.TOY_CLASS],
+        insertion_model=written if written is not None else written_insertion_model(order1.model, store),
         **kw,
     )
 
@@ -557,6 +567,7 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
             binary.binary,
             Path(options.output) / f"gammaloop_order{order}",
             order=order,
+            insertion_model=written_insertion_model(model, st),
             families=tm.families(model, st, order, "B"),
             processes=1,
         )
