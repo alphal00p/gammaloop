@@ -755,9 +755,20 @@ def fixed_defects(capabilities: Mapping) -> frozenset[str]:
 def binary_exclusions(capabilities: Mapping) -> tuple[str, ...]:
     """The exclusions (:data:`EXCLUSIONS`) that apply to the binary of ``capabilities`` (its capabilities JSON):
     the defects whose :data:`DEFECT_BINARIES` name its ``gammaloop_id``, unless it carries their fix
-    (:func:`fixed_defects`)."""
+    (:func:`fixed_defects`). A binary that declares ``"fixed_defects"`` (gl_cli contract 14) has every defect it
+    does not declare fixed. A binary that declares nothing and that neither :data:`DEFECT_BINARIES` nor
+    :data:`FIXED_BINARIES` name is REFUSED (:class:`GammaLoopError`): what it carries is unknown, and a missing input
+    never lets a check pass (verification of python-line, N11)."""
     gid = str(capabilities.get("gammaloop_id", ""))
     fixed = fixed_defects(capabilities)
+    if "fixed_defects" in capabilities:
+        return tuple(name for name in EXCLUSIONS if name not in fixed)
+    listed = [p for table in (DEFECT_BINARIES, FIXED_BINARIES) for prefixes in table.values() for p in prefixes]
+    if not any(gid.startswith(p) for p in listed):
+        raise GammaLoopError(
+            f'binary {gid!r}: its defects are unknown (no "fixed_defects" in its capabilities, not in DEFECT_BINARIES '
+            "nor FIXED_BINARIES): add it to one of the lists or use a binary of gl_cli contract 14, which declares them"
+        )
     return tuple(
         name
         for name in EXCLUSIONS
@@ -948,7 +959,7 @@ class GammaLoopBackend(LoopBackend):
         if wall_limit == "default":
             wall_limit = WALL_LIMIT.get(order, None)
         self.wall_limit = wall_limit
-        self.wall_limits = {tuple(c): v for c, v in (wall_limits or {}).items()}
+        self.wall_limits = wall_limit_classes(model, wall_limits)
         limits = [v for v in (wall_limit, *self.wall_limits.values()) if v is not None]
         if limits and "wall-limit" not in caps.get("options", ()):
             raise GammaLoopError(f"{self.binary} has no --wall-limit (contract 12 or later needed)")
@@ -968,15 +979,17 @@ class GammaLoopBackend(LoopBackend):
         self.settings_sha256 = hashlib.sha256(SETTINGS.encode()).hexdigest()
         self.regularization = self.written.data["regularization"]
         self.native = _native_factor(model, self.written.options.native_colour)
-        self.families = (
-            tuple(families)
-            if families is not None
-            else (
-                tuple(store_families(model, store, order))
-                if order == 1
-                else insertion_families(model, store, self.written, order)
+        if order >= 2 and families is None:
+            # the caller's class computer and this back-end must enumerate alike: the run hands ONE families source
+            # to both (a default here could differ from the caller's, and the graphs only one side has would leave
+            # the class sum unrefused; verification of python-line, N1)
+            raise GammaLoopError(
+                f"order {order}: no vertex families handed (the run's families, the same as its class computer's; "
+                "insertion_families(model, store, written, order) gives the forms of the insertion model)"
             )
-        )
+        self.families = tuple(families) if families is not None else tuple(store_families(model, store, order))
+        self.asked: dict[tuple[str, ...], set] = defaultdict(set)
+        self._vanishing: dict[tuple[str, ...], set] = {}
         self.propagators = graph_propagators(model, store)
         self.line_keys = set(line_keys(self.propagators))
         self._set_class: dict[str, tuple[str, ...]] = {}
@@ -1085,6 +1098,8 @@ class GammaLoopBackend(LoopBackend):
             why = self._refusal(g, request)
             if why:
                 raise NotImplementedError(f"graph {g.name or g.key}: {why}")
+        for g in graphs:
+            self.asked[tuple(leg.field for leg in g.legs)].add(g.key)
         wanted = {tuple(leg.field for leg in g.legs) for g in graphs}
         todo = [c for c in dict.fromkeys([*sorted(wanted), *(self.batch if wanted - set(self.values) else [])])]
         todo = [c for c in todo if c not in self.values]
@@ -1103,6 +1118,34 @@ class GammaLoopBackend(LoopBackend):
                     not_ok.append(refusal)
             if not_ok:
                 bad.append((fields, g.name or str(g.key), not_ok))
+        if self.order >= 2:
+            # a generated graph nobody asked for would be left out of the class sum: refused by name (N1)
+            for fields in sorted({tuple(leg.field for leg in g.legs) for g in graphs}):
+                if self.class_failures.get(fields):
+                    continue
+                vanishing = self._vanishing.get(fields, set())
+                unasked = sorted(
+                    (k for k in self.outcomes[fields] if k not in self.asked[fields] and k not in vanishing), key=str
+                )
+                if unasked:
+                    self.statistics["unasked_graphs"] = self.statistics.get("unasked_graphs", 0) + len(unasked)
+                    bad.append(
+                        (
+                            fields,
+                            " ".join(fields),
+                            [
+                                DiagramOutcome(
+                                    str(k),
+                                    "rejected",
+                                    "NotAsked",
+                                    "the generator made diagrams of this graph of the class, which was never asked "
+                                    "for: it would be missing from the class sum (the caller's enumeration differs "
+                                    "from the back-end's; the run must hand the same families to both)",
+                                )
+                                for k in unasked
+                            ],
+                        )
+                    )
         if bad:
             raise IncompleteClass(bad)
         out = []
@@ -1245,6 +1288,7 @@ class GammaLoopBackend(LoopBackend):
                 continue
             known, zero = self._enumeration_keys(fields)
             vanishing[fields] = zero
+            self._vanishing[fields] = zero
             unknown = sorted(gid for gid, d in diagrams.items() if d.fields == fields and d.key not in known | zero)
             if unknown or fields in unknown_vertex:
                 self.statistics["unknown_graphs"] += len(unknown) + len(unknown_vertex.get(fields, ()))
@@ -1311,6 +1355,27 @@ class GammaLoopBackend(LoopBackend):
                         "the package's enumeration says this graph vanishes, the engine's records do not",
                     )
                     for key in nonzero
+                ]
+            # a vanishing graph is shown zero by its records only when every one of them is ok and translated: a
+            # timed-out or failed record leaves the zero unverified (verification of python-line, N8)
+            unverified = sorted(
+                {
+                    d.key
+                    for gid, d in diagrams.items()
+                    if d.fields == fields and d.key in vanishing.get(fields, ()) and outcomes[gid].status != "ok"
+                },
+                key=str,
+            )
+            if unverified:
+                self.class_failures[fields] = self.class_failures.get(fields, []) + [
+                    DiagramOutcome(
+                        str(key),
+                        "rejected",
+                        "VanishingGraphUnverified",
+                        "the package's enumeration says this graph vanishes; a record of its diagrams is not ok, so the "
+                        "zero is not shown",
+                    )
+                    for key in unverified
                 ]
         by_class: dict[tuple[str, ...], dict[tuple, list[DiagramOutcome]]] = {c: defaultdict(list) for c in classes}
         for gid, d in sorted(diagrams.items()):
@@ -1628,9 +1693,33 @@ def _insertion_model(model: Model, handed: WrittenModel | str | Path | None, ord
     return written
 
 
+def wall_limit_classes(
+    model: Model, wall_limits: Mapping[Sequence[str], float | None] | None
+) -> dict[tuple[str, ...], float | None]:
+    """The per-class wall limits keyed by their class in one stated form: the SORTED tuple of its fields (a class is
+    a multiset of legs: ``(X, gh_X)`` and ``(gh_X, X)`` name the same class). Refused by name (:class:`ValueError`):
+    a key with a field the model does not have, a key that is no class of loop graphs (ghost number other than 0
+    or 1, fewer than one leg), two keys of the same class (verification of python-line, N4 / N7)."""
+    out: dict[tuple[str, ...], float | None] = {}
+    for key, value in (wall_limits or {}).items():
+        fields = (key,) if isinstance(key, str) else tuple(key)
+        unknown = [f for f in fields if f not in model.fields]
+        if not fields or unknown:
+            raise ValueError(f"wall limit for class {fields}: fields {unknown} are not fields of the model")
+        ghosts = sum(model.fields[f].ghost_number for f in fields)
+        if ghosts not in (0, 1):
+            raise ValueError(f"wall limit for class {fields}: ghost number {ghosts} (classes have 0 or 1)")
+        norm = tuple(sorted(fields))
+        if norm in out:
+            raise ValueError(f"wall limits: two keys of the class {norm} (one key per class, legs in any order)")
+        out[norm] = value
+    return out
+
+
 def wall_limit_of(backend: GammaLoopBackend, fields: Sequence[str]) -> float | None:
-    """The ``--wall-limit`` of a class: its own (``wall_limits``) or the back-end's default."""
-    return backend.wall_limits.get(tuple(fields), backend.wall_limit)
+    """The ``--wall-limit`` of a class: its own (``wall_limits``, the legs in any order) or the back-end's
+    default."""
+    return backend.wall_limits.get(tuple(sorted(fields)), backend.wall_limit)
 
 
 def _short_text(expr: Expression) -> str:
@@ -1693,6 +1782,12 @@ def _factory(model: Model, store: OrderStore, order: int, options) -> GammaLoopB
     # the driver's class computer of an order l >= 2 takes the run's families (RunOptions.families) when given: the
     # back-end's enumeration must be the same one (a graph it lacks is refused by name, F1)
     run_families = getattr(options, "families", None) if order >= 2 else None
+    if order >= 2 and run_families is None:
+        raise RunOptionsError(
+            f"order {order}: the loop back-end 'gammaloop' needs the run's vertex families (RunOptions.families), the "
+            "same source as the driver's class computer, so that both enumerate the same graphs (verification of "
+            "python-line, N1); e.g. insertion_families of the order's insertion model"
+        )
     families = run_families(model, store, order, options.bookkeeping) if run_families is not None else None
     return GammaLoopBackend(
         model,

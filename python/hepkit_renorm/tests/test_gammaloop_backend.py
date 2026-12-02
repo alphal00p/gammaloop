@@ -264,6 +264,13 @@ class StandIn:
         blank: tuple[str, ...] = (),
         capabilities: dict | None = None,
     ) -> None:
+        from hepkit_renorm.gammaloop_backend import DEFECT_BINARIES, FIXED_BINARIES
+
+        capabilities = dict(capabilities or {})
+        listed = [x for table in (DEFECT_BINARIES, FIXED_BINARIES) for prefixes in table.values() for x in prefixes]
+        if "fixed_defects" not in capabilities and not any(gammaloop_id.startswith(x) for x in listed):
+            # a stand-in serves records: it carries no engine defect (an unknown binary must declare them, N11)
+            capabilities["fixed_defects"] = ["E5"]
         cfg = {
             "records": records,
             "gammaloop_id": gammaloop_id,

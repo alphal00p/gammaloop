@@ -420,6 +420,9 @@ def test_sm_b_b_at_order_two_through_the_binary(split, sm, tmp_path):
     store = _sm_store()
     workdir = Path(os.environ.get("HEPKIT_RENORM_GAMMALOOP_WORKDIR") or tmp_path / "sm_bb")
     processes = int(os.environ.get("HEPKIT_RENORM_PROCESSES", "16"))
+    from hepkit_renorm.gammaloop_backend import insertion_families
+
+    written = written_insertion_model(sm, store)
     be = GammaLoopBackend(
         sm,
         store,
@@ -427,7 +430,8 @@ def test_sm_b_b_at_order_two_through_the_binary(split, sm, tmp_path):
         workdir,
         order=2,
         processes=processes,
-        insertion_model=written_insertion_model(sm, store),
+        insertion_model=written,
+        families=insertion_families(sm, store, written, 2),
     )
     cc = ClassComputer(sm, store, 2, backend=be, bookkeeping="B")
     _, recs = cc.records(("B", "B"))
@@ -466,7 +470,10 @@ def test_the_finite_counterterm_insertions_of_b_b(split, sm, tmp_path, monkeypat
         blank=tuple(doc["blank"]),
         capabilities={"max_vacuum_loops": 3, "options": ["records", "symbolic-couplings", "resume", "wall-limit"]},
     )
+    from hepkit_renorm.gammaloop_backend import IncompleteClass, insertion_families
+
     store = _sm_store()
+    written = written_insertion_model(sm, store)
     be = GammaLoopBackend(
         sm,
         store,
@@ -474,12 +481,19 @@ def test_the_finite_counterterm_insertions_of_b_b(split, sm, tmp_path, monkeypat
         tmp_path / "work",
         order=2,
         processes=4,
-        insertion_model=written_insertion_model(sm, store),
+        insertion_model=written,
+        families=insertion_families(sm, store, written, 2),
     )
     cc = ClassComputer(sm, store, 2, backend=be, bookkeeping="B")
     _, recs = cc.records(("B", "B"))
     one = [g for g in recs if g.loops == 1]
     assert len(one) == 16 and all(sum(v.order for v in g.vertices) == 1 for g in one)
+    # the one-loop graphs alone: the generated two-loop graphs were never asked for, so the class is refused (N1);
+    # once the whole class has been asked (its two-loop graphs have no records here: refused), the one-loop graphs serve
+    with pytest.raises(IncompleteClass, match="NotAsked"):
+        be.prepare_many(one, sm, LoopRequest(order=2, bookkeeping="B"))
+    with pytest.raises(IncompleteClass):
+        be.prepare_many(recs, sm, LoopRequest(order=2, bookkeeping="B"))
     prepared = be.prepare_many(one, sm, LoopRequest(order=2, bookkeeping="B"))
     for raw in SM_POINTS[:2]:
         got, want = sm_b_b_readouts(sm, be, prepared, raw, strata=(1,))[1], sm_b_b_expected(raw)[1]
@@ -529,12 +543,52 @@ def test_the_driver_factory_at_order_two(split, sm, tmp_path, monkeypatch):
     handed = SimpleNamespace(**{f: getattr(options, f) for f in ("output", "gammaloop", "processes", "log")})
     handed.insertion_model = str(path.resolve())  # driver_orders FOR_ADAPTERS item 2: the absolute path
     handed.gammaloop_wall_limits = {("B", "gh_B"): 7200.0}
+    handed.bookkeeping = "B"
+    with pytest.raises(RunOptionsError, match="needs the run's vertex families"):  # N1: one families source, handed
+        factory(sm, store, 2, handed)
+    handed.families = lambda model, store, order, bookkeeping: glb.insertion_families(
+        model, store, written_insertion_model(model, store), order
+    )
     backend = factory(sm, store, 2, handed)
     assert isinstance(backend, GammaLoopBackend) and backend.order == 2 and backend.batch == []
     assert backend.workdir == (tmp_path / "gammaloop_order2").resolve()
     assert backend.capabilities.max_order == 3 and backend.capabilities.bookkeepings == frozenset({"B"})
     assert backend.model_text == path.read_text().strip() or backend.written.data == json.loads(path.read_text())
     assert backend.wall_limits == {("B", "gh_B"): 7200.0} and backend.wall_limit == 3600
+
+
+def test_the_factory_takes_the_driver_insertion_model_and_the_run_families(split, order1, tmp_path, monkeypatch):
+    """The glue of the join (``python-line`` ``a39027eb0``; verification N6, its mutants ``g_hunk1`` / ``g_hunk2``):
+    given a ``driver.InsertionModel`` and ``RunOptions.families``, the factory builds the back-end on THAT
+    ``WrittenModel`` (the same object: its ``written`` forms kept) and on the run's families, called once with the
+    order and the bookkeeping (the verification's reproducer ``test_J_glue...``)."""
+    from hepkit_renorm import driver
+    from hepkit_renorm.gammaloop_backend import _factory
+    from toy_two_loop import model as toy
+    from toy_two_loop.test_toy_gammaloop import stand_in, toy_store, written_insertion_model
+
+    binary, _ = stand_in(tmp_path, monkeypatch, "toy_order2.json.gz")
+    model, store = order1.model, toy_store(order1)
+    written = written_insertion_model(model, store)
+    path = written.write(tmp_path / "ins.json")
+    seen = []
+
+    def families(m, s, order, bookkeeping):
+        seen.append((order, bookkeeping))
+        return toy.families(m, s, order, bookkeeping)
+
+    options = driver.RunOptions(
+        output=tmp_path / "out",
+        target=2,
+        gammaloop=str(binary.binary),
+        families=families,
+        insertion_model=driver.InsertionModel(written, path.resolve(), "x" * 64, 2),
+        loop_backend="gammaloop",
+    )
+    backend = _factory(model, store, 2, options)
+    assert backend.written is written
+    assert seen == [(2, "B")]
+    assert [f.name for f in backend.families] == [f.name for f in toy.families(model, store, 2, "B")]
 
 
 def test_the_translator_and_the_orders_declare_the_same_constants():
@@ -690,6 +744,38 @@ def test_a_graph_the_enumeration_calls_vanishing_must_translate_to_zero(split, o
         backend.prepare_many([g for g in graphs if g.loops == 2], order1.model, _request())
 
 
+def test_a_vanishing_graph_whose_record_is_not_ok_refuses_its_class(split, order1, tmp_path, monkeypatch):
+    """Verification of python-line, N8: a generated graph the enumeration lists as vanishing whose records are not
+    ``ok`` (here its diagrams time out) leaves its zero unshown: the class is refused by name
+    (``VanishingGraphUnverified``), never served without it."""
+    from hepkit_renorm.gammaloop_backend import DiagramOutcome, IncompleteClass
+    from toy_two_loop.test_toy_gammaloop import make_backend, make_computer, stand_in, toy_store
+
+    binary, _ = stand_in(tmp_path, monkeypatch, "toy_order2.json.gz")
+    store = toy_store(order1)
+    backend = make_backend(order1, store, binary.binary, tmp_path / "work")
+    graphs = _graphs(order1, make_computer(order1, store, backend))
+    (c_prime,) = [g for g in graphs if g.loops == 1]
+    original, forest = backend._enumeration_keys, backend._run_forest
+
+    def moved(fields):
+        known, zero = original(fields)
+        return known - {c_prime.key}, zero | {c_prime.key}
+
+    def timed_out(diagrams, outcomes):
+        records = forest(diagrams, outcomes)
+        for gid, d in diagrams.items():
+            if d.key == c_prime.key:
+                outcomes[gid] = DiagramOutcome(gid, "failed", "TimedOut", "the graph's wall limit (test)")
+        return records
+
+    monkeypatch.setattr(backend, "_enumeration_keys", moved)
+    monkeypatch.setattr(backend, "_run_forest", timed_out)
+    with pytest.raises(IncompleteClass, match="VanishingGraphUnverified") as info:
+        backend.prepare_many([g for g in graphs if g.loops == 2], order1.model, _request())
+    assert "VanishingGraphNotZero" not in str(info.value)
+
+
 def test_the_antighost_vertices_of_the_remainders_reach_the_enumeration(split, tmp_path, monkeypatch):
     """Review of gl_adapter, F2: the writer writes a remainder stored on ``src_X`` classes as a functional of
     ``src_X~ = src_X + d agh_X`` (its ``agh_X`` vertices; the writer's SU(2) x U(1) toy of ``test_remainders.py``).
@@ -706,7 +792,7 @@ def test_the_antighost_vertices_of_the_remainders_reach_the_enumeration(split, t
     from hepkit_renorm import model_from_dict
     from hepkit_renorm.brst import BRST
     from hepkit_renorm.diagrams import enumerate_graphs, graph_propagators, store_families
-    from hepkit_renorm.gammaloop_backend import GammaLoopBackend, IncompleteClass, insertion_families
+    from hepkit_renorm.gammaloop_backend import GammaLoopBackend, GammaLoopError, IncompleteClass, insertion_families
     from hepkit_renorm.matching import OrderContext
 
     spec = {k: v for k, v in copy.deepcopy(TOY).items() if k not in ("potential", "parameters")}
@@ -729,8 +815,18 @@ def test_the_antighost_vertices_of_the_remainders_reach_the_enumeration(split, t
     assert extra[0].loops == 1 and any("agh_X" in fl for _, fl in extra[0].vertices)
     binary = StandIn(tmp_path / "binary", monkeypatch)
     binary.serve({}, "agh", capabilities={"max_vacuum_loops": 3, "options": ["records", "wall-limit"]})
-    ok = GammaLoopBackend(model, store, binary.binary, tmp_path / "a", order=2, insertion_model=written, processes=2)
+    with pytest.raises(GammaLoopError, match="no vertex families handed"):  # N1: one families source, handed
+        GammaLoopBackend(model, store, binary.binary, tmp_path / "n", order=2, insertion_model=written, processes=2)
+    ok = GammaLoopBackend(
+        model, store, binary.binary, tmp_path / "a", order=2, insertion_model=written, families=families, processes=2
+    )
     assert ok.families == families
+    # the verification's N1: the caller enumerates with other (plain) families and never asks for the antighost
+    # graph the back-end generates: refused by name (NotAsked), never left out of the class sum
+    with pytest.raises(IncompleteClass, match="NotAsked") as info:
+        ok.prepare_many(poor.records(model, props), model, _request())
+    ((_, _, unasked),) = [x for x in info.value.graphs if x[2][0].reason == "NotAsked"]
+    assert [o.id for o in unasked] == [str(extra[0].key)]
     recs = rich.records(model, props)
     with pytest.raises(IncompleteClass) as info:  # no records in the stand-in: NoRecord, but no UnknownGraph
         ok.prepare_many(recs, model, _request())
@@ -749,7 +845,7 @@ def test_wall_limits_per_class_exclusions_per_binary_and_the_handed_model(split,
     that declares it fixed or is unknown; at order 2 the back-end refuses to run without a handed insertion model and
     refuses a version-1 one; a handed model read back from its file gives the same values as the object."""
     from hepkit_renorm.fingerprint import Fingerprinter
-    from hepkit_renorm.gammaloop_backend import GammaLoopBackend, GammaLoopError, binary_exclusions
+    from hepkit_renorm.gammaloop_backend import GammaLoopBackend, GammaLoopError, binary_exclusions, wall_limit_of
     from hepkit_renorm.matching import feynman_gauge
     from hepkit_renorm.output import WriterOptions, insertion_model
     from toy_two_loop import model as toy
@@ -763,7 +859,11 @@ def test_wall_limits_per_class_exclusions_per_binary_and_the_handed_model(split,
 
     assert binary_exclusions({"gammaloop_id": "gl-6bbaec7d40cf-clean-devoptim-ufo"}) == ("E5",)
     assert binary_exclusions({"gammaloop_id": "gl-6bbaec7d40cf-clean-devoptim-ufo", "fixed_defects": ["E5"]}) == ()
-    assert binary_exclusions({"gammaloop_id": "gl-0123456789ab-clean-devoptim-ufo"}) == ()
+    with pytest.raises(GammaLoopError, match="defects are unknown"):  # N11: an unknown binary that declares nothing
+        binary_exclusions({"gammaloop_id": "gl-0123456789ab-clean-devoptim-ufo"})
+    assert binary_exclusions({"gammaloop_id": "gl-0123456789ab-clean-devoptim-ufo", "fixed_defects": []}) == ("E5",)
+    assert binary_exclusions({"gammaloop_id": "gl-0123456789ab-clean-devoptim-ufo", "fixed_defects": ["E5"]}) == ()
+    assert binary_exclusions({"gammaloop_id": "gl-394dd0e1b89c-clean-devoptim-ufo"}) == ()
     binary, _ = stand_in(tmp_path, monkeypatch, "toy_order2.json.gz")
     store = toy_store(order1)
     backend = make_backend(order1, store, binary.binary, tmp_path / "w1", wall_limits={toy.TOY_CLASS: 7200})
@@ -771,6 +871,20 @@ def test_wall_limits_per_class_exclusions_per_binary_and_the_handed_model(split,
     graphs = _graphs(order1, make_computer(order1, store, backend))
     backend.prepare_many(graphs, order1.model, _request())
     assert all("--wall-limit 7200" in c for c in binary.calls())
+    # N4 / N7: the legs of a class in any order name the same class; an unknown field, a class of ghost number 2 and
+    # two keys of one class are refused by name, never ignored
+    reverse = make_backend(
+        order1, store, binary.binary, tmp_path / "w5", wall_limits={tuple(reversed(toy.TOY_CLASS)): 5400}
+    )
+    assert wall_limit_of(reverse, toy.TOY_CLASS) == wall_limit_of(reverse, tuple(reversed(toy.TOY_CLASS))) == 5400
+    ghost = toy.GHOST
+    for bad, match in (
+        ({("Nope", "E"): 60}, "not fields of the model"),
+        ({(ghost, ghost): 60}, "ghost number 2"),
+        ({toy.TOY_CLASS: 60, tuple(reversed(toy.TOY_CLASS)): 70}, "two keys of the class"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            make_backend(order1, store, binary.binary, tmp_path / "w6", wall_limits=bad)
     with pytest.raises(GammaLoopError, match="no insertion model was handed"):
         GammaLoopBackend(order1.model, store, binary.binary, tmp_path / "w2", order=2)
     v1 = insertion_model(order1.model, store, WriterOptions(schema="v1", substitutions=feynman_gauge(order1.model)))
