@@ -540,7 +540,7 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
     from hepkit_renorm import driver
     from hepkit_renorm.driver import RunOptions, add_loop_backend, run_from_store
     from hepkit_renorm.functional import LocalFunctional
-    from hepkit_renorm.gammaloop_backend import FACTORY_CAPABILITIES, GammaLoopBackend
+    from hepkit_renorm.gammaloop_backend import FACTORY_CAPABILITIES, INSERTION_MODEL_FORMS, GammaLoopBackend
     from hepkit_renorm.store import OrderStore
     from test_gammaloop_backend import StandIn, recorded
 
@@ -575,6 +575,7 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
         return be
 
     factory.capabilities = FACTORY_CAPABILITIES
+    factory.insertion_model_forms = INSERTION_MODEL_FORMS  # the forms its translator reads (as the real factory)
     monkeypatch.setattr(driver, "ADDED_LOOP_BACKENDS", {})
     add_loop_backend("gammaloop_toy", factory)
     sel = {
@@ -590,6 +591,7 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
         target=2,
         # the toy's hatDelta1 comes from the toy fixture, not from a fit of the loop: "not recorded", inserted on purpose
         insert_unverified=True,
+        insert_unchecked=True,  # a fixture store: its checks are not recorded (as the driver's own toy test)
         coefficient_parameters=False,  # the toy has no all-order basis: its models are written in the direct form
         loop_backend="gammaloop_toy",
         classes=sel,
