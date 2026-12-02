@@ -2866,6 +2866,22 @@ pub struct RustRedPSweepSettings {
     /// ends on (a sum it does not cover takes RustRed's own choice), stored
     /// rows are what the tables give.
     pub data: RustRedPSweepData,
+    /// The caller expects stored sweep data for the p library in use (set it
+    /// exactly when the external data it installed list `sweep_data`). With
+    /// `data` = [`RustRedPSweepData::FromExternalData`] and the policy not
+    /// `Off`, a lookup that finds none is the error
+    /// `RustRedEvaluationError::PSweepDataNotFound`, naming the library and the
+    /// reason, before the tables of each swept batch, instead of the silent
+    /// fall-back to the tables. The cases: the library was not loaded from a
+    /// directory (built-in, injected); its parent directory is not named
+    /// `p_integral`; that directory has no `manifest.json`; the manifest has no
+    /// `sweep_data` key, an empty list, or no entry of this schema and library
+    /// identity. [`Vakint::p_sweep_data_directory`] makes the same lookup at
+    /// once, for a start-up check. `false`, the default, keeps the silent
+    /// fall-back. No effect with `Directory` (a missing directory is an error
+    /// already) or `Disabled`, nor under the policy `Off` (no lookup is made).
+    /// It changes no value and is not in the route identity.
+    pub require_data: bool,
     /// A lasting directory of what sweeps learn (structures and plans, keyed
     /// as RustRed keys them; fields are not kept): used only while the policy
     /// is not `Off`.
@@ -2888,6 +2904,7 @@ impl Default for RustRedPSweepSettings {
             campaign_directory: None,
             accept_uncertified: false,
             data: RustRedPSweepData::default(),
+            require_data: false,
             cache: RustRedPSweepCache::default(),
             min_loops: 0,
         }
@@ -2901,6 +2918,8 @@ pub enum RustRedPSweepData {
     /// The data that the loaded external data list next to their p library
     /// (`p_integral/manifest.json`, key `sweep_data`, bound to that library by
     /// its identity; every file checked against its sha256 and size), if any.
+    /// None found is silent unless [`RustRedPSweepSettings::require_data`] is
+    /// set.
     #[default]
     FromExternalData,
     /// A directory of sweep data (`INDEX.json`, `rustred.p-sweep-data.v1`).
@@ -11138,6 +11157,7 @@ mod tests {
                     "/the-normalization-key-test/sweep-cache".into(),
                 ),
                 min_loops: 5,
+                require_data: true,
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,

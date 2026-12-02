@@ -222,6 +222,20 @@ pub enum RustRedEvaluationError {
         values: usize,
         integrals: String,
     },
+    /// Stored sweep data were expected
+    /// ([`crate::RustRedPSweepSettings::require_data`]) and the lookup of
+    /// `data = FromExternalData` found none for the p library in use:
+    /// `library` is its directory (or its origin when it has none), `reason`
+    /// the case.
+    #[error(
+        "rustred_p_sweep.require_data is set and no stored sweep data were found for the p library {library}: \
+         {reason}. With data = FromExternalData vakint reads them only beside the library directory it loaded: \
+         <parent>/manifest.json, key sweep_data, where <parent> is the directory named p_integral that holds the \
+         library directory, with an entry of schema {schema} bound to the library's identity and its directory \
+         (p-sweep-<a>-<b>) next to the library",
+        schema = rustred::propagator::sweep_data::SWEEP_DATA_SCHEMA
+    )]
+    PSweepDataNotFound { library: String, reason: String },
     #[error("RustRed application lock is poisoned")]
     CacheLockPoisoned,
     #[error("RustRed cache operation failed: {source}")]

@@ -895,7 +895,15 @@ Five-loop p-integrals:
       area of loaded external data, and also for a package named by `VAKINT_P_LIBRARY` or `load_p_library_directory`
       that lies in such a directory. The built-in library, a library from a `p/` directory of a checkout (its
       parent is `p`), a package whose parent directory is not named `p_integral`, a missing area manifest and a
-      manifest without the key give no stored data, silently. The package path is not canonicalised: only the name
+      manifest without the key give no stored data, silently. With `require_data` set (default `false`), each of
+      these, an empty `sweep_data` list and a manifest with no entry of this schema and library identity are instead
+      the error `PSweepDataNotFound`, which names the library directory, the reason and this layout. The lookup is
+      then made at the start of each swept batch, before its tables. `Vakint::p_sweep_data_directory(&settings)`
+      makes the same lookup at once (a start-up check, on the run's engine after its library is set; it does not
+      consult the policy) and returns the directory found. `require_data` has no effect with `Directory` (it fails
+      closed already), with `Disabled` or under the policy `Off`. Data bound to another library by their own
+      `INDEX.json` while the manifest entry names the library in use remain a note, not this error. The package
+      path is not canonicalised: only the name
       of its literal parent directory counts. A relative `VAKINT_P_LIBRARY=p-library-1-5` run from inside the
       area, or a symlink to the package placed outside a `p_integral` directory, finds no sweep data. An entry of `sweep_data` is
       `{"directory": <plain relative path>, "schema": "rustred.p-sweep-data.v1", "identity": <library identity>,

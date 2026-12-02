@@ -21,6 +21,7 @@
 //! data). An entry of another schema or of another library is ignored with one
 //! stderr line per process. vakint builds that do not know the key ignore it.
 //! Everything is read when a sweep first needs it, never at default settings.
+//! With [`crate::RustRedPSweepSettings::require_data`], none found is an error naming the reason.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -219,7 +220,12 @@ pub(crate) fn stored_data(
         RustRedPSweepData::Directory(directory) => directory.clone(),
         RustRedPSweepData::FromExternalData => {
             let Some(library) = &handle.package_directory else {
-                return Ok(None);
+                return not_found(settings, handle, || {
+                    format!(
+                        "it was not loaded from a directory ({:?} library)",
+                        handle.origin
+                    )
+                });
             };
             if let Some(known) = opened()
                 .lock()
@@ -235,7 +241,11 @@ pub(crate) fn stored_data(
             }
             match listed_sweep_data(library, &handle.library.identity())? {
                 Some(directory) => directory,
-                None => return Ok(None),
+                None => {
+                    return not_found(settings, handle, || {
+                        missing_reason(library, &handle.library.identity())
+                    });
+                }
             }
         }
     };
@@ -258,6 +268,85 @@ pub(crate) fn stored_data(
         .unwrap_or_else(PoisonError::into_inner)
         .insert(directory, data.clone());
     Ok(Some(data))
+}
+
+/// `Ok(None)` (no stored data, silent), or with `require_data` the error
+/// naming why; `reason` runs only for the error.
+fn not_found(
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    reason: impl FnOnce() -> String,
+) -> Result<Option<Arc<PSweepData>>, RustRedEvaluationError> {
+    if !settings.rustred_p_sweep.require_data {
+        return Ok(None);
+    }
+    Err(RustRedEvaluationError::PSweepDataNotFound {
+        library: handle.package_directory.as_ref().map_or_else(
+            || format!("({:?}, no directory)", handle.origin),
+            |directory| directory.display().to_string(),
+        ),
+        reason: reason(),
+    })
+}
+
+/// Why [`listed_sweep_data`] found nothing beside `library_directory` (only
+/// for the error of `require_data`; the manifest is read again).
+fn missing_reason(library_directory: &Path, identity: &str) -> String {
+    let Some(area) = library_directory.parent() else {
+        return format!("{} has no parent directory", library_directory.display());
+    };
+    if area.file_name().and_then(|name| name.to_str()) != Some(AREA_DIRECTORY) {
+        return format!(
+            "its parent directory {:?} is not named {AREA_DIRECTORY}",
+            area.display().to_string()
+        );
+    }
+    let manifest_path = area.join("manifest.json");
+    let Ok(bytes) = fs::read(&manifest_path) else {
+        return format!("{} is absent", manifest_path.display());
+    };
+    let entries = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|manifest| manifest.get(SWEEP_DATA_KEY).cloned());
+    match entries.as_ref().and_then(serde_json::Value::as_array) {
+        None => format!("{} has no key {SWEEP_DATA_KEY}", manifest_path.display()),
+        Some(list) if list.is_empty() => {
+            format!(
+                "{}: {SWEEP_DATA_KEY} is an empty list",
+                manifest_path.display()
+            )
+        }
+        Some(list) => format!(
+            "{}: none of its {} {SWEEP_DATA_KEY} entries has the schema {SWEEP_DATA_SCHEMA:?} and the identity {identity:?}",
+            manifest_path.display(),
+            list.len()
+        ),
+    }
+}
+
+impl crate::Vakint {
+    /// The directory of the stored sweep data that a sweep of this engine
+    /// would use under `settings.rustred_p_sweep` (the lookup of the sweep,
+    /// files checked): `Some` when found, `None` without any. With
+    /// [`crate::RustRedPSweepSettings::require_data`], none found under
+    /// `FromExternalData` is `RustRedEvaluationError::PSweepDataNotFound`. A
+    /// caller calls it once at start-up to refuse a run before its first
+    /// evaluation; data found are kept for the run (the first call checks the
+    /// sha256 of every listed file). Call it on the engine the run evaluates
+    /// with, AFTER its library is set (`load_p_library_directory`,
+    /// `inject_p_library`): on an engine without one it loads the library an
+    /// evaluation would (`VAKINT_P_LIBRARY`, the external data, the built-in
+    /// library) and answers for that one, and a later
+    /// `load_p_library_directory` replaces it. It consults neither the policy
+    /// nor `min_loops`: with `require_data` set it refuses even under the
+    /// policy `Off`, so call it with the settings of a swept run.
+    pub fn p_sweep_data_directory(
+        &self,
+        settings: &VakintSettings,
+    ) -> Result<Option<PathBuf>, crate::VakintError> {
+        let handle = self.p_library()?;
+        Ok(stored_data(settings, &handle)?.map(|data| data.directory().to_owned()))
+    }
 }
 
 /// The root of the lasting cache under these settings.

@@ -44,6 +44,7 @@ fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -
             data: RustRedPSweepData::Disabled,
             cache: RustRedPSweepCache::Disabled,
             min_loops: 0,
+            require_data: false,
         },
         ..VakintSettings::default()
     }

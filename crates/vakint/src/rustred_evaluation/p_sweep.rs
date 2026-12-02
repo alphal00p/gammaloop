@@ -690,6 +690,12 @@ pub(super) fn reduce_channels(
         step_cache: reducer.step_cache.clone(),
         epsilon: reducer.epsilon,
     };
+    // Stored data expected (`require_data`): looked up before any table work of
+    // this batch, so none found is an error at once. Found data are kept for
+    // the sweeps below (`p_sweep_data::stored_data` caches them).
+    if settings.rustred_p_sweep.require_data {
+        super::p_sweep_data::stored_data(settings, reducer.handle)?;
+    }
     let mut parts: Vec<Vec<PReduction>> = Vec::with_capacity(channels.len());
     let mut units = BTreeMap::<(usize, PresentationId), Unit>::new();
     for (index, prepared) in channels.iter().enumerate() {

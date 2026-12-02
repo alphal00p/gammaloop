@@ -54,6 +54,7 @@ fn sweep(policy: RustRedPSweepPolicy, limit: f64) -> RustRedPSweepSettings {
         data: RustRedPSweepData::Disabled,
         cache: RustRedPSweepCache::Disabled,
         min_loops: 0,
+        require_data: false,
     }
 }
 
@@ -439,6 +440,265 @@ fn swept_an_uncertified_stored_result_is_refused_by_default() {
     let epsilon = vk_symbol!(&VakintSettings::default().epsilon_symbol);
     assert!(
         crate::p_integral::compare::tag_basis_difference(&used, &tables, epsilon)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// A copy of the vendored 1-3 loop p library at `directory`.
+fn library_at(directory: &Path) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/p/p-library-1-3");
+    for file in walk(&source) {
+        let target = directory.join(file.strip_prefix(&source).unwrap());
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(&file, &target).unwrap();
+    }
+}
+
+/// An engine with the library of `library` loaded as a package directory.
+fn engine_at(library: &Path) -> Vakint {
+    let mut engine = Vakint::new().unwrap();
+    engine.load_p_library_directory(library, false).unwrap();
+    engine
+}
+
+/// Stored data from the external data, and required.
+fn required(policy: RustRedPSweepPolicy) -> VakintSettings {
+    settings(RustRedPSweepSettings {
+        data: RustRedPSweepData::FromExternalData,
+        require_data: true,
+        ..sweep(policy, 0.0)
+    })
+}
+
+/// The reason of a `PSweepDataNotFound` outcome, its text checked.
+fn not_found_reason<T: std::fmt::Debug>(result: Result<T, VakintError>) -> String {
+    let error = match result {
+        Err(error) => error,
+        Ok(found) => panic!("expected PSweepDataNotFound, got Ok({found:?})"),
+    };
+    let text = error.to_string();
+    for part in ["rustred_p_sweep.require_data", "p_integral", "sweep_data"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    match error {
+        VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepDataNotFound {
+            reason,
+            ..
+        }) => reason,
+        other => panic!("expected PSweepDataNotFound, got {other}"),
+    }
+}
+
+/// With `require_data`, stored sweep data expected and not found beside the
+/// library are an error naming the reason, for every way of finding none; the
+/// controls: without `require_data`, with `data` disabled and under the
+/// policy `Off` (no lookup by an evaluation; the query still refuses).
+#[test]
+fn required_sweep_data_not_found_is_an_error_naming_the_reason() {
+    let query =
+        |engine: &Vakint| engine.p_sweep_data_directory(&required(RustRedPSweepPolicy::Always));
+    let manifest = |area: &Path, value: serde_json::Value| {
+        std::fs::write(area.join("manifest.json"), value.to_string()).unwrap();
+    };
+    let base = serde_json::json!({
+        "schema": "vakint.external-data.p-integral.v1",
+        "libraries": [],
+        "files": {},
+    });
+    // (a) a parent directory of another name
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("p15/p-library-1-3");
+    library_at(&library);
+    manifest(
+        &root.path().join("p15"),
+        serde_json::json!({"sweep_data": []}),
+    );
+    let reason = not_found_reason(query(&engine_at(&library)));
+    assert!(reason.contains("is not named p_integral"), "{reason}");
+    // (b) no manifest
+    let root = tempfile::tempdir().unwrap();
+    let area_directory = root.path().join("p_integral");
+    let library = area_directory.join("p-library-1-3");
+    library_at(&library);
+    let engine = engine_at(&library);
+    let reason = not_found_reason(query(&engine));
+    assert!(reason.contains("manifest.json is absent"), "{reason}");
+    // (b1) an evaluation refuses too, with every channel on the tables
+    let input = parse("muvsq*topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let floored = |require_data: bool, data: RustRedPSweepData, policy| {
+        settings(RustRedPSweepSettings {
+            data,
+            require_data,
+            min_loops: 6,
+            ..sweep(policy, 0.0)
+        })
+    };
+    let reason = not_found_reason(engine.evaluate(
+        &floored(
+            true,
+            RustRedPSweepData::FromExternalData,
+            RustRedPSweepPolicy::Always,
+        ),
+        input.as_view(),
+    ));
+    assert!(reason.contains("manifest.json is absent"), "{reason}");
+    // (b2) the controls
+    let tables = engine
+        .evaluate(
+            &settings(sweep(RustRedPSweepPolicy::Off, 1.0)),
+            input.as_view(),
+        )
+        .unwrap();
+    let epsilon = vk_symbol!(&VakintSettings::default().epsilon_symbol);
+    let silent = floored(
+        false,
+        RustRedPSweepData::FromExternalData,
+        RustRedPSweepPolicy::Always,
+    );
+    assert_eq!(engine.p_sweep_data_directory(&silent).unwrap(), None);
+    let value = engine.evaluate(&silent, input.as_view()).unwrap();
+    assert!(
+        crate::p_integral::compare::tag_basis_difference(&value, &tables, epsilon)
+            .unwrap()
+            .is_empty()
+    );
+    let disabled = floored(
+        true,
+        RustRedPSweepData::Disabled,
+        RustRedPSweepPolicy::Always,
+    );
+    assert_eq!(engine.p_sweep_data_directory(&disabled).unwrap(), None);
+    let _ = engine.evaluate(&disabled, input.as_view()).unwrap();
+    let off = floored(
+        true,
+        RustRedPSweepData::FromExternalData,
+        RustRedPSweepPolicy::Off,
+    );
+    let _ = engine.evaluate(&off, input.as_view()).unwrap();
+    let reason = not_found_reason(engine.p_sweep_data_directory(&off));
+    assert!(reason.contains("manifest.json is absent"), "{reason}");
+    let identity = engine.loaded_p_library().unwrap().library.identity();
+    // (c) a manifest without the key
+    manifest(&area_directory, base.clone());
+    let reason = not_found_reason(query(&engine_at(&library)));
+    assert!(reason.contains("has no key sweep_data"), "{reason}");
+    // (d) an empty list
+    let mut empty = base.clone();
+    empty["sweep_data"] = serde_json::json!([]);
+    manifest(&area_directory, empty);
+    let reason = not_found_reason(query(&engine_at(&library)));
+    assert!(reason.contains("sweep_data is an empty list"), "{reason}");
+    // (e) an entry of another schema, (f) of another library
+    for (identity, schema) in [
+        (identity.as_str(), "rustred.p-sweep-data.v0"),
+        ("p-library:another", SWEEP_DATA_SCHEMA),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let library = area(root.path(), identity, schema, None);
+        library_at(&library);
+        let reason = not_found_reason(query(&engine_at(&library)));
+        assert!(
+            reason.contains("none of its 1 sweep_data entries"),
+            "{schema}: {reason}"
+        );
+    }
+    // (g) an injected library has no directory
+    let mut injected = Vakint::new().unwrap();
+    injected
+        .inject_p_library(engine.loaded_p_library().unwrap().library.clone())
+        .unwrap();
+    let reason = not_found_reason(query(&injected));
+    assert!(
+        reason.contains("not loaded from a directory (Injected library)"),
+        "{reason}"
+    );
+}
+
+/// With `require_data`, stored sweep data listed beside the library are found
+/// by the query and used by the evaluation, with the tables' value.
+#[test]
+fn swept_required_sweep_data_found_beside_the_library_give_the_same_value() {
+    let root = tempfile::tempdir().unwrap();
+    let area = root.path().join("p_integral");
+    let library = area.join("p-library-1-3");
+    library_at(&library);
+    let engine = engine_at(&library);
+    let campaign_directory = tempfile::tempdir().unwrap();
+    let first = parse(
+        "muvsq*topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) + muvsq^2*topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))",
+    );
+    let package = RustRedPSweepSettings {
+        campaign_directory: Some(campaign_directory.path().to_owned()),
+        ..sweep(RustRedPSweepPolicy::Always, 0.0)
+    };
+    let outcome = match engine
+        .evaluate(&settings(package), first.as_view())
+        .unwrap_err()
+    {
+        VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepCampaign(campaign)) => {
+            campaign
+        }
+        other => panic!("expected a campaign, got {other}"),
+    };
+    let unit = outcome.units[0].directory.clone();
+    let report = rustred_app::tangent_sweep(
+        &unit.join("spec.json"),
+        &rustred_app::TangentSweepMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(report.report.status, "ok");
+    let handle = engine.loaded_p_library().unwrap();
+    let data = area.join("p-sweep-1-3");
+    data_from_package(&unit, &handle, &data);
+    let files = walk(&data)
+        .into_iter()
+        .map(|file| {
+            let bytes = std::fs::read(&file).unwrap();
+            let name = file
+                .strip_prefix(&data)
+                .unwrap()
+                .components()
+                .map(|part| part.as_os_str().to_str().unwrap())
+                .collect::<Vec<_>>()
+                .join("/");
+            (
+                name,
+                serde_json::json!({"sha256": sha256(&bytes), "bytes": bytes.len()}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let manifest = serde_json::json!({
+        "schema": "vakint.external-data.p-integral.v1",
+        "libraries": [],
+        "files": {},
+        "sweep_data": [{
+            "directory": "p-sweep-1-3",
+            "schema": SWEEP_DATA_SCHEMA,
+            "library": "p-library-1-3",
+            "identity": handle.library.identity(),
+            "files": files,
+        }],
+    });
+    std::fs::write(area.join("manifest.json"), manifest.to_string()).unwrap();
+    let found = engine
+        .p_sweep_data_directory(&required(RustRedPSweepPolicy::Always))
+        .unwrap()
+        .expect("the stored data beside the library");
+    assert_eq!(found.canonicalize().unwrap(), data.canonicalize().unwrap());
+    let value = engine
+        .evaluate(&required(RustRedPSweepPolicy::Always), first.as_view())
+        .unwrap();
+    assert_eq!(last_stats().sweep_stored_results, 1);
+    let tables = engine
+        .evaluate(
+            &settings(sweep(RustRedPSweepPolicy::Off, 1.0)),
+            first.as_view(),
+        )
+        .unwrap();
+    let epsilon = vk_symbol!(&VakintSettings::default().epsilon_symbol);
+    assert!(
+        crate::p_integral::compare::tag_basis_difference(&value, &tables, epsilon)
             .unwrap()
             .is_empty()
     );
