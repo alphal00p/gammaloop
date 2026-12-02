@@ -291,6 +291,71 @@ pub(crate) enum KeyKind<'a> {
 /// it is.
 const KIND_BMHV_CHILD: &str = "bmhv-child-delta/1";
 
+/// What the dispute texts add for a store kind whose values are compared
+/// exactly ([`CountertermIdentity::agrees_exactly`], [`KIND_BMHV_CHILD`]): the
+/// kind and the comparison, so that a dispute of two values equal only up to
+/// momentum conservation is recognisable. Nothing for every other kind.
+fn exact_verify_note(kind: &str) -> String {
+    if kind == KIND_BMHV_CHILD {
+        format!(
+            " kind={kind} verify=exact (values equal only up to momentum conservation disagree for this kind)"
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// The text of a store row that a verifying recomputation contradicts.
+#[allow(clippy::too_many_arguments)]
+fn verify_mismatch_text(
+    kind: &str,
+    key_sha: &[u8; 32],
+    graph_sha: &[u8; 32],
+    graph: &str,
+    support: &str,
+    loops: usize,
+    writer_build: &str,
+    writer_run_id: &str,
+    stored: &str,
+    fresh: &str,
+) -> String {
+    format!(
+        "DELTA_STORE_VERIFY_MISMATCH key_sha={} graph_sha={} graph={} support={} loops={} writer_build={} writer_run_id={}{}\nstored(transported): {}\nfresh: {}",
+        delta_store::hex(key_sha),
+        delta_store::hex(graph_sha),
+        graph,
+        support,
+        loops,
+        writer_build,
+        writer_run_id,
+        exact_verify_note(kind),
+        stored,
+        fresh
+    )
+}
+
+/// The text of a store row that another writer stored with a different value.
+fn conflict_text(
+    kind: &str,
+    key_sha: &[u8; 32],
+    graph: &str,
+    support: &str,
+    loops: usize,
+    stored_build: &str,
+    stored_run_id: &str,
+) -> String {
+    format!(
+        "DELTA_STORE_DISPUTE key_sha={} graph={} support={} loops={} stored_build={} stored_run_id={}{}",
+        delta_store::hex(key_sha),
+        graph,
+        support,
+        loops,
+        stored_build,
+        stored_run_id,
+        exact_verify_note(kind)
+    )
+}
+
 impl KeyKind<'_> {
     fn insertion(self) -> bool {
         matches!(self, Self::BareInsertion | Self::RenormalizedInsertion)
@@ -1600,20 +1665,20 @@ impl CountertermCache {
                     let record = self.store_record(
                         store_key, identity, graph, support, &canonical, None, 0.0, None,
                     );
-                    let message = format!(
-                        "DELTA_STORE_VERIFY_MISMATCH key_sha={} graph_sha={} graph={} support={} loops={} writer_build={} writer_run_id={}\nstored(transported): {}\nfresh: {}",
-                        delta_store::hex(&store_key.key_sha),
-                        delta_store::hex(&store_key.graph_sha),
-                        graph.name,
-                        support.string_label(),
+                    let message = verify_mismatch_text(
+                        store_key.kind,
+                        &store_key.key_sha,
+                        &store_key.graph_sha,
+                        &graph.name,
+                        &support.string_label(),
                         store_key.loops,
-                        row.writer_build,
-                        row.writer_run_id,
-                        identity
+                        &row.writer_build,
+                        &row.writer_run_id,
+                        &identity
                             .restore_delta(&value)
                             .map(|value| value.to_string())
                             .unwrap_or_else(|error| format!("{error:#}")),
-                        fresh
+                        &fresh.to_string(),
                     );
                     eprintln!("{message}");
                     if let Ok(record) = record {
@@ -1779,14 +1844,14 @@ impl CountertermCache {
                     }
                     (_, false) => {
                         delta_store::add(&S.disputes, 1);
-                        let message = format!(
-                            "DELTA_STORE_DISPUTE key_sha={} graph={} support={} loops={} stored_build={} stored_run_id={}",
-                            delta_store::hex(&store_key.key_sha),
-                            graph.name,
-                            support.string_label(),
+                        let message = conflict_text(
+                            store_key.kind,
+                            &store_key.key_sha,
+                            &graph.name,
+                            &support.string_label(),
                             store_key.loops,
-                            row.writer_build,
-                            row.writer_run_id
+                            &row.writer_build,
+                            &row.writer_run_id,
                         );
                         eprintln!("{message}");
                         backing.event(delta_store::StoreEvent::Dispute {

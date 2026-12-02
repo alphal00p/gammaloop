@@ -674,3 +674,46 @@ fn bmhv_child_lookup_is_its_own_kind_and_transports_its_value() -> Result<()> {
     assert_eq!(cache.stats().misses, 2);
     Ok(())
 }
+
+/// The dispute texts of the BMHV child kind name the kind and its exact
+/// comparison; those of the existing kinds read exactly as before.
+#[test]
+fn dispute_texts_name_the_exact_only_kind() {
+    use super::{conflict_text, verify_mismatch_text};
+    let key_sha = [0xab; 32];
+    let graph_sha = [0xcd; 32];
+    let (key, graph) = ("ab".repeat(32), "cd".repeat(32));
+    let verify = |kind| {
+        verify_mismatch_text(
+            kind, &key_sha, &graph_sha, "bubble", "{0,1}", 2, "build-a", "run-a", "x+y", "x",
+        )
+    };
+    let conflict = |kind| conflict_text(kind, &key_sha, "bubble", "{0,1}", 2, "build-a", "run-a");
+    let verify_before = format!(
+        "DELTA_STORE_VERIFY_MISMATCH key_sha={key} graph_sha={graph} graph=bubble support={{0,1}} loops=2 writer_build=build-a writer_run_id=run-a\nstored(transported): x+y\nfresh: x"
+    );
+    let conflict_before = format!(
+        "DELTA_STORE_DISPUTE key_sha={key} graph=bubble support={{0,1}} loops=2 stored_build=build-a stored_run_id=run-a"
+    );
+    for kind in [
+        KeyKind::Standard,
+        KeyKind::RstarChildDelta,
+        KeyKind::BareInsertion,
+        KeyKind::RenormalizedInsertion,
+    ] {
+        let kind = kind.store_kind();
+        assert_eq!(verify(kind), verify_before, "{kind}");
+        assert_eq!(conflict(kind), conflict_before, "{kind}");
+    }
+    let note = " kind=bmhv-child-delta/1 verify=exact (values equal only up to momentum conservation disagree for this kind)";
+    assert_eq!(
+        verify(KIND_BMHV_CHILD),
+        format!(
+            "DELTA_STORE_VERIFY_MISMATCH key_sha={key} graph_sha={graph} graph=bubble support={{0,1}} loops=2 writer_build=build-a writer_run_id=run-a{note}\nstored(transported): x+y\nfresh: x"
+        )
+    );
+    assert_eq!(
+        conflict(KIND_BMHV_CHILD),
+        format!("{conflict_before}{note}")
+    );
+}
