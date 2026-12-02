@@ -776,3 +776,55 @@ def test_wall_limits_per_class_exclusions_per_binary_and_the_handed_model(split,
         ]
 
     assert values(from_file) == values(backend)
+
+
+def test_fixed_defects_and_the_loop_momentum_rule_by_the_binary_capabilities(split, order1, tmp_path, monkeypatch):
+    """Preparing gl_cli contract 14 on recorded records (the coordinator, 2026-12-02): a binary's ``"fixed_defects"``
+    lifts its exclusions (and a malformed field is refused); until binaries declare it, the CLI binary of ``engine``
+    ``394dd0e1b`` is known to carry the fix of E5 (``FIXED_BINARIES``, temporary). The loop-momentum rule is sent
+    (``--loop-momentum-rule on``, the default; ``off`` on request) only when the binary lists the option; its value is
+    in the back-end's identity (``cache_id``, the run report's back-end identity) and statistics; for a binary of
+    contract 13 nothing is sent and the identity is unchanged; asking for the rule there is refused by name."""
+    from hepkit_renorm.gammaloop_backend import (
+        LOOP_MOMENTUM_RULE_OPTION,
+        GammaLoopError,
+        binary_exclusions,
+        fixed_defects,
+    )
+    from test_gammaloop_backend import StandIn, recorded
+    from toy_two_loop.test_toy_gammaloop import make_backend, make_computer, toy_store
+
+    old = "gl-6bbaec7d40cf-clean-devoptim-ufo"
+    assert fixed_defects({"gammaloop_id": "gl-394dd0e1b89c-clean-devoptim-ufo"}) == {"E5"}
+    assert binary_exclusions({"gammaloop_id": "gl-394dd0e1b89c-clean-devoptim-ufo"}) == ()
+    assert fixed_defects({"gammaloop_id": old}) == frozenset()
+    assert fixed_defects({"gammaloop_id": old, "fixed_defects": ["E5"]}) == {"E5"}
+    with pytest.raises(GammaLoopError, match="fixed_defects"):
+        fixed_defects({"gammaloop_id": old, "fixed_defects": "E5"})
+    doc, records = recorded("toy_order2.json.gz")
+    store = toy_store(order1)
+    base = ["records", "symbolic-couplings", "resume", "wall-limit"]
+
+    def backend(name, options, **kw):
+        binary = StandIn(tmp_path / f"binary_{name}", monkeypatch)
+        caps = {"max_vacuum_loops": 3, "options": options}
+        if name == "declared":
+            caps["fixed_defects"] = ["E5"]
+        binary.serve(records, doc["gammaloop_id"], blank=tuple(doc["blank"]), capabilities=caps)
+        be = make_backend(order1, store, binary.binary, tmp_path / name, **kw)
+        be.prepare_many(_graphs(order1, make_computer(order1, store, be)), order1.model, _request())
+        return be, binary.calls()
+
+    plain, calls = backend("v13", base)
+    assert plain.loop_momentum_rule is None and plain.exclusions == ("E5",)
+    assert not any(LOOP_MOMENTUM_RULE_OPTION in c for c in calls) and ":lmr" not in plain.cache_id
+    assert plain.statistics["loop_momentum_rule"] is None
+    on, calls = backend("v14", [*base, LOOP_MOMENTUM_RULE_OPTION])
+    assert on.loop_momentum_rule is True and all("--loop-momentum-rule on" in c for c in calls)
+    assert on.cache_id == plain.cache_id + ":lmr1" and on.statistics["loop_momentum_rule"] is True
+    off, calls = backend("v14off", [*base, LOOP_MOMENTUM_RULE_OPTION], loop_momentum_rule=False)
+    assert all("--loop-momentum-rule off" in c for c in calls) and off.cache_id.endswith(":lmr0")
+    declared, _ = backend("declared", base)
+    assert declared.exclusions == () and declared.fixed_defects == {"E5"}
+    with pytest.raises(GammaLoopError, match="offers no --loop-momentum-rule"):
+        backend("asked", base, loop_momentum_rule=True)
