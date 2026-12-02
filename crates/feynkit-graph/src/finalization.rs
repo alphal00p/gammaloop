@@ -1276,9 +1276,10 @@ mod tests {
             .cook_function(raw_dim.as_fun_view().unwrap())
             .unwrap();
         let dim_symbol = cooked_dim.as_var_view().unwrap().get_symbol();
-        let slot = Minkowski {}
-            .new_rep(dim_symbol)
-            .to_symbolic([function!(symbols::hedge_index(), 0, 1)]);
+        let slot =
+            Minkowski {}
+                .new_rep(dim_symbol)
+                .to_symbolic([function!(symbols::hedge_index(), 0, 1)]);
         let numerator = function!(kinematics_symbols::momentum(), 0, slot);
         let admitted = NumeratorInterface::admit(numerator, None).unwrap();
         assert!(

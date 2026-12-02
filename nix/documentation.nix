@@ -396,7 +396,8 @@ let
         (workspaceRoot + "/crates/kurvst/typst/examples/knot-logo.typ")
         (workspaceRoot + "/scripts/update-docs-pages.sh")
         (workspaceRoot + "/scripts/prepare-documentation-cells.py")
-        # The SM conventions audit links to a test excluded from production sources.
+        # The SM conventions audit links to tests excluded from production sources.
+        (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/gauge_sewing_tests.rs")
         (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/sewing_tests.rs")
         # Published Idenso documentation validates links to these test sources.
         (workspaceRoot + "/crates/idenso/src/color/test/form_reference.rs")

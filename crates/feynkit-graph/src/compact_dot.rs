@@ -975,12 +975,15 @@ mod tests {
                 assert_eq!(diagram.projector().presentation_atom(), expected_payload);
             }
             let (exported, interface) = NumeratorInterface::export(diagram.projector());
+            let interface =
+                interface.expect("export carries the authoritative logical port declaration");
+            let inferred = NumeratorInterface::admit(exported.clone(), None).unwrap();
             assert_eq!(
-                interface.is_some(),
+                inferred.structure().logical_slots() != expected_ports,
                 declaration == Some([0, 1]),
-                "the declaration reversing the inferred axes needs a sidecar"
+                "the declaration reversing the inferred axes disagrees with bare inference"
             );
-            let restored = NumeratorInterface::admit(exported, interface).unwrap();
+            let restored = NumeratorInterface::admit(exported, Some(interface)).unwrap();
             assert!(restored.same_value(diagram.projector()));
 
             if declaration.is_some() {

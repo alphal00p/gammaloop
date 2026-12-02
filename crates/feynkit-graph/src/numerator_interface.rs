@@ -144,9 +144,7 @@ impl SourceNotationCache {
         let mut source = self.source(tensor);
         let had_reconstructed = source.reconstructed.is_some();
         source.ensure_admitted()?;
-        if !had_reconstructed
-            && let Some(cached) = self.exports.get_mut(&key)
-        {
+        if !had_reconstructed && let Some(cached) = self.exports.get_mut(&key) {
             cached.reconstructed = source.reconstructed.clone();
         }
         // The notation key does not capture the live collision history. Check it
@@ -957,13 +955,13 @@ mod tests {
         }
         let tensor = NumeratorInterface::admit(value, None).unwrap();
         let (fresh, interface) = NumeratorInterface::export(&tensor);
-        assert_eq!(interface, Some(NumeratorInterface(Vec::new())));
+        assert!(interface.is_some_and(|ports| ports.0.is_empty()));
         let expected = fresh.to_canonical_string();
         let mut cache = SourceNotationCache::default();
         for _ in 0..2 {
             let (cached, interface) = cache.export(&tensor);
             assert_eq!(cached, expected);
-            assert_eq!(interface, Some(NumeratorInterface(Vec::new())));
+            assert!(interface.is_some_and(|ports| ports.0.is_empty()));
         }
         assert_eq!(cache.len(), 1);
     }
@@ -1118,6 +1116,9 @@ mod tests {
         let tensor = NumeratorInterface::admit(source, None).unwrap();
         calls.store(0, Ordering::Relaxed);
         let expected = [exact_export(&tensor), exact_export(&tensor)];
+        for _ in 0..2 {
+            NumeratorInterface::checked_source(&tensor).unwrap();
+        }
         let count = calls.swap(0, Ordering::Relaxed);
         assert!(count > 0);
         let mut cache = SourceNotationCache::default();
@@ -1126,6 +1127,7 @@ mod tests {
                 serde_json::to_string(&cache.export(&tensor)).unwrap(),
                 expected
             );
+            cache.checked_fragment(&tensor).unwrap();
         }
         assert_eq!(calls.load(Ordering::Relaxed), count);
         assert!(cache.is_empty());
@@ -1158,6 +1160,9 @@ mod tests {
         .unwrap();
         calls.store(0, Ordering::Relaxed);
         let expected = [exact_export(&tensor), exact_export(&tensor)];
+        for _ in 0..2 {
+            NumeratorInterface::checked_source(&tensor).unwrap();
+        }
         let fresh_calls = calls.swap(0, Ordering::Relaxed);
         assert!(fresh_calls > 0);
         let mut cache = SourceNotationCache::default();
@@ -1165,6 +1170,8 @@ mod tests {
             serde_json::to_string(&cache.export(&tensor)).unwrap(),
             serde_json::to_string(&cache.export(&tensor)).unwrap(),
         ];
+        cache.checked_fragment(&tensor).unwrap();
+        cache.checked_fragment(&tensor).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(calls.load(Ordering::Relaxed), fresh_calls);
         assert!(cache.is_empty());

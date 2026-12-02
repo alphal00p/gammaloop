@@ -232,13 +232,14 @@ impl PhysicalPayload {
     }
 
     fn of(diagram: &FeynmanDiagram) -> Self {
-        // Payloads record source notation and the ports it cannot express, independent of the
+        // Payloads record source notation and its exported ports, independent of the
         // retained index encoding, as native serialization does.
         let source = |tensor| {
             let (expression, interface) = feynkit_graph::NumeratorInterface::export(tensor);
-            let interface =
-                interface.map(|interface| interface.0.iter().map(canonical).collect::<Vec<_>>());
-            (expression, interface)
+            (
+                expression,
+                interface.map(|interface| interface.0.iter().map(canonical).collect::<Vec<_>>()),
+            )
         };
         let (numerator, num_interface) = source(diagram.numerator().unwrap());
         let (numerator_prefactor, numerator_prefactor_interface) =
@@ -948,18 +949,47 @@ impl Entry {
         let fields = serialized.as_object_mut().unwrap();
         // The exact payload retains aggregate provenance. Frozen digests predate this field.
         fields.remove("numerator_source");
+        let redundant_interface = |expression: &Value, interface: &Value| {
+            let Some(source) = expression.as_str() else {
+                return false;
+            };
+            let Some(ports) = interface.as_array() else {
+                return false;
+            };
+            let Ok(atom) = Atom::parse(source, "feynkit_graph", Default::default()) else {
+                return false;
+            };
+            feynkit_graph::NumeratorInterface::admit(atom, None).is_ok_and(|restored| {
+                let (_, inferred) = feynkit_graph::NumeratorInterface::export(&restored);
+                let inferred_ports: Vec<Value> = inferred
+                    .map(|interface| {
+                        interface
+                            .0
+                            .iter()
+                            .map(|port| Value::String(canonical(port)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                inferred_ports == *ports
+            })
+        };
         let mut numerator = Digest::new();
+        let mut top_expressions = Vec::with_capacity(3);
         for field in ["numerator", "numerator_prefactor", "projector"] {
-            numerator = numerator.json(&fields.remove(field).unwrap());
+            let value = fields.remove(field).unwrap();
+            numerator = numerator.json(&value);
+            top_expressions.push(value);
         }
-        // Ports that the source notation cannot express belong to the numerators. They are
-        // absent for every inferred interface, which keeps the historical encoding.
-        for field in [
+        // Ports that the source notation cannot express belong to the numerators. Inferred
+        // interfaces are omitted here to preserve the historical frozen digests.
+        for (expression, field) in top_expressions.iter().zip([
             "num_interface",
             "numerator_prefactor_interface",
             "projector_interface",
-        ] {
-            if let Some(interface) = fields.remove(field) {
+        ]) {
+            if let Some(interface) = fields.remove(field)
+                && !redundant_interface(expression, &interface)
+            {
                 numerator = numerator.json(&interface);
             }
         }
@@ -975,7 +1005,9 @@ impl Entry {
         fragments.extend(edges.map(|edge| take(&mut edge[1])));
         for (fragment, interface) in &fragments {
             numerator = numerator.json(fragment);
-            if let Some(interface) = interface {
+            if let Some(interface) = interface
+                && !redundant_interface(fragment, interface)
+            {
                 numerator = numerator.json(interface);
             }
         }

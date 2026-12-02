@@ -16,6 +16,7 @@ use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
 use linnet::permutation::Permutation;
 use profile::{Counter, Timer};
 use rayon::prelude::IntoParallelIterator;
+#[cfg(feature = "symbolica")]
 use rayon::prelude::IntoParallelRefIterator;
 use rayon::prelude::ParallelIterator;
 use serde::{Deserialize, Serialize};

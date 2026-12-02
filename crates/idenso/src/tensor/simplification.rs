@@ -17,7 +17,7 @@ use spenso::structure::representation::{LibraryRep, RepName};
 use spenso::structure::{Canonicalized, TensorStructure};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
-use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::atom::{Atom, AtomView};
 
 pub(crate) mod observation;
 use observation::{DomainObservations, SettledRegions};
