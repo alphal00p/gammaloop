@@ -234,15 +234,15 @@ fn cases() -> Vec<Case> {
             expected: |l| l.fundamental_chain("i", "j", &["A"]) * l.structure(["A", "B", "C"]),
             open: false,
         },
-        // Tr(T^a T^b T^c) f^{abc} = i/2 T_F C_A N_A.
+        // Tr(T^a T^b T^c) f^{abc} = i/2 T_F C_A N_A = i/2 C_F C_A N_c.
         Case {
             name: "fundamental_trace",
             labels: &["a", "b", "c"],
             build: |l| l.fundamental_trace(&["a", "b", "c"]) * l.structure(["a", "b", "c"]),
             expected: |_| {
                 Atom::i() / 2
-                    * Atom::num(8)
-                    * parse_lit!(idx(2, cof(3)), default_namespace = "spenso")
+                    * Atom::num(3)
+                    * parse_lit!(cas(2, cof(3)), default_namespace = "spenso")
                     * adjoint_casimir()
             },
             open: false,
