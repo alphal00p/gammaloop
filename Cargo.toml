@@ -89,8 +89,6 @@ which = "8.0.0"
 
 # Consuming workspaces select the Typst payload through their own root patch.
 [patch.crates-io]
-# Typst plugins have no JavaScript clock; retain infinite-time Clarabel solves.
-clarabel = { path = "vendor/clarabel" }
 # Shared lazy FormattedOutput; see examples/reproducers/symbolic-display in Feynkit.
 # Share the community kernel that supplies extension registration and resource budgets.
 symbolica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
