@@ -1522,7 +1522,20 @@ impl FinalizedCut {
 }
 
 #[derive(
-    Debug, Clone, Serialize, Decode, Deserialize, From, Into, Hash, PartialEq, Copy, Eq, Encode,
+    Debug,
+    Clone,
+    Serialize,
+    Decode,
+    Deserialize,
+    From,
+    Into,
+    Hash,
+    PartialEq,
+    Copy,
+    Eq,
+    Encode,
+    PartialOrd,
+    Ord,
 )]
 pub struct CutId(pub usize);
 

@@ -14,12 +14,15 @@ use crate::{
     },
     integrands::{
         HasIntegrand,
-        evaluation::{EvaluationResult, GraphEvaluationResult},
+        evaluation::{EvaluationMetaData, EvaluationResult, GraphEvaluationResult},
         process::{
             GraphTermEvaluationContext, ParamBuilder, SamplingChannelBridge,
             SamplingChannelCompileContext, SamplingChannelId, SamplingCutSide,
             SharedEnergyJointMap,
-            evaluators::{ActiveF64Backend, EvaluatorStack, evaluate_evaluator_single},
+            evaluators::{
+                ActiveF64Backend, EvaluatorMethod, EvaluatorStack, GenericEvaluator, InputParams,
+                SingleOrAllOrientations, evaluate_evaluator_single,
+            },
             graph_to_group_id_for_group_structure,
             param_builder::LUParams,
             prepare_buffered_event,
@@ -57,13 +60,18 @@ use crate::{
     settings::{
         GlobalSettings, RuntimeSettings,
         global::{CompilationOptionsSnapshot, FrozenCompilationMode, RepresentationMode},
-        runtime::{IntegralUnit, ParameterizationSettings},
+        runtime::{IntegralUnit, ObservableSectorLocalization, ParameterizationSettings},
     },
     subtraction::{
         generate_rstar_t_dependence_evaluator,
         lu_counterterm::{
             LUCTKinematicPoint, LUCounterTerm, LUCounterTermEvaluators, LUCountertermEvaluation,
             LUSharedOverlaps, LUThresholdHelperEvaluators, LUVariantSubspaces,
+            ThresholdCountertermWeights,
+        },
+        observable_sector::{
+            CutGroupThresholds, CutMask, EsurfaceValues, FamilyCutId, ObservableSectorGraph,
+            ObservableSectorRuntime, ProjectedSectorWeights, ResidueSector, SampleSectorWeights,
         },
     },
     utils::{
@@ -72,7 +80,7 @@ use crate::{
             DualOrNot, extract_t_derivatives, extract_t_derivatives_complex,
             shape_from_cut_cff_index, simple_n_deriv_shape,
         },
-        newton_solver::{NewtonIterationResult, RadialRootIdentity},
+        newton_solver::{NewtonIterationResult, RadialRootDiagnostics, RadialRootIdentity},
         serde_utils::SmartSerde,
     },
 };
@@ -107,7 +115,7 @@ use symbolica::{
     numerical_integration::{Grid, Sample},
 };
 use tracing::{debug, warn};
-use typed_index_collections::{TiVec, ti_vec};
+use typed_index_collections::{TiSlice, TiVec, ti_vec};
 
 use super::{
     GraphTerm, LmbMultiChannelingSetup, ProcessIntegrandImpl, create_grid, evaluate_sample,
@@ -118,6 +126,8 @@ use super::{
 
 pub mod export;
 pub mod load;
+#[cfg(test)]
+mod observable_sector_tests;
 #[cfg(test)]
 mod sampling_state_tests;
 
@@ -662,6 +672,8 @@ pub struct CrossSectionGraphTerm {
     #[allow(private_interfaces)]
     pub counterterm: LUCounterTerm,
     pub cut_group_data: CutGroupData,
+    /// Observable-sector data, rebuilt at warm-up when the runtime settings enable it.
+    pub(crate) observable_sectors: RuntimeCache<ObservableSectorRuntime>,
 }
 
 struct CutEventGenerationContext<'a> {
@@ -675,6 +687,60 @@ struct DeferredCutEvaluation<T: FloatLike> {
     bare_cut_total: Complex<F<T>>,
     threshold_counterterm_weights: Vec<Complex<F<T>>>,
     accepted_event: Option<GenericEvent<T>>,
+    /// The unweighted residue of each cut family, empty without observable sectors.
+    family_residues: Vec<(usize, Complex<F<T>>)>,
+}
+
+/// One LU cut residue: the integrand evaluator (pass one) at the rescaled momenta, followed by
+/// the residue extraction from the cut E-surface derivatives (pass two).
+#[allow(clippy::too_many_arguments)]
+fn evaluate_lu_cut_residue<'a, T: FloatLike>(
+    evaluator: &'a mut EvaluatorStack,
+    pass_two_evaluator: &mut GenericEvaluator,
+    params: InputParams<'a, T>,
+    orientations: SingleOrAllOrientations<'a, OrientationID>,
+    esurface_derivatives: DualOrNot<F<T>>,
+    settings: &RuntimeSettings,
+    evaluation_metadata: &mut EvaluationMetaData,
+) -> Result<Complex<F<T>>> {
+    let result = evaluator
+        .evaluate(params, orientations, settings, evaluation_metadata)?
+        .pop()
+        .ok_or_else(|| eyre!("Evaluator returned no cut result"))?;
+
+    debug!("pass 1 result {}", result);
+
+    let mut params_for_pass_two = vec![];
+    match result {
+        DualOrNot::Dual(dual_result) => {
+            params_for_pass_two.extend_from_slice(&extract_t_derivatives_complex(dual_result));
+        }
+        DualOrNot::NonDual(non_dual_result) => {
+            params_for_pass_two.push(non_dual_result);
+        }
+    }
+
+    match esurface_derivatives {
+        DualOrNot::Dual(dual_e_surface) => {
+            extract_t_derivatives(dual_e_surface)[1..]
+                .iter()
+                .for_each(|v| {
+                    params_for_pass_two.push(Complex::new_re(v.clone()));
+                });
+        }
+        DualOrNot::NonDual(non_dual_e_surface) => {
+            params_for_pass_two.push(Complex::new_re(non_dual_e_surface));
+        }
+    }
+
+    let pass_two_result = evaluate_evaluator_single(
+        pass_two_evaluator,
+        &params_for_pass_two,
+        evaluation_metadata,
+    );
+
+    debug!("pass_two_result: {:+16e}", pass_two_result);
+    Ok(pass_two_result)
 }
 
 impl CrossSectionGraphTerm {
@@ -1528,6 +1594,7 @@ impl CrossSectionGraphTerm {
                     .requires_complete_orientation_sum(),
                 counterterm,
                 cut_group_data: graph.derived_data.cut_group_data.clone(),
+                observable_sectors: RuntimeCache::default(),
             },
             stats,
         ))
@@ -1623,7 +1690,115 @@ impl CrossSectionGraphTerm {
         Ok(())
     }
 
+    fn cut_event_builder(&self) -> CutEventBuilder<'_> {
+        CutEventBuilder {
+            graph: &self.graph,
+            multi_channeling_setup: &self.multi_channeling_setup,
+            covariant_cut_representatives: &self.covariant_cut_representatives,
+            explicit_orientation_sum_only: self.explicit_orientation_sum_only,
+            masses: CutEventMasses::Model(&self.param_builder),
+        }
+    }
+
     fn generate_event_for_cut<T: FloatLike>(
+        &self,
+        event_context: CutEventGenerationContext<'_>,
+        t_scaling_solution: &NewtonIterationResult<T>,
+        momentum_sample: &MomentumSample<T>,
+        cut_id: CutId,
+        cut: &FinalizedCut,
+    ) -> Result<GenericEvent<T>> {
+        self.cut_event_builder().build(
+            event_context,
+            t_scaling_solution,
+            momentum_sample,
+            cut_id,
+            cut,
+        )
+    }
+}
+
+/// Classifies the sector of one cut family at an arbitrary point: each cut of the family is
+/// solved on its own LU root there and its event passes through the selectors only, without
+/// filling any observable.
+struct SectorClassifier<'a, T: FloatLike> {
+    events: CutEventBuilder<'a>,
+    cuts: &'a TiSlice<CutId, FinalizedCut>,
+    cut_esurfaces: &'a TiSlice<CutId, Esurface>,
+    family_cuts: &'a TiSlice<FamilyCutId, CutId>,
+    masses: &'a EdgeVec<F<T>>,
+    e_cm: F<T>,
+    model: &'a Model,
+    channel_id: Option<SamplingChannelId>,
+    rotation: &'a Rotation,
+}
+
+impl<T: FloatLike> SectorClassifier<'_, T> {
+    /// The family's sector at `point`, or `None` when an LU root cannot be solved there.
+    fn classify(
+        &self,
+        point: &MomentumSample<T>,
+        mut selectors: Option<&mut EventProcessingRuntime>,
+    ) -> Result<Option<CutMask>> {
+        let mut passes = Vec::with_capacity(self.family_cuts.len());
+        for &cut in self.family_cuts {
+            let identity = RadialRootIdentity::new(format!(
+                "observable-sector classification of graph '{}' cut {} rotation {}",
+                self.events.graph.name, cut.0, self.rotation.method,
+            ));
+            let Ok((_, solution)) = self.cut_esurfaces[cut].solve_lu_cut(
+                point.loop_moms(),
+                point.external_moms(),
+                self.masses,
+                &self.events.graph.loop_momentum_basis,
+                &self.e_cm,
+                &mut RadialRootDiagnostics::default(),
+                &identity,
+            ) else {
+                return Ok(None);
+            };
+            let mut event = self.events.build(
+                CutEventGenerationContext {
+                    model: self.model,
+                    channel_id: self.channel_id,
+                },
+                &solution,
+                point,
+                cut,
+                &self.cuts[cut],
+            )?;
+            event.inverse_rotate(self.rotation);
+            passes.push(
+                selectors
+                    .as_deref_mut()
+                    .is_none_or(|selectors| selectors.process_event_for_selectors(&mut event)),
+            );
+        }
+        Ok(Some(CutMask::from_flags(passes)))
+    }
+}
+
+/// The graph data that the event of an LU cut is built from.
+struct CutEventBuilder<'a> {
+    graph: &'a Graph,
+    multi_channeling_setup: &'a LmbMultiChannelingSetup,
+    covariant_cut_representatives: &'a BTreeMap<isize, isize>,
+    explicit_orientation_sum_only: bool,
+    masses: CutEventMasses<'a>,
+}
+
+/// Where the masses of cut particles are read from.
+#[derive(Clone, Copy)]
+enum CutEventMasses<'a> {
+    /// The model values bound in a parameter builder, which must be real.
+    Model(&'a ParamBuilder<f64>),
+    /// Real parts bound at warm-up, for classifying events while the parameter builder is
+    /// borrowed by an evaluation.
+    Real(&'a EdgeVec<Option<F<f64>>>),
+}
+
+impl CutEventBuilder<'_> {
+    fn build<T: FloatLike>(
         &self,
         event_context: CutEventGenerationContext<'_>,
         t_scaling_solution: &NewtonIterationResult<T>,
@@ -1757,18 +1932,22 @@ impl CrossSectionGraphTerm {
                 }
             };
 
-            let mass_value =
-                if let Some(mass) = d.data.mass.value(event_context.model, &self.param_builder) {
-                    if !mass.im.is_zero() {
-                        return Err(eyre!(
-                            "Cut particles should have real-valued masses ({})",
-                            edge_pdg
-                        ));
+            let mass_value = match self.masses {
+                CutEventMasses::Model(param_builder) => {
+                    if let Some(mass) = d.data.mass.value(event_context.model, param_builder) {
+                        if !mass.im.is_zero() {
+                            return Err(eyre!(
+                                "Cut particles should have real-valued masses ({})",
+                                edge_pdg
+                            ));
+                        }
+                        Some(mass.re)
+                    } else {
+                        None
                     }
-                    Some(mass.re)
-                } else {
-                    None
-                };
+                }
+                CutEventMasses::Real(masses) => masses[eid].map(F::from_ff64),
+            };
 
             let cut_four_momentum = edge_spatial_momentum.into_on_shell_four_momentum(mass_value);
 
@@ -2700,6 +2879,50 @@ impl GraphTerm for CrossSectionGraphTerm {
                 .map(|mass| mass.re)
         }));
 
+        self.observable_sectors.invalidate();
+        let sector_settings = &settings.subtraction.observable_sectors;
+        if sector_settings.enabled && !settings.subtraction.disable_threshold_subtraction {
+            let thresholds = self
+                .counterterm
+                .thresholds
+                .iter_enumerated()
+                .map(|(cut_group_id, (left, right))| CutGroupThresholds {
+                    left: &left.raw,
+                    right: &right.raw,
+                    has_iterated: self.counterterm.active_iterated_thresholds[cut_group_id]
+                        .iter()
+                        .any(|active| *active),
+                })
+                .collect();
+            let runtime = ObservableSectorRuntime::try_new(
+                ObservableSectorGraph {
+                    graph: &self.graph,
+                    cuts: &self.cuts,
+                    cut_esurfaces: &self.cut_esurface,
+                    cut_groups: &self.cut_group_data.cut_groups,
+                    active_cut_groups: &self.counterterm.active_cut_groups,
+                    thresholds,
+                    orientations: &self.orientations,
+                    orientation_filter: &self.orientation_filter,
+                    selects_orientations: !self.explicit_orientation_sum_only
+                        && matches!(
+                            settings.general.evaluator_method,
+                            EvaluatorMethod::SingleParametric
+                        ),
+                },
+                sector_settings
+                    .multichannel_scale
+                    .unwrap_or(settings.kinematics.e_cm),
+            )
+            .wrap_err_with(|| {
+                format!(
+                    "graph '{}' cannot use observable-sectored threshold subtraction",
+                    self.graph.name
+                )
+            })?;
+            self.observable_sectors.set(runtime);
+        }
+
         Ok(())
     }
 
@@ -3143,8 +3366,16 @@ impl GraphTerm for CrossSectionGraphTerm {
             return Ok(differential_result);
         }
 
+        let observable_sectors = self.observable_sectors.as_ref();
+        let mut sector_passes = BTreeMap::new();
         for (cut_group_id, cut_group) in self.cut_group_data.cut_groups.iter_enumerated() {
             let max_occurrence = cut_group.related_esurface_group.max_occurence;
+            let sector_families = observable_sectors.and_then(|sectors| {
+                sectors
+                    .group_cut(cut_group_id)
+                    .map(|cut| sectors.family_orientations(cut, orientations))
+            });
+            let mut family_residues = Vec::new();
             if !self.counterterm.cut_group_is_active(cut_group_id) {
                 let zero = Complex::new_re(momentum_sample.zero());
                 for _ in 1..=max_occurrence {
@@ -3187,6 +3418,12 @@ impl GraphTerm for CrossSectionGraphTerm {
             differential_result.generated_event_count += prepared_event.generated_event_count;
             differential_result.accepted_event_count += prepared_event.accepted_event_count;
             differential_result.event_processing_time += prepared_event.event_processing_time;
+            if let Some(sectors) = observable_sectors
+                && let Some(cut) = sectors.group_cut(cut_group_id)
+            {
+                // The selector decision of the cut's event is its observable O_i of Eq. (1).
+                sector_passes.insert(cut, prepared_event.selectors_pass);
+            }
 
             if !prepared_event.selectors_pass {
                 let zero = Complex::new_re(momentum_sample.zero());
@@ -3316,55 +3553,53 @@ impl GraphTerm for CrossSectionGraphTerm {
                     cut_results[cut_group_id].push(Complex::new_re(momentum_sample.zero()));
                     continue;
                 };
-                let result = evaluator
-                    .evaluate(
+                let pass_two_evaluator =
+                    &mut self.cut_group_data.pass_two_evaluators[num_esurfaces - 1];
+                let bare_contribution = if let Some(families) = &sector_families {
+                    // Each family's orientations carry their own sector weights, which are known
+                    // only once every cut's selector decision is; the residues are weighted
+                    // after this loop. Observable sectors admit simple LU poles only.
+                    drop(params);
+                    let mut total = Complex::new_re(momentum_sample.zero());
+                    for (family, family_orientations) in families {
+                        let params = T::get_parameters(
+                            &mut self.param_builder,
+                            (
+                                context.settings.general.enable_cache,
+                                context.settings.general.debug_cache,
+                            ),
+                            &self.graph,
+                            &rescaled_momenta,
+                            hel,
+                            &context.settings.additional_params(),
+                            None,
+                            None,
+                            Some(&lu_params),
+                        );
+                        let residue = evaluate_lu_cut_residue(
+                            evaluator,
+                            pass_two_evaluator,
+                            params,
+                            *family_orientations,
+                            esurface_derivatives.clone(),
+                            context.settings,
+                            context.evaluation_metadata,
+                        )?;
+                        total += &residue;
+                        family_residues.push((*family, residue));
+                    }
+                    total
+                } else {
+                    evaluate_lu_cut_residue(
+                        evaluator,
+                        pass_two_evaluator,
                         params,
                         orientations,
+                        esurface_derivatives,
                         context.settings,
                         context.evaluation_metadata,
                     )?
-                    .pop()
-                    .ok_or_else(|| eyre!("Evaluator returned no cut result"))?;
-
-                debug!("pass 1 result {}", result);
-
-                let mut params_for_pass_two = vec![];
-                match result {
-                    DualOrNot::Dual(dual_result) => {
-                        params_for_pass_two
-                            .extend_from_slice(&extract_t_derivatives_complex(dual_result));
-                    }
-                    DualOrNot::NonDual(non_dual_result) => {
-                        params_for_pass_two.push(non_dual_result);
-                    }
-                }
-
-                match esurface_derivatives {
-                    DualOrNot::Dual(dual_e_surface) => {
-                        extract_t_derivatives(dual_e_surface)[1..]
-                            .iter()
-                            .for_each(|v| {
-                                params_for_pass_two.push(Complex::new_re(v.clone()));
-                            });
-                    }
-                    DualOrNot::NonDual(non_dual_e_surface) => {
-                        params_for_pass_two.push(Complex::new_re(non_dual_e_surface));
-                    }
-                }
-
-                let pass_two_evaluator =
-                    &mut self.cut_group_data.pass_two_evaluators[num_esurfaces - 1];
-
-                let pass_two_result = evaluate_evaluator_single(
-                    pass_two_evaluator,
-                    &params_for_pass_two,
-                    context.evaluation_metadata,
-                );
-
-                debug!("pass_two_result: {:+16e}", pass_two_result);
-                //debug!("param builder for cut {}: \n{}", cut, self.param_builder);
-
-                let bare_contribution = pass_two_result;
+                };
                 bare_cut_total += bare_contribution.clone();
                 cut_results[cut_group_id].push(bare_contribution);
             }
@@ -3375,7 +3610,47 @@ impl GraphTerm for CrossSectionGraphTerm {
                 bare_cut_total,
                 threshold_counterterm_weights,
                 accepted_event,
+                family_residues,
             });
+        }
+
+        // Observable sectors: weight each family's residue now that every selector decision,
+        // and hence the sector of every family, is known.
+        let sector_masks =
+            observable_sectors.map(|sectors| (sectors, sectors.sectors(&sector_passes)));
+        let sector_masses =
+            observable_sectors.map(|_| self.graph.get_real_mass_vector(context.model));
+        let sector_surfaces = sector_masses.as_ref().map(|masses| EsurfaceValues {
+            cut_esurfaces: &self.cut_esurface,
+            lmb: &self.graph.loop_momentum_basis,
+            masses,
+        });
+        if let (Some((sectors, masks)), Some(sector_surfaces)) = (&sector_masks, &sector_surfaces) {
+            for deferred in &mut deferred_cut_evaluations {
+                let mut bare = Complex::new_re(momentum_sample.zero());
+                for (family, residue) in &deferred.family_residues {
+                    let weight =
+                        ResidueSector::new(sectors, *family, deferred.cut_group_id, masks[*family])
+                            .residue_weight(
+                                deferred.kinematic_point.representative_sample(),
+                                sector_surfaces,
+                            )?;
+                    if !weight.is_finite() {
+                        context
+                            .evaluation_metadata
+                            .record_threshold_counterterm_error(format!(
+                                "graph '{}' cut group {} has a non-finite observable-sector residue weight",
+                                self.graph.name, deferred.cut_group_id.0,
+                            ));
+                        differential_result.integrand_result =
+                            Complex::new_re(F::from_f64(f64::NAN));
+                        return Ok(differential_result);
+                    }
+                    bare += residue * &Complex::new_re(weight);
+                }
+                deferred.bare_cut_total = bare.clone();
+                cut_results[deferred.cut_group_id] = vec![bare];
+            }
         }
 
         let shared_overlaps = if context.settings.subtraction.disable_threshold_subtraction {
@@ -3415,6 +3690,100 @@ impl GraphTerm for CrossSectionGraphTerm {
                         total: Complex::new_re(momentum_sample.zero()),
                         components: record_threshold_decomposition.then(Vec::new),
                     }
+                } else if let (Some((sectors, masks)), Some(sector_surfaces)) =
+                    (&sector_masks, &sector_surfaces)
+                {
+                    let cut = sectors
+                        .group_cut(cut_group_id)
+                        .expect("observable sectors cover every active cut group");
+                    let mut evaluation = LUCountertermEvaluation {
+                        total: Complex::new_re(momentum_sample.zero()),
+                        components: record_threshold_decomposition.then(Vec::new),
+                    };
+                    for (family, family_orientations) in
+                        sectors.family_orientations(cut, orientations)
+                    {
+                        let mut sample_weights;
+                        let mut projected_weights;
+                        let weights: &mut dyn ThresholdCountertermWeights<T> = match context
+                            .settings
+                            .subtraction
+                            .observable_sectors
+                            .counterterm_sector
+                        {
+                            ObservableSectorLocalization::Sample => {
+                                sample_weights = SampleSectorWeights {
+                                    residue: ResidueSector::new(
+                                        sectors,
+                                        family,
+                                        cut_group_id,
+                                        masks[family],
+                                    ),
+                                    surfaces: sector_surfaces,
+                                };
+                                &mut sample_weights
+                            }
+                            ObservableSectorLocalization::Counterterm => {
+                                let classifier = SectorClassifier {
+                                    events: CutEventBuilder {
+                                        graph: &self.graph,
+                                        multi_channeling_setup: &self.multi_channeling_setup,
+                                        covariant_cut_representatives: &self
+                                            .covariant_cut_representatives,
+                                        explicit_orientation_sum_only: self
+                                            .explicit_orientation_sum_only,
+                                        masses: CutEventMasses::Real(
+                                            self.real_mass_vec.as_ref().ok_or_else(|| {
+                                                eyre!("observable sectors require warm-up masses")
+                                            })?,
+                                        ),
+                                    },
+                                    cuts: &self.cuts,
+                                    cut_esurfaces: &self.cut_esurface,
+                                    family_cuts: sectors.family_cuts(family),
+                                    masses: sector_surfaces.masses,
+                                    e_cm: F::from_f64(context.settings.kinematics.e_cm),
+                                    model: context.model,
+                                    channel_id: context.sampling_channel,
+                                    rotation: context.rotation,
+                                };
+                                let event_runtime = &mut context.event_processing_runtime;
+                                projected_weights = ProjectedSectorWeights {
+                                    runtime: sectors,
+                                    family,
+                                    cut_group: cut_group_id,
+                                    surfaces: sector_surfaces,
+                                    classify: move |star: &MomentumSample<T>| {
+                                        classifier.classify(star, event_runtime.as_deref_mut())
+                                    },
+                                };
+                                &mut projected_weights
+                            }
+                        };
+                        let family_evaluation = self.counterterm.evaluate(
+                            &deferred.kinematic_point,
+                            cut_group_id,
+                            &self.lmbs,
+                            &self.graph,
+                            sector_surfaces.masses,
+                            context.rotation,
+                            context.settings,
+                            context.representation,
+                            &mut self.param_builder,
+                            family_orientations,
+                            context.evaluation_metadata,
+                            record_threshold_decomposition,
+                            shared_overlaps[cut_group_id].as_ref(),
+                            Some(weights),
+                        )?;
+                        evaluation.total += family_evaluation.total;
+                        if let (Some(components), Some(family_components)) =
+                            (evaluation.components.as_mut(), family_evaluation.components)
+                        {
+                            components.extend(family_components);
+                        }
+                    }
+                    evaluation
                 } else {
                     self.counterterm.evaluate(
                         &deferred.kinematic_point,
@@ -3430,6 +3799,7 @@ impl GraphTerm for CrossSectionGraphTerm {
                         context.evaluation_metadata,
                         record_threshold_decomposition,
                         shared_overlaps[cut_group_id].as_ref(),
+                        None,
                     )?
                 };
             let threshold_decomposition = counterterm_evaluation.components.map(|components| {

@@ -2966,6 +2966,38 @@
         "imag"
       ]
     },
+    "ObservableSectorLocalization": {
+      "description": "Point at which the observable sector of a threshold counterterm is classified.\n\n`Sample` uses the sector of the integration sample, shared by residues and counterterms.\n`Counterterm` uses the sector at each counterterm's projected point, which is constant along\nits radial map, so that the local counterterm and its integrated counterpart cancel exactly\nin the integral.",
+      "type": "string",
+      "enum": [
+        "sample",
+        "counterterm"
+      ]
+    },
+    "ObservableSectorSettings": {
+      "description": "Observable-sectored threshold subtraction of Local Unitarity (LU) cross sections.\n\nWhen enabled, the binary observable `O_i` of every LU cut is its selector decision: the\nselected cuts compatible with each CFF orientation form a cross-free family, the cuts passing\nthe selectors form its sector `I`, and only the threshold counterterms that the sector plan\nleaves unsubtracted are applied, each weighted by the multi-channel factors of Eq. (5).\nThresholds that are cuts must have been generated (`skip_thresholds_that_are_cuts = false`).\nWithout active selectors every cut is in the sector, so all thresholds that are cuts cancel\nbetween residues and none is subtracted.",
+      "type": "object",
+      "properties": {
+        "counterterm_sector": {
+          "description": "Point at which the sector of a threshold counterterm is classified.",
+          "$ref": "#/$defs/ObservableSectorLocalization"
+        },
+        "enabled": {
+          "description": "Select and weight threshold counterterms by observable sector.",
+          "type": "boolean"
+        },
+        "multichannel_scale": {
+          "description": "Scale `Q` of the multi-channel factors of Eq. (5), in GeV. Defaults to `E_cm`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
     "ObservableSettings": {
       "type": "object",
       "properties": {
@@ -5963,6 +5995,10 @@
         "local_ct_settings": {
           "description": "Configuration for local ultraviolet counterterms in the numerical integrand.",
           "$ref": "#/$defs/LocalCounterTermSettings"
+        },
+        "observable_sectors": {
+          "description": "Observable-sectored threshold subtraction of Local Unitarity cross sections.",
+          "$ref": "#/$defs/ObservableSectorSettings"
         },
         "overlap_settings": {
           "description": "Strategy used to choose centers shared by overlapping threshold surfaces.",

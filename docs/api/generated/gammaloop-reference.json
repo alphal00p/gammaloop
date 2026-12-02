@@ -19501,6 +19501,33 @@
       "possible_values": []
     },
     {
+      "path": "runtime.subtraction.observable_sectors.counterterm_sector",
+      "value_type": "ObservableSectorLocalization",
+      "description": "Point at which the sector of a threshold counterterm is classified.",
+      "required": false,
+      "default": "sample",
+      "possible_values": [
+        "counterterm",
+        "sample"
+      ]
+    },
+    {
+      "path": "runtime.subtraction.observable_sectors.enabled",
+      "value_type": "boolean",
+      "description": "Select and weight threshold counterterms by observable sector.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.observable_sectors.multichannel_scale",
+      "value_type": "number | null",
+      "description": "Scale `Q` of the multi-channel factors of Eq. (5), in GeV. Defaults to `E_cm`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
       "path": "runtime.subtraction.overlap_settings.check_global_center",
       "value_type": "boolean",
       "description": "Validate that the selected global center lies inside every required E-surface.",
