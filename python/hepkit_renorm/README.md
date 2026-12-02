@@ -169,16 +169,56 @@ class selection (partial results).
   explicit class selection: `--classes all` or a JSON file `{"order": 2, "ghost_number_0": "all" | [[fields]],
   "ghost_number_1": ..., "through": "all" | "poles" | "readouts", "reason": ..., "excluded": {...}}`. A class
   missing from the selection is missing: a step that needs it stops the loop by `IncompleteClassSelection`; a class
-  whose graph the back-end refuses has no sum (`ClassRefused`), never a zero. `"through": "poles"` stops after
-  `deltaS^(l)` (every ghost-number-0 class with a graph selected) and the pole identity on the selected
-  ghost-number-1 classes (the first two-loop SM run of decision D12, without the twelve degree-1 four-leg
-  ghost-number-1 classes); `"readouts"` after the per-class readouts; both end with status `partial` (exit 3), the
-  later steps recorded as not run with the selection's reason.
+  whose graph the back-end refuses has no sum (`ClassRefused`), never a zero. The first two-loop SM run selects
+  ALL classes with the scope `"all"` (decision D12 / OD-5: a class over its watchdog is listed with its reason, never
+  dropped; after a `ClassRefused` the run is repeated with that class in `excluded` and a scope that does not need
+  it, cheap with the per-graph cache). `"through": "poles"` (an option) stops after `deltaS^(l)` (every
+  ghost-number-0 class with a graph selected) and the pole identity on the selected ghost-number-1 classes;
+  `"readouts"` after the per-class readouts; both end with status `partial` (exit 3), the later steps recorded as not
+  run with the selection's reason. `--no-pole-identity` is refused at orders `>= 2`.
+- The order-`l >= 2` graphs insert the vertex entries of the lower orders of the one store the loop holds
+  (`DeltaS<L>`, `E<L>`, `hatDelta<L>`): a non-zero one without its vertex family is refused (`InsertionMissing`),
+  and the report and the manifest count, per class, the graphs with a vertex of each inserted entry
+  (`graphs_with_inserted_vertices`). Before the back-end of the order is built the driver writes the insertion model
+  of the order in format version 2 (`<name>_order<l>_insertions.json`, path and sha256 in the manifest) and hands the
+  written model to the factory (`options.insertion_model`, a `driver.InsertionModel`): the one source of the order's
+  inserted vertices.
+- A check that fails without raising stops the run before the next order and before the insertion model is written
+  (`ChecksFailed`); a store carries the failed checks of its orders, and a later run refuses to insert them.
+  A store written at a target above its orders records, per order, its failed checks (an empty list: none) and its
+  C10 result; a start store without them is refused at the next order (`ChecksNotRecorded`) unless `--insert-unchecked`
+  says so; a non-zero remainder entry without a recorded class is refused like an unverified one.
+- The vertex families of an order `>= 2` come from one source, the run's `families` option or the store with the
+  insertion model's written forms (the remainders in `src_A~`, with their antighost vertices); the driver's class
+  computer and the back-end (`options.families`) get the same list. `excluded` classes of a selection are checked
+  (known, not also selected, with a reason). `--gammaloop-wall-limits FILE` (`RunOptions.gammaloop_wall_limits`):
+  per-class wall limits of the back-end `gammaloop`, keyed by the model's classes in their leg order (anything else is
+  refused).
 - `--fit-dimensions D[,D...]`: the fingerprint dimensions of the remainder fits and of the order-`l >= 2` fits
   (default `6,8,10`, `matching.FIT_DIMENSIONS`; every fit is verified on independent samples in them and in
-  `--fit-check-dimension D`, default two above the highest). `6` alone separates every hatted structure of a
-  one-family SM class; the one-loop back-end evaluates a ghost-number-1 graph in `D = 8` many times slower than in
-  `D = 6` (the chiral-QED tests fit and verify in `D = 6`).
+  `--fit-check-dimension D`, default two above the highest, which is NEVER one of the fit dimensions: a part of the
+  data that vanishes only there, such as `-(D - 6) X` in `D = 6`, would be fitted away unseen, so that combination
+  is refused). `--no-fit-verification`: the fits only, every remainder class recorded "fitted, not verified".
+  `6` alone separates every hatted structure of a one-family SM class; the one-loop back-end evaluates a
+  ghost-number-1 graph in `D = 8` many times slower than in `D = 6` (the chiral-QED tests fit in `D = 6` without
+  verification and insert those stores with `insert_unverified`).
+- Rule 1 of GB 2.9 (Revision 2.5; step `rule1`, at every order whose fits use these options): the set of fit and
+  verification dimensions must decide, per class, terms with `h` hatted open-index objects and `t` hatted
+  contractions (`driver.rule1_decides`: every rank `k <= h`, `D = 4` never counted for a hatted term; `(6, 8, 10)`
+  decides `h <= 5 / 3 / 1` at `t = 0 / 1 / 2`, `(6, 8, 10, 12)` `7 / 5 / 3`). The class data reach the fits as numbers,
+  so `(h, t)` is the bound of the class (`driver.rule1_bound`: `h = I + omega`, `t = omega // 2`, `I` the Lorentz
+  indices of the legs, `omega` the superficial degree). Verified fits with an insufficient set are refused before
+  any loop computation (`RuleOneRefused`, naming the classes and the smallest deciding set `6, 8, ...`; a one-leg
+  class is exempt and recorded); unverified fits record the set as not deciding. An order inserts a class only with
+  its rule-1 record (decided, when verified).
+- Fit records: the store (its block `driver_record`, part of the store schema: `OrderStore.driver_record`, read and
+  written by `OrderStore.from_json` / `to_json`; `driver.load_store`) and the manifest record, per
+  remainder class of `E<l>`, `hatDelta<l>`, the fit dimensions, the verification dimension and the status
+  `verified`, `fitted, not verified` or `exact (tree side, no loop fit)`. An order `>= 2` inserts only verified or
+  exact classes; a class fitted but not verified, or a store without the block, is refused before any computation
+  (`UnverifiedRemainders`) unless `--insert-unverified` says so (recorded as a check and in the manifest). A
+  two-stage production (fits in `D = 6` first, the verification in `D = 8` class by class afterwards) records
+  `verified` with its dimension per class when the verification has passed.
 - Zero-by-structure records of `E<L>` (C10 (a'), `RunOptions.structural`, Python API only) are checked before any
   computation (ghost-number-0 classes of the model's list, an order below the target); the driver runs no C12 (no
   back-end hands it per-graph child records yet), and the manifest says that the records' witness is the caller's.
@@ -187,7 +227,8 @@ class selection (partial results).
   run. `--resume` continues the run of the manifest in `--output` (graph values from the cache); `--start-store`
   starts from the store of an earlier run: a store of a lower target has all its orders recomputed at the new target
   (so `--order` is at least its highest order) and the old entries are checked equal on their keys (C11); a store of
-  a target at least the run's is continued at its first missing order.
+  the run's target is continued at its first missing order; a store of a HIGHER target is refused at the start (its
+  remainders reach that target's depth: run with `--target` equal to it).
 - Tests: `tests/test_driver_orders.py` (refusals; chiral QED at targets 2 and 3: remainders, C10, C11, the insertion
   model, the stored and written forms; the order-2 step of chiral QED on a zero-valued stand-in back-end, which
   checks the wiring of every order-2 step, not physics; the report's two-loop toy at order 2 through the loop on
@@ -203,9 +244,17 @@ The graphs are evaluated by the loop back-end that `--loop-backend` (`RunOptions
 | `gammaloop` | GammaLoop's UV forest through the command-line binary given by `--gammaloop BINARY` (`RunOptions.gammaloop`) | registered by the module `hepkit_renorm.gammaloop_backend` when it exists (package `swap_adapter`, one loop; orders `>= 2`: `gl_adapter`); without it a run that names it is refused by that name (exit status 2) |
 
 A back-end the command line does not offer (the recorded data of a test, for instance) is added under a name of its
-own with `driver.add_loop_backend(name, factory)`, never under `python` or `gammaloop`; a factory may declare its
+own with `driver.add_loop_backend(name, factory)`, never under `python` or `gammaloop`; a factory declares its
 back-ends' capabilities as its attribute `capabilities`, so that an order it does not reach is refused before any
-computation (otherwise when its back-end is built, at the start of that order).
+computation; a factory without the declaration is taken to reach one loop (`driver.UNDECLARED_MAX_ORDER`): an order
+`>= 2` with it is refused up front, naming the back-end. From order 2 on the driver makes ONE format-2
+`output.insertion_model` call per order and hands it to the factory as `options.insertion_model`, a
+`driver.InsertionModel` (the `WrittenModel` the writer returned, the absolute path of the file it was written to, its
+sha256; path and sha256 also in the manifest): the back-end generates the order's graphs from that model, which holds
+every inserted vertex family (checked by the driver) with the writer's antighost vertices, and never writes a second
+one from the store. The model is written in a form the back-end declares it reads (`insertion_model_forms` on its
+`Capabilities` or its factory: `"coupling"`, `"coefficient_parameters"`; the form handed is in the manifest); a
+back-end that declares none is refused at orders `>= 2` before any computation.
 
 A name works once a factory is registered under it (`driver.LOOP_BACKENDS`, `driver.register_loop_backend(name,
 factory)`, `factory(model, store, order, options) -> LoopBackend`, called once per order with the store of the lower

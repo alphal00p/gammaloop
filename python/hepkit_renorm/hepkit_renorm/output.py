@@ -1399,7 +1399,11 @@ def _is_particle_side(table: FieldTable, info: FieldInfo) -> bool:
 
 
 def _layout(model: Model, written: set[str], props, native: str | None) -> _Layout:
+    """The layout of the written fields ``written`` (the fields of some vertex). A written BRST source names the
+    particle of its field (``source_of``), so that field is laid out too, also when it has no vertex of its own (the
+    two-loop toy's ``src_X``: ``X`` couples to nothing; it is then written as a particle with its propagator only)."""
     table = model.fields
+    written = set(written) | {table[n].source_of for n in written if table[n].is_source}
     partner: dict[str, str] = {}
     for prop in props:
         x, y = prop.fields
@@ -1509,6 +1513,15 @@ class _Writer:
         if options.coefficient_parameters:
             self.form = _ParameterForm(self)
             self.entries = self.form.entries(self.entries)
+
+    def continued(self, entry: StoreEntry) -> StoreEntry:
+        """A bookkeeping-B* entry (vertex or auxiliary) as a functional of ``src_A~`` (:meth:`with_antighost_images`
+        of it taken as a vertex), without recording antighost images: what the coordinates of an auxiliary entry on
+        the all-order basis describe."""
+        saved = dict(self.antighost_images)
+        shifted = self.with_antighost_images(replace(entry, vertex=True))
+        self.antighost_images = saved
+        return replace(shifted, vertex=entry.vertex)
 
     def with_antighost_images(self, entry: StoreEntry) -> StoreEntry:
         """A bookkeeping-B* vertex entry as a functional of ``src_A~ = src_A + d agh`` (GENERAL_BOOKKEEPING 2.2): every
@@ -3309,6 +3322,11 @@ class _ParameterForm:
     def table(self, entry: StoreEntry) -> dict[str, dict[str, str]]:
         """The coefficient table of an auxiliary entry: ``{alpha: {<key>[__f<i>_<j>]: expression}}``."""
         ghost = 1 if entry.role is Role.BREAKING else 0
+        if entry.bookkeeping == "B":
+            # an auxiliary entry of a B* remainder (deltaS<L>_eta, Lambda<L>) is, like the remainder, a functional of
+            # src_A~ = src_A + d agh stored through its classes without an antighost leg (GENERAL_BOOKKEEPING 2.2),
+            # while every basis element carries its antighost image: its coordinates are those of the continuation
+            entry = self.w.continued(entry)
         out: dict[str, dict[str, str]] = {}
         for key, parts in self.decompose(entry, ghost).items():
             summed: dict[tuple, Expression] = {}

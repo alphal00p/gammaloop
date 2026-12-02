@@ -102,7 +102,7 @@ any other. The class-coverage check compares these lists with the sets it enumer
 Serialisation: :meth:`OrderStore.to_dict` stores every coefficient as the canonical Symbolica string of its
 density, under the key ``"e"`` for ``r = 0`` and ``"r,e"`` otherwise (e.g. ``"-1"``, ``"2,0"``, ``"1,-1"``);
 ``"vertex"`` is written only when it is ``False``, ``"target"`` only when it is not 1, and ``"coefficients"``,
-``"basis"`` and ``"remainder_classes"`` only when present, so a one-loop store is written byte for byte as before.
+``"basis"``, ``"remainder_classes"`` and ``"driver_record"`` (the order loop's block, :attr:`OrderStore.driver_record`) only when present, so a one-loop store is written byte for byte as before.
 :meth:`OrderStore.from_dict` restores it exactly over the fields of the model and accepts only the canonical
 spelling of a key, so the key spelling is unique and the output canonical; explicitly written default values
 (``"target": 1``, ``"vertex": true``, ``"bookkeeping": ""``) are read and not written back.
@@ -223,6 +223,25 @@ _HERMITIAN = ("self", "pair", "complex")
 _PROJECTED_HEADS = frozenset(h.get_name() for h in (tn.gbar, tn.ghat, tn.gammabar, tn.gammahat, tn.eps))
 _FULL_HEADS = (tn.g, tn.gamma, tn.sp, tn.p)
 _NO_CLASS_LEG = ("antighost", "auxiliary")
+
+
+def _split_no_class_legs(model: Model, f: LocalFunctional) -> tuple[LocalFunctional, LocalFunctional]:
+    """``f`` split into its monomials without and with an antighost or auxiliary leg."""
+    monos = f.monomials()
+    kinds = [any(model.fields[x].kind in _NO_CLASS_LEG for x in m.fields()) for m in monos]
+    kept = [m for m, bad in zip(monos, kinds) if not bad]
+    held = [m for m, bad in zip(monos, kinds) if bad]
+    return (
+        LocalFunctional.integrate(Density.from_monomials(f.fields, kept)),
+        LocalFunctional.integrate(Density.from_monomials(f.fields, held)),
+    )
+
+
+def _source_image(model: Model, f: LocalFunctional) -> LocalFunctional:
+    """``f[src_A -> src_A + d agh]`` (:func:`hepkit_renorm.bases.shift_gauge_sources`)."""
+    from .bases import shift_gauge_sources  # the bases import the store
+
+    return shift_gauge_sources(model, f)
 
 
 def _digest(definition: str) -> str:
@@ -636,7 +655,14 @@ class StoreEntry:
         :attr:`OrderStore.basis`), each checked against the fields. Both sides are ``d``-free, so the identity must
         hold in every dimension. Raises :class:`DecompositionError` naming the entry and the first key that differs,
         ``ValueError`` if the entry has no decomposition, names an element ``basis`` lacks, lives over other fields
-        than ``model``, or the dimensions are too low."""
+        than ``model``, or the dimensions are too low.
+
+        A bookkeeping-B* remainder (bookkeeping ``"B"``, a vertex: ``E<L>``, ``hatDelta<L>``) is a functional of
+        ``src_A~ = src_A + d agh`` stored through its classes without an antighost or auxiliary leg
+        (``GENERAL_BOOKKEEPING`` 2.2), while every basis element carries its antighost image: its coefficient is
+        compared as ``F[src_A -> src_A + d agh]`` (:func:`hepkit_renorm.bases.shift_gauge_sources` of those classes,
+        as the writer continues it), and a class with an antighost or auxiliary leg that the entry holds itself must
+        be exactly that image."""
         dims = _decomposition_dimensions(dimensions)
         if self.coefficients is None:
             raise ValueError(f"entry {self.name!r} has no basis decomposition")
@@ -649,15 +675,27 @@ class StoreEntry:
         for n in self.basis_names():
             basis[n].check_fields(fields)
         elements = {n: basis[n].functional(fields) for n in self.basis_names()}
+        remainder = self.bookkeeping == "B" and self.vertex
         for key, coords in self.coefficients.items():
             total = Density(fields)
             for name, c in coords.items():
                 total = total + elements[name].scale(c)
-            difference = LocalFunctional.integrate(self.laurent[key] - total)
-            if not is_zero(model, difference, field=field, dimensions=dims):
-                raise DecompositionError(
-                    f"entry {self.name!r}: the Laurent coefficient {key} differs from its decomposition on the basis"
-                )
+            stored = self.laurent[key]
+            differences = [LocalFunctional.integrate(stored - total)]
+            if remainder:
+                kept, held = _split_no_class_legs(model, stored)
+                image = _source_image(model, kept)
+                # the coefficient continued in src_A~; the antighost classes it holds itself must be that image
+                differences = [LocalFunctional.integrate(image - total)]
+                if not held.is_zero():
+                    _, image_held = _split_no_class_legs(model, image)
+                    differences.append(LocalFunctional.integrate(held - image_held))
+            for difference in differences:
+                if not is_zero(model, difference, field=field, dimensions=dims):
+                    raise DecompositionError(
+                        f"entry {self.name!r}: the Laurent coefficient {key} differs from its decomposition on the "
+                        "basis" + (" (compared in src_A~, GENERAL_BOOKKEEPING 2.2)" if remainder else "")
+                    )
 
     @property
     def fields(self) -> FieldTable:
@@ -753,9 +791,24 @@ class OrderStore:
     target: int = 1
     _basis: dict[str, BasisRecord] = field(default_factory=dict)
     _remainder_classes: dict[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
+    _driver_record: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._check_target()
+
+    @property
+    def driver_record(self) -> dict:
+        """The order loop's block of the store (``hepkit_renorm.driver``, module docstring 'Fit records'): per
+        remainder entry and class the fit and verification dimensions and the status, the failed checks of every
+        order; a JSON-compatible mapping kept as given (a copy), written under ``"driver_record"`` only when not empty.
+        A store without it is read with an empty record (the driver treats its remainders as "not recorded")."""
+        return json.loads(json.dumps(self._driver_record))
+
+    def set_driver_record(self, record: Mapping) -> None:
+        """Replace the driver's block (JSON-compatible; checked by a JSON round trip)."""
+        if not isinstance(record, Mapping):
+            raise TypeError(f"the driver record is a mapping, got {type(record).__name__}")
+        self._driver_record = json.loads(json.dumps(dict(record)))
 
     def _check_target(self) -> None:
         if not _is_int(self.target) or self.target < 1:
@@ -916,6 +969,8 @@ class OrderStore:
         classes = self.remainder_classes
         if classes:
             out["remainder_classes"] = {n: [list(c) for c in cs] for n, cs in classes.items()}
+        if self._driver_record:
+            out["driver_record"] = self.driver_record
         return out
 
     @classmethod
@@ -928,6 +983,9 @@ class OrderStore:
             store.add(StoreEntry.from_dict(model.fields, d))
         for name, classes in doc.get("remainder_classes", {}).items():
             store.record_classes(name, classes)
+        record = doc.get("driver_record")
+        if record is not None:
+            store.set_driver_record(record)
         return store
 
     def to_json(self) -> str:

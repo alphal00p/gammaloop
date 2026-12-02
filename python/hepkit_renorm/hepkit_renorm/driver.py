@@ -1,5 +1,5 @@
 """The order loop of the recipe from a model specification to the renormalised model (report 02_method
-sec:m-algorithm steps 1-10, sec:m-beyond; the bookkeeping B* of ``GENERAL_BOOKKEEPING`` (GB), Revision 2.3), with a
+sec:m-algorithm steps 1-10, sec:m-beyond; the bookkeeping B* of ``GENERAL_BOOKKEEPING`` (GB), Revision 2.4), with a
 run report and a run manifest.
 
 :func:`renormalise` takes a :class:`~hepkit_renorm.spec.Model` (or a specification file), a loop order ``l`` and a
@@ -80,10 +80,18 @@ the selection's reason, and the run ends with status ``partial`` (command line: 
 "readouts"`` after the readouts (how the two-loop toy of the report, which is not a BRST model, runs its order-2 step
 on its one recorded class); ``"through": "poles"`` after ``poles`` (``deltaS^(l)`` on the whole ghost-number-0 basis,
 so every ghost-number-0 class with an order-``l`` graph must be selected) and ``pole_identity`` on the selected
-ghost-number-1 classes: a run that leaves out ghost-number-1 classes, such as the first two-loop Standard-Model run
-of decision D12 of ``r4/DESIGN_R4.md`` (without the twelve degree-1 four-leg ghost-number-1 classes), gets
-``deltaS^(l)``, its constants and the pole identity, and no ``X_l`` or ``DeltaS^(l)``, which need every class of
-``N``.
+ghost-number-1 classes: a run that leaves out ghost-number-1 classes gets ``deltaS^(l)``, its constants and the pole
+identity, and no ``X_l`` or ``DeltaS^(l)``, which need every class of ``N``. The first two-loop Standard-Model run
+selects every class with the scope ``"all"`` (decision D12 / OD-5 of ``r4/DESIGN_R4.md``: all classes; a class over
+its watchdog is listed with its reason, never dropped: a refused class stops the loop by :class:`ClassRefused`, and the
+run is repeated with that class named in ``excluded`` and a scope that does not need it, cheap with the per-graph
+cache); ``"poles"`` stays an option.
+
+The graphs of order ``l`` insert the vertex entries of the orders ``L < l`` of the one store the loop holds (in the
+forest form of bookkeeping B*: ``DeltaS<L>``, ``E<L>``, ``hatDelta<L>``; GB 2.1): the vertex families and the graph
+computer are built from that store, every non-zero such entry is checked to have its family
+(:class:`InsertionMissing`), and the step ``graphs`` records per class how many graphs carry a vertex of each
+inserted entry (run report and manifest, ``graphs_with_inserted_vertices``).
 
 The remainder fits (step 9b) are made on the classes the loop computed (at order 1 every class of the fit; at order ``l >= 2`` the selected classes and the classes without an order-``l`` graph, which
 are computed zeros), and those are the classes the store records, so that C10 (a) compares what was computed with
@@ -100,9 +108,8 @@ or a mapping) ``{"order": l, "ghost_number_0": "all" | [[fields...], ...], "ghos
 "poles" | "readouts", "reason": "...", "excluded": {...}}`` (several orders: ``{"orders": {"2": {...}, "3": {...}}}``). Classes
 are field multisets; each is resolved to the class of the model's list (an unknown class or one of the other ghost
 number is refused before any computation). The manifest lists the resolved classes of every order. ``excluded`` is
-recorded only (for instance the twelve degree-1 four-leg ghost-number-1 classes that decision D12 of
-``r4/DESIGN_R4.md`` leaves out of the first two-loop Standard-Model run): a class missing from a selection is missing,
-and every step that needs it stops by :class:`IncompleteClassSelection`.
+recorded only (a class left out with its reason, for instance one over its watchdog in a repeated run): a class
+missing from a selection is missing, and every step that needs it stops by :class:`IncompleteClassSelection`.
 
 Manifest, resume, start store
 -----------------------------
@@ -121,13 +128,48 @@ T - 1`` it holds are computed again at the new target and the old entries are as
 Refusals (before any computation, :class:`OrderNotSupported` or :class:`RunOptionsError`)
 -----------------------------------------------------------------------------------------
 By capability only: an order ``l`` whose loop back-end does not reach ``l`` loops (:class:`BackendCapabilityError`,
-the message names the loop count, e.g. "three-loop"; a back-end whose factory does not declare its capabilities is
-checked when it is built, at the start of its order), bookkeeping A at ``l >= 2`` with a back-end without exact finite
-parts ("exact finite parts"), bookkeeping A with a target above the order (the remainders are B*'s), orders above
-:data:`MAX_ORDER` (always), an order ``l >= 2`` without a class selection, a start store that does not match the run,
-a zero-by-structure record that does not name ghost-number-0 classes of an order below the target. During the run:
-an order ``l >= 3`` whose ``deltaS^(l)`` has a transcendental part (``zeta3``) is refused at its step ``poles``
+the message names the loop count, e.g. "three-loop"); a back-end whose factory declares no capabilities is assumed
+to reach one loop (:data:`UNDECLARED_MAX_ORDER`), so an order ``l >= 2`` with it is refused naming the back-end (its
+declaration is checked again against the back-end built at the start of each order); bookkeeping A at ``l >= 2`` with a
+back-end without exact finite parts ("exact finite parts"), bookkeeping A with a target above the order (the
+remainders are B*'s), orders above :data:`MAX_ORDER` (always), an order ``l >= 2`` without a class selection, the pole
+identity switched off at an order ``l >= 2`` (``--no-pole-identity``: from order 2 on it is the check of the inserted
+remainders and of ``[S_q(C)]^(l)``), a verification dimension among the fit dimensions, a start store that does not
+match the run or was written for a target above the run's (its store could not be written for the run's target), a
+start store or an earlier order of the run whose remainders the next order would insert unverified ('Fit records'),
+a start store that records failed checks of the orders it would insert (:class:`ChecksFailed`), a zero-by-structure
+record that does not name ghost-number-0 classes of an order below the target. During the run: a check of an order
+that fails without raising stops the run before the next order and before the insertion model is written
+(:class:`ChecksFailed`); an order ``l >= 3`` whose ``deltaS^(l)`` has a transcendental part (``zeta3``) is refused at
+its step ``poles``, and one whose ghost-number-1 finite parts (``X_l``) have one after its readouts
 (:class:`TranscendentalTreeSide`): the tree side, ``X_l`` and the remainders of this loop are rational.
+
+Fit records
+-----------
+Every remainder class of order ``l`` (the classes the store records for ``E<l>``, ``hatDelta<l>``) carries, in the
+store's driver block (:data:`STORE_RECORD`, :attr:`~hepkit_renorm.store.OrderStore.driver_record`, written into
+``<name>_store.json`` next to the entries by the store's own serialisation; read back by
+:func:`load_store` and from a start store) and in the manifest, the fingerprint dimensions of its fit, the dimension
+of its verification and its status: :data:`VERIFIED` (fitted in ``RunOptions.fit_dimensions`` and verified on
+independent samples in them and in the verification dimension, which is never a fit dimension), :data:`UNVERIFIED`
+(``RunOptions.fit_verification = False``, ``--no-fit-verification``: fitted only, for a two-stage production whose
+verification follows class by class and then records :data:`VERIFIED` with its dimension) or :data:`EXACT` (a class of
+the tree side only). An order ``l >= 2`` inserts only verified or exact classes; a class fitted but not verified, or a
+store without a record (:data:`NOT_RECORDED`), is refused by :class:`UnverifiedRemainders` before any computation,
+unless ``RunOptions.insert_unverified`` (``--insert-unverified``) says so, which the manifest and a check of the run
+record. The block also lists the checks of every order that failed (a later order refuses to insert such an order).
+
+Rule 1 of GB 2.9 (Revision 2.4; step ``rule1``, at every order whose fits use ``RunOptions.fit_dimensions``: an order
+``l`` with ``T > l``, every order ``l >= 2``): the set of the fit dimensions and the verification dimension must
+decide, per class, terms with ``h`` hatted gamma matrices and ``t`` further hatted contractions or traces
+(:func:`rule1_decides`; ``(6, 8, 10)`` decides ``h <= 5`` at ``t = 0``), where ``h`` is the most hatted-capable Dirac
+matrices in a basis monomial of the class and ``t = l``, one hatted trace or contraction per loop
+(:func:`rule1_requirements`; a working bound, not derived from the graphs). With verified fits an insufficient set is
+refused before any loop computation of the order (:class:`RuleOneRefused`, naming the classes and the smallest set
+``6, 8, ...`` that decides them); with fits that are not verified it is recorded as not deciding. The record of a class
+carries ``rule1 = {h, t, set, decided}``. The one-loop localisation of the poles (step ``poles`` at order 1, ``D = 6``)
+does not use these options and is not covered.
+At target 1 the block is empty and not written (the store's bytes are those of the one-loop run).
 
 Outputs (in ``RunOptions.output``)
 ----------------------------------
@@ -196,6 +238,20 @@ driver knows a back-end only by its name and what it declares: the step ``graphs
 name the back-end and its :attr:`~hepkit_renorm.backend.LoopBackend.cache_id` (its own identity string). Choosing
 ``"python"`` explicitly gives the same outputs as the default.
 
+From order 2 on, the driver makes ONE :func:`~hepkit_renorm.output.insertion_model` call per order, in format version
+2 whatever the run's ``schema`` and in a FORM the back-end declares it reads (:data:`INSERTION_MODEL_FORMS`:
+``"coupling"`` or ``"coefficient_parameters"``, declared in ``Capabilities.insertion_model_forms`` or a factory attribute
+of that name; the run's own form when the back-end reads it, else another it reads; a back-end that declares no form,
+or only forms the driver does not write, is refused before any computation; the run's own output files keep the run's
+form) (step ``insertion_model``: the renormalised model plus the B* remainders of the store
+the order inserts, with the writer's antighost vertices; written to ``<name>_order<l>_insertions.json``, its path and
+sha256 in the manifest), before it builds the back-end, and hands that model to the factory as
+``options.insertion_model``, an :class:`InsertionModel` (the :class:`~hepkit_renorm.output.WrittenModel` the writer
+returned, the absolute path of the file and its sha256): the one source from which a back-end generates the order's
+graphs; a back-end never writes a second one from the store, nor reads another file. The driver checks that every
+vertex family the order's graphs insert (:class:`InsertionMissing`) is an operator of that model. A factory that declares no ``capabilities`` is taken to reach one loop (:data:`UNDECLARED_MAX_ORDER`). A back-end raises for a graph
+it refuses, fails or times out on (the class is then recorded refused, never a zero sum).
+
 Units and conventions of the results: the report's. Renormalisation constants ``delta Z_Phi`` and ``delta p``
 without the factor ``(1/(16 pi^2))^l / eps`` (bare ``Phi_0 = Z^(1/2) Phi``, ``p_0 = mu^(w_p eps) (p + delta p)``,
 ``w_p`` the derived loop weight); ``beta_p = mu dp/dmu = sum_l 2 l delta p^(l) / (16 pi^2)^l`` and ``gamma_Phi =
@@ -207,6 +263,7 @@ are amplitudes in ``(i/(16 pi^2))^l``; every fitted functional is a vertex funct
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import hashlib
 import importlib
@@ -216,6 +273,8 @@ import os
 import platform
 import re
 import time
+from fractions import Fraction
+from math import floor
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -237,6 +296,7 @@ from .loopdata import ResolvedLoopData, localise, recorded
 from .loops import OneLoopBackend
 from .matching import (
     BREAKING,
+    FIT_DIMENSIONS,
     POLE,
     FunctionalData,
     MatchingError,
@@ -281,11 +341,19 @@ __all__ = [
     "MANIFEST",
     "MAX_ORDER",
     "ORDER_DATA",
+    "STORE_RECORD",
+    "UNDECLARED_MAX_ORDER",
     "BackendCapabilityError",
     "Check",
+    "ChecksFailed",
     "ClassRefused",
     "ClassSelection",
+    "INSERTION_MODEL_FORMS",
+    "FORMS_FIELD",
     "IncompleteClassSelection",
+    "RuleOneRefused",
+    "InsertionMissing",
+    "InsertionModel",
     "LoopBackendFactory",
     "ManifestMismatch",
     "OrderNotSupported",
@@ -297,12 +365,18 @@ __all__ = [
     "RunResult",
     "Step",
     "TranscendentalTreeSide",
+    "UnverifiedRemainders",
     "add_loop_backend",
     "check_capabilities",
     "check_coverage",
     "flavour_checks",
     "forest_classes",
     "load_selection",
+    "load_store",
+    "rule1_decides",
+    "rule1_minimal_set",
+    "rule1_requirements",
+    "rule1_bound",
     "loop_backend_factory",
     "missing_for_order",
     "register_loop_backend",
@@ -327,6 +401,35 @@ MAX_ORDER = 4
 
 LOOP_WORDS = {1: "one-loop", 2: "two-loop", 3: "three-loop", 4: "four-loop", 5: "five-loop"}
 """The loop count of an order, as the refusals name it."""
+
+INSERTION_MODEL_FORMS = ("coupling", "coefficient_parameters")
+"""The insertion-model forms the driver writes (module docstring, 'Loop back-ends'): ``"coupling"`` (every coupling an
+expression in the model's parameters, ``WriterOptions(coefficient_parameters=False)``) and ``"coefficient_parameters"``
+(the internal-parameter form). A back-end names those it reads in ``Capabilities.insertion_model_forms`` (or, while its
+``Capabilities`` has no such field, in a factory attribute of that name)."""
+
+FORMS_FIELD = "insertion_model_forms"
+"""The name of the declaration of the insertion-model forms a back-end reads (:data:`INSERTION_MODEL_FORMS`)."""
+
+UNDECLARED_MAX_ORDER = 1
+"""The highest order a loop back-end whose factory declares no ``capabilities`` may be assumed to reach: one loop. A
+run of a higher order with such a back-end is refused before any computation, naming the back-end (module docstring,
+'Refusals')."""
+
+STORE_RECORD = "driver_record"
+"""The key of the driver's own block in a written order store (module docstring, 'Fit records'): the fit and
+verification dimensions, the deciding set of rule 1 and the status of every remainder class, and the failed checks of
+every order; part of the store's schema (:attr:`~hepkit_renorm.store.OrderStore.driver_record`, read and written by
+:meth:`~hepkit_renorm.store.OrderStore.from_json` / ``to_json``)."""
+
+VERIFIED = "verified"
+UNVERIFIED = "fitted, not verified"
+NOT_RECORDED = "not recorded"
+EXACT = "exact (tree side, no loop fit)"
+RULE1_NOT_RECORDED = "verified, but no rule-1 record"
+RULE1_NOT_DECIDED = "verified on a set that rule 1 does not support"
+"""The statuses of a remainder class in the store's driver block (module docstring, 'Fit records'); an order inserts
+the classes ``VERIFIED`` and ``EXACT`` only, the others with ``RunOptions.insert_unverified``."""
 
 
 class OrderNotSupported(NotImplementedError):
@@ -357,9 +460,56 @@ class IncompleteClassSelection(RuntimeError):
 
 
 class TranscendentalTreeSide(OrderNotSupported):
-    """``deltaS^(l)`` of an order ``l >= 3`` has a transcendental part (``zeta3``, ...): the tree side of the order
-    identities, ``X_l`` and the remainders of this loop are rational (module docstring, 'Refusals'); raised at the
-    step ``poles``, never dropped."""
+    """``deltaS^(l)`` of an order ``l >= 3`` has a transcendental part (``zeta3``, ...), or the finite part of a
+    ghost-number-1 class that enters ``X_l`` has one: the tree side of the order identities, ``X_l`` and the
+    remainders of this loop are rational (module docstring, 'Refusals'); raised at the step ``poles`` (``deltaS``)
+    or after the readouts (``X_l``), never dropped."""
+
+
+class ChecksFailed(RuntimeError):
+    """A check of an order failed without raising (``failed``: the names of the failed checks): the next order, and the
+    insertion model that would carry this order's remainders into it, are refused (module docstring, 'Refusals')."""
+
+    def __init__(self, message: str, failed: Sequence[str] = ()) -> None:
+        super().__init__(message)
+        self.failed = list(failed)
+
+
+class ChecksNotRecorded(RunOptionsError):
+    """A start store does not record the failed checks and the C10 result of the orders an order ``l >= 2`` would
+    insert (``orders``), without ``RunOptions.insert_unchecked``; raised before any computation."""
+
+    def __init__(self, message: str, orders: Sequence[int] = ()) -> None:
+        super().__init__(message)
+        self.orders = list(orders)
+
+
+class UnverifiedRemainders(RunOptionsError):
+    """An order ``l >= 2`` would insert remainders whose fits are recorded "fitted, not verified" or are not recorded
+    (``classes``: ``{entry: [class, ...]}``), without ``RunOptions.insert_unverified`` (module docstring, 'Fit
+    records'); raised before any computation."""
+
+    def __init__(self, message: str, classes: Mapping[str, Sequence] | None = None) -> None:
+        super().__init__(message)
+        self.classes = {k: list(v) for k, v in (classes or {}).items()}
+
+
+class RuleOneRefused(RunOptionsError):
+    """The fit and verification dimensions of a run do not decide the data of some classes (rule 1 of GB 2.9,
+    :func:`rule1_decides`; ``classes``: ``{class: (h, t)}``); raised before any loop computation of the order."""
+
+    def __init__(self, message: str, classes: Mapping[str, tuple[int, int]] | None = None) -> None:
+        super().__init__(message)
+        self.classes = dict(classes or {})
+
+
+class InsertionMissing(RuntimeError):
+    """A vertex entry of a lower order that the order-``l`` graphs must insert (``hatDelta<L>``, ``E<L>``,
+    ``DeltaS<L>``, non-zero) has no vertex family in the graph generation (``missing``: the entry names)."""
+
+    def __init__(self, message: str, missing: Sequence[str] = ()) -> None:
+        super().__init__(message)
+        self.missing = list(missing)
 
 
 class ClassRefused(RuntimeError):
@@ -423,9 +573,19 @@ class RunOptions:
     (:func:`~hepkit_renorm.orders.fit_keys`, :func:`~hepkit_renorm.matching.match_local`, at ``l = 1`` the eq:m-LP fit
     :func:`~hepkit_renorm.matching.match_remainder`, at ``l >= 2`` :func:`~hepkit_renorm.matching.match_singular`;
     default :data:`~hepkit_renorm.matching.FIT_DIMENSIONS`, ``(6, 8)`` for eq:m-LP), each
-    fit verified in them and two dimensions above the highest, or in ``fit_check_dimension`` when given (both recorded
-    in the manifest; the one-loop back-end evaluates a ghost-number-1 graph in ``D = 8`` many times slower than in
-    ``D = 6``)."""
+    fit verified in them and two dimensions above the highest, or in ``fit_check_dimension`` when given, which is never
+    one of the fit dimensions (a part of the data that vanishes only there, such as ``-(D - 6) X``, would be dropped
+    unseen: :class:`RunOptionsError`); ``fit_verification``: ``False`` makes the fits without any verification (the
+    store and the manifest record every remainder class "fitted, not verified"; the one-loop back-end evaluates a
+    ghost-number-1 graph in ``D = 8`` many times slower than in ``D = 6``); ``insert_unverified``: an order ``l >= 2``
+    inserts remainders whose fits are recorded "fitted, not verified" or not recorded at all (refused without it;
+    module docstring, 'Fit records'); ``insertion_model``: set by the driver only, in the options it hands to the
+    back-end factory of an order ``l >= 2``: the :class:`InsertionModel` the driver wrote for that order, the one
+    source of the order's inserted vertices (module docstring, 'Loop back-ends'; a value from the caller is
+    refused); ``insert_unchecked``: an order ``l >= 2`` inserts a start store that does not record the failed checks
+    and the C10 result of its orders (refused without it); ``gammaloop_wall_limits``: per-class wall limits (seconds)
+    of the back-end ``gammaloop``, keyed by the classes of the model's list in their leg order (checked before any
+    computation; the back-end reads them from the options)."""
 
     output: Path | str = "renormalised"
     order: int = 1
@@ -457,9 +617,32 @@ class RunOptions:
     families: Callable[[Model, OrderStore, int, str], Sequence] | None = None
     fit_dimensions: tuple[int, ...] | None = None
     fit_check_dimension: int | None = None
+    fit_verification: bool = True
+    insert_unverified: bool = False
+    insertion_model: InsertionModel | None = None
+    insert_unchecked: bool = False
+    gammaloop_wall_limits: Mapping[Any, float] | None = None
 
 
 # ---------------------------------------------------------------------------------------------- loop back-ends
+@dataclass(frozen=True)
+class InsertionModel:
+    """The insertion model of an order ``l >= 2`` as the driver hands it to the back-end factory
+    (``RunOptions.insertion_model``; module docstring, 'Loop back-ends'): ``model`` the
+    :class:`~hepkit_renorm.output.WrittenModel` of the driver's one format-2 :func:`~hepkit_renorm.output.insertion_model`
+    call for the order (``model.data`` the document, ``model.load()`` the HepKIT model, ``model.reverse_map``),
+    ``path`` the absolute path of the file it was written to, ``sha256`` the digest of that file (both in the
+    manifest), ``order`` the order whose graphs it serves, ``form`` the insertion-model form it is written in (one of
+    :data:`INSERTION_MODEL_FORMS` that the back-end declares it accepts). Every vertex family the order's graphs insert is an
+    operator of it, the writer's antighost vertices of the B* remainders included."""
+
+    model: Any
+    path: Path
+    sha256: str
+    order: int
+    form: str = "coupling"
+
+
 LoopBackendFactory = Callable[[Model, OrderStore, int, "RunOptions"], LoopBackend]
 """Builds the loop back-end of order ``l``: ``factory(model, store, l, options)`` (module docstring, 'Loop
 back-ends'); may declare its back-ends' capabilities as its attribute ``capabilities``."""
@@ -613,8 +796,8 @@ class ClassSelection:
     source: str
     document: Any
 
-    def order(self, l: int) -> OrderSelection | None:
-        return self.orders.get(l)
+    def order(self, lo: int) -> OrderSelection | None:
+        return self.orders.get(lo)
 
     @property
     def digest(self) -> str:
@@ -667,7 +850,7 @@ def load_selection(spec: Any, orders: Sequence[int]) -> ClassSelection | None:
     if isinstance(spec, ClassSelection):
         sel = spec
     elif isinstance(spec, str) and spec == "all":
-        doc = {"orders": {str(l): {"ghost_number_0": "all", "ghost_number_1": "all"} for l in orders}}
+        doc = {"orders": {str(lo): {"ghost_number_0": "all", "ghost_number_1": "all"} for lo in orders}}
         sel = _selection_from(doc, "all")
     elif isinstance(spec, Mapping):
         sel = _selection_from(dict(spec), "mapping")
@@ -680,7 +863,7 @@ def load_selection(spec: Any, orders: Sequence[int]) -> ClassSelection | None:
         except json.JSONDecodeError as exc:
             raise RunOptionsError(f"the class selection {path} is not JSON: {exc}") from exc
         sel = _selection_from(doc, str(path))
-    missing = [l for l in orders if sel.order(l) is None]
+    missing = [lo for lo in orders if sel.order(lo) is None]
     if missing:
         raise RunOptionsError(f"the class selection ({sel.source}) has no entry for the order(s) {missing}")
     return sel
@@ -694,17 +877,17 @@ def _selection_from(doc: Any, source: str) -> ClassSelection:
             raise RunOptionsError(f"the class selection ({source}): with 'orders' no other top-level key")
         per = {}
         for key, sub in doc["orders"].items():
-            l = int(key)
-            if l < 2:
+            lo = int(key)
+            if lo < 2:
                 raise RunOptionsError(f"the class selection ({source}): order 1 always runs on every class")
-            per[l] = _order_selection(l, sub)
+            per[lo] = _order_selection(lo, sub)
         return ClassSelection(per, source, doc)
     if "order" not in doc:
         raise RunOptionsError(f"the class selection ({source}) names its order ('order') or holds 'orders'")
-    l = int(doc["order"])
-    if l < 2:
+    lo = int(doc["order"])
+    if lo < 2:
         raise RunOptionsError(f"the class selection ({source}): order 1 always runs on every class")
-    return ClassSelection({l: _order_selection(l, doc)}, source, doc)
+    return ClassSelection({lo: _order_selection(lo, doc)}, source, doc)
 
 
 def _universe(model: Model, g: int) -> list[tuple[str, ...]]:
@@ -740,7 +923,38 @@ def _resolve_selection(model: Model, sel: OrderSelection) -> dict[int, list[tupl
                 raise RunOptionsError(f"class selection of order {sel.order}: {list(c)} is listed twice")
             resolved.append(match)
         out[g] = resolved
+    _check_excluded(model, sel, out)
     return out
+
+
+def _check_excluded(model: Model, sel: OrderSelection, selected: Mapping[int, Sequence[tuple[str, ...]]]) -> None:
+    """``excluded`` of a selection (review m6 (c)): ``{"ghost_number_0": [classes], "ghost_number_1": [classes],
+    "reason": "..."}``; every class a class of the model's list of that ghost number, none selected as well, a reason
+    when any class is excluded (:class:`RunOptionsError`)."""
+    ex = sel.excluded
+    if not ex:
+        return
+    if not isinstance(ex, Mapping):
+        raise RunOptionsError(f"class selection of order {sel.order}: 'excluded' is a mapping, got {ex!r}")
+    unknown = set(ex) - {"ghost_number_0", "ghost_number_1", "reason"}
+    if unknown:
+        raise RunOptionsError(f"class selection of order {sel.order}: 'excluded' has unknown keys {sorted(unknown)}")
+    named = False
+    for g in (0, 1):
+        listed = _classes_of(ex.get(f"ghost_number_{g}", []), f"order {sel.order}, excluded, ghost number {g}") or ()
+        universe = {tuple(sorted(c)) for c in _universe(model, g)}
+        chosen = {tuple(sorted(c)) for c in selected.get(g, ())}
+        for c in listed:
+            named = True
+            if tuple(sorted(c)) not in universe:
+                raise RunOptionsError(
+                    f"class selection of order {sel.order}: the excluded {list(c)} is not a ghost-number-{g} class of "
+                    "the model's list"
+                )
+            if tuple(sorted(c)) in chosen:
+                raise RunOptionsError(f"class selection of order {sel.order}: {list(c)} is both selected and excluded")
+    if named and not ex.get("reason"):
+        raise RunOptionsError(f"class selection of order {sel.order}: excluded classes need their 'reason'")
 
 
 # ---------------------------------------------------------------------------------------------- report
@@ -1125,8 +1339,15 @@ def check_coverage(
     (:class:`~hepkit_renorm.orders.KeyFits`, GB 2.2), so ``F^g_L`` is compared on those; a class of ``F^g_L`` outside
     them (a one-leg class such as the ghost tadpole ``(gh_X,)``) is listed in the result and must carry no part of
     any B* entry of order ``L`` (``E<L>``, ``hatDelta<L>``; the fits ran on it, so a non-zero part there would be a
-    vertex no record names). Raises :class:`~hepkit_renorm.orders.ClassCoverageError`; returns the counts of the sets
-    and the classes not storable."""
+    vertex no record names). Why a one-leg class needs no B* record: a vertex with one leg can never sit inside a
+    one-particle-irreducible graph (its only line is a bridge: cutting it separates the vertex), and the remainders
+    enter loop graphs only, never the tree side (GB 2.1; ``T^(l)`` is built from the counterterms ``C^(L)``), so no
+    B* part on such a class can change any later readout; the store holds nothing for it (antighost classes are the
+    ``src_A~`` images that the writer generates; GB 2.2 of Revision 2.4: a one-leg class is never inserted, and a
+    non-zero part there is refused here as the symmetric-phase diagnostic GB allows: in every model run today such a
+    part means an error; a recording mode comes with a model that needs it, a neutral scalar's tadpole. The refusal as
+    the default is the coordinator's decision of 2026-12-02, not the PI's). Raises :class:`~hepkit_renorm.orders.ClassCoverageError`;
+    returns the counts of the sets and the classes not storable."""
     storable: dict[int, dict[int, list[tuple[str, ...]]]] = {}
     outside: dict[int, dict[int, list[tuple[str, ...]]]] = {}
     tree_storable = {L: [tuple(c) for c in cs if _storable(model, c)] for L, cs in tree.items()}
@@ -1178,6 +1399,8 @@ class _Plan:
     start_text: str
     coefficient_parameters: bool
     run: dict[str, Any]
+    record: dict[str, Any] = field(default_factory=dict)
+    wall_limits: dict[tuple[str, ...], float] | None = None
 
 
 def _static_checks(options: RunOptions) -> LoopBackendFactory:
@@ -1201,12 +1424,142 @@ def _static_checks(options: RunOptions) -> LoopBackendFactory:
         )
     if options.resume and options.cache is False:
         raise RunOptionsError("--resume needs the per-graph cache (it serves the graph values computed before)")
+    if options.insertion_model is not None:
+        raise RunOptionsError(
+            "RunOptions.insertion_model is set by the driver for the back-end of each order >= 2 (the insertion model "
+            "it writes from the store); a run does not take one from outside"
+        )
+    if not options.pole_identity and options.order >= 2:
+        raise RunOptionsError(
+            f"the pole identity cannot be skipped at order {options.order} (RunOptions.pole_identity False, "
+            "--no-pole-identity): from order 2 on it is the check (C2) of the inserted remainders and of "
+            "[S_q(C)]^(l), and at a target equal to the order nothing else asserts it; skip it at order 1 only"
+        )
+    _check_fit_options(options)
     factory = loop_backend_factory(options)
     caps = getattr(factory, "capabilities", None)
     if isinstance(caps, Capabilities):
-        for l in range(options.order, 0, -1):  # the order of the run first: the refusal names its loop count
-            check_capabilities(options.loop_backend, caps, l, options.bookkeeping)
+        for lo in range(options.order, 0, -1):  # the order of the run first: the refusal names its loop count
+            check_capabilities(options.loop_backend, caps, lo, options.bookkeeping)
+        if options.order >= 2:
+            _accepted_forms(options.loop_backend, caps, factory)  # refused here when it reads no form the driver writes
+    elif options.order > UNDECLARED_MAX_ORDER:
+        raise BackendCapabilityError(
+            f"order {options.order} needs {_loops(options.order)} graphs: the loop back-end {options.loop_backend!r} "
+            f"declares no capabilities (its factory has no attribute 'capabilities' holding a Capabilities), so it "
+            f"may be assumed to reach {_loops(UNDECLARED_MAX_ORDER)} graphs only; a back-end that reaches more "
+            "declares it on its factory (driver module docstring, 'Loop back-ends'), so that a run is refused before "
+            "the hours of the lower orders, never after them"
+        )
     return factory
+
+
+def _accepted_forms(name: str, capabilities: Any, factory: Any) -> tuple[str, ...]:
+    """The insertion-model forms (:data:`INSERTION_MODEL_FORMS`, in that order) that the back-end ``name`` declares
+    it reads: ``capabilities.insertion_model_forms`` when present and not empty, else the factory's attribute of that
+    name. Refuses (:class:`BackendCapabilityError`) a back-end that declares none, or only forms the driver does not
+    write (module docstring, 'Loop back-ends')."""
+    declared = getattr(capabilities, FORMS_FIELD, None) or getattr(factory, FORMS_FIELD, None)
+    if not declared:
+        raise BackendCapabilityError(
+            f"the loop back-end {name!r} declares no insertion-model form ({FORMS_FIELD} on its Capabilities or its "
+            f"factory): from order 2 on the driver hands it the insertion model of each order in a form it reads, one "
+            f"of {list(INSERTION_MODEL_FORMS)}"
+        )
+    if isinstance(declared, str) or not all(isinstance(f, str) for f in declared):
+        raise BackendCapabilityError(
+            f"the loop back-end {name!r}: {FORMS_FIELD} is a set of form names, got {declared!r}"
+        )
+    forms = tuple(f for f in INSERTION_MODEL_FORMS if f in set(declared))
+    if not forms:
+        raise BackendCapabilityError(
+            f"the loop back-end {name!r} reads the insertion-model forms {sorted(declared)} only; the driver writes "
+            f"{list(INSERTION_MODEL_FORMS)}"
+        )
+    return forms
+
+
+def _fit_dimensions(options: RunOptions) -> tuple[int, ...]:
+    """The fingerprint dimensions of the fits of a run (``RunOptions.fit_dimensions`` or the default
+    :data:`~hepkit_renorm.matching.FIT_DIMENSIONS`)."""
+    return FIT_DIMENSIONS if options.fit_dimensions is None else tuple(options.fit_dimensions)
+
+
+def _verification_dimension(options: RunOptions) -> int | None:
+    """The dimension in which the fits are verified besides their own (``None``: no verification)."""
+    if not options.fit_verification:
+        return None
+    dims = _fit_dimensions(options)
+    return max(dims) + 2 if options.fit_check_dimension is None else int(options.fit_check_dimension)
+
+
+# ---------------------------------------------------------------------------------------------- GB 2.9 rule 1
+def rule1_decides(dimensions: Sequence[int], h: int, t: int, *, hatted: bool = True) -> bool:
+    """Rule 1 of GB 2.9 (Revision 2.5): a term with ``h`` hatted objects with an open index (gamma matrices, momenta,
+    metrics, polarisation slots) and ``t`` hatted scalar products, contractions or traces is a sum of hatted
+    structures of rank ``k <= h`` (every ``k``: open-index bosonic objects carry rank too), each zero for ``n = D - 4 <
+    k``, with a coefficient polynomial in ``n`` of degree at most ``(h - k)/2 + t``; a set of dimensions decides such
+    terms iff, for every ``k``, its dimensions with ``D >= 4 + k`` outnumber that degree, where ``D = 4`` never counts
+    for a term that holds a hatted object (``hatted``). Largest ``h`` decided at ``t = 0 / 1 / 2``: ``(4, 6, 8)`` 3 / 1 /
+    none; ``(6, 8, 10)`` 5 / 3 / 1; ``(4, 6, 8, 10)`` 5 / 3 / 1; ``(6, 8, 10, 12)`` 7 / 5 / 3. A term ``(D - 6)(D - 8)(D
+    - 10) E`` (degree 3) is decided by ``(6, 8, 10, 12)``, not by ``(6, 8, 10)``."""
+    dims = [int(d) for d in set(dimensions)]
+    for k in range(0, h + 1):
+        low = 4 + (max(k, 1) if hatted else k)
+        if sum(1 for d in dims if d >= low) <= (h - k) // 2 + t:
+            return False
+    return True
+
+
+def rule1_bound(model: Model, cls: Sequence[str]) -> tuple[int, int, int, int]:
+    """``(h, t, I, omega)`` of rule 1 (GB 2.9, Revision 2.5, (iii)) for the class data of ``cls``, which reach the
+    fits as bare numbers (fingerprints of class sums): ``h <= I + omega``, ``t <= omega/2`` with ``I`` the Lorentz
+    indices of the legs (sources included) and ``omega`` the superficial degree of the class (the dimension bound of its
+    ghost number minus the dimensions of its legs); derived from the class, never typed."""
+    from .classes import dimension_bound
+
+    ghost = sum(model.fields[x].ghost_number for x in cls)
+    lorentz = sum(1 for x in cls for s in model.fields[x].slots if s.space.kind == "lorentz")
+    omega = floor(dimension_bound(model, ghost) - sum((model.fields[x].dimension for x in cls), Fraction(0)))
+    omega = max(omega, 0)
+    return lorentz + omega, omega // 2, lorentz, omega
+
+
+def rule1_requirements(
+    model: Model, classes: Sequence[Sequence[str]]
+) -> dict[tuple[str, ...], tuple[int, int, int, int]]:
+    """Per class (field multiset, sorted), :func:`rule1_bound`."""
+    return {tuple(sorted(c)): rule1_bound(model, c) for c in classes}
+
+
+def rule1_minimal_set(h: int, t: int, start: int = 6) -> tuple[int, ...]:
+    """The smallest set ``start, start + 2, ...`` that decides ``(h, t)`` (:func:`rule1_decides`)."""
+    dims = [start]
+    while not rule1_decides(dims, h, t):
+        dims.append(dims[-1] + 2)
+    return tuple(dims)
+
+
+def _check_fit_options(options: RunOptions) -> None:
+    """The fit and verification dimensions (module docstring, 'Fit records'): the verification dimension is never one
+    of the fit dimensions, and none is given when the fits are not verified (:class:`RunOptionsError`)."""
+    dims = _fit_dimensions(options)
+    check = options.fit_check_dimension
+    if check is None:
+        return
+    if not options.fit_verification:
+        raise RunOptionsError(
+            f"a verification dimension ({check}) is given, but the fits are not verified (fit_verification False, "
+            "--no-fit-verification)"
+        )
+    if check in dims:
+        raise RunOptionsError(
+            f"the verification dimension {check} is one of the fit dimensions {list(dims)}: a part of the data that "
+            f"vanishes only in D = {check} (such as -(D - {check}) X, or an antisymmetrised product of more hatted "
+            f"objects than D - 4) would be fitted away and verified as absent; verify in another dimension (the "
+            f"default is {max(dims) + 2}) or make the fits without verification (--no-fit-verification: every "
+            "remainder class is then recorded 'fitted, not verified')"
+        )
 
 
 def _check_structural(model: Model, records: Sequence[StructuralZero], target: int) -> None:
@@ -1237,9 +1590,16 @@ def _check_structural(model: Model, records: Sequence[StructuralZero], target: i
             raise RunOptionsError(f"zero-by-structure record of order {z.order} lists a class twice")
 
 
-def _plan(options: RunOptions, model: Model, store: OrderStore | None = None, store_text: str = "") -> _Plan:
+def _plan(
+    options: RunOptions,
+    model: Model,
+    store: OrderStore | None = None,
+    store_text: str = "",
+    record: Mapping[str, Any] | None = None,
+) -> _Plan:
     """The plan of a run on ``model`` (module docstring): start store (``options.start_store`` or ``store``, the store
-    of :func:`run_from_store`), selections, manifest run block, resume check. Raises before any computation."""
+    of :func:`run_from_store`, with ``record`` its driver block), selections, manifest run block, resume check, the
+    fit records and failed checks of the orders the run inserts. Raises before any computation."""
     order = options.order
     target = options.order if options.target is None else options.target
     start, text = store, store_text
@@ -1254,12 +1614,23 @@ def _plan(options: RunOptions, model: Model, store: OrderStore | None = None, st
             start = OrderStore.from_json(model, text)
         except Exception as exc:  # noqa: BLE001 -- any reading error refuses the store by name
             raise RunOptionsError(f"the start store {path} cannot be read for {model.name}: {exc}") from exc
+        record = start.driver_record
+    elif start is not None and record is None:
+        record = start.driver_record
+    record = dict(record or {})
     first, rerun = 1, False
     if start is not None:
-        held = [l for l in start.loop_orders() if l >= 1]
+        held = [lo for lo in start.loop_orders() if lo >= 1]
         top = max(held, default=0)
         if held != list(range(1, top + 1)):
             raise RunOptionsError(f"the start store holds the orders {held}, not 1..{top}")
+        if start.target > target and top >= 1:
+            raise RunOptionsError(
+                f"the start store was written for target {start.target}, above the run's target {target}: its "
+                f"remainders reach the depth of target {start.target} and the store of this run could only be written "
+                f"for that target (update_store refuses another), at the step 'store' after a whole order; run with "
+                f"--target {start.target} (GB 2.7: a store of target {start.target} serves every order below it)"
+            )
         if start.target < target and top >= 1:
             # C11: every order L <= T - 1 of the store is computed again at the new target (never extended by keys)
             if top > order:
@@ -1276,7 +1647,7 @@ def _plan(options: RunOptions, model: Model, store: OrderStore | None = None, st
         else:
             first = top + 1
     computed = list(range(first, order + 1))
-    higher = [l for l in computed if l >= 2]
+    higher = [lo for lo in computed if lo >= 2]
     if higher and options.classes is None:
         raise RunOptionsError(
             f"order(s) {higher} need an explicit class selection (--classes FILE or --classes all; module docstring "
@@ -1287,8 +1658,17 @@ def _plan(options: RunOptions, model: Model, store: OrderStore | None = None, st
         raise RunOptionsError(
             "a class selection is given, but the run computes no order >= 2 (order 1 runs on every class)"
         )
-    resolved = {l: _resolve_selection(model, selection.order(l)) for l in higher} if selection else {}
+    resolved = {lo: _resolve_selection(model, selection.order(lo)) for lo in higher} if selection else {}
     _check_structural(model, options.structural, target)
+    if higher and start is not None and not rerun:
+        _check_start_record(start, record, first, options)
+    runs = list(range(1 if rerun else first, order + 1))
+    if not options.fit_verification and not options.insert_unverified and len(runs) > 1 and target > runs[0]:
+        raise UnverifiedRemainders(
+            f"the fits are not verified (--no-fit-verification) and the run computes the orders {runs}: order "
+            f"{runs[1]} would insert the remainders of order {runs[0]} recorded 'fitted, not verified'; verify the "
+            "fits, or stop after one order, or insert them on purpose (--insert-unverified)"
+        )
     coefficient_parameters = (
         (target > 1 or order >= 2) if options.coefficient_parameters is None else bool(options.coefficient_parameters)
     )
@@ -1320,6 +1700,10 @@ def _plan(options: RunOptions, model: Model, store: OrderStore | None = None, st
         "seed": options.seed,
         "fit_dimensions": None if options.fit_dimensions is None else list(options.fit_dimensions),
         "fit_check_dimension": options.fit_check_dimension,
+        "fit_verification": options.fit_verification,
+        "verification_dimension": _verification_dimension(options),
+        "insert_unverified": options.insert_unverified,
+        "insert_unchecked": options.insert_unchecked,
         "lp_check": options.lp_check,
     }
     out = Path(options.output)
@@ -1332,7 +1716,115 @@ def _plan(options: RunOptions, model: Model, store: OrderStore | None = None, st
         diff = sorted(k for k in set(previous) | set(now) if previous.get(k) != now.get(k))
         if diff:
             raise ManifestMismatch(f"--resume: the manifest in {out} describes another run (differs in {diff})")
-    return _Plan(order, target, first, rerun, selection, resolved, start, text, coefficient_parameters, run)
+    wall = _wall_limits(model, options)
+    run["gammaloop_wall_limits"] = None if wall is None else {" ".join(c): s for c, s in wall.items()}
+    return _Plan(
+        order, target, first, rerun, selection, resolved, start, text, coefficient_parameters, run, record, wall
+    )
+
+
+def _wall_limits(model: Model, options: RunOptions) -> dict[tuple[str, ...], float] | None:
+    """``RunOptions.gammaloop_wall_limits`` checked and normalised (verification N4): ``{class: seconds}``, a class a
+    tuple (or list) of field names, or their names separated by blanks, in the leg order of the model's list
+    (``leg_classes(model, g, physical=False)``, ``g = 0, 1``); seconds a positive number. An unknown class, a class
+    whose legs are in another order, a non-positive limit and limits for a back-end other than ``gammaloop`` are refused
+    (:class:`RunOptionsError`), never ignored."""
+    limits = options.gammaloop_wall_limits
+    if limits is None:
+        return None
+    if options.loop_backend != "gammaloop":
+        raise RunOptionsError(
+            f"per-class wall limits are given, but the loop back-end is {options.loop_backend!r}; they apply to the "
+            "back-end 'gammaloop' only"
+        )
+    if not isinstance(limits, Mapping):
+        raise RunOptionsError(f"the per-class wall limits are a mapping class -> seconds, got {type(limits).__name__}")
+    classes = [c for g in (0, 1) for c in _universe(model, g)]
+    by_multiset = {tuple(sorted(c)): c for c in classes}
+    out: dict[tuple[str, ...], float] = {}
+    for key, seconds in limits.items():
+        cls = tuple(key.split()) if isinstance(key, str) else tuple(key)
+        if cls not in classes:
+            same = by_multiset.get(tuple(sorted(cls)))
+            why = (
+                f"its legs are in another order than the model's class {list(same)}"
+                if same is not None
+                else "it is not a class of leg_classes(model, g, physical=False), g = 0, 1"
+            )
+            raise RunOptionsError(f"per-class wall limit of {list(cls)}: refused, {why}")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds > 0:
+            raise RunOptionsError(f"per-class wall limit of {list(cls)}: a positive number of seconds, got {seconds!r}")
+        out[cls] = float(seconds)
+    return out
+
+
+def _unverified(store: OrderStore, record: Mapping[str, Any], below: int) -> dict[str, list[list[str]]]:
+    """The remainder classes of the orders ``1 <= L < below`` of ``store`` whose fit status in the driver block
+    ``record`` is neither verified nor exact: ``{entry: [[class, status], ...]}`` (an entry without a record:
+    every class, status "not recorded")."""
+    fits = record.get("fits", {}) if isinstance(record, Mapping) else {}
+    out: dict[str, list[list[str]]] = {}
+    for e in store:
+        if not (1 <= e.loop_order < below and e.bookkeeping == "B" and e.vertex):
+            continue
+        per = fits.get(e.name)
+        classes = [_class_name(c) for c in store.remainder_classes.get(e.name, ())]
+        if not classes:
+            # no class recorded: harmless only for an entry that is zero as written (no vertex); a non-zero one has
+            # parts on classes no record names (verification N2: refused, never passed for lack of a class)
+            if any(not f.is_zero() for f in e.laurent.values()):
+                out[e.name] = [["(no class recorded)", NOT_RECORDED]]
+            continue
+        if not per:
+            out[e.name] = [[c, NOT_RECORDED] for c in classes]
+            continue
+        bad = []
+        for c in classes:
+            rec = per.get(c, {})
+            status = rec.get("status", NOT_RECORDED)
+            if status not in (VERIFIED, EXACT):
+                bad.append([c, status])
+            elif "rule1" not in rec:
+                # GB 2.5: every class of an insertable entry carries its rule-1 record
+                bad.append([c, RULE1_NOT_RECORDED])
+            elif status == VERIFIED and not rec["rule1"].get("decided"):
+                bad.append([c, RULE1_NOT_DECIDED])
+        if bad:
+            out[e.name] = bad
+    return out
+
+
+def _check_start_record(start: OrderStore, record: Mapping[str, Any], first: int, options: RunOptions) -> None:
+    """Before an order ``first >= 2`` inserts the orders ``< first`` of a start store: none of their checks failed
+    (:class:`ChecksFailed`), and every remainder class is verified or exact unless ``options.insert_unverified``
+    (:class:`UnverifiedRemainders`; module docstring, 'Fit records')."""
+    failed = {L: names for L, names in record.get("failed_checks", {}).items() if int(L) < first and names}
+    unchecked = [
+        L
+        for L in range(1, first)
+        if str(L) not in record.get("failed_checks", {}) or str(L) not in record.get("coverage", {})
+    ]
+    if unchecked and not options.insert_unchecked:
+        raise ChecksNotRecorded(
+            f"the start store does not record the checks (failed checks, C10) of the order(s) {unchecked} it would "
+            f"insert into order {first}: a missing record refuses (a store written by this driver at a target above its "
+            "orders records both); insert it on purpose with RunOptions.insert_unchecked (--insert-unchecked)",
+            unchecked,
+        )
+    if failed:
+        raise ChecksFailed(
+            f"the start store records failed checks of the orders it would insert: {failed}; order {first} is refused",
+            [n for names in failed.values() for n in names],
+        )
+    bad = _unverified(start, record, first)
+    if bad and not options.insert_unverified:
+        raise UnverifiedRemainders(
+            f"order {first} would insert remainders whose fits are not verified: "
+            + "; ".join(f"{name}: {len(v)} class(es), e.g. {v[0][0]!r} ({v[0][1]})" for name, v in bad.items())
+            + "; verify them (a verification dimension that is not a fit dimension) or insert them on purpose "
+            "(RunOptions.insert_unverified, --insert-unverified)",
+            {name: [c for c, _ in v] for name, v in bad.items()},
+        )
 
 
 # ---------------------------------------------------------------------------------------------- the run
@@ -1342,6 +1834,9 @@ class _Stop(Exception):
 
 class _Run:
     def __init__(self, model: Model, options: RunOptions, plan: _Plan, reference: ReferenceRun | None = None) -> None:
+        if plan.wall_limits is not None:
+            # the back-end reads the limits keyed by the model's class tuples (the checked, normalised form)
+            options = dataclasses.replace(options, gammaloop_wall_limits=plan.wall_limits)
         self.model = model
         self.opt = options
         self.plan = plan
@@ -1368,6 +1863,14 @@ class _Run:
             },
         )
         self.order = 0
+        self.record: dict[str, dict] = {"fits": {}, "failed_checks": {}, "coverage": {}}
+        if plan.start_store is not None and not plan.rerun:
+            # the orders the start store holds are kept: so is their record
+            self.record = {
+                "fits": dict(plan.record.get("fits", {})),
+                "failed_checks": dict(plan.record.get("failed_checks", {})),
+                "coverage": dict(plan.record.get("coverage", {})),
+            }
         self.order_data: list[dict[str, Any]] = []
         self.readouts: dict[int, dict] = {}
         self.manifest: dict[str, Any] = {
@@ -1395,9 +1898,9 @@ class _Run:
         (self.out / MANIFEST).write_text(json.dumps(self.manifest, indent=1, default=str))
         self.report.outputs["manifest"] = str(self.out / MANIFEST)
 
-    def manifest_order(self, l: int) -> dict[str, Any]:
+    def manifest_order(self, lo: int) -> dict[str, Any]:
         return self.manifest["orders"].setdefault(
-            str(l), {"status": "running", "steps": [], "not_run": {}, "classes": {}, "loop_backend": {}}
+            str(lo), {"status": "running", "steps": [], "not_run": {}, "classes": {}, "loop_backend": {}}
         )
 
     def step(self, name: str, fn: Callable[[], dict[str, Any]]):
@@ -1418,16 +1921,29 @@ class _Run:
         self.log(f"    check {name}: {'passed' if passed else 'FAILED'} {detail}")
         return bool(passed)
 
-    def results(self, l: int) -> dict[str, Any]:
-        return self.report.results.setdefault(str(l), {})
+    def results(self, lo: int) -> dict[str, Any]:
+        return self.report.results.setdefault(str(lo), {})
 
-    def backend(self, l: int) -> LoopBackend:
+    def backend(self, lo: int) -> LoopBackend:
         """The back-end of order ``l`` from the factory, its capabilities checked (:func:`check_capabilities`) and
-        recorded with its identity in the manifest."""
-        be = self.backend_factory(self.model, self.store, l, self.opt)
-        check_capabilities(self.opt.loop_backend, be.capabilities, l, self.opt.bookkeeping)
+        recorded with its identity in the manifest. From order 2 on the factory gets, in
+        ``RunOptions.insertion_model``, the :class:`InsertionModel` the driver wrote for the order
+        (:meth:`write_insertion_model`)."""
+        opts = self.opt
+        if lo >= 2:
+            families = getattr(self, "families", {}).get(lo)
+            if not families:
+                raise InsertionMissing(f"order {lo}: the back-end is never built without the order's vertex families")
+            frozen = tuple(families)
+            opts = dataclasses.replace(
+                self.opt,
+                insertion_model=self.insertion[lo],
+                families=lambda model, store, order, bookkeeping: list(frozen),
+            )
+        be = self.backend_factory(self.model, self.store, lo, opts)
+        check_capabilities(self.opt.loop_backend, be.capabilities, lo, self.opt.bookkeeping)
         caps = be.capabilities
-        self.manifest_order(l)["loop_backend"] = {
+        self.manifest_order(lo)["loop_backend"] = {
             "name": self.opt.loop_backend,
             "identity": be.cache_id,
             "capabilities": {
@@ -1513,12 +2029,17 @@ class _Run:
         self.old_store = store
 
     def _writer_options(
-        self, mass: bool = False, operators: bool = False, coefficient_parameters: bool = False
+        self,
+        mass: bool = False,
+        operators: bool = False,
+        coefficient_parameters: bool = False,
+        schema: str | None = None,
     ) -> WriterOptions:
         """Writer options of this run; ``mass``: the mass-basis restriction; ``operators``: the operator records of
-        the counterterm model (format version 2 only); ``coefficient_parameters``: the internal-parameter form."""
+        the counterterm model (format version 2 only); ``coefficient_parameters``: the internal-parameter form;
+        ``schema``: another schema than the run's."""
         return WriterOptions(
-            schema=self.opt.schema,
+            schema=self.opt.schema if schema is None else schema,
             substitutions=self._gauge(),
             operators=self._operators() if operators else {},
             mass_basis=mass_basis(self.model) if mass else None,
@@ -1546,47 +2067,70 @@ class _Run:
         return feynman_gauge(self.model)
 
     # ------------------------------------------------------------------ order l
-    def run_order(self, l: int) -> tuple[OrderResult, OrderContext, ResolvedLoopData]:
-        if l == 1:
+    def run_order(self, lo: int) -> tuple[OrderResult, OrderContext, ResolvedLoopData]:
+        if lo == 1:
             out = self._order_one()
         else:
-            out = self._order_higher(l)
-        mf = self.manifest_order(l)
+            out = self._order_higher(lo)
+        mf = self.manifest_order(lo)
         mf["status"] = "done"
         self.write_manifest()
-        if self.plan.rerun and l == max((x for x in self.old_store.loop_orders() if x >= 1), default=0):
-            self._prefix(l)
+        if self.plan.rerun and lo == max((x for x in self.old_store.loop_orders() if x >= 1), default=0):
+            self._prefix(lo)
+        failed = self.failed_checks(lo)
+        if failed:
+            mf["failed_checks"] = failed
+            self.write_manifest()
+        if self.target > lo:
+            # the store carries remainders into a later run: it records this order's failed checks (an empty list:
+            # none failed) and, from the step coverage, the C10 result; a later run refuses a store without them
+            self.record["failed_checks"][str(lo)] = failed
+            self._write_store()
         return out
 
-    def _prefix(self, l: int) -> None:
+    def failed_checks(self, lo: int | None = None) -> list[str]:
+        """The names of the failed checks of order ``l`` (every order: ``None``)."""
+        return [c.name for c in self.report.checks if not c.passed and (lo is None or c.order == lo)]
+
+    def refuse_failed_checks(self, what: str) -> None:
+        """:class:`ChecksFailed` when a check of the run failed without raising (module docstring, 'Refusals')."""
+        failed = self.failed_checks()
+        if failed:
+            raise ChecksFailed(
+                f"{what} is refused: {len(failed)} check(s) of the run failed without stopping it: {failed} (a "
+                "failed check never carries its order's results into the next order)",
+                failed,
+            )
+
+    def _prefix(self, lo: int) -> None:
         def prefix():
             check_prefix(self.old_store, self.store, model=self.model)
             self.check(
                 "C11: the store rebuilt for the new target agrees with the start store on its keys",
                 True,
-                f"start store of target {self.old_store.target}, rebuilt for target {self.target}, orders 1..{l}",
+                f"start store of target {self.old_store.target}, rebuilt for target {self.target}, orders 1..{lo}",
             )
             return {"old_target": self.old_store.target, "new_target": self.target}
 
         self.step("prefix", prefix)
 
-    def _coverage(self, l: int, computer: ClassComputer, tree: Mapping[int, LocalFunctional]) -> None:
+    def _coverage(self, lo: int, computer: ClassComputer, tree: Mapping[int, LocalFunctional]) -> None:
         """Step 10b (module docstring): C10 on the store of target ``T`` after the order ``l``
         (:func:`check_coverage`)."""
         model = self.model
 
         def coverage():
             # the store just written can be inserted at the next order (S33, C4, the B* keys and windows)
-            check_insertable(self.store, l + 1, structural=self.opt.structural, model=model)
+            check_insertable(self.store, lo + 1, structural=self.opt.structural, model=model)
             self.check(
-                f"the store written at order {l} can be inserted at order {l + 1} (check_insertable)",
+                f"the store written at order {lo} can be inserted at order {lo + 1} (check_insertable)",
                 True,
                 f"recorded target {self.store.target}",
             )
             self.coverage_input = getattr(self, "coverage_input", {"forest": {}, "tree": {}, "trees": {}})
-            self.coverage_input["forest"][l] = forest_classes(model, computer)
-            self.coverage_input["tree"][l] = tree_classes(model, tree, order=l, target=self.target)
-            self.coverage_input["trees"][l] = tree
+            self.coverage_input["forest"][lo] = forest_classes(model, computer)
+            self.coverage_input["tree"][lo] = tree_classes(model, tree, order=lo, target=self.target)
+            self.coverage_input["trees"][lo] = tree
             counts = check_coverage(
                 self.store,
                 model,
@@ -1601,17 +2145,21 @@ class _Run:
                 True,
                 "; ".join(f"{k}: {v}" for k, v in counts.items()),
             )
+            self.record.setdefault("coverage", {})[str(lo)] = {
+                "passed": True,
+                "counts": json.loads(json.dumps(counts, default=str)),
+            }
             return counts
 
         self.step("coverage", coverage)
 
     def _order_one(self) -> tuple[OrderResult, OrderContext, ResolvedLoopData]:
         model, brst = self.model, self.brst
-        l = 1
-        self.order = l
-        res = self.results(l)
-        ctx = OrderContext(model, l, brst=brst, seed=self.opt.seed, fixed=self.opt.fixed)
-        self.manifest_order(l)["classes"] = {"selection": "every class (order 1)"}
+        lo = 1
+        self.order = lo
+        res = self.results(lo)
+        ctx = OrderContext(model, lo, brst=brst, seed=self.opt.seed, fixed=self.opt.fixed)
+        self.manifest_order(lo)["classes"] = {"selection": "every class (order 1)"}
 
         def classes():
             out = {}
@@ -1647,8 +2195,10 @@ class _Run:
             return out
 
         self.step("bases", bases)
+        if self.target > lo:
+            self.rule1(lo, ctx)  # the remainder fits use the fit and verification dimensions
 
-        computer = ClassComputer(model, self.store, l, backend=self.backend(l))
+        computer = ClassComputer(model, self.store, lo, backend=self.backend(lo))
         data = ResolvedLoopData(computer, ctx.space, processes=self.opt.processes, cache=self.cache, seed=self.opt.seed)
         g0, g1 = ctx.classes(0), ctx.classes(1)
 
@@ -1672,7 +2222,7 @@ class _Run:
             }
 
         self.step("graphs", graphs)
-        self.manifest_order(l)["classes"]["finished"] = [list(c) for c in g0 + g1]
+        self.manifest_order(lo)["classes"]["finished"] = [list(c) for c in g0 + g1]
 
         # 5-6: poles and the singular counterterm
         state: dict[str, Any] = {}
@@ -1749,7 +2299,7 @@ class _Run:
 
             self.step("pole_identity", poles1)
         else:
-            self.report.steps.append(Step("pole_identity", 0.0, {"skipped": "RunOptions.pole_identity = False"}, l))
+            self.report.steps.append(Step("pole_identity", 0.0, {"skipped": "RunOptions.pole_identity = False"}, lo))
 
         def breaking():
             form = localise(
@@ -1777,21 +2327,21 @@ class _Run:
 
         self.step("breaking", breaking)
         self.step("restoring", lambda: self._restoring(ctx, state, FunctionalData(brst, breaking=state["X"]), res))
-        if self.target > l:
+        if self.target > lo:
             result = self._remainders_one(ctx, data, state, singular, identity)
         else:
-            result = OrderResult(l, singular, state["restoring"], state["analysis"], identity)
+            result = OrderResult(lo, singular, state["restoring"], state["analysis"], identity)
         self.step(
             "store",
             lambda: self._store(
-                l,
+                lo,
                 result,
-                {"order": l, "C": state["C"].expr.to_canonical_string(), "X": state["X"].expr.to_canonical_string()},
+                {"order": lo, "C": state["C"].expr.to_canonical_string(), "X": state["X"].expr.to_canonical_string()},
             ),
         )
-        if self.target > l:
-            self._coverage(l, computer, result.tree)
-        self._flavour(l, state["X"])
+        if self.target > lo:
+            self._coverage(lo, computer, result.tree)
+        self._flavour(lo, state["X"])
         res["loop_statistics"] = asdict(data.stats)
         return result, ctx, data
 
@@ -1910,16 +2460,16 @@ class _Run:
         self.step("remainders", remainders)
         return out["result"]
 
-    def _store(self, l: int, result: OrderResult, order_data: dict[str, Any]) -> dict[str, Any]:
+    def _store(self, lo: int, result: OrderResult, order_data: dict[str, Any]) -> dict[str, Any]:
         update_store(self.store, result, target=self.target)
-        path = self.out / f"{self.name}_store.json"
-        path.write_text(self.store.to_json())
-        self.report.outputs["store"] = str(path)
-        self.order_data = [o for o in self.order_data if o["order"] != l] + [order_data]
+        if result.ghost0 is not None and result.ghost1 is not None:
+            self._record_fits(lo, {0: result.ghost0.classes, 1: result.ghost1.classes})
+        self._write_store()
+        self.order_data = [o for o in self.order_data if o["order"] != lo] + [order_data]
         od = self.out / f"{self.name}_order_data.json"
         od.write_text(json.dumps({"description": ORDER_DATA, "orders": self.order_data}, indent=1))
         self.report.outputs["order_data"] = str(od)
-        entries = [e for e in self.store if e.loop_order == l]
+        entries = [e for e in self.store if e.loop_order == lo]
         out = {
             "entries": [e.name for e in entries],
             "classes": {e.name: sum(len(f.leg_classes()) for f in e.laurent.values()) for e in entries},
@@ -1929,12 +2479,20 @@ class _Run:
             out["remainder_classes"] = {k: len(v) for k, v in self.store.remainder_classes.items()}
         return out
 
-    def _flavour(self, l: int, X: LocalFunctional) -> None:
+    def _write_store(self) -> None:
+        """Write the order store with the driver's block (:data:`STORE_RECORD`, module docstring 'Fit records') when
+        it holds anything; without it the bytes are those of :meth:`~hepkit_renorm.store.OrderStore.to_json`."""
+        path = self.out / f"{self.name}_store.json"
+        self.store.set_driver_record({k: v for k, v in self.record.items() if v})
+        path.write_text(self.store.to_json())
+        self.report.outputs["store"] = str(path)
+
+    def _flavour(self, lo: int, X: LocalFunctional) -> None:
         if not self.model.flavour_matrices:
             return
 
         def flavour():
-            checks, summary = flavour_checks(self.model, self.store, l, X, self.reference, seed=self.opt.seed)
+            checks, summary = flavour_checks(self.model, self.store, lo, X, self.reference, seed=self.opt.seed)
             for c in checks:
                 self.check(c.name, c.passed, c.detail)
             return summary
@@ -1949,7 +2507,42 @@ class _Run:
             out["dimensions"] = tuple(self.opt.fit_dimensions)
         if self.opt.fit_check_dimension is not None:
             out["check_dimension"] = int(self.opt.fit_check_dimension)
+        if not self.opt.fit_verification:
+            out["verify"] = False
         return out
+
+    def _fit_info(self) -> dict[str, Any]:
+        """The fit record of a class fitted with this run's options (module docstring, 'Fit records')."""
+        check = _verification_dimension(self.opt)
+        return {
+            "fit_dimensions": list(_fit_dimensions(self.opt)),
+            "verification_dimension": check,
+            "status": VERIFIED if check is not None else UNVERIFIED,
+        }
+
+    def _record_fits(self, lo: int, fitted: Mapping[int, Sequence[tuple[str, ...]]]) -> None:
+        """Record, per remainder entry of order ``l`` and per class the store records for it, how its value was
+        obtained: the fit dimensions, the verification dimension and the status (``fitted``: the classes of the
+        per-key fits of ghost number 0 and 1); a recorded class outside the fits (a class of the tree side only) is
+        exact. Kept in the store's driver block and in the manifest (module docstring, 'Fit records')."""
+        info = self._fit_info()
+        rec = self.store.remainder_classes
+        for g, name in ((0, f"E{lo}"), (1, f"hatDelta{lo}")):
+            have = {tuple(sorted(c)) for c in fitted.get(g, ())}
+            per = {}
+            rule1 = getattr(self, "rule1_record", {}).get(lo, {})
+            for c in rec.get(name, ()):
+                per[_class_name(c)] = dict(info) if tuple(sorted(c)) in have else {"status": EXACT}
+                match = next((v for k, v in rule1.items() if sorted(k.split()) == sorted(c)), None)
+                if match is not None:
+                    per[_class_name(c)]["rule1"] = match
+            self.record["fits"][name] = per
+        self.manifest_order(lo)["fits"] = {
+            "fit_dimensions": info["fit_dimensions"],
+            "verification_dimension": info["verification_dimension"],
+            "status": info["status"],
+            "classes": {name: sorted(self.record["fits"][name]) for name in (f"E{lo}", f"hatDelta{lo}")},
+        }
 
     def _computed_classes(
         self, ctx: OrderContext, g: int, computer: ClassComputer | None = None, chosen: Sequence | None = None
@@ -1977,20 +2570,20 @@ class _Run:
         have = {tuple(sorted(c)) for c in selected}
         return [c for c in ctx.fit_classes(g) if tuple(sorted(c)) not in have and computer.records(c)[1]]
 
-    def _not_run(self, l: int, steps: Sequence[str], reason: str) -> None:
-        mf = self.manifest_order(l)
+    def _not_run(self, lo: int, steps: Sequence[str], reason: str) -> None:
+        mf = self.manifest_order(lo)
         for s in steps:
             mf["not_run"][s] = reason
-            self.report.steps.append(Step(s, 0.0, {"not_run": reason}, l))
+            self.report.steps.append(Step(s, 0.0, {"not_run": reason}, lo))
         self.write_manifest()
 
-    def _order_higher(self, l: int) -> tuple[OrderResult, OrderContext, ResolvedLoopData]:
+    def _order_higher(self, lo: int) -> tuple[OrderResult, OrderContext, ResolvedLoopData]:
         model, brst = self.model, self.brst
-        self.order = l
-        res = self.results(l)
-        sel = self.plan.selection.order(l)
-        chosen = self.plan.resolved[l]
-        mf = self.manifest_order(l)
+        self.order = lo
+        res = self.results(lo)
+        sel = self.plan.selection.order(lo)
+        chosen = self.plan.resolved[lo]
+        mf = self.manifest_order(lo)
         mf["classes"] = {
             "selected": {str(g): [list(c) for c in chosen[g]] for g in (0, 1)},
             "through": sel.through,
@@ -2000,36 +2593,68 @@ class _Run:
             "refused": {},
         }
         self.write_manifest()
-        ctx = OrderContext(model, l, brst=brst, seed=self.opt.seed, fixed=self.opt.fixed)
+        ctx = OrderContext(model, lo, brst=brst, seed=self.opt.seed, fixed=self.opt.fixed)
 
         def insertable():
-            check_insertable(self.store, l, structural=self.opt.structural, model=model)
+            if self.store.target != self.target:
+                # the plan refuses a start store of a higher target and recomputes one of a lower target: the store
+                # this order inserts was written for the run's target (review m6 (d): refused, never assumed)
+                raise RunOptionsError(
+                    f"order {lo}: the store to insert was written for target {self.store.target}, not the run's "
+                    f"target {self.target}"
+                )
+            check_insertable(self.store, lo, structural=self.opt.structural, model=model)
             self.check(
-                f"the store can be inserted at order {l} (S33, C4; check_insertable)",
+                f"the store can be inserted at order {lo} (S33, C4; check_insertable)",
                 True,
-                f"recorded target {self.store.target}; remainders of the orders 1..{l - 1}; zero-by-structure "
+                f"recorded target {self.store.target}; remainders of the orders 1..{lo - 1}; zero-by-structure "
                 f"records {[z.order for z in self.opt.structural]}",
             )
-            return {"target": self.store.target, "structural": [z.order for z in self.opt.structural]}
+            unverified = _unverified(self.store, self.record, lo)
+            if unverified and not self.opt.insert_unverified:
+                raise UnverifiedRemainders(
+                    f"order {lo} would insert remainders whose fits are not verified: {unverified}",
+                    {k: [c for c, _ in v] for k, v in unverified.items()},
+                )
+            if unverified:
+                mf["inserted_unverified"] = unverified
+                self.check(
+                    f"remainders inserted at order {lo} with fits not verified (RunOptions.insert_unverified)",
+                    True,
+                    "inserted on purpose, NOT a production result: "
+                    + "; ".join(f"{k}: {len(v)} class(es) {sorted({s for _, s in v})}" for k, v in unverified.items()),
+                )
+            return {
+                "target": self.store.target,
+                "structural": [z.order for z in self.opt.structural],
+                "inserted_unverified": {k: len(v) for k, v in unverified.items()},
+            }
 
         self.step("insertable", insertable)
-        backend = self.backend(l)
-        families = None
-        if self.opt.families is not None:
-            families = self.opt.families(model, self.store, l, self.opt.bookkeeping)
+        self.rule1(lo, ctx, chosen)
+        self.write_insertion_model(lo)
+        # one store for the vertex families and the graph computer: its entries of orders < l (hatDelta<L>, E<L>,
+        # DeltaS<L>) are the inserted vertices of the order-l graphs
+        graph_store = self.store
+        families = self.order_families(lo, graph_store)
+        backend = self.backend(lo)
         computer = ClassComputer(
             model,
-            self.store,
-            l,
+            graph_store,
+            lo,
             backend=backend,
             bookkeeping=self.opt.bookkeeping,
             processes=self.opt.processes,
             families=families,
         )
+        self._check_inserted(lo, computer)
         data = ResolvedLoopData(computer, ctx.space, processes=self.opt.processes, cache=self.cache, seed=self.opt.seed)
+
+        inserted_names = {f.name for f in computer.families if f.loop_order >= 1}
 
         def graphs():
             per: dict[str, int] = {}
+            inserted: dict[str, dict[str, int]] = {}
             refused: dict[tuple[str, ...], str] = {}
             request = data.request
             for g in (0, 1):
@@ -2048,12 +2673,21 @@ class _Run:
                         self.write_manifest()
                         continue
                     per[_class_name(c)] = len(recs)
+                    # the graphs of the class with an inserted vertex of a lower order, per entry
+                    counts: dict[str, int] = {}
+                    for rec in recs:
+                        for name in sorted({v.origin for v in rec.vertices if v.origin in inserted_names}):
+                            counts[name] = counts.get(name, 0) + 1
+                    if counts:
+                        inserted[_class_name(c)] = counts
                     mf["classes"]["finished"].append(list(c))
                     self.write_manifest()
             res["graphs_per_class"] = per
+            res["graphs_with_inserted_vertices"] = inserted
+            mf["classes"]["graphs_with_inserted_vertices"] = inserted
             if refused:
                 raise ClassRefused(
-                    f"order {l}: the loop back-end {self.opt.loop_backend!r} refused {len(refused)} selected "
+                    f"order {lo}: the loop back-end {self.opt.loop_backend!r} refused {len(refused)} selected "
                     f"class(es), which have no class sum: "
                     + "; ".join(f"{_class_name(c)}: {r}" for c, r in refused.items()),
                     refused,
@@ -2067,17 +2701,198 @@ class _Run:
             }
 
         self.step("graphs", graphs)
-        self.readouts[l] = self._readouts(l, ctx, data, chosen, res)
+        self.readouts[lo] = self._readouts(lo, ctx, data, chosen, res)
         if sel.through == "readouts":
             self._not_run(
-                l,
+                lo,
                 ["poles", "pole_identity", "breaking", "restoring", "remainders", "store", "coverage", "model"],
                 f"the class selection's scope ends after the readouts: {sel.reason}",
             )
             raise _Stop(sel.reason)
-        return self._order_higher_whole(l, ctx, computer, data, chosen, res, sel)
+        if sel.through == "all":
+            self._rational_breaking(lo)
+        return self._order_higher_whole(lo, ctx, computer, data, chosen, res, sel)
 
-    def _readouts(self, l, ctx, data, chosen, res) -> dict:
+    def _rational_breaking(self, lo: int) -> None:
+        """``X_l`` (and with it ``DeltaS^(l)`` and the remainders) is carried on the rational channel only: a
+        transcendental part (``zeta3`` from three loops) of the finite readout of a ghost-number-1 class, which would
+        enter ``X_l``, stops the loop by :class:`TranscendentalTreeSide` naming the classes and monomials, before
+        the steps on the whole basis; it is never dropped. (At orders 1 and 2 no transcendental monomial is admitted:
+        the readouts refuse one by :class:`~hepkit_renorm.laurent.NonLocalReadout`.)"""
+        found = {
+            _class_name(c): sorted(t for t, v in entry.get("finite_transcendental", {}).items() if v != "0")
+            for c, entry in self.readouts.get(lo, {}).items()
+            if entry["ghost_number"] == 1
+        }
+        found = {c: ts for c, ts in found.items() if ts}
+        if found:
+            self.manifest_order(lo)["transcendental_breaking"] = found
+            self.write_manifest()
+            raise TranscendentalTreeSide(
+                f"order {lo}: the finite parts of the ghost-number-1 classes {sorted(found)} have transcendental parts "
+                f"{found} (class: monomials), which enter X_{lo}, DeltaS^({lo}) and the remainders; the Python order loop "
+                "carries X_l on the rational channel only, so the run is refused here, never with them dropped"
+            )
+
+    def rule1(self, lo: int, ctx: OrderContext, chosen: Mapping[int, Sequence] | None = None) -> None:
+        """Step ``rule1`` (module docstring, 'Fit records'): the set of the fit and verification dimensions must decide,
+        per class of the order's fits, the ``(h, t)`` of :func:`rule1_bound` (rule 1 of GB 2.9, Revision 2.5: the data
+        are bare numbers, ``h <= I + omega``, ``t <= omega/2``). With verified fits an insufficient set is refused
+        before any loop computation of the order (:class:`RuleOneRefused`, naming the classes, their bounds and the
+        smallest set ``6, 8, ...`` that decides them); a class with one leg is exempt from the refusal (never inserted,
+        GB 2.2; recorded); with fits that are not verified the set is recorded as not deciding (the classes are
+        "fitted, not verified" anyway). Recorded per class in the manifest and the store's driver block."""
+
+        def check():
+            fits = set(_fit_dimensions(self.opt))
+            check_dim = _verification_dimension(self.opt)
+            deciding = sorted(fits | ({check_dim} if check_dim is not None else set()))
+            classes = [
+                c
+                for g in (0, 1)
+                for c in (chosen[g] if (self.opt.basis is not None and chosen is not None) else ctx.fit_classes(g))
+            ]
+            per = {}
+            for c, (h, t, lorentz, omega) in sorted(rule1_requirements(self.model, classes).items()):
+                per[_class_name(c)] = {
+                    "h": h,
+                    "t": t,
+                    "lorentz_indices": lorentz,
+                    "superficial_degree": omega,
+                    "bound": "GB 2.9 rule 1 (iii): h <= I + omega, t <= omega/2 (class data as numbers)",
+                    "set": deciding,
+                    "decided": rule1_decides(deciding, h, t),
+                }
+            self.rule1_record = getattr(self, "rule1_record", {})
+            self.rule1_record[lo] = per
+            undecided = {c: (v["h"], v["t"]) for c, v in per.items() if not v["decided"]}
+            bad = {c: v for c, v in undecided.items() if len(c.split()) >= 2}
+            worst = max(bad.values(), key=lambda x: len(rule1_minimal_set(*x))) if bad else None
+            summary = {
+                "set": deciding,
+                "classes": len(per),
+                "not_decided": len(undecided),
+                "verified": check_dim is not None,
+                "one_leg_exempt": sorted(c for c in undecided if len(c.split()) < 2),
+            }
+            self.manifest_order(lo)["rule1"] = {
+                **summary,
+                "not_decided_classes": {c: list(v) for c, v in undecided.items()},
+            }
+            self.write_manifest()
+            if bad and check_dim is not None:
+                raise RuleOneRefused(
+                    f"order {lo}: the fit and verification dimensions {deciding} do not decide the data of "
+                    f"{len(bad)} class(es) (rule 1 of GB 2.9, r2.5: (h, t) per class, h <= I + omega, t <= omega/2: "
+                    + "; ".join(f"{c} (h={h}, t={t})" for c, (h, t) in list(bad.items())[:8])
+                    + (" ..." if len(bad) > 8 else "")
+                    + f"); the smallest set 6, 8, ... that decides them all is {list(rule1_minimal_set(*worst))}",
+                    bad,
+                )
+            return summary
+
+        self.step("rule1", check)
+
+    def order_families(self, lo: int, store: OrderStore) -> list:
+        """The vertex families of the order-``l`` graphs (verification N1): the run's ``families`` option or
+        :func:`~hepkit_renorm.diagrams.store_families`, on the store with every entry the insertion model of the order
+        wrote in another form (``WrittenModel.written``: the B* remainders as functionals of ``src_A~``, with their
+        antighost vertices) in that form, so that the driver's class computer enumerates the graphs the back-end
+        generates from the handed model. The same list goes to the back-end (``options.families`` of the factory
+        call): one families source for both; never empty."""
+        from .diagrams import store_families
+
+        written = dict(getattr(self.insertion[lo].model, "written", {}) or {})
+        source = store
+        if written:
+            source = OrderStore(store.fields, target=store.target)
+            for e in store:
+                source.add(written.get(e.name, e))
+        if self.opt.families is not None:
+            families = list(self.opt.families(self.model, source, lo, self.opt.bookkeeping))
+        else:
+            families = list(store_families(self.model, source, lo, self.opt.bookkeeping))
+        if not families:
+            raise InsertionMissing(f"order {lo}: no vertex family for the order's graphs")
+        self.families = getattr(self, "families", {})
+        self.families[lo] = families
+        self.manifest_order(lo)["families"] = {
+            "source": "RunOptions.families" if self.opt.families is not None else "store_families",
+            "written_forms": sorted(written),
+            "names": sorted({f.name for f in families}),
+        }
+        self.write_manifest()
+        return families
+
+    def write_insertion_model(self, lo: int) -> None:
+        """Step ``insertion_model`` of an order ``l >= 2``: ONE :func:`~hepkit_renorm.output.insertion_model` call, in
+        format version 2 (the run's other writer options), on the store the order inserts, written to
+        ``<name>_order<l>_insertions.json`` and loaded in HepKIT, its path and sha256 recorded in the manifest; the
+        :class:`InsertionModel` is the one source from which a back-end generates the order's graphs
+        (``RunOptions.insertion_model`` of the factory call; module docstring, 'Loop back-ends')."""
+
+        def write():
+            forms = _accepted_forms(
+                self.opt.loop_backend, getattr(self.backend_factory, "capabilities", None), self.backend_factory
+            )
+            own = "coefficient_parameters" if self.plan.coefficient_parameters else "coupling"
+            form = own if own in forms else forms[0]
+            cp = form == "coefficient_parameters"
+            ins = insertion_model(
+                self.model, self.store, self._writer_options(operators=True, coefficient_parameters=cp, schema="v2")
+            )
+            path = ins.write(self.out / f"{self.name}_order{lo}_insertions.json").resolve()
+            loaded = ins.load()
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.insertion = getattr(self, "insertion", {})
+            self.insertion[lo] = InsertionModel(ins, path, digest, lo, form)
+            self.manifest_order(lo)["insertion_model"] = {"form": form, "path": str(path), "sha256": digest}
+            self.report.outputs[f"order{lo}_insertion_model"] = str(path)
+            n = len(ins.data["vertex_rules"])
+            self.check(
+                f"insertion model of order {lo} (the vertices its graphs insert) loads in HepKIT",
+                len(loaded.vertex_rules) == n,
+                f"{n} vertex rules; {path.name} sha256 {digest[:16]}",
+            )
+            return {"vertex_rules": n, "form": form, "run_form": own, "path": str(path), "sha256": digest}
+
+        self.step("insertion_model", write)
+
+    def _check_inserted(self, lo: int, computer: ClassComputer) -> None:
+        """Every vertex entry of the orders ``1 <= L < l`` that the order-``l`` graphs insert (the store's entries of
+        the run's bookkeeping, in the forest form without ``deltaS<L>``: ``DeltaS<L>``, ``E<L>``, ``hatDelta<L>``) has
+        its vertex family in ``computer``, unless all its coefficients vanish (certified zero test); else
+        :class:`InsertionMissing`. Recorded in the manifest."""
+        model = self.model
+        have = {f.name for f in computer.families}
+        missing = []
+        for e in self.store.entries(max_loop_order=lo - 1, bookkeeping=self.opt.bookkeeping, vertex=True):
+            if e.loop_order < 1 or e.name in have:
+                continue
+            if e.role == Role.CT_SINGULAR and e.bookkeeping == "":
+                continue  # forest form: the singular counterterms are the forest's own subtractions
+            units = [LocalFunctional.integrate(f.scale(loop_factor(-e.loop_order))) for f in e.laurent.values()]
+            if all(f.is_zero() or is_zero(model, f) for f in units):
+                continue
+            missing.append(e.name)
+        self.manifest_order(lo)["inserted_families"] = sorted(n for n in have if n not in ("S0",))
+        self.write_manifest()
+        written = {v.get("operator") for v in self.insertion[lo].model.data["vertex_rules"]}
+        absent = sorted(f.name for f in computer.families if f.loop_order >= 1 and f.name not in written)
+        if absent:
+            raise InsertionMissing(
+                f"order {lo}: the vertex families {absent} of the order's graphs are not operators of the insertion "
+                f"model handed to the back-end ({self.insertion[lo].path.name}): it would generate other graphs",
+                absent,
+            )
+        if missing:
+            raise InsertionMissing(
+                f"order {lo}: the non-zero store entries {missing} of lower orders have no vertex family in the graphs "
+                f"of order {lo} (families: {sorted(have)}); the order-l graphs must insert them (GB 2.1)",
+                missing,
+            )
+
+    def _readouts(self, lo, ctx, data, chosen, res) -> dict:
         """Step 2 of an order ``l >= 2`` (module docstring): per selected class the pole counterterms ``C_j``, the
         finite part and (ghost number 1) the loop part of ``X_l``, all vertex functions in ``(1/(16 pi^2))^l``."""
         model = self.model
@@ -2091,7 +2906,7 @@ class _Run:
                 basis = self._basis(ctx, g, classes)
                 fit = self._fit_options()
                 poles = {
-                    j: match_local(ctx, data, Readout.pole(j), basis, classes=classes, **fit) for j in range(1, l + 1)
+                    j: match_local(ctx, data, Readout.pole(j), basis, classes=classes, **fit) for j in range(1, lo + 1)
                 }
                 finite = match_local(ctx, data, Readout.finite(), basis, classes=classes, **fit)
                 xl = None
@@ -2100,7 +2915,7 @@ class _Run:
                     form = localise(
                         ctx, data, BREAKING, elements, classes, dimension=4, physical=True, complex_values=True, salt=53
                     )
-                    xl = LocalFunctional.integrate(form.functional(ctx).scale(Expression.I ** (l - 1)))
+                    xl = LocalFunctional.integrate(form.functional(ctx).scale(Expression.I ** (lo - 1)))
                 for c in classes:
                     entry = {
                         "ghost_number": g,
@@ -2129,30 +2944,30 @@ class _Run:
                         }
                     per_class[c] = entry
                 self.readout_functionals = getattr(self, "readout_functionals", {})
-                self.readout_functionals[(l, g)] = {
+                self.readout_functionals[(lo, g)] = {
                     "C": {j: LocalFunctional.integrate(m.functional().scale(-1)) for j, m in poles.items()},
                     "finite": finite.functional(),
                     "X_loop": xl,
                 }
             doc = {
                 "description": (
-                    f"readouts of order {l} per selected class (driver module docstring, 'Orders l >= 2'): C[j] = "
+                    f"readouts of order {lo} per selected class (driver module docstring, 'Orders l >= 2'): C[j] = "
                     f"-i^(l-1) pole(j), finite = i^(l-1) finite(), X_loop = i^(l-1) P finite() on N in D = 4 "
-                    f"(ghost number 1), vertex functions in (1/(16 pi^2))^{l}, canonical Symbolica strings"
+                    f"(ghost number 1), vertex functions in (1/(16 pi^2))^{lo}, canonical Symbolica strings"
                 ),
-                "order": l,
+                "order": lo,
                 "classes": {_class_name(c): v for c, v in per_class.items()},
             }
-            path = self.out / f"{self.name}_order{l}_classes.json"
+            path = self.out / f"{self.name}_order{lo}_classes.json"
             path.write_text(json.dumps(doc, indent=1))
-            self.report.outputs[f"order{l}_classes"] = str(path)
+            self.report.outputs[f"order{lo}_classes"] = str(path)
             res["readouts"] = {_class_name(c): v for c, v in per_class.items()}
             return {"classes": len(per_class)}
 
         self.step("readouts", readouts)
         return per_class
 
-    def _order_higher_whole(self, l, ctx, computer, data, chosen, res, sel: OrderSelection):
+    def _order_higher_whole(self, lo, ctx, computer, data, chosen, res, sel: OrderSelection):
         """Step 3 of an order ``l >= 2`` (module docstring); a selection of scope ``"poles"`` stops after the pole
         identity."""
         model, brst, T = self.model, self.brst, self.target
@@ -2161,10 +2976,10 @@ class _Run:
         def complete(g: int, what: str) -> None:
             missing = self._missing(ctx, computer, g, chosen[g])
             if missing:
-                self.manifest_order(l)["classes"]["missing"] = {str(g): [list(c) for c in missing]}
+                self.manifest_order(lo)["classes"]["missing"] = {str(g): [list(c) for c in missing]}
                 self.write_manifest()
                 raise IncompleteClassSelection(
-                    f"order {l}: {what} needs every ghost-number-{g} class of the fit with an order-{l} graph; the "
+                    f"order {lo}: {what} needs every ghost-number-{g} class of the fit with an order-{lo} graph; the "
                     f"selection lacks {len(missing)}: {[_class_name(c) for c in missing]}",
                     missing,
                 )
@@ -2178,7 +2993,7 @@ class _Run:
                 # the tree side (tree_series, tree_classes, C10 (b)) and X_l are rational in this package: a
                 # transcendental pole is never dropped from them silently
                 raise TranscendentalTreeSide(
-                    f"order {l}: deltaS^({l}) has transcendental parts {channels} (pole order: monomials); the tree "
+                    f"order {lo}: deltaS^({lo}) has transcendental parts {channels} (pole order: monomials); the tree "
                     "side, X_l and the remainders of the Python order loop take rational poles only"
                 )
             state["C"] = {j: fit.functional() for j, fit in singular.poles.items()}
@@ -2191,23 +3006,27 @@ class _Run:
 
         self.step("poles", poles)
         singular = state["singular"]
-        pieces = quadratic_pieces(self.store, l, brst)
-        quadratic = quadratic_by_pole_order(pieces, l)
+        pieces = quadratic_pieces(self.store, lo, brst)
+        quadratic = quadratic_by_pole_order(pieces, lo)
         identity = None
         if self.opt.pole_identity:
 
             def poles1():
                 nonlocal identity
                 failed = {}
-                for j in range(1, l + 1):
-                    identity = pole_identity(
+                for j in range(1, lo + 1):
+                    current = pole_identity(
                         ctx, singular, data, pole_order=j, quadratic=quadratic, classes=list(chosen[1])
                     )
-                    failed[j] = [_class_name(c) for c in identity.failed]
+                    # the order's result carries the first pole order that fails, else the last (review m6 (a): never
+                    # a passing identity when another pole order failed); every order is a check of its own
+                    if identity is None or identity.holds:
+                        identity = current
+                    failed[j] = [_class_name(c) for c in current.failed]
                     self.check(
                         f"pole identity at eps^-{j} (ghost-number-1 poles = -V_(b_d deltaS + S_q), unprojected)",
-                        identity.holds,
-                        f"{len(identity.classes) - len(identity.failed)} of {len(identity.classes)} selected classes; "
+                        current.holds,
+                        f"{len(current.classes) - len(current.failed)} of {len(current.classes)} selected classes; "
                         f"failed: {failed[j]}",
                     )
                 return {"failed": failed}
@@ -2215,23 +3034,23 @@ class _Run:
             self.step("pole_identity", poles1)
         if sel.through == "poles":
             self._not_run(
-                l,
+                lo,
                 ["breaking", "restoring", "remainders", "store", "coverage", "model"],
-                f"the class selection's scope ends after deltaS^({l}) and the pole identity: {sel.reason}",
+                f"the class selection's scope ends after deltaS^({lo}) and the pole identity: {sel.reason}",
             )
             raise _Stop(sel.reason)
 
         def breaking():
             complete(1, "X_l and the restoring solve (every class of N)")
-            xl = self.readout_functionals[(l, 1)]["X_loop"]
-            tree0 = tree_series(l, self.store, brst, singular=state["C"], upto=0).get(0)
+            xl = self.readout_functionals[(lo, 1)]["X_loop"]
+            tree0 = tree_series(lo, self.store, brst, singular=state["C"], upto=0).get(0)
             X = xl
             if tree0 is not None:
                 X = LocalFunctional.integrate(xl + tree0.physical(model.simplifier()))
             state["X"] = X
             analysis = match_breaking(
                 ctx,
-                FunctionalData(brst, breaking=X, order=l),
+                FunctionalData(brst, breaking=X, order=lo),
                 cohomology=self.opt.cohomology,
                 reconstruct_coordinates=True,
             )
@@ -2242,10 +3061,10 @@ class _Run:
 
         self.step("breaking", breaking)
         self.step(
-            "restoring", lambda: self._restoring(ctx, state, FunctionalData(brst, breaking=state["X"], order=l), res)
+            "restoring", lambda: self._restoring(ctx, state, FunctionalData(brst, breaking=state["X"], order=lo), res)
         )
         result_box: dict[str, OrderResult] = {}
-        if T > l:
+        if T > lo:
 
             def remainders():
                 ghost0, ghost1 = (
@@ -2260,10 +3079,10 @@ class _Run:
                     for g in (0, 1)
                 )
                 tree = tree_series(
-                    l, self.store, brst, singular=state["C"], restoring=state["restoring"].functional(), upto=T - l
+                    lo, self.store, brst, singular=state["C"], restoring=state["restoring"].functional(), upto=T - lo
                 )
                 result_box["result"] = OrderResult(
-                    l,
+                    lo,
                     singular,
                     state["restoring"],
                     state["analysis"],
@@ -2281,7 +3100,7 @@ class _Run:
             self.step("remainders", remainders)
         else:
             result_box["result"] = OrderResult(
-                l,
+                lo,
                 singular,
                 state["restoring"],
                 state["analysis"],
@@ -2293,14 +3112,14 @@ class _Run:
             )
         result = result_box["result"]
         order_data = {
-            "order": l,
+            "order": lo,
             "C": {str(j): f.expr.to_canonical_string() for j, f in state["C"].items()},
             "X": state["X"].expr.to_canonical_string(),
         }
-        self.step("store", lambda: self._store(l, result, order_data))
-        if T > l:
-            self._coverage(l, computer, result.tree)
-        self._flavour(l, state["X"])
+        self.step("store", lambda: self._store(lo, result, order_data))
+        if T > lo:
+            self._coverage(lo, computer, result.tree)
+        self._flavour(lo, state["X"])
         res["loop_statistics"] = asdict(data.stats)
         return result, ctx, data
 
@@ -2334,8 +3153,9 @@ class _Run:
                     self.model, self.store, self._writer_options(mass=True, operators=True, coefficient_parameters=cp)
                 )
                 out["mass_basis_vertex_rules"] = self._write_mass_basis(mb, "renormalised")
-            top = max((l for l in self.store.loop_orders()), default=0)
+            top = max((lo for lo in self.store.loop_orders()), default=0)
             if self.store.target > top:
+                self.refuse_failed_checks(f"the insertion model of order {top + 1}")
                 ins = insertion_model(
                     self.model, self.store, self._writer_options(operators=True, coefficient_parameters=cp)
                 )
@@ -2363,24 +3183,24 @@ class _Run:
         ``r_alpha`` of ``DeltaS^(l)`` on the generated basis ``Q``); the B* entries keep their own description."""
         out = {}
         for entry in self.store:
-            res, l = self.report.results.get(str(entry.loop_order), {}), entry.loop_order
+            res, lo = self.report.results.get(str(entry.loop_order), {}), entry.loop_order
             if entry.bookkeeping == "B":
                 out[entry.name] = {"definition": entry.description}
             elif entry.role is Role.CT_SINGULAR:
                 out[entry.name] = {
-                    "definition": f"deltaS^({l}) = (1/(16 pi^2))^{l} C_{l} / eps: the field and parameter "
+                    "definition": f"deltaS^({lo}) = (1/(16 pi^2))^{lo} C_{lo} / eps: the field and parameter "
                     "renormalisation of S_0 (Phi_0 = Z^(1/2) Phi, p_0 = mu^(w_p eps) (p + delta p)) "
                     "and the evanescent operators, with the coefficients in extensions.hepkit_renorm",
-                    "units": f"(1/(16 pi^2))^{l} / eps",
+                    "units": f"(1/(16 pi^2))^{lo} / eps",
                     "renormalisation_constants": res.get("constants", {}),
                     "evanescent_coefficients": res.get("evanescent", {}),
                     "singular_coefficients": res.get("singular_coefficients", {}),
                 }
             elif entry.role is Role.CT_FINITE:
                 out[entry.name] = {
-                    "definition": f"DeltaS^({l}) = (1/(16 pi^2))^{l} sum_alpha r_alpha Q_alpha on the generated "
+                    "definition": f"DeltaS^({lo}) = (1/(16 pi^2))^{lo} sum_alpha r_alpha Q_alpha on the generated "
                     "basis Q, with the r_alpha in extensions.hepkit_renorm",
-                    "units": f"(1/(16 pi^2))^{l}",
+                    "units": f"(1/(16 pi^2))^{lo}",
                     "coefficients": res.get("restoring", {}),
                 }
             else:
@@ -2400,11 +3220,13 @@ class _Unsupported(Exception):
 def _loop(run: _Run, plan: _Plan) -> tuple[list, list, list, bool]:
     orders, contexts, datas = [], [], []
     first = 1 if plan.rerun else plan.first
-    for l in range(first, plan.order + 1):
+    for lo in range(first, plan.order + 1):
+        if lo > first:
+            run.refuse_failed_checks(f"order {lo}")
         try:
-            res, ctx, data = run.run_order(l)
+            res, ctx, data = run.run_order(lo)
         except _Stop:
-            run.manifest_order(l)["status"] = "partial"
+            run.manifest_order(lo)["status"] = "partial"
             return orders, contexts, datas, False
         orders.append(res)
         contexts.append(ctx)
@@ -2447,6 +3269,13 @@ def _finish(run: _Run, plan: _Plan, body: Callable[[], tuple[list, list, list, b
     )
 
 
+def load_store(model: Model, path: Path | str) -> tuple[OrderStore, dict[str, Any]]:
+    """An order store written by the driver and its driver block (:data:`STORE_RECORD`; empty when the file has
+    none), for :func:`run_from_store` (module docstring, 'Fit records')."""
+    store = OrderStore.from_json(model, Path(path).read_text())
+    return store, store.driver_record
+
+
 def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = None) -> RunResult:
     """Run the order loop up to ``options.order`` (target ``options.target``) from a model specification and write
     the outputs (module docstring). Raises :class:`OrderNotSupported` or :class:`RunOptionsError` for what the run
@@ -2479,13 +3308,22 @@ def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = No
     return _finish(run, plan, body)
 
 
-def run_from_store(model: Model, store: OrderStore, options: RunOptions, *, brst: BRST | None = None) -> RunResult:
+def run_from_store(
+    model: Model,
+    store: OrderStore,
+    options: RunOptions,
+    *,
+    brst: BRST | None = None,
+    record: Mapping[str, Any] | None = None,
+) -> RunResult:
     """The order loop from ``store`` (the entries of the orders ``< l``, its tree entries included) at the orders
     ``l .. options.order``, without the steps of order 0 (for a model whose tree vertices are store entries the
     specification cannot express, such as the two-loop toy of the report; module docstring, 'Manifest, resume,
-    start store'). The checks and refusals are those of :func:`renormalise`."""
+    start store'). ``record``: the store's driver block (default: :attr:`~hepkit_renorm.store.OrderStore.driver_record`
+    of ``store``; module docstring, 'Fit records'); without one every remainder class counts as "not recorded". The
+    checks and refusals are those of :func:`renormalise`."""
     _static_checks(options)
-    plan = _plan(options, model, store=store, store_text=store.to_json())
+    plan = _plan(options, model, store=store, store_text=store.to_json(), record=record)
     if plan.rerun:
         raise RunOptionsError(
             f"the store was written for target {store.target} < {plan.target}: its orders must be computed again "

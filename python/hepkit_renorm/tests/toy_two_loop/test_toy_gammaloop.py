@@ -92,18 +92,28 @@ def toy_store(order1, *, remainder: str = "hatted"):
     return store
 
 
-def make_backend(order1, store, binary, workdir, **kw):
+def written_insertion_model(model, store):
+    """The format-2 insertion model of ``store`` as the driver writes it for the back-end (one ``insertion_model``
+    call; the back-end never writes one: review of gl_adapter, Q1). Written here, in the tests only."""
+    from hepkit_renorm.matching import feynman_gauge
+    from hepkit_renorm.output import WriterOptions, insertion_model
+
+    return insertion_model(model, store, WriterOptions(schema="v2", substitutions=feynman_gauge(model)))
+
+
+def make_backend(order1, store, binary, workdir, *, written=None, **kw):
     from hepkit_renorm.gammaloop_backend import GammaLoopBackend
     from toy_two_loop import model as toy
 
+    kw.setdefault("families", toy.families(order1.model, store, 2, "B"))
     return GammaLoopBackend(
         order1.model,
         store,
         binary,
         workdir,
         order=2,
-        families=toy.families(order1.model, store, 2, "B"),
         classes=[toy.TOY_CLASS],
+        insertion_model=written if written is not None else written_insertion_model(order1.model, store),
         **kw,
     )
 
@@ -460,7 +470,12 @@ def test_the_toy_at_order_two_through_the_binary(split, order1, tmp_path):
     store = toy_store(order1)
     backend = make_backend(order1, store, BINARY, tmp_path / "hatted")
     check_exact(*evaluate(order1, store, backend))
-    assert backend.statistics["key_forms"] == {"raw_dummies_renamed/1": 2}
+    # the binary's key form under BMHV: raw relabelled dummies up to contract 13, canonical from contract 14 (its
+    # capabilities name it per scheme); the values are the same either way (the translator decides by value)
+    from hepkit_renorm.gammaloop_backend import gammaloop_capabilities
+
+    form = gammaloop_capabilities(BINARY, tmp_path / "caps")["key_form"]
+    assert backend.statistics["key_forms"] == {form["bmhv"] if isinstance(form, dict) else form: 2}
     fmb = toy_store(order1, remainder="full_minus_barred")
     backend = make_backend(order1, fmb, BINARY, tmp_path / "fmb")
     _, total, _ = evaluate(order1, fmb, backend)
@@ -530,7 +545,7 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
     from hepkit_renorm import driver
     from hepkit_renorm.driver import RunOptions, add_loop_backend, run_from_store
     from hepkit_renorm.functional import LocalFunctional
-    from hepkit_renorm.gammaloop_backend import FACTORY_CAPABILITIES, GammaLoopBackend
+    from hepkit_renorm.gammaloop_backend import FACTORY_CAPABILITIES, INSERTION_MODEL_FORMS, GammaLoopBackend
     from hepkit_renorm.store import OrderStore
     from test_gammaloop_backend import StandIn, recorded
 
@@ -557,6 +572,7 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
             binary.binary,
             Path(options.output) / f"gammaloop_order{order}",
             order=order,
+            insertion_model=written_insertion_model(model, st),
             families=tm.families(model, st, order, "B"),
             processes=1,
         )
@@ -564,6 +580,7 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
         return be
 
     factory.capabilities = FACTORY_CAPABILITIES
+    factory.insertion_model_forms = INSERTION_MODEL_FORMS  # the forms its translator reads (as the real factory)
     monkeypatch.setattr(driver, "ADDED_LOOP_BACKENDS", {})
     add_loop_backend("gammaloop_toy", factory)
     sel = {
@@ -577,6 +594,10 @@ def test_the_driver_loop_reads_the_toy_at_order_two_through_the_back_end(split, 
         output=tmp_path / "out",
         order=2,
         target=2,
+        # the toy's hatDelta1 comes from the toy fixture, not from a fit of the loop: "not recorded", inserted on purpose
+        insert_unverified=True,
+        insert_unchecked=True,  # a fixture store: its checks are not recorded (as the driver's own toy test)
+        coefficient_parameters=False,  # the toy has no all-order basis: its models are written in the direct form
         loop_backend="gammaloop_toy",
         classes=sel,
         cache=False,

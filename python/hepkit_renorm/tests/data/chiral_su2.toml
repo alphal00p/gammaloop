@@ -1,0 +1,17 @@
+# provenance: copied unchanged (below this header) from the model of the package r4_ref_chiral_sun (stage E scratch,
+# model/chiral_su2.toml, sha256 b563d524d0aeaca2...), 2026-12-02, for the writer test of tests/test_writer_sources.py
+# (a non-abelian model at target 2 in the internal-parameter form; verification finding N3).
+# r4_ref_chiral_sun (2026-12-02): chiral SU(2) with one right-handed Weyl doublet and no scalars: the field content of
+# Lazopoulos-Paroutiadou, arXiv 2610.38618, sec. 2 (R = F of SU(2), one block; local anomaly d^abc = 0 for SU(2)),
+# = Kuehler-Stoeckinger 2504.06080 with one right-handed doublet. Conventions identical to the paper's
+# (D = d - i g T G, F = dG - dG + g f G G, s as eq. (19)-(24), gauge fermion cbar(dG + xi/2 B)); the only
+# difference is the sign of the source R of psibar (ref_report.md, section 2).
+name = "chiral_su2"
+generations = 1
+[gauge]
+G = { group = "SU(2)", coupling = "g_s" }
+[fermions]
+Q = { chirality = "R", G = "F" }
+[gauge_fixing]
+kind = "linear_covariant"
+xi = "xi"

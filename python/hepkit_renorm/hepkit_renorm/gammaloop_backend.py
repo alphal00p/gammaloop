@@ -33,6 +33,11 @@ translator's or the record check's error, e.g. ``RecordError``, ``NonLocalPower`
 of its component diagrams is ``ok``; otherwise :meth:`GammaLoopBackend.prepare_many` raises :class:`IncompleteClass`
 naming every graph asked for that is not served, with the status and reason of its diagrams: a graph that is not
 served is never zero and never silently dropped, and its class is incomplete (:meth:`GammaLoopBackend.incomplete`).
+A graph of the package's enumeration of which the generator produced NO diagram (a group factor zero, e.g. the W
+bubble of ``W H Hdag``) is not assumed zero either: the package's own one-loop evaluator evaluates that graph; every
+key exactly zero, it is served as zero and recorded (``statistics["zeros_by_evaluator"]``); a non-zero value refuses
+the class with both facts (``NoDiagramNotZero``); a graph the package cannot evaluate (two loops) is refused
+(``NoDiagram``). There is no switch to turn this check off.
 
 The steps of :meth:`GammaLoopBackend.prepare_many`
 -------------------------------------------------
@@ -87,7 +92,7 @@ import numpy as np
 from symbolica import AtomType, Expression
 
 from .backend import ONE_LOOP, BookkeepingError, Capabilities, LoopBackend, LoopRequest, PreparedGraph
-from .diagrams import VertexFamily, graph_propagators, line_keys, store_families
+from .diagrams import VertexFamily, enumerate_graphs, graph_propagators, line_keys, store_families
 from .extraction import (
     DiagramLegs,
     NonLocalKey,
@@ -107,7 +112,7 @@ from .functional import standard_legs
 from .graphs import GraphRecord
 from .hepkit_graphs import component_tuples, generation_options, process, topology
 from .laurent import Laurent
-from .output import WriterOptions, _native_factor, insertion_model, tree_model
+from .output import WriterOptions, WrittenModel, _native_factor, tree_model
 from .spec import Model
 from .store import EVANESCENT_TAG, OrderStore
 
@@ -131,8 +136,14 @@ __all__ = [
     "GammaLoopBackend",
     "GammaLoopError",
     "IncompleteClass",
+    "InsertionModelFormError",
     "canonical_dot",
+    "INSERTION_MODEL_FORMS",
+    "LOOP_MOMENTUM_RULE_OPTION",
+    "binary_exclusions",
+    "fixed_defects",
     "exclusion",
+    "insertion_families",
     "inserted_order_factor",
     "gammaloop_capabilities",
     "read_records",
@@ -149,11 +160,23 @@ RECORD_SCHEMA = "gammaloop.renormalize.record/1"
 """The record schema the translator reads (gl_cli contract, section 3)."""
 
 CAPABILITIES_SCHEMA = "gammaloop.renormalize.capabilities/1"
+CAPABILITIES_SCHEMA_V14 = "gammaloop.renormalize.capabilities/2"
+"""The capabilities schemas this back-end reads: ``/1`` (contracts up to 13) and ``/2`` (contract 14: ``key_form`` an
+object per Lorentz scheme, ``fixed_defects``, the options ``loop-momentum-rule`` and ``max-split-gammas``; records
+then carry the run fields ``loop_momentum_rule`` and ``max_split_gammas``). Any other schema is refused by name."""
 
-TRANSLATOR_VERSION = "3"
+INSERTION_MODEL_FORMS = frozenset({"coupling"})
+"""The insertion-model forms the translator reads (``insertion_model_forms``, ``S/driver_orders/FOR_ADAPTERS.md`` item
+11): ``"coupling"``, every coupling an expression in the model's parameters (``WriterOptions(coefficient_parameters=
+False)``). The internal-parameter form (``"coefficient_parameters"``) is refused by name
+(:class:`InsertionModelFormError`): its couplings refer to internal parameters (``C1__N_Nbar_b1__em1``) whose values
+the translator's coupling map does not resolve."""
+
+TRANSLATOR_VERSION = "4"
 """Changes whenever the translation of a record changes (part of :attr:`GammaLoopBackend.cache_id`). 2: canonical
 relabelling of dummies, locality on values, the record's own loop count. 3: graphs of order ``l >= 2`` (the inserted
-couplings' loop factor, gl_cli contract 13 section 3.1), the record's ``key_form``."""
+couplings' loop factor, gl_cli contract 13 section 3.1), the record's ``key_form``. 4: the insertion model handed by
+the caller, the enumeration's keys checked against the generated ones (review of gl_adapter, F1, F2)."""
 
 LOOP_FACTOR = 16
 """``16 pi^2`` is ``LOOP_FACTOR * pi^2``: the loop factor ``(16 pi^2)^-l`` an inserted coupling of loop order ``l``
@@ -168,7 +191,10 @@ WALL_LIMIT: dict[int, float | None] = {1: None, 2: 3600.0}
 """The binary's ``--wall-limit`` per graph (seconds) by the loop count of the graphs of a run (contract 13): a graph
 over it is recorded ``timed_out`` and refused (never a zero). One-loop graphs have none (the watchdog
 :data:`GRAPH_TIMEOUT` stays); two-loop ghost-number-1 graphs of the Standard Model have never finished under BMHV
-(FACTS 2026-12-01 17:46 UTC) and are stopped here. Three loops and more: :data:`GRAPH_TIMEOUT`."""
+(FACTS 2026-12-01 17:46 UTC) and are stopped here. Three loops and more: :data:`GRAPH_TIMEOUT`. This is the DEFAULT
+of every class; a class that needs longer is given its own limit (``GammaLoopBackend(wall_limits={class: s})``, or
+``RunOptions.gammaloop_wall_limits`` through the driver's factory): the photon class ``(X, gh_X)`` of chiral QED needs
+2,268 to 3,744 s per graph on a binary without the speed branch (review of gl_adapter, M2)."""
 
 EXCLUSIONS = ("E5",)
 """Graphs this back-end refuses by name before any forest call (outcome ``refused``, reason ``Excluded<name>``),
@@ -179,7 +205,36 @@ because the engine of the binary is known not to serve them (FACTS 2026-12-01 16
   compatible tensor interfaces", ``uv/lorentz.rs``), expected for every non-abelian gauge class at two loops; fixed
   by the package ``engine_gluon``, not in the binary of contract 13.
 
-Pass ``exclusions=()`` to the back-end once a binary serves them."""
+The exclusions of a binary are :func:`binary_exclusions`: tied to the BINARY, never to the graph kind alone, so that a
+binary with the fix serves the graphs (review of gl_adapter, item 8). ``exclusions=()`` lifts them by hand."""
+
+LOOP_MOMENTUM_RULE_OPTION = "loop-momentum-rule"
+"""The name under which a binary's capabilities (``options``) list the BMHV loop-momentum rule
+(``BmhvSchemeSettings::loop_momentum_rule``, the speed branch's direction D) and the option of ``renormalize`` that
+sets it, ``--loop-momentum-rule on|off``: ASSUMED for gl_cli contract 14 (requested; no binary has it today). The
+back-end sends it only when the binary lists it (:class:`GammaLoopBackend`, ``loop_momentum_rule``); for a binary of
+contract 13 nothing is sent and nothing changes."""
+
+DEFECT_BINARIES: Mapping[str, tuple[str, ...]] = {
+    "E5": (
+        "gl-6bbaec7d40cf-",
+        "gl-fe9e3e88734f-",
+        "gl-7b9cb9913098-",
+        "gl-7ca893aeab71-",
+        "gl-f4933b25fa91-",
+        "gl-a38dfee0ca93-",
+        "gl-505b32cfe801-",
+        "gl-04e0b5ac5e72-",
+        "gl-fdc533a5247f-",
+        "gl-77dbdd751d46-",
+        "gl-881bb145038a-",
+    ),
+}
+"""The ``GAMMALOOP_ID`` prefixes (``gl-<head 12 hex>-``) of the binaries known to carry a defect: E5, every binary of gl_cli
+up to contract 13 (``S/gl_cli/GLB_READY`` and its predecessors; all built from heads without the branch
+``engine-gluon``). A binary whose capabilities list the defect under ``"fixed_defects"`` is never excluded, whatever its
+id (a field gl_cli is asked to add); a binary not in this list is not pre-excluded either: there the engine itself
+refuses or fails such a graph, recorded per graph, never a zero."""
 
 EXCLUSIONS_TEXT = {
     "E5": "a vertex of three vector bosons under BMHV at two loops or more (engine defect E5, FACTS 2026-12-01 "
@@ -263,6 +318,31 @@ class DiagramOutcome:
         return f"{self.id}: {self.status} ({self.reason}) {self.detail.strip()[:1500]}"
 
 
+class InsertionModelFormError(GammaLoopError):
+    """A handed insertion model in a form the translator does not read (:data:`INSERTION_MODEL_FORMS`): ``form`` the form
+    it got, ``reads`` the forms it reads."""
+
+    def __init__(self, form: str, reads: frozenset[str], order: int) -> None:
+        self.form, self.reads = form, reads
+        super().__init__(
+            f"order {order}: the insertion model handed is in the {form!r} form; the GammaLoop back-end reads "
+            f"{sorted(reads)} only (insertion_model_forms; hand it in that form)"
+        )
+
+
+def insertion_model_form(handed, written: WrittenModel) -> str:
+    """The form of a handed insertion model: the driver's own label when it gives one (``handed.form``), else
+    ``"coefficient_parameters"`` when the model was written in the internal-parameter form (the writer's options, or
+    the ``lagrangian`` block of its extension in a file read back), else ``"coupling"``."""
+    form = getattr(handed, "form", None)
+    if isinstance(form, str):
+        return form
+    if getattr(getattr(written, "options", None), "coefficient_parameters", False):
+        return "coefficient_parameters"
+    ext = written.data.get("extensions", {}).get("hepkit_renorm") or written.data.get("hepkit_renorm") or {}
+    return "coefficient_parameters" if isinstance(ext, Mapping) and "lagrangian" in ext else "coupling"
+
+
 class IncompleteClass(GammaLoopError):
     """Graphs asked for that cannot be served: ``graphs`` = ``[(fields, graph name, [DiagramOutcome, ...])]`` (the
     outcomes that are not ``ok``); every class named in ``classes`` is incomplete. Never a zero."""
@@ -283,6 +363,12 @@ class IncompleteClass(GammaLoopError):
 
 
 # ---------------------------------------------------------------------------------------------- the binary
+def run_card(commands: Sequence[str]) -> str:
+    """The run card (TOML) of ``commands``: ``commands = [...]``, each a command of ``gammaloop run`` as a basic
+    string (JSON's escapes of a string are TOML's)."""
+    return "commands = [\n" + "".join(f"  {json.dumps(c, ensure_ascii=False)},\n" for c in commands) + "]\n"
+
+
 def run_gammaloop(
     binary: Path | str,
     state: Path | str,
@@ -296,23 +382,26 @@ def run_gammaloop(
 ) -> int:
     """Run ``commands`` (each a command of ``gammaloop run``) in one process of ``binary`` with the private state
     directory ``state`` (deleted first by ``--clean-state``), output and errors appended to ``log``; the exit status.
-    The one place where the package calls the binary. The subprocess runs with one Rayon thread
+    The one place where the package calls the binary. The commands go to the binary through a run card (TOML,
+    ``commands = [...]``, its boot-commands file) written next to ``log``, never on the command line: a chunk of
+    many graphs makes a command list longer than the kernel's limit for one argument (E2BIG). The subprocess runs with one Rayon thread
     (``RAYON_NUM_THREADS=1``; parallelism comes from several processes) in its own process group. Watchdog: with
     ``stall``, the process group is killed when none of ``journals`` (the journals of its records files) has changed
     for ``stall`` seconds; with ``timeout``, when the call has run for ``timeout`` seconds; the status is then
     ``_STALLED`` and the log says so."""
     env = dict(os.environ, RAYON_NUM_THREADS="1")
-    line = "; ".join([*commands, "quit"])
+    card = Path(log).with_name(Path(log).name + ".commands.toml")
+    card.write_text(run_card([*commands, "quit"]))
     paths = [Path(j) for j in journals]
 
     def mark() -> tuple:
         return tuple((p.stat().st_size, p.stat().st_mtime_ns) if p.exists() else None for p in paths)
 
     with open(log, "ab") as out:
-        out.write(f"$ {binary} --clean-state -s {state} -n run -c {line!r}\n".encode())
+        out.write(f"$ {binary} --clean-state -s {state} -n {card}  ({len(commands)} commands)\n".encode())
         out.flush()
         proc = subprocess.Popen(
-            [str(binary), "--clean-state", "-s", str(state), "-n", "run", "-c", line],
+            [str(binary), "--clean-state", "-s", str(state), "-n", str(card)],
             stdout=out,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
@@ -360,8 +449,13 @@ def gammaloop_capabilities(binary: Path | str, scratch: Path | str) -> dict:
     if not path.exists():
         raise GammaLoopError(f"{binary} wrote no capabilities (exit {rc}; log {scratch / 'capabilities.log'})")
     caps = json.loads(path.read_text())
-    if caps.get("schema") != CAPABILITIES_SCHEMA:
-        raise GammaLoopError(f"{binary}: capabilities of schema {caps.get('schema')!r}, expected {CAPABILITIES_SCHEMA}")
+    if caps.get("schema") not in (CAPABILITIES_SCHEMA, CAPABILITIES_SCHEMA_V14):
+        raise GammaLoopError(
+            f"{binary}: capabilities of schema {caps.get('schema')!r}; this back-end reads {CAPABILITIES_SCHEMA} and "
+            f"{CAPABILITIES_SCHEMA_V14} (gl_cli contracts up to 14)"
+        )
+    if caps["schema"] == CAPABILITIES_SCHEMA_V14 and not isinstance(caps.get("key_form"), Mapping):
+        raise GammaLoopError(f"{binary}: capabilities/2 with key_form {caps.get('key_form')!r}: an object per scheme")
     if "bmhv" not in caps.get("lorentz_schemes", ()):
         raise GammaLoopError(f"{binary} does not offer the Lorentz scheme bmhv: {caps.get('lorentz_schemes')}")
     if caps.get("record_schema") != RECORD_SCHEMA:
@@ -639,6 +733,71 @@ def tag_powers(expr: Expression) -> dict[int, Expression]:
     return {n: v.expand() for n, v in out.items() if v.expand() != _ZERO}
 
 
+FIXED_BINARIES: Mapping[str, tuple[str, ...]] = {
+    "E5": ("gl-394dd0e1b89c-",),
+}
+"""The ``GAMMALOOP_ID`` prefixes of binaries known to carry the fix of a defect but unable to declare it (contract 13,
+no ``"fixed_defects"``). A binary of gl_cli contract 14 declares its fixes itself (``fixed_defects``; the first one,
+``gl-0b4621489851``, declares E1-E5 and needs no entry here). KEPT for one binary: E5 for the CLI binary of ``engine``
+``394dd0e1b`` (the speed branch, E2 and the gluon fix ``engine-gluon``; contract 13; ENGINE_HEADS 2026-12-02 03:49 UTC),
+whose photon and gluon results of 2026-12-02 were computed with it; without this entry that binary would be refused
+as one whose defects are unknown (:func:`binary_exclusions`). Remove the entry when that binary is retired."""
+
+
+def fixed_defects(capabilities: Mapping) -> frozenset[str]:
+    """The defects the binary of ``capabilities`` carries the fix of: its own ``"fixed_defects"`` (a list of names,
+    when the field is present) and, until every binary declares them, :data:`FIXED_BINARIES`."""
+    gid = str(capabilities.get("gammaloop_id", ""))
+    declared = capabilities.get("fixed_defects") or ()
+    if isinstance(declared, str) or not all(isinstance(x, str) for x in declared):
+        raise GammaLoopError(f"capabilities fixed_defects {declared!r}: expected a list of names")
+    known = {name for name, prefixes in FIXED_BINARIES.items() if any(gid.startswith(p) for p in prefixes)}
+    return frozenset(declared) | known
+
+
+def binary_exclusions(capabilities: Mapping) -> tuple[str, ...]:
+    """The exclusions (:data:`EXCLUSIONS`) that apply to the binary of ``capabilities`` (its capabilities JSON):
+    the defects whose :data:`DEFECT_BINARIES` name its ``gammaloop_id``, unless it carries their fix
+    (:func:`fixed_defects`). A binary that declares ``"fixed_defects"`` (gl_cli contract 14) has every defect it
+    does not declare fixed. A binary that declares nothing and that neither :data:`DEFECT_BINARIES` nor
+    :data:`FIXED_BINARIES` name is REFUSED (:class:`GammaLoopError`): what it carries is unknown, and a missing input
+    never lets a check pass (verification of python-line, N11)."""
+    gid = str(capabilities.get("gammaloop_id", ""))
+    fixed = fixed_defects(capabilities)
+    if "fixed_defects" in capabilities:
+        return tuple(name for name in EXCLUSIONS if name not in fixed)
+    listed = [p for table in (DEFECT_BINARIES, FIXED_BINARIES) for prefixes in table.values() for p in prefixes]
+    if not any(gid.startswith(p) for p in listed):
+        raise GammaLoopError(
+            f'binary {gid!r}: its defects are unknown (no "fixed_defects" in its capabilities, not in DEFECT_BINARIES '
+            "nor FIXED_BINARIES): add it to one of the lists or use a binary of gl_cli contract 14, which declares them"
+        )
+    return tuple(
+        name
+        for name in EXCLUSIONS
+        if name not in fixed and any(gid.startswith(prefix) for prefix in DEFECT_BINARIES.get(name, ()))
+    )
+
+
+def insertion_families(
+    model: Model, store: OrderStore, written: WrittenModel, order: int, *, parameters: Mapping | None = None
+) -> tuple[VertexFamily, ...]:
+    """The vertex families of the forest-form B* graphs of order ``order`` as the insertion model ``written`` writes
+    them: :func:`~hepkit_renorm.diagrams.store_families` of ``store`` with every entry the writer wrote in another
+    form (:attr:`~hepkit_renorm.output.WrittenModel.written`: the remainders as functionals of ``src_A~ = src_A + d
+    agh``, with their antighost vertices; GENERAL_BOOKKEEPING 2.2) in that form, so that the package's enumeration
+    has the graphs the generator makes of those vertices (review of gl_adapter, F2). The caller's class computer must
+    use the same families (``ClassComputer(families=...)``); a generated graph that its enumeration does not have is
+    refused by name (:class:`IncompleteClass`, ``UnknownGraph``)."""
+    shifted = dict(getattr(written, "written", {}) or {})
+    if shifted:
+        copy = OrderStore(model.fields, target=store.target)
+        for e in store.entries():
+            copy.add(shifted.get(e.name, e))
+        store = copy
+    return tuple(store_families(model, store, order, parameters=parameters))
+
+
 def exclusion(written, model: Model, diagram, loops: int, names: Sequence[str] = EXCLUSIONS) -> str:
     """The name of the first exclusion of :data:`EXCLUSIONS` (among ``names``) that applies to a generated diagram
     of ``loops`` loops, or ``""``."""
@@ -681,7 +840,11 @@ def _generate(job: tuple[tuple[str, ...], tuple[str, ...], int]) -> list[tuple]:
             if entries & backend.other_bookkeeping:
                 out.append(("skipped", tuple(sorted(entries & backend.other_bookkeeping))))
                 continue
-            top, determined = topology(d, written, model, fields, backend.families, backend.line_keys, index)
+            try:
+                top, determined = topology(d, written, model, fields, backend.families, backend.line_keys, index)
+            except KeyError as error:  # a vertex of an entry the enumeration's families do not have (F2)
+                out.append(("unknown", fields, loops, str(error)))
+                continue
             legs = DiagramLegs.of(d, index)
             excluded = exclusion(written, model, d, loops, backend.exclusions)
             out.append(
@@ -745,18 +908,20 @@ class GammaLoopBackend(LoopBackend):
         worker_timeout: float | None = WORKER_TIMEOUT,
         wall_limit: float | None | str = "default",
         families: Sequence[VertexFamily] | None = None,
-        exclusions: Sequence[str] = EXCLUSIONS,
+        exclusions: Sequence[str] | None = None,
         record_level: str = "elements",
+        insertion_model: WrittenModel | str | Path | None = None,
+        wall_limits: Mapping[Sequence[str], float | None] | None = None,
+        loop_momentum_rule: bool | None = None,
     ) -> None:
         if not isinstance(order, int) or order < 1:
             raise ValueError(f"order {order!r}: the order of a back-end is an integer >= 1")
-        unknown = sorted(set(exclusions) - set(EXCLUSIONS))
+        unknown = sorted(set(exclusions or ()) - set(EXCLUSIONS))
         if unknown:
             raise ValueError(f"unknown exclusions {unknown} (known: {EXCLUSIONS})")
         if record_level not in ("elements", "numerators"):
             raise ValueError(f"record level {record_level!r}: 'elements' or 'numerators'")
         self.model, self.store, self.order = model, store, order
-        self.exclusions = tuple(exclusions)
         self.record_level = record_level
         self.run_fields = {**RUN_FIELDS, "record_level": record_level}
         self.binary = Path(binary).resolve()
@@ -770,6 +935,20 @@ class GammaLoopBackend(LoopBackend):
         self.workdir.mkdir(parents=True, exist_ok=True)
         caps = gammaloop_capabilities(self.binary, self.workdir / "capabilities")
         self.gammaloop_id = str(caps["gammaloop_id"])
+        self.exclusions = binary_exclusions(caps) if exclusions is None else tuple(exclusions)
+        self.fixed_defects = fixed_defects(caps)
+        # the BMHV loop-momentum rule (contract 14, assumed name LOOP_MOMENTUM_RULE_OPTION): ON by default when the
+        # binary offers it (every run of this back-end is a BMHV class run), never sent otherwise
+        offered = LOOP_MOMENTUM_RULE_OPTION in caps.get("options", ())
+        if loop_momentum_rule is not None and not offered:
+            raise GammaLoopError(f"{self.binary} offers no --{LOOP_MOMENTUM_RULE_OPTION} (gl_cli contract 14)")
+        self.loop_momentum_rule = (True if loop_momentum_rule is None else loop_momentum_rule) if offered else None
+        if caps.get("schema") == CAPABILITIES_SCHEMA_V14:  # contract 14: every record names the routing values used
+            self.run_fields = {
+                **self.run_fields,
+                "loop_momentum_rule": bool(self.loop_momentum_rule),
+                "max_split_gammas": MAX_SPLIT_GAMMAS,
+            }
         vacuum = caps.get("max_vacuum_loops")
         max_order = vacuum if isinstance(vacuum, int) and vacuum >= 1 else 1
         if order > max_order:
@@ -777,21 +956,25 @@ class GammaLoopBackend(LoopBackend):
                 f"{self.binary} serves graphs of at most {max_order} loops (capabilities max_vacuum_loops "
                 f"{vacuum!r}): no back-end of order {order}"
             )
-        self.capabilities = Capabilities(
-            max_order=max_order,
-            bookkeepings=frozenset({"A", "B"} if order == 1 else {"B"}),
-            exact_finite=False,
-        )
+        self.capabilities = _capabilities(max_order, frozenset({"A", "B"} if order == 1 else {"B"}))
+        self.insertion_model_forms = INSERTION_MODEL_FORMS
         self.max_loops = order
         if wall_limit == "default":
             wall_limit = WALL_LIMIT.get(order, None)
-        if wall_limit is not None and "wall-limit" not in caps.get("options", ()):
-            raise GammaLoopError(f"{self.binary} has no --wall-limit (contract 12 or later needed)")
         self.wall_limit = wall_limit
-        options = WriterOptions(schema="v2", substitutions=_gauge(model))
-        # order 1: the tree model (S_0 and Delta_1); order l: the bookkeeping-B* insertion model of the store of the
-        # orders below l (the writer's own: every inserted coupling carries i (16 pi^2)^-l x v, contract 13 3.1)
-        self.written = tree_model(model, options) if order == 1 else insertion_model(model, store, options)
+        self.wall_limits = wall_limit_classes(model, wall_limits)
+        limits = [v for v in (wall_limit, *self.wall_limits.values()) if v is not None]
+        if limits and "wall-limit" not in caps.get("options", ()):
+            raise GammaLoopError(f"{self.binary} has no --wall-limit (contract 12 or later needed)")
+        # order 1: the tree model (S_0 and Delta_1), written here; order l >= 2: the bookkeeping-B* insertion model of
+        # the orders below l, HANDED by the caller (the driver writes it once per order; every inserted coupling
+        # carries i (16 pi^2)^-l x v, contract 13 3.1); this back-end never writes a second one (review, Q1)
+        if order == 1:
+            if insertion_model is not None:
+                raise ValueError("order 1 is generated from the tree model: no insertion model")
+            self.written = tree_model(model, WriterOptions(schema="v2", substitutions=_gauge(model)))
+        else:
+            self.written = _insertion_model(model, insertion_model, order)
         self.other_bookkeeping = frozenset(
             e.name for e in store.entries() if e.bookkeeping not in ("", "B") and e.loop_order < order
         )
@@ -799,14 +982,27 @@ class GammaLoopBackend(LoopBackend):
         self.settings_sha256 = hashlib.sha256(SETTINGS.encode()).hexdigest()
         self.regularization = self.written.data["regularization"]
         self.native = _native_factor(model, self.written.options.native_colour)
+        if order >= 2 and families is None:
+            # the caller's class computer and this back-end must enumerate alike: the run hands ONE families source
+            # to both (a default here could differ from the caller's, and the graphs only one side has would leave
+            # the class sum unrefused; verification of python-line, N1)
+            raise GammaLoopError(
+                f"order {order}: no vertex families handed (the run's families, the same as its class computer's; "
+                "insertion_families(model, store, written, order) gives the forms of the insertion model)"
+            )
         self.families = tuple(families) if families is not None else tuple(store_families(model, store, order))
-        self.line_keys = set(line_keys(graph_propagators(model, store)))
+        self.asked: dict[tuple[str, ...], set] = defaultdict(set)
+        self._vanishing: dict[tuple[str, ...], set] = {}
+        self.propagators = graph_propagators(model, store)
+        self.line_keys = set(line_keys(self.propagators))
+        self._set_class: dict[str, tuple[str, ...]] = {}
         self.values: dict[tuple[str, ...], dict[tuple, list]] = {}
         self.outcomes: dict[tuple[str, ...], dict[tuple, list[DiagramOutcome]]] = {}
         self.class_failures: dict[tuple[str, ...], list[DiagramOutcome]] = {}
         self.elements: dict[tuple[str, ...], dict[tuple, list[dict]]] = {}
         self.numerators: dict[tuple[str, ...], dict[tuple, list[list[dict]]]] = {}
         self._samplers: dict[tuple, list[tuple[Fingerprinter, Samples]]] = {}
+        self._zero_refs: dict[tuple, tuple[PreparedGraph, dict]] = {}
         self.statistics = {
             "diagrams": 0,
             "chunks": 0,
@@ -814,8 +1010,14 @@ class GammaLoopBackend(LoopBackend):
             "stalled": 0,
             "not_ok_diagrams": 0,
             "graphs_without_diagram": 0,
+            "zero_by_evaluator": 0,
+            "zeros_by_evaluator": [],
+            "unknown_graphs": 0,
             "skipped_other_bookkeeping": 0,
             "key_forms": {},
+            "loop_momentum_rule": self.loop_momentum_rule,
+            "fixed_defects": sorted(self.fixed_defects),
+            "exclusions": list(self.exclusions),
         }
 
     def _model_written(self) -> None:
@@ -832,9 +1034,10 @@ class GammaLoopBackend(LoopBackend):
     def cache_id(self) -> str:
         """``GammaLoopBackend:<GAMMALOOP_ID>:<written model sha256, 16>:<settings sha256, 8>:t<TRANSLATOR_VERSION>``
         (module docstring)."""
+        rule = "" if self.loop_momentum_rule is None else f":lmr{int(self.loop_momentum_rule)}"
         return (
             f"GammaLoopBackend:{self.gammaloop_id}:{self.model_sha256[:16]}:{self.settings_sha256[:8]}"
-            f":t{TRANSLATOR_VERSION}"
+            f":t{TRANSLATOR_VERSION}{rule}"
         )
 
     def supports(self, graph: GraphRecord, request: LoopRequest = ONE_LOOP) -> bool:
@@ -898,6 +1101,8 @@ class GammaLoopBackend(LoopBackend):
             why = self._refusal(g, request)
             if why:
                 raise NotImplementedError(f"graph {g.name or g.key}: {why}")
+        for g in graphs:
+            self.asked[tuple(leg.field for leg in g.legs)].add(g.key)
         wanted = {tuple(leg.field for leg in g.legs) for g in graphs}
         todo = [c for c in dict.fromkeys([*sorted(wanted), *(self.batch if wanted - set(self.values) else [])])]
         todo = [c for c in todo if c not in self.values]
@@ -909,19 +1114,113 @@ class GammaLoopBackend(LoopBackend):
             not_ok = self.class_failures.get(fields, []) + [
                 o for o in self.outcomes[fields].get(g.key, []) if o.status != "ok"
             ]
+            if not self.outcomes[fields].get(g.key) and not self.class_failures.get(fields):
+                self.statistics["graphs_without_diagram"] += 1
+                refusal = self._zero_proof(fields, g, model, request)
+                if refusal is not None:
+                    not_ok.append(refusal)
             if not_ok:
                 bad.append((fields, g.name or str(g.key), not_ok))
+        if self.order >= 2:
+            # a generated graph nobody asked for would be left out of the class sum: refused by name (N1)
+            for fields in sorted({tuple(leg.field for leg in g.legs) for g in graphs}):
+                if self.class_failures.get(fields):
+                    continue
+                vanishing = self._vanishing.get(fields, set())
+                unasked = sorted(
+                    (k for k in self.outcomes[fields] if k not in self.asked[fields] and k not in vanishing), key=str
+                )
+                if unasked:
+                    self.statistics["unasked_graphs"] = self.statistics.get("unasked_graphs", 0) + len(unasked)
+                    bad.append(
+                        (
+                            fields,
+                            " ".join(fields),
+                            [
+                                DiagramOutcome(
+                                    str(k),
+                                    "rejected",
+                                    "NotAsked",
+                                    "the generator made diagrams of this graph of the class, which was never asked "
+                                    "for: it would be missing from the class sum (the caller's enumeration differs "
+                                    "from the back-end's; the run must hand the same families to both)",
+                                )
+                                for k in unasked
+                            ],
+                        )
+                    )
         if bad:
             raise IncompleteClass(bad)
         out = []
         for g in graphs:
             fields = tuple(leg.field for leg in g.legs)
             data = self.values[fields].get(g.key, [])
-            if not data and not self.outcomes[fields].get(g.key):
-                self.statistics["graphs_without_diagram"] += 1
             omega = g.superficial_degree(model.fields)
             out.append(PreparedGraph(g, g.loops, omega, 0, data))
         return out
+
+    def _zero_proof(
+        self, fields: tuple[str, ...], graph: GraphRecord, model: Model, request: LoopRequest
+    ) -> DiagramOutcome | None:
+        """A graph of the enumeration of which the generator produced no diagram (a zero of the group factor, such
+        as the W bubble of W H Hdag with the vertex S0:W W H Hdag): never ASSUMED zero. The package's own loop
+        evaluator (:class:`~hepkit_renorm.loops.OneLoopBackend`) evaluates THAT graph on two sample sets in
+        ``D = 6`` and on physically projected samples in ``D = 4``; every key exactly zero: the graph is accepted
+        as zero (no data), recorded once in ``statistics["zeros_by_evaluator"]`` (class, graph, reason, dimensions) and
+        checked again at every :meth:`evaluate` on the run's own samples (a non-zero value there raises
+        :class:`IncompleteClass` with both facts); otherwise the refusal (``NoDiagramNotZero``
+        with both facts, or ``NoDiagram`` when the package has no evaluator of the graph). No switch turns it off."""
+        from .class_results import physical_samples
+        from .loops import OneLoopBackend
+
+        name = graph.name or str(graph.key)
+        if (fields, graph.key) in self._zero_refs:  # shown zero at an earlier preparation of this run
+            return None
+        no_diagram = "the generator produced no diagram of this graph of the package's enumeration"
+        evaluator = OneLoopBackend()
+        if not evaluator.supports(graph, request):
+            return DiagramOutcome(
+                name,
+                "failed",
+                "NoDiagram",
+                f"{no_diagram}, and the package has no evaluator of this {graph.loops}-loop graph to show it zero: "
+                "a zero is never assumed",
+            )
+        ref = evaluator.prepare(graph, model, request)
+        dims, nonzero = [], []
+        for dim, seed, physical in ((6, 101, False), (6, 103, False), (4, 107, True)):
+            fp = Fingerprinter(model, dimension=dim, seed=seed)
+            smp = fp.samples(list(fields), 2, seed)
+            smp = physical_samples(fp, smp) if physical else smp
+            value = evaluator.evaluate(ref, fp, smp)
+            dims.append(f"D={dim}{' physical' if physical else ''} seed {seed}")
+            nonzero += [
+                f"key {rk} at D={dim} seed {seed}"
+                for rk, v in sorted(value.coefficients.items())
+                if np.any(v % fp.field.p)
+            ]
+        if nonzero:
+            self.statistics.setdefault("no_diagram_not_zero", []).append(
+                {"class": list(fields), "graph": name, "nonzero": nonzero}
+            )
+            return DiagramOutcome(
+                name,
+                "failed",
+                "NoDiagramNotZero",
+                f"{no_diagram} (no engine diagram), and the package's evaluator gives a non-zero value: "
+                + "; ".join(nonzero[:6]),
+            )
+        entry = {
+            "class": list(fields),
+            "graph": name,
+            "reason": "no engine diagram; zero by the package's evaluator",
+            "dimensions": dims,
+        }
+        self.statistics["zero_by_evaluator"] += 1
+        self.statistics["zeros_by_evaluator"].append(entry)
+        self._zero_refs[(fields, graph.key)] = (ref, entry)
+        self._note(f"gammaloop: class {' '.join(fields)} graph {name}: {entry['reason']} ({', '.join(dims)})")
+        return None
 
     def _note(self, text: str) -> None:
         if self.log is not None:
@@ -950,10 +1249,15 @@ class GammaLoopBackend(LoopBackend):
         for fields, failures in broken.items():
             self.class_failures[fields] = failures  # no graph of the class can be served
         diagrams: dict[str, _Diagram] = {}
+        unknown_vertex: dict[tuple[str, ...], list[str]] = {}
         for part in (value for (status, value), job in zip(generated, jobs) if status == "ok" and job[0] not in broken):
             for item in part:
                 if item[0] == "skipped":
                     self.statistics["skipped_other_bookkeeping"] += 1
+                    continue
+                if item[0] == "unknown":
+                    _, fields, loops, why = item
+                    unknown_vertex.setdefault(fields, []).append(f"{loops}-loop diagram: {why}")
                     continue
                 fields, particles, comps, key, hedge_leg, edge_momentum, dot, determined, loops, excluded = item
                 digest = hashlib.sha256(
@@ -978,6 +1282,40 @@ class GammaLoopBackend(LoopBackend):
                 )
         self.statistics["diagrams"] += len(diagrams)
         self._note(f"gammaloop: {len(diagrams)} diagrams of {len(classes)} classes ({len(jobs)} component tuples)")
+        # the generated keys against the package's enumeration of the same class (review of gl_adapter, F1, F2): a
+        # diagram of a graph the enumeration does not have would be dropped from the class sum: the class is refused
+        # before any forest call; a diagram of a graph the enumeration says vanishes must translate to zero (below)
+        vanishing: dict[tuple[str, ...], set] = {}
+        for fields in classes:
+            if fields in broken:
+                continue
+            known, zero = self._enumeration_keys(fields)
+            vanishing[fields] = zero
+            self._vanishing[fields] = zero
+            unknown = sorted(gid for gid, d in diagrams.items() if d.fields == fields and d.key not in known | zero)
+            if unknown or fields in unknown_vertex:
+                self.statistics["unknown_graphs"] += len(unknown) + len(unknown_vertex.get(fields, ()))
+                self.class_failures[fields] = [
+                    DiagramOutcome(
+                        " ".join(fields),
+                        "rejected",
+                        "UnknownGraph",
+                        f"{why}: the package's enumeration has no family of that vertex, so the graph would be "
+                        "missing from the class sum (review of gl_adapter F2)",
+                    )
+                    for why in unknown_vertex.get(fields, ())
+                ] + [
+                    DiagramOutcome(
+                        gid,
+                        "rejected",
+                        "UnknownGraph",
+                        f"the generator made a diagram of a graph ({diagrams[gid].loops} loops) that the package's "
+                        "enumeration of the class does not have: it would be missing from the class sum (an insertion "
+                        "model with vertices the enumeration's families lack, review of gl_adapter F2)",
+                    )
+                    for gid in unknown
+                ]
+        diagrams = {gid: d for gid, d in diagrams.items() if d.fields not in self.class_failures}
         outcomes: dict[str, DiagramOutcome] = {}
         for gid, d in diagrams.items():
             if d.excluded:
@@ -1005,6 +1343,43 @@ class GammaLoopBackend(LoopBackend):
             acc = per[d.fields][d.key].setdefault(d.components, {})
             for rk, text in value.items():
                 acc[rk] = (acc.get(rk, Expression.num(0)) + Expression.parse(text)).expand()
+        for fields in classes:
+            nonzero = [
+                key
+                for key, by in per[fields].items()
+                if key in vanishing.get(fields, ()) and any(e != _ZERO for c in by.values() for e in c.values())
+            ]
+            if nonzero:
+                self.class_failures[fields] = [
+                    DiagramOutcome(
+                        str(key),
+                        "rejected",
+                        "VanishingGraphNotZero",
+                        "the package's enumeration says this graph vanishes, the engine's records do not",
+                    )
+                    for key in nonzero
+                ]
+            # a vanishing graph is shown zero by its records only when every one of them is ok and translated: a
+            # timed-out or failed record leaves the zero unverified (verification of python-line, N8)
+            unverified = sorted(
+                {
+                    d.key
+                    for gid, d in diagrams.items()
+                    if d.fields == fields and d.key in vanishing.get(fields, ()) and outcomes[gid].status != "ok"
+                },
+                key=str,
+            )
+            if unverified:
+                self.class_failures[fields] = self.class_failures.get(fields, []) + [
+                    DiagramOutcome(
+                        str(key),
+                        "rejected",
+                        "VanishingGraphUnverified",
+                        "the package's enumeration says this graph vanishes; a record of its diagrams is not ok, so the "
+                        "zero is not shown",
+                    )
+                    for key in unverified
+                ]
         by_class: dict[tuple[str, ...], dict[tuple, list[DiagramOutcome]]] = {c: defaultdict(list) for c in classes}
         for gid, d in sorted(diagrams.items()):
             by_class[d.fields][d.key].append(outcomes[gid])
@@ -1016,6 +1391,15 @@ class GammaLoopBackend(LoopBackend):
                 for key, by in per[fields].items()
             }
 
+    def _enumeration_keys(self, fields: tuple[str, ...]) -> tuple[set, set]:
+        """``(keys, vanishing keys)`` of the package's enumeration of a class at the back-end's order with its
+        families (:func:`~hepkit_renorm.diagrams.enumerate_graphs`)."""
+        insertions = sum(self.model.fields[f].ghost_number for f in fields)
+        enum = enumerate_graphs(
+            self.model, fields, self.families, self.propagators, order=self.order, insertions=insertions
+        )
+        return {t.key for t in enum.topologies}, {t.key for t in enum.vanishing}
+
     def _sets(self, diagrams: Mapping[str, _Diagram]) -> list[tuple[str, list[str]]]:
         """The graph sets (step 3 of the module docstring): ``[(label, ids)]``."""
         groups: dict[tuple[str, ...], list[str]] = defaultdict(list)
@@ -1025,7 +1409,9 @@ class GammaLoopBackend(LoopBackend):
         for _, ids in sorted(groups.items()):
             for k in range(0, len(ids), SET_SIZE):
                 part = ids[k : k + SET_SIZE]
-                out.append(("s" + hashlib.sha256("\n".join(part).encode()).hexdigest()[:16], part))
+                label = "s" + hashlib.sha256("\n".join(part).encode()).hexdigest()[:16]
+                self._set_class[label] = diagrams[part[0]].fields
+                out.append((label, part))
         return out
 
     def _run_forest(self, diagrams: Mapping[str, _Diagram], outcomes: dict[str, DiagramOutcome]) -> dict[str, dict]:
@@ -1117,7 +1503,12 @@ class GammaLoopBackend(LoopBackend):
                     f"import graphs {root / label / 'dots'} -p {label} -i {label}",
                     f"renormalize -p {label} -i {label} --records {records} --symbolic-couplings"
                     + (" --record-level numerators" if self.record_level == "numerators" else "")
-                    + (f" --wall-limit {self.wall_limit:g}" if self.wall_limit is not None else "")
+                    + (
+                        f" --{LOOP_MOMENTUM_RULE_OPTION} {'on' if self.loop_momentum_rule else 'off'}"
+                        if self.loop_momentum_rule is not None
+                        else ""
+                    )
+                    + (f" --wall-limit {limit:g}" if (limit := wall_limit_of(self, self._set_class[label])) else "")
                     + (" --resume" if records.exists() else ""),
                 ]
             rc = run_gammaloop(
@@ -1241,6 +1632,32 @@ class GammaLoopBackend(LoopBackend):
         graph = prepared.graph
         if tuple(leg.labels for leg in samples.legs) != tuple(leg.labels for leg in graph.legs):
             raise ValueError("the samples' leg labels are not those of the graph (standard legs of its class)")
+        fields = tuple(leg.field for leg in graph.legs)
+        if (fields, graph.key) in self._zero_refs:  # no engine diagram: zero by the package's evaluator, here too
+            from .loops import OneLoopBackend
+
+            ref, entry = self._zero_refs[(fields, graph.key)]
+            value = OneLoopBackend().evaluate(ref, fp, samples)
+            nonzero = [f"key {rk}" for rk, v in sorted(value.coefficients.items()) if np.any(v % p)]
+            if nonzero:
+                raise IncompleteClass(
+                    [
+                        (
+                            fields,
+                            entry["graph"],
+                            [
+                                DiagramOutcome(
+                                    entry["graph"],
+                                    "failed",
+                                    "NoDiagramNotZero",
+                                    "no engine diagram, and the package's evaluator gives a non-zero value on the "
+                                    f"run's samples (D={fp.dimension}): {', '.join(nonzero)}",
+                                )
+                            ],
+                        )
+                    ]
+                )
+            return Laurent(prepared.loops, fingerprinter.field, samples.n, {})
         coefficients: dict[tuple[int, int], np.ndarray] = {}
         for comps, per in prepared.data:
             reduced = reduced_samples(self.model, samples, comps)
@@ -1248,6 +1665,64 @@ class GammaLoopBackend(LoopBackend):
                 v = np.asarray(fp.evaluate(expr, reduced), dtype=np.int64) % p
                 coefficients[rk] = (coefficients.get(rk, np.zeros(samples.n, dtype=np.int64)) + v) % p
         return Laurent(prepared.loops, fp.field, samples.n, {rk: v for rk, v in coefficients.items() if np.any(v)})
+
+
+def _insertion_model(model: Model, handed: WrittenModel | str | Path | None, order: int) -> WrittenModel:
+    """The insertion model of order ``order`` handed to the back-end: a :class:`~hepkit_renorm.output.WrittenModel`
+    or the path of its format-2 file (read back with its reverse map); refused by name when absent or of another
+    format."""
+    if handed is None:
+        raise GammaLoopError(
+            f"order {order}: no insertion model was handed to the back-end (the driver writes ONE format-2 insertion "
+            "model per order and hands it; the back-end does not write a second one)"
+        )
+    inner = getattr(handed, "model", None)
+    if isinstance(inner, WrittenModel):  # the driver's InsertionModel (model, path, sha256, order, form)
+        written = inner
+    elif isinstance(handed, WrittenModel):
+        written = handed
+    else:
+        written = WrittenModel.from_json(Path(handed).read_text(), model)
+    form = insertion_model_form(handed, written)
+    if form not in INSERTION_MODEL_FORMS:
+        raise InsertionModelFormError(form, INSERTION_MODEL_FORMS, order)
+    if written.data.get("schema_version") != 2:
+        raise GammaLoopError(
+            f"order {order}: the insertion model is of schema {written.data.get('schema_version')!r}; the binary "
+            "reads FeynKit model format version 2 with split Lorentz spaces"
+        )
+    if written.model is not model and written.model.fields is not model.fields:
+        raise GammaLoopError(f"order {order}: the insertion model was written for another model")
+    return written
+
+
+def wall_limit_classes(
+    model: Model, wall_limits: Mapping[Sequence[str], float | None] | None
+) -> dict[tuple[str, ...], float | None]:
+    """The per-class wall limits keyed by their class in one stated form: the SORTED tuple of its fields (a class is
+    a multiset of legs: ``(X, gh_X)`` and ``(gh_X, X)`` name the same class). Refused by name (:class:`ValueError`):
+    a key with a field the model does not have, a key that is no class of loop graphs (ghost number other than 0
+    or 1, fewer than one leg), two keys of the same class (verification of python-line, N4 / N7)."""
+    out: dict[tuple[str, ...], float | None] = {}
+    for key, value in (wall_limits or {}).items():
+        fields = (key,) if isinstance(key, str) else tuple(key)
+        unknown = [f for f in fields if f not in model.fields]
+        if not fields or unknown:
+            raise ValueError(f"wall limit for class {fields}: fields {unknown} are not fields of the model")
+        ghosts = sum(model.fields[f].ghost_number for f in fields)
+        if ghosts not in (0, 1):
+            raise ValueError(f"wall limit for class {fields}: ghost number {ghosts} (classes have 0 or 1)")
+        norm = tuple(sorted(fields))
+        if norm in out:
+            raise ValueError(f"wall limits: two keys of the class {norm} (one key per class, legs in any order)")
+        out[norm] = value
+    return out
+
+
+def wall_limit_of(backend: GammaLoopBackend, fields: Sequence[str]) -> float | None:
+    """The ``--wall-limit`` of a class: its own (``wall_limits``, the legs in any order) or the back-end's
+    default."""
+    return backend.wall_limits.get(tuple(sorted(fields)), backend.wall_limit)
 
 
 def _short_text(expr: Expression) -> str:
@@ -1262,7 +1737,18 @@ def _gauge(model: Model) -> dict[str, int]:
 
 
 # ---------------------------------------------------------------------------------------------- registration
-FACTORY_CAPABILITIES = Capabilities(max_order=3, bookkeepings=frozenset({"B"}), exact_finite=False)
+def _capabilities(max_order: int, bookkeepings: frozenset[str]) -> Capabilities:
+    """The back-end's capabilities, with ``insertion_model_forms`` (:data:`INSERTION_MODEL_FORMS`) once
+    :class:`~hepkit_renorm.backend.Capabilities` has that field (the driver's branch adds it)."""
+    extra = (
+        {"insertion_model_forms": INSERTION_MODEL_FORMS}
+        if "insertion_model_forms" in getattr(Capabilities, "__dataclass_fields__", {})
+        else {}
+    )
+    return Capabilities(max_order=max_order, bookkeepings=bookkeepings, exact_finite=False, **extra)
+
+
+FACTORY_CAPABILITIES = _capabilities(3, frozenset({"B"}))
 """What the driver's factory declares before any back-end is built (its attribute ``capabilities``; the driver
 refuses an order beyond it before the order-1 step): the binary of gl_cli contract 13 serves graphs of up to three
 loops (capabilities ``max_vacuum_loops`` 3), bookkeeping B* at ``l >= 2`` (A needs exact finite parts), poles only.
@@ -1278,7 +1764,7 @@ def _factory(model: Model, store: OrderStore, order: int, options) -> GammaLoopB
     then served from it). Order ``l >= 2``: each class prepared when the driver asks for it, nothing else (two-loop
     graphs take minutes to hours each)."""
     from .classes import leg_classes
-    from .driver import RunOptionsError
+    from .driver import InsertionModel, RunOptionsError
 
     if options.gammaloop is None:
         raise RunOptionsError("the loop back-end 'gammaloop' needs the GammaLoop binary (--gammaloop <binary>)")
@@ -1286,6 +1772,26 @@ def _factory(model: Model, store: OrderStore, order: int, options) -> GammaLoopB
         raise RunOptionsError("the loop back-end 'gammaloop' serves one family (three families: swap_flavour)")
     classes = [tuple(c.fields) for g in (0, 1) for c in leg_classes(model, g)] if order == 1 else []
     workdir = Path(options.output) / ("gammaloop" if order == 1 else f"gammaloop_order{order}")
+    handed = getattr(options, "insertion_model", None) if order >= 2 else None
+    if order >= 2 and handed is None:
+        raise RunOptionsError(
+            f"order {order}: the loop back-end 'gammaloop' needs the driver's insertion model of the order "
+            "(RunOptions.insertion_model, S/driver_orders/FOR_ADAPTERS.md item 2); it never writes one itself"
+        )
+    if isinstance(handed, InsertionModel):
+        # the driver hands a driver.InsertionModel (its model, path, sha256): the back-end takes its WrittenModel, which
+        # keeps the writer's `written` forms (the antighost vertices of the remainders, F2); a file would lose them
+        handed = handed.model
+    # the driver's class computer of an order l >= 2 takes the run's families (RunOptions.families) when given: the
+    # back-end's enumeration must be the same one (a graph it lacks is refused by name, F1)
+    run_families = getattr(options, "families", None) if order >= 2 else None
+    if order >= 2 and run_families is None:
+        raise RunOptionsError(
+            f"order {order}: the loop back-end 'gammaloop' needs the run's vertex families (RunOptions.families), the "
+            "same source as the driver's class computer, so that both enumerate the same graphs (verification of "
+            "python-line, N1); e.g. insertion_families of the order's insertion model"
+        )
+    families = run_families(model, store, order, options.bookkeeping) if run_families is not None else None
     return GammaLoopBackend(
         model,
         store,
@@ -1295,10 +1801,14 @@ def _factory(model: Model, store: OrderStore, order: int, options) -> GammaLoopB
         processes=options.processes,
         classes=classes,
         log=options.log,
+        insertion_model=handed,
+        wall_limits=getattr(options, "gammaloop_wall_limits", None),
+        families=families,
     )
 
 
 _factory.capabilities = FACTORY_CAPABILITIES  # type: ignore[attr-defined]
+_factory.insertion_model_forms = INSERTION_MODEL_FORMS  # type: ignore[attr-defined]  # FOR_ADAPTERS 11, until Capabilities has it
 
 
 def _register() -> None:
