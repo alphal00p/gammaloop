@@ -815,6 +815,21 @@ impl FactorizedError {
     }
 }
 
+impl crate::rustred_evaluation::p_sweep::CampaignOutcome for FactorizedError {
+    fn into_campaign(self) -> std::result::Result<(String, crate::PSweepCampaign), Self> {
+        match self {
+            Self::PSweepCampaign { context, campaign } => Ok((context, *campaign)),
+            other => Err(other),
+        }
+    }
+    fn from_campaign(context: String, campaign: crate::PSweepCampaign) -> Self {
+        Self::PSweepCampaign {
+            context,
+            campaign: Box::new(campaign),
+        }
+    }
+}
+
 type Result<T> = std::result::Result<T, FactorizedError>;
 
 /// Where a factor sits (for error messages).

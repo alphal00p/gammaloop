@@ -1708,6 +1708,9 @@ fn closure_entry<R: std::borrow::Borrow<FactorizedNumerator>>(
             prefactors.len()
         )));
     }
+    // a campaign of one record is remembered and the other records go on
+    // (p_sweep::Campaigns)
+    let mut campaigns = crate::rustred_evaluation::p_sweep::Campaigns::default();
     let mut out = ClosureValue {
         value: Atom::Zero,
         vakint_value: Atom::Zero,
@@ -1734,7 +1737,11 @@ fn closure_entry<R: std::borrow::Borrow<FactorizedNumerator>>(
         super::check_marked_entry(value, prefactor, vk_symbol!(&settings.epsilon_symbol), None)?;
         super::check_entry_names(value, prefactor, settings)?;
         super::check_data_atoms_catalogue(value, vakint)?;
-        let record = evaluate_validated(vakint, settings, value, spec, prefactor)?;
+        let Some(record) =
+            campaigns.note(evaluate_validated(vakint, settings, value, spec, prefactor))?
+        else {
+            continue;
+        };
         super::backstop::check_result(value, prefactor, settings, &record.value, false)?;
         // each record's value in vakint's notation is returned too (the
         // record's and the sum's `vakint_value`): the same check, in vakint's
@@ -1744,7 +1751,7 @@ fn closure_entry<R: std::borrow::Borrow<FactorizedNumerator>>(
         out.vakint_value += &record.vakint_value;
         out.records.push(record);
     }
-    Ok(out)
+    campaigns.finish(out)
 }
 
 /// ONE closure record, VALIDATED by the caller (its `validate` and the entry

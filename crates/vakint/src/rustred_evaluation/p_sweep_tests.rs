@@ -266,6 +266,72 @@ fn a_request_of_several_loop_counts_names_all_its_packages_at_once() {
     assert_eq!(last_stats().sweeps, 0);
 }
 
+/// A marked input (an `ep` line marker sends it term by term through the
+/// epsilon-raised evaluation) names the packages of all its terms in one
+/// outcome, each once: the units its terms give one by one.
+#[test]
+fn a_marked_input_names_the_packages_of_all_its_terms() {
+    let engine = Vakint::new().unwrap();
+    let terms = [
+        "topo(prop(1,edge(0,1),k(7),0,1)*prop(2,edge(0,1),p(1)-k(7),0,1)*ep(-k(7),1))",
+        "ca*topo(P2L(p(1),1,1,2,1,1))",
+        "cf*topo(P3L_LA(p(1),1,1,1,2,1,1,1,1))",
+    ];
+    let input = parse(&terms.join(" + "));
+    let key = |unit: &PSweepCampaignUnit| (unit.loops, unit.family.clone(), unit.digest.clone());
+    // preconditions: the input evaluates with the sweep off; its terms one by
+    // one write at least two different packages
+    let _ = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            input.as_view(),
+        )
+        .unwrap();
+    let solo = tempfile::tempdir().unwrap();
+    let alone = settings(RustRedPSweepPolicy::Always, 0.0, Some(solo.path()));
+    let mut expected = std::collections::BTreeSet::new();
+    for term in terms {
+        if let Err(error) = engine.evaluate(&alone, parse(term).as_view()) {
+            expected.extend(campaign(error).units.iter().map(key));
+        }
+    }
+    eprintln!("T8A units of the terms one by one: {expected:?}");
+    assert!(expected.len() >= 2, "{expected:?}");
+    let directory = tempfile::tempdir().unwrap();
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let outcome = campaign(engine.evaluate(&settings, input.as_view()).unwrap_err());
+    let named = outcome.units.iter().map(key).collect::<Vec<_>>();
+    assert_eq!(
+        named
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>(),
+        expected,
+        "{outcome}"
+    );
+    assert_eq!(named.len(), expected.len(), "each package once: {outcome}");
+    assert_eq!(outcome.directory, directory.path());
+    for unit in &outcome.units {
+        for file in ["spec.json", "demand.json", "vakint.json"] {
+            assert!(unit.directory.join(file).is_file(), "{file}");
+        }
+    }
+    let packages = std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().path().is_dir())
+        .count();
+    assert_eq!(packages, expected.len());
+    let n = expected.len();
+    assert!(
+        outcome.to_string().starts_with(&format!(
+            "the sweep of {n} p-integral topologies was not run: {n} package(s) without a result in {}",
+            directory.path().display()
+        )),
+        "{outcome}"
+    );
+    assert_eq!(last_stats().sweeps, 0);
+}
+
 /// The loop floor: with `min_loops` 3 only the three-loop unit of a request
 /// with two- and three-loop units is packaged, the two-loop one goes to the
 /// tables; with a floor above every loop count of the request nothing is

@@ -4054,6 +4054,126 @@ fn a_sweep_campaign_at_the_closure_sites_stays_typed() {
     }
 }
 
+/// One closure call over several records names the packages of all of them in
+/// one outcome (each once, the first record's first) with the context of the
+/// first; with the sweep off the same call evaluates.
+#[test]
+fn a_closure_call_names_the_packages_of_all_its_records() {
+    use std::collections::BTreeSet;
+    let vakint = Vakint::new().unwrap();
+    let swept = |mode: RustRedMasterMode, directory: &std::path::Path| {
+        let mut settings = settings();
+        settings.evaluation_order =
+            EvaluationOrder(vec![EvaluationMethod::RustRed(RustRedEvaluationOptions {
+                master_mode: mode,
+            })]);
+        settings.rustred_p_sweep = crate::RustRedPSweepSettings {
+            policy: crate::RustRedPSweepPolicy::Always,
+            cost_limit_core_hours: 0.0,
+            campaign_directory: Some(directory.to_path_buf()),
+            accept_uncertified: false,
+            min_loops: 0,
+        };
+        settings
+    };
+    let key =
+        |unit: &crate::PSweepCampaignUnit| (unit.loops, unit.family.clone(), unit.digest.clone());
+    // precondition: two records that, alone, end in campaigns of different
+    // packages (Symbolic, else Retain)
+    let candidates = [
+        ("l3_root", l3_root()),
+        ("l4_root", l4_root()),
+        ("l2_root", l2_root()),
+    ];
+    let mut found = None;
+    for mode in [RustRedMasterMode::Symbolic, RustRedMasterMode::Retain] {
+        let mut chosen = Vec::new();
+        for (name, record) in &candidates {
+            if chosen.len() == 2 {
+                break;
+            }
+            let solo = tempfile::tempdir().unwrap();
+            let outcome = evaluate_factorized_closure(
+                &vakint,
+                &swept(mode, solo.path()),
+                std::slice::from_ref(record),
+                &[record.prefactor.total()],
+            );
+            let Err(error) = outcome else {
+                eprintln!("T8B {mode:?} {name}: a value");
+                continue;
+            };
+            let Some(campaign) = error.p_sweep_campaign() else {
+                eprintln!("T8B {mode:?} {name}: {error}");
+                continue;
+            };
+            let units = campaign.units.iter().map(key).collect::<Vec<_>>();
+            eprintln!("T8B {mode:?} {name}: {} unit(s) {units:?}", units.len());
+            let set = units.iter().cloned().collect::<BTreeSet<_>>();
+            if chosen
+                .iter()
+                .all(|(_, _, other): &(&str, FactorizedNumerator, BTreeSet<_>)| *other != set)
+            {
+                chosen.push((*name, record.clone(), set));
+            }
+        }
+        if chosen.len() == 2 {
+            found = Some((mode, chosen));
+            break;
+        }
+    }
+    let (mode, chosen) = found.expect("two records that end in campaigns of different packages");
+    let records = [chosen[0].1.clone(), chosen[1].1.clone()];
+    let prefactors = records
+        .iter()
+        .map(|record| record.prefactor.total())
+        .collect::<Vec<_>>();
+    let directory = tempfile::tempdir().unwrap();
+    let error = evaluate_factorized_closure(
+        &vakint,
+        &swept(mode, directory.path()),
+        &records,
+        &prefactors,
+    )
+    .map(|_| ())
+    .expect_err("a campaign");
+    let campaign = error
+        .p_sweep_campaign()
+        .unwrap_or_else(|| panic!("not typed: {error:?}"));
+    let named = campaign.units.iter().map(key).collect::<Vec<_>>();
+    let first = &chosen[0].2;
+    let expected = first.union(&chosen[1].2).cloned().collect::<BTreeSet<_>>();
+    eprintln!(
+        "T8B {mode:?} {} + {}: {} unit(s) named, {} expected",
+        chosen[0].0,
+        chosen[1].0,
+        named.len(),
+        expected.len()
+    );
+    assert_eq!(
+        named.iter().cloned().collect::<BTreeSet<_>>(),
+        expected,
+        "{campaign}"
+    );
+    assert_eq!(named.len(), expected.len(), "each package once: {campaign}");
+    assert!(
+        named[..first.len()].iter().all(|unit| first.contains(unit)),
+        "the first record's packages first: {campaign}"
+    );
+    for unit in &campaign.units {
+        for file in ["spec.json", "demand.json", "vakint.json"] {
+            assert!(unit.directory.join(file).is_file(), "{file}");
+        }
+    }
+    assert_eq!(
+        error.to_string(),
+        format!("evaluation: closure lowering and reduction: {campaign}")
+    );
+    let mut off = swept(mode, directory.path());
+    off.rustred_p_sweep.policy = crate::RustRedPSweepPolicy::Off;
+    evaluate_factorized_closure(&vakint, &off, &records, &prefactors).unwrap();
+}
+
 /// `vakint_input` (public) called DIRECTLY with a marked
 /// value checks the prefactor argument too; unmarked, it does not.
 #[test]

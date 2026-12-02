@@ -61,9 +61,10 @@ pub struct PSweepCampaign {
 }
 
 impl PSweepCampaign {
-    /// Add the packages of `other` (one package once: contexts or batches with
-    /// the same demand share it).
-    pub(crate) fn absorb(&mut self, other: PSweepCampaign) {
+    /// Merges another campaign of the same directory into this one: each package
+    /// once, compared by its directory, appended in order (contexts or batches
+    /// with the same demand share a package).
+    pub fn absorb(&mut self, other: PSweepCampaign) {
         for unit in other.units {
             if !self
                 .units
@@ -81,6 +82,64 @@ impl PSweepCampaign {
             .iter()
             .map(|unit| unit.estimated_core_seconds as f64 / 3600.0)
             .sum()
+    }
+}
+
+/// An error that can be a sweep campaign outcome ([`Campaigns`]).
+pub(crate) trait CampaignOutcome: Sized {
+    /// The campaign with its context text, or the error unchanged.
+    fn into_campaign(self) -> Result<(String, PSweepCampaign), Self>;
+    /// The outcome of `campaign` with this context.
+    fn from_campaign(context: String, campaign: PSweepCampaign) -> Self;
+}
+
+impl CampaignOutcome for VakintError {
+    fn into_campaign(self) -> Result<(String, PSweepCampaign), Self> {
+        match self {
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepCampaign(campaign)) => {
+                Ok((String::new(), *campaign))
+            }
+            other => Err(other),
+        }
+    }
+    fn from_campaign(_: String, campaign: PSweepCampaign) -> Self {
+        RustRedEvaluationError::PSweepCampaign(Box::new(campaign)).into()
+    }
+}
+
+/// The campaign outcomes of the iterations of one loop: an iteration that
+/// ends with a campaign is remembered and the loop goes on, so that one call
+/// names every package it needs ([`Self::finish`]); any other error is
+/// returned at once, as without it. With the sweep off there is no campaign
+/// and every result passes unchanged.
+#[derive(Default)]
+pub(crate) struct Campaigns(Option<(String, PSweepCampaign)>);
+
+impl Campaigns {
+    /// `Some(value)`; `None` for a campaign (remembered: the first context,
+    /// the packages of all in loop order, each once); any other error as it is.
+    pub(crate) fn note<T, E: CampaignOutcome>(
+        &mut self,
+        result: Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        let error = match result {
+            Ok(value) => return Ok(Some(value)),
+            Err(error) => error,
+        };
+        let (context, campaign) = error.into_campaign()?;
+        match &mut self.0 {
+            Some((_, all)) => all.absorb(campaign),
+            None => self.0 = Some((context, campaign)),
+        }
+        Ok(None)
+    }
+
+    /// `value` when no iteration ended with a campaign, else the one campaign.
+    pub(crate) fn finish<T, E: CampaignOutcome>(self, value: T) -> Result<T, E> {
+        match self.0 {
+            None => Ok(value),
+            Some((context, campaign)) => Err(E::from_campaign(context, campaign)),
+        }
     }
 }
 

@@ -419,25 +419,32 @@ impl Vakint {
     ) -> Result<Atom, VakintError> {
         self.validate_settings(settings)?;
         let mut result = Atom::Zero;
+        // a sweep campaign of one term is remembered and the other terms go on:
+        // one outcome names the packages of all (p_sweep::Campaigns)
+        let mut campaigns = crate::rustred_evaluation::p_sweep::Campaigns::default();
         let eps = Atom::var(vk_symbol!(&settings.epsilon_symbol));
         for term in VakintExpression::split_integrals(input)? {
             if has_marker(term.numerator.as_view()) {
                 let marked = collect_markers(&term.numerator, &term.integral)?;
-                result += self.evaluate_observed(
+                if let Some(value) = campaigns.note(self.evaluate_observed(
                     settings,
                     marked.as_view(),
                     observation.as_deref_mut(),
                     progress,
-                )?;
+                ))? {
+                    result += value;
+                }
                 continue;
             }
             if !has_marker(term.integral.as_view()) {
-                result += self.evaluate_observed(
+                if let Some(value) = campaigns.note(self.evaluate_observed(
                     settings,
                     Atom::from(term).as_view(),
                     observation.as_deref_mut(),
                     progress,
-                )?;
+                ))? {
+                    result += value;
+                }
                 continue;
             }
             let Some(EvaluationMethod::RustRed(options)) = settings.evaluation_order.0.first()
@@ -467,12 +474,15 @@ impl Vakint {
                     })]);
                 inner.integral_normalization_factor = LoopNormalizationFactor::GScheme;
                 inner.use_dot_product_notation = true;
-                let retained = self.evaluate_observed(
+                let Some(retained) = campaigns.note(self.evaluate_observed(
                     &inner,
                     (graph.to_atom() * term.numerator).as_view(),
                     observation.as_deref_mut(),
                     progress,
-                )?;
+                ))?
+                else {
+                    continue;
+                };
                 let norm = (settings.get_staged_integral_normalization_factor_atom()?
                     / inner.get_staged_integral_normalization_factor_atom()?)
                 .replace(S.n_loops.to_pattern())
@@ -503,7 +513,7 @@ impl Vakint {
                     self.refinalise_p_retained(&final_settings, retained.as_view(), graph.loops)?;
             }
         }
-        Ok(result)
+        campaigns.finish(result)
     }
 }
 
