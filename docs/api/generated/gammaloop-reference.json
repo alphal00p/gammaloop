@@ -18176,6 +18176,17 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.uv.lorentz_scheme",
+      "value_type": "string",
+      "description": "Dirac scheme of analytically integrated UV subgraphs: `conventional`\nrefuses gamma5 inside them, `bmhv` admits one-loop non-singlet axial insertions.",
+      "required": false,
+      "default": "conventional",
+      "possible_values": [
+        "bmhv",
+        "conventional"
+      ]
+    },
+    {
       "path": "cli.global.generation.uv.on_shell_subtraction_velocity",
       "value_type": "array<string>",
       "description": "Fixed future-directed unit four-velocity of the OS subtraction point,\nwith metric (+---). Exact rational components keep p_OS = mass * velocity\nsymbolic under enclosing Taylor operators; this never follows a loop momentum.",
@@ -19459,6 +19470,38 @@
         "compact",
         "infinite"
       ]
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.enabled",
+      "value_type": "boolean",
+      "description": "Apply the damping factor; disabled leaves local counterterms unchanged.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.multiplier",
+      "value_type": "number",
+      "description": "Positive coefficient `c` of the radial term.",
+      "required": false,
+      "default": 1.0,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.radial_power",
+      "value_type": "integer",
+      "description": "Power `q` of the normalized squared radial displacement `delta_r^2`.",
+      "required": false,
+      "default": 1,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.scale_power",
+      "value_type": "integer",
+      "description": "Power `p` of the normalized soft scale `a`.",
+      "required": false,
+      "default": 4,
+      "possible_values": []
     },
     {
       "path": "runtime.subtraction.local_ct_settings.uv_localisation.dynamic_width",

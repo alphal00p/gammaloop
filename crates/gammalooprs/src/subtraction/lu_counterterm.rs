@@ -5,7 +5,7 @@ use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
 use eyre::{Context, eyre};
 use itertools::Itertools;
-use linnet::half_edge::involution::{EdgeVec, Orientation};
+use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
 use smallvec::{SmallVec, smallvec};
 use spenso::algebra::{algebraic_traits::IsZero, complex::Complex};
 use symbolica::domains::{
@@ -64,7 +64,8 @@ use crate::{
     },
     subtraction::{
         RstarTDependenceEvaluator, RstarTDependenceInput, evaluate_integrated_ct_normalisation,
-        evaluate_integrated_ct_normalisation_dual, evaluate_uv_damper, evaluate_uv_damper_dual,
+        evaluate_integrated_ct_normalisation_dual, evaluate_local_ct_envelopes,
+        evaluate_local_ct_envelopes_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
     utils::{
@@ -1367,6 +1368,11 @@ type CutThresholds = (
     TiVec<RightThresholdId, Esurface>,
 );
 
+pub(crate) type CutSoftPinchEdges = (
+    TiVec<LeftThresholdId, Vec<EdgeIndex>>,
+    TiVec<RightThresholdId, Vec<EdgeIndex>>,
+);
+
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
 pub(crate) struct LUVariantSubspaces {
@@ -1381,6 +1387,8 @@ pub(crate) struct LUVariantSubspaces {
 pub(crate) struct LUCounterTerm {
     pub evaluators: TiVec<CutGroupId, LUCounterTermEvaluators>,
     pub thresholds: TiVec<CutGroupId, CutThresholds>,
+    /// Massless edges whose soft limit pinches each threshold; empty when it cannot become pinched.
+    pub soft_pinch_edges: TiVec<CutGroupId, CutSoftPinchEdges>,
     pub subspaces: TiVec<CutGroupId, (SubspaceData, SubspaceData)>,
     /// Present only when directives require per-variant projected E-surface instances.
     pub variant_subspaces: Option<TiVec<CutGroupId, LUVariantSubspaces>>,
@@ -2020,6 +2028,7 @@ impl LUCounterTerm {
         let additional_params = settings.additional_params::<T>();
 
         let (left_thresholds_typed, right_thresholds_typed) = &self.thresholds[cut_group_id];
+        let (left_soft_pinch_edges, right_soft_pinch_edges) = &self.soft_pinch_edges[cut_group_id];
 
         let left_thresholds = TiVec::from_ref(&left_thresholds_typed.raw);
         let right_thresholds = TiVec::from_ref(&right_thresholds_typed.raw);
@@ -2101,6 +2110,7 @@ impl LUCounterTerm {
             all_lmbs,
             left_subspace,
             left_threshold_subspaces,
+            &left_soft_pinch_edges.raw,
             probe_rotation,
             cut_group_id,
             &shared.left_groups,
@@ -2164,6 +2174,7 @@ impl LUCounterTerm {
             all_lmbs,
             right_subspace,
             right_threshold_subspaces,
+            &right_soft_pinch_edges.raw,
             probe_rotation,
             cut_group_id,
             &shared.right_groups,
@@ -3272,6 +3283,8 @@ struct CounterTermBuilder<'a, T: FloatLike> {
     graph: &'a Graph,
     subspace: &'a SubspaceData,
     threshold_subspaces: Option<&'a [SubspaceData]>,
+    /// Soft-pinch edges of each threshold, indexed like `esurface_collection`.
+    soft_pinch_edges: &'a [Vec<EdgeIndex>],
     all_lmbs: &'a TiVec<LmbIndex, LoopMomentumBasis>,
     settings: &'a RuntimeSettings,
     esurface_collection: &'a EsurfaceCollection,
@@ -3293,6 +3306,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
         all_lmbs: &'a TiVec<LmbIndex, LoopMomentumBasis>,
         subspace: &'a SubspaceData,
         threshold_subspaces: Option<&'a [SubspaceData]>,
+        soft_pinch_edges: &'a [Vec<EdgeIndex>],
         probe_rotation: &'a Rotation,
         cut_group_id: CutGroupId,
         shared_groups: &'a [(Arc<ThresholdSolveGroup<T>>, usize)],
@@ -3308,6 +3322,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
             all_lmbs,
             subspace,
             threshold_subspaces,
+            soft_pinch_edges,
             probe_rotation,
             cut_group_id,
             shared_groups,
@@ -3695,6 +3710,41 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             + &self.esurface_ct_builder.overlap_builder.center
     }
 
+    /// Summed energy of this threshold's soft-pinch edges at the non-dual radial root.
+    ///
+    /// The root depends only on the radial direction, so the scale is constant along the
+    /// radial line. Freezing it also for dual geometries keeps every damped envelope even.
+    fn soft_pinch_scale(&self) -> Option<F<T>> {
+        let builder = self.esurface_ct_builder.overlap_builder.counterterm_builder;
+        if !builder
+            .settings
+            .subtraction
+            .local_ct_settings
+            .soft_pinch_damping
+            .enabled
+        {
+            return None;
+        }
+        let edges = &builder.soft_pinch_edges[self.esurface_ct_builder.esurface_id.0];
+        if edges.is_empty() {
+            return None;
+        }
+        let lmb = self.subspace().get_lmb(builder.all_lmbs);
+        let loop_moms = self.base_rstar_loop_momenta();
+        let external_moms = self
+            .esurface_ct_builder
+            .overlap_builder
+            .transformed_kinematic_point
+            .representative_sample()
+            .external_moms();
+        Some(edges.iter().fold(builder.e_cm.zero(), |scale, edge| {
+            scale
+                + lmb.edge_signatures[*edge]
+                    .compute_three_momentum_from_four(&loop_moms, external_moms)
+                    .norm()
+        }))
+    }
+
     fn truncated_alpha_solution(&self, order: usize) -> HyperDual<F<T>> {
         let dual_solution = self
             .alpha_t_dependence
@@ -3990,31 +4040,26 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 .overlap_builder
                 .counterterm_builder
                 .e_cm;
-            let uv_localisation_settings = &self
-                .esurface_ct_builder
-                .overlap_builder
-                .counterterm_builder
-                .settings
-                .subtraction
-                .local_ct_settings
-                .uv_localisation;
+            let (uv_damp_plus, uv_damp_minus) = evaluate_local_ct_envelopes(
+                &radius,
+                &radius_star,
+                e_cm,
+                &self
+                    .esurface_ct_builder
+                    .overlap_builder
+                    .counterterm_builder
+                    .settings
+                    .subtraction
+                    .local_ct_settings,
+                self.soft_pinch_scale().as_ref(),
+            );
 
             let threshold_params = ThresholdParams {
                 radius: DualOrNot::NonDual(radius.clone()),
                 radius_star: DualOrNot::NonDual(radius_star.clone()),
                 esurface_derivative: DualOrNot::NonDual(esurface_derivative.clone()),
-                uv_damp_plus: DualOrNot::NonDual(evaluate_uv_damper(
-                    &radius,
-                    &radius_star,
-                    e_cm,
-                    uv_localisation_settings,
-                )),
-                uv_damp_minus: DualOrNot::NonDual(evaluate_uv_damper(
-                    &-radius.clone(),
-                    &radius_star,
-                    e_cm,
-                    uv_localisation_settings,
-                )),
+                uv_damp_plus: DualOrNot::NonDual(uv_damp_plus),
+                uv_damp_minus: DualOrNot::NonDual(uv_damp_minus),
                 h_function: DualOrNot::NonDual(evaluate_integrated_ct_normalisation(
                     &radius,
                     &radius_star,
@@ -4062,31 +4107,26 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .overlap_builder
             .counterterm_builder
             .e_cm;
-        let uv_localisation_settings = &self
-            .esurface_ct_builder
-            .overlap_builder
-            .counterterm_builder
-            .settings
-            .subtraction
-            .local_ct_settings
-            .uv_localisation;
+        let (uv_damp_plus, uv_damp_minus) = evaluate_local_ct_envelopes_dual(
+            &geometry.radius,
+            &geometry.radius_star,
+            e_cm,
+            &self
+                .esurface_ct_builder
+                .overlap_builder
+                .counterterm_builder
+                .settings
+                .subtraction
+                .local_ct_settings,
+            self.soft_pinch_scale().as_ref(),
+        );
 
         let threshold_params = ThresholdParams {
             radius: DualOrNot::Dual(geometry.radius.clone()),
             radius_star: DualOrNot::Dual(geometry.radius_star.clone()),
             esurface_derivative: DualOrNot::Dual(geometry.esurface_derivative.clone()),
-            uv_damp_plus: DualOrNot::Dual(evaluate_uv_damper_dual(
-                &geometry.radius,
-                &geometry.radius_star,
-                e_cm,
-                uv_localisation_settings,
-            )),
-            uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
-                &-geometry.radius.clone(),
-                &geometry.radius_star,
-                e_cm,
-                uv_localisation_settings,
-            )),
+            uv_damp_plus: DualOrNot::Dual(uv_damp_plus),
+            uv_damp_minus: DualOrNot::Dual(uv_damp_minus),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
                 &geometry.radius_star,
@@ -4143,31 +4183,26 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .overlap_builder
             .counterterm_builder
             .e_cm;
-        let uv_localisation_settings = &self
-            .esurface_ct_builder
-            .overlap_builder
-            .counterterm_builder
-            .settings
-            .subtraction
-            .local_ct_settings
-            .uv_localisation;
+        let (uv_damp_plus, uv_damp_minus) = evaluate_local_ct_envelopes_dual(
+            &geometry.radius,
+            &geometry.radius_star,
+            e_cm,
+            &self
+                .esurface_ct_builder
+                .overlap_builder
+                .counterterm_builder
+                .settings
+                .subtraction
+                .local_ct_settings,
+            self.soft_pinch_scale().as_ref(),
+        );
 
         let threshold_params = ThresholdParams {
             radius: DualOrNot::Dual(geometry.radius.clone()),
             radius_star: DualOrNot::Dual(geometry.radius_star.clone()),
             esurface_derivative: DualOrNot::Dual(geometry.esurface_derivative.clone()),
-            uv_damp_plus: DualOrNot::Dual(evaluate_uv_damper_dual(
-                &geometry.radius,
-                &geometry.radius_star,
-                e_cm,
-                uv_localisation_settings,
-            )),
-            uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
-                &-geometry.radius.clone(),
-                &geometry.radius_star,
-                e_cm,
-                uv_localisation_settings,
-            )),
+            uv_damp_plus: DualOrNot::Dual(uv_damp_plus),
+            uv_damp_minus: DualOrNot::Dual(uv_damp_minus),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
                 &geometry.radius_star,
@@ -4362,6 +4397,7 @@ mod tests {
         let counterterm = LUCounterTerm {
             evaluators: TiVec::new(),
             thresholds: TiVec::new(),
+            soft_pinch_edges: TiVec::new(),
             subspaces: TiVec::new(),
             variant_subspaces: None,
             metadata_registry: None,

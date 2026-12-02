@@ -4184,7 +4184,8 @@ where
     momentum
 }
 
-#[allow(unused)]
+/// `a^p / (a^p + c * delta_t^(2q))` for `powers = (p, 2q)`: one at `delta_t = 0` and even in
+/// `delta_t`. A vanishing denominator, at a pinched root, takes the `delta_t -> 0` limit one.
 #[inline]
 pub(crate) fn pinch_dampening_function<T: FloatLike>(
     dampening_arg: F<T>,
@@ -4195,7 +4196,29 @@ pub(crate) fn pinch_dampening_function<T: FloatLike>(
     // Make sure the function is even in t-tstar
     assert!(powers.1.is_multiple_of(2));
     let a = dampening_arg.pow(powers.0);
-    &a / (&a + F::<T>::from_f64(multiplier) * delta_t.pow(powers.1))
+    let denominator = &a + F::<T>::from_f64(multiplier) * delta_t.pow(powers.1);
+    if denominator.is_zero() {
+        return a.one();
+    }
+    a / denominator
+}
+
+/// Dual-number variant of [`pinch_dampening_function`] for a constant `dampening_arg`.
+#[inline]
+pub(crate) fn pinch_dampening_function_dual<T: FloatLike>(
+    dampening_arg: &F<T>,
+    delta_t: &HyperDual<F<T>>,
+    powers: (u64, u64),
+    multiplier: f64,
+) -> HyperDual<F<T>> {
+    assert!(powers.1.is_multiple_of(2));
+    let a = new_constant(delta_t, &dampening_arg.pow(powers.0));
+    let multiplier = new_constant(delta_t, &F::<T>::from_f64(multiplier));
+    let denominator = a.clone() + multiplier * delta_t.pow(powers.1);
+    if denominator.values[0].is_zero() {
+        return new_constant(delta_t, &dampening_arg.one());
+    }
+    a / denominator
 }
 
 pub(crate) fn h_dual<T: FloatLike>(

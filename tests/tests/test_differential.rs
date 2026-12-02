@@ -6,11 +6,12 @@ use gammalooprs::{
     observables::{
         AdditionalWeightKey, ContinuousHistogramSettings, CutInfo, DiscreteBinDomainSettings,
         DiscreteHistogramSettings, EntrySelection, Event, EventGroupList, EventProcessingRuntime,
-        FilterQuantity, GenericEventGroupList, HistogramSettings, JetClusteringSettings,
-        JetQuantitySettings, ObservablePhase, ObservableSettings, ObservableSnapshotBundle,
-        ObservableValueTransform, PairQuantity, ParticleQuantitySettings, QuantitiesSettings,
-        QuantityComputation, QuantityComputationSettings, QuantityOrder, QuantityOrdering,
-        QuantitySettings, SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
+        FilterQuantity, ForwardBackwardEstimate, ForwardBackwardSettings, GenericEventGroupList,
+        HistogramSettings, JetClusteringSettings, JetQuantitySettings, ObservablePhase,
+        ObservableSettings, ObservableSnapshotBundle, ObservableValueTransform, PairQuantity,
+        ParticleQuantitySettings, QuantitiesSettings, QuantityComputation,
+        QuantityComputationSettings, QuantityOrder, QuantityOrdering, QuantitySettings,
+        SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
         ValueRangeSelectorSettings,
     },
     settings::RuntimeSettings,
@@ -71,8 +72,9 @@ fn make_multi_event(
                 .into(),
         ),
         cut_info: CutInfo {
+            // The positron moves along +z and the electron along -z.
             particle_pdgs: (
-                Default::default(),
+                vec![-11, 11].into(),
                 outgoing
                     .iter()
                     .map(|(_, _, _, _, pdg)| *pdg)
@@ -1125,5 +1127,132 @@ fn sample_coefficients_preserve_correlations_and_zero_attempts_without_mutating_
         4
     );
     assert_eq!(runtime.snapshot_bundle(), snapshot);
+    Ok(())
+}
+
+/// The signed `afb` quantity keeps `N` and `D` of one sample correlated. With
+/// hand-chosen per-sample hemisphere sums, its estimate must reproduce the
+/// direct sample moments, flip sign about the opposite beam, and agree with an
+/// independent two-bin `CosTheta` histogram.
+#[test]
+fn forward_backward_estimate_keeps_the_sample_covariance_of_its_hemispheres() -> Result<()> {
+    let mut settings = RuntimeSettings {
+        quantities: QuantitiesSettings::default(),
+        observables: BTreeMap::new(),
+        selectors: BTreeMap::new(),
+        ..Default::default()
+    };
+    for (name, beam_pdg) in [("afb_electron", 11), ("afb_positron", -11)] {
+        settings.quantities.insert(
+            name.to_string(),
+            QuantitySettings::ForwardBackward(ForwardBackwardSettings {
+                pdgs: vec![6],
+                beam_pdg,
+            }),
+        );
+        settings.observables.insert(
+            name.to_string(),
+            ObservableSettings {
+                quantity: name.to_string(),
+                selections: vec![],
+                entry_selection: EntrySelection::All,
+                entry_index: 0,
+                value_transform: ObservableValueTransform::Identity,
+                phase: ObservablePhase::Real,
+                misbinning_max_normalized_distance: None,
+                histogram: discrete_histogram(-1, 1),
+            },
+        );
+    }
+    // CosTheta is measured from the second incoming momentum, the electron.
+    settings.quantities.insert(
+        "top_cos_theta".to_string(),
+        QuantitySettings::Particle(ParticleQuantitySettings {
+            pdgs: vec![6],
+            computation: scalar_computation(FilterQuantity::CosThetaP),
+        }),
+    );
+    insert_histogram_observable(
+        &mut settings,
+        "top_hemispheres",
+        "top_cos_theta",
+        -1.0,
+        1.0,
+        2,
+    );
+    let mut runtime = EventProcessingRuntime::from_settings(&settings)?;
+
+    // The electron moves along -z: a top with pz < 0 is forward. The third
+    // sample is one event group with a negative backward counter-event and a
+    // spectator gluon, as an NLO sample can produce.
+    let forward = |weight: f64| make_multi_event(&[(0.8, 0.0, -0.6, 1.0, 6)], (weight, 0.0), []);
+    let backward = |weight: f64| make_multi_event(&[(0.6, 0.0, 0.8, 1.0, 6)], (weight, 0.0), []);
+    let samples = [
+        single_group([forward(2.0)]),
+        single_group([backward(1.0)]),
+        single_group([
+            forward(3.0),
+            backward(-0.5),
+            make_multi_event(&[(0.0, 0.0, 1.0, 1.0, 21)], (7.0, 0.0), []),
+        ]),
+    ];
+    let hemisphere_sums = [(2.0, 0.0), (0.0, 1.0), (3.0, -0.5)];
+    for mut groups in samples {
+        process_all_events(&mut runtime, &mut groups);
+        runtime.accumulate_sample(&groups, &F(1.0))?;
+    }
+    runtime.update_results(0);
+    let snapshot = runtime.snapshot_bundle();
+
+    let n = hemisphere_sums.len() as f64;
+    let numerators = hemisphere_sums.map(|(f, b)| f - b);
+    let denominators = hemisphere_sums.map(|(f, b)| f + b);
+    let mean = |values: &[f64]| values.iter().sum::<f64>() / n;
+    let covariance = |left: &[f64], right: &[f64]| {
+        let (left_mean, right_mean) = (mean(left), mean(right));
+        left.iter()
+            .zip(right)
+            .map(|(l, r)| (l - left_mean) * (r - right_mean))
+            .sum::<f64>()
+            / (n * (n - 1.0))
+    };
+    let expected = ForwardBackwardEstimate {
+        numerator: mean(&numerators),
+        denominator: mean(&denominators),
+        numerator_variance: covariance(&numerators, &numerators),
+        denominator_variance: covariance(&denominators, &denominators),
+        covariance: covariance(&numerators, &denominators),
+    };
+    let electron = snapshot.histograms["afb_electron"].forward_backward_estimate()?;
+    let positron = snapshot.histograms["afb_positron"].forward_backward_estimate()?;
+    for (actual, reference) in [
+        (electron.numerator, expected.numerator),
+        (electron.denominator, expected.denominator),
+        (electron.numerator_variance, expected.numerator_variance),
+        (electron.denominator_variance, expected.denominator_variance),
+        (electron.covariance, expected.covariance),
+        (positron.numerator, -expected.numerator),
+        (positron.denominator, expected.denominator),
+        (positron.numerator_variance, expected.numerator_variance),
+        (positron.covariance, -expected.covariance),
+    ] {
+        assert_close(actual, reference);
+    }
+    assert!(expected.covariance != 0.0);
+    assert_close(electron.asymmetry(), -positron.asymmetry());
+    let uncorrelated = ForwardBackwardEstimate {
+        covariance: 0.0,
+        ..electron
+    };
+    assert!(electron.asymmetry_error() != uncorrelated.asymmetry_error());
+
+    let hemispheres = &snapshot.histograms["top_hemispheres"];
+    let backward_mean = hemispheres.bins[0].average(hemispheres.sample_count);
+    let forward_mean = hemispheres.bins[1].average(hemispheres.sample_count);
+    assert_close(forward_mean - backward_mean, electron.numerator);
+    assert_close(forward_mean + backward_mean, electron.denominator);
+
+    // The hemisphere histogram itself is not a forward-backward layout.
+    assert!(hemispheres.forward_backward_estimate().is_err());
     Ok(())
 }

@@ -1360,6 +1360,18 @@ impl CrossSectionGraphTerm {
             ));
         }
 
+        let soft_pinch_edges = graph
+            .derived_data
+            .threshold_counterterms
+            .iter()
+            .map(|ct_data| {
+                (
+                    ct_data.left_soft_pinch_edges.clone(),
+                    ct_data.right_soft_pinch_edges.clone(),
+                )
+            })
+            .collect();
+
         let rstar_dependence_calculator = graph
             .derived_data
             .cut_group_data
@@ -1471,6 +1483,7 @@ impl CrossSectionGraphTerm {
         let counterterm = LUCounterTerm {
             evaluators: ct_evaluators,
             thresholds,
+            soft_pinch_edges,
             subspaces: graph.derived_data.subspace_data.clone(),
             variant_subspaces,
             metadata_registry,

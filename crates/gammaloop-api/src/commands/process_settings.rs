@@ -4,11 +4,12 @@ use color_eyre::Result;
 use gammalooprs::{
     observables::{
         ContinuousHistogramSettings, CountRangeSelectorSettings, DiscreteRangeSelectorSettings,
-        EntrySelection, FilterQuantity, HistogramSettings, JetClusteringSettings,
-        JetQuantitySettings, ObservablePhase, ObservableSettings, ObservableValueTransform,
-        PairQuantity, ParticleQuantitySettings, QuantityComputation, QuantityComputationSettings,
-        QuantityOrdering, QuantitySettings, SelectorDefinitionSettings, SelectorReduction,
-        SelectorSettings, ValueRangeSelectorSettings,
+        EntrySelection, FilterQuantity, ForwardBackwardSettings, HistogramSettings,
+        JetClusteringSettings, JetQuantitySettings, ObservablePhase, ObservableSettings,
+        ObservableValueTransform, PairQuantity, ParticleQuantitySettings, QuantityComputation,
+        QuantityComputationSettings, QuantityOrdering, QuantitySettings,
+        SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
+        ValueRangeSelectorSettings,
     },
     settings::RuntimeSettings,
 };
@@ -109,7 +110,14 @@ fn quantity_templates() -> &'static [KindedTemplate<QuantitySettings>] {
                 "type",
                 "jet quantity template",
             ),
-            build_kinded_template(QuantitySettings::AFB {}, "type", "afb quantity template"),
+            build_kinded_template(
+                QuantitySettings::ForwardBackward(ForwardBackwardSettings {
+                    pdgs: vec![6],
+                    beam_pdg: 11,
+                }),
+                "type",
+                "afb quantity template",
+            ),
             build_kinded_template(
                 QuantitySettings::Integral {},
                 "type",
@@ -335,7 +343,7 @@ pub(crate) fn quantity_kind(settings: &QuantitySettings) -> &'static str {
     match settings {
         QuantitySettings::Particle(_) => "particle",
         QuantitySettings::Jet(_) => "jet",
-        QuantitySettings::AFB {} => "afb",
+        QuantitySettings::ForwardBackward(_) => "afb",
         QuantitySettings::Integral {} => "integral",
         QuantitySettings::GraphId {} => "graph_id",
         QuantitySettings::GraphGroupId {} => "graph_group_id",
@@ -360,7 +368,10 @@ pub(crate) fn summarize_quantity(settings: &QuantitySettings) -> String {
     match settings {
         QuantitySettings::Particle(settings) => summarize_particle_quantity(settings),
         QuantitySettings::Jet(settings) => summarize_jet_quantity(settings),
-        QuantitySettings::AFB {} => "forward/backward asymmetry".to_string(),
+        QuantitySettings::ForwardBackward(settings) => format!(
+            "forward/backward asymmetry of pdgs={:?} about beam pdg {}",
+            settings.pdgs, settings.beam_pdg
+        ),
         QuantitySettings::Integral {} => "integral weight".to_string(),
         QuantitySettings::GraphId {} => "graph id metadata".to_string(),
         QuantitySettings::GraphGroupId {} => "graph-group id metadata".to_string(),

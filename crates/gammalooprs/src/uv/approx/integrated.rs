@@ -4,7 +4,7 @@ use gammaloop_tracing_filter::debug_instrument;
 use idenso::{
     CookMode, CookSettings,
     color::ColorSimplifySettings,
-    dirac::{AGS, GammaSimplifySettings},
+    dirac::AGS,
     representations::Bispinor,
     tensor::{
         ContractSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor,
@@ -53,6 +53,7 @@ use crate::{
             ForestNodeLike, Rooted, UVCtx,
             local_4d::{FourDSector, Local4dCts},
         },
+        lorentz::LorentzCtx,
         marker::{UvMarker, UvOperation},
         settings::VakintSettings,
         uv_graph::UVE,
@@ -283,7 +284,7 @@ impl Graph {
                     crate::graph::parse::NumeratorInterface::admit(expected.clone(), None)?
                         .try_into_indexed()?;
                 let difference = expected.try_sub(actual)?;
-                Ok(simplify(&difference)?
+                Ok(simplify(&difference, &LorentzCtx::Conventional)?
                     .coefficients_are_zero(spenso::shadowing::TensorCollectFilter::<0>::Tensors)?
                     .is_true())
             })();
@@ -454,6 +455,7 @@ impl Graph {
 
 pub(super) fn simplify(
     integrand: &SymbolicTensor<IndexedStructure>,
+    lorentz: &LorentzCtx,
 ) -> Result<SymbolicTensor<IndexedStructure>> {
     let started = std::time::Instant::now();
     debug_tags!(#uv, #integrated, #diagnostic_stage;
@@ -473,7 +475,7 @@ pub(super) fn simplify(
     // expression only after this carrier has completed native tensor algebra.
     let simplified = integrand
         .simplify_algebra(&idenso::tensor::AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::canonical()),
+            gamma: Some(lorentz.gamma_settings()),
             epsilon: true,
             ..Default::default()
         })?
@@ -529,6 +531,8 @@ type AngularObserver<'a> = dyn Fn(&Atom, &SymbolicTensor<IndexedStructure>) -> R
 pub(crate) struct Integrated<'a> {
     pub vakint: &'a Vakint,
     pub vakint_settings: &'a vakint::VakintSettings,
+    /// The Dirac algebra of the subgraph being integrated, resolved in [`Self::run`].
+    lorentz: LorentzCtx,
     #[cfg(test)]
     angular_observer: Option<&'a AngularObserver<'a>>,
 }
@@ -541,6 +545,11 @@ impl<'a> Integrated<'a> {
     ) -> Self {
         self.angular_observer = Some(observer);
         self
+    }
+
+    /// Integrate with the Dirac algebra `lorentz`; production resolves it per subgraph in `run`.
+    pub(in crate::uv) fn with_lorentz(self, lorentz: LorentzCtx) -> Self {
+        Self { lorentz, ..self }
     }
 }
 
@@ -582,6 +591,7 @@ impl Integrated<'_> {
         Integrated {
             vakint,
             vakint_settings,
+            lorentz: LorentzCtx::Conventional,
             #[cfg(test)]
             angular_observer: None,
         }
@@ -599,6 +609,8 @@ impl Integrated<'_> {
         let graph = ctx.graph;
 
         let n_loops = graph.n_loops(current.subgraph());
+        let lorentz = LorentzCtx::resolve(ctx.settings.lorentz_scheme, graph, current.subgraph())?;
+        let integrator = Self { lorentz, ..*self };
 
         let scheme = current.renormalization_scheme();
         match scheme {
@@ -622,9 +634,10 @@ impl Integrated<'_> {
                         .with(Atom::one());
                     let physical = GS.resolve_os_momenta(&physical);
                     let physical = sector.integration_atom().with_algebra_result(physical)?;
-                    let simplified = simplify(&physical)?;
+                    let physical = lorentz.bar_open_ports(&physical)?;
+                    let simplified = simplify(&physical, &lorentz)?;
                     if !simplified.is_zero() {
-                        let coefficient = self
+                        let coefficient = integrator
                             .integrate(&simplified, sector, ctx, current, given)
                             .wrap_err_with(|| {
                                 format!(
@@ -647,15 +660,23 @@ impl Integrated<'_> {
                 let expansion_depth =
                     usize::try_from(self.vakint_settings.number_of_terms_in_epsilon_expansion)
                         .wrap_err("Vakint epsilon expansion depth must be nonnegative")?;
-                let expanded = series(integrated.expression(), expansion_depth.max(n_loops + 1))?
-                    .map_coeff(|coefficient| {
-                        marker.apply(
-                            UvOperation::Series,
-                            marker_current.subgraph(),
-                            marker_given.subgraph(),
-                            coefficient,
-                        )
-                    });
+                let depth = expansion_depth.max(n_loops + 1);
+                let residue = series(integrated.expression(), depth)?
+                    .terms()
+                    .filter(|(power, _)| *power == -1)
+                    .fold(Atom::Zero, |sum, (_, coefficient)| sum + coefficient);
+                let integrated = integrated
+                    .try_add(&integrated.with_checked_expression(
+                        lorentz.restore_axial_ward_identity(&residue),
+                    )?)?;
+                let expanded = series(integrated.expression(), depth)?.map_coeff(|coefficient| {
+                    marker.apply(
+                        UvOperation::Series,
+                        marker_current.subgraph(),
+                        marker_given.subgraph(),
+                        coefficient,
+                    )
+                });
                 let expansion = expanded.map_coeff(|coefficient| {
                     marker.apply(
                         UvOperation::Truncate,
@@ -703,8 +724,9 @@ impl Integrated<'_> {
         // Vakint's configured per-loop normalization hook. Forest-subtraction
         // signs are folded into the expression at the integrated CT composition
         // sites.
+        let embedded = self.lorentz.embed_loop_momenta(integrand)?;
         let integrand_vakint = to_vakint_integrand(
-            integrand,
+            &embedded,
             graph,
             current.subgraph(),
             given.subgraph(),
@@ -1268,7 +1290,10 @@ impl Integrated<'_> {
         let numerator = Self::restore_numerator(numerator.clone(), topology_order);
         let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let numerator = SymbolicTensor::infer_indexed(cooking.try_cook(numerator.as_view())?)?;
-        let numerator = simplify(&numerator)?;
+        let numerator = simplify(&numerator, &self.lorentz)?;
+        // The BMHV algebra has closed every embedding of the loop momenta;
+        // the barred current ports are now identified with their full ports.
+        let numerator = self.lorentz.project_physical_ports(&numerator)?;
         Self::ensure_resolved_lorentz_contractions(numerator.expression())?;
         let numerator = numerator
             .with_algebra_result(Self::dimensionally_regularized(numerator.expression()))?;
@@ -1406,10 +1431,15 @@ impl Integrated<'_> {
         Ok(())
     }
 
+    /// Continue the scalar dimensions to `d = 4 - 2 epsilon` and the BMHV
+    /// evanescent tag `dh = d - 4 = -2 epsilon`. Lorentz representations keep
+    /// their symbolic dimension.
     fn dimensionally_regularized(numerator: &Atom) -> Atom {
         let minkowski = Minkowski {}.to_symbolic([GS.dim]).get_symbol().unwrap();
         let dimension = Atom::var(GS.dim);
+        let hat_dimension = Atom::var(GS.dim_hat);
         let regulated = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        let regulated_hat = Atom::num(-2) * Atom::var(GS.dim_epsilon);
         numerator.replace_map(|view, _, out| {
             if view.get_symbol() == Some(minkowski) {
                 // A retained open Lorentz basis keeps its representation. All
@@ -1418,6 +1448,8 @@ impl Integrated<'_> {
                 **out = view.to_owned();
             } else if view == dimension.as_view() {
                 **out = regulated.clone();
+            } else if view == hat_dimension.as_view() {
+                **out = regulated_hat.clone();
             }
         })
     }
@@ -2520,6 +2552,7 @@ mod tests {
     use symbolica::symbol;
 
     use crate::{initialisation::test_initialise, utils::symbolica_ext::Q_I};
+    use idenso::dirac::BMHV;
 
     #[test]
     fn integrated_projections_preserve_open_ports_when_a_laurent_part_vanishes() -> Result<()> {
@@ -2635,7 +2668,7 @@ mod tests {
     fn simplify(expression: &Atom) -> Result<Atom> {
         use crate::numerator::{AppliedFeynmanRule, GetSingleAtom};
         let input = AppliedFeynmanRule::new(expression.clone())?;
-        let output = super::simplify(&input.expr)?;
+        let output = super::simplify(&input.expr, &LorentzCtx::Conventional)?;
         Ok(AppliedFeynmanRule::from_tensor(output).get_single_atom()?)
     }
 
@@ -6644,6 +6677,269 @@ mod tests {
         }
         // Run the independent nonzero reference even on the expected-RED base.
         Integrated::ensure_resolved_lorentz_contractions(&cooking.try_cook(word.as_view())?)?;
+        Ok(())
+    }
+
+    /// Run a one-loop tadpole numerator through the analytic bridge of the
+    /// BMHV scheme exactly as `Integrated::integrate` does: bar the open
+    /// Lorentz ports, reduce with the subgraph algebra, embed the split loop
+    /// momenta, project in Vakint's full `d` dimensions and close the
+    /// embeddings with the BMHV algebra. Returns the regularized Vakint
+    /// numerator of `topo(I1L(mUVsq, power))`.
+    fn bmhv_bridge(numerator: &Atom, lorentz: LorentzCtx) -> Result<Atom> {
+        let vakint = crate::utils::vakint()?;
+        let settings = VakintSettings::default().true_settings();
+        let integrated = Integrated::new(vakint, &settings).with_lorentz(lorentz);
+        let source = crate::numerator::AppliedFeynmanRule::new(numerator.clone())?.expr;
+        let barred = lorentz.bar_open_ports(&source)?;
+        let simplified = super::simplify(&barred, &lorentz)?;
+        let embedded = lorentz.embed_loop_momenta(&simplified)?;
+        let mut term = vakint::VakintTerm {
+            integral: vakint::vakint_parse!("topo(I1L(mUVsq,3))").unwrap(),
+            numerator: Integrated::to_vakint_numerator(&embedded)?,
+            vectors: vec![("k".into(), 1)],
+        };
+        term.tensor_reduce(vakint, &settings)?;
+        let resolved = integrated.simplify_projected_numerator(&term.numerator, 0)?;
+        assert!(
+            !resolved.contains_symbol(GS.dim_hat) && !resolved.contains_symbol(BMHV.bar),
+            "the bridge must close every embedding and regularize dh: {resolved}"
+        );
+        Ok(resolved)
+    }
+
+    /// The scalar BMHV facts the bridge relies on, in GammaLoop's symbols:
+    /// `gbar^mu_mu = 4`, `ghat^mu_mu = dh`, `gbar ghat = 0` and `ghat eps = 0`.
+    #[test]
+    fn bmhv_metric_traces_use_the_gammaloop_dimensions() -> Result<()> {
+        test_initialise()?;
+        let lorentz = LorentzCtx::BmhvAxial(LorentzCtx::bmhv_spaces());
+        let bar = Minkowski {}.new_rep(4);
+        let hat = Minkowski {}.new_rep(GS.dim_hat);
+        let index = |n: usize| Atom::var(symbol!(&format!("bmhv_trace_test::i{n}")));
+        let simplify_scalar = |expression: Atom| -> Result<Atom> {
+            let tensor = SymbolicTensor::infer_indexed(expression)?;
+            Ok(super::simplify(&tensor, &lorentz)?.expression().expand())
+        };
+        let trace = |slot: Atom| ETS.metric_literal(&slot, &slot);
+        assert_eq!(
+            simplify_scalar(trace(bar.to_symbolic([index(1)])))?,
+            Atom::num(4)
+        );
+        assert_eq!(
+            simplify_scalar(trace(hat.to_symbolic([index(1)])))?,
+            Atom::var(GS.dim_hat)
+        );
+        // PiBar(mu, x) PiHat(mu, y): the barred and hatted parts of one full
+        // index are orthogonal.
+        let full = Minkowski {}.new_rep(GS.dim);
+        let mixed = function!(
+            BMHV.bar,
+            full.to_symbolic([index(1)]),
+            bar.to_symbolic([index(2)])
+        ) * function!(
+            BMHV.hat,
+            full.to_symbolic([index(1)]),
+            hat.to_symbolic([index(3)])
+        );
+        assert_eq!(simplify_scalar(mixed)?, Atom::Zero);
+        // The Levi-Civita tensor lives on the barred subspace: the hatted
+        // part of one of its full indices annihilates it.
+        let epsilon = function!(
+            *idenso::epsilon::EPSILON_SYMBOL,
+            full.to_symbolic([index(5)]),
+            full.to_symbolic([index(6)]),
+            full.to_symbolic([index(7)]),
+            full.to_symbolic([index(8)])
+        ) * function!(
+            BMHV.hat,
+            full.to_symbolic([index(5)]),
+            hat.to_symbolic([index(9)])
+        );
+        assert_eq!(simplify_scalar(epsilon)?, Atom::Zero);
+        Ok(())
+    }
+
+    /// `<khat^2> = (dh/d) <k^2>` and `<kbar^2> = (4/d) <k^2>` after the full-dimensional
+    /// angular projection, with `d = 4 - 2 eps` and `dh = -2 eps`.
+    #[test]
+    fn bmhv_bridge_projects_subspace_moments_in_the_full_dimension() -> Result<()> {
+        test_initialise()?;
+        let lorentz = LorentzCtx::BmhvAxial(LorentzCtx::bmhv_spaces());
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let d = Atom::num(4) - Atom::num(2) * &epsilon;
+        let k_squared = vakint::symbols::S.dot(
+            function!(vakint::symbols::S.k, 1),
+            function!(vakint::symbols::S.k, 1),
+        );
+        for (space, expected) in [
+            (
+                Minkowski {}.new_rep(GS.dim_hat),
+                Atom::num(-2) * &epsilon / &d,
+            ),
+            (Minkowski {}.new_rep(4), Atom::num(4) / &d),
+        ] {
+            let dimension = space.to_symbolic([]);
+            let k = function!(GS.loop_mom, 1, &dimension);
+            let square = ETS.metric_literal(&k, &k);
+            let resolved = bmhv_bridge(&square, lorentz)?;
+            let ratio = (resolved / &k_squared - &expected).together();
+            assert!(
+                ratio.is_zero(),
+                "dimension {dimension}: <k^2> coefficient differs by {ratio}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A pole multiplying the evanescent tag must leave the exact finite
+    /// remainder `-2`: projecting to four dimensions before the Laurent
+    /// expansion would drop it.
+    #[test]
+    fn bmhv_evanescent_tag_survives_until_the_laurent_expansion() -> Result<()> {
+        test_initialise()?;
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let tagged = Atom::var(GS.dim_hat) / &epsilon;
+        let regularized = Integrated::dimensionally_regularized(&tagged);
+        let source = crate::numerator::AppliedFeynmanRule::new(regularized.clone())?.expr;
+        let integrated = IntegratedCts::from_series(&source, &series(&regularized, 1)?, 4)?;
+        assert!(integrated.physical_pole()?.is_zero());
+        // The counterterm carries minus the finite part, -(-2).
+        assert_eq!(
+            integrated.physical_finite_counterterm()?.expression(),
+            &Atom::num(2)
+        );
+        Ok(())
+    }
+
+    /// The one-loop QCD vertex `gamma^a k gamma^mu Gamma k gamma_a` with a barred
+    /// current reduces to `(2 + dh)^2/d k^2 gamma^mu` for `Gamma = 1` and to
+    /// `(2 - dh)^2/d k^2 gamma^mu gamma5` for `Gamma = gamma5`. The vector part
+    /// agrees with the anticommuting result; the axial part differs by the
+    /// evanescent `-8 dh / d k^2`, which the finite non-singlet `Z_5` restores.
+    #[test]
+    fn bmhv_bridge_reduces_the_axial_and_vector_qcd_vertex_exactly() -> Result<()> {
+        test_initialise()?;
+        let lorentz = LorentzCtx::BmhvAxial(LorentzCtx::bmhv_spaces());
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let bis = Bispinor {}.new_rep(4);
+        let port = |n: usize| Atom::var(symbol!(&format!("bmhv_vertex_test::port{n}")));
+        let dummy = || Aind::new_dummy().to_atom();
+        let (alpha, rho, sigma) = (dummy(), dummy(), dummy());
+        let mu = mink.to_symbolic([port(0)]);
+        let (a, b) = (bis.to_symbolic([port(1)]), bis.to_symbolic([port(2)]));
+        let (c, e, f, g, h) = (
+            bis.to_symbolic([dummy()]),
+            bis.to_symbolic([dummy()]),
+            bis.to_symbolic([dummy()]),
+            bis.to_symbolic([dummy()]),
+            bis.to_symbolic([dummy()]),
+        );
+        let k = |index: &Atom| function!(GS.loop_mom, 1, mink.to_symbolic([index.clone()]));
+        let gamma = |left: &Atom, right: &Atom, index: &Atom| {
+            function!(AGS.gamma, left, right, mink.to_symbolic([index.clone()]))
+        };
+        // The axial insertion sits between f and g; the vector vertex closes f directly.
+        let vertex = |axial: bool| {
+            let (insertion, after) = if axial {
+                (function!(AGS.gamma5, &f, &g), &g)
+            } else {
+                (Atom::one(), &f)
+            };
+            gamma(&a, &c, &alpha)
+                * k(&rho)
+                * function!(AGS.gamma, &c, &e, mink.to_symbolic([rho.clone()]))
+                * function!(AGS.gamma, &e, &f, &mu)
+                * insertion
+                * k(&sigma)
+                * function!(AGS.gamma, after, &h, mink.to_symbolic([sigma.clone()]))
+                * gamma(&h, &b, &alpha)
+        };
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let d = Atom::num(4) - Atom::num(2) * &epsilon;
+        let dh = Atom::num(-2) * &epsilon;
+        let k_squared = vakint::symbols::S.dot(
+            function!(vakint::symbols::S.k, 1),
+            function!(vakint::symbols::S.k, 1),
+        );
+        // Name the one contracted spinor dummy of `gamma^mu gamma5` canonically.
+        let tree_marker = Atom::var(symbol!("bmhv_vertex_test::axial_tree"));
+        let canonical = |atom: &Atom| {
+            let dummy = bis.to_symbolic([Atom::var(W_.x_)]);
+            atom.replace(function!(AGS.gamma, &a, &dummy, &mu) * function!(AGS.gamma5, &dummy, &b))
+                .with(tree_marker.clone())
+        };
+        for (label, axial, tree, coefficient) in [
+            (
+                "vector",
+                false,
+                function!(AGS.gamma, &a, &b, &mu),
+                (Atom::num(2) + &dh).pow(2) / &d,
+            ),
+            (
+                "axial",
+                true,
+                function!(AGS.gamma, &a, &e, &mu) * function!(AGS.gamma5, &e, &b),
+                (Atom::num(2) - &dh).pow(2) / &d,
+            ),
+        ] {
+            let resolved = bmhv_bridge(&vertex(axial), lorentz)?;
+            let expected = Integrated::to_vakint_numerator(
+                &crate::numerator::AppliedFeynmanRule::new(tree)?.expr,
+            )? * &k_squared
+                * &coefficient;
+            let difference = (canonical(&resolved) - canonical(&expected)).expand();
+            assert!(
+                difference.together().is_zero(),
+                "{label}: resolved {resolved}, expected {expected}, difference {difference}"
+            );
+            if !axial {
+                continue;
+            }
+            // Integrate the tadpole. The anticommuting reference has the Dirac
+            // factor (2 + dh)^2 / d of the vector current; the finite non-singlet
+            // restoration of the BMHV result must reproduce it through epsilon^0.
+            let vakint = crate::utils::vakint()?;
+            let settings = VakintSettings::default().true_settings();
+            let evaluate = |numerator: Atom| -> Result<Atom> {
+                let mut term = vakint::VakintTerm {
+                    integral: vakint::vakint_parse!("topo(I1L(mUVsq,3))").unwrap(),
+                    numerator,
+                    vectors: vec![("k".into(), 1)],
+                };
+                term.evaluate_integral(vakint, &settings)?;
+                Ok(term.numerator)
+            };
+            let bmhv = evaluate(resolved.clone())?;
+            let anticommuting =
+                evaluate(&expected / &coefficient * (Atom::num(2) + &dh).pow(2) / &d)?;
+            let residue = series(&bmhv, 1)?
+                .terms()
+                .filter(|(power, _)| *power == -1)
+                .fold(Atom::Zero, |sum, (_, coefficient)| sum + coefficient);
+            let restoration = lorentz.restore_axial_ward_identity(&residue);
+            assert!(!restoration.is_zero(), "the axial vertex has a UV pole");
+            assert!(
+                LorentzCtx::Conventional
+                    .restore_axial_ward_identity(&residue)
+                    .is_zero()
+            );
+            let unrestored = series(&(canonical(&bmhv) - canonical(&anticommuting)), 1)?;
+            assert!(
+                !truncate(&unrestored, true).expand().is_zero(),
+                "BMHV and the anticommuting vertex differ at epsilon^0 before restoration"
+            );
+            let restored = series(
+                &(canonical(&(bmhv + restoration)) - canonical(&anticommuting)),
+                1,
+            )?;
+            for (power, coefficient) in restored.terms() {
+                assert!(
+                    power > 0 || coefficient.expand().together().is_zero(),
+                    "restored BMHV differs from the anticommuting vertex at epsilon^{power}: {coefficient}"
+                );
+            }
+        }
         Ok(())
     }
 }

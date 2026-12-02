@@ -147,7 +147,7 @@ mod tests {
             global::{GammaloopCompileOptions, GenerationSettings, ThresholdSubtractionSettings},
             runtime::{
                 DiscreteGraphSamplingSettings, DiscreteGraphSamplingType,
-                GammaloopTropicalSamplingSettings, SamplingChannelWeight,
+                GammaloopTropicalSamplingSettings, SamplingChannelWeight, SoftPinchDampingSettings,
                 kinematic::{Externals, improvement::PhaseSpaceImprovementSettings},
             },
         },
@@ -711,6 +711,11 @@ mod tests {
     fn test_local_counter_term_settings_serialize_deserialize() {
         use crate::settings::runtime::LocalCounterTermSettings;
         generic_test_settings::<LocalCounterTermSettings>();
+    }
+
+    #[test]
+    fn test_soft_pinch_damping_settings_serialize_deserialize() {
+        generic_test_settings::<SoftPinchDampingSettings>();
     }
 
     #[test]

@@ -24,7 +24,8 @@ mod estimates;
 pub mod events;
 mod sample;
 pub use estimates::{
-    HistogramEstimates, IndependentEstimate, ObservableEstimateError, ObservableEstimates,
+    ForwardBackwardEstimate, HistogramEstimates, IndependentEstimate, ObservableEstimateError,
+    ObservableEstimates,
 };
 
 pub use sample::ObservableAccumulationError;
@@ -582,6 +583,75 @@ impl JetQuantitySettings {
     }
 }
 
+/// Forward-backward asymmetry of selected final-state particles about one
+/// incoming reference beam.
+///
+/// The polar angle `theta_Q` of every selected particle `Q` is measured from
+/// the spatial direction of the incoming particle `beam_pdg`. Each event of
+/// weight `w` fills three discrete bins, see [`HemisphereBin`]: the backward
+/// (`cos theta_Q < 0`) or forward (`cos theta_Q >= 0`) hemisphere with `w`,
+/// and the signed bin with `sign(cos theta_Q) w`. The histogram therefore
+/// needs the discrete domain `explicit_range` with `min = -1` and `max = 1`.
+///
+/// One Monte Carlo sample accumulates `N = F - B` and `D = F + B` from the same
+/// events, so the three per-sample second moments determine the full
+/// covariance of `N` and `D`; see [`HistogramSnapshot::forward_backward_estimate`].
+///
+/// ```
+/// use gammalooprs::observables::{ForwardBackwardSettings, QuantitySettings};
+///
+/// let quantity: QuantitySettings =
+///     serde_json::from_str(r#"{"type": "afb", "pdgs": [6], "beam_pdg": 11}"#)?;
+/// assert_eq!(
+///     quantity,
+///     QuantitySettings::ForwardBackward(ForwardBackwardSettings { pdgs: vec![6], beam_pdg: 11 })
+/// );
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(deny_unknown_fields)]
+pub struct ForwardBackwardSettings {
+    #[schemars(
+        description = "PDG codes of the final-state particles whose polar angle is measured."
+    )]
+    pub pdgs: Vec<isize>,
+    #[schemars(
+        description = "PDG code of the incoming particle whose spatial direction defines theta = 0."
+    )]
+    pub beam_pdg: isize,
+}
+
+/// The discrete bins filled by [`QuantitySettings::ForwardBackward`].
+///
+/// ```
+/// use gammalooprs::observables::HemisphereBin;
+///
+/// assert_eq!(HemisphereBin::Backward.bin_id(), -1);
+/// assert_eq!(HemisphereBin::Signed.bin_id(), 0);
+/// assert_eq!(HemisphereBin::Forward.bin_id(), 1);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum HemisphereBin {
+    /// Unit weight for `cos theta < 0`.
+    Backward,
+    /// Weight `sign(cos theta)`, with `sign(0) = +1`.
+    Signed,
+    /// Unit weight for `cos theta >= 0`.
+    Forward,
+}
+
+impl HemisphereBin {
+    /// The discrete histogram bin identifier of this component.
+    pub const fn bin_id(self) -> isize {
+        match self {
+            Self::Backward => -1,
+            Self::Signed => 0,
+            Self::Forward => 1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
 #[allow(non_snake_case)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -589,7 +659,8 @@ impl JetQuantitySettings {
 pub enum QuantitySettings {
     Particle(ParticleQuantitySettings),
     Jet(JetQuantitySettings),
-    AFB {},
+    #[serde(rename = "afb")]
+    ForwardBackward(ForwardBackwardSettings),
     Integral {},
     GraphId {},
     GraphGroupId {},
@@ -606,7 +677,9 @@ impl QuantitySettings {
             QuantitySettings::Jet(settings) => {
                 Ok(QuantitySettings::Jet(settings.try_normalized()?))
             }
-            QuantitySettings::AFB {} => Ok(QuantitySettings::AFB {}),
+            QuantitySettings::ForwardBackward(settings) => {
+                Ok(QuantitySettings::ForwardBackward(settings.clone()))
+            }
             QuantitySettings::Integral {} => Ok(QuantitySettings::Integral {}),
             QuantitySettings::GraphId {} => Ok(QuantitySettings::GraphId {}),
             QuantitySettings::GraphGroupId {} => Ok(QuantitySettings::GraphGroupId {}),
@@ -1615,34 +1688,50 @@ impl MetadataQuantityDefinition {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-struct ForwardBackwardDefinition;
+#[derive(Debug, Clone)]
+struct ForwardBackwardDefinition {
+    settings: ForwardBackwardSettings,
+}
 
 impl ForwardBackwardDefinition {
     fn process_event<T: FloatLike>(&self, event: &GenericEvent<T>) -> ObservableEntries<T> {
-        let Some(beam) = event.kinematic_configuration.0.get(1).cloned() else {
-            return ObservableEntries::new();
-        };
-
-        let Some(outgoing) = event
-            .cut_info
-            .particle_pdgs
-            .1
+        let (incoming_pdgs, outgoing_pdgs) = &event.cut_info.particle_pdgs;
+        let (incoming, outgoing) = &event.kinematic_configuration;
+        let Some(beam) = incoming_pdgs
             .iter()
-            .copied()
-            .zip(event.kinematic_configuration.1.iter().cloned())
-            .find(|(pdg, _)| (1..=6).contains(pdg))
-            .map(|(_, momentum)| momentum)
+            .zip(incoming)
+            .find_map(|(pdg, momentum)| (*pdg == self.settings.beam_pdg).then_some(momentum))
         else {
             return ObservableEntries::new();
         };
-
-        let beam_spatial = beam.spatial.clone();
-        let outgoing_spatial = outgoing.spatial.clone();
-        smallvec![ObservableEntry::unit_continuous(
-            beam_spatial.clone() * outgoing_spatial.clone()
-                / (beam_spatial.norm() * outgoing_spatial.norm()),
-        )]
+        let mut entries = ObservableEntries::new();
+        for (_, momentum) in outgoing_pdgs
+            .iter()
+            .zip(outgoing)
+            .filter(|(pdg, _)| self.settings.pdgs.contains(pdg))
+        {
+            let Some(cos_theta) = FilterQuantity::CosThetaP.project_momentum(momentum, Some(beam))
+            else {
+                continue;
+            };
+            let forward = cos_theta >= cos_theta.zero();
+            let hemisphere = if forward {
+                HemisphereBin::Forward
+            } else {
+                HemisphereBin::Backward
+            };
+            let unit = unit_complex(&cos_theta);
+            let signed = if forward { unit.clone() } else { -unit.clone() };
+            entries.push(ObservableEntry {
+                coordinate: ObservableCoordinate::Discrete(hemisphere.bin_id()),
+                weight_modifier: unit,
+            });
+            entries.push(ObservableEntry {
+                coordinate: ObservableCoordinate::Discrete(HemisphereBin::Signed.bin_id()),
+                weight_modifier: signed,
+            });
+        }
+        entries
     }
 }
 
@@ -1667,8 +1756,10 @@ impl ObservableDefinition {
             QuantitySettings::Jet(settings) => ObservableDefinition::ObjectQuantity(
                 ObjectQuantityDefinition::jet(settings, clustering_registry, model)?,
             ),
-            QuantitySettings::AFB {} => {
-                ObservableDefinition::ForwardBackward(ForwardBackwardDefinition)
+            QuantitySettings::ForwardBackward(settings) => {
+                ObservableDefinition::ForwardBackward(ForwardBackwardDefinition {
+                    settings: settings.clone(),
+                })
             }
             QuantitySettings::Integral {} => ObservableDefinition::Integral(IntegralDefinition),
             QuantitySettings::GraphId {} => {
@@ -1717,18 +1808,18 @@ impl ObservableDefinition {
             ObservableDefinition::ObjectQuantity(definition) => {
                 definition.supports_misbinning_mitigation()
             }
-            ObservableDefinition::Integral(_) | ObservableDefinition::Metadata(_) => false,
-            ObservableDefinition::ForwardBackward(_) => true,
+            ObservableDefinition::Integral(_)
+            | ObservableDefinition::Metadata(_)
+            | ObservableDefinition::ForwardBackward(_) => false,
         }
     }
 
     fn coordinate_kind(&self) -> ObservableCoordinateKind {
         match self {
-            ObservableDefinition::Integral(_) | ObservableDefinition::Metadata(_) => {
-                ObservableCoordinateKind::Discrete
-            }
+            ObservableDefinition::Integral(_)
+            | ObservableDefinition::Metadata(_)
+            | ObservableDefinition::ForwardBackward(_) => ObservableCoordinateKind::Discrete,
             ObservableDefinition::ObjectQuantity(definition) => definition.coordinate_kind(),
-            ObservableDefinition::ForwardBackward(_) => ObservableCoordinateKind::Continuous,
         }
     }
 }

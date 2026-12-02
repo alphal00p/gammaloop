@@ -1589,7 +1589,13 @@ Current built-in quantities include:
 
 - `particle` with `computation = scalar | count | pair`
 - `jet` with `computation = scalar | count | pair`
-- `afb`
+- `afb`, the forward-backward asymmetry of the final-state `pdgs` about
+  the incoming `beam_pdg`. It fills the discrete bins `-1` (backward), `1`
+  (forward, `cos theta >= 0`) and `0` (signed, `sign(cos theta)` times the
+  weight) of an `explicit_range` histogram from `-1` to `1`. Because one
+  sample fills all three bins, their raw second moments give the covariance
+  of the signed numerator and the total; `HistogramSnapshot::forward_backward_estimate`
+  returns the correlated ratio estimate.
 - `integral`
 - `graph_id`
 - `graph_group_id`

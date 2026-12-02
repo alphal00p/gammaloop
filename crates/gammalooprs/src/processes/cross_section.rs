@@ -187,6 +187,9 @@ pub struct LUCounterTermData {
     pub right_variant_ids: TiVec<RightThresholdId, ThresholdCountertermVariantId>,
     pub left_subspaces: TiVec<LeftThresholdId, SubspaceData>,
     pub right_subspaces: TiVec<RightThresholdId, SubspaceData>,
+    /// Union of the eligible associations' soft-pinch edges for each threshold variant.
+    pub left_soft_pinch_edges: TiVec<LeftThresholdId, Vec<EdgeIndex>>,
+    pub right_soft_pinch_edges: TiVec<RightThresholdId, Vec<EdgeIndex>>,
     pub integrands: BTreeMap<RepresentationMode, LUCounterTermIntegrands>,
 }
 
@@ -270,6 +273,9 @@ pub struct ThresholdCountertermAssociation {
     pub esurface_id: EsurfaceID,
     pub cut_boundary_edges: Vec<EdgeIndex>,
     pub threshold_boundary_edges: Vec<EdgeIndex>,
+    /// Massless edges strictly inside the sandwich between the cut and the threshold. With
+    /// mass-matched boundaries, a pinch of this association requires all of them to be soft.
+    pub soft_pinch_edges: Vec<EdgeIndex>,
     pub invariant_bound_is_applicable: bool,
 }
 
@@ -512,6 +518,7 @@ struct PhysicalThresholdCountertermDraft {
     side: ThresholdCountertermSide,
     esurface_id: EsurfaceID,
     threshold_edges: Vec<EdgeIndex>,
+    soft_pinch_edges: Vec<EdgeIndex>,
     raised_threshold_id: RaisedEsurfaceId,
     raised_esurface_group: RaisedEsurfaceGroup,
     variants: Vec<ResolvedThresholdCountertermDraft>,
@@ -3051,6 +3058,13 @@ impl CrossSectionGraph {
         let (cut_boundary_edges, cut_bound_is_applicable) = boundary_edges(cut);
         let (threshold_boundary_edges, threshold_bound_is_applicable) =
             boundary_edges(&threshold_candidate.cut);
+        let soft_pinch_edges = self
+            .graph
+            .iter_edges_of(sandwich)
+            .filter(|(pair, _, edge)| pair.is_paired() && matches!(edge.data.mass, EdgeMass::Zero))
+            .map(|(_, edge_id, _)| edge_id)
+            .sorted()
+            .collect();
 
         ThresholdCountertermAssociation {
             topological_threshold_id: threshold_candidate.topological_threshold_id,
@@ -3060,6 +3074,7 @@ impl CrossSectionGraph {
 
             cut_boundary_edges,
             threshold_boundary_edges,
+            soft_pinch_edges,
             invariant_bound_is_applicable: cut_bound_is_applicable && threshold_bound_is_applicable,
         }
     }
@@ -3804,6 +3819,7 @@ impl CrossSectionGraph {
                     side,
                     esurface_id: association.esurface_id,
                     threshold_edges,
+                    soft_pinch_edges: association.soft_pinch_edges.clone(),
                     raised_threshold_id,
                     raised_esurface_group: threshold_raised_data.raised_groups[raised_threshold_id]
                         .clone(),
@@ -4028,6 +4044,13 @@ impl CrossSectionGraph {
                                 != legacy_subspace.parent_lmb_index(),
                             eligible: is_eligible(resolved_variant.status),
                             origin: resolved_variant.origin,
+                            soft_pinch_edges: if resolved_variant.status
+                                == ThresholdCountertermStatus::CanBecomePinched
+                            {
+                                draft.soft_pinch_edges.clone()
+                            } else {
+                                Vec::new()
+                            },
                         }
                     })
                     .sorted_by_key(|association| {
@@ -4329,6 +4352,19 @@ impl CrossSectionGraph {
                     .iter()
                     .map(|variant_id| resolved.variants[*variant_id].subspace.clone())
                     .collect();
+                let soft_pinch_edges = |variant_id: &ThresholdCountertermVariantId| {
+                    resolved.variants[*variant_id]
+                        .associations
+                        .iter()
+                        .filter(|association| association.eligible)
+                        .flat_map(|association| association.soft_pinch_edges.iter().copied())
+                        .sorted()
+                        .dedup()
+                        .collect_vec()
+                };
+                let left_soft_pinch_edges = left_variant_ids.iter().map(soft_pinch_edges).collect();
+                let right_soft_pinch_edges =
+                    right_variant_ids.iter().map(soft_pinch_edges).collect();
 
                 let mut left_atoms = TiVec::<LeftThresholdId, _>::new();
                 let mut right_atoms = TiVec::<RightThresholdId, _>::new();
@@ -4389,6 +4425,8 @@ impl CrossSectionGraph {
                     right_variant_ids,
                     left_subspaces,
                     right_subspaces,
+                    left_soft_pinch_edges,
+                    right_soft_pinch_edges,
                     integrands: BTreeMap::from([(
                         representation,
                         LUCounterTermIntegrands {
@@ -4952,6 +4990,7 @@ mod tests {
             threshold_boundary_edges: (0..threshold_boundary_size)
                 .map(|index| EdgeIndex::from(cut_boundary_size + index))
                 .collect(),
+            soft_pinch_edges: Vec::new(),
             invariant_bound_is_applicable: true,
         }
     }
@@ -5834,6 +5873,7 @@ mod tests {
             esurface_id: super::EsurfaceID(0),
             cut_boundary_edges: vec![EdgeIndex::from(4)],
             threshold_boundary_edges: vec![EdgeIndex::from(2)],
+            soft_pinch_edges: Vec::new(),
             invariant_bound_is_applicable: true,
         };
         assert_eq!(

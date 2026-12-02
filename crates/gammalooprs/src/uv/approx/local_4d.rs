@@ -8,7 +8,6 @@ use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::debug_instrument;
 use idenso::{
     CookMode, CookSettings,
-    dirac::AGS,
     tensor::{ContractSettings, SymbolicTensor},
 };
 
@@ -33,11 +32,12 @@ use crate::{
     debug_tags,
     graph::{FourDDenominator, Graph, LMBext, LoopMomentumBasis},
     momentum::sample::LoopIndex,
-    numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt, ufo::UFO},
+    numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt},
     utils::{GS, W_},
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, integrated::IntegratedCts},
+        lorentz::LorentzCtx,
         marker::{UvMarker, UvOperation},
         uv_graph::UVE,
     },
@@ -3134,36 +3134,9 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
         | ApproximationType::IR
         | ApproximationType::OS => {
             if ctx.settings.generate_integrated {
-                // Inspect the original UV-subgraph factors before multiplication,
-                // zero-sector pruning, or Dirac simplification can hide gamma5
-                // pairs. Chiral projectors contain gamma5 implicitly. Cograph
-                // factors and external-state projectors are outside this integral.
-                let forbidden = [
-                    AGS.gamma5, AGS.projm, AGS.projp, UFO.gamma5, UFO.projm, UFO.projp,
-                ];
-                let edges = ctx
-                    .graph
-                    .underlying
-                    .iter_edges_of(current.subgraph())
-                    .filter(|(pair, _, _)| pair.is_paired())
-                    .map(|(_, edge, data)| ("edge", edge.0, &data.data.num.value));
-                let vertices = ctx
-                    .graph
-                    .underlying
-                    .iter_nodes_of(current.subgraph())
-                    .map(|(vertex, _, data)| ("vertex", vertex.0, &data.num.value));
-                for (kind, index, numerator) in edges.chain(vertices) {
-                    if let Some(symbol) = forbidden
-                        .iter()
-                        .find(|symbol| numerator.expression().contains_symbol(**symbol))
-                    {
-                        return Err(eyre!(
-                            "Cannot analytically integrate UV subgraph {} of graph '{}': {kind} {index} contains {symbol}. Gamma5 and chiral projectors are unsupported in d-dimensional analytic UV numerator algebra; no gamma5 prescription is implemented.",
-                            current.subgraph().string_label(),
-                            ctx.graph.name,
-                        ));
-                    }
-                }
+                // Refuse an unqualified chiral subgraph before any local work;
+                // the analytic addback is the only scheme-dependent step.
+                LorentzCtx::resolve(ctx.settings.lorentz_scheme, ctx.graph, current.subgraph())?;
             }
             let marker = UvMarker::new(ctx.settings);
             let reduced_subgraph = current.reduced_subgraph(given);
@@ -3503,8 +3476,11 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
 mod tests {
     use super::*;
     use crate::graph::parse::NumeratorInterface;
+    use crate::numerator::ufo::UFO;
     use crate::utils;
     use crate::uv::approx::integrated::Integrated;
+    use crate::uv::lorentz::{BmhvRefusal, LorentzError, UvLorentzScheme};
+    use idenso::dirac::AGS;
 
     #[test]
     fn boosted_projector_is_left_multiplication_in_explicit_weyl_components() -> Result<()> {
@@ -10190,6 +10166,56 @@ mod tests {
                 }
             }
         }
+
+        // The single chiral vertex of this scalar one-loop subgraph has a
+        // current leaving it, but BMHV qualifies only a fermion line with a
+        // vector exchange (the real Z vertex is admitted in the NLO acceptance).
+        // A chiral propagator is refused before that.
+        let bmhv = UVgenerationSettings {
+            lorentz_scheme: UvLorentzScheme::Bmhv,
+            ..settings.clone()
+        };
+        current.spinney.renormalization_scheme = ApproximationType::MUV;
+        graph.underlying[vertex].num.value = AppliedFeynmanRule::new(open.clone())?.expr;
+        let refusal = run(&graph, &current, &bmhv).unwrap_err();
+        assert!(
+            matches!(
+                refusal.downcast_ref::<LorentzError>(),
+                Some(LorentzError::UnsupportedBmhvInsertion {
+                    reason: BmhvRefusal::NonVectorExchange,
+                    ..
+                })
+            ),
+            "{refusal}"
+        );
+        graph.underlying[vertex].num.value = AppliedFeynmanRule::new(Atom::one())?.expr;
+        graph.underlying[EdgeIndex(1)].num.value = AppliedFeynmanRule::new(open.clone())?.expr;
+        let refusal = run(&graph, &current, &bmhv).unwrap_err();
+        assert!(
+            matches!(
+                refusal.downcast_ref::<LorentzError>(),
+                Some(LorentzError::UnsupportedBmhvInsertion {
+                    reason: BmhvRefusal::ChiralPropagator,
+                    ..
+                })
+            ),
+            "{refusal}"
+        );
+        graph.underlying[EdgeIndex(1)].num.value = AppliedFeynmanRule::new(Atom::one())?.expr;
+        // Both chiral vertices of the two-loop union are refused as multiloop.
+        let union = current.subgraph().clone().union(&sibling);
+        let multiloop = LorentzCtx::resolve(UvLorentzScheme::Bmhv, &graph, &union);
+        assert!(multiloop.is_ok());
+        graph.underlying[vertex].num.value = AppliedFeynmanRule::new(open.clone())?.expr;
+        assert_eq!(
+            LorentzCtx::resolve(UvLorentzScheme::Bmhv, &graph, &union),
+            Err(LorentzError::UnsupportedBmhvInsertion {
+                subgraph: union.string_label(),
+                graph: graph.name.clone(),
+                reason: BmhvRefusal::Multiloop(2),
+            })
+        );
+        graph.underlying[vertex].num.value = AppliedFeynmanRule::new(Atom::one())?.expr;
 
         current.spinney.renormalization_scheme = ApproximationType::PolePart;
         let expected = run(&graph, &current, &settings)?;

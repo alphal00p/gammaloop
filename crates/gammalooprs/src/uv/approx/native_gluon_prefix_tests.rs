@@ -12,6 +12,7 @@ use crate::{
             local_4d::{FourDTerm, Full4dCts, Local4dCts, uv_limit},
         },
         hedge_poset::OwnedForestNode,
+        lorentz::LorentzCtx,
         settings::RenormalizationPrescriptionSettings,
     },
 };
@@ -210,11 +211,12 @@ impl QcdMassReference {
                     physical_finite.with_checked_expression(Atom::Zero)?,
                     |sum, sector| sum.try_add(&sector.atom),
                 )?;
-                let reduced = super::super::simplify(&finite.try_sub(
-                    &physical_finite.with_checked_expression(
+                let reduced = super::super::simplify(
+                    &finite.try_sub(&physical_finite.with_checked_expression(
                         physical_finite.expression() * Atom::var(GS.integrated_loop_scale).pow(4),
-                    )?,
-                )?)?;
+                    )?)?,
+                    &LorentzCtx::Conventional,
+                )?;
                 Self::certify_finite_tagged_rows_zero(
                     "the frozen finite insertion owns one consumed loop measure",
                     reduced.with_checked_expression(
@@ -248,9 +250,12 @@ impl QcdMassReference {
                 let difference = full_integral
                     .try_add(&finite)?
                     .try_sub(&integrated.physical_pole()?)?;
-                let reduced = super::super::simplify(&difference.with_checked_expression(
-                    super::super::series(difference.expression(), 1)?.to_atom(),
-                )?)?;
+                let reduced = super::super::simplify(
+                    &difference.with_checked_expression(
+                        super::super::series(difference.expression(), 1)?.to_atom(),
+                    )?,
+                    &LorentzCtx::Conventional,
+                )?;
                 Self::certify_finite_tagged_rows_zero(
                     "local integral plus actual completion through epsilon one",
                     reduced.with_checked_expression(
@@ -354,6 +359,7 @@ impl QcdMassReference {
                                 ),
                         )?
                         .expr,
+                        &LorentzCtx::Conventional,
                     )?;
                     Self::certify_finite_tagged_rows_zero(
                         "cograph full polynomial retains its power and prescription",
@@ -511,6 +517,7 @@ impl QcdMassReference {
                     .try_sub(&expected_child.with_checked_expression(
                         expected_child.expression().replace_multiple(&routing),
                     )?)?,
+                &LorentzCtx::Conventional,
             )?;
             Self::certify_finite_tagged_rows_zero(
                 "actual open gluon pole with native crown and closed-loop sign",
@@ -863,7 +870,8 @@ impl QcdMassReference {
             // four-port boundary; do not infer a scalar interface for D03.
             let expected =
                 aligned.with_checked_expression(cooking.try_cook(reconstructed.as_view())?)?;
-            let reduced = super::super::simplify(&aligned.try_sub(&expected)?)?;
+            let reduced =
+                super::super::simplify(&aligned.try_sub(&expected)?, &LorentzCtx::Conventional)?;
             Self::certify_finite_tagged_rows_zero(
                 "actual individual gauge pole reconstructs from A and B",
                 reduced
@@ -954,7 +962,7 @@ impl QcdMassReference {
         let expected = sum.with_checked_expression(
             cooking.try_cook((&expected_a * (&q_squared * &metric - &qq) * &color).as_view())?,
         )?;
-        let reduced = super::super::simplify(&sum.try_sub(&expected)?)?;
+        let reduced = super::super::simplify(&sum.try_sub(&expected)?, &LorentzCtx::Conventional)?;
         Self::certify_finite_tagged_rows_zero(
             "grouped native pure-gauge field pole is transverse",
             reduced.with_checked_expression(reduced.expression().to_cof_dimension_invariants())?,
@@ -997,7 +1005,8 @@ fn longitudinal_gluon_mass_trace_has_only_an_odd_vacuum_remainder() -> Result<()
     let spin_index = spin.to_symbolic([Atom::var(symbol!("gluon_ward::spin_index"))]);
     assert_eq!(
         super::super::simplify(
-            &AppliedFeynmanRule::new(function!(ETS.metric, &spin_index, &spin_index))?.expr
+            &AppliedFeynmanRule::new(function!(ETS.metric, &spin_index, &spin_index))?.expr,
+            &LorentzCtx::Conventional
         )?
         .expression(),
         &Atom::num(4),
@@ -1042,15 +1051,30 @@ fn longitudinal_gluon_mass_trace_has_only_an_odd_vacuum_remainder() -> Result<()
         gamma(&q_vec),
         gamma(&q_vec)
     );
-    assert!(super::super::simplify(&AppliedFeynmanRule::new(odd_p.clone())?.expr)?.is_zero());
-    assert!(super::super::simplify(&AppliedFeynmanRule::new(odd_k.clone())?.expr)?.is_zero());
+    assert!(
+        super::super::simplify(
+            &AppliedFeynmanRule::new(odd_p.clone())?.expr,
+            &LorentzCtx::Conventional
+        )?
+        .is_zero()
+    );
+    assert!(
+        super::super::simplify(
+            &AppliedFeynmanRule::new(odd_k.clone())?.expr,
+            &LorentzCtx::Conventional
+        )?
+        .is_zero()
+    );
     let spectator = function!(
         symbol!("gluon_ward::spectator"; Scalar),
         Atom::var(symbol!("gluon_ward::spectator_argument"; Scalar))
     )
     .pow(7);
     let source = &spectator * (&four + &odd_p + &odd_k + &two) / Atom::num(4);
-    let traced = super::super::simplify(&AppliedFeynmanRule::new(source)?.expr)?;
+    let traced = super::super::simplify(
+        &AppliedFeynmanRule::new(source)?.expr,
+        &LorentzCtx::Conventional,
+    )?;
     assert!(
         traced
             .expression()

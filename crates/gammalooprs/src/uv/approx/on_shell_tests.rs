@@ -8,7 +8,7 @@ use crate::{
     model::{InputParamCard, ModelGammaLoopExt},
     utils::{FUN_LIB, TENSORLIB},
     uv::{
-        Spinney, UVgenerationSettings, hedge_poset::OwnedForestNode,
+        Spinney, UVgenerationSettings, hedge_poset::OwnedForestNode, lorentz::LorentzCtx,
         overlap_numerators::NumeratorJetCache,
     },
 };
@@ -465,7 +465,7 @@ fn symbolic_spin_reduction_preserves_os_phase_order_and_scalar_factors() -> Resu
         }
         // The production analytic boundary retains its canonical policy.
         let source = NumeratorInterface::admit(original.clone(), None)?.try_into_indexed()?;
-        let analytic = crate::uv::approx::integrated::simplify(&source)?;
+        let analytic = crate::uv::approx::integrated::simplify(&source, &LorentzCtx::Conventional)?;
         let analytic = NumeratorInterface::export(&analytic).0;
         assert!(
             tensors
@@ -475,6 +475,7 @@ fn symbolic_spin_reduction_preserves_os_phase_order_and_scalar_factors() -> Resu
         assert_eq!(
             NumeratorInterface::export(&crate::uv::approx::integrated::simplify(
                 &NumeratorInterface::admit(&spectator * &original, None)?.try_into_indexed()?,
+                &LorentzCtx::Conventional
             )?)
             .0,
             &spectator * analytic
@@ -1300,9 +1301,10 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
         let difference = numerator.try_sub(&expected_tensor)?;
         let difference = difference
             .with_checked_expression(difference.expression().to_cof_dimension_invariants())?;
-        let normalized_tensor = integrated::simplify(&difference).wrap_err_with(|| {
-            format!("{name}: independent d-dimensional bare numerator comparison")
-        })?;
+        let normalized_tensor = integrated::simplify(&difference, &LorentzCtx::Conventional)
+            .wrap_err_with(|| {
+                format!("{name}: independent d-dimensional bare numerator comparison")
+            })?;
         // Canonical Clifford reduction may retain a factored scalar expression
         // such as -d+(d-2)+2 around a complete color/spin word. Certify only
         // those scalar coefficients, keeping the tensor word and d untouched.

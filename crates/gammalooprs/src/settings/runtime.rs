@@ -2634,6 +2634,46 @@ pub struct LocalCounterTermSettings {
     /// Widths and override controls for ultraviolet-counterterm localization dampers.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub uv_localisation: UVLocalisationSettings,
+    /// Soft-pinch damping of local counterterms for thresholds that can become pinched.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub soft_pinch_damping: SoftPinchDampingSettings,
+}
+
+/// Damps a local threshold counterterm by `a^p / (a^p + c * (delta_r^2)^q)` near a soft pinch.
+///
+/// Applies only to thresholds classified as able to become pinched, whose pinch requires
+/// massless edges inside the cut/threshold sandwich to become soft. `a` is their summed
+/// energy at the radial root and `delta_r = r - r_star`, both divided by `E_cm`. Since `a` is
+/// constant along the radial line, the factor is even in `delta_r` and one at the pole: the
+/// local counterterm still cancels the pole and integrates to zero in principal value, so the
+/// unchanged integrated counterterm keeps the subtraction exact.
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SoftPinchDampingSettings {
+    /// Apply the damping factor; disabled leaves local counterterms unchanged.
+    #[serde(skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    /// Power `p` of the normalized soft scale `a`.
+    #[serde(skip_serializing_if = "is_u64::<4>")]
+    pub scale_power: u64,
+    /// Power `q` of the normalized squared radial displacement `delta_r^2`.
+    #[serde(skip_serializing_if = "is_u64::<1>")]
+    pub radial_power: u64,
+    /// Positive coefficient `c` of the radial term.
+    #[serde(skip_serializing_if = "is_float::<1>")]
+    pub multiplier: f64,
+}
+
+impl Default for SoftPinchDampingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            scale_power: 4,
+            radial_power: 1,
+            multiplier: 1.0,
+        }
+    }
 }
 
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]

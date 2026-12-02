@@ -1,6 +1,7 @@
 //! Exact native QCD mass projections and independent integrated reference checks.
 use crate::numerator::aind::Aind;
 use crate::utils::GS;
+use crate::uv::lorentz::LorentzCtx;
 use crate::{
     model::{InputParamCard, ModelGammaLoopExt},
     numerator::symbolica_ext::NumeratorAtomExt,
@@ -561,7 +562,7 @@ fn native_finite_scalar_certificate_preserves_captured_d09_laurent_recomposition
     );
     let word = AppliedFeynmanRule::new(metric.clone())?.expr;
     ensure!(word.rank() == 2);
-    let trace = super::simplify(&word.clone().multiply(word)?)?;
+    let trace = super::simplify(&word.clone().multiply(word)?, &LorentzCtx::Conventional)?;
     ensure!(trace.is_scalar());
     ensure!((trace.expression() - Atom::num(4)).is_zero());
 
@@ -2994,7 +2995,7 @@ impl QcdMassReference {
             );
             let difference = dotted.with_checked_expression(&actual - &expected)?;
             ensure!(
-                super::simplify(&difference)?.is_zero(),
+                super::simplify(&difference, &LorentzCtx::Conventional)?.is_zero(),
                 "actual native vertex proper prefix differs from the independent one-loop mass density"
             );
             // The independent one-loop integral is retained through epsilon^1:
@@ -3539,8 +3540,10 @@ impl QcdMassReference {
         );
         // Phi(I)=1 in this original unit-mass projector normalization, for
         // generic p: the odd gamma trace is zero and Tr_spin,color(I)=4 Nc.
-        let unit_trace =
-            super::simplify(&projector.clone().multiply(transposed_identity.clone())?)?;
+        let unit_trace = super::simplify(
+            &projector.clone().multiply(transposed_identity.clone())?,
+            &LorentzCtx::Conventional,
+        )?;
         ensure!(unit_trace.is_scalar());
         Self::certify_finite_tagged_rows_zero(
             "independent unit matrix projector calibration",
@@ -3628,12 +3631,18 @@ impl QcdMassReference {
         let aligned_template = align(&routed_template)?;
         Self::certify_finite_tagged_rows_zero(
             "native kinetic templates have the same generic-p open frame",
-            super::simplify(&aligned_template.try_sub(common_template)?)?,
+            super::simplify(
+                &aligned_template.try_sub(common_template)?,
+                &LorentzCtx::Conventional,
+            )?,
         )?;
         let aligned_identity = align(&transposed_identity)?;
         Self::certify_finite_tagged_rows_zero(
             "native unit matrices have the same generic-p open frame",
-            super::simplify(&aligned_identity.try_sub(common_identity)?)?,
+            super::simplify(
+                &aligned_identity.try_sub(common_identity)?,
+                &LorentzCtx::Conventional,
+            )?,
         )?;
 
         // Expose only compact vector arguments, retaining chain/trace factors.
@@ -3699,7 +3708,7 @@ impl QcdMassReference {
         let reconstructed = scaled.with_checked_expression(&constant + &tau * &linear)?;
         Self::certify_finite_tagged_rows_zero(
             "complete external-affine overall pole reconstruction",
-            super::simplify(&scaled.try_sub(&reconstructed)?)?,
+            super::simplify(&scaled.try_sub(&reconstructed)?, &LorentzCtx::Conventional)?,
         )?;
         let linear = pole.with_checked_expression(linear)?;
         let linear = linear.with_checked_expression(route(linear.expression()))?;
@@ -4513,7 +4522,10 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
         .with_checked_expression(&normalization * &w2 * kinetic_template.expression())?;
     QcdMassReference::certify_finite_tagged_rows_zero(
         "complete generic-p native two-loop MS field pole",
-        super::simplify(&kinetic_sum.try_sub(&expected_kinetic)?)?,
+        super::simplify(
+            &kinetic_sum.try_sub(&expected_kinetic)?,
+            &LorentzCtx::Conventional,
+        )?,
     )?;
     // Independent hybrid Lagrangian: Gamma_CT2=i*a^2[w2*pslash-(w2+K2)*m].
     // The separately local O branch owns -i*a^2*K2*m, hence the analytic
@@ -4527,13 +4539,19 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
     )?;
     QcdMassReference::certify_finite_tagged_rows_zero(
         "complete generic-p native two-loop analytic constant pole",
-        super::simplify(&constant_sum.try_sub(&expected_constant)?)?,
+        super::simplify(
+            &constant_sum.try_sub(&expected_constant)?,
+            &LorentzCtx::Conventional,
+        )?,
     )?;
     let full_pole = kinetic_sum.try_add(&constant_sum)?;
     let full_expected = expected_kinetic.try_add(&expected_constant)?;
     QcdMassReference::certify_finite_tagged_rows_zero(
         "complete generic-p native two-loop fieldlike analytic pole",
-        super::simplify(&full_pole.try_sub(&full_expected)?)?,
+        super::simplify(
+            &full_pole.try_sub(&full_expected)?,
+            &LorentzCtx::Conventional,
+        )?,
     )?;
     let wrong_constant = expected_constant.with_checked_expression(
         expected_constant.expression()
@@ -4541,7 +4559,7 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
     )?;
     let error = QcdMassReference::certify_finite_tagged_rows_zero(
         "wrong independent analytic constant pole",
-        super::simplify(&constant_sum.try_sub(&wrong_constant)?)?,
+        super::simplify(&constant_sum.try_sub(&wrong_constant)?, &LorentzCtx::Conventional)?,
     ).expect_err("the complete open-matrix field certificate must reject a nonzero constant-mass perturbation");
     ensure!(
         error
@@ -4558,7 +4576,7 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
             .with_checked_expression(&normalization * wrong * kinetic_template.expression())?;
         let error = QcdMassReference::certify_finite_tagged_rows_zero(
             "wrong independent field-pole convention",
-            super::simplify(&kinetic_sum.try_sub(&wrong)?)?,
+            super::simplify(&kinetic_sum.try_sub(&wrong)?, &LorentzCtx::Conventional)?,
         )
         .expect_err("independently nonzero field-pole shifts must be rejected");
         ensure!(
@@ -4589,7 +4607,7 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
     let matched_only = temporal.try_sub(&kinetic_template)?;
     let error = QcdMassReference::certify_finite_tagged_rows_zero(
         "generic-p matched-only field perturbation",
-        super::simplify(&matched_only)?,
+        super::simplify(&matched_only, &LorentzCtx::Conventional)?,
     )
     .expect_err("the generic-p field certificate must see the matched-only perturbation");
     ensure!(
@@ -4614,7 +4632,7 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
     ))?;
     QcdMassReference::certify_finite_tagged_rows_zero(
         "the same nonzero generic field perturbation vanishes at matched rest",
-        super::simplify(&at_rest)?,
+        super::simplify(&at_rest, &LorentzCtx::Conventional)?,
     )?;
     crate::debug_tags!(#uv, #integrated, #summary;
         stage = "native_two_loop_msbar_field_pole", overall_inputs = completed.len(),

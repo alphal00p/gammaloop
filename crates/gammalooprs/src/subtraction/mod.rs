@@ -31,7 +31,8 @@ use crate::{
     },
     processes::EvaluatorSettings,
     settings::runtime::{
-        IntegratedCounterTermRange, IntegratedCounterTermSettings, UVLocalisationSettings,
+        IntegratedCounterTermRange, IntegratedCounterTermSettings, LocalCounterTermSettings,
+        SoftPinchDampingSettings, UVLocalisationSettings,
     },
     utils::{
         self, F, FloatLike, GS,
@@ -115,6 +116,76 @@ fn evaluate_uv_damper_dual<T: FloatLike>(
         exponent -= delta_r_sq / gap;
     }
     exponent.exp()
+}
+
+/// Local threshold-counterterm envelopes at `r` and at its negative-radius mirror `-r`.
+///
+/// Both are the UV localisation damper, multiplied by the soft-pinch damper when `soft_scale`
+/// is given. The latter is evaluated at the radial root and is therefore shared by both points:
+/// the combined envelope stays an even function of the signed displacement from `r_star` on the
+/// full line, so the mirror pair keeps its zero principal-value integral.
+fn evaluate_local_ct_envelopes<T: FloatLike>(
+    radius: &F<T>,
+    radius_star: &F<T>,
+    e_cm: &F<T>,
+    settings: &LocalCounterTermSettings,
+    soft_scale: Option<&F<T>>,
+) -> (F<T>, F<T>) {
+    let mirror_radius = -radius.clone();
+    [radius, &mirror_radius]
+        .map(|radius| {
+            let uv_damper =
+                evaluate_uv_damper(radius, radius_star, e_cm, &settings.uv_localisation);
+            match soft_scale {
+                Some(soft_scale) => {
+                    let soft_pinch_damping = &settings.soft_pinch_damping;
+                    uv_damper
+                        * utils::pinch_dampening_function(
+                            soft_scale / e_cm,
+                            (radius - radius_star) / e_cm,
+                            soft_pinch_damping_powers(soft_pinch_damping),
+                            soft_pinch_damping.multiplier,
+                        )
+                }
+                None => uv_damper,
+            }
+        })
+        .into()
+}
+
+fn evaluate_local_ct_envelopes_dual<T: FloatLike>(
+    radius: &HyperDual<F<T>>,
+    radius_star: &HyperDual<F<T>>,
+    e_cm: &F<T>,
+    settings: &LocalCounterTermSettings,
+    soft_scale: Option<&F<T>>,
+) -> (HyperDual<F<T>>, HyperDual<F<T>>) {
+    let mirror_radius = -radius.clone();
+    let inverse_e_cm = new_constant(radius, &e_cm.inv());
+    [radius, &mirror_radius]
+        .map(|radius| {
+            let uv_damper =
+                evaluate_uv_damper_dual(radius, radius_star, e_cm, &settings.uv_localisation);
+            match soft_scale {
+                Some(soft_scale) => {
+                    let soft_pinch_damping = &settings.soft_pinch_damping;
+                    uv_damper
+                        * utils::pinch_dampening_function_dual(
+                            &(soft_scale / e_cm),
+                            &((radius.clone() - radius_star.clone()) * inverse_e_cm.clone()),
+                            soft_pinch_damping_powers(soft_pinch_damping),
+                            soft_pinch_damping.multiplier,
+                        )
+                }
+                None => uv_damper,
+            }
+        })
+        .into()
+}
+
+/// `(p, 2q)`: the radial exponent is even by construction.
+fn soft_pinch_damping_powers(settings: &SoftPinchDampingSettings) -> (u64, u64) {
+    (settings.scale_power, 2 * settings.radial_power)
 }
 
 fn evaluate_integrated_ct_normalisation<T: FloatLike>(
@@ -549,6 +620,104 @@ mod tests {
             for (actual, expected) in actual.values.iter().zip(expected) {
                 assert!((actual.0 - expected).abs() < 2.0e-13 * expected.abs().max(1.0));
             }
+        }
+    }
+
+    #[test]
+    fn soft_pinch_damped_envelopes_keep_the_pole_and_a_zero_principal_value() {
+        let settings = LocalCounterTermSettings {
+            soft_pinch_damping: SoftPinchDampingSettings {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let e_cm = F(400.0_f64);
+        let radius_star = F(60.0_f64);
+        // The helper pairs `r` with its mirror `-r`; together they cover the signed radial line.
+        let full_line = |x: f64, soft_scale: f64| {
+            let (plus, minus) = evaluate_local_ct_envelopes(
+                &F(x.abs()),
+                &radius_star,
+                &e_cm,
+                &settings,
+                Some(&F(soft_scale)),
+            );
+            if x >= 0.0 { plus.0 } else { minus.0 }
+        };
+        let uv_damper =
+            |x: f64| evaluate_uv_damper(&F(x), &radius_star, &e_cm, &settings.uv_localisation).0;
+
+        for soft_scale in [40.0, 1.0e-2] {
+            // The damper is one at the pole, so the full residue is still subtracted there.
+            assert_eq!(full_line(radius_star.0, soft_scale), 1.0);
+            // Evenness about `r_star` on the full line, including displacements that cross onto
+            // the mirror branch, is the zero principal-value invariant of the local counterterm.
+            for delta in [1.0e-3, 0.5, 30.0, 90.0, 250.0] {
+                let above = full_line(radius_star.0 + delta, soft_scale);
+                let below = full_line(radius_star.0 - delta, soft_scale);
+                assert!((above - below).abs() <= 1.0e-12 * above.abs());
+                assert!(above <= uv_damper(radius_star.0 + delta));
+            }
+        }
+
+        // Along a soft ray `a ~ lambda`, `delta_r ~ lambda`, the default `a^4 / (a^4 + delta_r^2)`
+        // vanishes like `lambda^2`, turning a `lambda^-3` counterterm remainder into `lambda^-1`.
+        let along_soft_ray = |lambda: f64| {
+            full_line(radius_star.0 + 0.3 * lambda * e_cm.0, 0.5 * lambda * e_cm.0)
+                / uv_damper(radius_star.0 + 0.3 * lambda * e_cm.0)
+        };
+        for lambda in [1.0e-2, 1.0e-3] {
+            let ratio = along_soft_ray(lambda) / along_soft_ray(0.1 * lambda);
+            assert!((ratio - 100.0).abs() < 1.0, "soft-ray ratio {ratio}");
+        }
+        assert_eq!(
+            evaluate_local_ct_envelopes(&F(70.0), &radius_star, &e_cm, &settings, None),
+            (F(uv_damper(70.0)), F(uv_damper(-70.0)))
+        );
+    }
+
+    #[test]
+    fn soft_pinch_damped_dual_envelopes_match_their_scalar_values_and_slopes() {
+        let settings = LocalCounterTermSettings {
+            soft_pinch_damping: SoftPinchDampingSettings {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let e_cm = F(400.0_f64);
+        let radius_star = F(60.0_f64);
+        let soft_scale = F(25.0_f64);
+        let shape = HyperDual::new(simple_n_deriv_shape(1));
+        let dual_star = new_from_values(&shape, &[radius_star, F(0.0)]);
+        let scalar = |radius: f64| {
+            evaluate_local_ct_envelopes(
+                &F(radius),
+                &radius_star,
+                &e_cm,
+                &settings,
+                Some(&soft_scale),
+            )
+        };
+        for radius in [60.0, 61.5, 75.0] {
+            let dual_radius = new_from_values(&shape, &[F(radius), F(1.0)]);
+            let (plus, minus) = evaluate_local_ct_envelopes_dual(
+                &dual_radius,
+                &dual_star,
+                &e_cm,
+                &settings,
+                Some(&soft_scale),
+            );
+            let (scalar_plus, scalar_minus) = scalar(radius);
+            assert!((plus.values[0].0 - scalar_plus.0).abs() <= 1.0e-15);
+            assert!((minus.values[0].0 - scalar_minus.0).abs() <= 1.0e-15);
+            let step = 1.0e-6;
+            let slope = (scalar(radius + step).0.0 - scalar(radius - step).0.0) / (2.0 * step);
+            assert!(
+                (plus.values[1].0 - slope).abs() <= 1.0e-7,
+                "{radius}: {slope}"
+            );
         }
     }
 

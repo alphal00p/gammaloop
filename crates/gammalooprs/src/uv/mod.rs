@@ -512,6 +512,7 @@ pub(crate) fn is_not_paired(pair: &HedgePair) -> bool {
 }
 
 pub mod hedge_poset;
+pub mod lorentz;
 mod marker;
 mod orchestrator;
 #[cfg(test)]

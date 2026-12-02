@@ -113,7 +113,41 @@ The required backend depth includes epsilon poles in numerator coefficients and 
 
 When integrated counterterms are enabled, the shared UV entry inspects the
 source payloads of the retained edge and vertex tensors of the current UV
-subgraph before simplification. Gamma5 and chiral projectors are rejected with graph, subgraph and source context, including gamma5 pairs that could subsequently cancel. A dimensional gamma5 prescription is not implemented. Gamma5 belonging only to the cograph or an external-state projector is outside this check.
+subgraph before simplification. The setting `uv.lorentz_scheme` decides how a
+chiral factor there is continued to `d` dimensions; the local counterterms are
+evaluated in four dimensions under every scheme. Gamma5 belonging only to the
+cograph or an external-state projector is outside this check.
+
+- `conventional` (the default) rejects gamma5 and chiral projectors with
+  graph, subgraph and source context, including gamma5 pairs that could
+  subsequently cancel.
+- `bmhv` admits one recognized insertion: a one-loop subgraph whose only
+  chiral factor is a single vertex with a current leaving the subgraph, on a
+  fermion line with a vector-boson exchange, such as the QCD vertex correction
+  of a `Z f f~` coupling. Multiloop, chiral-propagator, several-insertion,
+  singlet (closed fermion loop) and non-vector-exchange subgraphs are refused
+  with typed errors. Subgraphs without chiral factors keep the conventional
+  algebra.
+
+For an admitted subgraph the analytic addback runs Idenso's BMHV algebra with
+full dimension `d` and hatted dimension `dh`. The open Lorentz ports are barred
+(four-dimensional) through `PiBar` embeddings, while loop momenta and internal
+lines stay full. After the BMHV reduction, the barred and hatted loop-momentum
+components are written through their full components and the embedding tensors,
+so the Vakint tensor projection runs in `d` dimensions. The BMHV algebra then
+closes the embeddings into `gbar`, `ghat` and the evanescent tag `dh`, the
+barred ports are identified with their original ports, and only then are
+`d = 4 - 2 epsilon` and `dh = -2 epsilon` substituted before the Laurent
+expansion. A pole multiplying `dh` therefore leaves its finite remainder.
+
+The renormalized non-singlet axial current carries the finite factor
+`Z_5 = 1 - 4 C_F alpha_s/(4 pi)`, restoring the anticommuting Ward identity.
+For the admitted vertex the axial part of the integrated counterterm's
+`1/epsilon` residue is `C_F alpha_s/(4 pi)` times the tree insertion in Feynman
+gauge, so the restoration adds `-4` times that axial residue. The BMHV Dirac
+factor `(2 - dh)^2` of the axial vertex differs from the anticommuting
+`(2 + dh)^2` by `-8 dh`; after restoration the axial vertex agrees with the
+anticommuting result through `epsilon^0`, while the vector part is unchanged.
 
 The generation setting `uv.project_integrated_uv_cts_onto_tensor_integrals` defaults to `true`. It selects Vakint's universal tensor kernels and isolated scalar coefficients; `false` supplies the complete numerator to the selected tensor backend. This choice is independent of backend selection: the native FeynKit tensor reducer is the default, while AlphaLoop uses FORM. Scalar-master evaluation has its own backend policy. After tensor reduction, both projection modes use the same scalar coefficient kernel, retaining loop-independent factors outside the analytic backend and restoring them before final Laurent projection. Distinct denominator topologies remain separate; both projection modes use the same GammaLoop dimensional-algebra boundaries and conservative forest epsilon depth. Positive epsilon prefactors do not reduce that depth, and final truncation removes any excess orders.
 

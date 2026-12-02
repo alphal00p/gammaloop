@@ -256,6 +256,9 @@ pub struct GammaloopSymbols {
     pub dot: Symbol,
     pub external_mom: Symbol,
     pub dim: Symbol,
+    /// The `(d - 4)`-dimensional evanescent subspace dimension `dh` of the
+    /// BMHV scheme; see `uv::lorentz`.
+    pub dim_hat: Symbol,
     pub coeff: Symbol,
 
     pub localizing_integrand: Symbol,
@@ -802,6 +805,7 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     vbar: feynkit_graph::symbols::vbar(),
     dot: symbol!("dot"),
     dim: feynkit_graph::symbols::dimension(),
+    dim_hat: symbol!("dim_hat"),
     v: feynkit_graph::symbols::v(),
     u: feynkit_graph::symbols::u(),
     emr_mom: feynkit_graph::symbols::momentum(),
