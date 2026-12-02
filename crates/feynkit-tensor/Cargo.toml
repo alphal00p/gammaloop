@@ -22,5 +22,5 @@ feynkit-model = { workspace = true }
 
 [features]
 default = ["native"]
-native = ["feynkit-graph/native", "idenso/native", "spenso/native"]
+native = ["feynkit-graph/default", "idenso/default", "spenso/default"]
 wasm = ["feynkit-graph/wasm", "idenso/wasm", "spenso/wasm"]

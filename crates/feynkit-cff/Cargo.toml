@@ -26,5 +26,5 @@ serde_json = { workspace = true }
 
 [features]
 default = ["native"]
-native = ["feynkit-graph/native"]
+native = ["feynkit-graph/default"]
 wasm = ["feynkit-graph/wasm"]

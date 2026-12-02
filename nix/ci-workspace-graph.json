@@ -373,7 +373,7 @@
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
       "idenso": [
-        "native"
+        "default"
       ],
       "linnet": [
         "bincode",
@@ -381,7 +381,7 @@
         "symbolica"
       ],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ],
       "three-dimensional-reps": [
@@ -399,7 +399,7 @@
       "idenso": [],
       "linnet": [],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ],
       "three-dimensional-reps": [
@@ -412,7 +412,7 @@
       "gammaloop-tracing-filter-macros": [],
       "gammaloop-workspace-hack": [],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ]
     },
@@ -431,7 +431,7 @@
       "gammaloop-workspace-hack": [],
       "idenso": [
         "bincode",
-        "native"
+        "default"
       ],
       "linnet": [
         "bincode",
@@ -443,11 +443,11 @@
         "symbolica"
       ],
       "spenso-hep-lib": [
-        "native"
+        "default"
       ],
       "symbolica-notation": [],
       "symbolica-utils": [
-        "native"
+        "default"
       ],
       "three-dimensional-reps": [
         "json_schema"
@@ -1584,9 +1584,7 @@
       "feynkit-model": [],
       "feynkit-tensor": [],
       "feynkit-ufo": [],
-      "gammaloop-api": [
-        "cli"
-      ],
+      "gammaloop-api": [],
       "gammalooprs": [],
       "idenso": [
         "bincode",
@@ -1602,7 +1600,7 @@
         "symbolica"
       ],
       "spenso-hep-lib": [
-        "native"
+        "default"
       ],
       "spenso-macros": [],
       "vakint": []
@@ -1748,7 +1746,7 @@
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
       "idenso": [
-        "native"
+        "default"
       ],
       "linnet": [
         "bincode",
@@ -1756,7 +1754,7 @@
         "symbolica"
       ],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ],
       "three-dimensional-reps": [
@@ -1774,7 +1772,7 @@
       "idenso": [],
       "linnet": [],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ],
       "three-dimensional-reps": [
@@ -1787,7 +1785,7 @@
       "gammaloop-tracing-filter-macros": [],
       "gammaloop-workspace-hack": [],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ]
     },
@@ -1806,7 +1804,7 @@
       "gammaloop-workspace-hack": [],
       "idenso": [
         "bincode",
-        "native"
+        "default"
       ],
       "linnet": [
         "bincode",
@@ -1818,11 +1816,11 @@
         "symbolica"
       ],
       "spenso-hep-lib": [
-        "native"
+        "default"
       ],
       "symbolica-notation": [],
       "symbolica-utils": [
-        "native"
+        "default"
       ],
       "three-dimensional-reps": [
         "json_schema"

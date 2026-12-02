@@ -28,5 +28,5 @@ serde_json = { workspace = true }
 
 [features]
 default = ["native"]
-native = ["feynkit-amplitude/native", "feynkit-graph/native", "spenso-hep-lib/native"]
+native = ["feynkit-amplitude/default", "feynkit-graph/default", "spenso-hep-lib/default"]
 wasm = ["feynkit-amplitude/wasm", "feynkit-graph/wasm", "spenso-hep-lib/wasm"]

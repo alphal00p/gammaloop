@@ -40,12 +40,13 @@ for the command, and cleans up afterward. Nix evaluation and
 build subprocesses receive an environment without `SYMBOLICA_LICENSE` or
 `SYMBOLICA_LICENSE_SIGNED`.
 
-Use `just test CRATE [NEXTEST_ARGS...]` for an individual workspace crate,
+Use `just test CRATE[,CRATE...] [NEXTEST_ARGS...]` for one or more workspace crates,
 including libraries outside GammaLoop's core. `just test-all` and `just test-ci`
 retain whole-workspace selection. For example:
 
 ```sh
 just test spenso
+just test idenso,feynkit-graph,feynkit-generator
 just test linnest -E 'test(layout)'
 just test gammaloop-integration-tests --test test_runs
 ```
@@ -97,7 +98,7 @@ directories: a nonempty `SYMBOLICA_LICENSE`, then `SYMBOLICA_LICENSE_SIGNED`,
 then the caller's `${XDG_CONFIG_HOME:-$HOME/.config}/symbolica/license`.
 The staged source is removed on exit, including generated failure state;
 reports copied to the requested destination remain available.
-`just test-nix CRATE` remains an explicit Nix-only command;
+`just test-nix CRATE[,CRATE...]` remains an explicit Nix-only command;
 `just test-nix-all` selects the full CI aggregate.
 
 The same runners are available as
