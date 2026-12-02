@@ -1499,6 +1499,7 @@ impl RStarPlan {
         marked_edge: Option<EdgeIndex>,
         settings: &UVgenerationSettings,
     ) -> Result<Self> {
+        crate::uv::lorentz::ensure_conventional(settings, "RStarPlan::build_for_support")?;
         ensure!(
             marked_edge.is_none_or(|marked| graph
                 .iter_edges_of(&support)
@@ -1758,6 +1759,7 @@ impl RStarPlan {
         settings: &UVgenerationSettings,
         child_mass: ChildMass,
     ) -> Result<BTreeMap<SuBitGraph, Atom>> {
+        crate::uv::lorentz::ensure_conventional(settings, "RStarPlan::evaluate_uv_children")?;
         // S3-11f of the skeleton-mode sweep: `GAMMALOOP_UV_CHILDREN=massive`
         // or `rstar:N` computes some children by the massive R operation; a
         // hard error inside the strict scope (one route: R* for every child).
@@ -2192,6 +2194,7 @@ impl RStarPlan {
         census: bool,
         quotient: bool,
     ) -> Result<(Atom, ChildClass)> {
+        crate::uv::lorentz::ensure_conventional(settings, "RStarPlan::rstar_child_counterterm")?;
         let degree = child_key_taylor_order(graph, support);
         let classified = Instant::now();
         // a root-closed quotient: its kind is classified (census) and its

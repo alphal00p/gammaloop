@@ -166,6 +166,8 @@ mod orchestrator;
 pub mod renormalization;
 pub mod rstar;
 pub use renormalization::{RenormalizationPart, RenormalizationStats};
+pub mod lorentz;
+pub use lorentz::{BmhvSchemeSettings, BmhvSymbols, LorentzError, UvLorentzScheme};
 pub mod settings;
 pub use settings::{
     ApproximationType, CTIdentifier, CTRenormalizationRule, RenormalizationPrescriptionSettings,
@@ -194,5 +196,7 @@ pub use forest::Forest;
 pub mod profile;
 pub use profile::{UVProfile, UVProfileAnalysis, UVProfilePassFail};
 
+#[cfg(test)]
+mod lorentz_default_tests;
 #[cfg(test)]
 mod tests;

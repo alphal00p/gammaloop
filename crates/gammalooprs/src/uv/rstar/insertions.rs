@@ -1,5 +1,6 @@
 //! Bare propagator-insertion identities with the original UV forest kept separate.
 
+use crate::uv::lorentz::ensure_conventional;
 use std::{
     collections::{BTreeSet, HashMap},
     sync::{Arc, LazyLock, Mutex, OnceLock},
@@ -509,6 +510,12 @@ impl PropagatorInsertionEvaluator {
         &self.settings
     }
 
+    /// The cache key text of the settings (their `Debug` text).
+    #[cfg(test)]
+    pub(crate) fn settings_key(&self) -> &str {
+        &self.settings_key
+    }
+
     /// Override the insertion closure ([`InsertionClosure`]) taken from
     /// `GAMMALOOP_INSERTION_CLOSURE`.
     pub fn with_insertion_closure(mut self, closure: InsertionClosure) -> Self {
@@ -570,6 +577,7 @@ impl PropagatorInsertionEvaluator {
         diagram: &FeynmanDiagram,
         vakint: &Vakint,
     ) -> Result<Option<PreparedInsertion>> {
+        ensure_conventional(&self.settings, "PropagatorInsertionEvaluator::prepare")?;
         ensure!(
             diagram.cuts().is_empty(),
             "insertion evaluation requires an uncut amplitude"
@@ -875,6 +883,10 @@ impl PropagatorInsertionEvaluator {
         members: &[(&PreparedInsertion, Atom)],
         vakint: &Vakint,
     ) -> Result<GroupedInsertionPoleResult> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::weighted_pole_part",
+        )?;
         let (representative, _) = members
             .first()
             .ok_or_else(|| eyre!("an insertion group needs at least one member"))?;
@@ -942,6 +954,10 @@ impl PropagatorInsertionEvaluator {
     }
 
     fn check_preparation(&self, prepared: &PreparedInsertion) -> Result<()> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator (prepared insertion)",
+        )?;
         ensure!(
             Arc::ptr_eq(&self.context, &prepared.context),
             "insertion preparation belongs to a different evaluator/settings context"
@@ -1189,6 +1205,10 @@ impl PropagatorInsertionEvaluator {
         closed: bool,
         parent: &str,
     ) -> Result<Atom> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator (bare insertion lookup)",
+        )?;
         let mut timing = self.timings.start();
         let graph = diagram.to_gamma_loop_graph(None, true)?;
         let boundary = graph.external_filter::<SuBitGraph>();
@@ -2286,6 +2306,171 @@ mod tests {
             );
             super::super::tests::assert_same_counterterm(&actual, &expected)?;
         }
+        Ok(())
+    }
+
+    /// `bmhv` (`generation.uv.lorentz_scheme`) with an identity prepared
+    /// under the conventional scheme: every entry that takes a prepared
+    /// identity refuses by name before it integrates, looks up or stores
+    /// anything (the evaluator's other public entries:
+    /// `uv::lorentz_default_tests`).
+    #[test]
+    fn bmhv_is_refused_for_a_prepared_insertion() -> Result<()> {
+        use crate::uv::lorentz_default_tests::{bmhv_settings, recording_store, refused_by};
+        test_initialise()?;
+        let diagram = serial_bubbles(1)?;
+        let mut settings = super::super::tests::settings();
+        settings.vakint.normalization = "GScheme".into();
+        let vakint = Vakint::new()?;
+        let installed = recording_store();
+        let prepared = PropagatorInsertionEvaluator::new(settings.clone())
+            .with_counterterm_cache(Arc::new(CountertermCache::default()))
+            .prepare(&diagram, &vakint)?
+            .expect("the serial bubble has an insertion");
+        let before = recording_store();
+        assert_ne!(
+            before, installed,
+            "positive control: a conventional bare insertion asks the installed Δ store"
+        );
+        let cache = Arc::new(CountertermCache::default());
+        let bmhv = PropagatorInsertionEvaluator::new(UVgenerationSettings {
+            lorentz_scheme: bmhv_settings().lorentz_scheme,
+            ..settings
+        })
+        .with_counterterm_cache(cache.clone());
+        let prepared_entry = "PropagatorInsertionEvaluator (prepared insertion)";
+        refused_by(
+            prepared_entry,
+            bmhv.pole_part_of_prepared(&prepared, &vakint),
+            &cache,
+            before,
+        );
+        refused_by(
+            prepared_entry,
+            bmhv.pole_part_of_prepared_closing_root(&prepared, &vakint, true),
+            &cache,
+            before,
+        );
+        refused_by(
+            prepared_entry,
+            bmhv.identity_counterterm(&prepared, false, |_, _, _| Ok(Atom::one())),
+            &cache,
+            before,
+        );
+        refused_by(
+            "PropagatorInsertionEvaluator::weighted_pole_part",
+            bmhv.weighted_pole_part(&[(&prepared, Atom::one())], &vakint),
+            &cache,
+            before,
+        );
+        Ok(())
+    }
+
+    /// The second safeguards inside the insertion evaluator and R\* under
+    /// `bmhv` (behind the public entries' own checks): the bare insertion
+    /// lookup, the renormalized insertion lookup, the bare part of a
+    /// multi-loop insertion, the closed propagator integration and the Dirac
+    /// closure of a child, each refused by name before it integrates, looks
+    /// up or stores anything.
+    #[test]
+    fn bmhv_is_refused_inside_propagator_insertions() -> Result<()> {
+        use super::super::expression::{DiracBoundary, DiracKind};
+        use crate::uv::lorentz_default_tests::{bmhv_settings, recording_store, refused_by};
+        test_initialise()?;
+        let diagram = serial_bubbles(2)?;
+        let mut settings = super::super::tests::settings();
+        settings.vakint.normalization = "GScheme".into();
+        let bmhv = UVgenerationSettings {
+            lorentz_scheme: bmhv_settings().lorentz_scheme,
+            ..settings.clone()
+        };
+        let vakint = Vakint::new()?;
+        let before = recording_store();
+        let cache = Arc::new(CountertermCache::default());
+        let evaluator =
+            PropagatorInsertionEvaluator::new(bmhv.clone()).with_counterterm_cache(cache.clone());
+        refused_by(
+            "PropagatorInsertionEvaluator (bare insertion lookup)",
+            evaluator.integrate_cached(&diagram, &vakint, 3),
+            &cache,
+            before,
+        );
+        refused_by(
+            "PropagatorInsertionEvaluator (renormalized insertion lookup)",
+            evaluator.insertion_coefficients_at(&diagram, &vakint, 3),
+            &cache,
+            before,
+        );
+        refused_by(
+            "PropagatorInsertionEvaluator (bare part of a multi-loop insertion)",
+            evaluator.renormalized_insertion_core(&diagram, &vakint, 3),
+            &cache,
+            before,
+        );
+        let graph = diagram.to_gamma_loop_graph(None, true)?;
+        refused_by(
+            "rstar::integrate_propagator_closed",
+            super::super::propagator::integrate_propagator_closed(
+                &graph,
+                diagram.model(),
+                &vakint,
+                &bmhv,
+                3,
+            ),
+            &cache,
+            before,
+        );
+        let plan = RStarPlan::with_automatic_edge(&graph, diagram.model(), &settings)?
+            .with_counterterm_cache(cache.clone());
+        let boundary = DiracBoundary {
+            kind: DiracKind::Vertex,
+            closure: Atom::one(),
+            structure: Atom::one(),
+            normalization: Atom::one(),
+            row: Atom::one(),
+            column: Atom::one(),
+            index: Atom::one(),
+        };
+        refused_by(
+            "RStarPlan::dirac_counterterm",
+            plan.dirac_counterterm(&graph, diagram.model(), &vakint, &bmhv, &boundary),
+            &cache,
+            before,
+        );
+        Ok(())
+    }
+
+    /// `bmhv` with a table request built under the conventional scheme: the
+    /// table fill refuses by name before it integrates, looks up or stores
+    /// anything.
+    #[test]
+    fn bmhv_is_refused_for_a_table_request() -> Result<()> {
+        use crate::uv::lorentz_default_tests::{bmhv_settings, recording_store, refused_by};
+        test_initialise()?;
+        let diagram = serial_bubbles(1)?;
+        let mut settings = super::super::tests::settings();
+        settings.vakint.normalization = "GScheme".into();
+        // The table keys need the store's context (its data part).
+        recording_store();
+        let requests = PropagatorInsertionEvaluator::new(settings.clone())
+            .r_table_requests(&diagram, diagram.loop_count())?;
+        let request = requests
+            .first()
+            .expect("the serial bubble has an insertion");
+        let before = recording_store();
+        let cache = Arc::new(CountertermCache::default());
+        let bmhv = PropagatorInsertionEvaluator::new(UVgenerationSettings {
+            lorentz_scheme: bmhv_settings().lorentz_scheme,
+            ..settings
+        })
+        .with_counterterm_cache(cache.clone());
+        let vakint = Vakint::new()?;
+        refused_by(
+            "PropagatorInsertionEvaluator::fill_r_table_request",
+            bmhv.fill_r_table_request(request, &vakint, false),
+            &cache,
+            before,
+        );
         Ok(())
     }
 }

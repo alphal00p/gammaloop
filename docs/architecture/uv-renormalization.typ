@@ -166,6 +166,49 @@ uses a bounded, call-local replacement cache to avoid rebuilding repeated
 results across numerator terms. This cache does not retain graph identities or
 counterterms between calls.
 
+== Lorentz schemes
+<lorentz-schemes>
+`UVgenerationSettings::lorentz_scheme` selects how the forest treats Lorentz
+dimensions and the Dirac algebra in the kernel of the local and the integrated
+counterterm. Those decisions live in `uv::lorentz`: each kernel site (`grow` and
+`t` of the local Taylor step, `Integrated::run`) resolves a `LorentzCtx` from
+the settings and the model and asks it for the node numerator's Lorentz
+dimensions, the local Taylor algebra, the algebra before integration, the
+numerator handed to Vakint's topology canonicalization, the cleanup after
+integration, and the scalar dimension symbols that the truncation guard
+(`DimensionAtTruncation`) refuses before any expansion in the regulator. The
+power counting (`compute_dod`), the counterterm identity (the key of the
+counterterm cache and of R\*'s Δ store) and R\* itself still map every Lorentz
+slot to $d$ themselves.
+
+`conventional` is the default and the only implemented scheme: one
+$d$-dimensional Lorentz space, Idenso's default gamma algebra locally and its
+canonical algebra around the integration, and $d$ as the only scalar dimension.
+It is omitted from serialized settings and from the `Debug` text of
+`UVgenerationSettings`, which is written by hand for this reason (R\*'s
+insertion evaluator and, through it, the Δ store key their values on that
+text), so settings texts and every cache key derived from them are unchanged;
+a non-default scheme is named in both. `bmhv` (BMHV, with the evanescent tag) is
+accepted by the settings but its kernel is not implemented: the orchestrator
+entry points refuse it with a named `LorentzError` (each text names the scheme
+and `generation.uv.lorentz_scheme`). Every entry that supports only the
+conventional scheme refuses it with `LorentzError::NeedsConventional` before it
+computes, looks up, counts or stores anything: R\* (each way to build a plan
+and each evaluation, also with settings other than the plan's), its direct
+integrations (`integrate_propagator`, `massive_vacuum_direct`), its
+propagator-insertion evaluator (each public method; its settings are fixed at
+`new`), the massive UV evaluator, physical UV groups, and the complete
+counterterm cache (its lookup after the p-only guard, and its prewarm), whose
+slot identity maps every Lorentz slot to $d$. A refusal raised inside a cache
+fill is returned by name and never kept. Under a
+non-conventional scheme only the hedge-poset `renormalization_part` is
+admitted; the legacy and compare orchestrators and parametric (3D) integrands
+are refused. The UV forest export of `save` goes through the same admission
+and is refused under any non-conventional scheme, whether it computes the
+forest or only draws it. A forest obtained directly (for example
+`RStarPlan::uv_forest`) and integrated with `bmhv` settings is not admitted
+through this check: it is stopped only by the kernel.
+
 == Marker Representation
 <marker-representation>
 UV markers are diagnostic symbolic structure. Approximation,

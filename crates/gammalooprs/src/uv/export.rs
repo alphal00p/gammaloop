@@ -19,6 +19,7 @@ use crate::{
         approx::{CutStructure, OrientationProjection},
         forest::CutForests,
         hedge_poset::Wood as HedgePosetWood,
+        lorentz::ForestEntry,
         wood::CutWoods,
     },
 };
@@ -152,6 +153,12 @@ fn export_graph(
     export_settings: &UVForestExportSettings,
     mut post_process: impl FnMut(Atom) -> Atom,
 ) -> Result<UVForestExport> {
+    generation_settings.uv.lorentz_scheme.admit(
+        ForestEntry::Export,
+        generation_settings.uv.orchestrator,
+        &generation_settings.uv,
+        model,
+    )?;
     if generation_settings.uv.orchestrator == UVOrchestrator::Compare {
         return Err(eyre!(
             "UV forest export does not support uv.orchestrator = compare"
@@ -501,5 +508,81 @@ mod tests {
 
         assert!(exported.dot.contains(r#"full_num = "op(\"Tr\")(1)";"#));
         assert!(!exported.dot.contains("gammalooprs::Truncate"));
+    }
+}
+
+#[cfg(test)]
+mod lorentz_admission_tests {
+    use super::*;
+    use crate::{
+        finalized_runtime_dot,
+        graph::parse::IntoFinalizedRuntimeGraph,
+        initialisation::test_initialise,
+        utils::load_generic_model,
+        uv::{BmhvSchemeSettings, LorentzError, UVgenerationSettings, UvLorentzScheme},
+    };
+
+    /// A non-conventional Lorentz scheme is refused by name at the forest
+    /// export, before any wood is built, for both orchestrators and whether
+    /// the forest is computed or only drawn.
+    #[test]
+    fn bmhv_is_refused_by_the_forest_export() -> Result<()> {
+        test_initialise()?;
+        let model = load_generic_model("scalars");
+        let graph: Graph = finalized_runtime_dot!(
+            digraph sunrise {
+                graph [projector=1];
+                node [num=1];
+                edge [particle="scalar_1" num=1];
+                e [style=invis];
+                e -> A:0 [id=3 sink="{ufo_order:0}"];
+                B:1 -> e [id=4 source="{ufo_order:0}"];
+                A -> B [id=0 source="{ufo_order:1}" sink="{ufo_order:1}"];
+                A -> B [id=1 lmb_id=0 source="{ufo_order:2}" sink="{ufo_order:2}"];
+                A -> B [id=2 lmb_id=1 source="{ufo_order:3}" sink="{ufo_order:3}"];
+            }, &model
+        )?;
+        for orchestrator in [UVOrchestrator::LegacyDagForest, UVOrchestrator::HedgePoset] {
+            for computed in [false, true] {
+                let generation = GenerationSettings {
+                    uv: UVgenerationSettings {
+                        orchestrator,
+                        lorentz_scheme: UvLorentzScheme::Bmhv(BmhvSchemeSettings::default()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let Err(error) = export_graph(
+                    &graph,
+                    &model,
+                    CutStructure::empty(&graph),
+                    vec![],
+                    &generation,
+                    &UVForestExportSettings { computed },
+                    |atom| atom,
+                ) else {
+                    panic!("export with {orchestrator}, computed={computed} was admitted");
+                };
+                assert!(
+                    matches!(
+                        error.downcast_ref::<LorentzError>(),
+                        Some(LorentzError::UnsupportedOrchestrator { scheme: "bmhv", .. })
+                    ),
+                    "{orchestrator}, computed={computed}: {error:?}"
+                );
+            }
+        }
+        // The conventional scheme is admitted.
+        let generation = GenerationSettings::default();
+        export_graph(
+            &graph,
+            &model,
+            CutStructure::empty(&graph),
+            vec![],
+            &generation,
+            &UVForestExportSettings { computed: false },
+            |atom| atom,
+        )?;
+        Ok(())
     }
 }

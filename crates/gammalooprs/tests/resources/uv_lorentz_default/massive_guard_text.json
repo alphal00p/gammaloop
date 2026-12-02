@@ -1,0 +1,8 @@
+{
+  "case": "massive_guard_text",
+  "producer": "LORENTZ_PINS_EMIT=1 cargo nextest run -p gammalooprs --lib --run-ignored all -E 'test(/uv::lorentz_default_tests::pinned_/)'",
+  "provenance": "emitted on base commit 8311e76c595373f19dbbd9850455ec434d4c9fb2 with only the pinned tests added, 2026-12-01T10:34:02Z",
+  "values": {
+    "counterterm_cache": "MASSIVE_GUARD refused (GAMMALOOP_MASSIVE_ROUTES=p-only): an all-massive computation was selected: rule=massive_counterterm_cache at=crates/gammalooprs/src/uv/counterterm_cache.rs:732 graph=sunrise child_edges=0,1,2 loops=2 why=a massive R request reached the counterterm cache"
+  }
+}

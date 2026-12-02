@@ -2,6 +2,7 @@
 
 mod soft_pair;
 
+use crate::uv::lorentz::ensure_conventional;
 use soft_pair::SoftLine;
 pub(super) use soft_pair::soft_line_zero;
 
@@ -116,6 +117,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         root_projector: Option<&RootProjector<'_>>,
     ) -> Result<Vec<PreparedPhysicalUvTerm>> {
+        ensure_conventional(uv_settings, "RStarPlan::prepare_physical_uv_terms")?;
         // The root remainders of these terms are integrated later, by
         // `PhysicalUvGroup::integrate`, which has no uncontracted hook: under
         // GAMMALOOP_UNCONTRACTED_NUMERATOR on / check a grouped diagram would
@@ -180,6 +182,7 @@ impl RStarPlan {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::counterterm")?;
         Evaluation::new_counterterm(
             self,
             graph,
@@ -204,6 +207,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         children: BTreeMap<SuBitGraph, Atom>,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::counterterm_with_children")?;
         Evaluation::new(
             self,
             graph,
@@ -240,6 +244,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         root_projector: &dyn Fn(&Atom) -> Result<Atom>,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::projected_counterterm")?;
         Evaluation::new_counterterm(
             self,
             graph,
@@ -265,6 +270,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         factor: &Atom,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::projected_counterterm_scalar")?;
         // Repair RC-S1: the callback IS the typed form (one object).
         let typed = TypedRoot::scalar(factor);
         let multiply = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
@@ -297,6 +303,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         root_projector: &dyn Fn(&Atom) -> Result<Atom>,
     ) -> Result<usize> {
+        ensure_conventional(uv_settings, "RStarPlan::projected_bare_terms_only")?;
         self.bare_terms_only_with(graph, model, vakint, uv_settings, Some(root_projector))
     }
 
@@ -316,6 +323,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::projected_counterterm_closing_root")?;
         Evaluation::new_counterterm(
             self,
             graph,
@@ -341,6 +349,10 @@ impl RStarPlan {
         bare_poles: &Atom,
         root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
     ) -> Result<Atom> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_counterterm_from_pole_part_closing_root",
+        )?;
         Evaluation::new(
             self,
             graph,
@@ -372,6 +384,10 @@ impl RStarPlan {
         closed_bare_poles: &Atom,
         root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
     ) -> Result<Atom> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_counterterm_from_closed_pole_part_closing_root",
+        )?;
         Evaluation::new(
             self,
             graph,
@@ -405,6 +421,10 @@ impl RStarPlan {
         root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
         closed_root: &ClosedRootNormalization,
     ) -> Result<Atom> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_counterterm_from_pole_part_closing_root_scalar",
+        )?;
         // Repair RC-S1: ONE projection object for every term and route
         // (TypedRoot::project): the typed form on closed scalars, the
         // callback elsewhere.
@@ -439,6 +459,10 @@ impl RStarPlan {
         root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
         closed_root: &ClosedRootNormalization,
     ) -> Result<Atom> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_counterterm_from_closed_pole_part_closing_root_scalar",
+        )?;
         // Repair RC-S1: ONE projection object for every term and route
         // (TypedRoot::project): the typed form on closed scalars, the
         // callback elsewhere.
@@ -469,6 +493,10 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
     ) -> Result<usize> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_bare_terms_only_closing_root",
+        )?;
         self.bare_terms_only_closing(
             graph,
             model,
@@ -495,6 +523,10 @@ impl RStarPlan {
         root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
         closed_root: &ClosedRootNormalization,
     ) -> Result<Atom> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_counterterm_closing_root_scalar",
+        )?;
         // Repair RC-S1: ONE projection object for every term and route
         // (TypedRoot::project): the typed form on closed scalars, the
         // callback elsewhere.
@@ -533,6 +565,10 @@ impl RStarPlan {
         closed_root: &ClosedRootNormalization,
         closure: RootClosure,
     ) -> Result<Atom> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_counterterm_closing_root_with",
+        )?;
         let typed = TypedRoot::on_closed_scalars(closed_root, closure);
         let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
         // Terminal sink (H3): the one entry that claims a top-level root
@@ -616,6 +652,10 @@ impl RStarPlan {
         root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
         closed_root: &ClosedRootNormalization,
     ) -> Result<usize> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_bare_terms_only_closing_root_scalar",
+        )?;
         self.bare_terms_only_closing(
             graph,
             model,
@@ -637,6 +677,7 @@ impl RStarPlan {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
     ) -> Result<usize> {
+        ensure_conventional(uv_settings, "RStarPlan::bare_terms_only_unprojected")?;
         self.bare_terms_only_with(graph, model, vakint, uv_settings, None)
     }
 
@@ -752,6 +793,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         pairings: &[Atom; 3],
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::isotropic_counterterm")?;
         let d = Atom::var(GS.dim);
         let markers = [
             symbol!("gammalooprs::uv_isotropic_channel_1"; Scalar),
@@ -882,6 +924,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         boundary: &DiracBoundary,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::dirac_counterterm")?;
         if boundary.kind == DiracKind::SelfEnergy && self_energy_closes(self)? {
             return self.dirac_self_energy_closed(graph, model, vakint, uv_settings, boundary);
         }
@@ -1058,6 +1101,7 @@ impl RStarPlan {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::pole_part")?;
         let started = Instant::now();
         let counted = vakint::timing::Snapshot::now();
         let (_, external_routing) = RStarIntegrand::physical_external_routing(
@@ -1293,6 +1337,7 @@ impl RStarPlan {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::closed_pole_part")?;
         let (external, external_routing) = RStarIntegrand::physical_external_routing(
             graph,
             &graph.external_filter::<SuBitGraph>(),
@@ -1351,6 +1396,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         bare_poles: &Atom,
     ) -> Result<Atom> {
+        ensure_conventional(uv_settings, "RStarPlan::counterterm_from_pole_part")?;
         // Only the physical remainders consume the children, at zero mass.
         Evaluation::new(
             self,
@@ -1381,6 +1427,10 @@ impl RStarPlan {
         bare_poles: &Atom,
         root_projector: &dyn Fn(&Atom) -> Result<Atom>,
     ) -> Result<Atom> {
+        ensure_conventional(
+            uv_settings,
+            "RStarPlan::projected_counterterm_from_pole_part",
+        )?;
         Evaluation::new(
             self,
             graph,
@@ -1836,6 +1886,7 @@ impl<'a> Evaluation<'a> {
         child_mass: ChildMass,
         compute_children: bool,
     ) -> Result<Self> {
+        ensure_conventional(uv_settings, "R* Evaluation::new_with")?;
         // Terminal sink (H2): I1 (a second top-level evaluation under a
         // request) and I2 (any evaluation inside a terminal lowering).
         super::sink::check_construction(plan.root_boundary.is_none(), &graph.name)?;

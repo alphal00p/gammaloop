@@ -59,6 +59,10 @@ impl PropagatorInsertionEvaluator {
         parent: &FeynmanDiagram,
         depth: usize,
     ) -> Result<Vec<RTableRequest>> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::r_table_requests",
+        )?;
         ensure!(
             depth >= parent.loop_count() && depth <= 6,
             "table depth must cover the parent and be at most six"
@@ -103,6 +107,10 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         verify_depth: bool,
     ) -> Result<()> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::fill_r_table_request",
+        )?;
         ensure!(
             self.counterterm_cache.is_some(),
             "insertion table preparation requires a counterterm cache"

@@ -1,5 +1,6 @@
 //! Bare propagators with their original open tensor boundaries.
 
+use crate::uv::lorentz::ensure_conventional;
 use eyre::{Result, WrapErr, ensure, eyre};
 use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike, SubSetOps};
 use symbolica::atom::{Atom, AtomCore};
@@ -37,6 +38,7 @@ pub fn integrate_propagator(
     uv_settings: &UVgenerationSettings,
     number_of_terms: i64,
 ) -> Result<Atom> {
+    ensure_conventional(uv_settings, "rstar::integrate_propagator")?;
     super::sink::immediate_row("integrate_propagator", || {
         integrate_propagator_with(graph, model, vakint, uv_settings, number_of_terms, None)
     })
@@ -296,6 +298,7 @@ pub(crate) fn integrate_propagator_closed(
     uv_settings: &UVgenerationSettings,
     number_of_terms: i64,
 ) -> Result<std::result::Result<(Atom, InsertionShape), String>> {
+    ensure_conventional(uv_settings, "rstar::integrate_propagator_closed")?;
     super::sink::immediate_row("integrate_propagator_closed", || {
         integrate_propagator_closed_body(graph, model, vakint, uv_settings, number_of_terms)
     })

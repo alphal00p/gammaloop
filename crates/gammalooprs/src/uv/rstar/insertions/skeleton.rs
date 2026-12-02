@@ -20,6 +20,7 @@
 //! one renormalized two-point evaluation (split by `m` before integration)
 //! for the rows of the next level.
 use super::*;
+use crate::uv::lorentz::ensure_conventional;
 use eyre::bail;
 use symbolica::id::Replacement;
 use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge};
@@ -1395,6 +1396,10 @@ impl PropagatorInsertionEvaluator {
         closing: bool,
         project: impl FnMut(&Graph, &Model, &RStarPlan) -> Result<Atom>,
     ) -> Result<Atom> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::skeleton_counterterm",
+        )?;
         ensure!(
             skeleton.cuts().is_empty(),
             "skeleton evaluation requires an uncut amplitude"
@@ -1427,6 +1432,10 @@ impl PropagatorInsertionEvaluator {
         depth: usize,
         pole_only: bool,
     ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::onegraph_skeleton",
+        )?;
         ensure!(
             skeleton.cuts().is_empty(),
             "skeleton evaluation requires an uncut amplitude"
@@ -1706,6 +1715,10 @@ impl PropagatorInsertionEvaluator {
         depth: usize,
         projection: GluonRowProjection,
     ) -> Result<TwoPointRow> {
+        ensure_conventional(
+            &self.settings,
+            "PropagatorInsertionEvaluator::skeleton_two_point_row",
+        )?;
         let order = skeleton.loop_count() + holes.iter().map(|h| h.row.loops()).sum::<usize>();
         ensure!(
             order <= depth,

@@ -33,6 +33,7 @@ use crate::{
         delta_store::{self, StoreGet, StoreMode},
         hedge_poset::ForestNode,
         literal_zero_if_vanishing,
+        lorentz::{LorentzError, ensure_conventional},
     },
 };
 
@@ -160,12 +161,6 @@ impl CachedError {
         // installed, never of the cached computation: never stored.
         is_resource_limit(&self.0) || crate::uv::rstar::sink::is_sink_refusal(&self.0)
     }
-}
-
-/// Tests: `error` as the cache replays a stored error.
-#[cfg(test)]
-pub(crate) fn replay_for_tests(error: eyre::Report) -> eyre::Report {
-    CachedError(Arc::new(error)).replay()
 }
 
 /// Whether `error` carries a symbolica `ResourceLimitError` anywhere in its
@@ -626,6 +621,11 @@ impl CountertermCache {
         let _stage = StageSpan::new("gamma.delta.prewarm_plan");
         let mut pending = requests.into_iter().collect::<Vec<_>>();
         while let Some(request) = pending.pop() {
+            // R4 Q1(e): a request under a non-conventional Lorentz scheme is
+            // refused before its identity, its key and its classification
+            // (the cache refuses its evaluation in `counterterm`; no discovery
+            // work is spent on it).
+            ensure_conventional(&request.settings, "CountertermCache::extend_prewarm_plan")?;
             let identity =
                 CountertermIdentity::new(&request.graph, &request.support, request.model)?;
             let key = Key::Legacy {
@@ -743,6 +743,10 @@ impl CountertermCache {
                 )
             },
         )?;
+        // Every entry slot is identified with `d` (`counterterm_identity`):
+        // after `catch_all` (the p-only must-error stays first), before the
+        // lookup (a refusal is never looked up, counted or kept).
+        ensure_conventional(settings, "CountertermCache::counterterm")?;
         self.lookup(
             graph,
             support,
@@ -1178,7 +1182,7 @@ impl CountertermCache {
             });
             drop(resolve_stage);
             if let Err(error) = result
-                && error.is_transient()
+                && (error.is_transient() || error.is_lorentz_refusal())
             {
                 let mut entries = self.entries.lock().expect("counterterm cache poisoned");
                 if entries
@@ -1189,7 +1193,7 @@ impl CountertermCache {
                 }
                 drop(entries);
                 if computed || compute.is_none() {
-                    return Err(error.replay());
+                    return Err(error.replay_computed());
                 }
                 if rounds >= WAIT_ROUNDS {
                     eprintln!(
@@ -1863,6 +1867,64 @@ impl CountertermCache {
         // contains this support, and R* drops the preparation terms using it.
         Ok(literal_zero_if_vanishing(result))
     }
+}
+
+/// A refusal of the Lorentz scheme ([`LorentzError`]) raised inside a fill
+/// (the entries refuse before any lookup; this is the second safeguard) is a
+/// property of the request's settings, never a value of its entry: like a
+/// transient failure it is never kept, and the lookup that computed it
+/// returns it by name.
+impl CachedError {
+    /// Whether the failure is a refusal of the Lorentz scheme (also one
+    /// replayed inside it): never kept by the cache.
+    fn is_lorentz_refusal(&self) -> bool {
+        lorentz_refusal(&self.0).is_some()
+    }
+
+    /// The failure as the lookup that computed it returns it: a refusal of
+    /// the Lorentz scheme as itself (so that a caller can downcast it), with
+    /// the context added inside the fill above it kept as text; any other
+    /// error as [`Self::replay`].
+    fn replay_computed(&self) -> eyre::Report {
+        match lorentz_refusal(&self.0) {
+            Some(refusal) => {
+                let context = self
+                    .0
+                    .chain()
+                    .take_while(|cause| {
+                        cause.downcast_ref::<LorentzError>().is_none()
+                            && cause.downcast_ref::<CachedError>().is_none()
+                    })
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                let refusal = eyre::Report::new(refusal);
+                if context.is_empty() {
+                    refusal
+                } else {
+                    refusal.wrap_err(context.join(": "))
+                }
+            }
+            None => self.replay(),
+        }
+    }
+}
+
+/// The refusal of the Lorentz scheme in the chain of `error`, also one inside
+/// a replayed [`CachedError`].
+fn lorentz_refusal(error: &eyre::Report) -> Option<LorentzError> {
+    error.chain().find_map(|cause| {
+        cause.downcast_ref::<LorentzError>().cloned().or_else(|| {
+            cause
+                .downcast_ref::<CachedError>()
+                .and_then(|cached| lorentz_refusal(cached.cause()))
+        })
+    })
+}
+
+/// Tests: `error` as the cache replays a stored error.
+#[cfg(test)]
+pub(crate) fn replay_for_tests(error: eyre::Report) -> eyre::Report {
+    CachedError(Arc::new(error)).replay()
 }
 
 #[cfg(test)]

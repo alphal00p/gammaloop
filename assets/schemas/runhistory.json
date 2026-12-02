@@ -169,6 +169,35 @@
         "VaccuumLimit"
       ]
     },
+    "BmhvSymbols": {
+      "description": "Symbol names of the BMHV scheme, for graphs whose model has no `regularization` block.",
+      "type": "object",
+      "properties": {
+        "dimension": {
+          "description": "The full Lorentz dimension `d`.",
+          "type": "string"
+        },
+        "epsilon": {
+          "description": "The dimensional regulator, `d = 4 - 2 epsilon`.",
+          "type": "string"
+        },
+        "evanescent_tag": {
+          "description": "The evanescent tag `eta` of closed hatted cycles.",
+          "type": "string"
+        },
+        "hat_dimension": {
+          "description": "The hatted dimension `d - 4`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "epsilon",
+        "dimension",
+        "hat_dimension",
+        "evanescent_tag"
+      ]
+    },
     "CLISettings": {
       "type": "object",
       "properties": {
@@ -5551,6 +5580,10 @@
           "description": "Preserve ultraviolet marker functions after counterterm orchestration.",
           "type": "boolean"
         },
+        "lorentz_scheme": {
+          "description": "Lorentz and Dirac scheme of the UV forest: `conventional` (default) or `bmhv`.",
+          "$ref": "#/$defs/UvLorentzScheme"
+        },
         "orchestrator": {
           "description": "Algorithm used to enumerate and combine nested ultraviolet counterterms.",
           "$ref": "#/$defs/UVOrchestrator"
@@ -5693,6 +5726,71 @@
       },
       "required": [
         "n_3d_momenta"
+      ]
+    },
+    "UvLorentzScheme": {
+      "description": "Lorentz and Dirac scheme of the UV forest: `conventional` (default) or `bmhv`.",
+      "oneOf": [
+        {
+          "description": "One `d`-dimensional Lorentz space; gamma5 is not given a scheme.",
+          "type": "object",
+          "properties": {
+            "scheme": {
+              "description": "Selects the Lorentz scheme: `conventional` (default) or `bmhv`.",
+              "type": "string",
+              "const": "conventional"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "scheme"
+          ]
+        },
+        {
+          "description": "BMHV: four-dimensional (barred), `d - 4`-dimensional (hatted) and full\n`d`-dimensional slots kept apart, evanescent tag on hatted traces.",
+          "type": "object",
+          "properties": {
+            "insertion_roles": {
+              "description": "Vertex roles (serde names of the model's vertex roles) of insertion vertices, which carry ghost number one.",
+              "type": "array",
+              "default": [
+                "breaking"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "max_split_gammas": {
+              "description": "Refuse a term that splits more full-dimensional gamma matrices than this.",
+              "type": "integer",
+              "format": "uint",
+              "default": 12,
+              "minimum": 0
+            },
+            "scheme": {
+              "description": "Selects the Lorentz scheme: `conventional` (default) or `bmhv`.",
+              "type": "string",
+              "const": "bmhv"
+            },
+            "symbols": {
+              "description": "Explicit symbol names; `None`: the symbols of the model's `regularization` block.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BmhvSymbols"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "scheme"
+          ]
+        }
       ]
     },
     "VakintPMasterBasis": {
