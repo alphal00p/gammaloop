@@ -31,7 +31,7 @@ pub struct ModelExpression {
 /// Owned input passed to a model evaluator.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EvaluationRequest {
-    /// External parameters and expressionless internal constants.
+    /// External parameters, expressionless internal constants, and exact zeros.
     pub known_parameters: BTreeMap<String, ComplexValue>,
     pub internal_parameters: Vec<ModelExpression>,
     pub couplings: Vec<ModelExpression>,

@@ -90,19 +90,12 @@ impl PossibleParticle {
             .resolve(model)
             .chemical_potential
             .map(|mu| {
-                let parameter = model
+                model
                     .parameter_by_id(mu)
-                    .expect("validated chemical potential");
-                if parameter.name == "ZERO"
-                    || (parameter.nature == crate::model::ParameterNature::Internal
-                        && parameter.expression.as_ref().is_some_and(Atom::is_zero))
-                {
-                    Atom::Zero
-                } else {
-                    Atom::var(UFOSymbol::from(parameter.name.as_str()).0)
-                }
+                    .expect("validated chemical potential")
             })
-            .filter(|mu| !mu.is_zero())
+            .filter(|parameter| !parameter.is_zero())
+            .map(|parameter| Atom::var(UFOSymbol::from(parameter.name.as_str()).0))
     }
 
     pub(crate) fn override_mass(self, mass: Atom) -> Self {
