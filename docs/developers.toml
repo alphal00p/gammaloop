@@ -1483,7 +1483,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-10-31 for the vakint DFS removal: the deleted build_cache
 # qualification fixture no longer enters the vakint test source closure.
 # Production sources and producer ownership are unchanged.
-digest = "eebd519d4763297450edc3ecbc7bec601ec6995c"
+# Reviewed 2026-12-02: feynkit-model's pins of the counterterm-cache model
+# fingerprints compile in the shipped scalars model and the R* background QCD
+# model. Test-only inputs; source ownership is unchanged.
+digest = "198e9437ecbc176c987539653323448f07bcb716"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
