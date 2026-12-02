@@ -736,9 +736,12 @@ def tag_powers(expr: Expression) -> dict[int, Expression]:
 FIXED_BINARIES: Mapping[str, tuple[str, ...]] = {
     "E5": ("gl-394dd0e1b89c-",),
 }
-"""TEMPORARY (remove when the binaries declare ``"fixed_defects"``, gl_cli contract 14 or later): the ``GAMMALOOP_ID``
-prefixes of binaries known to carry the fix of a defect but unable to declare it. E5: the CLI binary of ``engine``
-``394dd0e1b`` (the speed branch, E2 and the gluon fix ``engine-gluon``; contract 13; ENGINE_HEADS 2026-12-02 03:49 UTC)."""
+"""The ``GAMMALOOP_ID`` prefixes of binaries known to carry the fix of a defect but unable to declare it (contract 13,
+no ``"fixed_defects"``). A binary of gl_cli contract 14 declares its fixes itself (``fixed_defects``; the first one,
+``gl-0b4621489851``, declares E1-E5 and needs no entry here). KEPT for one binary: E5 for the CLI binary of ``engine``
+``394dd0e1b`` (the speed branch, E2 and the gluon fix ``engine-gluon``; contract 13; ENGINE_HEADS 2026-12-02 03:49 UTC),
+whose photon and gluon results of 2026-12-02 were computed with it; without this entry that binary would be refused
+as one whose defects are unknown (:func:`binary_exclusions`). Remove the entry when that binary is retired."""
 
 
 def fixed_defects(capabilities: Mapping) -> frozenset[str]:

@@ -1312,6 +1312,49 @@ needs_binary = pytest.mark.skipif(BINARY is None, reason="HEPKIT_RENORM_GAMMALOO
 
 
 @needs_binary
+def test_the_binary_by_its_contract(split, tree, glb, tmp_path, monkeypatch):
+    """The binary of ``HEPKIT_RENORM_GAMMALOOP`` by the contract its capabilities name.
+
+    gl_cli contract 14 (``capabilities/2``):
+    - a reader of ``capabilities/1`` only fails loudly on it (a ``GammaLoopError`` naming the schema);
+    - ``key_form`` is read as an object per scheme;
+    - the binary's own ``fixed_defects`` decide its exclusions (E5 lifted when declared, no list of ids needed);
+    - the loop-momentum rule goes ON through the command line by default (``--loop-momentum-rule on``);
+    - every record names ``loop_momentum_rule`` (true) and ``max_split_gammas`` (the settings' 1000).
+
+    Contract 13 (``capabilities/1``): nothing is sent, the records carry no such field, and the E5 list applies.
+
+    Either way, the class ``W H Hdag`` (with the W bubble that has no engine diagram, zero by the package's evaluator)
+    equals the package's back-end key by key."""
+    import hepkit_renorm.gammaloop_backend as gb
+
+    sm, store = tree
+    caps = gb.gammaloop_capabilities(BINARY, tmp_path / "caps")
+    fields = ("W", "H", "Hdag")
+    backend = glb.GammaLoopBackend(sm, store, BINARY, tmp_path / "work", processes=PROCESSES, classes=[fields])
+    compared, nonzero, failures = compare(backend, sm, store, [fields], PROCESSES)
+    assert not failures and nonzero >= 10 and not backend.incomplete(), failures[:5]
+    assert backend.statistics["zero_by_evaluator"] == 1
+    records = [
+        json.loads(x) for f in (tmp_path / "work").glob("sets/*/records.jsonl") for x in f.read_text().splitlines()
+    ]
+    cards = "".join(f.read_text() for f in (tmp_path / "work").glob("chunks/*/gammaloop.log.commands.toml"))
+    assert records and all(r["status"] == "ok" for r in records)
+    if caps["schema"] == gb.CAPABILITIES_SCHEMA_V14:
+        assert isinstance(caps["key_form"], dict) and isinstance(caps["fixed_defects"], list)
+        assert backend.exclusions == tuple(n for n in gb.EXCLUSIONS if n not in caps["fixed_defects"])
+        assert "--loop-momentum-rule on" in cards and backend.statistics["loop_momentum_rule"] is True
+        assert {(r["loop_momentum_rule"], r["max_split_gammas"]) for r in records} == {(True, gb.MAX_SPLIT_GAMMAS)}
+        monkeypatch.setattr(gb, "CAPABILITIES_SCHEMA_V14", "gammaloop.renormalize.capabilities/1")  # a v1 reader
+        with pytest.raises(gb.GammaLoopError, match="capabilities of schema 'gammaloop.renormalize.capabilities/2'"):
+            gb.gammaloop_capabilities(BINARY, tmp_path / "caps1")
+    else:
+        assert caps["schema"] == gb.CAPABILITIES_SCHEMA and "--loop-momentum-rule" not in cards
+        assert not any("loop_momentum_rule" in r or "max_split_gammas" in r for r in records)
+        assert backend.exclusions == gb.binary_exclusions(caps)
+
+
+@needs_binary
 def test_g0_classes_through_the_binary(split, tree, glb, tmp_path):
     """Gate item (i): the eleven classes of scout_swap 5.2 and the six classes with mixed groups of rule alpha
     (:data:`MIXED_CLASSES`) through the binary, all component tuples, every graph and key against the package's
