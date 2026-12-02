@@ -356,6 +356,94 @@ fn swept_stored_data_from_a_campaign_package() {
     assert_eq!(plans, 1);
 }
 
+/// A stored result of `data` is held to `accept_uncertified`: one whose
+/// statistics do not record every value as certified is refused (a RustRed
+/// reduction error naming the file and the setting) unless the setting is on;
+/// with it on, the result is used and equal to the tables.
+#[test]
+fn swept_an_uncertified_stored_result_is_refused_by_default() {
+    let engine = Vakint::new().unwrap();
+    let campaign_directory = tempfile::tempdir().unwrap();
+    let first = parse(
+        "muvsq*topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) + muvsq^2*topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))",
+    );
+    let package = RustRedPSweepSettings {
+        campaign_directory: Some(campaign_directory.path().to_owned()),
+        ..sweep(RustRedPSweepPolicy::Always, 0.0)
+    };
+    let outcome = match engine
+        .evaluate(&settings(package), first.as_view())
+        .unwrap_err()
+    {
+        VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepCampaign(campaign)) => {
+            campaign
+        }
+        other => panic!("expected a campaign, got {other}"),
+    };
+    let unit = outcome.units[0].directory.clone();
+    let report = rustred_app::tangent_sweep(
+        &unit.join("spec.json"),
+        &rustred_app::TangentSweepMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(report.report.status, "ok");
+    let handle = engine
+        .loaded_p_library()
+        .expect("the library of the first call");
+    let data = tempfile::tempdir().unwrap();
+    data_from_package(&unit, &handle, data.path());
+    // the stored result marked as not certified
+    let result = walk(data.path())
+        .into_iter()
+        .find(|path| path.parent().is_some_and(|p| p.ends_with("results")))
+        .expect("a stored result");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&result).unwrap()).unwrap();
+    let values = value["statistics"]["values"].clone();
+    value["statistics"]["certified"] = serde_json::json!(0);
+    value["statistics"]["uncertified"] = values;
+    std::fs::write(&result, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    let stored = RustRedPSweepSettings {
+        data: RustRedPSweepData::Directory(data.path().to_owned()),
+        ..sweep(RustRedPSweepPolicy::Always, 0.0)
+    };
+    let refused = engine
+        .evaluate(&settings(stored.clone()), first.as_view())
+        .unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::Reduction { .. })
+        ),
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("accept_uncertified"),
+        "{refused}"
+    );
+    // the control: with the setting on the stored result is used
+    let accepted = RustRedPSweepSettings {
+        accept_uncertified: true,
+        ..stored
+    };
+    let used = engine
+        .evaluate(&settings(accepted), first.as_view())
+        .unwrap_or_else(|error| panic!("accept_uncertified on: {error}"));
+    assert_eq!(last_stats().sweep_stored_results, 1);
+    let tables = engine
+        .evaluate(
+            &settings(sweep(RustRedPSweepPolicy::Off, 1.0)),
+            first.as_view(),
+        )
+        .unwrap();
+    let epsilon = vk_symbol!(&VakintSettings::default().epsilon_symbol);
+    assert!(
+        crate::p_integral::compare::tag_basis_difference(&used, &tables, epsilon)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 fn walk(directory: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(directory).unwrap() {

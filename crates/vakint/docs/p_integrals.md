@@ -865,7 +865,10 @@ Five-loop p-integrals:
     in pieces (plan / points / finish, or resumed) counts as certified when every value was, while an older RustRed
     counted only the values of the finishing call; a result that records neither counts as not certified):
     otherwise `RustRedEvaluationError::PSweepUncertified`, unless
-    `accept_uncertified` is on. The right-hand sides of a package are in the canonical
+    `accept_uncertified` is on. A stored result (`data`) is held to the same rule: RustRed refuses one that does not
+    record every value as certified (a `Reduction` error naming the file and `accept_uncertified`), unless
+    `accept_uncertified` is on. `rustred tangent-sweep-data verify` checks integrity only, not certification. The
+    right-hand sides of a package are in the canonical
     order of their channels, so its demand and digest do not depend on the process. `vakint.json` is information
     only.
   - Measured cost (2026-11-30, a busy shared machine; none of it comes from the estimate): one sweep of a three-loop
@@ -924,7 +927,8 @@ Five-loop p-integrals:
       the loaded one, vakint prints one stderr line and does not use its rows.
     - `Disabled`: no stored data.
     - Use: a unit whose demand digest has a stored result takes it (no sweep, no package, whatever the
-      estimate); a unit whose keys lie in the box of a stored basis is swept onto exactly those terminals (a sum the
+      estimate) when the result records every value as certified or `accept_uncertified` is on; otherwise the
+      evaluation fails, naming the file; a unit whose keys lie in the box of a stored basis is swept onto exactly those terminals (a sum the
       basis does not cover is swept again with RustRed's own choice: time, never a value), and packages are written
       with them (a package whose sum needs a terminal the stored basis does not cover stops in its plan with an error
       naming the basis: set `"terminals": "automatic"` in its `spec.json` and run it again); stored rows take

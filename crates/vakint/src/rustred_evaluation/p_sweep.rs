@@ -949,6 +949,7 @@ fn sweep_request<'a>(
             certificate: true,
             data: stored.data.clone(),
             cache: stored.cache.clone(),
+            accept_uncertified: settings.rustred_p_sweep.accept_uncertified,
             ..PSweepOptions::default()
         },
     }

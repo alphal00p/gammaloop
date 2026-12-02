@@ -2830,7 +2830,10 @@ pub const DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS: f64 = 2.0;
 /// right-hand side per channel (spectator), exactly in `d`, onto the masters
 /// of the p library. A sweep vakint runs itself certifies every value; a
 /// campaign result is used only if it records a certificate for every value,
-/// unless [`Self::accept_uncertified`] is on.
+/// unless [`Self::accept_uncertified`] is on. A stored result of
+/// [`Self::data`] is held to the same rule: one that does not record every
+/// value as certified is refused (a RustRed reduction error naming the file and
+/// this setting) unless this is on.
 ///
 /// The struct is `non_exhaustive`: start from [`Default`] and set the fields,
 /// so that a later field does not break the caller.
@@ -2850,7 +2853,9 @@ pub struct RustRedPSweepSettings {
     pub campaign_directory: Option<PathBuf>,
     /// Whether a campaign result with values whose sweeps were not certified
     /// (or whose certification it does not record) is used: `false`, the
-    /// default, refuses it (`RustRedEvaluationError::PSweepUncertified`). The
+    /// default, refuses it (`RustRedEvaluationError::PSweepUncertified`). A
+    /// stored result of `data` is refused under the same rule, as
+    /// `RustRedEvaluationError::Reduction` naming the file. The
     /// certificate is set in the package's editable `spec.json`; the result's
     /// statistics record what was certified.
     pub accept_uncertified: bool,
