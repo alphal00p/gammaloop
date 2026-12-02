@@ -103,6 +103,9 @@ thread_local! {
     /// the four `internal(..)` call sites of the evaluation), per thread.
     pub(super) static INJECT_INTERNAL_FAILURE: std::cell::Cell<Option<&'static str>> =
         const { std::cell::Cell::new(None) };
+    /// TEST-ONLY: the injected vakint error is a sweep campaign (directory
+    /// `/x`, no package) instead of an ordinary failure.
+    pub(super) static INJECT_CAMPAIGN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// TEST-ONLY fault injection INSIDE a wrapped call, a no-op in a library
@@ -125,6 +128,15 @@ fn injected<T, E>(
 
 /// The native error the injection gives a vakint call.
 fn injected_vakint_error() -> crate::VakintError {
+    #[cfg(test)]
+    if INJECT_CAMPAIGN.with(|c| c.get()) {
+        return crate::VakintError::RustRedEvaluation(
+            crate::RustRedEvaluationError::PSweepCampaign(Box::new(crate::PSweepCampaign {
+                directory: "/x".into(),
+                units: vec![],
+            })),
+        );
+    }
     crate::p_integral::invalid("injected failure")
 }
 
@@ -1862,10 +1874,13 @@ fn evaluate_prepared(
         // capture's own depth); the tensors stay placeholders, substituted
         // below as on the boundary path
         Some(boundary) if has_line_markers(boundary) => {
-            let staged_error = |error: crate::p_integral::stages::StageError| {
-                FactorizedError::Evaluation {
-                    detail: format!("{}: {error}", value.label),
+            let staged_error = |error: crate::p_integral::stages::StageError| match error {
+                crate::p_integral::stages::StageError::Vakint(error) => {
+                    FactorizedError::from_vakint(format!("{}: ", value.label), error)
                 }
+                other => FactorizedError::Evaluation {
+                    detail: format!("{}: {other}", value.label),
+                },
             };
             let options = crate::p_integral::stages::LowerOptions {
                 inputs: crate::p_integral::stages::InputValidity::AllExact,
@@ -1915,7 +1930,7 @@ fn evaluate_prepared(
                     injected_vakint_error,
                     boundary.evaluate_with_stats(vakint, &local, BoundaryOptions::default()),
                 )
-                .map_err(|e| internal("lowering and reduction", e))?;
+                .map_err(|e| FactorizedError::from_vakint("closure lowering and reduction: ", e))?;
                 let lower = stats.match_seconds
                     + stats.read_seconds
                     + stats.classify_seconds
@@ -1941,7 +1956,7 @@ fn evaluate_prepared(
                         injected_vakint_error,
                         closure.evaluate(vakint, &local, input.as_view()),
                     )
-                    .map_err(|e| internal("ordinary closure", e))?;
+                    .map_err(|e| FactorizedError::from_vakint("closure ordinary closure: ", e))?;
                 }
                 (atom, 0.0, 0.0, boundary.patterns.len())
             }
@@ -3152,19 +3167,21 @@ mod internal_failure_tests {
         assert!(matches!(refuse("x"), FactorizedError::Closure { .. }));
     }
 
-    /// The four internal-failure CALL SITES use `internal(..)`, not
-    /// `refuse(..)` (none can be triggered from a valid record by a cheap
-    /// input: the boundary, the lowering / reduction, the ordinary closure and
-    /// the truncation fail only on an inconsistent internal state): a site
-    /// reverted to a refusal fails this test.
+    /// The four internal-failure CALL SITES use `internal(..)` (the two vakint
+    /// evaluation sites `FactorizedError::from_vakint(..)`: `Evaluation` with
+    /// the same prefix, a sweep campaign typed), not `refuse(..)` (none can be
+    /// triggered from a valid record by a cheap input: the boundary, the
+    /// lowering / reduction, the ordinary closure and the truncation fail only
+    /// on an inconsistent internal state): a site reverted to a refusal fails
+    /// this test.
     #[test]
     fn the_internal_failure_sites_return_evaluation() {
         // the whole file: the patterns below appear in this test only escaped
         let code = include_str!("closure.rs");
         for stage in [
             "internal(\"boundary\", e)",
-            "internal(\"lowering and reduction\", e)",
-            "internal(\"ordinary closure\", e)",
+            "FactorizedError::from_vakint(\"closure lowering and reduction: \", e)",
+            "FactorizedError::from_vakint(\"closure ordinary closure: \", e)",
             "internal(\"truncation of the insertion product\", e)",
         ] {
             assert_eq!(code.matches(stage).count(), 1, "{stage}");

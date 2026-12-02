@@ -1209,6 +1209,54 @@ fn the_beta_k6_records_equal_their_contracted_values() {
     wh_fixtures::assert_compared("K6", compared, Some(K6.len()));
 }
 
+/// A sweep campaign through the row entry (`evaluate_factorized_ports` of a
+/// closed record: the policy `Always`, a limit of 0, a campaign directory)
+/// stays typed: `FactorizedError::PSweepCampaign`, its package written, with
+/// the text `Evaluation` gave; with the sweep off the same call evaluates.
+#[test]
+fn a_sweep_campaign_through_the_ports_entry_is_typed() {
+    let vakint = engine();
+    let input = wh_fixtures::read_fixture(&fixtures().join("k6-bubble.input.txt"));
+    let (mut value, depth) = direct_v3(&input);
+    // a raised line: the one-loop bubble P1L(p(1),2,1)
+    value.edges[1].power = 2;
+    let prefactor = &value.prefactor.scalars * &value.prefactor.colour * &value.prefactor.overall;
+    let directory = tempfile::tempdir().unwrap();
+    let mut sweep = vakint::RustRedPSweepSettings::default();
+    sweep.policy = vakint::RustRedPSweepPolicy::Always;
+    sweep.cost_limit_core_hours = 0.0;
+    sweep.campaign_directory = Some(directory.path().to_path_buf());
+    let mut settings = rstar_site_settings(depth);
+    settings.rustred_p_sweep = sweep;
+    let error = evaluate_factorized_ports(&vakint, &settings, &value, &prefactor)
+        .map(|_| ())
+        .expect_err("a campaign");
+    let campaign = error
+        .p_sweep_campaign()
+        .unwrap_or_else(|| panic!("not typed: {error:?}"));
+    assert_eq!(campaign.directory, directory.path());
+    assert_eq!(campaign.units.len(), 1, "{campaign}");
+    for file in ["spec.json", "demand.json", "vakint.json"] {
+        assert!(campaign.units[0].directory.join(file).is_file(), "{file}");
+    }
+    let packages = std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().path().is_dir())
+        .count();
+    assert_eq!(packages, 1);
+    let text = error.to_string();
+    assert!(
+        text.starts_with(
+            "evaluation: the sweep of 1 p-integral topologies was not run: 1 package(s) without a result in "
+        ),
+        "{text}"
+    );
+    settings.rustred_p_sweep.policy = vakint::RustRedPSweepPolicy::Off;
+    let off = evaluate_factorized_ports(&vakint, &settings, &value, &prefactor)
+        .unwrap_or_else(|e| panic!("sweep off: {e}"));
+    assert!(!off.value.is_zero());
+}
+
 /// The K6 comparator with a deliberately wrong oracle: each vendored value
 /// changed at its lowest order (doubled) must FAIL at once; the true value
 /// passes against itself.

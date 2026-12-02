@@ -4013,6 +4013,47 @@ fn every_internal_failure_site_reports_evaluation() {
     }
 }
 
+/// A sweep campaign at the two vakint evaluation sites of the closure (the
+/// direct lowering and reduction; the ordinary closure) stays typed:
+/// `FactorizedError::PSweepCampaign`, with the text `Evaluation` gave there
+/// ("evaluation: closure <stage>: " + the campaign's text).
+#[test]
+fn a_sweep_campaign_at_the_closure_sites_stays_typed() {
+    let vakint = Vakint::new().unwrap();
+    let campaign = crate::PSweepCampaign {
+        directory: "/x".into(),
+        units: vec![],
+    };
+    for (stage, value) in [
+        ("lowering and reduction", l2_root()),
+        ("ordinary closure", one_loop_bubble()),
+    ] {
+        let settings = settings();
+        super::INJECT_INTERNAL_FAILURE.with(|c| c.set(Some(stage)));
+        super::INJECT_CAMPAIGN.with(|c| c.set(true));
+        let injected = evaluate_factorized_closure(
+            &vakint,
+            &settings,
+            std::slice::from_ref(&value),
+            &[value.prefactor.total()],
+        )
+        .map(|_| ());
+        super::INJECT_CAMPAIGN.with(|c| c.set(false));
+        super::INJECT_INTERNAL_FAILURE.with(|c| c.set(None));
+        let error = injected.expect_err(stage);
+        assert_eq!(
+            error.p_sweep_campaign(),
+            Some(&campaign),
+            "{stage}: {error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("evaluation: closure {stage}: {campaign}"),
+            "{stage}"
+        );
+    }
+}
+
 /// `vakint_input` (public) called DIRECTLY with a marked
 /// value checks the prefactor argument too; unmarked, it does not.
 #[test]

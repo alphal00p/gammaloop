@@ -150,6 +150,36 @@ fn a_sweep_above_the_limit_is_written_as_a_package() {
         text.contains("rustred tangent-sweep") && text.contains(&unit.family),
         "{text}"
     );
+    // The factorised entries keep the campaign typed, with the text that
+    // `Evaluation` gave at the same site.
+    use crate::p_integral::factorized::FactorizedError;
+    let error = engine.evaluate(&settings, atom.as_view()).unwrap_err();
+    let error_text = error.to_string();
+    let typed = FactorizedError::from_vakint("", error);
+    assert_eq!(typed.p_sweep_campaign(), Some(&first));
+    assert_eq!(typed.to_string(), format!("evaluation: {error_text}"));
+    assert!(
+        typed.to_string().contains("package(s) without a result"),
+        "{typed}"
+    );
+    let closure = FactorizedError::from_vakint(
+        "closure lowering and reduction: ",
+        VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepCampaign(Box::new(
+            first.clone(),
+        ))),
+    );
+    assert_eq!(closure.p_sweep_campaign(), Some(&first));
+    assert_eq!(
+        closure.to_string(),
+        format!("evaluation: closure lowering and reduction: {first}")
+    );
+    // any other error stays `Evaluation`, its detail the error's text
+    let other = crate::p_integral::invalid("x");
+    let other_text = other.to_string();
+    assert_eq!(
+        FactorizedError::from_vakint("", other),
+        FactorizedError::Evaluation { detail: other_text }
+    );
 }
 
 #[test]

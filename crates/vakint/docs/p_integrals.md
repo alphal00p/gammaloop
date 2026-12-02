@@ -823,7 +823,11 @@ Five-loop p-integrals (vk5l WP4):
     (`RustRedEvaluationError::PSweep`). One outcome names the packages of all contexts of a staged reduction and of
     all batches (one per loop count) of an evaluation; a batch or context that has a package sweeps nothing (the others
     are evaluated meanwhile and their value is not returned). A call with any package still missing its result returns
-    `PSweepCampaign` again. A package is written once: a call of the same demand reports it from its files and keeps an
+    `PSweepCampaign` again. The factorised entries (`evaluate_factorized`, `evaluate_factorized_ports`, the closure
+    entries) return it as `FactorizedError::PSweepCampaign` (accessor `p_sweep_campaign()`), with the same text. An
+    entry that evaluates several terms, classes or records in turn stops at the first that returns a campaign, so it
+    names the packages of that step only, and a later run of the same entry can stop at a further campaign. A package
+    is written once: a call of the same demand reports it from its files and keeps an
     operator's edit of its `spec.json` (workers, certificate). A result is used only if every value it used was
     certified (its statistics: `uncertified` is 0, or else `values` minus `certified`; the RustRed of this pin marks the
     certification of every value in the points files and counts both over all values of the result, so a result made

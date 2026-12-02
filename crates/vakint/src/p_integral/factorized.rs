@@ -780,6 +780,39 @@ pub enum FactorizedError {
     Oracle { detail: String },
     #[error("evaluation: {detail}")]
     Evaluation { detail: String },
+    /// The evaluation stopped at a sweep campaign (only with `VakintSettings::rustred_p_sweep` not Off): vakint's
+    /// `RustRedEvaluationError::PSweepCampaign`, passed through. `context` is the text `Evaluation` put before vakint's
+    /// message at the same site ("" on the direct and ports entries), so the message is the one `Evaluation` gave.
+    #[error("evaluation: {context}{campaign}")]
+    PSweepCampaign {
+        context: String,
+        campaign: Box<crate::PSweepCampaign>,
+    },
+}
+
+impl FactorizedError {
+    /// The sweep campaign this error stopped at: the campaign directory and, per package, its directory, digest and
+    /// estimate.
+    pub fn p_sweep_campaign(&self) -> Option<&crate::PSweepCampaign> {
+        match self {
+            Self::PSweepCampaign { campaign, .. } => Some(campaign),
+            _ => None,
+        }
+    }
+
+    /// A vakint error at an evaluation site: a sweep campaign typed, anything else exactly as before
+    /// (`Evaluation`, detail = context + the error's text).
+    pub(crate) fn from_vakint(context: impl Into<String>, error: crate::VakintError) -> Self {
+        let context = context.into();
+        match error {
+            crate::VakintError::RustRedEvaluation(
+                crate::RustRedEvaluationError::PSweepCampaign(campaign),
+            ) => Self::PSweepCampaign { context, campaign },
+            other => Self::Evaluation {
+                detail: format!("{context}{other}"),
+            },
+        }
+    }
 }
 
 type Result<T> = std::result::Result<T, FactorizedError>;

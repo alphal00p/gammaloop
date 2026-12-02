@@ -1223,7 +1223,7 @@ pub fn evaluate_factorized(
         None => {
             let result = vakint
                 .evaluate(settings, input.as_view())
-                .map_err(|e| evaluation(e.to_string()))?;
+                .map_err(|e| FactorizedError::from_vakint("", e))?;
             super::backstop::check_result(value, prefactor, settings, &result, true)?;
             result
         }
@@ -1660,7 +1660,7 @@ fn evaluate_factorized_v1(
     let started = Instant::now();
     let result = vakint
         .evaluate(settings, input.as_view())
-        .map_err(|e| evaluation(e.to_string()))?;
+        .map_err(|e| FactorizedError::from_vakint("", e))?;
     Ok(FactorizedValue {
         value: result,
         input,
