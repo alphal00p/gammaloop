@@ -61,9 +61,10 @@ pub struct PSweepCampaign {
 }
 
 impl PSweepCampaign {
-    /// Add the packages of `other` (one package once: contexts or batches with
-    /// the same demand share it).
-    pub(crate) fn absorb(&mut self, other: PSweepCampaign) {
+    /// Merges another campaign of the same directory into this one: each package
+    /// once, compared by its directory, appended in order (contexts or batches
+    /// with the same demand share a package).
+    pub fn absorb(&mut self, other: PSweepCampaign) {
         for unit in other.units {
             if !self
                 .units
@@ -81,6 +82,64 @@ impl PSweepCampaign {
             .iter()
             .map(|unit| unit.estimated_core_seconds as f64 / 3600.0)
             .sum()
+    }
+}
+
+/// An error that can be a sweep campaign outcome ([`Campaigns`]).
+pub(crate) trait CampaignOutcome: Sized {
+    /// The campaign with its context text, or the error unchanged.
+    fn into_campaign(self) -> Result<(String, PSweepCampaign), Self>;
+    /// The outcome of `campaign` with this context.
+    fn from_campaign(context: String, campaign: PSweepCampaign) -> Self;
+}
+
+impl CampaignOutcome for VakintError {
+    fn into_campaign(self) -> Result<(String, PSweepCampaign), Self> {
+        match self {
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepCampaign(campaign)) => {
+                Ok((String::new(), *campaign))
+            }
+            other => Err(other),
+        }
+    }
+    fn from_campaign(_: String, campaign: PSweepCampaign) -> Self {
+        RustRedEvaluationError::PSweepCampaign(Box::new(campaign)).into()
+    }
+}
+
+/// The campaign outcomes of the iterations of one loop: an iteration that
+/// ends with a campaign is remembered and the loop goes on, so that one call
+/// names every package it needs ([`Self::finish`]); any other error is
+/// returned at once, as without it. With the sweep off there is no campaign
+/// and every result passes unchanged.
+#[derive(Default)]
+pub(crate) struct Campaigns(Option<(String, PSweepCampaign)>);
+
+impl Campaigns {
+    /// `Some(value)`; `None` for a campaign (remembered: the first context,
+    /// the packages of all in loop order, each once); any other error as it is.
+    pub(crate) fn note<T, E: CampaignOutcome>(
+        &mut self,
+        result: Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        let error = match result {
+            Ok(value) => return Ok(Some(value)),
+            Err(error) => error,
+        };
+        let (context, campaign) = error.into_campaign()?;
+        match &mut self.0 {
+            Some((_, all)) => all.absorb(campaign),
+            None => self.0 = Some((context, campaign)),
+        }
+        Ok(None)
+    }
+
+    /// `value` when no iteration ended with a campaign, else the one campaign.
+    pub(crate) fn finish<T, E: CampaignOutcome>(self, value: T) -> Result<T, E> {
+        match self.0 {
+            None => Ok(value),
+            Some((context, campaign)) => Err(E::from_campaign(context, campaign)),
+        }
     }
 }
 
@@ -123,15 +182,35 @@ pub(crate) fn active(settings: &VakintSettings) -> bool {
     settings.rustred_p_sweep.policy != RustRedPSweepPolicy::Off
 }
 
-/// What the route identity of a capture records of the sweep: nothing when it
-/// is off (the keys stay as they were), its policy when it is on. The cost
-/// limit and the campaign directory change no value.
+/// What the reduction line of a capture records of the sweep: nothing when
+/// it is off (the keys stay as they were), its policy when it is on. The line
+/// keeps it, but the reduced fingerprint and the merge of reduced captures
+/// leave it out ([`split_route`]: recorded, not digested). The cost limit and
+/// the campaign directory change no value.
 pub(crate) fn route_line(settings: &VakintSettings) -> String {
     if active(settings) {
         format!(" sweep={:?}", settings.rustred_p_sweep.policy)
     } else {
         String::new()
     }
+}
+
+/// A reduction line without the suffix [`route_line`] adds, and the rank of
+/// the policy it names (0: none, as with `Off`; 1: `WhenRefused`; 2:
+/// `Always`). The sweep's results are exact: the reduced fingerprint and the
+/// merge of reduced captures compare the line without it, while the written
+/// line keeps it (recorded, not digested, as the RustRed route switches of
+/// [`super::p_route`]). A line without the suffix is returned unchanged.
+pub(crate) fn split_route(line: &str) -> (&str, u8) {
+    for (rank, policy) in [
+        (2, RustRedPSweepPolicy::Always),
+        (1, RustRedPSweepPolicy::WhenRefused),
+    ] {
+        if let Some(rest) = line.strip_suffix(format!(" sweep={policy:?}").as_str()) {
+            return (rest, rank);
+        }
+    }
+    (line, 0)
 }
 
 /// The sweep needs the folded channels with their inputs exact in `d`: a

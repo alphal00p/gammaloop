@@ -199,6 +199,49 @@ fn every_fallback_reason_returns_the_former_routes_value() {
     }
 }
 
+/// A sweep outcome of vakint's integral entry on the reduced open-tensor
+/// route (here a campaign: the policy `Always`, a limit of 0, a campaign
+/// directory) is the entry's outcome: the former route is not tried after it.
+#[test]
+fn a_sweep_outcome_of_the_integral_entry_is_not_retried() {
+    let vakint = engine();
+    let value = k5_direct();
+    let directory = tempfile::tempdir().unwrap();
+    let settings = VakintSettings {
+        rustred_p_sweep: crate::RustRedPSweepSettings {
+            policy: crate::RustRedPSweepPolicy::Always,
+            cost_limit_core_hours: 0.0,
+            campaign_directory: Some(directory.path().to_path_buf()),
+            ..Default::default()
+        },
+        ..site_settings(2)
+    };
+    let run = |former: bool| {
+        FORMER_ROUTE.with(|f| f.set(former));
+        LAST_ROUTE.with(|last| last.take());
+        let got = evaluate_factorized_ports(&vakint, &settings, &value, &value.prefactor.total())
+            .map(|_| ());
+        FORMER_ROUTE.with(|f| f.set(false));
+        (got, LAST_ROUTE.with(|last| last.take()))
+    };
+    // precondition: the presentation is swept (the former route stops at a
+    // campaign)
+    let (former, _) = run(true);
+    let former = former.expect_err("the former route stops at a campaign");
+    assert!(
+        former.to_string().contains("package(s) without a result"),
+        "{former}"
+    );
+    let (got, route) = run(false);
+    assert_eq!(
+        route.as_deref(),
+        Some("reduced"),
+        "the former route was tried after the sweep outcome"
+    );
+    let error = got.expect_err("a campaign");
+    assert!(error.p_sweep_campaign().is_some(), "{error:?}");
+}
+
 /// `value`'s outcome through the entry equals the former route's (value or
 /// error); returns the route the entry logged.
 fn assert_same_outcome(vakint: &Vakint, value: &FactorizedNumerator, what: &str) -> Option<String> {

@@ -1269,17 +1269,24 @@ impl RStarPlan {
         evaluation.closed_root = Some(&closed_root);
         let tag = super::uncontracted::row_power();
         let mut groups = BTreeMap::new();
+        // sweep on: the terms whose request vakint left as a campaign package
+        // (the row goes on, so every term's package is written in one pass;
+        // one typed outcome naming every package, vakint's error its source)
+        let mut waiting = crate::uv::settings::PSweepWaiting::default();
         let result = (|| -> Result<()> {
             for term in &self.ordinary_uv {
                 evaluation.integration_id += 1;
                 let remainder = evaluation.physical_remainder(term)?;
                 let site = evaluation.uncontracted_site_with(term, "row".to_owned());
-                let value = super::uncontracted::row_record(
+                let Some(value) = waiting.note(super::uncontracted::row_record(
                     &site,
                     &remainder,
                     evaluation.integration_id,
                     terms.max(term.remainder.loops),
-                )?;
+                ))?
+                else {
+                    continue;
+                };
                 if value.is_zero() {
                     continue;
                 }
@@ -1305,7 +1312,7 @@ impl RStarPlan {
                     *entry += coefficient.replace_multiple(&external_routing);
                 }
             }
-            Ok(())
+            std::mem::take(&mut waiting).finish(())
         })();
         evaluation.close_ledger(result.map(|()| groups))
     }

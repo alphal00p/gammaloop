@@ -507,22 +507,30 @@ impl RemainderBoundary {
             stats.local = local;
             stats.local_seconds = local_seconds;
             let reducing = std::time::Instant::now();
+            // a campaign of one key plan or declined pattern is remembered and
+            // the others go on (p_sweep::Campaigns)
+            let mut campaigns = crate::rustred_evaluation::p_sweep::Campaigns::default();
             for class in classes {
-                result += class.evaluate(vakint, settings)?;
+                if let Some(value) = campaigns.note(class.evaluate(vakint, settings))? {
+                    result += value;
+                }
             }
             stats.reduce_finalize_seconds = reducing.elapsed().as_secs_f64();
             let ordinary = std::time::Instant::now();
             for (index, _) in &stats.declined {
                 let pattern = &self.patterns[*index];
-                result += MassiveClosure::evaluate_batch(
+                if let Some(mut values) = campaigns.note(MassiveClosure::evaluate_batch(
                     vakint,
                     settings,
                     &[(self.closure(pattern), self.direct_input(pattern).ordinary())],
-                )?
-                .pop()
-                .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
+                ))? {
+                    result += values
+                        .pop()
+                        .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
+                }
             }
             stats.ordinary_seconds = ordinary.elapsed().as_secs_f64();
+            campaigns.finish::<(), VakintError>(())?;
             let expand = std::time::Instant::now();
             let result = result.expand();
             stats.expand_seconds = expand.elapsed().as_secs_f64();

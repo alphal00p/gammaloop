@@ -1372,6 +1372,20 @@ pub(super) fn attempt_evaluate(
     let value = match result {
         Ok(value) => value,
         Err(error) => {
+            if error.p_sweep_campaign().is_some() {
+                // sweep on: vakint left the request as a campaign package. A
+                // waiting outcome, never a refusal (a refusal would send the
+                // record to another route): typed, vakint's error its source
+                // (the coordinator's SWEEP-FINDINGS-ANSWER F1)
+                return Err(crate::uv::settings::PSweepPending::report(
+                    format!(
+                        "the uncontracted record kind={} graph={} id={id} waits for the sweep campaign: {error}",
+                        kind.as_str(),
+                        attempt.graph
+                    ),
+                    error,
+                ));
+            }
             let text = error.to_string();
             if is_budget_text(&text) {
                 // an exhausted scoped resource budget inside vakint (only
@@ -4383,7 +4397,13 @@ pub(super) fn unit_bubble_record(
             vakint::p_integral::factorized::evaluate_factorized_ports(vakint, &settings, &record, &Atom::num(1))
         })
     })
-    .map_err(|error| eyre!("the unit scalar bubble record: {error}"));
+    // a sweep campaign stays typed, vakint's error its source (same text)
+    .map_err(|error| {
+        crate::uv::settings::PSweepPending::report(
+            format!("the unit scalar bubble record: {error}"),
+            error,
+        )
+    });
     let fill = super::strict::take_owned();
     super::strict::replay_owned(&outer);
     super::strict::replay_owned(&fill);
@@ -4457,11 +4477,14 @@ pub(super) fn row_record(
         )
     })
     .map_err(|error| {
-        eyre!(
+        let message = format!(
             "two-point row term of {}: vakint refused the record: {error}\n{}",
-            site.graph.name,
-            built.text
-        )
+            site.graph.name, built.text
+        );
+        // a sweep-on call whose request vakint left as a campaign package:
+        // typed with vakint's error as its source, so the row goes on with
+        // its other terms (PSweepWaiting); the same text
+        crate::uv::settings::PSweepPending::report(message, error)
     })?;
     let shape = record_value_shape(&evaluated.value);
     super::strict::route(&format!("record_value:{shape}"));

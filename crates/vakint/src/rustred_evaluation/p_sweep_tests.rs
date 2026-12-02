@@ -150,6 +150,36 @@ fn a_sweep_above_the_limit_is_written_as_a_package() {
         text.contains("rustred tangent-sweep") && text.contains(&unit.family),
         "{text}"
     );
+    // The factorised entries keep the campaign typed, with the text that
+    // `Evaluation` gave at the same site.
+    use crate::p_integral::factorized::FactorizedError;
+    let error = engine.evaluate(&settings, atom.as_view()).unwrap_err();
+    let error_text = error.to_string();
+    let typed = FactorizedError::from_vakint("", error);
+    assert_eq!(typed.p_sweep_campaign(), Some(&first));
+    assert_eq!(typed.to_string(), format!("evaluation: {error_text}"));
+    assert!(
+        typed.to_string().contains("package(s) without a result"),
+        "{typed}"
+    );
+    let closure = FactorizedError::from_vakint(
+        "closure lowering and reduction: ",
+        VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepCampaign(Box::new(
+            first.clone(),
+        ))),
+    );
+    assert_eq!(closure.p_sweep_campaign(), Some(&first));
+    assert_eq!(
+        closure.to_string(),
+        format!("evaluation: closure lowering and reduction: {first}")
+    );
+    // any other error stays `Evaluation`, its detail the error's text
+    let other = crate::p_integral::invalid("x");
+    let other_text = other.to_string();
+    assert_eq!(
+        FactorizedError::from_vakint("", other),
+        FactorizedError::Evaluation { detail: other_text }
+    );
 }
 
 #[test]
@@ -233,6 +263,72 @@ fn a_request_of_several_loop_counts_names_all_its_packages_at_once() {
     let mut loops: Vec<usize> = outcome.units.iter().map(|unit| unit.loops).collect();
     loops.sort();
     assert_eq!(loops, [2, 3], "{outcome}");
+    assert_eq!(last_stats().sweeps, 0);
+}
+
+/// A marked input (an `ep` line marker sends it term by term through the
+/// epsilon-raised evaluation) names the packages of all its terms in one
+/// outcome, each once: the units its terms give one by one.
+#[test]
+fn a_marked_input_names_the_packages_of_all_its_terms() {
+    let engine = Vakint::new().unwrap();
+    let terms = [
+        "topo(prop(1,edge(0,1),k(7),0,1)*prop(2,edge(0,1),p(1)-k(7),0,1)*ep(-k(7),1))",
+        "ca*topo(P2L(p(1),1,1,2,1,1))",
+        "cf*topo(P3L_LA(p(1),1,1,1,2,1,1,1,1))",
+    ];
+    let input = parse(&terms.join(" + "));
+    let key = |unit: &PSweepCampaignUnit| (unit.loops, unit.family.clone(), unit.digest.clone());
+    // preconditions: the input evaluates with the sweep off; its terms one by
+    // one write at least two different packages
+    let _ = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            input.as_view(),
+        )
+        .unwrap();
+    let solo = tempfile::tempdir().unwrap();
+    let alone = settings(RustRedPSweepPolicy::Always, 0.0, Some(solo.path()));
+    let mut expected = std::collections::BTreeSet::new();
+    for term in terms {
+        if let Err(error) = engine.evaluate(&alone, parse(term).as_view()) {
+            expected.extend(campaign(error).units.iter().map(key));
+        }
+    }
+    eprintln!("T8A units of the terms one by one: {expected:?}");
+    assert!(expected.len() >= 2, "{expected:?}");
+    let directory = tempfile::tempdir().unwrap();
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let outcome = campaign(engine.evaluate(&settings, input.as_view()).unwrap_err());
+    let named = outcome.units.iter().map(key).collect::<Vec<_>>();
+    assert_eq!(
+        named
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>(),
+        expected,
+        "{outcome}"
+    );
+    assert_eq!(named.len(), expected.len(), "each package once: {outcome}");
+    assert_eq!(outcome.directory, directory.path());
+    for unit in &outcome.units {
+        for file in ["spec.json", "demand.json", "vakint.json"] {
+            assert!(unit.directory.join(file).is_file(), "{file}");
+        }
+    }
+    let packages = std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().path().is_dir())
+        .count();
+    assert_eq!(packages, expected.len());
+    let n = expected.len();
+    assert!(
+        outcome.to_string().starts_with(&format!(
+            "the sweep of {n} p-integral topologies was not run: {n} package(s) without a result in {}",
+            directory.path().display()
+        )),
+        "{outcome}"
+    );
     assert_eq!(last_stats().sweeps, 0);
 }
 
@@ -364,19 +460,42 @@ fn staged_reduction_sweeps_one_package_per_presentation_across_contexts() {
     assert_eq!(outcome.units.len(), 1, "{outcome}");
     assert!(outcome.units[0].right_hand_sides >= 2, "{outcome}");
     // Inline, the same values as the tables.
-    let digests = |policy| {
+    let reduced = |policy| {
         let settings = self::settings(policy, f64::INFINITY, None);
-        let (reduced, _) =
-            stages::reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap();
+        stages::reduce(&engine, &settings, &capture, &ReduceOptions::default())
+            .unwrap()
+            .0
+    };
+    let digests = |reduced: &stages::ReducedCapture| {
         reduced
             .entries()
             .iter()
             .map(|entry| (entry.context.clone(), entry.channel.digest.clone()))
             .collect::<Vec<_>>()
     };
-    let swept = digests(RustRedPSweepPolicy::Always);
+    let always = reduced(RustRedPSweepPolicy::Always);
     assert_eq!(last_stats().sweeps, 1);
-    assert_eq!(swept, digests(RustRedPSweepPolicy::Off));
+    let off = reduced(RustRedPSweepPolicy::Off);
+    assert_eq!(digests(&always), digests(&off));
+    // The reduced fingerprint leaves the sweep's route out: the two differ
+    // only through the nonzero conditions of the channels (with `Always` those
+    // of the terminals' table rows).
+    let conditions = |reduced: &stages::ReducedCapture| {
+        reduced
+            .entries()
+            .iter()
+            .map(|entry| entry.channel.nonzero_conditions.clone())
+            .collect::<Vec<_>>()
+    };
+    eprintln!(
+        "T3E conditions_equal={} fingerprints_equal={}",
+        conditions(&always) == conditions(&off),
+        always.fingerprint() == off.fingerprint()
+    );
+    assert_eq!(
+        always.fingerprint() == off.fingerprint(),
+        conditions(&always) == conditions(&off)
+    );
 }
 
 /// A staged capture of two contexts (two closures of different power and
@@ -656,6 +775,44 @@ fn the_route_identity_records_the_sweep_only_when_it_is_on() {
         Some(Path::new("/a/directory")),
     );
     assert_eq!(route_line(&always), " sweep=Always");
+}
+
+/// `split_route` takes off exactly the suffix `route_line` adds, with the rank
+/// of its policy; the line of `Off` is returned as the same slice, and an
+/// unknown policy name is not taken off.
+#[test]
+fn split_route_strips_only_the_route_suffix() {
+    let cases = [
+        (
+            settings(
+                RustRedPSweepPolicy::Off,
+                5.0,
+                Some(Path::new("/a/directory")),
+            ),
+            0,
+        ),
+        (settings(RustRedPSweepPolicy::WhenRefused, 5.0, None), 1),
+        (
+            settings(
+                RustRedPSweepPolicy::Always,
+                0.0,
+                Some(Path::new("/a/directory")),
+            ),
+            2,
+        ),
+    ];
+    for coverage in [
+        "uncovered=Reject onto_masters=true",
+        "uncovered=Retain onto_masters=true",
+    ] {
+        for (settings, rank) in &cases {
+            let line = format!("{coverage}{}", route_line(settings));
+            assert_eq!(split_route(&line), (coverage, *rank), "{line}");
+        }
+        assert!(std::ptr::eq(split_route(coverage).0, coverage));
+    }
+    let other = "uncovered=Reject onto_masters=true sweep=Other";
+    assert_eq!(split_route(other), (other, 0));
 }
 
 /// The one- and two-loop families, which have no numerator slot, are swept too.

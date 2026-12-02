@@ -3325,10 +3325,13 @@ impl ReducedCapture {
     /// are concatenated (finalisation is linear and per entry); the same
     /// context keeps the smaller depth and truncation and the union of its
     /// lowered loop counts; the remnants add. Refused (`Incompatible`) unless
-    /// the headers and the reduction lines agree.
+    /// the headers agree and the reduction lines agree up to the sweep's route
+    /// (`p_sweep::split_route`); the merged line records the stronger policy.
     pub fn absorb(&mut self, other: ReducedCapture) -> Result<(), StageError> {
         self.header.check_compatible(&other.header)?;
-        if self.reduction != other.reduction {
+        let (left, left_rank) = crate::rustred_evaluation::p_sweep::split_route(&self.reduction);
+        let (right, right_rank) = crate::rustred_evaluation::p_sweep::split_route(&other.reduction);
+        if left != right {
             return Err(StageError::Incompatible {
                 field: "reduction",
                 left: self.reduction.clone(),
@@ -3356,6 +3359,12 @@ impl ReducedCapture {
         }
         self.remnant.absorb(other.remnant);
         self.header.merge_from(&other.header)?;
+        // Lines that differ only in the sweep's route merge (its results are
+        // exact). The merged line records the stronger policy (none <
+        // WhenRefused < Always), the same for every merge order.
+        if right_rank > left_rank {
+            self.reduction = other.reduction;
+        }
         Ok(())
     }
 }
@@ -3994,7 +4003,8 @@ pub struct ReducedEntry {
 #[derive(Clone, Debug)]
 pub struct ReducedCapture {
     header: StageHeader,
-    /// The header line of d) (`uncovered=<Reject|Retain> onto_masters=true`).
+    /// The header line of d) (`uncovered=<Reject|Retain> onto_masters=true`,
+    /// then ` sweep=<policy>` when the sweep was on: recorded, not digested).
     reduction: String,
     entries: Vec<ReducedEntry>,
     groups: BTreeMap<TerminalContext, ReducedGroup>,
@@ -4105,13 +4115,19 @@ impl ReducedCapture {
     /// blake3 over the canonical text of the contexts and depths, the
     /// entries (channel key, terms digest, nonzero conditions) and the
     /// remnant value and order. Audit data (dispositions, integral names) is
-    /// left out: equal fingerprints mean equal values.
+    /// left out: equal fingerprints mean equal values. The sweep's policy (the
+    /// ` sweep=<policy>` suffix of the reduction line) is left out: it is
+    /// recorded, not digested.
     pub fn fingerprint(&self) -> String {
         let mut hasher = blake3::Hasher::new();
         hasher.update(STAGE_SEMANTICS.as_bytes());
         hasher.update(b"\nreduced\n");
         hasher.update(self.header.semantic_identity().as_bytes());
-        hasher.update(format!("reduction {}\n", self.reduction).as_bytes());
+        // The sweep's route is recorded in the line, not digested: its results
+        // are exact (p_sweep::split_route). A line without it (Off) is hashed
+        // as before.
+        let (reduction, _) = crate::rustred_evaluation::p_sweep::split_route(&self.reduction);
+        hasher.update(format!("reduction {reduction}\n").as_bytes());
         for (context, group) in self.canonical_groups() {
             hasher.update(
                 format!(

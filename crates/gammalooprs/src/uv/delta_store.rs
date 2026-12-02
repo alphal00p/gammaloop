@@ -268,9 +268,17 @@ pub fn set_context_part(name: &str, value: serde_json::Value) -> Result<()> {
 /// The value-path environment (design §1.5 `env`). vakint's RustRed p route
 /// switches are not part of it (INBOX 311: they change no value, and vakint
 /// sets `RUSTRED_P_ROUTE_STAGED` in its own process when it is unset, so a
-/// context built before or after that would otherwise differ).
+/// context built before or after that would otherwise differ). Neither is
+/// beta's tangent-sweep switch family `BETA_P_SWEEP*` (the same rule: the
+/// sweep's results are exact and certified at every value, it changes which
+/// reducer reduces a request, never a value; its campaign directory would
+/// otherwise split the store per campaign).
 pub fn context_env() -> Vec<String> {
-    let mut lines = std::env::vars()
+    context_env_of(std::env::vars())
+}
+
+fn context_env_of(vars: impl Iterator<Item = (String, String)>) -> Vec<String> {
+    let mut lines = vars
         .filter(|(name, _)| {
             ["GAMMALOOP_", "IDENSO_", "VAKINT_", "BETA_P_", "RUSTRED_"]
                 .iter()
@@ -282,6 +290,7 @@ pub fn context_env() -> Vec<String> {
                 && !name.ends_with("_GIB")
                 && !name.ends_with("_BYTES")
                 && name != "BETA_P_LIBRARY"
+                && !name.starts_with("BETA_P_SWEEP")
         })
         .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>();
@@ -677,4 +686,41 @@ pub fn stats_json() -> Option<serde_json::Value> {
     map.insert("context_shas".into(), shas.into());
     map.insert("backend".into(), store.stats());
     Some(map.into())
+}
+
+#[cfg(test)]
+mod context_env_tests {
+    use super::context_env_of;
+
+    fn of(pairs: &[(&str, &str)]) -> Vec<String> {
+        context_env_of(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())))
+    }
+
+    /// beta's sweep switches are route-neutral for the store (as vakint's
+    /// RustRed route switches): with or without them the context's env is
+    /// the same; the value-path variables beside them are kept as before.
+    #[test]
+    fn the_sweep_switches_are_not_in_the_context() {
+        let base = [
+            ("GAMMALOOP_UV_CHILDREN", "rstar"),
+            ("BETA_P_BACKEND", "rustred"),
+            ("VAKINT_P_FOLD", "coefficient"),
+        ];
+        let mut with_sweep = base.to_vec();
+        with_sweep.extend([
+            ("BETA_P_SWEEP", "always"),
+            ("BETA_P_SWEEP_COST_LIMIT_CORE_HOURS", "0"),
+            ("BETA_P_SWEEP_CAMPAIGN_DIR", "/x/p-sweep/L5-a"),
+            ("BETA_P_SWEEP_MIN_LOOPS", "5"),
+        ]);
+        assert_eq!(of(&with_sweep), of(&base));
+        assert_eq!(
+            of(&base),
+            vec![
+                "BETA_P_BACKEND=rustred",
+                "GAMMALOOP_UV_CHILDREN=rstar",
+                "VAKINT_P_FOLD=coefficient"
+            ]
+        );
+    }
 }
