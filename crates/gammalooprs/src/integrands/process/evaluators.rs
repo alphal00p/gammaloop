@@ -12,6 +12,7 @@ use linnet::half_edge::{
     subgraph::{SubSetIter, SubSetLike, subset::SubSet},
     typed_vec::IndexLike,
 };
+use spenso::structure::{OrderedStructure, ScalarStructure};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1319,7 +1320,7 @@ impl EvaluatorStack {
         let input = if settings.do_algebra {
             a.clone()
         } else {
-            a.with_checked_expression(a.expression().to_cof_dimension_invariants())?
+            a.with_produced_expression(a.expression().to_cof_dimension_invariants())?
         };
         let network_input = if settings.do_algebra {
             let simplified = input.simplify_algebra(&idenso::tensor::AlgebraSettings {
@@ -1453,7 +1454,8 @@ impl EvaluatorStack {
         // Retain the checked carrier until the component library owns its ports.
         // Energy surfaces are scalar functions; their lowering preserves the interface.
         let network_input = if network_input.expression().contains_symbol(GS.esurface) {
-            network_input.with_checked_expression(GS.lower_esurfaces(network_input.expression()))?
+            network_input
+                .with_produced_expression(GS.lower_esurfaces(network_input.expression()))?
         } else {
             network_input
         };
@@ -1715,7 +1717,12 @@ impl EvaluatorStack {
                 if rhs.validate_chain_like_nesting().is_err() {
                     return None;
                 }
-                let rhs = match SymbolicTensor::infer_indexed(rhs) {
+                // The endpoint plan above established a closed joint body;
+                // its private index allocation cannot create a free port.
+                let rhs = match SymbolicTensor::from_produced_indexed_parts(
+                    rhs,
+                    IndexedStructure::identity(OrderedStructure::scalar_structure()),
+                ) {
                     Ok(tensor) => tensor,
                     Err(error) => {
                         combination_error = Some(error);
@@ -3859,9 +3866,13 @@ mod tests {
     use std::sync::Arc;
     use typed_index_collections::TiVec;
 
+    use idenso::color::CS;
+    use idenso::tensor::{AlgebraSettings, ReductionStatus};
     use idenso::{dirac::AGS, representations::Bispinor};
     use linnet::half_edge::involution::EdgeIndex;
-    use spenso::{network::tags::SPENSO_TAG, structure::representation::RepName};
+    use spenso::network::tags::SPENSO_TAG;
+    use spenso::structure::representation::RepName;
+    use spenso::{tensor_symbol, trace};
     use symbolica::{atom::Symbol, parse_lit, state::State};
 
     use crate::{
@@ -7986,6 +7997,56 @@ mod tests {
             .into_inner()
             .is_zero()
         );
+    }
+
+    #[test]
+    fn evaluator_algebra_certifies_factored_numerator_with_spatial_momentum() {
+        test_initialise().unwrap();
+        let slash = GS.emr_vec(EdgeIndex(7), parse_lit!(spenso::mink(4, 1)))
+            * parse_lit!(spenso::gamma(
+                spenso::bis(4, 2),
+                spenso::bis(4, 3),
+                spenso::mink(4, 1)
+            ));
+        let mass = parse_lit!(test_mass * spenso::g(spenso::bis(4, 2), spenso::bis(4, 3)));
+        let outer = GS.emr_vec(EdgeIndex(8), parse_lit!(spenso::mink(4, 4)))
+            * parse_lit!(spenso::gamma(
+                spenso::bis(4, 3),
+                spenso::bis(4, 2),
+                spenso::mink(4, 4)
+            ));
+        let generator = CS.chain_t(parse_lit!(spenso::coad(8, 5)));
+        let color = trace!(parse_lit!(spenso::cof(3)), &generator, &generator);
+        let replays = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&replays);
+        let counting_tensor = tensor_symbol!(
+            "evaluator_test::counting_tensor",
+            norm = move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+            }
+        );
+        let shared_slot = parse_lit!(spenso::mink(4, 1));
+        let counted = function!(counting_tensor, &shared_slot);
+        let spectator_tensor = tensor_symbol!("evaluator_test::spectator_tensor");
+        let spectator = Atom::one() + counted * function!(spectator_tensor, &shared_slot);
+        assert!(replays.load(Ordering::Relaxed) > 0);
+        let numerator = (mass + slash) * outer * color * spectator;
+        assert!(numerator.contains_symbol(GS.emr_vec));
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let input =
+            SymbolicTensor::infer_indexed(cooking.try_cook(numerator.as_view()).unwrap()).unwrap();
+        replays.store(0, Ordering::Relaxed);
+        let simplified = input
+            .simplify_algebra(&AlgebraSettings {
+                color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                gamma: Some(GammaSimplifySettings::default()),
+                epsilon: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(replays.load(Ordering::Relaxed), 0);
+        assert_eq!(simplified.reduction_status(), ReductionStatus::Complete);
+        assert!(simplified.contraction_complete());
     }
 
     #[test]

@@ -36,6 +36,7 @@ use linnet::half_edge::{
     subgraph::{Inclusion, InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps},
 };
 use spenso::shadowing::TensorCollectFilter;
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
 use symbolica::{
     atom::{Atom, AtomCore, FunctionBuilder},
     function,
@@ -1104,7 +1105,7 @@ impl Forests {
         let integrated = if settings.generate_integrated {
             integrated_approximation.run(&local, &ctx, &current, &given, &current, &given)?
         } else {
-            IntegratedCts::root()
+            IntegratedCts::zero_like(local.atom())?
         };
 
         Ok((local, integrated))
@@ -1357,12 +1358,29 @@ impl Forests {
         } else {
             // Direct local-3D consumes only the zero integrated lane. Seed every
             // operation because a disconnected replay can visit a prefix first.
-            let zero = IntegratedCts::root();
+            let mut zero_by_cover: BTreeMap<SuBitGraph, IntegratedCts> = BTreeMap::new();
             for (_, _, operation) in self.graph.iter_nodes() {
+                let zero = match operation.covers() {
+                    Some(cover) => {
+                        if let Some(cached) = zero_by_cover.get(&cover) {
+                            cached.clone()
+                        } else {
+                            let carrier = graph
+                                .numerator(&cover, &graph.empty_subgraph())?
+                                .to_d_dim(GS.dim)?
+                                .state
+                                .expr;
+                            let zero = IntegratedCts::zero_like(&carrier)?;
+                            zero_by_cover.insert(cover, zero.clone());
+                            zero
+                        }
+                    }
+                    None => IntegratedCts::root(),
+                };
                 self.compute_store
                     .entry(operation.clone())
                     .or_default()
-                    .integrated = Some(zero.clone());
+                    .integrated = Some(zero);
             }
         }
         projection_context.shared_preparation_time += started.elapsed();
@@ -1584,13 +1602,14 @@ impl Forests {
         graph: &Graph,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
-        let mut sum = Atom::Zero;
+        let mut sum: Option<SymbolicTensor<IndexedStructure>> = None;
         let marker = UvMarker::new(settings);
 
         let wild = Atom::var(W_.x___);
 
         let replacements =
             graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
+        let mut retained_prefactor = None;
         for (node, mut crown, key) in self.graph.iter_nodes() {
             if crown.any(|r| self.graph.flow(r).is_source()) {
                 continue;
@@ -1606,7 +1625,10 @@ impl Forests {
                 vec![node]
             };
             let physical = components.into_iter().try_fold(
-                SymbolicTensor::infer_indexed(Atom::one())?,
+                SymbolicTensor::from_produced_indexed_parts(
+                    Atom::one(),
+                    IndexedStructure::identity(OrderedStructure::scalar_structure()),
+                )?,
                 |product, component| -> Result<_> {
                     let component_key = &self.graph[component];
                     let integrated = self
@@ -1632,18 +1654,26 @@ impl Forests {
                 forest_node.subgraph(),
                 physical.expression(),
             );
-            let physical = physical.with_checked_expression(marked)?;
+            let physical = physical.with_produced_expression(marked)?;
             debug!(
                 key=%key,
                expr = % physical.expression().log_print(None),"Term before simplification"
             );
-            let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
-            let prefactor = graph
-                .global_prefactor
-                .projector
-                .clone()
-                .multiply(graph.global_prefactor.num.clone())?
-                .multiply(overall)?;
+            if retained_prefactor.is_none() {
+                let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
+                retained_prefactor = Some(
+                    graph
+                        .global_prefactor
+                        .projector
+                        .clone()
+                        .multiply(graph.global_prefactor.num.clone())?
+                        .multiply(overall)?,
+                );
+            }
+            let prefactor = retained_prefactor
+                .as_ref()
+                .expect("initialized user prefactor")
+                .clone();
             let cooking = CookSettings::indices()
                 .with_mode(CookMode::ReversibleEncoding)
                 .with_representation_payloads(true, true);
@@ -1665,13 +1695,29 @@ impl Forests {
                 key=%key,
                expr = % atom.log_print(None),"Term"
             );
-            sum += atom;
+            sum = Some(match sum {
+                Some(sum) => sum.try_add(&reduced)?,
+                None => reduced,
+            });
         }
 
+        let sum = match sum {
+            Some(sum) => sum,
+            None => SymbolicTensor::from_produced_indexed_parts(
+                Atom::Zero,
+                IndexedStructure::identity(OrderedStructure::scalar_structure()),
+            )?,
+        };
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
         Ok(RenormalizationPart::new(
-            sum.replace_multiple(&replacements)
+            cooking
+                .uncook(sum.expression().as_view())
+                .replace_multiple(&replacements)
                 .replace(GS.m_uv_expansion)
                 .with(GS.m_uv_vacuum),
+            sum.structure().clone(),
             self.graph.n_nodes(),
         ))
     }

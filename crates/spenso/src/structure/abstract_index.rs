@@ -16,6 +16,7 @@ use symbolica::atom::AtomOrView;
 use symbolica::{
     atom::Symbol,
     atom::{Atom, AtomCore, AtomView},
+    get_symbol,
     printer::{PrintState, PrintUserData},
     symbol, try_parse, try_symbol,
 };
@@ -805,6 +806,77 @@ fn dummy_symbol(counter: usize) -> Symbol {
 }
 
 #[cfg(feature = "symbolica")]
+fn generated_dummy_counter(symbol: Symbol) -> Option<usize> {
+    if symbol.get_namespace() != symbolica::namespace!() || !symbol.has_tag(DUMMY_INDEX_TAG) {
+        return None;
+    }
+    let suffix = symbol.get_stripped_name().strip_prefix("d_")?;
+    let (counter, offset) = match suffix.split_once('_') {
+        None => (suffix, 0usize),
+        Some((head, step)) => {
+            let offset = step.parse::<usize>().ok()?;
+            if offset == 0 || offset.to_string() != step {
+                return None;
+            }
+            (head, offset)
+        }
+    };
+    let number = counter.parse::<usize>().ok()?;
+    if number.to_string() != counter {
+        return None;
+    }
+    let base = format!("d_{number}");
+    for step in 0..offset {
+        let earlier = if step == 0 {
+            base.clone()
+        } else {
+            format!("{base}_{step}")
+        };
+        get_symbol!(earlier.as_str())?;
+        if try_symbol!(earlier.as_str(), tag = DUMMY_INDEX_TAG).is_ok() {
+            return None;
+        }
+    }
+    (try_symbol!(symbol.get_stripped_name(), tag = DUMMY_INDEX_TAG) == Ok(symbol)).then_some(number)
+}
+
+#[cfg(feature = "symbolica")]
+impl AbstractIndex {
+    /// Whether converting this typed index to an atom can invoke a custom
+    /// symbol normalization or evaluation callback.
+    ///
+    /// ```
+    /// use spenso::network::tags::SPENSO_TAG;
+    /// use spenso::structure::abstract_index::AbstractIndex;
+    /// use symbolica::symbol;
+    ///
+    /// assert!(!AbstractIndex::Normal(1).has_normalization_callback());
+    /// let head = symbol!(
+    ///     "doc_callback_index",
+    ///     tag = SPENSO_TAG.index.as_str(),
+    ///     norm = |_, _| {}
+    /// );
+    /// let named = AbstractIndex::Named(head.into(), 0, 0);
+    /// assert!(named.has_normalization_callback());
+    /// ```
+    #[must_use]
+    pub fn has_normalization_callback(&self) -> bool {
+        let mut current = *self;
+        while let Self::Scoped(scoped) = current {
+            current = scoped.index();
+        }
+        match current {
+            Self::Named(head, ..) => {
+                let symbol = Symbol::from(head);
+                symbol.get_normalization_function().is_some()
+                    || symbol.get_evaluation_info().is_some()
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(feature = "symbolica")]
 impl From<AbstractIndex> for Atom {
     fn from(value: AbstractIndex) -> Self {
         match value {
@@ -937,7 +1009,15 @@ impl TryFrom<AtomView<'_>> for AbstractIndex {
                     _ => Err(AbstractIndexError::NotNatural),
                 }
             }
-            AtomView::Var(v) => Ok(AbstractIndex::Symbol(v.get_symbol().into())),
+            AtomView::Var(v) => {
+                let symbol = v.get_symbol();
+                // Only the generated symbol round-trips as Dummy. Users may
+                // apply the display tag to arbitrary symbols in their namespace.
+                if let Some(number) = generated_dummy_counter(symbol) {
+                    return Ok(Self::Dummy(number));
+                }
+                Ok(Self::Symbol(symbol.into()))
+            }
             AtomView::Fun(function) if function.get_symbol() == Self::scope_symbol() => {
                 let args = function.iter().collect::<Vec<_>>();
                 let [AtomView::Var(scope), index] = args.as_slice() else {
@@ -997,5 +1077,55 @@ impl TryFrom<&'_ str> for AbstractIndex {
     fn try_from(value: &'_ str) -> Result<Self, Self::Error> {
         let atom = try_parse!(value).map_err(AbstractIndexError::ParsingError)?;
         Self::try_from(atom.as_view())
+    }
+}
+
+#[cfg(all(test, feature = "symbolica"))]
+mod dummy_collision_tests {
+    use super::*;
+
+    #[test]
+    fn dummy_collision_spelling_round_trips_and_rejects_impostors() {
+        let unallocated = 987_654_320usize;
+        let early_impostor =
+            try_symbol!(&format!("d_{unallocated}_99"), tag = DUMMY_INDEX_TAG).unwrap();
+        assert_eq!(
+            AbstractIndex::try_from(Atom::var(early_impostor).as_view()),
+            Ok(AbstractIndex::Symbol(early_impostor.into()))
+        );
+        assert!(get_symbol!(&format!("d_{unallocated}")).is_none());
+
+        let counter = 987_654_321usize;
+        let untagged = symbol!(&format!("d_{counter}"));
+        assert!(!untagged.has_tag(DUMMY_INDEX_TAG));
+
+        let atom = Atom::from(AbstractIndex::Dummy(counter));
+        assert_ne!(atom, Atom::var(untagged));
+        assert_eq!(
+            AbstractIndex::try_from(atom.as_view()),
+            Ok(AbstractIndex::Dummy(counter))
+        );
+
+        let impostor = try_symbol!(&format!("d_{counter}_99"), tag = DUMMY_INDEX_TAG).unwrap();
+        assert_eq!(
+            AbstractIndex::try_from(Atom::var(impostor).as_view()),
+            Ok(AbstractIndex::Symbol(impostor.into()))
+        );
+
+        let multi_tag_counter = 987_654_322usize;
+        let multi_tagged = symbol!(
+            &format!("d_{multi_tag_counter}"),
+            tags = [DUMMY_INDEX_TAG, SPENSO_TAG.index.as_str()]
+        );
+        assert_eq!(
+            AbstractIndex::try_from(Atom::var(multi_tagged).as_view()),
+            Ok(AbstractIndex::Symbol(multi_tagged.into()))
+        );
+        let shifted = Atom::from(AbstractIndex::Dummy(multi_tag_counter));
+        assert_ne!(shifted, Atom::var(multi_tagged));
+        assert_eq!(
+            AbstractIndex::try_from(shifted.as_view()),
+            Ok(AbstractIndex::Dummy(multi_tag_counter))
+        );
     }
 }

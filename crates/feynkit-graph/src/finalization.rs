@@ -9,6 +9,7 @@ use linnet::{
     },
     permutation::Permutation,
 };
+use spenso::structure::partial::PartialStructureExt;
 use std::cell::LazyCell;
 use symbolica::atom::{AtomView, FunctionBuilder};
 
@@ -416,91 +417,147 @@ impl FeynmanDiagramBuilder {
                 (symbols::epsilonbar(), 5),
             ]
         });
+        let translate_node = |term: AtomView<'_>,
+                              carriers: Option<bool>|
+         -> Result<Option<Atom>, DiagramError> {
+            let AtomView::Fun(function) = term else {
+                return Ok(None);
+            };
+            let symbol = function.get_symbol();
+            let Some(kind) = translated_heads
+                .iter()
+                .find_map(|&(head, kind)| (head == symbol).then_some(kind))
+            else {
+                return Ok(None);
+            };
+            if let Some(expected_carriers) = carriers
+                && (kind >= 4) != expected_carriers
+            {
+                return Ok(None);
+            }
+            let arguments = function.iter().collect::<Vec<_>>();
+            let Some(raw_owner) = arguments
+                .first()
+                .and_then(|owner| usize::try_from(*owner).ok())
+            else {
+                return Ok(None);
+            };
+            let owner = if kind == 0 { raw_owner / 2 } else { raw_owner };
+            let mapped = if kind == 3 {
+                vertices.get(&VertexId(owner)).map(|v| v.0)
+            } else {
+                logical.get(&EdgeId(owner)).copied()
+            };
+            let Some(mapped) = mapped else {
+                return Err(DiagramError::Invariant {
+                    operation: "finalizing symbolic indices",
+                    message: format!("unknown expression index owner {owner}"),
+                });
+            };
+            let index = if kind == 0 {
+                half_edges[&DiagramHalfEdge {
+                    edge: EdgeId(owner),
+                    endpoint: if raw_owner % 2 == 0 {
+                        DiagramEndpoint::Source
+                    } else {
+                        DiagramEndpoint::Target
+                    },
+                }]
+                    .0
+            } else {
+                mapped
+            };
+            let local_arguments = if kind <= 3 && arguments.len() == 2 && arguments[1].is_zero() {
+                &arguments[2..]
+            } else {
+                &arguments[1..]
+            };
+            let value = FunctionBuilder::new(symbol)
+                .add_arg(index)
+                .add_args(local_arguments.iter().copied())
+                .finish();
+            Ok(Some(if kind == 4 && signs[&EdgeId(owner)] < 0 {
+                -value
+            } else {
+                value
+            }))
+        };
         let translate = |atom: &Atom| -> Result<Atom, DiagramError> {
-            if !generated {
+            if !generated || matches!(atom.as_view(), AtomView::Num(_) | AtomView::Var(_)) {
                 return Ok(atom.clone());
             }
             let mut failure = None;
             let mut translated = atom.clone();
             // Remap indices inside momentum arguments before their carriers.
-            // A bottom-up signed replacement can collapse -Q to Q and then
-            // visit that new carrier again, applying the transport twice.
+            // Pass 1 (index heads, no sign flips) runs bottom-up so nested
+            // labels like `edge_index(0, hedge_index(0, 1))` remap inner owners
+            // first. Pass 2 (carriers) stays top-down so a signed replacement
+            // collapsing `-Q` to `Q` cannot transport that carrier twice.
             for carriers in [false, true] {
-                translated = translated.replace_map(|term, _, out| {
-                    let AtomView::Fun(function) = term else {
-                        return;
-                    };
-                    let symbol = function.get_symbol();
-                    let kind = translated_heads
-                        .iter()
-                        .find_map(|&(head, kind)| (head == symbol).then_some(kind));
-                    let Some(kind) = kind else {
-                        return;
-                    };
-                    if (kind >= 4) != carriers {
-                        return;
-                    }
-                    let arguments = function.iter().collect::<Vec<_>>();
-                    let Some(raw_owner) = arguments
-                        .first()
-                        .and_then(|owner| usize::try_from(*owner).ok())
-                    else {
-                        return;
-                    };
-                    let owner = if kind == 0 { raw_owner / 2 } else { raw_owner };
-                    let mapped = if kind == 3 {
-                        vertices.get(&VertexId(owner)).map(|v| v.0)
-                    } else {
-                        logical.get(&EdgeId(owner)).copied()
-                    };
-                    let Some(mapped) = mapped else {
-                        failure = Some(format!("unknown expression index owner {owner}"));
-                        return;
-                    };
-                    let index = if kind == 0 {
-                        half_edges[&DiagramHalfEdge {
-                            edge: EdgeId(owner),
-                            endpoint: if raw_owner % 2 == 0 {
-                                DiagramEndpoint::Source
-                            } else {
-                                DiagramEndpoint::Target
-                            },
-                        }]
-                            .0
-                    } else {
-                        mapped
-                    };
-                    let local_arguments =
-                        if kind <= 3 && arguments.len() == 2 && arguments[1].is_zero() {
-                            &arguments[2..]
-                        } else {
-                            &arguments[1..]
-                        };
-                    let value = FunctionBuilder::new(symbol)
-                        .add_arg(index)
-                        .add_args(local_arguments.iter().copied())
-                        .finish();
-                    **out = if kind == 4 && signs[&EdgeId(owner)] < 0 {
-                        -value
-                    } else {
-                        value
-                    };
-                });
+                if carriers {
+                    translated = translated.replace_map(|term, _, out| {
+                        if failure.is_some() {
+                            return;
+                        }
+                        match translate_node(term, Some(true)) {
+                            Ok(Some(replacement)) => **out = replacement,
+                            Ok(None) => {}
+                            Err(error) => failure = Some(error),
+                        }
+                    });
+                } else {
+                    translated = translated.replace_map_bottom_up(|term, _, out| {
+                        if failure.is_some() {
+                            return;
+                        }
+                        match translate_node(term, Some(false)) {
+                            Ok(Some(replacement)) => **out = replacement,
+                            Ok(None) => {}
+                            Err(error) => failure = Some(error),
+                        }
+                    });
+                }
             }
-            if let Some(message) = failure {
-                return Err(DiagramError::Invariant {
-                    operation: "finalizing symbolic indices",
-                    message,
-                });
+            if let Some(error) = failure {
+                return Err(error);
             }
             Ok(translated)
         };
         let translate_tensor = |tensor: &SymbolicTensor<PartialStructure>| {
-            if generated {
-                NumeratorInterface::translate(tensor, translate)
-            } else {
-                Ok(tensor.clone())
+            if !generated
+                || (tensor.is_scalar()
+                    && matches!(tensor.expression().as_view(), AtomView::Num(_))
+                    && tensor.explicit_indices()?.next().is_none())
+            {
+                return Ok(tensor.clone());
             }
+            if !tensor.structure().open_positions().is_empty() {
+                return NumeratorInterface::translate(tensor, translate);
+            }
+            let labels = NumeratorInterface::source_labels(tensor)?;
+            if labels.has_symbolic_dimension() {
+                return NumeratorInterface::translate(tensor, translate);
+            }
+            NumeratorInterface::translate_produced_with_labels(
+                tensor,
+                &labels,
+                |atom| match atom.as_view() {
+                    AtomView::Num(_) | AtomView::Var(_) => Ok(atom.clone()),
+                    AtomView::Fun(function)
+                        if function
+                            .iter()
+                            .skip(1)
+                            .all(|arg| matches!(arg, AtomView::Num(_) | AtomView::Var(_))) =>
+                    {
+                        match translate_node(atom.as_view(), None)? {
+                            Some(mapped) => Ok(mapped),
+                            None => translate(atom),
+                        }
+                    }
+                    _ => translate(atom),
+                },
+                |node| translate_node(node, None),
+            )
         };
         graph = graph.map_data_ref_result(
             |_, _, vertex| {
@@ -819,5 +876,120 @@ impl FeynmanDiagram {
         self.topology_threshold_candidates.sort();
         self.topology_threshold_candidates.dedup();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use feynkit_model::Model;
+    use idenso::{CookMode, CookSettings};
+    use spenso::structure::representation::{Minkowski, RepName};
+    use symbolica::atom::AtomCore;
+    use symbolica::{function, symbol};
+
+    fn test_builder(name: &str) -> FeynmanDiagramBuilder {
+        let model = Model::qcd();
+        let particle = model.particle_id("g").unwrap();
+        let rule = model.vertex_rule_id_at(0).unwrap();
+        let mut builder = FeynmanDiagram::builder(model, name);
+        let external = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
+        let vertex = builder.add_vertex(DiagramVertex::interaction("vertex", rule));
+        builder
+            .add_edge(vertex, vertex, DiagramEdge::new(particle, false))
+            .unwrap();
+        builder
+            .add_edge(external, vertex, DiagramEdge::new(particle, false))
+            .unwrap();
+        builder
+    }
+
+    #[test]
+    fn finalization_rejects_reversible_dimension_rewrites_that_disagree_with_interface() {
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let raw_dim = function!(
+            symbol!("feynkit_graph::test_reversible_dim"),
+            function!(symbols::hedge_index(), 0, 1)
+        );
+        let cooked_dim = cooking
+            .cook_function(raw_dim.as_fun_view().unwrap())
+            .unwrap();
+        let dim_symbol = cooked_dim.as_var_view().unwrap().get_symbol();
+        let slot =
+            Minkowski {}
+                .new_rep(dim_symbol)
+                .to_symbolic([function!(symbols::hedge_index(), 0, 1)]);
+        let numerator = function!(symbols::momentum(), 0, slot);
+        let admitted = NumeratorInterface::admit(numerator, None).unwrap();
+        assert!(
+            NumeratorInterface::source_labels(&admitted)
+                .unwrap()
+                .has_symbolic_dimension()
+        );
+        let builder = test_builder("reversible-symbolic-dim");
+        let error = builder.numerator(admitted).build().unwrap_err();
+        assert!(
+            matches!(error, DiagramError::Tensor(_)),
+            "expected tensor interface mismatch error, got {error:?}"
+        );
+    }
+
+    #[test]
+    fn finalization_remaps_nested_half_edges_inside_compound_decoded_labels() {
+        let rep = Minkowski {}.new_rep(4);
+        // Case 1: carrier enclosing a nested index head (cross-pass).
+        let cross_pass_label = function!(
+            symbols::epsilon(),
+            0,
+            rep.to_symbolic([function!(symbols::hedge_index(), 0, 1)])
+        );
+        // Case 2: two index heads nested in the same pass.
+        let same_pass_label = function!(
+            symbols::edge_index(),
+            0,
+            function!(symbols::hedge_index(), 0, 1)
+        );
+        for (name, label, same_pass) in [
+            ("compound-cross-pass-label", cross_pass_label, false),
+            ("compound-same-pass-label", same_pass_label, true),
+        ] {
+            let builder = test_builder(name);
+            let numerator = function!(symbols::momentum(), 0, rep.to_symbolic([label]));
+            let diagram = builder
+                .numerator(NumeratorInterface::admit(numerator, None).unwrap())
+                .build()
+                .unwrap();
+            let (edge, _, _) = diagram
+                .edges()
+                .find(|(_, _, edge)| edge.external.is_none())
+                .unwrap();
+            let hedge = diagram
+                .half_edge_id(DiagramHalfEdge {
+                    edge,
+                    endpoint: DiagramEndpoint::Source,
+                })
+                .unwrap();
+            assert_ne!(edge.0, 0);
+            assert_ne!(hedge.0, 0);
+            let expected_label = if same_pass {
+                function!(
+                    symbols::edge_index(),
+                    edge.0 as i64,
+                    function!(symbols::hedge_index(), hedge.0 as i64, 1)
+                )
+            } else {
+                function!(
+                    symbols::epsilon(),
+                    edge.0 as i64,
+                    rep.to_symbolic([function!(symbols::hedge_index(), hedge.0 as i64, 1)])
+                )
+            };
+            let expected = function!(
+                symbols::momentum(),
+                edge.0 as i64,
+                rep.to_symbolic([expected_label])
+            );
+            assert_eq!(NumeratorInterface::export(diagram.numerator()).0, expected);
+        }
     }
 }

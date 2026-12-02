@@ -12,7 +12,7 @@ use linnet::half_edge::{
     involution::{EdgeIndex, Flow},
     subgraph::{Inclusion, InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps},
 };
-use spenso::structure::IndexedStructure;
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, Indeterminate},
     domains::rational::Rational,
@@ -435,7 +435,7 @@ impl DirectOnShellPreparation {
                 .collect::<Vec<_>>();
             **output = GS.indexed_momentum(&function!(GS.emr_mom, usize::from(owner)), &indices);
         });
-        Ok(numerator.with_checked_expression(self.scope_masses(&original))?)
+        Ok(numerator.with_produced_expression(self.scope_masses(&original))?)
     }
 }
 
@@ -583,7 +583,7 @@ impl<'a> Direct3dApproximation<'a> {
             .dummy_stripped_external_flows_of(current.subgraph());
         // This parses only the original propagator product. No U, S, or
         // recursive Local4dCts object is used to create this direct contour.
-        let mut source = FourDTerm::from_view(
+        let mut source = FourDTerm::<Atom>::split_view(
             self.graph
                 .denominator(current.subgraph(), &self.graph.model, |_| -1)
                 .as_view(),
@@ -631,7 +631,7 @@ impl<'a> Direct3dApproximation<'a> {
         let mut context = Local4dProjectionContext::default();
         let mut coefficients = Vec::new();
         for (sigma, numerator) in [1, -1].into_iter().zip(&prepared.branches) {
-            let numerator = numerator.with_checked_expression(
+            let numerator = numerator.with_produced_expression(
                 prepared.scope_masses(&GS.erase_uv_momentum_provenance(numerator.expression())),
             )?;
             let point = prepared.point(sigma);
@@ -666,7 +666,7 @@ impl<'a> Direct3dApproximation<'a> {
                     .call_args(std::iter::once(scope.clone()).chain(parameters.iter().cloned()));
                 let entry = Arc::new(FnMapEntry {
                     lhs,
-                    rhs: numerator.with_checked_expression(compact_energies(&body))?,
+                    rhs: numerator.with_produced_expression(compact_energies(&body))?,
                     args: parameters
                         .iter()
                         .cloned()
@@ -801,7 +801,7 @@ impl<'a> Direct3dApproximation<'a> {
                 Some(&self.source_frame.lmb),
             )?
         };
-        let source = FourDTerm::from_view(
+        let source = FourDTerm::<Atom>::split_view(
             self.graph
                 .denominator(&remaining, &self.graph.model, |_| -1)
                 .as_view(),
@@ -1456,7 +1456,10 @@ impl<'a> Direct3dApproximation<'a> {
         // Equal masses in disjoint integrated prefixes must remain distinct
         // until an enclosing operation contains their respective components.
         let finite_counterterm = finite_counterterms.iter().try_fold(
-            SymbolicTensor::infer_indexed(Atom::one())?,
+            SymbolicTensor::from_produced_indexed_parts(
+                Atom::one(),
+                IndexedStructure::identity(OrderedStructure::scalar_structure()),
+            )?,
             |product, (coefficient, component)| -> Result<_> {
                 let mass_scope =
                     function!(*LOCAL_3D_MASS_SCOPE, usize::from(component.lmb_id()) as i64);
@@ -1484,7 +1487,7 @@ impl<'a> Direct3dApproximation<'a> {
                         masses.push(mass);
                     }
                 }
-                let coefficient = coefficient.with_checked_expression(expression)?;
+                let coefficient = coefficient.with_produced_expression(expression)?;
                 Ok(product.multiply(coefficient)?)
             },
         )?;

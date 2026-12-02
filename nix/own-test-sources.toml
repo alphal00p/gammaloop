@@ -62,7 +62,9 @@ gammalooprs = [
 idenso = [
   "crates/idenso/src/color/test",
   "crates/idenso/src/dirac/test",
+  "crates/idenso/src/shorthands/chain/precheck/tests.rs",
   "crates/idenso/src/shorthands/schoonschip/test",
+  "crates/idenso/src/tensor/network_metadata_tests.rs",
   "crates/idenso/src/tensor/tests",
   "crates/idenso/src/test_support.rs",
 ]

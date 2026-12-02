@@ -329,7 +329,7 @@ enum Local3DDeformation {
 /// component leaves it untouched.  Final-integrand construction replaces the
 /// tag by one before numerical compilation.
 pub(crate) static LOCAL_3D_MASS_SCOPE: LazyLock<Symbol> =
-    LazyLock::new(|| symbol!("gammalooprs::local_3d_mass_scope"));
+    LazyLock::new(|| symbol!("gammalooprs::local_3d_mass_scope"; Scalar));
 
 /// Apply one local-3D Taylor operation to a complete residue-map family.
 /// Selectors remain outside the atoms. Newly attached factors share one
@@ -391,7 +391,7 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
             file.tagged = %tagged.to_plain_string(),
             "Scoped a physical numerator mass before its Taylor operation"
         );
-        numerator = numerator.with_checked_expression(tagged)?;
+        numerator = numerator.with_produced_expression(tagged)?;
     }
     // Every local UV kernel starts from the vacuum-explicit reduced graph, including
     // thermal runs; the medium dependence lives in the unreduced observable.
@@ -922,7 +922,7 @@ impl Direct3dApproximation<'_> {
                     lmb,
                     false,
                 )?;
-                Ok(entry.rhs.with_checked_expression(rescaled)?)
+                Ok(entry.rhs.with_produced_expression(rescaled)?)
             })?;
         let endpoint = match deformation {
             Local3DDeformation::Ordinary => 0,
