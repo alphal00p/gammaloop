@@ -9,6 +9,7 @@ use idenso::{CookMode, CookSettings};
 use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::{OpenPortId, PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::LibraryRep;
 use spenso::structure::slot::{AbsInd, IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher};
@@ -43,6 +44,35 @@ pub struct NumeratorInterface(
     /// they become the interface of a retained tensor.
     pub Vec<Atom>,
 );
+
+/// Decoded source-index labels collected once for repeated template transport;
+/// see [`NumeratorInterface::source_labels`].
+#[derive(Clone, Debug)]
+pub struct NumeratorSourceLabels {
+    labels: Vec<(AbstractIndex, Atom, bool)>,
+    has_symbolic_dimension: bool,
+}
+
+impl NumeratorSourceLabels {
+    /// Iterate each retained abstract index alongside its decoded source atom;
+    /// see [`NumeratorInterface::source_labels`].
+    pub fn iter(&self) -> impl Iterator<Item = (&AbstractIndex, &Atom)> {
+        self.labels
+            .iter()
+            .map(|(index, decoded, _)| (index, decoded))
+    }
+
+    /// Whether any explicit slot in the source expression or logical interface
+    /// carries a symbolic (non-concrete) representation dimension; see
+    /// [`NumeratorInterface::source_labels`]. Produced transport does not remap
+    /// representation dimensions or certify anonymous open ports, so callers
+    /// whose translator can rewrite symbolic dimensions or that carry open
+    /// ports fall back to [`NumeratorInterface::translate`].
+    #[must_use]
+    pub fn has_symbolic_dimension(&self) -> bool {
+        self.has_symbolic_dimension
+    }
+}
 
 struct SourceIndexMap {
     renaming: HashMap<AbstractIndex, AbstractIndex>,
@@ -341,46 +371,52 @@ impl NumeratorInterface {
     pub fn translate_produced<E>(
         tensor: &SymbolicTensor<PartialStructure>,
         translate_index: impl Fn(&Atom) -> Result<Atom, E>,
-        mut node_map: impl for<'a> FnMut(AtomView<'a>) -> Result<Option<Atom>, E>,
+        node_map: impl for<'a> FnMut(AtomView<'a>) -> Result<Option<Atom>, E>,
     ) -> Result<SymbolicTensor<PartialStructure>, E>
     where
         E: From<DiagramError> + From<TensorInferenceError>,
     {
-        let SourceIndexMap { renaming, encoded } =
-            Self::translated_indices(tensor, &translate_index)?;
-        tensor.map_produced_expression(&renaming, |node| {
-            if let AtomView::Var(variable) = node
-                && let Some(target) = encoded.get(&variable.get_symbol())
-            {
-                return Ok(Some(target.clone()));
-            }
-            node_map(node)
-        })
+        let labels = Self::source_labels(tensor).map_err(E::from)?;
+        Self::translate_produced_with_labels(tensor, &labels, translate_index, node_map)
     }
 
-    fn translated_indices<E>(
+    /// Pre-collect decoded source labels once for a reusable admitted template;
+    /// pass the result to [`Self::translate_produced_with_labels`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use feynkit_graph::NumeratorInterface;
+    /// use symbolica::atom::Atom;
+    ///
+    /// let scalar = NumeratorInterface::admit(Atom::num(3), None)?;
+    /// let labels = NumeratorInterface::source_labels(&scalar)?;
+    /// assert!(!labels.has_symbolic_dimension());
+    /// assert_eq!(labels.iter().count(), 0);
+    /// # Ok::<(), feynkit_graph::DiagramError>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns an error if the tensor's explicit indices cannot be collected.
+    pub fn source_labels(
         tensor: &SymbolicTensor<PartialStructure>,
-        translate: &impl Fn(&Atom) -> Result<Atom, E>,
-    ) -> Result<SourceIndexMap, E>
-    where
-        E: From<DiagramError>,
-    {
+    ) -> Result<NumeratorSourceLabels, DiagramError> {
         let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
-        let invalid = |message: String| {
-            E::from(DiagramError::Invariant {
-                operation: "transporting diagram indices",
-                message,
-            })
-        };
-        let mut indices = tensor
-            .explicit_indices()
-            .map_err(DiagramError::from)?
-            .collect::<HashSet<_>>();
+        let mut indices = tensor.explicit_indices()?.collect::<HashSet<_>>();
         let mut slots = SlotMatcher::default();
-        let mut collect = |value: &Atom| {
+        let mut has_symbolic_dimension = false;
+        fn collect(
+            value: &Atom,
+            slots: &mut SlotMatcher,
+            indices: &mut HashSet<AbstractIndex>,
+            has_symbolic_dimension: &mut bool,
+        ) -> Result<(), DiagramError> {
             let mut failure = None;
             value.visitor(&mut |node| {
                 if let SlotMatch::Explicit(slot) = slots.classify(node) {
+                    if !matches!(slot.dimension(), AtomView::Num(_)) {
+                        *has_symbolic_dimension = true;
+                    }
                     match AbstractIndex::try_from(slot.index()) {
                         Ok(index) => {
                             indices.insert(index);
@@ -401,21 +437,111 @@ impl NumeratorInterface {
                 failure.is_none()
             });
             failure.map_or(Ok(()), Err)
-        };
-        collect(tensor.expression())?;
+        }
+        collect(
+            tensor.expression(),
+            &mut slots,
+            &mut indices,
+            &mut has_symbolic_dimension,
+        )?;
         for slot in tensor.structure().logical_slots() {
+            let concrete_dim = matches!(slot.rep().dim, Dimension::Concrete(_));
+            if !concrete_dim {
+                has_symbolic_dimension = true;
+            }
             if let PartialIndex::Explicit(index) = slot.aind {
-                collect(&slot.rep().slot::<AbstractIndex, _>(index).to_atom())?;
+                if matches!(
+                    index,
+                    AbstractIndex::Symbol(_) | AbstractIndex::Normal(_) | AbstractIndex::Dummy(_)
+                ) && concrete_dim
+                {
+                    indices.insert(index);
+                } else {
+                    collect(
+                        &slot.rep().slot::<AbstractIndex, _>(index).to_atom(),
+                        &mut slots,
+                        &mut indices,
+                        &mut has_symbolic_dimension,
+                    )?;
+                }
             }
         }
-        let mut renaming = HashMap::new();
+        let labels = indices
+            .into_iter()
+            .map(|index| {
+                let original = index.to_atom();
+                let decoded = cooking.uncook(original.as_view());
+                let is_encoded = decoded != original;
+                (index, decoded, is_encoded)
+            })
+            .collect();
+        Ok(NumeratorSourceLabels {
+            labels,
+            has_symbolic_dimension,
+        })
+    }
+
+    /// Transport a produced tensor using pre-collected [`NumeratorSourceLabels`];
+    /// see [`Self::translate_produced`] and [`Self::source_labels`]. Produced
+    /// transport preserves representation dimensions and requires explicit
+    /// interfaces; fall back to [`Self::translate`] when symbolic dimensions
+    /// may be rewritten or open ports are present.
+    ///
+    /// # Errors
+    /// Rejects noninjective owner mappings and propagates producer mapping errors.
+    pub fn translate_produced_with_labels<E>(
+        tensor: &SymbolicTensor<PartialStructure>,
+        labels: &NumeratorSourceLabels,
+        translate_index: impl Fn(&Atom) -> Result<Atom, E>,
+        mut node_map: impl for<'a> FnMut(AtomView<'a>) -> Result<Option<Atom>, E>,
+    ) -> Result<SymbolicTensor<PartialStructure>, E>
+    where
+        E: From<DiagramError> + From<TensorInferenceError>,
+    {
+        let SourceIndexMap { renaming, encoded } =
+            Self::translated_indices_from_labels(labels, &translate_index)?;
+        tensor.map_produced_expression(&renaming, |node| {
+            if let AtomView::Var(variable) = node
+                && let Some(target) = encoded.get(&variable.get_symbol())
+            {
+                return Ok(Some(target.clone()));
+            }
+            node_map(node)
+        })
+    }
+
+    fn translated_indices<E>(
+        tensor: &SymbolicTensor<PartialStructure>,
+        translate: &impl Fn(&Atom) -> Result<Atom, E>,
+    ) -> Result<SourceIndexMap, E>
+    where
+        E: From<DiagramError>,
+    {
+        let labels = Self::source_labels(tensor).map_err(E::from)?;
+        Self::translated_indices_from_labels(&labels, translate)
+    }
+
+    fn translated_indices_from_labels<E>(
+        labels: &NumeratorSourceLabels,
+        translate: &impl Fn(&Atom) -> Result<Atom, E>,
+    ) -> Result<SourceIndexMap, E>
+    where
+        E: From<DiagramError>,
+    {
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let invalid = |message: String| {
+            E::from(DiagramError::Invariant {
+                operation: "transporting diagram indices",
+                message,
+            })
+        };
+        let mut renaming = HashMap::with_capacity(labels.labels.len());
         let mut encoded = HashMap::<Symbol, Atom>::new();
-        let mut targets = HashSet::new();
-        for index in indices {
-            let original = index.to_atom();
-            let decoded = cooking.uncook(original.as_view());
-            let mut mapped = translate(&decoded)?;
-            let target = if mapped == decoded {
+        let mut targets = HashSet::with_capacity(labels.labels.len());
+        for (index, decoded, is_encoded) in &labels.labels {
+            let index = *index;
+            let mut mapped = translate(decoded)?;
+            let target = if mapped == *decoded {
                 index
             } else {
                 // Scopes are already native index structure. Re-encode only
@@ -457,7 +583,7 @@ impl NumeratorInterface {
                 return Err(invalid("index-owner transport must be injective".into()));
             }
             renaming.insert(index, target);
-            if decoded != original && target != index {
+            if *is_encoded && target != index {
                 // Native functions are mapped by the expression translator.
                 // Encoded variables remain opaque until that pass has finished,
                 // otherwise a newly native target would be transported twice.

@@ -265,7 +265,10 @@ anchor = "pub fn generate("
 # Reviewed 2026-11-03: generation and grouping share first-use factor-head
 # registration. The architecture limits reproducibility to controlled fresh
 # initialization histories; numerator admission and transport are unchanged.
-digest = "a0740dee5755eadd6664c45875bd40c252cd766f"
+# Reviewed 2026-12-02: admitted numerator templates retain decoded source labels
+# for reuse during transport, and automatic external-state projectors are cached
+# in NumeratorCache; generation ownership and numerator semantics are unchanged.
+digest = "bc246aad8a692124b9dd95057981bd26a928885d"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -350,7 +353,9 @@ anchor = "pub struct FeynmanDiagram {"
 # symbols::parse_expression_in_scope with the diagram's model while Symbolica's
 # native symbol lookup preserves registered user data; DiagramSerde stores
 # canonical port strings directly and graph ownership is unchanged.
-digest = "e4365da9a47c450258c050e30864d7c8b5639f00"
+# No-impact attestation 2026-12-02: re-exported NumeratorSourceLabels alongside
+# NumeratorInterface for reusable template transport; graph ownership is unchanged.
+digest = "b8c0353a70862dd8c98a9ed971f7084268677e78"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"

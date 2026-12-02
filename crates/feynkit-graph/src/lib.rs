@@ -27,7 +27,7 @@ pub use forward_partition::{ForwardGraph, ForwardGraphError, ForwardPartition, L
 pub use integrals::{
     IntegralFamily, IntegralFamilyError, IntegralMapping, PropagatorMapping, QuadraticMomentum,
 };
-pub use numerator_interface::NumeratorInterface;
+pub use numerator_interface::{NumeratorInterface, NumeratorSourceLabels};
 pub use power_counting::DOD;
 #[cfg(feature = "svg")]
 pub use scene::SceneOptions;

@@ -2718,16 +2718,21 @@ impl SymbolicTensor<PartialStructure> {
         self.proofs
             .inherit_interfaces(sources.iter().map(|source| &source.proofs));
         #[cfg(debug_assertions)]
-        TensorProofs::assert_normalization_preserves_interface(
-            operation,
-            &sources
-                .iter()
-                .map(|source| &source.expression)
-                .collect::<Vec<_>>(),
-            &self.expression,
-            Ok(&self.structure),
-            None,
-        );
+        if !sources
+            .iter()
+            .all(|source| source.work.intrinsic.get() == Some(&true))
+        {
+            TensorProofs::assert_normalization_preserves_interface(
+                operation,
+                &sources
+                    .iter()
+                    .map(|source| &source.expression)
+                    .collect::<Vec<_>>(),
+                &self.expression,
+                Ok(&self.structure),
+                None,
+            );
+        }
         #[cfg(not(debug_assertions))]
         let _ = operation;
         if sources

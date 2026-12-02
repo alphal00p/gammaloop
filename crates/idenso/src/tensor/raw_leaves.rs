@@ -369,6 +369,9 @@ impl RawLeafInterfaces {
         positions: Option<&AHashMap<&[u8], usize>>,
         sources: &[Self],
     ) -> Self {
+        if sources.iter().all(|owner| owner.0.get().is_none()) {
+            return Self::default();
+        }
         // Multi-factor products live on generated diagrams together with their
         // original factors. Store their selected facts in the output's own bytes.
         let compact = sources.len() > 2 && nodes.len() >= 16;
@@ -415,7 +418,11 @@ impl RawLeafInterfaces {
             }
         }
         if direct.is_empty() {
-            return Self::from(Arc::new(Mutex::new(exceptional)));
+            return if exceptional.is_empty() {
+                Self::default()
+            } else {
+                Self::from(Arc::new(Mutex::new(exceptional)))
+            };
         }
         direct.sort_unstable_by(|left, right| left.bytes(bytes).cmp(right.bytes(bytes)));
         Self(OnceLock::from(LeafSource::Published(Arc::new(

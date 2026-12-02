@@ -2361,30 +2361,75 @@ impl SymbolicTensor<PartialStructure> {
             .with_transformed_expression(expression)
     }
 
+    pub(crate) fn from_mapped_parts(
+        expression: Atom,
+        structure: PartialStructure,
+        occurrences: Arc<ExplicitIndexOccurrences>,
+        mapped: TensorProofs,
+    ) -> Self {
+        let structure = Self::canonical_structure(structure);
+        if mapped.owns_expression(expression.as_view()) {
+            let mut result = Self::from_published_parts(
+                expression,
+                structure,
+                occurrences,
+                mapped.admitted_interfaces,
+                mapped.leaf_interfaces,
+            );
+            result
+                .proofs
+                .update_root_interface(result.expression.as_view(), &result.structure);
+            result
+        } else {
+            let mut result = Self::from_validated_parts(expression, structure, occurrences);
+            result.proofs.inherit_interfaces([&mapped]);
+            result
+        }
+    }
+
     pub(crate) fn finish_mapped_result(
         &self,
         operation: &str,
         mut result: Self,
         mapped: TensorProofs,
     ) -> InferenceResult<Self> {
-        result.proofs.inherit_interfaces([&mapped]);
-        if result.expression != self.expression && !self.normalization_is_intrinsic() {
-            let mut occurrences = InterfaceInference::produced_occurrences(
-                result.expression.as_view(),
-                &mut SlotMatcher::default(),
-                &result.proofs,
-            )?;
-            occurrences.branch_max(result.explicit_index_occurrences()?);
-            occurrences.validate()?;
-            result.proofs.occurrences = OnceLock::from(Arc::new(occurrences));
+        if mapped.owns_expression(result.expression.as_view()) {
+            result.proofs.admitted_interfaces = mapped.admitted_interfaces;
+            result.proofs.leaf_interfaces = mapped.leaf_interfaces;
+            result
+                .proofs
+                .update_root_interface(result.expression.as_view(), &result.structure);
+        } else {
+            result.proofs.inherit_interfaces([&mapped]);
         }
-        TensorProofs::assert_normalization_preserves_interface(
-            operation,
-            &[&self.expression],
-            &result.expression,
-            Ok(&result.structure),
-            None,
-        );
+        self.finish_mapped_normalized(operation, result)
+    }
+
+    fn finish_mapped_normalized(&self, operation: &str, mut result: Self) -> InferenceResult<Self> {
+        let mut source_intrinsic = self.work.intrinsic.get().copied();
+        if result.expression != self.expression {
+            let intrinsic =
+                *source_intrinsic.get_or_insert_with(|| self.normalization_is_intrinsic());
+            if !intrinsic {
+                let mut occurrences = InterfaceInference::produced_occurrences(
+                    result.expression.as_view(),
+                    &mut SlotMatcher::default(),
+                    &result.proofs,
+                )?;
+                occurrences.branch_max(result.explicit_index_occurrences()?);
+                occurrences.validate()?;
+                result.proofs.occurrences = OnceLock::from(Arc::new(occurrences));
+            }
+        }
+        if source_intrinsic != Some(true) {
+            TensorProofs::assert_normalization_preserves_interface(
+                operation,
+                &[&self.expression],
+                &result.expression,
+                Ok(&result.structure),
+                None,
+            );
+        }
         Ok(result)
     }
 
@@ -2885,9 +2930,10 @@ impl SymbolicTensor<PartialStructure> {
             },
             |interface| Ok(Self::renamed_interface(interface, renaming)),
         )?;
-        let mut result = Self::from_validated_parts(expression, structure, Arc::new(occurrences));
+        let mut result =
+            Self::from_mapped_parts(expression, structure, Arc::new(occurrences), mapped);
         result.proofs.normalized_product = self.proofs.normalized_product.clone();
-        self.finish_mapped_result("renamed_indices", result, mapped)
+        self.finish_mapped_normalized("renamed_indices", result)
     }
 
     /// Map an established producer's expression and its admitted interfaces together.
@@ -2932,9 +2978,10 @@ impl SymbolicTensor<PartialStructure> {
             .map_admitted_expression_bottom_up(node_map, |interface| {
                 Ok(Self::renamed_interface(interface, renaming))
             })?;
-        let mut result = Self::from_validated_parts(expression, structure, Arc::new(occurrences));
+        let mut result =
+            Self::from_mapped_parts(expression, structure, Arc::new(occurrences), mapped);
         result.proofs.normalized_product = self.proofs.normalized_product.clone();
-        self.finish_mapped_result("map_produced_expression", result, mapped)
+        self.finish_mapped_normalized("map_produced_expression", result)
             .map_err(E::from)
     }
 

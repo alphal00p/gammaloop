@@ -5,6 +5,7 @@ use std::borrow::Borrow;
 use std::cell::Cell;
 #[cfg(test)]
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 use std::mem;
 use std::ops::Range;
@@ -180,9 +181,10 @@ struct RegionMapping<'a, 'e, F, G> {
     source: &'a SymbolicTensor<PartialStructure>,
     leaf_map: F,
     interface_map: G,
+    matcher: SlotMatcher,
     interfaces: AdmittedInterfaces,
-    source_leaves: LeafInterfaceCache,
-    leaves: LeafInterfaceCache,
+    source_leaves: Option<LeafInterfaceCache>,
+    leaves: Option<LeafInterfaceCache>,
     written_slots: AHashSet<Atom>,
     mapped_slots: AHashMap<Atom, Atom>,
     /// Told when the mapping of a node, including its interface, is complete.
@@ -203,6 +205,14 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
             exit(value);
         }
         result
+    }
+
+    fn insert_leaf(&mut self, key: Atom, facts: (bool, Vec<Atom>)) {
+        self.leaves
+            .get_or_insert_default()
+            .lock()
+            .expect("leaf interface cache is not poisoned")
+            .insert(key, facts);
     }
 
     fn map_node<'a, E>(&mut self, value: AtomView<'a>) -> Result<AtomOrView<'a>, E>
@@ -226,7 +236,6 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
             match value {
                 AtomView::Num(_) | AtomView::Var(_) => AtomOrView::View(value),
                 _ => {
-                    let mut matcher = SlotMatcher::default();
                     let children = value
                         .children()
                         .map(|child| {
@@ -235,7 +244,7 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
                                 && !InterfaceInference::explicit_index_argument(
                                     function.get_symbol(),
                                     child,
-                                    &mut matcher,
+                                    &mut self.matcher,
                                 )
                             {
                                 Ok(AtomOrView::View(child))
@@ -273,7 +282,13 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
                 }
             }
         };
+        let skip_collapsed_leaf =
+            matches!(
+                value,
+                AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_)
+            ) && matches!(result.as_view(), AtomView::Fun(_) | AtomView::Var(_));
         if matches!(self.order, MappingOrder::AfterChildren)
+            && !skip_collapsed_leaf
             && let Some(replacement) = (self.leaf_map)(result.as_view())?
         {
             producer_changed_head = match (result.as_view(), replacement.as_view()) {
@@ -284,115 +299,123 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
             };
             result = AtomOrView::Atom(replacement);
         }
-        if self.written_slots.contains(value.get_data()) {
+        if !self.written_slots.is_empty() && self.written_slots.contains(value.get_data()) {
             self.mapped_slots
                 .insert(value.to_owned(), result.as_view().to_owned());
         }
         if matches!(result, AtomOrView::View(_)) {
-            let source_leaves = self
-                .source_leaves
-                .lock()
-                .expect("leaf interface cache is not poisoned");
-            if let Some((key, facts)) = source_leaves.get_key_value(value.get_data()) {
-                self.leaves
+            if let Some(source_leaves) = &self.source_leaves {
+                let retained = source_leaves
                     .lock()
                     .expect("leaf interface cache is not poisoned")
-                    .insert(key.clone(), facts.clone());
+                    .get_key_value(value.get_data())
+                    .map(|(key, facts)| (key.clone(), facts.clone()));
+                if let Some((key, facts)) = retained {
+                    self.insert_leaf(key, facts);
+                }
             }
             return Ok(result);
         }
-        if let Some(interface) = self.source.admitted_interface(value) {
-            self.interfaces
-                .insert(result.as_view(), (self.interface_map)(&interface)?);
-        }
-        if let AtomView::Fun(source) = value {
-            let previous = self
-                .source_leaves
+        let previous = match (value, &self.source_leaves) {
+            (AtomView::Fun(_), Some(source_leaves)) => source_leaves
                 .lock()
                 .expect("leaf interface cache is not poisoned")
                 .get(value.get_data())
-                .cloned();
-            if let Some((tensorial, slots)) = previous
-                && let Some(mapped) = slots
-                    .iter()
-                    .map(|slot| match self.order {
-                        // The momentum producer changes only the component owner
-                        // and coefficient. Its original written port stays fixed.
-                        MappingOrder::VectorComponents(_) => Some(slot.clone()),
-                        _ => self.mapped_slots.get(slot).cloned(),
-                    })
-                    .collect::<Option<Vec<_>>>()
-            {
-                let supplied = mapped_arguments.as_ref().map_or_else(
-                    || source.iter().collect::<Vec<_>>(),
-                    |arguments| arguments.iter().map(AtomCore::as_atom_view).collect(),
-                );
-                if let Some((target, raw)) = TensorProofs::raw_ports_after_argument_permutation(
-                    &supplied,
-                    result.as_view(),
-                    &mapped,
-                ) && (source.get_symbol() == target.get_symbol() || producer_changed_head)
-                {
-                    self.leaves
-                        .lock()
-                        .expect("leaf interface cache is not poisoned")
-                        .insert(target.as_view().to_owned(), (tensorial, raw));
-                }
-                if matches!(
-                    self.order,
-                    MappingOrder::VectorComponents(_) | MappingOrder::AfterChildren
-                ) && source.get_symbol() == AGS.gamma
-                    && let Some(arguments) = &mapped_arguments
-                    && let Some(interface) = self.interfaces.get(result.as_view())
-                {
-                    self.carry_routed_gamma(
-                        source,
-                        arguments,
-                        &mapped,
-                        result.as_view(),
-                        &interface,
-                    );
-                }
-                let mut matcher = SlotMatcher::default();
-                let component = match mapped.as_slice() {
-                    [port] => Some(port.as_view()),
-                    [] if matches!(self.order, MappingOrder::VectorComponents(head) if head == source.get_symbol()) =>
-                    {
-                        // A fixed component has no raw graph port. Carry its
-                        // scalar declaration only to that same component.
-                        matcher.vector_argument(source).filter(|&argument| {
-                            matcher
-                                .concrete_component(argument)
-                                .is_some_and(|index| index.is_ok())
-                        })
+                .cloned(),
+            _ => None,
+        };
+        let retained_boundary = if value == self.source.expression.as_view() {
+            Some(self.source.structure.clone())
+        } else {
+            self.source.proofs.retained_interface(value).or_else(|| {
+                let needs_boundary = match value {
+                    AtomView::Fun(source) => {
+                        previous.is_some()
+                            || producer_changed_head
+                            || !matches!(
+                                result.as_view(),
+                                AtomView::Fun(target) if target.get_symbol() == source.get_symbol()
+                            )
                     }
-                    _ => None,
+                    _ => false,
                 };
-                if source.get_symbol().has_tag(&SPENSO_TAG.rank1)
-                    && let Some(component) = component
-                    && let Some(interface) = self.source.admitted_interface(value)
+                needs_boundary
+                    .then(|| self.source.proofs.inspect_interface(value))
+                    .flatten()
+            })
+        };
+        if let Some(interface) = retained_boundary {
+            self.interfaces
+                .insert(result.as_view(), (self.interface_map)(&interface)?);
+        }
+        if let AtomView::Fun(source) = value
+            && let Some((tensorial, slots)) = previous
+            && let Some(mapped) = slots
+                .iter()
+                .map(|slot| match self.order {
+                    // The momentum producer changes only the component owner
+                    // and coefficient. Its original written port stays fixed.
+                    MappingOrder::VectorComponents(_) => Some(slot.clone()),
+                    _ => self.mapped_slots.get(slot).cloned(),
+                })
+                .collect::<Option<Vec<_>>>()
+        {
+            let supplied = mapped_arguments.as_ref().map_or_else(
+                || source.iter().collect::<Vec<_>>(),
+                |arguments| arguments.iter().map(AtomCore::as_atom_view).collect(),
+            );
+            if let Some((target, raw)) = TensorProofs::raw_ports_after_argument_permutation(
+                &supplied,
+                result.as_view(),
+                &mapped,
+            ) && (source.get_symbol() == target.get_symbol() || producer_changed_head)
+            {
+                self.insert_leaf(target.as_view().to_owned(), (tensorial, raw));
+            }
+            if matches!(
+                self.order,
+                MappingOrder::VectorComponents(_) | MappingOrder::AfterChildren
+            ) && source.get_symbol() == AGS.gamma
+                && let Some(arguments) = &mapped_arguments
+                && let Some(interface) = self.interfaces.get(result.as_view())
+            {
+                self.carry_routed_gamma(source, arguments, &mapped, result.as_view(), &interface);
+            }
+            let component = match mapped.as_slice() {
+                [port] => Some(port.as_view()),
+                [] if matches!(self.order, MappingOrder::VectorComponents(head) if head == source.get_symbol()) =>
                 {
-                    let interface = (self.interface_map)(&interface)?;
-                    let mut pending = vec![result.as_view()];
-                    while let Some(node) = pending.pop() {
-                        match node {
-                            AtomView::Add(sum) => pending.extend(sum.iter()),
-                            AtomView::Mul(product) => pending.extend(product.iter()),
-                            AtomView::Pow(power) => pending.push(power.get_base_exp().0),
-                            AtomView::Fun(function)
-                                if function.get_symbol().has_tag(&SPENSO_TAG.rank1)
-                                    && matcher.vector_argument(function) == Some(component) =>
-                            {
-                                // Constructor semantics verify the producer's
-                                // port or fixed coordinate on every emitted vector.
-                                self.interfaces.insert(node, interface.clone());
-                                self.leaves
-                                    .lock()
-                                    .expect("leaf interface cache is not poisoned")
-                                    .insert(node.to_owned(), (tensorial, mapped.clone()));
-                            }
-                            _ => {}
+                    // A fixed component has no raw graph port. Carry its
+                    // scalar declaration only to that same component.
+                    self.matcher.vector_argument(source).filter(|&argument| {
+                        self.matcher
+                            .concrete_component(argument)
+                            .is_some_and(|index| index.is_ok())
+                    })
+                }
+                _ => None,
+            };
+            if source.get_symbol().has_tag(&SPENSO_TAG.rank1)
+                && let Some(component) = component
+                && let Some(interface) = self.source.proofs.inspect_interface(value)
+            {
+                let interface = (self.interface_map)(&interface)?;
+                let mut pending = vec![result.as_view()];
+                while let Some(node) = pending.pop() {
+                    match node {
+                        AtomView::Add(sum) => pending.extend(sum.iter()),
+                        AtomView::Mul(product) => pending.extend(product.iter()),
+                        AtomView::Pow(power) => pending.push(power.get_base_exp().0),
+                        AtomView::Fun(function)
+                            if function.get_symbol().has_tag(&SPENSO_TAG.rank1)
+                                && self.matcher.vector_argument(function) == Some(component) =>
+                        {
+                            // Constructor semantics verify the producer's
+                            // port or fixed coordinate on every emitted vector.
+                            self.interfaces.insert(node, interface.clone());
+                            self.insert_leaf(node.to_owned(), (tensorial, mapped.clone()));
                         }
+                        _ => {}
                     }
                 }
             }
@@ -428,15 +451,17 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
             MappingOrder::AfterChildren => head.has_tag(&SPENSO_TAG.rank1),
             _ => false,
         };
-        let mut matcher = SlotMatcher::default();
         let Some((position, old_port)) = source.iter().enumerate().find_map(|(index, argument)| {
             let AtomView::Fun(vector) = argument else {
                 return None;
             };
-            let port = matcher.vector_argument(vector)?;
+            let port = self.matcher.vector_argument(vector)?;
             (routes_vector(vector.get_symbol())
                 && arguments[index].as_view() != argument
-                && matcher.parse_representation::<LibraryRep>(port).is_ok())
+                && self
+                    .matcher
+                    .parse_representation::<LibraryRep>(port)
+                    .is_ok())
             .then_some((index, port))
         }) else {
             return;
@@ -444,13 +469,14 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
         let mut vectors = AHashSet::new();
         visit_factors(arguments[position].as_view(), &mut |vector| {
             if vector.get_symbol().has_tag(&SPENSO_TAG.rank1)
-                && matcher.vector_argument(vector) == Some(old_port)
+                && self.matcher.vector_argument(vector) == Some(old_port)
             {
                 vectors.insert(vector.as_view().to_owned());
             }
         });
         let mut leaves = self
             .leaves
+            .get_or_insert_default()
             .lock()
             .expect("leaf interface cache is not poisoned");
         visit_factors(result, &mut |gamma| {
@@ -718,6 +744,11 @@ impl AdmittedInterfaces {
             return LeafInterfaceCache::default().into();
         }
         let payload = Arc::clone(&root.atom);
+        if leaves.iter().all(|leaf| !leaf.is_present())
+            && self.project_small_sources(&payload, regions)
+        {
+            return RawLeafInterfaces::default();
+        }
         let (nodes, mut positions) =
             output_positions(payload.as_view(), regions.len() <= 2 && leaves.len() <= 1);
         let retained = RawLeafInterfaces::project(&payload, &nodes, positions.as_ref(), leaves);
@@ -829,6 +860,184 @@ impl AdmittedInterfaces {
         });
         self.projected = projected.into_boxed_slice();
         retained
+    }
+
+    /// When there are few source region records and no derived caches or raw
+    /// leaves, match those keys directly against a pruned breadth-first walk of
+    /// `payload` instead of hashing every subexpression of `payload`.
+    fn project_small_sources<'a>(&mut self, payload: &Arc<Atom>, regions: &'a [Arc<Self>]) -> bool {
+        const SMALL_SOURCE_LIMIT: usize = 64;
+        let mut total_entries = 0usize;
+        for source in regions {
+            if source.derived.get().is_some() {
+                return false;
+            }
+            total_entries += usize::from(source.interface.is_some())
+                + source.observed.len()
+                + source.projected.len();
+            if total_entries > SMALL_SOURCE_LIMIT {
+                return false;
+            }
+        }
+        if total_entries == 0 {
+            self.projected = Box::new([]);
+            return true;
+        }
+        let output = payload.as_view().get_data();
+        let has_root_interface = self.interface.is_some();
+        let mut wanted =
+            AHashMap::<&'a [u8], &'a Arc<PartialStructure>>::with_capacity(total_entries);
+        let mut min_len = usize::MAX;
+        let mut max_len = 0usize;
+        let mut has_num = false;
+        let mut consider = |bytes: &'a [u8], boundary: &'a Arc<PartialStructure>| {
+            #[cfg(test)]
+            REGION_PROBES.with(|probes| probes.set(probes.get() + 1));
+            if has_root_interface && bytes == output {
+                return;
+            }
+            let is_num = matches!(AtomView::from(bytes), AtomView::Num(_));
+            if !is_num
+                && (bytes.len() > output.len()
+                    || (has_root_interface && bytes.len() == output.len()))
+            {
+                return;
+            }
+            wanted.entry(bytes).or_insert_with(|| {
+                min_len = min_len.min(bytes.len());
+                max_len = max_len.max(bytes.len());
+                has_num |= is_num;
+                boundary
+            });
+        };
+        for source in regions {
+            if let Some(root) = &source.root
+                && let Some(boundary) = &source.interface
+            {
+                consider(root.atom.as_view().get_data(), boundary);
+            }
+            for (key, boundary) in &source.observed {
+                consider(key.bytes(), boundary);
+            }
+            if let Some(root) = &source.root {
+                let bytes = root.atom.as_view().get_data();
+                for region in &source.projected {
+                    consider(region.bytes(bytes), &region.boundary);
+                }
+            }
+        }
+        if wanted.is_empty() {
+            self.projected = Box::new([]);
+            return true;
+        }
+        let root_view = payload.as_view();
+        if !has_root_interface
+            && (has_num || (output.len() >= min_len && output.len() <= max_len))
+            && let Some(boundary) = wanted.remove(output)
+        {
+            self.interface = Some(Arc::clone(boundary));
+        }
+        let mut projected = Vec::new();
+        if !wanted.is_empty() && (has_num || output.len() > min_len) {
+            struct SmallProjection<'s, 'p> {
+                output: &'p [u8],
+                root: Option<&'s RegionPayload>,
+                min_len: usize,
+                max_len: usize,
+                has_num: bool,
+                wanted: AHashMap<&'s [u8], &'s Arc<PartialStructure>>,
+                projected: &'s mut Vec<ProjectedRegion>,
+                observed: &'s mut RegionInterfaces,
+                queue: VecDeque<AtomView<'p>>,
+            }
+
+            impl<'p> SmallProjection<'_, 'p> {
+                fn visit(&mut self, child: AtomView<'p>) {
+                    if self.wanted.is_empty() {
+                        return;
+                    }
+                    let bytes = child.get_data();
+                    if bytes.len() >= self.min_len
+                        && bytes.len() <= self.max_len
+                        && let Some(boundary) = self.wanted.remove(bytes)
+                    {
+                        if let Some(start) = payload_offset(self.output, bytes)
+                            && let Ok(length) = u32::try_from(bytes.len())
+                        {
+                            self.projected.push(ProjectedRegion {
+                                start,
+                                length,
+                                boundary: Arc::clone(boundary),
+                            });
+                        } else {
+                            let key = self
+                                .root
+                                .map_or_else(|| RegionKey::owned(child), |r| r.key(child));
+                            self.observed
+                                .entry(key)
+                                .or_insert_with(|| Arc::clone(boundary));
+                        }
+                        if self.wanted.is_empty() {
+                            return;
+                        }
+                    }
+                    let descend = match child {
+                        AtomView::Num(_) | AtomView::Var(_) => false,
+                        _ => self.has_num || bytes.len() > self.min_len,
+                    };
+                    if descend {
+                        self.queue.push_back(child);
+                    }
+                }
+            }
+
+            let mut walker = SmallProjection {
+                output,
+                root: self.root.as_ref(),
+                min_len,
+                max_len,
+                has_num,
+                wanted,
+                projected: &mut projected,
+                observed: &mut self.observed,
+                queue: VecDeque::from([root_view]),
+            };
+            while let Some(node) = walker.queue.pop_front() {
+                match node {
+                    AtomView::Fun(function) => {
+                        for child in function.iter() {
+                            walker.visit(child);
+                        }
+                    }
+                    AtomView::Mul(product) => {
+                        for child in product.iter() {
+                            walker.visit(child);
+                        }
+                    }
+                    AtomView::Add(sum) => {
+                        for child in sum.iter() {
+                            walker.visit(child);
+                        }
+                    }
+                    AtomView::Pow(power) => {
+                        let (base, exponent) = power.get_base_exp();
+                        walker.visit(base);
+                        walker.visit(exponent);
+                    }
+                    AtomView::Num(_) | AtomView::Var(_) => {}
+                }
+                if walker.wanted.is_empty() {
+                    break;
+                }
+            }
+        }
+        projected.sort_unstable_by(|a, b| {
+            a.length
+                .cmp(&b.length)
+                .then_with(|| a.bytes(output).cmp(b.bytes(output)))
+        });
+        self.projected = projected.into_boxed_slice();
+        true
     }
 }
 
@@ -1110,6 +1319,7 @@ impl TensorProofs {
         } else if let Some(first) = predecessors.first() {
             let mut result = AdmittedInterfaces {
                 root: first.root.clone(),
+                interface: first.interface.clone(),
                 ..Default::default()
             };
             if predecessors.len() == 1 {
@@ -1420,21 +1630,27 @@ impl SymbolicTensor<PartialStructure> {
         E: From<TensorInferenceError>,
     {
         let previous = self.proofs.admitted_interfaces.get();
-        let source_leaves = self.proofs.leaf_interfaces.read_cache().unwrap_or_default();
+        let source_leaves = self.proofs.leaf_interfaces.read_cache();
         let written_slots = source_leaves
-            .lock()
-            .expect("leaf interface cache is not poisoned")
-            .values()
-            .flat_map(|(_, slots)| slots.iter().cloned())
-            .collect();
+            .as_ref()
+            .map(|leaves| {
+                leaves
+                    .lock()
+                    .expect("leaf interface cache is not poisoned")
+                    .values()
+                    .flat_map(|(_, slots)| slots.iter().cloned())
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut mapping = RegionMapping {
             order,
             source: self,
             leaf_map,
             interface_map,
+            matcher: SlotMatcher::default(),
             interfaces: AdmittedInterfaces::default(),
             source_leaves,
-            leaves: LeafInterfaceCache::default(),
+            leaves: None,
             written_slots,
             mapped_slots: AHashMap::new(),
             exit,
@@ -1446,14 +1662,26 @@ impl SymbolicTensor<PartialStructure> {
             expression.as_view(),
             (mapping.interface_map)(&self.structure)?,
         );
-        let sources = [Some(Arc::new(mapping.interfaces)), previous.cloned()]
+        let leaves = [mapping.leaves, mapping.source_leaves]
             .into_iter()
             .flatten()
+            .map(RawLeafInterfaces::from)
             .collect::<Vec<_>>();
-        let leaves = interfaces.project(
-            &sources,
-            &[mapping.leaves.into(), mapping.source_leaves.into()],
-        );
+        let has_mapped_regions = !mapping.interfaces.observed.is_empty()
+            || !mapping.interfaces.projected.is_empty()
+            || mapping.interfaces.interface.is_some();
+        let mut sources = Vec::with_capacity(2);
+        if has_mapped_regions {
+            sources.push(Arc::new(mapping.interfaces));
+        }
+        if let Some(previous) = previous {
+            sources.push(Arc::clone(previous));
+        }
+        let leaves = if sources.is_empty() && leaves.is_empty() {
+            RawLeafInterfaces::default()
+        } else {
+            interfaces.project(&sources, &leaves)
+        };
         let interfaces = Arc::new(interfaces);
         Ok((
             expression,
@@ -1496,7 +1724,7 @@ mod tests {
     use spenso::network::parsing::ParseSettings;
     use spenso::shadowing::Concretize;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
-    use spenso::structure::representation::{LibrarySlot, Minkowski, RepName};
+    use spenso::structure::representation::{ExtendibleReps, LibrarySlot, Minkowski, RepName};
     use spenso::structure::{Canonicalized, NamedStructure, OrderedStructure, TensorStructure};
     use spenso::{g, mink, tensor_symbol, vector_symbol};
     use std::hash::BuildHasherDefault;
@@ -1722,8 +1950,9 @@ mod tests {
         let mut product = AdmittedInterfaces::from_region(input.as_view(), scalar);
         product.project(&sources, &[]);
         assert_eq!(REGION_PROBES.with(Cell::get), sources.len());
-        // Root, 32 factors, 32 labels, and the shared two-node argument.
-        assert_eq!(INDEXED_KEYS.with(Cell::get), 67);
+        // Small source sets match directly against a pruned breadth-first walk
+        // without building an output subexpression index.
+        assert_eq!(INDEXED_KEYS.with(Cell::get), 0);
         assert_eq!(product.projected.len(), factors.len());
         assert!(product.observed.is_empty());
         assert!(Arc::ptr_eq(
@@ -1742,6 +1971,31 @@ mod tests {
             &first_boundary
         ));
         assert!(extracted.get(factors[1].as_view()).is_none());
+
+        // Above the small-source threshold, fall back to indexing the output
+        // and still probe each smaller source once.
+        let large_factors: Vec<_> = (1..=65).map(|i| function!(head, i, &shared)).collect();
+        let large_scalar = PartialStructure::from_logical_slots([]);
+        let large_sources: Vec<_> = large_factors
+            .iter()
+            .map(|factor| {
+                Arc::new(AdmittedInterfaces::from_region(
+                    factor.as_view(),
+                    large_scalar.clone(),
+                ))
+            })
+            .collect();
+        let large_input = Atom::mul_many(&large_factors);
+        INDEXED_KEYS.with(|count| count.set(0));
+        REGION_PROBES.with(|count| count.set(0));
+        let mut large_product =
+            AdmittedInterfaces::from_region(large_input.as_view(), large_scalar);
+        large_product.project(&large_sources, &[]);
+        assert_eq!(REGION_PROBES.with(Cell::get), large_sources.len());
+        // Root, 65 factors, 65 labels, and the shared two-node argument.
+        assert_eq!(INDEXED_KEYS.with(Cell::get), 133);
+        assert_eq!(large_product.projected.len(), large_factors.len());
+        assert!(large_product.observed.is_empty());
     }
 
     #[test]
@@ -2543,5 +2797,77 @@ mod tests {
             proofs.admitted_interface(expression.as_view()),
             Some(source.structure.clone())
         );
+    }
+
+    #[test]
+    fn bottom_up_sign_flip_collapse_does_not_remap_child_twice() {
+        test_support::test_initialize();
+        let q = SPENSO_TAG.rank_one_tensor_symbol("regional_sign_flip_q");
+        let port = mink!(4, 71808);
+        let source = SymbolicTensor::infer(-function!(q, Atom::num(0), &port)).unwrap();
+        let mut calls = 0usize;
+        let mapped = source
+            .map_produced_expression(&HashMap::new(), |node| {
+                let AtomView::Fun(function) = node else {
+                    return Ok::<_, TensorInferenceError>(None);
+                };
+                if function.get_symbol() != q {
+                    return Ok(None);
+                }
+                calls += 1;
+                let mut args = function.iter();
+                let id = usize::try_from(args.next().unwrap()).unwrap();
+                let rest = args.collect::<Vec<_>>();
+                Ok(Some(
+                    -FunctionBuilder::new(q)
+                        .add_arg((id + 1) as i64)
+                        .add_args(rest)
+                        .finish(),
+                ))
+            })
+            .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(mapped.expression(), &function!(q, Atom::num(1), &port));
+        assert_eq!(mapped.structure(), source.structure());
+
+        // Newly computed scalar results from arithmetic still invoke the
+        // bottom-up callback once at the rebuilt root.
+        let x = symbol!("regional_sum_scalar_x");
+        let y = symbol!("regional_sum_scalar_y");
+        let sum = SymbolicTensor::infer(Atom::var(x) + Atom::var(y)).unwrap();
+        let mapped_sum = sum
+            .map_produced_expression(&HashMap::new(), |node| match node {
+                AtomView::Var(variable) if variable.get_symbol() == x => {
+                    Ok::<_, TensorInferenceError>(Some(Atom::num(2)))
+                }
+                AtomView::Var(variable) if variable.get_symbol() == y => Ok(Some(Atom::num(3))),
+                node if node == Atom::num(5).as_view() => Ok(Some(Atom::num(7))),
+                _ => Ok(None),
+            })
+            .unwrap();
+        assert_eq!(mapped_sum.expression(), &Atom::num(7));
+    }
+
+    #[test]
+    fn small_source_projection_preserves_precedence_and_numeric_exponents() {
+        let a = Atom::var(symbol!("small_proj_a"));
+        let b = Atom::var(symbol!("small_proj_b"));
+        let square = a.pow(Atom::num(2));
+        let product = &square * &b;
+        let scalar = PartialStructure::from_logical_slots([]);
+        let alt = PartialStructure::from_logical_slots([ExtendibleReps::MINKOWSKI
+            .new_rep(4)
+            .cast()
+            .slot(PartialIndex::Explicit(AbstractIndex::Normal(71809)))]);
+        let mut first = AdmittedInterfaces::from_region(square.as_view(), scalar.clone());
+        first.insert(Atom::num(2).as_view(), scalar.clone());
+        let mut second = AdmittedInterfaces::from_region(b.as_view(), scalar.clone());
+        second.insert(square.as_view(), alt.clone());
+        second.insert(Atom::num(2).as_view(), alt);
+        let mut projected = AdmittedInterfaces::from_region(product.as_view(), scalar.clone());
+        projected.project(&[Arc::new(first), Arc::new(second)], &[]);
+        assert_eq!(projected.get(square.as_view()), Some(scalar.clone()));
+        assert_eq!(projected.get(b.as_view()), Some(scalar.clone()));
+        assert_eq!(projected.get(Atom::num(2).as_view()), Some(scalar));
     }
 }
