@@ -817,10 +817,10 @@ Five-loop p-integrals:
   - Staged captures: the reduction line records the policy (` sweep=<policy>`, nothing when `Off`), the remnant mode
     does not. A capture with a remnant leaf lowered with the sweep on by an earlier vakint (its remnant mode ends in
     ` sweep=<policy>`) is refused by the stage check (`remnant_mode differs`): lower it again. The reduction line keeps
-    the policy, but the reduced fingerprint (`ReducedCapture::fingerprint`, the bucket's `reduced_fingerprint`) leaves it
-    out, and `ReducedCapture::absorb` merges captures whose lines differ only in it. The merged line names the stronger
-    policy (`WhenRefused` over none, `Always` over both). The line names the settings' route, not what ran: a capture
-    with no swept channel, e.g. below `min_loops`, still carries it. Only `policy` is recorded. `min_loops`,
+    the policy, but the reduced fingerprint (`ReducedCapture::fingerprint`, the bucket's `reduced_fingerprint`) leaves
+    it out, and `ReducedCapture::absorb` merges captures whose lines differ only in it. The merged line names the
+    stronger policy (`WhenRefused` over none, `Always` over both). The line names the settings' route, not what ran: a
+    capture with no swept channel, e.g. below `min_loops`, still carries it. Only `policy` is recorded. `min_loops`,
     `cost_limit_core_hours`, `campaign_directory`, `data`, `cache` and `accept_uncertified` are not, so with
     `accept_uncertified` on an uncertified campaign result is used under the same line. Under `WhenRefused`, a bucket
     that `Off` reduces under the default `rustred_p_uncovered = Reject` gets the same reduced fingerprint and series as
@@ -923,22 +923,21 @@ Five-loop p-integrals:
     - `Directory(path)`: a directory of sweep data. When it is opened, its `INDEX.json` is read and checked, and
       every file the index lists must exist. A basis or rows file is checked against the blake3 content digest that
       the index records, when it is first read. A result file is matched by its demand digest and its number of
-      sums; it has no content hash. An edited coefficient in it is used as it is. No sha256 or size is checked. If the index is bound to another p library than
-      the loaded one, vakint prints one stderr line and does not use its rows.
+      sums; it has no content hash. An edited coefficient in it is used as it is. No sha256 or size is checked. If the
+      index is bound to another p library than the loaded one, vakint prints one stderr line and does not use its rows.
     - `Disabled`: no stored data.
     - Use: a unit whose demand digest has a stored result takes it (no sweep, no package, whatever the
       estimate) when the result records every value as certified or `accept_uncertified` is on; otherwise the
-      evaluation fails, naming the file; a unit whose keys lie in the box of a stored basis is swept onto exactly those terminals (a sum the
-      basis does not cover is swept again with RustRed's own choice: time, never a value), and packages are written
-      with them (a package whose sum needs a terminal the stored basis does not cover stops in its plan with an error
-      naming the basis: set `"terminals": "automatic"` in its `spec.json` and run it again); stored rows take
-      terminals to the masters before the tables do. Under `VAKINT_P_PHASES` (section "Environment variables of the
-      p route" below), the stderr line `vakint-p-sweep sweeps=.. results_read=.. sums=.. keys=.. seconds=..` is
-      printed after a call that swept or read a campaign result; it ends with
-      ` stored_results=.. stored_bases=.. stored_rows=..` when stored data served something. A unit served by a
-      stored result also counts in `sweeps=`, so `sweeps=1` alone does not mean that a sweep ran. Results of a campaign
-      get their digests from the packages vakint writes (above), so a later call of the same demand finds them by
-      construction.
+      evaluation fails, naming the file; a unit whose keys lie in the box of a stored basis is swept onto exactly those
+      terminals (a sum the basis does not cover is swept again with RustRed's own choice: time, never a value), and
+      packages are written with them (a package whose sum needs a terminal the stored basis does not cover stops in its
+      plan with an error naming the basis: set `"terminals": "automatic"` in its `spec.json` and run it again); stored
+      rows take terminals to the masters before the tables do. Under `VAKINT_P_PHASES` (section "Environment variables
+      of the p route" below), the stderr line `vakint-p-sweep sweeps=.. results_read=.. sums=.. keys=.. seconds=..` is
+      printed after a call that swept or read a campaign result; it ends with ` stored_results=.. stored_bases=..
+      stored_rows=..` when stored data served something. A unit served by a stored result also counts in `sweeps=`, so
+      `sweeps=1` alone does not mean that a sweep ran. Results of a campaign get their digests from the packages vakint
+      writes (above), so a later call of the same demand finds them by construction.
   - Cache (`cache`, `RustRedPSweepCache`; used only while `policy` is not `Off`): a lasting directory of what sweeps
     learn, keyed as RustRed keys it: per topology (family name and slots) the structures of its sectors and dot
     states, shared by all its requests, and per demand digest the plan and the points (a stopped call resumes).
