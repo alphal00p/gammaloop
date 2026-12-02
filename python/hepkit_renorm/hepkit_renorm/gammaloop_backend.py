@@ -132,7 +132,9 @@ __all__ = [
     "GammaLoopError",
     "IncompleteClass",
     "canonical_dot",
+    "LOOP_MOMENTUM_RULE_OPTION",
     "binary_exclusions",
+    "fixed_defects",
     "exclusion",
     "insertion_families",
     "inserted_order_factor",
@@ -187,6 +189,13 @@ because the engine of the binary is known not to serve them (FACTS 2026-12-01 16
 
 The exclusions of a binary are :func:`binary_exclusions`: tied to the BINARY, never to the graph kind alone, so that a
 binary with the fix serves the graphs (review of gl_adapter, item 8). ``exclusions=()`` lifts them by hand."""
+
+LOOP_MOMENTUM_RULE_OPTION = "loop-momentum-rule"
+"""The name under which a binary's capabilities (``options``) list the BMHV loop-momentum rule
+(``BmhvSchemeSettings::loop_momentum_rule``, the speed branch's direction D) and the option of ``renormalize`` that
+sets it, ``--loop-momentum-rule on|off``: ASSUMED for gl_cli contract 14 (requested; no binary has it today). The
+back-end sends it only when the binary lists it (:class:`GammaLoopBackend`, ``loop_momentum_rule``); for a binary of
+contract 13 nothing is sent and nothing changes."""
 
 DEFECT_BINARIES: Mapping[str, tuple[str, ...]] = {
     "E5": (
@@ -667,12 +676,31 @@ def tag_powers(expr: Expression) -> dict[int, Expression]:
     return {n: v.expand() for n, v in out.items() if v.expand() != _ZERO}
 
 
+FIXED_BINARIES: Mapping[str, tuple[str, ...]] = {
+    "E5": ("gl-394dd0e1b89c-",),
+}
+"""TEMPORARY (remove when the binaries declare ``"fixed_defects"``, gl_cli contract 14 or later): the ``GAMMALOOP_ID``
+prefixes of binaries known to carry the fix of a defect but unable to declare it. E5: the CLI binary of ``engine``
+``394dd0e1b`` (the speed branch, E2 and the gluon fix ``engine-gluon``; contract 13; ENGINE_HEADS 2026-12-02 03:49 UTC)."""
+
+
+def fixed_defects(capabilities: Mapping) -> frozenset[str]:
+    """The defects the binary of ``capabilities`` carries the fix of: its own ``"fixed_defects"`` (a list of names,
+    when the field is present) and, until every binary declares them, :data:`FIXED_BINARIES`."""
+    gid = str(capabilities.get("gammaloop_id", ""))
+    declared = capabilities.get("fixed_defects") or ()
+    if isinstance(declared, str) or not all(isinstance(x, str) for x in declared):
+        raise GammaLoopError(f"capabilities fixed_defects {declared!r}: expected a list of names")
+    known = {name for name, prefixes in FIXED_BINARIES.items() if any(gid.startswith(p) for p in prefixes)}
+    return frozenset(declared) | known
+
+
 def binary_exclusions(capabilities: Mapping) -> tuple[str, ...]:
     """The exclusions (:data:`EXCLUSIONS`) that apply to the binary of ``capabilities`` (its capabilities JSON):
-    the defects whose :data:`DEFECT_BINARIES` name its ``gammaloop_id``, unless it declares them fixed
-    (``"fixed_defects"``)."""
+    the defects whose :data:`DEFECT_BINARIES` name its ``gammaloop_id``, unless it carries their fix
+    (:func:`fixed_defects`)."""
     gid = str(capabilities.get("gammaloop_id", ""))
-    fixed = set(capabilities.get("fixed_defects") or ())
+    fixed = fixed_defects(capabilities)
     return tuple(
         name
         for name in EXCLUSIONS
@@ -813,6 +841,7 @@ class GammaLoopBackend(LoopBackend):
         record_level: str = "elements",
         insertion_model: WrittenModel | str | Path | None = None,
         wall_limits: Mapping[Sequence[str], float | None] | None = None,
+        loop_momentum_rule: bool | None = None,
     ) -> None:
         if not isinstance(order, int) or order < 1:
             raise ValueError(f"order {order!r}: the order of a back-end is an integer >= 1")
@@ -836,6 +865,13 @@ class GammaLoopBackend(LoopBackend):
         caps = gammaloop_capabilities(self.binary, self.workdir / "capabilities")
         self.gammaloop_id = str(caps["gammaloop_id"])
         self.exclusions = binary_exclusions(caps) if exclusions is None else tuple(exclusions)
+        self.fixed_defects = fixed_defects(caps)
+        # the BMHV loop-momentum rule (contract 14, assumed name LOOP_MOMENTUM_RULE_OPTION): ON by default when the
+        # binary offers it (every run of this back-end is a BMHV class run), never sent otherwise
+        offered = LOOP_MOMENTUM_RULE_OPTION in caps.get("options", ())
+        if loop_momentum_rule is not None and not offered:
+            raise GammaLoopError(f"{self.binary} offers no --{LOOP_MOMENTUM_RULE_OPTION} (gl_cli contract 14)")
+        self.loop_momentum_rule = (True if loop_momentum_rule is None else loop_momentum_rule) if offered else None
         vacuum = caps.get("max_vacuum_loops")
         max_order = vacuum if isinstance(vacuum, int) and vacuum >= 1 else 1
         if order > max_order:
@@ -900,6 +936,9 @@ class GammaLoopBackend(LoopBackend):
             "unknown_graphs": 0,
             "skipped_other_bookkeeping": 0,
             "key_forms": {},
+            "loop_momentum_rule": self.loop_momentum_rule,
+            "fixed_defects": sorted(self.fixed_defects),
+            "exclusions": list(self.exclusions),
         }
 
     def _model_written(self) -> None:
@@ -916,9 +955,10 @@ class GammaLoopBackend(LoopBackend):
     def cache_id(self) -> str:
         """``GammaLoopBackend:<GAMMALOOP_ID>:<written model sha256, 16>:<settings sha256, 8>:t<TRANSLATOR_VERSION>``
         (module docstring)."""
+        rule = "" if self.loop_momentum_rule is None else f":lmr{int(self.loop_momentum_rule)}"
         return (
             f"GammaLoopBackend:{self.gammaloop_id}:{self.model_sha256[:16]}:{self.settings_sha256[:8]}"
-            f":t{TRANSLATOR_VERSION}"
+            f":t{TRANSLATOR_VERSION}{rule}"
         )
 
     def supports(self, graph: GraphRecord, request: LoopRequest = ONE_LOOP) -> bool:
@@ -1275,6 +1315,11 @@ class GammaLoopBackend(LoopBackend):
                     f"import graphs {root / label / 'dots'} -p {label} -i {label}",
                     f"renormalize -p {label} -i {label} --records {records} --symbolic-couplings"
                     + (" --record-level numerators" if self.record_level == "numerators" else "")
+                    + (
+                        f" --{LOOP_MOMENTUM_RULE_OPTION} {'on' if self.loop_momentum_rule else 'off'}"
+                        if self.loop_momentum_rule is not None
+                        else ""
+                    )
                     + (f" --wall-limit {limit:g}" if (limit := wall_limit_of(self, self._set_class[label])) else "")
                     + (" --resume" if records.exists() else ""),
                 ]
