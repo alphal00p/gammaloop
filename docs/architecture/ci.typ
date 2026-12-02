@@ -508,11 +508,11 @@ and browser painting fall outside the cell timer. For the streaming layout
 example, the cell timer ends when it starts the background animation.
 
 The runner alternates baseline and candidate for five pairs. A slowdown must
-exceed *both 20% and 50 ms* and meet the paired gate's noise and agreement
+exceed *both 20% and 150 ms* and meet the paired gate's `v2` directional noise and agreement
 checks. A suspected regression or noisy measurement triggers five independent
 confirmation pairs for that notebook. A regression must reproduce in both
-batches. When one batch passes and the other is noisy, the combined samples
-must also pass. Confirmed regressions and unresolved comparisons block readiness.
+batches. When one batch passes and the other is noisy, the combined ten-pair samples
+must also pass (with `sqrt(5 / n)` margin scaling). Confirmed regressions and unresolved comparisons block readiness.
 Cells without a counterpart are listed as added or removed. A baseline that
 predates the combined native notebook host gets an explicit baseline-unavailable
 result after the candidate examples have executed successfully.
