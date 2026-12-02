@@ -13,6 +13,8 @@ Generation settings: today's workarounds (scout_generation notes, sec. 5.2, and 
 orders):
 
 * ``loops = L``, 1PI (default bridges), ``self_energy = tadpoles = zero_snails = None``;
+* ``threads = 1``: one generator thread per call (the generator otherwise builds a thread pool of every logical CPU
+  on each call, which multiplies with the forked workers of a back-end);
 * coupling orders: the breaking order (``DELTA``) equal to the number of insertions, the source order (``SRC``)
   equal to the number of external sources (every source vertex is linear in the sources, so no source can be
   internal);
@@ -58,7 +60,7 @@ from .diagrams import Topology, VertexFamily, canonical_topology, automorphisms,
 from .output import WrittenModel
 from .spec import Model
 
-__all__ = ["Generated", "component_tuples", "generated_keys", "generation_options"]
+__all__ = ["Generated", "component_tuples", "generated_keys", "generation_options", "process", "topology"]
 
 _SIGN = re.compile(r"GrassmannSign\((-?\d+)\)")
 
@@ -94,7 +96,7 @@ def component_tuples(written: WrittenModel, fields: Sequence[str]) -> list[tuple
     return list(itertools.product(*options))
 
 
-def _process(written: WrittenModel, particles: Sequence[str]) -> tuple[list[str], list[str], dict[int, int]]:
+def process(written: WrittenModel, particles: Sequence[str]) -> tuple[list[str], list[str], dict[int, int]]:
     """Incoming and outgoing particle lists and the map HepKIT external index -> leg position. A leg of an
     antiparticle (negative PDG code) is the outgoing particle."""
     rmap = written.reverse_map
@@ -130,7 +132,7 @@ def _numerator_matches(rule: Mapping, lorentz: Mapping[str, str], numerator: str
     return (Expression.parse(numerator) - expected).expand() == Expression.num(0)
 
 
-def _topology(
+def topology(
     diagram,
     written: WrittenModel,
     model: Model,
@@ -213,7 +215,14 @@ def generation_options(
     """The HepKIT generation options of a class (module docstring): the declared semantics for a model in format
     version 2, today's workarounds for a v1 file (the filter of internal sources is added by
     :func:`generated_keys`). ``order`` (default ``loops``) is the total loop order."""
-    common = {"loops": loops, "self_energy": None, "tadpoles": None, "zero_snails": None, "progress": None}
+    common = {
+        "loops": loops,
+        "self_energy": None,
+        "tadpoles": None,
+        "zero_snails": None,
+        "progress": None,
+        "threads": 1,
+    }
     ct = (loops if order is None else order) - loops
     if written.data.get("schema_version") == 2:
         return {
@@ -263,13 +272,13 @@ def generated_keys(
         options["filter"] = no_internal_sources
     out: dict[tuple, list[Generated]] = {}
     for particles in tuples if tuples is not None else component_tuples(written, fields):
-        inc, outg, index = _process(written, particles)
+        inc, outg, index = process(written, particles)
         opts = dict(options)
         if native:
             opts["grassmann_leg_order"] = sorted(index, key=index.get)
         for d in hk_model.process(inc, outg).generate_diagrams(**opts):
             lines = tuple(sorted(e.particle_name for e in d.internal_edges))
-            top, determined = _topology(d, written, model, fields, families, keys, index)
+            top, determined = topology(d, written, model, fields, families, keys, index)
             gen = Generated(tuple(particles), lines, 1 / Fraction(str(d.symmetry_factor)))
             if native:
                 sign = _SIGN.search(d.overall_factor)

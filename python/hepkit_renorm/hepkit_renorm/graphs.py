@@ -18,9 +18,14 @@ Contents of a record
   counterterms) with its own legs (field, labels, momentum number), and for every leg the :data:`End` it is joined
   to: an external leg (:class:`ExternalEnd`) or one end of a propagator (:class:`PropagatorEnd`). A leg number in
   ``outgoing`` denotes the outgoing momentum (as in :class:`~hepkit_renorm.rules.VertexRule`). ``dimension`` is the
-  mass dimension of the local operator the vertex comes from (4 for ``S_0``; ``Delta_1 = s S_0`` has dimension 5,
-  since ``s`` raises the dimension by one), ``order`` its loop order (0 for ``S_0``, ``L`` for a counterterm of
-  order ``L``); both enter power counting and the order bookkeeping of higher loops.
+  actual (weighted) mass dimension of the vertex: its leg dimensions plus its momenta plus the dimensions of its
+  parameters, the largest over the monomials of its value (4 for ``S_0`` in a renormalisable model; ``Delta_1 = s
+  S_0`` has dimension 5, since ``s`` raises the dimension by one; a super-renormalisable vertex with a numerical
+  coupling less; :func:`~hepkit_renorm.diagrams.rule_dimension`), ``order`` its loop order (0 for ``S_0``, ``L`` for
+  a counterterm of order ``L``); both enter power counting and the order bookkeeping of higher loops. ``laurent``
+  (``None`` for a vertex without one) is the coupling of a vertex of a store entry with Laurent keys: ``{(r, e):
+  vertex function}``, the coefficient of ``eta^r eps^e`` in units (loop factor stripped); a loop back-end that
+  accepts such a vertex applies the whole coupling (``value`` is then only its ``(0, 0)`` part).
 * ``propagators``: each :class:`GraphPropagator` joins two vertex legs. ``fields = (X, Y)``: the ``X`` end is
   joined to a leg of field ``X``, the ``Y`` end to a leg of field ``Y`` (for a Dirac field ``(Psi, Psibar)``, for a
   ghost ``(omega, omegabar)``, for a complex scalar ``(H, H^dagger)``), as in :class:`~hepkit_renorm.rules.Propagator`.
@@ -42,7 +47,11 @@ Derived, not typed in
   class order. A closed loop of odd propagators gets its ``-1`` from this rule. The product of the vertex
   functionals is taken in record order, which matters only when more than one vertex is Grassmann odd.
 * :meth:`GraphRecord.superficial_degree`: ``omega(G) = 4 L + sum_v (dim_v - sum_legs dim) + sum_e (dim X_e + dim Y_e
-  - 4)`` (mass dimension of the graph at ``d = 4``; for vertices of dimension 4 it is ``4 - sum_ext dim``).
+  - 4)`` (mass dimension of the graph at ``d = 4``, with the actual vertex dimensions: the weighted degree of
+  ``GENERAL_BOOKKEEPING`` 2.2; for vertices of dimension 4 it is ``4 - sum_ext dim``).
+* :func:`subgraph_classes`: the leg classes of the proper 1PI subgraphs with ``omega >= 0`` (the elements of the
+  forest), with their ghost numbers and orders: the input of the class-coverage check C10
+  (``GENERAL_BOOKKEEPING`` 2.9).
 
 Flavour (:func:`flavour_pieces`)
 --------------------------------
@@ -89,6 +98,7 @@ __all__ = [
     "Momentum",
     "PropagatorEnd",
     "flavour_pieces",
+    "subgraph_classes",
 ]
 
 LOOP_MOMENTUM = 900
@@ -119,7 +129,8 @@ End = ExternalEnd | PropagatorEnd
 
 @dataclass(frozen=True)
 class GraphVertex:
-    """A vertex of a graph: vertex function ``value`` (Feynman rule ``i value``) on ``legs``, joined to ``ends``."""
+    """A vertex of a graph: vertex function ``value`` (Feynman rule ``i value``) on ``legs``, joined to ``ends``;
+    ``laurent``: the Laurent coupling ``{(r, e): vertex function}`` of a vertex with one (module docstring)."""
 
     legs: tuple[Leg, ...]
     value: Expression
@@ -128,19 +139,37 @@ class GraphVertex:
     dimension: Fraction = Fraction(4)
     order: int = 0
     origin: str = ""
+    laurent: Mapping[tuple[int, int], Expression] | None = field(default=None, hash=False)
 
     def __post_init__(self) -> None:
         if len(self.legs) != len(self.ends):
             raise ValueError("one end per leg is required")
         object.__setattr__(self, "dimension", Fraction(self.dimension))
+        if self.laurent is not None:
+            object.__setattr__(self, "laurent", {(int(r), int(e)): v for (r, e), v in sorted(self.laurent.items())})
 
     @classmethod
     def from_rule(
-        cls, rule: VertexRule, ends: Sequence[End], *, dimension: int | Fraction = 4, order: int = 0, origin: str = ""
+        cls,
+        rule: VertexRule,
+        ends: Sequence[End],
+        *,
+        dimension: int | Fraction = 4,
+        order: int = 0,
+        origin: str = "",
+        laurent: Mapping[tuple[int, int], Expression] | None = None,
     ) -> GraphVertex:
-        """The vertex of a :class:`~hepkit_renorm.rules.VertexRule` (its legs, value and outgoing momenta)."""
+        """The vertex of a :class:`~hepkit_renorm.rules.VertexRule` (its legs, value and outgoing momenta), with the
+        Laurent coupling ``laurent`` if it has one."""
         return cls(
-            tuple(rule.legs), rule.value, tuple(ends), frozenset(rule.outgoing), Fraction(dimension), order, origin
+            tuple(rule.legs),
+            rule.value,
+            tuple(ends),
+            frozenset(rule.outgoing),
+            Fraction(dimension),
+            order,
+            origin,
+            laurent,
         )
 
     @property
@@ -389,6 +418,86 @@ class GraphRecord:
         return True
 
 
+# ---------------------------------------------------------------------------------------------- subgraphs
+def _bridgeless(lines: Sequence[int], ends: Sequence[tuple[int, int]], verts: Sequence[int]) -> bool:
+    """True if the lines connect ``verts`` and stay connected after removing any one of them."""
+    for cut in [None, *lines]:
+        edges = [ends[e] for e in lines if e != cut]
+        seen, stack = {verts[0]}, [verts[0]]
+        while stack:
+            v = stack.pop()
+            for a, b in edges:
+                for x, y in ((a, b), (b, a)):
+                    if x == v and y not in seen:
+                        seen.add(y)
+                        stack.append(y)
+        if len(seen) != len(verts):
+            return False
+    return True
+
+
+def _stored_leg(model: Model) -> dict[str, str]:
+    """``{antighost: source of the gauge field of its factor}`` (:func:`subgraph_classes`)."""
+    table = model.fields
+    out = {}
+    for name, info in table.items():
+        if info.kind == "antighost":
+            gauge = [g for g, gi in table.items() if gi.kind == "gauge" and gi.factor == info.factor]
+            if len(gauge) != 1 or table[gauge[0]].source is None:
+                raise ValueError(f"antighost {name!r}: no gauge field with a source in factor {info.factor!r}")
+            out[name] = table[gauge[0]].source
+    return out
+
+
+def subgraph_classes(graph: GraphRecord, model: Model) -> frozenset[tuple[int, tuple[str, ...], int]]:
+    """``{(ghost number, leg class, order)}`` of the proper one-particle-irreducible subgraphs of ``graph`` with
+    loops and superficial degree ``omega >= 0`` (the actual vertex dimensions, the weighted degree of
+    ``GENERAL_BOOKKEEPING`` 2.2): the classes of the elements of its forest, the input of check C10. By brute force
+    over the proper subsets of lines (each with the vertices it touches); the leg class of a subgraph is the fields of
+    its vertex legs that are external legs of the graph or ends of lines outside it, in canonical order; its order is
+    its loop number plus the loop orders of its vertices.
+
+    An antighost leg ``agh_r`` is reported as the source ``src_A~`` of the gauge field of its factor (the source
+    ``src_A`` of the table): no class with an antighost leg is stored, the stored functionals depend on ``agh`` only
+    through ``src_A~ = src_A + d agh`` (``GENERAL_BOOKKEEPING`` 2.2, C10 (c)), so the element is covered by that
+    class. Ghost number and dimension agree (``agh`` with its derivative has those of ``src_A``).
+
+    The weighted degree counts the momenta of the element's vertices also where they sit on its own external legs, so
+    a class can be reported beyond the dimension bound of its ghost number (in Yang-Mills ``(X, X, gh_X, src_X)``,
+    from the derivative on the antighost leg): such an element has a vanishing ``K_f`` (the momentum on its external
+    leg is an explicit factor, and what multiplies it has a negative degree). A consumer that compares the classes
+    with ``leg_classes`` drops the classes beyond :func:`~hepkit_renorm.classes.dimension_bound` first."""
+    table = model.fields
+    stored = _stored_leg(model)
+    nprop = len(graph.propagators)
+    ends = [(graph.attachment(PropagatorEnd(e, 0))[0], graph.attachment(PropagatorEnd(e, 1))[0]) for e in range(nprop)]
+    out: set[tuple[int, tuple[str, ...], int]] = set()
+    for size in range(1, nprop):
+        for sub in itertools.combinations(range(nprop), size):
+            verts = sorted({v for e in sub for v in ends[e]})
+            loops = len(sub) - len(verts) + 1
+            if loops < 1 or not _bridgeless(sub, ends, verts):
+                continue
+            inside = set(sub)
+            legs: list[str] = []
+            omega = Fraction(4 * loops)
+            order = loops
+            for v in verts:
+                vert = graph.vertices[v]
+                omega += vert.dimension - sum(table[f].dimension for f in vert.fields)
+                order += vert.order
+                for leg, end in zip(vert.legs, vert.ends):
+                    if isinstance(end, ExternalEnd) or end.propagator not in inside:
+                        legs.append(stored.get(leg.field, leg.field))
+            for e in sub:
+                prop = graph.propagators[e]
+                omega += table[prop.fields[0]].dimension + table[prop.fields[1]].dimension - 4
+            if omega >= 0:
+                cls = tuple(sorted(legs, key=table.order))
+                out.add((sum(table[f].ghost_number for f in cls), cls, order))
+    return frozenset(out)
+
+
 # ---------------------------------------------------------------------------------------------- flavour
 _FLAVOUR_BASE = 70_000_000
 """Label numbers of the flavour labels of propagator ends (``+ 2 e + side``) and of the internal flavour labels of
@@ -434,6 +543,11 @@ def flavour_pieces(graph: GraphRecord, model: Model) -> list[FlavourPiece]:
     table = model.fields
     if not any(_flavoured(table, leg.field) for vert in graph.vertices for leg in vert.legs):
         return [FlavourPiece(NO_FLAVOUR, 0, graph)]
+    if any(vert.laurent is not None for vert in graph.vertices):
+        raise NotImplementedError(
+            f"flavour pieces of a graph with a Laurent-coupled vertex ({graph.name or 'unnamed'}): the flavour split "
+            "of each Laurent coefficient is not implemented (order >= 2 with flavour matrices)"
+        )
     algebra = FlavourAlgebra(model)
     space = tn.FLAVOUR(model.generations)
     dummies = iter(range(_FLAVOUR_BASE + 10**7, _FLAVOUR_BASE + 2 * 10**7))

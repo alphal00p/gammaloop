@@ -1,0 +1,14 @@
+{
+ "point": {
+  "g": "3/2",
+  "g_s": "2",
+  "gp": "1/2",
+  "lambda": "3/2",
+  "m2": "1/4",
+  "xi": "1",
+  "y_d": "3/4",
+  "y_e": "2",
+  "y_u": "5/4"
+ },
+ "provenance": "parameter point of the one-family Standard Model (builtin sm_one_family) at which tests/test_eq_m_lp.py evaluates eq:m-LP class by class; copy of SCRATCHPAD/automation/stageE/scout_delta/point_sm.json (scout_delta, check_LP.py), package remainders, 2026-12-01; every value a rational string"
+}

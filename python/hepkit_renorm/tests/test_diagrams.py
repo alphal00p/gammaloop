@@ -71,15 +71,22 @@ def _canonical(sm, fields):
 
 def test_families(sm, setup):
     _, _, fams, props = setup
-    assert [(f.name, f.dimension, f.loop_order, f.power, f.insertion) for f in fams] == [
-        ("S0", 4, 0, 0, False), ("Delta1", 5, 0, 0, True)]
+    assert [(f.name, f.keys, f.loop_order, f.power, f.insertion, f.bookkeeping) for f in fams] == [
+        ("S0", ((0, 0),), 0, 0, False, ""),
+        ("Delta1", ((0, 0),), 0, 0, True, ""),
+    ]
+    # the actual (weighted) dimension of every rule equals the dimension bound in the Standard Model, so no omega
+    # changes (risk R2 of DESIGN 14): 4 for S_0, 5 for Delta_1 = s S_0
+    assert set(fams[0].dimension) == set(fams[0].rules) and set(fams[0].dimension.values()) == {4}
+    assert set(fams[1].dimension) == set(fams[1].rules) and set(fams[1].dimension.values()) == {5}
+    assert all(f.plain and f.laurent(c) is None for f in fams for c in f.classes)
     s0 = fams[0].rules
     two_point = [c for c in s0 if len(c) == 2]
-    assert two_point and all(any(sm.fields[f].is_source for f in c) for c in two_point)     # rho omega, ...
+    assert two_point and all(any(sm.fields[f].is_source for f in c) for c in two_point)  # rho omega, ...
     assert ("G", "G") in props and ("Q", "Qbar") in props and ("gh_G", "agh_G") in props
-    assert not any(sm.fields[f].is_source for pair in props for f in pair)                   # sources never propagate
+    assert not any(sm.fields[f].is_source for pair in props for f in pair)  # sources never propagate
     keys = line_keys(props)
-    assert ("H", "Hdag") in keys and ("Hdag", "H") not in keys and ("Hdag", "H") in props      # one name per line
+    assert ("H", "Hdag") in keys and ("Hdag", "H") not in keys and ("Hdag", "H") in props  # one name per line
 
 
 def test_counts_against_hand_enumeration(sm, setup, graphs):
@@ -92,7 +99,7 @@ def test_counts_against_hand_enumeration(sm, setup, graphs):
         for row in rows:
             fields = tuple(row["fields"])
             enum = graphs.get(_canonical(sm, fields))
-            if enum is None:                        # the four hand-only classes with identically zero monomials
+            if enum is None:  # the four hand-only classes with identically zero monomials
                 enum = enumerate_graphs(sm, fields, fams, props, insertions=1)
             mine = len(enum.topologies)
             assert mine == row["n_multiplet_labelled"] + EXTRA.get(fields, 0), (cls, fields)
@@ -105,12 +112,12 @@ def test_symmetry_factors(sm, setup, graphs):
     _, _, fams, _ = setup
     gg = {t.describe(fams): t.symmetry_factor for t in graphs[("G", "G")].topologies}
     assert sorted(gg.values()) == [Fraction(1, 2)] * 2 + [Fraction(1)] * 4
-    assert all(v == Fraction(1, 2) for k, v in gg.items() if "G G G" in k)       # gauge bubble, four-gluon seagull
+    assert all(v == Fraction(1, 2) for k, v in gg.items() if "G G G" in k)  # gauge bubble, four-gluon seagull
     hh = Counter(t.symmetry_factor for t in graphs[("H", "Hdag")].topologies)
-    assert hh == Counter({Fraction(1): 6, Fraction(1, 2): 2})                      # report g0_SS: c_W, c_B are 1/2
+    assert hh == Counter({Fraction(1): 6, Fraction(1, 2): 2})  # report g0_SS: c_W, c_B are 1/2
     ssss = Counter(t.symmetry_factor for t in graphs[("H", "H", "Hdag", "Hdag")].topologies)
     assert ssss[Fraction(1, 2)] > 0 and set(ssss) <= {Fraction(1), Fraction(1, 2)}
-    for t in graphs[("G", "G", "G", "G")].topologies:                               # |Aut| = number of automorphisms
+    for t in graphs[("G", "G", "G", "G")].topologies:  # |Aut| = number of automorphisms
         assert len(automorphisms(t)) == 1 / t.symmetry_factor
 
 
@@ -168,8 +175,10 @@ def test_wick_signs_reproduce_the_hand_signs(sm, setup, graphs):
             for _, cls in t.vertices:
                 sign *= _report_order_sign(table, cls)
             closed = all(table.odd(xy[0]) for _, _, xy in t.lines)
-            ghosts = sorted((j for j, f in enumerate(fields) if table[f].kind == "ghost"),
-                            key=lambda j: (_rank(table, fields[j]), j))
+            ghosts = sorted(
+                (j for j, f in enumerate(fields) if table[f].kind == "ghost"),
+                key=lambda j: (_rank(table, fields[j]), j),
+            )
             if closed:
                 assert sign == -1, (fields, t.describe(fams))
                 checked["closed"] += 1
@@ -195,7 +204,9 @@ def test_two_identical_ghosts_are_antisymmetric(sm, setup, graphs):
     for t in tops.values():
         swapped = topology_key(t.vertices, [t.externals[1], t.externals[0]] + list(t.externals[2:]), t.lines)
         partner = tops[swapped]
-        assert record(t, fams, sm, props).grassmann_sign(table) == -record(partner, fams, sm, props).grassmann_sign(table)
+        assert record(t, fams, sm, props).grassmann_sign(table) == -record(partner, fams, sm, props).grassmann_sign(
+            table
+        )
 
 
 def test_order_two_with_counterterm_vertices(sm, setup):
@@ -219,11 +230,12 @@ def test_order_two_with_counterterm_vertices(sm, setup):
     assert sym == [Fraction(1, 2)] * 4 + [Fraction(1)]
     two_loop = enumerate_graphs(sm, ("G", "G"), fams, props, order=2, loops=2)
     assert all(fams[f].loop_order == 0 for t in two_loop.topologies for f, _ in t.vertices)
-    assert len(two_loop.topologies) == 61                     # = HepKIT (test_hepkit_graphs.py)
+    assert len(two_loop.topologies) == 61  # = HepKIT (test_hepkit_graphs.py)
 
 
 def test_store_round_trip_keeps_families(sm, setup):
     _, store, fams, _ = setup
     again = OrderStore.from_json(sm, store.to_json())
-    assert [(f.name, sorted(f.rules)) for f in store_families(sm, again, 1)] == [(f.name, sorted(f.rules))
-                                                                                  for f in fams]
+    assert [(f.name, sorted(f.rules)) for f in store_families(sm, again, 1)] == [
+        (f.name, sorted(f.rules)) for f in fams
+    ]

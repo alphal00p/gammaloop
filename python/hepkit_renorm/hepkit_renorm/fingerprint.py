@@ -35,6 +35,9 @@ Explicit components (binding conventions, those of the stand-alone engines ``st/
   ``{gammabar, gamma5} = 0``, ``[gammahat, gamma5] = 0``. The spinor dimension is ``4 * 2^k``, with components in
   Kronecker order ``s = s4 * 2^k + s'``. Every closed spinor cycle (a trace) is multiplied by
   ``2^-k``, so that ``tr 1 = 4`` as in :class:`hepkit_renorm.tensors.Simplifier`.
+* The loop back-end (:mod:`hepkit_renorm.loops`) also uses a :class:`Representation` whose Dirac algebra lives in
+  the first ``D_F < D`` components (``dirac_dimension``): gammas, ``gamma5`` and the hatted directions in ``D_F``,
+  the full metric in ``D``. Fingerprints of vertex functions always have ``D_F = D``.
 * Group components: the bases of :mod:`hepkit_renorm.groups` (generalised Gell-Mann matrices / 2 in Gell-Mann order;
   combined adjoint index of a product group per factor); fundamental indices ``0..N-1``; flavour ``0..N_f-1``.
 * Numbers live in ``GF(p)`` (:class:`hepkit_renorm.exact.PrimeField`, ``p < 2^31``) with the embedding
@@ -142,19 +145,34 @@ def _rng(*key: object) -> np.random.Generator:
 # ---------------------------------------------------------------------------------------------- representation
 @dataclass(frozen=True)
 class Representation:
-    """Explicit Lorentz and Dirac tensors in dimension ``D`` over ``GF(p)`` (module docstring)."""
+    """Explicit Lorentz and Dirac tensors in dimension ``D`` over ``GF(p)`` (module docstring).
+
+    ``dirac_dimension`` (default ``D``) embeds the Dirac algebra in a larger metric space: the gammas are those of
+    ``D_F = dirac_dimension`` dimensions with zero components ``D_F .. D - 1``, the hatted directions are ``4 ..
+    D_F - 1`` (``ghat``, ``gammahat``, ``sphat``), and the components ``D_F .. D - 1`` are reached only by the full
+    metric (rule alpha of the one-loop back-end, :mod:`hepkit_renorm.loops`: the full metrics live in ``D``, every
+    Dirac matrix and every barred or hatted object in ``D_F``). Fingerprints of vertex functions always use
+    ``D_F = D``."""
 
     field: PrimeField
     dimension: int = 4
     i_sign: int = 1
+    dirac_dimension: int | None = None
 
     def __post_init__(self) -> None:
-        if self.dimension < 4 or self.dimension % 2:
+        if self.dirac < 4 or self.dirac % 2:
             raise ValueError("the explicit dimension must be even and >= 4")
+        if self.dimension < self.dirac:
+            raise ValueError("the metric space must contain the Dirac space")
         if self.field.p >= 2**31:
             raise ValueError("fingerprints need p < 2^31")
         if self.i_sign not in (1, -1):
             raise ValueError("i_sign is +1 or -1")
+
+    @property
+    def dirac(self) -> int:
+        """``D_F``: the dimension of the Dirac space (barred plus hatted directions)."""
+        return self.dimension if self.dirac_dimension is None else self.dirac_dimension
 
     @property
     def p(self) -> int:
@@ -184,12 +202,13 @@ class Representation:
 
     @cached_property
     def hat(self) -> np.ndarray:
-        return 1 - self.bar
+        """The hatted directions ``4 .. D_F - 1``."""
+        return np.array([0] * 4 + [1] * (self.dirac - 4) + [0] * (self.dimension - self.dirac), dtype=np.int64)
 
     @property
     def hat_pairs(self) -> int:
-        """``k = (D - 4)/2``."""
-        return (self.dimension - 4) // 2
+        """``k = (D_F - 4)/2``."""
+        return (self.dirac - 4) // 2
 
     @property
     def spinor_dim(self) -> int:
@@ -211,7 +230,7 @@ class Representation:
 
     @cached_property
     def gamma(self) -> np.ndarray:
-        """``gamma^mu`` as ``[mu, s, t]`` (``int64``)."""
+        """``gamma^mu`` as ``[mu, s, t]`` (``int64``; zero for ``mu >= D_F``)."""
         p, i = self.p, self.i
         one, zero = self._mat([[1, 0], [0, 1]]), self._mat([[0, 0], [0, 0]])
         sig = [self._mat([[0, 1], [1, 0]]), self._mat([[0, -i], [i, 0]]), self._mat([[1, 0], [0, -1]])]
@@ -222,7 +241,13 @@ class Representation:
         full = [self._kron(g, eye_k) for g in g4]
         for e in _euclidean_clifford(k, sig):
             full.append(self._kron(g5, (i * e) % p))
-        return np.array([np.asarray(g, dtype=np.int64) for g in full], dtype=np.int64)
+        return self.pad_gammas(np.array([np.asarray(g, dtype=np.int64) for g in full], dtype=np.int64))
+
+    def pad_gammas(self, gammas: np.ndarray) -> np.ndarray:
+        """``gammas`` (``[D_F, s, t]``) with zero matrices for the components ``D_F .. D - 1``."""
+        if gammas.shape[0] != self.dirac:
+            raise ValueError(f"{gammas.shape[0]} gamma matrices for a Dirac space of dimension {self.dirac}")
+        return np.pad(gammas, ((0, self.dimension - self.dirac), (0, 0), (0, 0)))
 
     @cached_property
     def gamma5(self) -> np.ndarray:

@@ -197,10 +197,10 @@ def mismatches(written, *, dimension: int = 6, names=None, transpose: bool = Fal
     for rules in groups.values():
         rec = rmap.vertex(rules[0]["name"])
         target, legs = Expression.num(0), None
-        for k in rec.powers:
-            rule = written.package_rule(rules[0]["name"], k)
+        for r, k in rec.keys or [(0, k) for k in rec.powers]:
+            rule = written.package_rule(rules[0]["name"], (r, k))
             legs = rule.legs
-            target = target + (I * rule.value * EPS**k).replace(tn.d, 4 - 2 * EPS)
+            target = target + (I * rule.value * EVANESCENT_TAG**r * EPS**k).replace(tn.d, 4 - 2 * EPS)
         conv = FlavourConverter(model, legs, params)
         ours = sum((rule_expression(v, couplings, lorentz, conv) for v in rules), Expression.num(0))
         for a, b in numbers:
@@ -332,7 +332,7 @@ def ct_store(toy):
         Role.CT_SINGULAR,
         {
             -1: LocalFunctional.integrate(cubic.scale(Expression.num(3) / 7 * tn.d / (16 * Expression.PI**2))),
-            0: LocalFunctional.integrate(trace.scale(e_**2 * EVANESCENT_TAG / 5)),
+            (1, 0): LocalFunctional.integrate(trace.scale(e_**2 / 5)),
         },
     )
     # Lbar_i (y_a y_a^dag)_ij i gammabar.d L_j
@@ -399,7 +399,7 @@ def test_flavoured_counterterm_values(ct_written):
 def test_flavoured_counterterms_round_trip(toy, ct_store, ct_written):
     back = OrderStore.from_json(toy, ct_store.to_json())
     for name in ("dS1", "DS1"):
-        for k in ct_store.entry(name).powers:
+        for k in ct_store.entry(name).keys:
             assert back.entry(name).coefficient(k) == ct_store.entry(name).coefficient(k)
     again = write_model(toy, back, WriterOptions(substitutions=FEYNMAN))
     assert again.json_string() == ct_written.json_string()
@@ -534,13 +534,13 @@ _REGRESSION = """
 import gzip, hashlib, json, sys
 from hepkit_renorm import builtin_model
 from hepkit_renorm.brst import BRST
-from hepkit_renorm.orders import counterterm_model
-from hepkit_renorm.output import tree_model
+from hepkit_renorm.orders import counterterm_model, feynman_gauge
+from hepkit_renorm.output import WriterOptions, tree_model
 from hepkit_renorm.store import OrderStore
 sm = builtin_model("sm_one_family")
 tree = tree_model(sm, brst=BRST(sm))
 store = OrderStore.from_json(sm, gzip.open(sys.argv[1]).read().decode())
-ren = counterterm_model(sm, store)
+ren = counterterm_model(sm, store, WriterOptions(substitutions=feynman_gauge(sm), coefficient_parameters=False))
 print(json.dumps({k: hashlib.sha256(w.json_string().encode()).hexdigest() for k, w in
                   (("sm_one_family_tree.json", tree), ("sm_one_family_renormalised.json", ren))}))
 """
@@ -551,7 +551,8 @@ def test_one_generation_files_are_identical_to_stage_a():
     """In a fresh process (Symbolica's symbol order as in the driver): the tree file from the specification and the
     renormalised file from the stored order store have the sha256 of the stage A files after the colour fix (stage
     A's bytes with every ``f(a,b,c)`` written ``f(a,c,b)``, nothing else changed; ``after_colour_fix`` of the data
-    file); the stored order store is stage A's."""
+    file); the stored order store is stage A's. The renormalised file is written with today's couplings, explicitly
+    (``coefficient_parameters=False``), whatever the writer's or the driver's default."""
     record = json.loads((DATA / "stage_a_one_family_outputs.json").read_text())
     golden = {**record["files"], **record["after_colour_fix"]["files"]}
     package = Path(__file__).parent.parent
@@ -690,8 +691,9 @@ def test_v2_text_does_not_depend_on_the_process_history():
     env = dict(os.environ, PYTHONPATH=str(package))
     store = str(DATA / "sm_one_family_store.json.gz")
     runs = [
-        subprocess.Popen([sys.executable, "-c", _HISTORY, store, history], cwd=package, env=env, text=True,
-                         stdout=subprocess.PIPE)
+        subprocess.Popen(
+            [sys.executable, "-c", _HISTORY, store, history], cwd=package, env=env, text=True, stdout=subprocess.PIPE
+        )
         for history in ("fresh", "tree first")
     ]
     digests = [run.communicate()[0].strip().splitlines()[-1] for run in runs]

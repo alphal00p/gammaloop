@@ -65,6 +65,14 @@ Tori: ``SU(N)`` with weights ``e_i`` of the fundamental (``F``), ``-e_i`` (``Fba
 ``(1/2, 0)`` (``P_L``) and ``(0, 1/2)`` (``P_R``). The momentum polynomials enter through
 ``sum_k t^k tr(sigma g | Sym^k(W)) = 1/det(1 - t sigma g | W)`` with ``W = (C^n / C(1,..,1)) x vector``.
 
+Split counts (:func:`split_structure_counts`, :func:`allowed_dimensions`)
+-------------------------------------------------------------------------
+The regularised theory has barred and hatted objects: :func:`split_structure_counts` counts the structures
+covariant under ``SO(1,3) x O(d - 4)`` per degree, four-dimensional (no hatted object) and hatted (at least one),
+with ``O(d - 4)`` as ``SO(2r + 1)`` in its stable range and a hatted Clifford factor on fermion lines, optionally with
+sterile (opposite-chirality) fermion legs; only dimensions reachable with the model's parameter dimensions are kept
+(:func:`allowed_dimensions`). These are the targets that certify :func:`hepkit_renorm.bases.all_order_basis`.
+
 Grouping (:func:`kind_signature`, :func:`sector`)
 -------------------------------------------------
 The signature of a class is the multiset of field kinds, written with ``c`` (ghost), ``F`` (fermion or
@@ -79,7 +87,7 @@ from __future__ import annotations
 import functools
 import itertools
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from math import factorial, floor
@@ -87,10 +95,12 @@ from math import factorial, floor
 from .fields import FieldInfo
 from .flavour import FlavourAlgebra, flavour_role
 from .groups import GaugeFactor
-from .spec import Model
+from .spec import Model, check_parameter_dimensions, parameter_dimensions
 
 __all__ = [
+    "HATTED_RANK",
     "LegClass",
+    "allowed_dimensions",
     "brst_dimension",
     "by_sector",
     "conjugate_fields",
@@ -103,6 +113,7 @@ __all__ = [
     "leg_classes",
     "sector",
     "spinor_chirality",
+    "split_structure_counts",
     "structure_counts",
 ]
 
@@ -402,6 +413,243 @@ def structure_counts(model: Model, fields: Sequence[str], max_degree: int, *, ph
     if any(totals) and any(content[n] > 1 and flavour_role(model, n) for n in names):
         raise NotImplementedError(f"identical legs with a flavour slot in the class {list(fields)}")
     return tuple(int(t) for t in totals)
+
+
+# ---------------------------------------------------------------------------------------------- split counts
+HATTED_RANK = 4
+"""Default rank ``r`` of the compact form ``SO(2r + 1)`` of ``O(d - 4)`` in :func:`split_structure_counts`."""
+
+_CLIFFORD_DEGREE = 4  # largest antisymmetrised product of gammahat on a fermion line (module docstring)
+
+
+def allowed_dimensions(
+    model: Model, ghost_number: int, *, parameter_dimensions_: Mapping[str, Fraction] | None = None
+) -> frozenset[Fraction]:
+    """The mass dimensions a local functional of ghost number ``g`` can have, ``D_g - w`` for every ``w`` that is
+    the dimension of a monomial in the dimensionful parameters (``0 <= D_g - w``): a coefficient of an operator of
+    dimension ``D`` has dimension ``D_g - D`` and is a polynomial in the parameters (times functions of ``eps``,
+    ``eta``; the auxiliary UV mass cancels from every local object). With the parameter dimensions ``{0, 2}`` of
+    every model the package accepts this is ``D_g - 2j`` (the parity of ``general/m_basis.md`` 1.3 item 7).
+
+    ``parameter_dimensions_``: the dimensions to use (default: those of the model,
+    :func:`hepkit_renorm.spec.parameter_dimensions`, which are checked to be even:
+    :class:`hepkit_renorm.spec.OddDimensionError`)."""
+    if parameter_dimensions_ is None:
+        check_parameter_dimensions(model)
+        dims = parameter_dimensions(model)
+    else:
+        dims = {n: Fraction(v) for n, v in parameter_dimensions_.items()}
+    bound = dimension_bound(model, ghost_number)
+    steps = sorted({v for v in dims.values() if v > 0})
+    if any(v < 0 for v in dims.values()):
+        raise ValueError(f"parameters of negative mass dimension {dims}: the power counting does not hold")
+    reach = {Fraction(0)}
+    todo = [Fraction(0)]
+    while todo:
+        w = todo.pop()
+        for step in steps:
+            nxt = w + step
+            if nxt <= bound and nxt not in reach:
+                reach.add(nxt)
+                todo.append(nxt)
+    return frozenset(bound - w for w in reach)
+
+
+class _SplitLorentz:
+    """Characters of ``SO(4) x SO(2r + 1)`` (the compact forms of ``SO(1,3) x O(d - 4)``; ``r = 0``: ``SO(4)``
+    alone) in doubled weights: the barred vector ``(+-1, +-1, 0..)``, the hatted vector ``+-2 e_i`` and ``0``, the
+    spinors ``(+-1, 0)`` (``P_L``) and ``(0, +-1)`` (``P_R``). Invariants are counted with Weyl's character formula,
+    ``sum_w sign(w) mult_chi(rho - w rho)`` (an independent route from :data:`_LORENTZ_TORUS`, which multiplies by
+    the Weyl denominator)."""
+
+    def __init__(self, r: int) -> None:
+        self.r, self.nvars = r, 2 + r
+        pad = (0,) * r
+        self.one = _one(self.nvars)
+        self.barred = [(a, b) + pad for a in (1, -1) for b in (1, -1)]
+        self.hatted: list[tuple[int, ...]] = []
+        for i in range(r):
+            for sgn in (2, -2):
+                self.hatted.append((0, 0) + tuple(sgn if j == i else 0 for j in range(r)))
+        if r:
+            self.hatted.append((0,) * self.nvars)
+        self.spinor = {"L": {(1, 0) + pad: 1, (-1, 0) + pad: 1}, "R": {(0, 1) + pad: 1, (0, -1) + pad: 1}}
+        shifts4 = [((1 - f0, 1 - f1), f0 * f1) for f0 in (1, -1) for f1 in (1, -1)]
+        rho = tuple(2 * (r - i) - 1 for i in range(r))
+        shifts_b: list[tuple[tuple[int, ...], int]] = []
+        for perm in itertools.permutations(range(r)):
+            psign = _permutation_sign(perm)
+            for signs in itertools.product((1, -1), repeat=r):
+                image = tuple(signs[i] * rho[perm[i]] for i in range(r))
+                sign = psign
+                for x in signs:
+                    sign *= x
+                shifts_b.append((tuple(a - b for a, b in zip(rho, image)), sign))
+        self.shifts = [(a + b, s * t) for a, s in shifts4 for b, t in shifts_b]
+
+    def vector(self, split: bool) -> list[tuple[int, ...]]:
+        return self.barred + (self.hatted if split else [])
+
+    def invariants(self, character: Laurent) -> int:
+        return sum(sign * character.get(shift, 0) for shift, sign in self.shifts)
+
+    def clifford(self, degree: int) -> Laurent:
+        """``sum_{k <= degree} Lambda^k`` of the hatted vector."""
+        out: Laurent = {}
+        for k in range(degree + 1):
+            for comb in itertools.combinations(self.hatted, k):
+                e = tuple(sum(w[j] for w in comb) for j in range(self.nvars)) if comb else (0,) * self.nvars
+                out[e] = out.get(e, 0) + 1
+        return out
+
+
+@functools.cache
+def _split_lorentz(r: int) -> _SplitLorentz:
+    return _SplitLorentz(r)
+
+
+def _permutation_sign(perm: Sequence[int]) -> int:
+    sign, seen = 1, set()
+    for i in range(len(perm)):
+        length, j = 0, i
+        while j not in seen:
+            seen.add(j)
+            j = perm[j]
+            length += 1
+        if length:
+            sign *= (-1) ** (length - 1)
+    return sign
+
+
+def _split_series(lor: _SplitLorentz, weights: Sequence[tuple[int, ...]], cycles: Sequence[int], max_degree: int):
+    """``[t^k]`` of ``det(1 - t g | V) prod_c 1 / det(1 - t^l g^l | V)`` (``V`` with the given weights)."""
+    series: list[Laurent] = [lor.one] + [{} for _ in range(max_degree)]
+
+    def times(poly: Sequence[tuple[int, Laurent]]) -> None:
+        nonlocal series
+        new: list[Laurent] = [{} for _ in range(max_degree + 1)]
+        for k, s in enumerate(series):
+            if s:
+                for deg, c in poly:
+                    if k + deg <= max_degree:
+                        new[k + deg] = _add(new[k + deg], _mul(s, c))
+        series = new
+
+    for w in weights:
+        times([(0, lor.one), (1, {w: -1})])
+    for length in cycles:
+        for w in weights:
+            times([(length * j, {tuple(length * j * x for x in w): 1}) for j in range(max_degree // length + 1)])
+    return series
+
+
+def _split_count(
+    model: Model, fields: Sequence[str], max_degree: int, chirality: Mapping[str, str], lor: _SplitLorentz, split: bool
+) -> list[int]:
+    content = Counter(fields)
+    names = sorted(content, key=model.fields.order)
+    weights = lor.vector(split)
+    vector = _from_weights(weights)
+    character: dict[str, Laurent] = {}
+    spinors = []
+    for n in names:
+        c = lor.one
+        for slot in model.fields[n].slots:
+            if slot.space.kind == "lorentz":
+                c = _mul(c, vector)
+            elif slot.space.kind == "spinor":
+                c = _mul(c, lor.spinor[chirality[n]])
+                spinors.append(n)
+        character[n] = c
+    n_spinors = sum(content[n] for n in spinors)
+    if n_spinors % 2:
+        return [0] * (max_degree + 1)  # an odd number of spinor indices has no Lorentz invariant
+    unsupported = any(content[n] > 1 for n in spinors) or n_spinors not in (0, 2)
+    line = lor.clifford(_CLIFFORD_DEGREE) if spinors and split else lor.one
+    factors = list(model.factors.values())
+    group = {(n, f.name): _group_character(model, n, f) for n in names for f in factors}
+    totals = [Fraction(0)] * (max_degree + 1)
+    for cycle_types in itertools.product(*[list(_partitions(content[n])) for n in names]):
+        weight, sign = Fraction(1), 1
+        for n, parts in zip(names, cycle_types):
+            weight /= _centraliser(parts)
+            if model.fields[n].odd:
+                sign *= (-1) ** sum(length - 1 for length in parts)
+        rigid = 1
+        for f in factors:
+            rigid *= _cycle_trace(
+                _torus(f), [(group[(n, f.name)], length) for n, parts in zip(names, cycle_types) for length in parts]
+            )
+            if not rigid:
+                break
+        if not rigid:
+            continue
+        if unsupported:
+            raise NotImplementedError(f"split counts need at most one fermion line of distinct legs: {list(fields)}")
+        chi = line
+        for n, parts in zip(names, cycle_types):
+            for length in parts:
+                chi = _mul(chi, _power_map(character[n], length))
+        lengths = [length for parts in cycle_types for length in parts]
+        for k, s in enumerate(_split_series(lor, weights, lengths, max_degree)):
+            if s:
+                totals[k] += weight * sign * rigid * lor.invariants(_mul(chi, s))
+    if any(t.denominator != 1 for t in totals):
+        raise ArithmeticError(f"non-integer split count {totals} for {list(fields)}")
+    return [int(t) for t in totals]
+
+
+def split_structure_counts(
+    model: Model,
+    fields: Sequence[str],
+    max_degree: int,
+    *,
+    sterile: Sequence[str] = (),
+    hatted_rank: int = HATTED_RANK,
+    parameter_dimensions_: Mapping[str, Fraction] | None = None,
+) -> tuple[tuple[int, int], ...]:
+    """``((four-dimensional, hatted), ...)`` per momentum degree ``k = 0 .. max_degree``: the number of independent
+    vertex structures of the legs ``fields`` in the regularised (BMHV) theory, covariant under ``SO(1,3) x
+    O(d - 4)`` (barred and hatted objects, no ``epshat``), rigidly invariant, graded symmetric, homogeneous of degree
+    ``k`` in the momenta, split into those without a hatted object (four-dimensional) and those with at least one
+    (hatted). ``general/m_basis.md`` 1-3; the space :func:`hepkit_renorm.bases.all_order_basis` certifies against.
+
+    Characters (exact integers): ``SO(1,3) -> SO(4)``, ``O(d - 4) -> SO(2r + 1)`` with ``r = hatted_rank`` (stable:
+    a class has at most four vector objects, so every hatted tensor has degree ``<= 8 < 2r + 1`` for ``r >= 4``
+    and ``SO`` and ``O`` invariants agree); a fermion line carries, besides the four-dimensional spinor characters of
+    its two ends, the hatted Clifford factor ``sum_{k <= 4} Lambda^k(Vhat)`` (antisymmetrised products of
+    ``gammahat``); the momenta enter through ``det(1 - t g | V) prod_c 1 / det(1 - t^l g^l | V)`` with ``V = Vbar
+    (+) Vhat``. The four-dimensional numbers are the same count with ``Vbar`` only (equal to
+    :func:`structure_counts` on physical legs).
+
+    ``sterile``: legs (field names of ``fields``, each at most once) taken with the opposite chirality, the sterile
+    partner ``chi`` instead of ``psi`` (a ghost-number-1 insertion has at most one, ``general/m_basis.md`` 1.3
+    item 8). A degree ``k`` whose dimension ``sum dim + k`` is not in :func:`allowed_dimensions` counts ``(0, 0)``
+    (``parameter_dimensions_`` is passed on)."""
+    if max_degree < 0:
+        return ()
+    if hatted_rank < HATTED_RANK:
+        raise ValueError(f"hatted_rank {hatted_rank} is below the stable range (>= {HATTED_RANK})")
+    chirality = {}
+    for n in fields:
+        fi = model.fields[n]
+        if any(s.space.kind == "spinor" for s in fi.slots):
+            chirality[n] = spinor_chirality(model, fi)
+    for n in sterile:
+        if n not in chirality or model.fields[n].is_source or Counter(sterile)[n] > 1:
+            raise ValueError(f"{n!r} is not a fermion leg of {list(fields)} that can be sterile")
+        chirality[n] = _FLIP[chirality[n]]
+    ghost = sum(model.fields[n].ghost_number for n in fields)
+    dimension = sum((model.fields[n].dimension for n in fields), Fraction(0))
+    allowed = allowed_dimensions(model, ghost, parameter_dimensions_=parameter_dimensions_)
+    four = _split_count(model, fields, max_degree, chirality, _split_lorentz(0), False)
+    split = _split_count(model, fields, max_degree, chirality, _split_lorentz(hatted_rank), True)
+    out = []
+    for k, (a, b) in enumerate(zip(four, split)):
+        if b < a:
+            raise ArithmeticError(f"split count {b} below the four-dimensional count {a} for {list(fields)}, k = {k}")
+        out.append((a, b - a) if dimension + k in allowed else (0, 0))
+    return tuple(out)
 
 
 # ---------------------------------------------------------------------------------------------- classes

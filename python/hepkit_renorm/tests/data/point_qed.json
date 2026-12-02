@@ -1,0 +1,7 @@
+{
+ "point": {
+  "e": "3/2",
+  "xi": "1"
+ },
+ "provenance": "parameter point of chiral QED (tests/data/chiral_qed.toml) at which tests/test_eq_m_lp.py evaluates eq:m-LP class by class; copy of SCRATCHPAD/automation/stageE/scout_delta/point_qed.json (scout_delta, check_LP.py), package remainders, 2026-12-01; every value a rational string"
+}

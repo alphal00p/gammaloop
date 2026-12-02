@@ -3,10 +3,12 @@
 * The cache key is SHA-256 over ``CACHE_VERSION``, the back-end's ``cache_id``, the graph digest and the samples
   digest, each followed by a zero byte, recomputed here from its parts. A back-end enters the key through its
   ``cache_id`` only (not through its class name), so a new ``cache_id`` invalidates the cached values.
-* Interim pins (stage A, until ``tag_alpha_py``): the one-loop back-end's ``cache_id`` is ``"OneLoopBackend"``, so
-  the key is the stage-A formula and every existing cache stays valid; it serves the request of order 1 (the
-  default) and refuses higher orders. ``tag_alpha_py`` changes both (``"OneLoopBackend:alpha"``; pole-free one-loop
-  graphs at any order) and replaces :func:`test_stage_a_pins_until_tag_alpha_py`.
+* The one-loop back-end (rule alpha, ``tag_alpha_py``): its ``cache_id`` is ``"OneLoopBackend:alpha"``, so no cache
+  of the stage-A rule is read for it (``"OneLoopBackend:P"`` with the test hook ``identify_dimensions``, which
+  recomputes the stage-A values; a subclass gets its own class name with the same suffix); it serves one-loop graphs
+  whose vertices are pole-free and whose counterterm vertices are literal at any order (DESIGN S14), with the value
+  of order 1, and refuses a vertex with Laurent couplings, a counterterm vertex with the split of a full metric and
+  graphs of more loops.
 * ``prepare_many`` forwards the request and prepares in order; the class results (:class:`ClassComputer` and
   :class:`ResolvedLoopData`) prepare through it, with the values of one ``prepare`` per graph.
 * ``GraphRecord.key`` is the canonical topology key set by the enumeration and kept by the flavour pieces; it takes
@@ -69,32 +71,115 @@ def test_cache_key_is_the_formula_over_the_cache_id(sm, computer, records):
     assert len(set(keys)) == len(recs) > 1
 
 
-def test_stage_a_pins_until_tag_alpha_py(sm, computer, records):
-    """Interim (stage A): ``tag_alpha_py`` sets ``cache_id = "OneLoopBackend:alpha"`` and accepts pole-free one-loop
-    graphs at any order (DESIGN S14), and replaces this test. Until then the key is the stage-A formula (every
-    existing cache stays valid) and a request of order 2 is refused."""
+def test_one_loop_backend_pins(sm, computer, records):
+    """The cache identity of rule alpha and of the test hook, and pole-free one-loop graphs at any order."""
     _, recs = records
     fp = Fingerprinter(sm, dimension=6, seed=3)
     smp = computer.samples(fp, FIELDS, 2)
-    be = OneLoopBackend()
-    assert be.cache_id == "OneLoopBackend"
-    assert [ResultCache.key(g, be, fp, smp) for g in recs] == [cache_key(g, "OneLoopBackend", fp, smp) for g in recs]
+    alpha, hook = OneLoopBackend(), OneLoopBackend(identify_dimensions=True)
+    assert alpha.cache_id == "OneLoopBackend:alpha" and hook.cache_id == "OneLoopBackend:P"
+    keys = [ResultCache.key(g, alpha, fp, smp) for g in recs]
+    assert keys == [cache_key(g, "OneLoopBackend:alpha", fp, smp) for g in recs]
+    assert not set(keys) & {cache_key(g, "OneLoopBackend", fp, smp) for g in recs}
+    assert not set(keys) & {ResultCache.key(g, hook, fp, smp) for g in recs}
+    for order in (2, 3, 4):
+        request = LoopRequest(order=order, bookkeeping="A")
+        assert all(alpha.supports(g, request) for g in recs)
+        many = alpha.prepare_many(recs, sm, request)
+        for g, pg in zip(recs, many):
+            one = alpha.prepare(g, sm)
+            assert pg.loops == one.loops == 1 and (pg.omega, pg.degree) == (one.omega, one.degree)
+            x, y = alpha.evaluate(pg, fp, smp), alpha.evaluate(one, fp, smp)
+            assert x.coefficients.keys() == y.coefficients.keys()
+            assert all(np.array_equal(x.coefficients[k], y.coefficients[k]) for k in x.coefficients)
+
+
+def test_stage_a_keys_change_only_through_the_cache_id(sm):
+    """``test_flavour_loops.FROZEN_KEYS`` (the cache keys of a one-generation class, frozen with the stage-A
+    package) are the keys of a one-loop back-end that keeps the stage-A ``cache_id`` (or, once that pin is ported to
+    rule alpha by its owner, of the default back-end): rule alpha changes the keys only through its ``cache_id``."""
+    from test_flavour_loops import FROZEN_KEYS
+
+    class StageA(OneLoopBackend):
+        cache_id = "OneLoopBackend"
+
+    fields, dim, seed, keys = FROZEN_KEYS
+    got = []
+    for be in (StageA(), OneLoopBackend()):
+        computer = ClassComputer(sm, tree_store(sm), backend=be)
+        fp = Fingerprinter(sm, dimension=dim, seed=seed)
+        smp = computer.samples(fp, fields, 2)
+        _, recs = computer.records(fields)
+        got.append(tuple(ResultCache.key(pc.graph, be, fp, smp) for g in recs for pc in flavour_pieces(g, sm)))
+    assert keys in got and got[0] != got[1]
+
+
+def test_one_loop_backend_refuses_pole_vertices(sm, records):
+    """A vertex with a Laurent coupling (``GraphVertex.laurent`` not ``None``) is refused at every order."""
+    _, recs = records
     g = recs[0]
-    assert not be.supports(g, LoopRequest(order=2))
-    with pytest.raises(NotImplementedError):
-        be.prepare(g, sm, LoopRequest(order=2))
-    with pytest.raises(NotImplementedError):
-        be.prepare_many(recs, sm, LoopRequest(order=2))
+    pole = dataclasses.replace(g.vertices[0], laurent={(0, -1): g.vertices[0].value})
+    marked = dataclasses.replace(g, vertices=(pole,) + tuple(g.vertices[1:]))
+    be = OneLoopBackend()
+    assert be.supports(g, LoopRequest(order=2)) and be.supports(g)
+    for order in (1, 2):
+        assert not be.supports(marked, LoopRequest(order=order))
+        with pytest.raises(NotImplementedError, match="Laurent couplings"):
+            be.prepare(marked, sm, LoopRequest(order=order))
+    with pytest.raises(ValueError):
+        be.prepare(g, sm, LoopRequest(order=0))
+
+
+def test_one_loop_backend_refuses_split_counterterm_vertices(sm, computer, records):
+    """Under rule alpha a counterterm vertex (order >= 1) is served only if it is literal (``loops.literal``): the
+    three-gluon vertex of ``S_0`` raised to order 1 has the canonical split of its full metrics (a barred metric next
+    to its hatted partner) and is refused, as the split of a full metric cannot be told from an explicit barred plus
+    hatted pair; the quark vertices are literal and served with the value of order 1. The test hook serves both."""
+    _, quark = records
+    _, gluon = computer.records(("G", "G"))
+    alpha, hook = OneLoopBackend(), OneLoopBackend(identify_dimensions=True)
+    request = LoopRequest(order=2)
+
+    def raised(g):
+        return dataclasses.replace(g, vertices=tuple(dataclasses.replace(v, order=1) for v in g.vertices))
+
+    bubble = next(g for g in gluon if any(p.fields == ("G", "G") for p in g.propagators) and len(g.vertices) == 2)
+    served = next(g for g in quark if len(g.vertices) == 2)
+    assert alpha.supports(bubble, request) and alpha.supports(served, request)
+    assert not alpha.supports(raised(bubble), request) and hook.supports(raised(bubble), request)
+    assert not all(loops.literal(v.value) for v in bubble.vertices)
+    with pytest.raises(NotImplementedError, match="canonical"):
+        alpha.prepare(raised(bubble), sm, request)
+    assert alpha.supports(raised(served), request)
+    fp = Fingerprinter(sm, dimension=6, seed=3)
+    smp = computer.samples(fp, FIELDS, 2)
+    x = alpha.evaluate(alpha.prepare(raised(served), sm, request), fp, smp)
+    y = alpha.evaluate(alpha.prepare(served, sm), fp, smp)
+    assert x.coefficients.keys() == y.coefficients.keys()
+    assert all(np.array_equal(x.coefficients[k], y.coefficients[k]) for k in x.coefficients)
 
 
 def test_cache_id_and_not_the_class_name_enters_the_key(sm, computer, records):
-    class Renamed(OneLoopBackend):
+    """The protocol default (the qualified class name) and an explicit ``cache_id``, on back-ends of the bare
+    protocol (only their keys are computed); a subclass of the one-loop back-end is named by its own class with the
+    suffix of its rule, so that it never shares cache entries with rule alpha, unless it sets ``cache_id``."""
+
+    class Delegate(LoopBackend):
+        capabilities = OneLoopBackend.capabilities
+
+    class Variant(OneLoopBackend):
         pass
 
-    class Explicit(OneLoopBackend):
+    class Pinned(OneLoopBackend):
+        cache_id = "pinned/1"
+
+    class Renamed(Delegate):
+        pass
+
+    class Explicit(Delegate):
         cache_id = "explicit/1"
 
-    class Twin(OneLoopBackend):
+    class Twin(Delegate):
         """Same qualified name as ``Explicit``, no explicit ``cache_id``."""
 
     Twin.__qualname__ = Explicit.__qualname__
@@ -111,6 +196,11 @@ def test_cache_id_and_not_the_class_name_enters_the_key(sm, computer, records):
     assert ResultCache.key(g, Explicit(), fp, smp) != ResultCache.key(g, Twin(), fp, smp)
     keys = {ResultCache.key(g, be, fp, smp) for be in (OneLoopBackend(), Renamed(), Explicit(), Twin())}
     assert len(keys) == 4
+    assert Variant().cache_id == f"{Variant.__qualname__}:alpha" != OneLoopBackend().cache_id
+    assert Variant(identify_dimensions=True).cache_id == f"{Variant.__qualname__}:P"
+    assert Pinned().cache_id == Pinned(identify_dimensions=True).cache_id == "pinned/1"
+    keys = {ResultCache.key(g, be, fp, smp) for be in (OneLoopBackend(), Variant(), Pinned())}
+    assert len(keys) == 3
 
 
 def test_requests_and_capabilities(sm, records):

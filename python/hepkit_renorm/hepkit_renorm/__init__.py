@@ -18,6 +18,8 @@ Layers (each module documents its conventions):
 * :mod:`~hepkit_renorm.bases`      operator bases Q, N, the singular basis; :mod:`~hepkit_renorm.baction` the action of b
 * :mod:`~hepkit_renorm.store`      the order store; :mod:`~hepkit_renorm.output` the model writer
 * :mod:`~hepkit_renorm.graphs`, :mod:`~hepkit_renorm.diagrams`, :mod:`~hepkit_renorm.hepkit_graphs`  graphs
+* :mod:`~hepkit_renorm.laurent`    Laurent coefficients ``c[r, k]`` of a graph value; :mod:`~hepkit_renorm.backend` the
+  loop back-end protocol (requests, capabilities, prepared graphs, batch evaluation)
 * :mod:`~hepkit_renorm.loops`      loop back-ends; :mod:`~hepkit_renorm.class_results` per-class results
 * :mod:`~hepkit_renorm.parametric` parameter gradings and graded reconstruction
 * :mod:`~hepkit_renorm.matching`, :mod:`~hepkit_renorm.st_solve`, :mod:`~hepkit_renorm.orders`  steps 5-10

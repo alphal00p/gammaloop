@@ -13,12 +13,34 @@ generation.
 
 Families of vertices (:class:`VertexFamily`, :func:`store_families`)
 --------------------------------------------------------------------
-A family is the rule set of one Laurent coefficient ``C_k`` of one store entry, with its loop order ``L_v`` (the
-power of ``hbar`` it carries), its ``epsilon`` power ``k``, its mass dimension (``4 + g dim s`` for ghost number
-``g``, :func:`~hepkit_renorm.classes.dimension_bound`) and whether it is a Slavnov-Taylor insertion (role
-``breaking``: the graphs of ``Delta . Gamma`` are linear in the insertion). The tree entry gives the vertex classes
-of :func:`~hepkit_renorm.rules.tree_rules` (at least three legs, or a BRST source); every other entry gives all
-its classes, two-point ones included (counterterm and breaking insertions on lines).
+A family is the vertex set of one store entry (``S_0``, ``Delta_1``, and at order ``l >= 2`` the vertex entries of
+the lower orders), with its loop order ``L_v`` (the power of ``hbar`` it carries), its bookkeeping and whether it is
+a Slavnov-Taylor insertion (role ``breaking``: the graphs of ``Delta . Gamma`` are linear in the insertion). The
+entry's Laurent coefficients ``C_(r, e)`` (``eta^r eps^e``) are not separate families: ``laurent_rules[(r, e)]``
+holds the rules of every coefficient, **in units** (the loop factor ``(1/(16 pi^2))^L_v`` stripped), and a graph
+vertex of the family carries them all (:attr:`~hepkit_renorm.graphs.GraphVertex.laurent`); the loop back-end applies
+the coupling inside its subtractions (``K_f(eps^-1 X) != eps^-1 K_f(X)``, DESIGN S5) and returns the graph in the
+units of its own loop number (:mod:`hepkit_renorm.laurent`, order units). ``rules`` are the ``(0, 0)`` rules, and a
+family whose entry has only the key ``(0, 0)`` gives vertices without Laurent data, exactly as at one loop. The
+tree entry gives the vertex classes of :func:`~hepkit_renorm.rules.tree_rules` (at least three legs, or a BRST
+source); every other entry gives all its classes, two-point ones included (counterterm and breaking insertions on
+lines).
+
+Each rule has its actual mass dimension (:attr:`VertexFamily.dimension`, per leg class), the **weighted** dimension
+of ``GENERAL_BOOKKEEPING`` 2.2: the largest, over the monomials of its value, of the leg dimensions plus the momenta
+of the vertex plus the mass dimensions of the parameters (graded by the tree action,
+:class:`~hepkit_renorm.parametric.ParameterSpace`; a number is dimensionless). For a functional whose monomials all
+have the dimension bound ``4 + g dim s`` (every functional of a renormalisable model) it is that bound; a
+super-renormalisable vertex with a numerical coupling gets its smaller degree (the power counting of the two-loop
+toy, scout_toy 4.4.1), and an ``m^2`` coupling counts like a mass (``p^2`` times a logarithmic bubble has degree 2).
+The superficial degree of a graph (:meth:`~hepkit_renorm.graphs.GraphRecord.superficial_degree`) is built from these.
+
+Which entries (:func:`store_families`): every vertex entry (``vertex=True``) of loop order ``< l`` of both
+bookkeepings or of the chosen one. In the **forest form** (default) the singular counterterms ``deltaS<L>`` (role
+``ct_singular``, bookkeeping ``""``) are no vertices either: a divergent subgraph is subtracted in place by the
+forest of the back-end (DESIGN S2), so bookkeeping B keeps ``DeltaS<L>``, ``E<L>``, ``hatDelta<L>`` and A keeps
+``DeltaS<L>``, ``bd_*<L>``, ``Sq<L>``. The **vertex form** keeps ``deltaS<L>`` as a vertex (the counterterm-vertex
+form, a graph-count cross-check only).
 
 Which graphs (:func:`enumerate_graphs`)
 ---------------------------------------
@@ -54,13 +76,13 @@ from __future__ import annotations
 import itertools
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
-from symbolica import Expression
+from symbolica import AtomType, Expression
 
 from . import rules as rl
-from .classes import dimension_bound
+from . import tensors as tn
 from .fields import FieldTable
 from .functional import LocalFunctional, standard_legs
 from .graphs import ExternalEnd, GraphPropagator, GraphRecord, GraphVertex, PropagatorEnd
@@ -87,24 +109,95 @@ Slot = tuple[int, int]
 
 
 # ---------------------------------------------------------------------------------------------- families
+LaurentKey = tuple[int, int]
+"""A store key ``(r, e)``: the coefficient of ``eta^r eps^e`` (:mod:`hepkit_renorm.store`)."""
+
+FORMS = ("forest", "vertex")
+"""The forms of :func:`store_families` (module docstring)."""
+
+
 @dataclass(frozen=True)
 class VertexFamily:
-    """The vertex rules of one Laurent coefficient of one store entry (module docstring).
+    """The vertices of one store entry (module docstring).
 
-    ``rules`` maps the leg class (canonical field order) to its rule; ``loop_order`` is ``L_v``, ``power`` the
-    ``epsilon`` power of the coefficient, ``dimension`` the mass dimension of the functional, ``insertion`` marks a
-    Slavnov-Taylor insertion (role ``breaking``).
+    ``laurent_rules[(r, e)]`` maps the leg class (canonical field order) to the rule of the coefficient ``eta^r
+    eps^e``, in units (loop factor stripped); ``rules`` is the ``(0, 0)`` coefficient (empty if the entry has none);
+    ``dimension[cls]`` the actual (weighted) mass dimension of the vertex of class ``cls`` (module docstring);
+    ``loop_order`` is ``L_v``, ``insertion`` marks a Slavnov-Taylor insertion (role ``breaking``), ``bookkeeping``
+    is the entry's (``""``, ``"A"`` or ``"B"``).
     """
 
     name: str
     rules: Mapping[tuple[str, ...], rl.VertexRule]
-    dimension: Fraction = Fraction(4)
+    laurent_rules: Mapping[LaurentKey, Mapping[tuple[str, ...], rl.VertexRule]] = field(default_factory=dict)
+    dimension: Mapping[tuple[str, ...], Fraction] = field(default_factory=dict)
     loop_order: int = 0
-    power: int = 0
     insertion: bool = False
+    bookkeeping: str = ""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "dimension", Fraction(self.dimension))
+        laurent = dict(self.laurent_rules) or {(0, 0): dict(self.rules)}
+        object.__setattr__(self, "laurent_rules", laurent)
+        object.__setattr__(self, "rules", dict(laurent.get((0, 0), {})))
+        object.__setattr__(self, "dimension", {c: Fraction(v) for c, v in self.dimension.items()})
+        missing = [c for c in self.classes if c not in self.dimension]
+        if missing:
+            raise ValueError(f"family {self.name!r}: no dimension for the classes {missing}")
+
+    @property
+    def keys(self) -> tuple[LaurentKey, ...]:
+        """The Laurent keys ``(r, e)`` of the family, ascending."""
+        return tuple(sorted(self.laurent_rules))
+
+    @property
+    def plain(self) -> bool:
+        """True if the only key is ``(0, 0)``: the vertices carry no Laurent data."""
+        return self.keys == ((0, 0),)
+
+    @property
+    def classes(self) -> tuple[tuple[str, ...], ...]:
+        """Every leg class with a rule at some key (insertion order of the keys, then of the classes)."""
+        out: dict[tuple[str, ...], None] = {}
+        for key in self.keys:
+            out.update(dict.fromkeys(self.laurent_rules[key]))
+        return tuple(out)
+
+    def rule(self, cls: tuple[str, ...]) -> rl.VertexRule:
+        """The ``(0, 0)`` rule of a class, or for a class without one a rule with the legs of its first key and the
+        value zero (the vertex then lives in :meth:`laurent` only)."""
+        if cls in self.rules:
+            return self.rules[cls]
+        for key in self.keys:
+            if cls in self.laurent_rules[key]:
+                return replace(self.laurent_rules[key][cls], value=Expression.num(0))
+        raise KeyError(f"family {self.name!r} has no vertex of class {cls}")
+
+    def laurent(self, cls: tuple[str, ...]) -> dict[LaurentKey, Expression] | None:
+        """The coupling of the vertex of class ``cls`` as ``{(r, e): value}`` in units (only the keys with a rule of
+        that class), or ``None`` for a family whose only key is ``(0, 0)``."""
+        if self.plain:
+            return None
+        base = self.rule(cls)
+        out = {}
+        for key in self.keys:
+            r = self.laurent_rules[key].get(cls)
+            if r is None:
+                continue
+            if r.legs != base.legs or r.outgoing != base.outgoing:
+                raise ValueError(f"family {self.name!r}, class {cls}: the rules of the keys have different legs")
+            out[key] = r.value
+        return out
+
+    @property
+    def power(self) -> int:
+        """Compatibility (``hepkit_graphs``, until the generator route maps Laurent couplings): the power ``e`` of
+        ``epsilon`` shared by every key ``(r, e)`` of the family (0 for a ``(0, 0)``-only family and for an
+        ``eta``-polynomial coupling); ``ValueError`` for keys with different powers of ``epsilon``, which have no
+        single power (read :attr:`laurent_rules`)."""
+        powers = {e for _, e in self.keys}
+        if len(powers) == 1:
+            return powers.pop()
+        raise ValueError(f"family {self.name!r} has the keys {self.keys}: no single power of epsilon")
 
 
 def _ghost_number(table: FieldTable, functional: LocalFunctional) -> int:
@@ -126,30 +219,143 @@ def _entry_rules(entry: StoreEntry, functional: LocalFunctional, model: Model) -
     return out
 
 
-def store_families(model: Model, store: OrderStore, order: int, bookkeeping: str = "A") -> list[VertexFamily]:
-    """The vertex families available to the graphs of total order ``order``: every Laurent coefficient of every
-    entry of loop order ``< order`` (module docstring) that belongs to both bookkeepings or to ``bookkeeping``
-    (``"A"``: the insertions ``b_d deltaS``, ``b_d DeltaS``; ``"B"``: the remainder ``hatDelta``; report
-    sec:m-beyond tab:m-bookkeeping; the two must never be inserted together). At ``order = 1`` these are ``S_0``
-    and ``Delta_1``."""
+_MOMENTUM_HEADS = {tn.p.get_name(): 1, tn.sp.get_name(): 2, tn.spbar.get_name(): 2, tn.sphat.get_name(): 2}
+
+
+def _factors(expr: Expression) -> list[Expression]:
+    return list(expr) if expr.get_type() == AtomType.Mul else [expr]
+
+
+class _LazyDimensions(Mapping):
+    """:func:`parameter_dimensions`, graded only when a rule contains a parameter of the model (a store whose rules
+    have numerical couplings needs no grading of its tree action)."""
+
+    def __init__(self, model: Model, store: OrderStore) -> None:
+        self.model, self.store = model, store
+        every = [f.coupling for f in model.factors.values()] + list(model.parameters) + list(model.flavour_matrices)
+        self.names = {model.param(n).get_name() for n in every}
+        self._dims: dict[str, Fraction] | None = None
+
+    def _graded(self) -> dict[str, Fraction]:
+        if self._dims is None:
+            self._dims = parameter_dimensions(self.model, self.store)
+        return self._dims
+
+    def __getitem__(self, name: str) -> Fraction:
+        if name not in self.names:
+            raise KeyError(name)
+        return self._graded()[name]
+
+    def __iter__(self):
+        return iter(self._graded())
+
+    def __len__(self) -> int:
+        return len(self._graded())
+
+
+def parameter_dimensions(model: Model, store: OrderStore) -> dict[str, Fraction]:
+    """The mass dimension of every free parameter and flavour matrix, by the symbol name of its head, as graded by
+    the tree action of the store (:class:`~hepkit_renorm.parametric.ParameterSpace`)."""
+    from .parametric import ParameterSpace  # parametric imports classes, which this module also needs first
+
+    space = ParameterSpace(model, store.tree_action())
+    out: dict[str, Fraction] = {}
+    for name, dim in zip(space.names, space.dimensions):
+        if not name.startswith("conj:"):
+            out[model.param(name).get_name()] = Fraction(dim)
+    for name, dim in space.matrix_dimensions.items():
+        out[model.param(name).get_name()] = Fraction(dim)
+    return out
+
+
+def rule_dimension(rule: rl.VertexRule, table: FieldTable, parameters: Mapping[str, Fraction]) -> Fraction:
+    """The weighted mass dimension of a vertex rule (module docstring): the largest, over the monomials of its value,
+    of the leg dimensions plus the momenta of the vertex (``p``: 1, a scalar product: 2) plus the dimensions of the
+    parameters (``parameters``, by symbol name; numbers and other symbols are dimensionless)."""
+    legs = sum((table[f].dimension for f in rule.fields), Fraction(0))
+    best: Fraction | None = None
+    value = rule.value.expand()
+    terms = list(value) if value.get_type() == AtomType.Add else [value]
+    for term in terms:
+        dim = legs
+        for fa in _factors(term):
+            n = 1
+            if fa.get_type() == AtomType.Pow:
+                fa, ex = list(fa)
+                if ex.get_type() != AtomType.Num:
+                    raise ValueError(f"a vertex rule with a symbolic power {term}")
+                n = Fraction(ex.to_canonical_string())
+            if fa.get_type() == AtomType.Fn and fa.get_name() == "symbolica::conj":
+                fa = next(iter(fa))
+            if fa.get_type() == AtomType.Fn:
+                name = fa.get_name()
+                dim += n * _MOMENTUM_HEADS.get(name, 0) + n * parameters.get(name, Fraction(0))
+            elif fa.get_type() == AtomType.Var:
+                dim += n * parameters.get(fa.get_name(), Fraction(0))
+        best = dim if best is None else max(best, dim)
+    if best is None:
+        raise ValueError("a vertex rule without a value")
+    return best
+
+
+def store_families(
+    model: Model,
+    store: OrderStore,
+    order: int,
+    bookkeeping: str = "B",
+    *,
+    form: str = "forest",
+    parameters: Mapping[str, Fraction] | None = None,
+) -> list[VertexFamily]:
+    """The vertex families available to the graphs of total order ``order`` (module docstring): one per vertex
+    entry of loop order ``< order`` that belongs to both bookkeepings or to ``bookkeeping`` (``"A"``: the insertions
+    ``b_d deltaS``, ``b_d DeltaS``, ``S_q``; ``"B"``: the remainders ``E``, ``hatDelta``; report sec:m-beyond
+    tab:m-bookkeeping, ``GENERAL_BOOKKEEPING`` 2.1; the two are never inserted together); in the ``"forest"`` form
+    without the singular counterterms ``deltaS<L>``. At ``order = 1`` these are ``S_0`` and ``Delta_1``.
+    ``parameters``: the parameter dimensions of :func:`rule_dimension` (default :func:`parameter_dimensions`, computed
+    only when a rule contains a symbol)."""
+    from .orders import loop_factor  # orders imports the matching, which imports this module
+
     if bookkeeping not in ("A", "B"):
         raise ValueError("bookkeeping is 'A' or 'B'")
+    if form not in FORMS:
+        raise ValueError(f"form is one of {FORMS}")
+    table = model.fields
+    dims = parameters if parameters is not None else _LazyDimensions(model, store)
     out = []
-    for entry in store.entries(max_loop_order=order - 1, bookkeeping=bookkeeping):
-        for k in entry.powers:
-            functional = entry.coefficient(k)
-            g = _ghost_number(model.fields, functional)
-            name = entry.name if entry.powers == (0,) else f"{entry.name}[eps^{k}]"
-            out.append(
-                VertexFamily(
-                    name,
-                    _entry_rules(entry, functional, model),
-                    dimension_bound(model, g),
-                    entry.loop_order,
-                    k,
-                    entry.role == Role.BREAKING,
-                )
+    for entry in store.entries(max_loop_order=order - 1, bookkeeping=bookkeeping, vertex=True):
+        if form == "forest" and entry.role == Role.CT_SINGULAR and entry.bookkeeping == "":
+            continue
+        laurent: dict[LaurentKey, dict[tuple[str, ...], rl.VertexRule]] = {}
+        ghost = set()
+        for key in entry.keys:
+            functional = entry.coefficient(*key)
+            if entry.loop_order:
+                functional = LocalFunctional.integrate(functional.scale(loop_factor(-entry.loop_order)))
+            ghost.add(_ghost_number(table, functional))
+            rules = _entry_rules(entry, functional, model)
+            if rules:
+                laurent[key] = rules
+        if len(ghost) > 1:
+            raise ValueError(f"entry {entry.name!r} mixes ghost numbers {sorted(ghost)}")
+        if not laurent:
+            continue
+        dimension = {}
+        for key, rules in laurent.items():
+            for cls, rule in rules.items():
+                d = rule_dimension(rule, table, dims)
+                dimension[cls] = max(dimension.get(cls, d), d)
+        out.append(
+            VertexFamily(
+                entry.name,
+                laurent.get((0, 0), {}),
+                laurent,
+                dimension,
+                entry.loop_order,
+                entry.role == Role.BREAKING,
+                entry.bookkeeping,
             )
+        )
     return out
 
 
@@ -168,7 +374,11 @@ def graph_propagators(
 @dataclass(frozen=True)
 class Topology:
     """A graph before evaluation: vertices ``(family index, leg class)``, ``externals[k]`` = the slot of external
-    leg ``k``, ``lines`` = ``(X slot, Y slot, (X, Y))`` per propagator, and the derived numbers."""
+    leg ``k``, ``lines`` = ``(X slot, Y slot, (X, Y))`` per propagator, and the derived numbers.
+
+    ``power`` is retired: the vertices carry their Laurent couplings, which the back-end applies
+    (:class:`VertexFamily`), so nothing shifts the ``eps`` power of a graph's data any more; the enumeration sets
+    it to 0, and the field stays only for the generator route (``hepkit_graphs``), which still reads it."""
 
     legs: tuple[str, ...]
     vertices: tuple[tuple[int, tuple[str, ...]], ...]
@@ -178,7 +388,7 @@ class Topology:
     symmetry_factor: Fraction
     loops: int
     order: int
-    power: int
+    power: int = 0
 
     def describe(self, families: Sequence[VertexFamily]) -> str:
         """A short readable form: ``[fam:fields @ext] ... | lines``."""
@@ -259,14 +469,14 @@ class _Search:
         self.n_sources = sum(1 for f in legs if table[f].is_source)
         by_field: dict[str, list[tuple[int, tuple[str, ...], int]]] = {}
         for fi, fam in enumerate(self.families):
-            for cls in sorted(fam.rules, key=lambda c: [table.order(x) for x in c]):
+            for cls in sorted(fam.classes, key=lambda c: [table.order(x) for x in c]):
                 for j, f in enumerate(cls):
                     if j == cls.index(f):
                         by_field.setdefault(f, []).append((fi, cls, j))
         self.by_field = by_field
         # Euler: sum_v (d_v - 2) = 2 L - 2 + n with L <= order; one-point vertices lower
         # the sum by one each, and exist only in families of loop order >= 1 or in insertion families
-        tadpoles = [fam for fam in self.families if any(len(c) == 1 for c in fam.rules)]
+        tadpoles = [fam for fam in self.families if any(len(c) == 1 for c in fam.classes)]
         slack = 0
         if any(fam.insertion for fam in tadpoles):
             slack += insertions if insertions is not None else order
@@ -565,10 +775,9 @@ def enumerate_graphs(
     out = Enumeration(tuple(legs), tuple(families))
     for key in sorted(search.found, key=repr):
         verts, exts, lns, loops, orders = search.found[key]
-        power = sum(families[f].power for f, _ in verts)
-        top = Topology(tuple(legs), verts, exts, lns, key, Fraction(1), loops, loops + orders, power)
+        top = Topology(tuple(legs), verts, exts, lns, key, Fraction(1), loops, loops + orders)
         auts = automorphisms(top)
-        top = Topology(top.legs, verts, exts, lns, key, Fraction(1, len(auts)), loops, loops + orders, power)
+        top = Topology(top.legs, verts, exts, lns, key, Fraction(1, len(auts)), loops, loops + orders)
         if any(_odd_parity(top, table, smap) < 0 for _, smap in auts):
             out.vanishing.append(top)
         else:
@@ -583,8 +792,9 @@ def record(
     propagators: Mapping[tuple[str, str], GraphPropagator],
     name: str = "",
 ) -> GraphRecord:
-    """The :class:`~hepkit_renorm.graphs.GraphRecord` of a topology: vertices in topology order with their rules,
-    propagators in line order, the symmetry factor; the Wick sign is derived by the record."""
+    """The :class:`~hepkit_renorm.graphs.GraphRecord` of a topology: vertices in topology order with their rules
+    (the ``(0, 0)`` value, the Laurent coupling of the family and the actual dimension of the rule), propagators in
+    line order, the symmetry factor; the Wick sign is derived by the record."""
     ends: dict[Slot, object] = {}
     for k, s in enumerate(top.externals):
         ends[s] = ExternalEnd(k)
@@ -598,11 +808,12 @@ def record(
         fam = families[fi]
         verts.append(
             GraphVertex.from_rule(
-                fam.rules[cls],
+                fam.rule(cls),
                 [ends[(v, j)] for j in range(len(cls))],
-                dimension=fam.dimension,
+                dimension=fam.dimension[cls],
                 order=fam.loop_order,
                 origin=fam.name,
+                laurent=fam.laurent(cls),
             )
         )
     return GraphRecord(

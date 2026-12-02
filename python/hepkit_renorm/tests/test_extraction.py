@@ -208,6 +208,7 @@ def test_one_family_classes(sm, hepkit, one_family, fields, ghost):
     )
     assert res.graphs > 0 and not res.errors
     assert not res.n0_failures and not res.class_n0_failures
+    assert res.rk_compared > 0 and not res.rk_failures and not res.class_rk_failures  # every c[r, k] (tag_alpha_py F5)
     if ghost == 1:
         assert not res.n1_failures and not res.class_n1_failures
 
@@ -230,8 +231,9 @@ def test_one_family_all_classes(sm, hepkit, one_family):
                 ghost,
                 tuples_per_class=1,
             )
-            if res.errors or res.n0_failures or (ghost == 1 and res.n1_failures):
-                failures.append((cls.fields, ghost, res.errors, res.n0_failures, res.n1_failures))
+            bad_rk = res.rk_failures or res.class_rk_failures  # every c[r, k] (tag_alpha_py F5)
+            if res.errors or res.n0_failures or (ghost == 1 and res.n1_failures) or bad_rk:
+                failures.append((cls.fields, ghost, res.errors, res.n0_failures, res.n1_failures, res.rk_failures[:3]))
     assert not failures
 
 

@@ -42,7 +42,16 @@ Conventions (report 03_setup sec:brst and 03b sec:st-signs; ``SCRATCHPAD/st/st_c
   ``Y -> s Y`` (``s_X`` the left-derivative sign of the pair). ``b_d = ST_{S_0}``; ``b`` is its four-dimensional
   limit. ``ST(S_0 + C) = Delta_1 + b_d C + S_q(C)`` (report eq:m-S-exact), with ``S_q`` the source-field part of
   ``ST``.
+* Quadratic bilinear (report sec:m-vi, eq:m-glue), for even ``A`` and ``B``::
+
+      S_q(A, B) = int sum_pairs sign_X (d_side A / d X^*) (dL B / d X)
+
+  ``A`` supplies the source derivative and ``B`` the field derivative, so ``S_q(A, B) != S_q(B, A)`` in general;
+  ``S_q(A) = S_q(A, A)`` and ``S_q(A + B) = S_q(A) + S_q(B) + S_q(A, B) + S_q(B, A)``. At order ``l``,
+  ``[S_q(C)]^(l) = sum_{L1 + L2 = l} S_q(C^(L1), C^(L2))`` (:func:`hepkit_renorm.quadratic.quadratic_pieces`).
 * ``Delta_1 = s S_0 = ST(S_0)`` (report eq:Delta1).
+* Field names are read from the field table (the kinds and gauge factors of
+  :class:`~hepkit_renorm.fields.FieldInfo`, :meth:`BRST.gauge_sector`), never built from a naming convention.
 
 Zero tests (:func:`vanishes`) are :func:`hepkit_renorm.fingerprint.is_zero`: a local functional is zero up to
 integration by parts if every vertex function is zero after the BMHV simplifier, or after explicit evaluation of
@@ -71,6 +80,7 @@ from .spec import Model
 
 __all__ = [
     "BRST",
+    "GaugeSector",
     "PRIMARY_KINDS",
     "SourcePair",
     "four_dimensional",
@@ -98,6 +108,19 @@ class SourcePair:
     left_sign: int
 
 
+@dataclass(frozen=True)
+class GaugeSector:
+    """The names of the gauge-sector fields of one gauge factor, read from the field table by kind and factor."""
+
+    gauge: str
+    ghost: str
+    antighost: str
+    auxiliary: str
+
+
+_SECTOR_KINDS = ("gauge", "ghost", "antighost", "auxiliary")
+
+
 class BRST:
     """The BRST structure of a model: ``s``, the gauge fermion, ``S_0``, the Slavnov-Taylor operator, its
     linearisations and the breaking ``Delta_1``.
@@ -113,6 +136,24 @@ class BRST:
         self.model = model
         self.fields = model.fields
         self._classical = classical
+
+    # ------------------------------------------------------------------ field names
+    def gauge_sector(self, factor: str) -> GaugeSector:
+        """The gauge field, ghost, antighost and auxiliary field of ``factor``: the non-source fields of kind
+        ``gauge``, ``ghost``, ``antighost`` and ``auxiliary`` whose ``factor`` is ``factor`` (exactly one each)."""
+        if factor not in self.model.factors:
+            raise KeyError(f"unknown gauge factor {factor!r}")
+        found: dict[str, str] = {}
+        for name, info in self.fields.items():
+            if info.factor != factor or info.is_source or info.kind not in _SECTOR_KINDS:
+                continue
+            if info.kind in found:
+                raise ValueError(f"two fields of kind {info.kind!r} for the gauge factor {factor!r}")
+            found[info.kind] = name
+        missing = [k for k in _SECTOR_KINDS if k not in found]
+        if missing:
+            raise ValueError(f"the gauge factor {factor!r} has no field of kind {missing}")
+        return GaugeSector(*(found[k] for k in _SECTOR_KINDS))
 
     # ------------------------------------------------------------------ BRST transformations
     @cached_property
@@ -139,7 +180,7 @@ class BRST:
         info, m = self.fields[name], self.model
         if info.kind == "gauge":
             mu, adj = labels[0], labels[1:]
-            return covariant_derivative(m, f"gh_{info.factor}", mu, adj)
+            return covariant_derivative(m, self.gauge_sector(info.factor).ghost, mu, adj)
         if info.kind == "ghost":
             fac = m.factors[info.factor]
             if fac.abelian:
@@ -148,7 +189,7 @@ class BRST:
             coeff = -m.coupling(info.factor) * structure_expr(fac, labels[0], b, c) / 2
             return Density.monomial(self.fields, coeff, Occurrence(name, (b,)), Occurrence(name, (c,)))
         if info.kind == "antighost":
-            return Density.monomial(self.fields, 1, Occurrence(f"b_{info.factor}", labels))
+            return Density.monomial(self.fields, 1, Occurrence(self.gauge_sector(info.factor).auxiliary, labels))
         if info.kind in ("fermion", "fermion_bar", "scalar", "scalar_conj"):
             return self._rotation(name, labels)
         return Density(self.fields)  # auxiliary field
@@ -176,12 +217,14 @@ class BRST:
             inner = list(outer)
             inner[k] = j
             coeff = tn.I * m.coupling(slot.factor) * generator_expr(fac, slot.rep, a, labels[k], j) * proj
-            out = out + Density.monomial(fields, coeff, Occurrence(f"gh_{slot.factor}", (a,)),
-                                         Occurrence(name, tuple(inner)))
+            out = out + Density.monomial(
+                fields, coeff, Occurrence(self.gauge_sector(slot.factor).ghost, (a,)), Occurrence(name, tuple(inner))
+            )
         for fac_name, q in info.charges.items():
             coeff = tn.I * m.coupling(fac_name) * Expression.num(q.numerator) / q.denominator * proj
-            out = out + Density.monomial(fields, coeff, Occurrence(f"gh_{fac_name}", ()),
-                                         Occurrence(name, tuple(outer)))
+            out = out + Density.monomial(
+                fields, coeff, Occurrence(self.gauge_sector(fac_name).ghost, ()), Occurrence(name, tuple(outer))
+            )
         return out
 
     # ------------------------------------------------------------------ gauge fermion and the tree-level action
@@ -190,11 +233,13 @@ class BRST:
         """``int sum_F omegabar^a (d^mu A^a_mu + xi/2 b^a)``."""
         m, total = self.model, Density(self.fields)
         for name, fac in m.factors.items():
+            sector = self.gauge_sector(name)
             mu = tn.fresh(tn.LORENTZ)
             adj = () if fac.abelian else (tn.fresh(fac.adjoint_space()),)
-            gauge_function = Density.monomial(self.fields, 1, Occurrence(name, (mu,) + adj, (mu,))) + \
-                Density.monomial(self.fields, m.gauge_fixing.xi / 2, Occurrence(f"b_{name}", adj))
-            total = total + Density.monomial(self.fields, 1, Occurrence(f"agh_{name}", adj)) * gauge_function
+            gauge_function = Density.monomial(
+                self.fields, 1, Occurrence(sector.gauge, (mu,) + adj, (mu,))
+            ) + Density.monomial(self.fields, m.gauge_fixing.xi / 2, Occurrence(sector.auxiliary, adj))
+            total = total + Density.monomial(self.fields, 1, Occurrence(sector.antighost, adj)) * gauge_function
         return LocalFunctional.integrate(total)
 
     @cached_property
@@ -287,8 +332,9 @@ class BRST:
     @cached_property
     def linear_fields(self) -> tuple[str, ...]:
         """Fields without a source with a non-zero ``s`` (their ST term is ``int (sY) dL F/dY``)."""
-        return tuple(n for n, img in self.s.images.items() if self.fields[n].source is None
-                     and not img.density.is_zero())
+        return tuple(
+            n for n, img in self.s.images.items() if self.fields[n].source is None and not img.density.is_zero()
+        )
 
     def slavnov_taylor(self, F: LocalFunctional, pairs: Sequence[SourcePair] | None = None) -> LocalFunctional:
         """``ST(F)`` (report eq:ST) of a Grassmann-even functional; ``pairs`` overrides the derived pairs (only for
@@ -296,16 +342,28 @@ class BRST:
         return LocalFunctional.integrate(self.quadratic_part(F, pairs) + self._linear_part(F))
 
     def quadratic_part(self, F: LocalFunctional, pairs: Sequence[SourcePair] | None = None) -> LocalFunctional:
-        """``S_q(F)``: the source-field products of ``ST(F)`` (report sec:m-vi)."""
-        if F.parity():
+        """``S_q(F) = S_q(F, F)``: the source-field products of ``ST(F)`` (report sec:m-vi)."""
+        return self.quadratic_bilinear(F, F, pairs)
+
+    def quadratic_bilinear(
+        self, a: LocalFunctional, b: LocalFunctional, pairs: Sequence[SourcePair] | None = None
+    ) -> LocalFunctional:
+        """``S_q(a, b) = int sum_pairs sign_X (d_side a / d X^*) (dL b / d X)`` (module docstring): the source
+        derivative from ``a``, the field derivative from ``b``; ``quadratic_part(F) == quadratic_bilinear(F, F)``.
+        Both functionals must be Grassmann even; ``pairs`` overrides the derived pairs (only for negative controls
+        of the sign conventions)."""
+        if a.parity() or b.parity():
             raise ValueError("the Slavnov-Taylor operator is defined on Grassmann-even functionals")
         total = Density(self.fields)
         for pr in self.pairs if pairs is None else pairs:
             labels = self.model.slot_labels(pr.field)
-            first = F.functional_derivative(pr.source, labels, pr.side)
+            first = a.functional_derivative(pr.source, labels, pr.side)
             if first.is_zero():
                 continue
-            total = total + (first * F.functional_derivative(pr.field, labels)).scale(pr.sign)
+            second = b.functional_derivative(pr.field, labels)
+            if second.is_zero():
+                continue
+            total = total + (first * second).scale(pr.sign)
         return LocalFunctional.integrate(total)
 
     def _linear_part(self, F: LocalFunctional) -> Density:
@@ -345,22 +403,24 @@ class BRST:
     # ------------------------------------------------------------------ linear identities
     def gauge_condition(self, F: LocalFunctional, factor: str) -> Density:
         """``dF/db^a - (d^mu A^a_mu + xi b^a)`` (report eq:linear-ids, first identity), free label ``a``."""
-        fac = self.model.factors[factor]
+        fac, sector = self.model.factors[factor], self.gauge_sector(factor)
         adj = () if fac.abelian else (tn.fresh(fac.adjoint_space()),)
         mu = tn.fresh(tn.LORENTZ)
-        rhs = Density.monomial(self.fields, 1, Occurrence(factor, (mu,) + adj, (mu,))) + \
-            Density.monomial(self.fields, self.model.gauge_fixing.xi, Occurrence(f"b_{factor}", adj))
-        return F.functional_derivative(f"b_{factor}", adj) - rhs
+        rhs = Density.monomial(self.fields, 1, Occurrence(sector.gauge, (mu,) + adj, (mu,))) + Density.monomial(
+            self.fields, self.model.gauge_fixing.xi, Occurrence(sector.auxiliary, adj)
+        )
+        return F.functional_derivative(sector.auxiliary, adj) - rhs
 
     def ghost_equation(self, F: LocalFunctional, factor: str) -> Density:
         """``dF/d omegabar^a + d_mu dF/d rho^mu_a`` (report eq:linear-ids, second identity): zero iff ``F`` depends
         on ``omegabar`` and ``rho`` only through ``rhotilde = rho + d omegabar`` (eq:rhotilde). Free label ``a``."""
-        fac = self.model.factors[factor]
+        fac, sector = self.model.factors[factor], self.gauge_sector(factor)
         adj = () if fac.abelian else (tn.fresh(fac.adjoint_space()),)
         mu = tn.fresh(tn.LORENTZ)
-        rho = self.fields[factor].source
-        return F.functional_derivative(f"agh_{factor}", adj) + \
-            F.functional_derivative(rho, (mu,) + adj).total_derivative(mu)
+        rho = self.fields[sector.gauge].source
+        return F.functional_derivative(sector.antighost, adj) + F.functional_derivative(
+            rho, (mu,) + adj
+        ).total_derivative(mu)
 
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -380,8 +440,9 @@ def paired(model: Model, partner: str, labels: Sequence[Expression], density: De
     return LocalFunctional.integrate(Density.monomial(model.fields, 1, Occurrence(partner, tuple(labels))) * density)
 
 
-def vanishes(model: Model, functional: LocalFunctional, field: PrimeField | None = None,
-             simplifier: tn.Simplifier | None = None) -> bool:
+def vanishes(
+    model: Model, functional: LocalFunctional, field: PrimeField | None = None, simplifier: tn.Simplifier | None = None
+) -> bool:
     """True if ``functional`` is zero up to integration by parts: the certified test
     :func:`hepkit_renorm.fingerprint.is_zero` (simplifier, then explicit group tensors, then exact fingerprints in
     ``D = 4, 6, 8``). ``False`` is a certificate (a non-zero fingerprint)."""

@@ -31,13 +31,13 @@ import pytest
 from hepkit_renorm import builtin_model
 from hepkit_renorm import tensors as tn
 from hepkit_renorm.brst import BRST
-from hepkit_renorm.class_results import ClassComputer, FlavourContraction, ResultCache, _shift
+from hepkit_renorm.class_results import ClassComputer, FlavourContraction, ResultCache
 from hepkit_renorm.classes import leg_classes
 from hepkit_renorm.fingerprint import Fingerprinter
 from hepkit_renorm.flavour import Structure, rotated_samples
 from hepkit_renorm.graphs import flavour_pieces
 from hepkit_renorm.loopdata import ResolvedLoopData
-from hepkit_renorm.loops import Laurent, evaluate_jobs
+from hepkit_renorm.loops import Laurent, OneLoopBackend, evaluate_jobs
 from hepkit_renorm.matching import BREAKING, POLE, feynman_gauge
 from hepkit_renorm.parametric import ParameterSpace
 from hepkit_renorm.store import tree_store
@@ -172,14 +172,14 @@ def complex_matrices(model, fp: Fingerprinter, seed: int) -> dict[str, np.ndarra
 def brute_force(computer: ClassComputer, fields, fp: Fingerprinter, samples) -> Laurent:
     """The unsplit multiplet-level graphs on the full samples (matrices fixed in ``fp``): every flavour component
     summed by the dense contraction of the back-end."""
-    enum, recs = computer.records(fields)
+    _, recs = computer.records(fields)
     be = computer.backend
     vals = evaluate_jobs(
         [(be.prepare(g, computer.model), fp, samples) for g in recs], backend=be, processes=computer.processes
     )
-    total = Laurent(1, fp.field, samples.n, {})
-    for top, lau in zip(enum.topologies, vals):
-        total = total + _shift(lau, top.power)
+    total = Laurent(computer.order, fp.field, samples.n, {})
+    for lau in vals:  # the class sum in the units of the order (Laurent.in_order; the back-end applies couplings)
+        total = total + lau.in_order(computer.order, fp)
     return total
 
 
@@ -217,6 +217,13 @@ def test_one_generation_graphs_are_single_pieces(sm):
 
 
 def test_one_generation_cache_keys_are_those_of_stage_a(sm):
+    """The keys of stage A, recomputed with the stage-A identity of the one-loop back-end (``cache_id =
+    "OneLoopBackend"``; rule alpha changed only the identity, ``"OneLoopBackend:alpha"``): the graph and sample
+    digests of a one-generation class are those of stage A."""
+
+    class StageA(OneLoopBackend):
+        cache_id = "OneLoopBackend"
+
     fields, dim, seed, keys = FROZEN_KEYS
     computer = ClassComputer(sm, tree_store(sm))
     fp = Fingerprinter(sm, dimension=dim, seed=seed)
@@ -224,10 +231,9 @@ def test_one_generation_cache_keys_are_those_of_stage_a(sm):
     _, recs = computer.records(fields)
     flavour = FlavourContraction(fp, smp)
     assert flavour.blind is smp
-    got = tuple(
-        ResultCache.key(pc.graph, computer.backend, fp, flavour.blind) for g in recs for pc in flavour_pieces(g, sm)
-    )
+    got = tuple(ResultCache.key(pc.graph, StageA(), fp, flavour.blind) for g in recs for pc in flavour_pieces(g, sm))
     assert got == keys
+    assert computer.backend.cache_id == "OneLoopBackend:alpha"
 
 
 def test_one_generation_results_carry_the_trivial_structure(sm, tmp_path):

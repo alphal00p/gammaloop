@@ -1,0 +1,1235 @@
+{
+ "format": "hepkit_renorm recorded Laurent data, version 1",
+ "description": "The two-loop toy of report 02_method sec:m-beyond at order 2: per graph of the class (E, gh_X) (both leg orders), bookkeeping B, forest form (children in place), the keys c[r, k] (k >= 1) of K_f T Rbar_eta G = (i/(16 pi^2))^L sum c[r, k] eta^r / eps^k in the package's units, as complex rational coefficients of the vertex functions of the structures below. Served by hepkit_renorm.recorded_backend; computed, not typed in (provenance).",
+ "model": "toy_two_loop",
+ "parameters": {
+  "gA": "3",
+  "gB": "5",
+  "gD": "7",
+  "gF": "2"
+ },
+ "request": {
+  "orders": [
+   2
+  ],
+  "bookkeeping": "B",
+  "exact": false,
+  "records": false,
+  "form": "forest"
+ },
+ "structures": {
+  "gbar": {
+   "metric": "gbar",
+   "fields": [
+    "gh_X",
+    "E"
+   ],
+   "derivatives": 1,
+   "text": "gbar(mu, nu) gh_X d_mu d_nu E",
+   "oracle": "qbar2"
+  },
+  "ghat": {
+   "metric": "ghat",
+   "fields": [
+    "gh_X",
+    "E"
+   ],
+   "derivatives": 1,
+   "text": "ghat(mu, nu) gh_X d_mu d_nu E",
+   "oracle": "qhat2"
+  }
+ },
+ "graphs": [
+  {
+   "label": "(a)",
+   "name": "[S0:E F S @0] [S0:F H H] [S0:gh_X agh_X S @1] [DeltaToy:gh_X H H] | 0-1:F 0-2:S 1-3:H 1-3:H 3-2:gh_X/agh_X",
+   "class": [
+    "E",
+    "gh_X"
+   ],
+   "loops": 2,
+   "symmetry_factor": "1/2",
+   "wick_sign": -1,
+   "superficial_degree": "2",
+   "legs": [
+    {
+     "field": "E",
+     "labels": [],
+     "momentum": 1
+    },
+    {
+     "field": "gh_X",
+     "labels": [],
+     "momentum": 2
+    }
+   ],
+   "vertices": [
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "5",
+     "legs": [
+      {
+       "field": "E",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "F",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "S",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "external",
+       0
+      ],
+      [
+       "propagator",
+       0,
+       0
+      ],
+      [
+       "propagator",
+       1,
+       0
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm::{symmetric,real}::spbar(1,2)*hepkit_renorm_param::{real}::gA+-1*hepkit_renorm::{symmetric,real}::sphat(1,2)*hepkit_renorm_param::{real}::gA",
+     "laurent": null
+    },
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "3",
+     "legs": [
+      {
+       "field": "F",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "H",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "H",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "propagator",
+       0,
+       1
+      ],
+      [
+       "propagator",
+       2,
+       0
+      ],
+      [
+       "propagator",
+       3,
+       0
+      ]
+     ],
+     "outgoing": [],
+     "value": "2*hepkit_renorm_param::{real}::gF",
+     "laurent": null
+    },
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "3",
+     "legs": [
+      {
+       "field": "gh_X",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "agh_X",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "S",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "external",
+       1
+      ],
+      [
+       "propagator",
+       4,
+       1
+      ],
+      [
+       "propagator",
+       1,
+       1
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm_param::{real}::gB",
+     "laurent": null
+    },
+    {
+     "origin": "DeltaToy",
+     "order": 0,
+     "dimension": "5",
+     "legs": [
+      {
+       "field": "gh_X",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "H",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "H",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "propagator",
+       4,
+       0
+      ],
+      [
+       "propagator",
+       2,
+       1
+      ],
+      [
+       "propagator",
+       3,
+       1
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm::{symmetric,real}::sphat(1,1)*hepkit_renorm_param::{real}::gD+-2*hepkit_renorm::{symmetric,real}::sphat(1,2)*hepkit_renorm_param::{real}::gD+-2*hepkit_renorm::{symmetric,real}::sphat(2,2)*hepkit_renorm_param::{real}::gD",
+     "laurent": null
+    }
+   ],
+   "propagators": [
+    {
+     "fields": [
+      "F",
+      "F"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "S",
+      "S"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "H",
+      "H"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "H",
+      "H"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "gh_X",
+      "agh_X"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    }
+   ],
+   "keys": {
+    "0,1": {
+     "ghat": {
+      "re": "0",
+      "im": "35/9"
+     }
+    },
+    "0,2": {
+     "ghat": {
+      "re": "0",
+      "im": "-35/3"
+     }
+    },
+    "1,1": {
+     "gbar": {
+      "re": "0",
+      "im": "595/36"
+     },
+     "ghat": {
+      "re": "0",
+      "im": "595/36"
+     }
+    },
+    "1,2": {
+     "gbar": {
+      "re": "0",
+      "im": "-35/6"
+     },
+     "ghat": {
+      "re": "0",
+      "im": "-35/6"
+     }
+    }
+   },
+   "transcendental": {},
+   "reference": {
+    "graph": "toy_bstar_ref toy2 C2[cog.gamma1]@2 cog<gamma1>",
+    "oracle_keys": {
+     "qbar2 1,1": "-17/432",
+     "qbar2 1,2": "1/72",
+     "qhat2 0,1": "-1/108",
+     "qhat2 0,2": "1/36",
+     "qhat2 1,1": "-17/432",
+     "qhat2 1,2": "1/72"
+    },
+    "factor": {
+     "re": "0",
+     "im": "-420"
+    },
+    "how": "-i N_gamma N_cog x oracle (module docstring of the generator)"
+   }
+  },
+  {
+   "label": "(c')",
+   "name": "[S0:E F S @0] [S0:gh_X agh_X S @1] [hatDelta1:gh_X F] | 0-2:F 0-1:S 2-1:gh_X/agh_X",
+   "class": [
+    "E",
+    "gh_X"
+   ],
+   "loops": 1,
+   "symmetry_factor": "1",
+   "wick_sign": -1,
+   "superficial_degree": "2",
+   "legs": [
+    {
+     "field": "E",
+     "labels": [],
+     "momentum": 1
+    },
+    {
+     "field": "gh_X",
+     "labels": [],
+     "momentum": 2
+    }
+   ],
+   "vertices": [
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "5",
+     "legs": [
+      {
+       "field": "E",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "F",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "S",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "external",
+       0
+      ],
+      [
+       "propagator",
+       0,
+       0
+      ],
+      [
+       "propagator",
+       1,
+       0
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm::{symmetric,real}::spbar(1,2)*hepkit_renorm_param::{real}::gA+-1*hepkit_renorm::{symmetric,real}::sphat(1,2)*hepkit_renorm_param::{real}::gA",
+     "laurent": null
+    },
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "3",
+     "legs": [
+      {
+       "field": "gh_X",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "agh_X",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "S",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "external",
+       1
+      ],
+      [
+       "propagator",
+       2,
+       1
+      ],
+      [
+       "propagator",
+       1,
+       1
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm_param::{real}::gB",
+     "laurent": null
+    },
+    {
+     "origin": "hatDelta1",
+     "order": 1,
+     "dimension": "4",
+     "legs": [
+      {
+       "field": "gh_X",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "F",
+       "labels": [],
+       "momentum": 2
+      }
+     ],
+     "ends": [
+      [
+       "propagator",
+       2,
+       0
+      ],
+      [
+       "propagator",
+       0,
+       1
+      ]
+     ],
+     "outgoing": [],
+     "value": "-14/3*hepkit_renorm::{symmetric,real}::sphat(1,1)",
+     "laurent": null
+    }
+   ],
+   "propagators": [
+    {
+     "fields": [
+      "F",
+      "F"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "S",
+      "S"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "gh_X",
+      "agh_X"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    }
+   ],
+   "keys": {
+    "0,1": {
+     "ghat": {
+      "re": "-35/3",
+      "im": "0"
+     }
+    },
+    "1,1": {
+     "gbar": {
+      "re": "35/3",
+      "im": "0"
+     },
+     "ghat": {
+      "re": "35/3",
+      "im": "0"
+     }
+    }
+   },
+   "transcendental": {},
+   "reference": {
+    "graph": "toy_bstar_ref toy2 C2[cog.gamma1]@2 cog<[hatDelta*1(C1[gamma1])]>",
+    "oracle_keys": {
+     "qbar2 1,1": "1/36",
+     "qhat2 0,1": "-1/36",
+     "qhat2 1,1": "1/36"
+    },
+    "factor": {
+     "re": "420",
+     "im": "0"
+    },
+    "how": "the package's OneLoopBackend on the graph with hatDelta1 entered at order 0 and on the graph itself (equal); equal to N_gamma N_cog x oracle on every key"
+   }
+  },
+  {
+   "label": "(a)",
+   "name": "[S0:E F S @1] [S0:F H H] [S0:gh_X agh_X S @0] [DeltaToy:gh_X H H] | 0-1:F 2-0:S 3-2:gh_X/agh_X 3-1:H 3-1:H",
+   "class": [
+    "gh_X",
+    "E"
+   ],
+   "loops": 2,
+   "symmetry_factor": "1/2",
+   "wick_sign": -1,
+   "superficial_degree": "2",
+   "legs": [
+    {
+     "field": "gh_X",
+     "labels": [],
+     "momentum": 1
+    },
+    {
+     "field": "E",
+     "labels": [],
+     "momentum": 2
+    }
+   ],
+   "vertices": [
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "5",
+     "legs": [
+      {
+       "field": "E",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "F",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "S",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "external",
+       1
+      ],
+      [
+       "propagator",
+       0,
+       0
+      ],
+      [
+       "propagator",
+       1,
+       1
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm::{symmetric,real}::spbar(1,2)*hepkit_renorm_param::{real}::gA+-1*hepkit_renorm::{symmetric,real}::sphat(1,2)*hepkit_renorm_param::{real}::gA",
+     "laurent": null
+    },
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "3",
+     "legs": [
+      {
+       "field": "F",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "H",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "H",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "propagator",
+       0,
+       1
+      ],
+      [
+       "propagator",
+       3,
+       1
+      ],
+      [
+       "propagator",
+       4,
+       1
+      ]
+     ],
+     "outgoing": [],
+     "value": "2*hepkit_renorm_param::{real}::gF",
+     "laurent": null
+    },
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "3",
+     "legs": [
+      {
+       "field": "gh_X",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "agh_X",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "S",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "external",
+       0
+      ],
+      [
+       "propagator",
+       2,
+       1
+      ],
+      [
+       "propagator",
+       1,
+       0
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm_param::{real}::gB",
+     "laurent": null
+    },
+    {
+     "origin": "DeltaToy",
+     "order": 0,
+     "dimension": "5",
+     "legs": [
+      {
+       "field": "gh_X",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "H",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "H",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "propagator",
+       2,
+       0
+      ],
+      [
+       "propagator",
+       3,
+       0
+      ],
+      [
+       "propagator",
+       4,
+       0
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm::{symmetric,real}::sphat(1,1)*hepkit_renorm_param::{real}::gD+-2*hepkit_renorm::{symmetric,real}::sphat(1,2)*hepkit_renorm_param::{real}::gD+-2*hepkit_renorm::{symmetric,real}::sphat(2,2)*hepkit_renorm_param::{real}::gD",
+     "laurent": null
+    }
+   ],
+   "propagators": [
+    {
+     "fields": [
+      "F",
+      "F"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "S",
+      "S"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "gh_X",
+      "agh_X"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "H",
+      "H"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "H",
+      "H"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    }
+   ],
+   "keys": {
+    "0,1": {
+     "ghat": {
+      "re": "0",
+      "im": "35/9"
+     }
+    },
+    "0,2": {
+     "ghat": {
+      "re": "0",
+      "im": "-35/3"
+     }
+    },
+    "1,1": {
+     "gbar": {
+      "re": "0",
+      "im": "595/36"
+     },
+     "ghat": {
+      "re": "0",
+      "im": "595/36"
+     }
+    },
+    "1,2": {
+     "gbar": {
+      "re": "0",
+      "im": "-35/6"
+     },
+     "ghat": {
+      "re": "0",
+      "im": "-35/6"
+     }
+    }
+   },
+   "transcendental": {},
+   "reference": {
+    "graph": "toy_bstar_ref toy2 C2[cog.gamma1]@2 cog<gamma1>",
+    "oracle_keys": {
+     "qbar2 1,1": "-17/432",
+     "qbar2 1,2": "1/72",
+     "qhat2 0,1": "-1/108",
+     "qhat2 0,2": "1/36",
+     "qhat2 1,1": "-17/432",
+     "qhat2 1,2": "1/72"
+    },
+    "factor": {
+     "re": "0",
+     "im": "-420"
+    },
+    "how": "-i N_gamma N_cog x oracle (module docstring of the generator)"
+   }
+  },
+  {
+   "label": "(c')",
+   "name": "[S0:E F S @1] [S0:gh_X agh_X S @0] [hatDelta1:gh_X F] | 0-2:F 1-0:S 2-1:gh_X/agh_X",
+   "class": [
+    "gh_X",
+    "E"
+   ],
+   "loops": 1,
+   "symmetry_factor": "1",
+   "wick_sign": -1,
+   "superficial_degree": "2",
+   "legs": [
+    {
+     "field": "gh_X",
+     "labels": [],
+     "momentum": 1
+    },
+    {
+     "field": "E",
+     "labels": [],
+     "momentum": 2
+    }
+   ],
+   "vertices": [
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "5",
+     "legs": [
+      {
+       "field": "E",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "F",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "S",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "external",
+       1
+      ],
+      [
+       "propagator",
+       0,
+       0
+      ],
+      [
+       "propagator",
+       1,
+       1
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm::{symmetric,real}::spbar(1,2)*hepkit_renorm_param::{real}::gA+-1*hepkit_renorm::{symmetric,real}::sphat(1,2)*hepkit_renorm_param::{real}::gA",
+     "laurent": null
+    },
+    {
+     "origin": "S0",
+     "order": 0,
+     "dimension": "3",
+     "legs": [
+      {
+       "field": "gh_X",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "agh_X",
+       "labels": [],
+       "momentum": 2
+      },
+      {
+       "field": "S",
+       "labels": [],
+       "momentum": 3
+      }
+     ],
+     "ends": [
+      [
+       "external",
+       0
+      ],
+      [
+       "propagator",
+       2,
+       1
+      ],
+      [
+       "propagator",
+       1,
+       0
+      ]
+     ],
+     "outgoing": [],
+     "value": "-1*hepkit_renorm_param::{real}::gB",
+     "laurent": null
+    },
+    {
+     "origin": "hatDelta1",
+     "order": 1,
+     "dimension": "4",
+     "legs": [
+      {
+       "field": "gh_X",
+       "labels": [],
+       "momentum": 1
+      },
+      {
+       "field": "F",
+       "labels": [],
+       "momentum": 2
+      }
+     ],
+     "ends": [
+      [
+       "propagator",
+       2,
+       0
+      ],
+      [
+       "propagator",
+       0,
+       1
+      ]
+     ],
+     "outgoing": [],
+     "value": "-14/3*hepkit_renorm::{symmetric,real}::sphat(1,1)",
+     "laurent": null
+    }
+   ],
+   "propagators": [
+    {
+     "fields": [
+      "F",
+      "F"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "S",
+      "S"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    },
+    {
+     "fields": [
+      "gh_X",
+      "agh_X"
+     ],
+     "labels": [
+      [],
+      []
+     ],
+     "numerator": "\ud835\udc56",
+     "denominators": [
+      [
+       "0",
+       1
+      ]
+     ]
+    }
+   ],
+   "keys": {
+    "0,1": {
+     "ghat": {
+      "re": "-35/3",
+      "im": "0"
+     }
+    },
+    "1,1": {
+     "gbar": {
+      "re": "35/3",
+      "im": "0"
+     },
+     "ghat": {
+      "re": "35/3",
+      "im": "0"
+     }
+    }
+   },
+   "transcendental": {},
+   "reference": {
+    "graph": "toy_bstar_ref toy2 C2[cog.gamma1]@2 cog<[hatDelta*1(C1[gamma1])]>",
+    "oracle_keys": {
+     "qbar2 1,1": "1/36",
+     "qhat2 0,1": "-1/36",
+     "qhat2 1,1": "1/36"
+    },
+    "factor": {
+     "re": "420",
+     "im": "0"
+    },
+    "how": "the package's OneLoopBackend on the graph with hatDelta1 entered at order 0 and on the graph itself (equal); equal to N_gamma N_cog x oracle on every key"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Each graph in the units of its own loop number L: K_f T Rbar_eta G = (i/(16 pi^2))^L sum c[r, k] eta^r / eps^k (hepkit_renorm.laurent); an inserted order-l vertex carries its coupling in units (the loop factor (1/(16 pi^2))^l stripped, as the store's vertices reach the graphs); at order n a graph with L loops enters the class sum with (-i)^(n - L) (Laurent.in_order). c[r, k] = sum_s (re + i im) V_s with V_s the vertex function of the structure s on the samples: V(m gh_X dd E) = -m(p, p) (metric diag(+1, -1, ...)), i.e. +pbar_E^2 (gbar) and +phat_E^2 (ghat), Euclidean squares.",
+  "map": "tests/toy_two_loop/__init__.py, section Conventions: the one map between the package, the oracle and the engine; the docstring of tests/toy_two_loop/recorded.py gives it per recorded graph",
+  "kappa": {
+   "formula": "2 gF gD gA gB",
+   "value": "420"
+  },
+  "graphs": {
+   "(a)": {
+    "loops": 2,
+    "inserted": [],
+    "own_units": "c = -i kappa x oracle",
+    "at_order_2": "-i kappa x oracle",
+    "factor": {
+     "re": "0",
+     "im": "-420"
+    },
+    "engine": "uv_bmhv_toy.rs (DOT graph_a.dot, no couplings): key = -(c^2) x oracle, c = -i/(16 pi^2); so c_pkg = -i (16 pi^2)^2 kappa x key"
+   },
+   "(c')": {
+    "loops": 1,
+    "inserted": [
+     "hatDelta1, order 1, its coupling in units (2 gF gD x the oracle's Evan N1 = khat^2/6)"
+    ],
+    "own_units": "c = kappa x oracle",
+    "at_order_2": "-i kappa x oracle (Laurent.in_order)",
+    "factor": {
+     "re": "420",
+     "im": "0"
+    },
+    "engine": "DOT graph_c_prime.dot (vertex GC_HATDELTA1/6 khat^2, coupling symbolic): key = -c x GC_HATDELTA1 x oracle, so c_pkg = -kappa x key / (c GC_HATDELTA1); through the written model the value of GC_HATDELTA1 (and whether the 1/6 sits in the coupling or the structure) is the rule 'Inserted couplings' of S/gl_cli/CONTRACT.md 3.1: a factor 6 on (c') through that route is a convention of the written model, not an error of this record"
+   }
+  }
+ },
+ "normalisation": {
+  "per_class": {
+   "E gh_X": {
+    "N_gamma": "28",
+    "N_cog": "15"
+   },
+   "gh_X E": {
+    "N_gamma": "28",
+    "N_cog": "15"
+   }
+  },
+  "derivation": "- the oracle keys ``O(G)`` per graph and key, split form ``qbar2`` / ``qhat2``: the reviewed reference of\n  ``toy_bstar_ref`` (family ``toy2``, class ``C2[cog.gamma1]@2``, ``graph_keys_split_k_ge_0``);\n- cross-checked here: their physical part (``qbar2``) against the exact oracle ``toy_nested.py`` (the copy in the\n  tests, run now), every key against the engine's committed fixture ``toy_values.json`` (two independent exact\n  computations, read as comparison data only), and the class sums ``1/72``, ``-5/432`` against the oracle's ``S_B``;\n- the package's normalisation, computed now by the package's own one-loop back-end (``OneLoopBackend``):\n  ``N_gamma`` = package / oracle on the subgraph class ``(F, gh_X)`` (every key), ``N_cog`` = package / oracle on the\n  cograph with a unit hatted vertex ``ghat gh_X dd F`` entered at order 0 (every key, per structure: this is also the\n  map ``qbar2 -> \"gbar\"``, ``qhat2 -> \"ghat\"``);\n- graph (c'): the package's own one-loop value of the graph with its ``hatDelta1`` vertex entered at order 0 (the\n  one-loop back-end refused hatted counterterm vertices before ``ace0c402d``; the value of a one-loop graph does not\n  depend on the vertex's order label) and, when the back-end serves it (from ``ace0c402d`` on: literal counterterm\n  vertices), of the graph itself, the two asserted equal; asserted equal to ``N_gamma N_cog O(c')`` on every key (an\n  independent check of the normalisation of ``hatDelta1``);\n- graph (a): ``-i N_gamma N_cog O(a)``. The factor ``-i``: the forest-form value of (a) is ``K_f T`` of the bare graph\n  plus the cograph with the child counterterm ``-K_f T gamma`` in place; in the package's units that counterterm is a\n  one-loop graph whose order-1 vertex is ``-c_gamma`` (units, loop factor stripped) and which enters order 2 with\n  ``(-i)`` (``Laurent.in_order``); locality of ``Rbar(a)`` (the logarithms of the bare graph cancel only against\n  the counterterm) forces the bare graph to carry the same factor, ``(-i) N_gamma N_cog``."
+ },
+ "checks": {
+  "oracle_physical_keys": {
+   "cog<gamma1>": {
+    "1,1": "-17/432",
+    "1,2": "1/72"
+   },
+   "cog<[hatDelta*1(C1[gamma1])]>": {
+    "1,1": "1/36"
+   },
+   "S_B": {
+    "1,1": "-5/432",
+    "1,2": "1/72"
+   }
+  },
+  "engine_fixture_fields": {
+   "cog<gamma1>": "graph_a",
+   "cog<[hatDelta*1(C1[gamma1])]>": "graph_c_prime"
+  }
+ },
+ "provenance": {
+  "generator": "SCRATCHPAD/automation/stageE/exact_ref/make_records.py (relative to the stage-E ROOT)",
+  "generator_sha256": "6d6a8a8ea38ca5bf4bc8eb687c937d4f9f6134f98b19588aa2694708a9d415df",
+  "command": "python make_records.py --reference <toy_bstar_reference.json> --engine-values <toy_values.json, a file tracked in a git checkout of the engine line, else refused (NotInCheckout)> --out <file> (cwd python/hepkit_renorm/tests of the exact_ref snapshot, through gates/run.sh)",
+  "package_commit": "ebed25693fe98a7a3fab0b335b59d7cf6763d2ac (dirty: owned files of exact_ref)",
+  "reference": "SCRATCHPAD/automation/stageE/toy_bstar_ref/toy_bstar_reference.json",
+  "reference_sha256": "24e0929250241c2ab27b3e4ac17e87c560624d8ed9254f8b5a24a2f249e02bd9",
+  "oracle": "tests/oracles/toy_nested.py",
+  "oracle_sha256": "9d046293df71badd6ec90ac5fc03680a8b7c0c6000692dac3180b24b5c6a102e",
+  "engine_values": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_values.json of the branch engine (comparison only)",
+  "engine_values_sha256": "f1cd4918c67a204ca3422b2f7b8cf292ea079ab339c7215921535a4aa13e94aa",
+  "engine_commit": "881bb145038a18363aeac3a3f0d50d3fd3e69a87",
+  "python": "3.14.8",
+  "utc": "2026-12-01T14:47:48Z"
+ }
+}

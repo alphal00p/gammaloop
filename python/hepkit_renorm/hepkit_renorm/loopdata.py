@@ -3,12 +3,22 @@ parameters, batched over worker processes and cached; and the local form of the 
 
 The algebraic steps (:mod:`hepkit_renorm.matching`, :mod:`hepkit_renorm.st_solve`) read class data through the
 :class:`~hepkit_renorm.matching.ClassData` protocol, either as values at the parameter point of a fingerprinter or as
-polynomials in the free parameters (``parametric``). This module serves both from the graphs.
+polynomials in the free parameters (``parametric``). This module serves both from the graphs, at any order ``l``: the
+class sums are in the units of the order (every graph after :meth:`~hepkit_renorm.laurent.Laurent.in_order`), and
+a quantity is a :class:`~hepkit_renorm.laurent.Readout` of them (``pole(j)``, ``finite()``, ``kf(r, k)``, the exact
+``at_eta_eps(n)``; the names ``"pole"`` and ``"breaking"`` are ``pole(1)`` and ``finite()``, at order 1 exactly
+``N0 = c[0, 1]`` and ``N1 = c[1, 1]``). A readout returns its rational channel unless it names a transcendental
+monomial (:meth:`~hepkit_renorm.laurent.Readout.on`); a monomial outside
+:meth:`~hepkit_renorm.laurent.Constants.allowed` of the order raises :class:`~hepkit_renorm.laurent.NonLocalReadout`,
+and every graph passes check C1 (:func:`~hepkit_renorm.class_results.check_local`) under the request of the data
+(default: that of the :class:`~hepkit_renorm.class_results.ClassComputer`).
 
 Parameter resolution (:class:`ResolvedLoopData`)
 ------------------------------------------------
 A graph's value is a polynomial in the free parameters. Its support is derived from the graph, never guessed: the
-products of the parameter monomials of its vertex functions (exactly, by expansion), times the monomials of the
+products of the parameter monomials of its vertex functions (exactly, by expansion; for a vertex with a Laurent
+coupling the union over all its keys ``(r, e)``, since the back-end applies the whole coupling and ``value`` is only
+its ``(0, 0)`` part; a superset of the support of each key only adds coefficients that resolve to zero), times the monomials of the
 parameters in its propagators (masses) whose mass dimension does not exceed the superficial degree ``omega`` (the
 back-end keeps the terms of total small degree ``omega``, in which a propagator parameter counts by its dimension).
 The graph is evaluated at ``|support|`` points of ``GF(p)^n`` (deterministic, shared by all graphs) and the
@@ -63,16 +73,23 @@ import numpy as np
 from symbolica import Expression
 
 from . import linalg
-from .backend import PreparedGraph, evaluate_jobs
+from .backend import LoopRequest, PreparedGraph, evaluate_jobs
 from .bases import BasisElement
-from .class_results import ClassComputer, FlavourContraction, ResultCache, _shift, samples_digest
+from .class_results import (
+    ClassComputer,
+    FlavourContraction,
+    ResultCache,
+    check_local,
+    job_processes,
+    samples_digest,
+)
 from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
 from .flavour import Structure
 from .functional import Density, LocalFunctional
 from .graphs import FlavourPiece, GraphRecord
-from .laurent import Laurent
-from .matching import BREAKING, POLE, MatchingError, OrderContext, data_rows, failing_classes
+from .laurent import Constants, Laurent, Readout
+from .matching import MatchingError, OrderContext, data_rows, failing_classes
 from .parametric import (
     Exponent,
     ParameterSpace,
@@ -92,9 +109,6 @@ __all__ = [
     "localise",
     "recorded",
 ]
-
-_READOUT = {POLE: (0, 1), BREAKING: (1, 1)}
-"""One loop: the Laurent coefficient ``c[r, k]`` behind each quantity (``N0``, ``N1``)."""
 
 
 @dataclass(frozen=True)
@@ -126,7 +140,9 @@ def graph_support(graph: GraphRecord, space: ParameterSpace, omega: Fraction) ->
     total: set[Exponent] = {(0,) * k}
     for v in graph.vertices:
         ev = _exponents(v.value, space)
-        if not ev:
+        for coupling in (v.laurent or {}).values():  # every key of a Laurent coupling, not only (0, 0)
+            ev |= _exponents(coupling, space)
+        if not ev:  # the vertex vanishes at every key
             return []
         total = {tuple(a + b for a, b in zip(x, y)) for x in total for y in ev}
     massive: set[int] = set()
@@ -172,12 +188,15 @@ class LoopStatistics:
 
 
 class ResolvedLoopData:
-    """Class data from the graphs of a :class:`~hepkit_renorm.class_results.ClassComputer` (order 1: ``pole`` is
-    ``N0``, ``breaking`` is ``N1``; ``P N1`` on physical samples), at the point of a fingerprinter (``values``) or as
-    polynomials in the free parameters of ``space`` (``parametric``), see the module docstring.
+    """Class data from the graphs of a :class:`~hepkit_renorm.class_results.ClassComputer` at its order (a quantity
+    is a :class:`~hepkit_renorm.laurent.Readout` of the class sums; order 1: ``pole`` is ``N0``, ``breaking`` is
+    ``N1``, ``P N1`` on physical samples), at the point of a fingerprinter (``values``) or as polynomials in the free
+    parameters of ``space`` (``parametric``), see the module docstring.
 
-    ``processes``: forked workers of a batch; ``cache``: optional per-graph cache; ``seed``: of the resolution
-    points.
+    ``processes``: forked workers of a batch (one for a request other than ``ONE_LOOP``,
+    :func:`~hepkit_renorm.class_results.job_processes`); ``cache``: optional per-graph cache; ``seed``: of the resolution
+    points; ``request``: the request of every graph (default the computer's,
+    :meth:`~hepkit_renorm.class_results.ClassComputer.resolve`).
     """
 
     def __init__(
@@ -188,13 +207,9 @@ class ResolvedLoopData:
         processes: int = 1,
         cache: ResultCache | None = None,
         seed: int = 0,
+        request: LoopRequest | None = None,
     ) -> None:
-        if computer.order != 1:
-            raise NotImplementedError(
-                "the loop readout is implemented at one loop (N0, N1); at order l > 1 the "
-                "graphs of loop number L < l need their units (i/(16 pi^2))^(l-L) and the "
-                "forest subtraction"
-            )
+        self.request = computer.resolve(request)
         self.computer = computer
         self.space = space
         self.processes = processes
@@ -214,7 +229,7 @@ class ResolvedLoopData:
         if fields not in self._records:
             enum, recs, pieces = self.computer.pieces(fields)
             prepared = self.computer.backend.prepare_many(
-                [pc.graph for _, pc in pieces], self.computer.model, processes=self.processes
+                [pc.graph for _, pc in pieces], self.computer.model, self.request, processes=self.processes
             )
             supports = [graph_support(pc.graph, self.space, pg.omega) for (_, pc), pg in zip(pieces, prepared)]
             self._records[fields] = (enum, recs, pieces, prepared, supports)
@@ -279,7 +294,7 @@ class ResolvedLoopData:
             flavours.append(flavour)
             per_graph = []
             for (_, pc), pg, sup in zip(pieces, prepared, supports):
-                if not sup:  # a vertex vanishes at the fixed parameters
+                if not sup:  # a vertex vanishes at every key at the fixed parameters
                     per_graph.append([])
                     continue
                 npts = len(sup) if req.resolved else 1
@@ -290,7 +305,9 @@ class ResolvedLoopData:
                     slots.append(None)
                     idx.append(slot)
                     key = (
-                        ResultCache.key(pc.graph, comp.backend, fpj, flavour.blind) if self.cache is not None else None
+                        ResultCache.key(pc.graph, comp.backend, fpj, flavour.blind, self.request)
+                        if self.cache is not None
+                        else None
                     )
                     keys.append(key)
                     hit = self.cache.get(key, fpj, req.samples.n) if self.cache is not None else None
@@ -302,36 +319,56 @@ class ResolvedLoopData:
                 per_graph.append(idx)
             plan.append(per_graph)
         if jobs:
-            results = evaluate_jobs([j for _, j, _ in jobs], backend=comp.backend, processes=self.processes)
+            results = evaluate_jobs(
+                [j for _, j, _ in jobs],
+                backend=comp.backend,
+                processes=job_processes(comp.backend, self.request, self.processes),
+            )
             for (slot, _, name), lau in zip(jobs, results):
                 values[slot] = lau
                 if self.cache is not None:
                     self.cache.put(keys[slot], lau, name)
             self.stats.evaluations += len(jobs)
+        order = comp.order
         for req, flavour, per_graph in zip(todo, flavours, plan):
-            enum, _, pieces, _, supports = self._class(req.fields)
+            _, _, pieces, _, supports = self._class(req.fields)
             total: dict[Exponent, Laurent] = {}
             by_structure: dict[Structure, dict[Exponent, Laurent]] = {}
             p = req.fp.field.p
-            for (i, pc), sup, idx in zip(pieces, supports, per_graph):
-                top = enum.topologies[i]
+            for (_, pc), sup, idx in zip(pieces, supports, per_graph):
                 if not idx:
                     continue
-                vals = [_shift(values[s], top.power) for s in idx]
+                for s in idx:
+                    check_local(pc.graph.name, values[s], self.request)
+                vals = [values[s].in_order(order, req.fp) for s in idx]
                 if req.resolved:
                     pts = [self._point(req.fp.field, j) for j in range(len(sup))]
                     vander = np.array([[_power(pt, e, p) for e in sup] for pt in pts], dtype=np.int64)
-                    rks = sorted({rk for v in vals for rk in v.coefficients})
-                    coeffs = {}
-                    for rk in rks:
-                        rhs = np.stack([v.coefficient(*rk) for v in vals])
-                        coeffs[rk] = linalg.solve(vander, rhs, req.fp.field, require_unique=True)
+
+                    def solved(channel: str) -> dict:
+                        rks = sorted({rk for v in vals for rk in v.channel(channel)})
+                        out = {}
+                        for rk in rks:
+                            zero = np.zeros(req.samples.n, dtype=np.int64)
+                            rhs = np.stack([v.channel(channel).get(rk, zero) for v in vals])
+                            out[rk] = linalg.solve(vander, rhs, req.fp.field, require_unique=True)
+                        return out
+
+                    coeffs = solved("1")
+                    names = sorted({t for v in vals for t in v.transcendental})
+                    trans = {t: solved(t) for t in names}
+                    exact = all(v.exact for v in vals)
                     parts = {
                         e: Laurent(
-                            vals[0].loops,
+                            order,
                             req.fp.field,
                             req.samples.n,
                             {rk: np.asarray(c[i], dtype=np.int64) % p for rk, c in coeffs.items()},
+                            {
+                                t: {rk: np.asarray(c[i], dtype=np.int64) % p for rk, c in per.items()}
+                                for t, per in trans.items()
+                            },
+                            exact,
                         )
                         for i, e in enumerate(sup)
                     }
@@ -356,7 +393,8 @@ class ResolvedLoopData:
         return self._memo[key]
 
     def laurent(self, fields: Sequence[str], fp: Fingerprinter, samples: Samples) -> dict[Exponent, Laurent]:
-        """The summed Laurent data of a class on the samples as ``{exponents: data}`` in the free parameters."""
+        """The summed Laurent data of a class on the samples as ``{exponents: data}`` in the free parameters, in the
+        units of the order."""
         return self._data(Request(tuple(fields), fp, samples, True))[0]
 
     def structures(
@@ -373,14 +411,25 @@ class ResolvedLoopData:
         return self._data(Request(tuple(fields), fp, samples, resolved))[1]
 
     # ------------------------------------------------------------------ the ClassData protocol
-    def values(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples) -> np.ndarray:
-        """``quantity`` at the parameter point of ``fp`` (one evaluation per graph)."""
+    def _read(self, quantity: str | Readout, lau: Laurent) -> np.ndarray:
+        return Readout.of(quantity).value(lau, Constants.allowed(self.computer.order))
+
+    def values(
+        self, quantity: str | Readout, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples
+    ) -> np.ndarray:
+        """``quantity`` (a :class:`~hepkit_renorm.laurent.Readout` or its name) at the parameter point of ``fp``
+        (one evaluation per graph)."""
         data = self._data(Request(tuple(fields), fp, samples, False))[0]
         lau = data.get(())
-        return lau.coefficient(*_READOUT[quantity]) % fp.field.p if lau is not None else np.zeros(samples.n, np.int64)
+        return self._read(quantity, lau) % fp.field.p if lau is not None else np.zeros(samples.n, np.int64)
 
     def parametric(
-        self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace, samples: Samples
+        self,
+        quantity: str | Readout,
+        fields: tuple[str, ...],
+        fp: Fingerprinter,
+        space: ParameterSpace,
+        samples: Samples,
     ) -> ParametricMatrix:
         """``quantity`` as a polynomial in the free parameters (a one-column :class:`ParametricMatrix`)."""
         if tuple(space.names) != tuple(self.space.names):
@@ -388,7 +437,7 @@ class ResolvedLoopData:
         data = self.laurent(fields, fp, samples)
         terms = {}
         for e, lau in data.items():
-            col = np.asarray(lau.coefficient(*_READOUT[quantity]), dtype=np.int64) % fp.field.p
+            col = np.asarray(self._read(quantity, lau), dtype=np.int64) % fp.field.p
             if np.any(col):
                 terms[tuple(e)] = col[:, None]
         return ParametricMatrix(fp.field, (samples.n, 1), terms)
@@ -402,12 +451,19 @@ class RequestRecorder:
         self.space = space
         self.requests: list[Request] = []
 
-    def values(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples) -> np.ndarray:
+    def values(
+        self, quantity: str | Readout, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples
+    ) -> np.ndarray:
         self.requests.append(Request(tuple(fields), fp, samples, False))
         return np.zeros(samples.n, dtype=np.int64)
 
     def parametric(
-        self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace, samples: Samples
+        self,
+        quantity: str | Readout,
+        fields: tuple[str, ...],
+        fp: Fingerprinter,
+        space: ParameterSpace,
+        samples: Samples,
     ) -> ParametricMatrix:
         self.requests.append(Request(tuple(fields), fp, samples, True))
         return ParametricMatrix(fp.field, (samples.n, 1), {})
@@ -428,7 +484,7 @@ class LocalForm:
     of an order-``l`` coefficient (``(re, im)`` pairs when complex), ``primes`` the primes of the full passes,
     ``confirmed`` the prime of the confirmation, ``rows`` the number of matched equations per prime and embedding."""
 
-    quantity: str
+    quantity: str | Readout
     elements: list[BasisElement]
     coefficients: dict[str, Polynomial]
     classes: list[tuple[str, ...]]
@@ -479,7 +535,7 @@ def _components(elements: Sequence[BasisElement], classes: Sequence[tuple[str, .
 def localise(
     ctx: OrderContext,
     data: ResolvedLoopData,
-    quantity: str,
+    quantity: str | Readout,
     elements: Sequence[BasisElement],
     classes: Sequence[tuple[str, ...]],
     *,
@@ -490,7 +546,8 @@ def localise(
     check_samples: int = 2,
     max_primes: int = 4,
 ) -> LocalForm:
-    """Match the class data onto ``elements`` (module docstring): ``F`` with ``V_F = data``. Raises
+    """Match the class data of ``quantity`` (a :class:`~hepkit_renorm.laurent.Readout` or its name) onto
+    ``elements`` (module docstring): ``F`` with ``V_F = data``. Raises
     :class:`~hepkit_renorm.matching.MatchingError` (with the failing classes) if the data of a class are not in the
     span of the elements, :class:`~hepkit_renorm.linalg.InconsistentSystemError` if a coefficient is not a
     polynomial on its graded support, and :class:`~hepkit_renorm.linalg.ReconstructionError` if no confirmed

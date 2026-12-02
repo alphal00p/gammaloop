@@ -1,8 +1,9 @@
 """The order loop of the recipe from a model specification to the renormalised model (report 02_method
-sec:m-algorithm steps 1-10, sec:m-beyond), with a run report.
+sec:m-algorithm steps 1-10, sec:m-beyond; the bookkeeping B* of ``GENERAL_BOOKKEEPING`` (GB), Revision 2.3), with a
+run report and a run manifest.
 
-:func:`renormalise` takes a :class:`~hepkit_renorm.spec.Model` (or a specification file) and a target loop order
-and runs, for ``l = 1 .. order``:
+:func:`renormalise` takes a :class:`~hepkit_renorm.spec.Model` (or a specification file), a loop order ``l`` and a
+target order ``T >= l`` and runs, for ``l = 1 .. order``:
 
 ====  =====================  ===========================================================================================
 step  name                   what is computed (module)
@@ -25,25 +26,124 @@ step  name                   what is computed (module)
                              ``X_l``; ``b X_l = 0`` and the anomaly analysis (:func:`~hepkit_renorm.matching.
                              match_breaking`)
 9     ``restoring``          ``b DeltaS^(l) = -X_l`` with the normalisation conditions (:mod:`~hepkit_renorm.st_solve`)
-10    ``store``, ``model``   the order store entries of order ``l`` (:mod:`~hepkit_renorm.orders`) and the renormalised
-                             model file (:func:`~hepkit_renorm.orders.counterterm_model`), loaded in HepKIT
+9b    ``remainders``         only when ``T > l``: the B* remainders (GB 2.3, 2.4) from the per-key class sums
+                             (:func:`~hepkit_renorm.orders.fit_keys`, ghost numbers 0 and 1, the window of GB 2.7) and
+                             the tree side (:func:`~hepkit_renorm.orders.tree_series` to ``eps^(T - l)``); at ``l = 1``
+                             also eq:m-LP (:func:`~hepkit_renorm.matching.match_remainder`), which
+                             :func:`~hepkit_renorm.orders.order_entries` checks against the hatted ``D_0``
+10    ``store``, ``model``   the order store entries of order ``l`` (:func:`~hepkit_renorm.orders.update_store` with the
+                             target: ``E<l>``, ``hatDelta<l>`` with keys ``(n, 0)``, ``n <= T - l``, and the auxiliary
+                             keys when ``T > l``), the renormalised model file and, when the store's target is above
+                             the highest order computed, the insertion model of the next order
+                             (:func:`~hepkit_renorm.output.insertion_model`), both loaded in HepKIT
+10b   ``coverage``           only when ``T > l``: the store just written checked insertable at ``l + 1``
+                             (:func:`~hepkit_renorm.orders.check_insertable`), then check C10
+                             (:func:`~hepkit_renorm.orders.check_class_coverage`) with
+                             ``F^g_l`` from the graph enumeration of every class of ``leg_classes(model, g,
+                             physical=False)`` and ``T_l`` from the tree side (:func:`~hepkit_renorm.orders.
+                             tree_classes`), the tree part checked on every stored class
 ====  =====================  ===========================================================================================
 
-Nothing in the loop is specific to a model or to ``l = 1``: the classes, bases, graphs, signs, supports and
-normalisation sets are derived; the store holds the entries of every order (the families of the graphs of order
-``l`` are the entries of loop order ``< l``). What exists only at one loop is reported by
-:func:`missing_for_order` and raises :class:`OrderNotSupported` before any computation.
+At ``l = 1`` with ``T = 1`` (the default) the steps and every output byte are those of the one-loop run (no
+remainder is written; the byte gates of stage E). Nothing in the loop is specific to a model: the classes, bases,
+graphs, signs, supports and normalisation sets are derived; the store holds the entries of every order (the families
+of the graphs of order ``l`` are the entries of loop order ``< l``).
+
+Orders ``l >= 2`` (GB 2.1-2.9; forest form, bookkeeping B* by default)
+-----------------------------------------------------------------------
+Before the order-``l`` step reads anything it checks that the store can be inserted
+(:func:`~hepkit_renorm.orders.check_insertable` with ``l``: recorded target ``>= l``, ``hatDelta<L>`` and ``E<L>`` (or a
+valid zero-by-structure record, ``RunOptions.structural``, C10 (a')) for every ``L < l``, the B* keys, C4). Then:
+
+1. ``graphs``: the order-``l`` graphs of every **selected** class (``RunOptions.classes``, below), each graph
+   asked of the back-end first (:meth:`~hepkit_renorm.backend.LoopBackend.supports`, and its external legs checked
+   to be those of the class), then prepared. A class whose graph the back-end refuses (an unsupported graph, or
+   any error of its preparation, recorded with the error's name) has **no** class sum: it is recorded as refused in
+   the manifest and the loop stops with :class:`ClassRefused`, after the other classes were tried, never with a zero;
+2. ``readouts``: on the selected classes of each ghost number, the vertex functions ``i^(l-1) pole(j)``, ``j = 1..l``,
+   and ``i^(l-1) finite()`` matched onto the basis of the fits (:func:`~hepkit_renorm.matching.match_local`; default:
+   the all-order basis restricted to the classes, ``RunOptions.basis`` for a model without one), and on the
+   ghost-number-1 classes the loop part of ``X_l``, ``i^(l-1) P finite()`` on ``N`` in ``D = 4`` with physical legs
+   (:func:`~hepkit_renorm.loopdata.localise`); written per class to ``<name>_order<l>_classes.json`` (``C_j = -i^(l-1)
+   pole(j)``: on a ghost-number-0 class the pole counterterm ``deltaS^(l)``, on a ghost-number-1 class the pole that
+   the identity sets against ``V_{b_d deltaS + S_q}``);
+3. the steps on the whole basis, each needing every class of the fit with an order-``l`` graph (else
+   :class:`IncompleteClassSelection` naming the classes, before the step): ``poles`` (``match_singular``: ``deltaS^(l)``
+   per pole order; an undetermined renormalisation constant stops the loop by
+   :class:`~hepkit_renorm.matching.MatchingError`), ``pole_identity`` per ``j`` with ``[S_q(C)]^(l)``
+   (:func:`~hepkit_renorm.quadratic.quadratic_pieces`) on the selected ghost-number-1 classes, ``breaking`` (``X_l`` =
+   the loop part plus ``P [V_{b_d deltaS + S_q}]_{eps^0}``, :func:`~hepkit_renorm.orders.tree_finite`;
+   ``match_breaking``), ``restoring``, then 9b, 10 and 10b as at order 1.
+
+A class selection whose scope ends early stops the loop there on purpose, the later steps recorded as not run with
+the selection's reason, and the run ends with status ``partial`` (command line: exit status 3): ``"through":
+"readouts"`` after the readouts (how the two-loop toy of the report, which is not a BRST model, runs its order-2 step
+on its one recorded class); ``"through": "poles"`` after ``poles`` (``deltaS^(l)`` on the whole ghost-number-0 basis,
+so every ghost-number-0 class with an order-``l`` graph must be selected) and ``pole_identity`` on the selected
+ghost-number-1 classes: a run that leaves out ghost-number-1 classes, such as the first two-loop Standard-Model run
+of decision D12 of ``r4/DESIGN_R4.md`` (without the twelve degree-1 four-leg ghost-number-1 classes), gets
+``deltaS^(l)``, its constants and the pole identity, and no ``X_l`` or ``DeltaS^(l)``, which need every class of
+``N``.
+
+The remainder fits (step 9b) are made on the classes the loop computed (at order 1 every class of the fit; at order ``l >= 2`` the selected classes and the classes without an order-``l`` graph, which
+are computed zeros), and those are the classes the store records, so that C10 (a) compares what was computed with
+``F^g_l`` from the graph enumeration. Zero-by-structure records (``RunOptions.structural``, C10 (a')) are checked
+before any computation (an order below the target, classes of ghost number 0 of the model's list); the driver runs no
+C12 itself (no back-end hands it per-graph child records yet: the records' ``witness`` is the caller's statement, and
+the manifest says so).
+
+Class selection (``RunOptions.classes``, ``--classes``)
+-------------------------------------------------------
+Order 1 runs on every class. Every order ``l >= 2`` of a run needs an explicit selection, never a silent default: the
+string ``"all"`` (every class of ``leg_classes(model, g, physical=False)``, ``g = 0, 1``) or a document (a JSON file,
+or a mapping) ``{"order": l, "ghost_number_0": "all" | [[fields...], ...], "ghost_number_1": ..., "through": "all" |
+"poles" | "readouts", "reason": "...", "excluded": {...}}`` (several orders: ``{"orders": {"2": {...}, "3": {...}}}``). Classes
+are field multisets; each is resolved to the class of the model's list (an unknown class or one of the other ghost
+number is refused before any computation). The manifest lists the resolved classes of every order. ``excluded`` is
+recorded only (for instance the twelve degree-1 four-leg ghost-number-1 classes that decision D12 of
+``r4/DESIGN_R4.md`` leaves out of the first two-loop Standard-Model run): a class missing from a selection is missing,
+and every step that needs it stops by :class:`IncompleteClassSelection`.
+
+Manifest, resume, start store
+-----------------------------
+``run_manifest.json`` (written at the start and after every step): the run (model, order, target, bookkeeping, the
+loop back-end's name and, per order, its identity ``cache_id`` and capabilities, the class selection, the start store
+and its digest, the zero-by-structure records), per order the status, the classes finished, the classes refused with
+the error's name, the steps not run and why, and the run's status (``running``, ``done``, ``partial``, ``failed`` with
+the error). ``RunOptions.resume`` (``--resume``) continues a run in the same output directory: the manifest there
+must describe the same run (else :class:`ManifestMismatch` before any computation), and every graph value computed
+before is served by the per-graph cache (required). ``RunOptions.start_store`` (``--start-store``) starts from an
+order store written by an earlier run (its tree entries checked against this model's): when its recorded target is
+at least ``T`` the loop continues at the first order the store does not hold; when it is lower, the orders ``L <=
+T - 1`` it holds are computed again at the new target and the old entries are asserted equal on their keys (C11,
+:func:`~hepkit_renorm.orders.check_prefix`): a store is never extended by adding keys.
+
+Refusals (before any computation, :class:`OrderNotSupported` or :class:`RunOptionsError`)
+-----------------------------------------------------------------------------------------
+By capability only: an order ``l`` whose loop back-end does not reach ``l`` loops (:class:`BackendCapabilityError`,
+the message names the loop count, e.g. "three-loop"; a back-end whose factory does not declare its capabilities is
+checked when it is built, at the start of its order), bookkeeping A at ``l >= 2`` with a back-end without exact finite
+parts ("exact finite parts"), bookkeeping A with a target above the order (the remainders are B*'s), orders above
+:data:`MAX_ORDER` (always), an order ``l >= 2`` without a class selection, a start store that does not match the run,
+a zero-by-structure record that does not name ghost-number-0 classes of an order below the target. During the run:
+an order ``l >= 3`` whose ``deltaS^(l)`` has a transcendental part (``zeta3``) is refused at its step ``poles``
+(:class:`TranscendentalTreeSide`): the tree side, ``X_l`` and the remainders of this loop are rational.
 
 Outputs (in ``RunOptions.output``)
 ----------------------------------
 * ``<name>_tree.json``: the tree-level regularised model (HepKIT JSON, Feynman gauge);
 * ``<name>_renormalised.json``: the renormalised model (tree level, counterterms ``deltaS^(L)``, ``DeltaS^(L)``,
-  breaking insertions; :mod:`~hepkit_renorm.output` describes the encoding);
-* ``<name>_store.json``: the order store (exact, :meth:`~hepkit_renorm.store.OrderStore.from_json`);
+  breaking insertions; never the B* remainders; :mod:`~hepkit_renorm.output` describes the encoding);
+* ``<name>_bstar_insertions.json``: when the store's target is above the highest order computed, the insertion model
+  (the renormalised model plus ``E<L>``, ``hatDelta<L>`` as insertion-only operators), from which the graphs of the
+  next order are generated;
+* ``<name>_store.json``: the order store (exact, :meth:`~hepkit_renorm.store.OrderStore.from_json`; with ``T > 1``
+  its target and the classes of every remainder entry);
 * ``<name>_order_data.json``: per order the matched loop data as exact local functionals (:data:`ORDER_DATA`);
+  ``<name>_order<l>_classes.json``: the readouts per class of an order ``l >= 2``;
 * ``run_report.json`` and ``run_report.txt``: what was computed, every check with its result, the results
   (constants, beta functions, evanescent coefficients, ``X_l`` on ``N``, ``r_alpha`` on ``Q``, existence
-  conditions) and the timings (:class:`RunReport`);
+  conditions) and the timings (:class:`RunReport`); ``run_manifest.json`` (above);
 * ``<name>_summary.txt``: the results of every order alone, readable (:meth:`RunReport.summary`): constants, beta
   functions and anomalous dimensions (flavour tensors written as sums over their structures), the evanescent
   coefficients and the non-zero ``r_alpha`` with the operators they multiply;
@@ -51,6 +151,10 @@ Outputs (in ``RunOptions.output``)
   ``<name>_renormalised_mass_basis.json``, the same models with the flavour matrices in the mass-basis
   parametrisation (:func:`~hepkit_renorm.output.mass_basis`; for the Standard Model ``y_u``, ``y_e`` diagonal and
   ``y_d = V diag`` with ``V`` the CKM matrix in the standard parametrisation), an output restriction only.
+
+Model files of a run with ``T > 1`` or an order ``l >= 2`` are written in the internal-parameter form
+(``RunOptions.coefficient_parameters``, default on for such runs; :mod:`~hepkit_renorm.output`, section
+"Internal-parameter form"); the one-loop run keeps today's couplings.
 
 Flavour (models with flavour matrices, DESIGN.md)
 -------------------------------------------------
@@ -68,21 +172,51 @@ model. Model-specific checks (the literature beta functions of the Standard Mode
 The per-graph cache (:class:`~hepkit_renorm.class_results.ResultCache`) is ``RunOptions.cache`` (default
 ``<output>/graph_cache``): a rerun with the same model reuses every graph value.
 
+Loop back-ends
+--------------
+The graphs of every order are evaluated by the loop back-end named by ``RunOptions.loop_backend`` (command line
+``--loop-backend``), one of :data:`LOOP_BACKEND_NAMES`:
+
+* ``"python"`` (the default): :class:`~hepkit_renorm.loops.OneLoopBackend`, the package's own one-loop back-end;
+* ``"gammaloop"``: GammaLoop's UV forest through its command-line binary ``RunOptions.gammaloop`` (``--gammaloop``).
+
+A name is usable only once a factory is registered under it (:data:`LOOP_BACKENDS`,
+:func:`register_loop_backend`). Only ``"python"`` is registered by the driver itself; the module of another name
+(:data:`LOOP_BACKEND_MODULES`; ``"gammaloop"``: ``hepkit_renorm.gammaloop_backend``) registers its back-end when it
+is imported, and :func:`loop_backend_factory` imports it on first use when it exists, so the command line needs no
+import of its own. A back-end that the command line does not offer (the recorded data of a test, for instance) is
+added under a name of its own with :func:`add_loop_backend` (:data:`ADDED_LOOP_BACKENDS`); it is never registered
+under a name of :data:`LOOP_BACKEND_NAMES`, so that the run report never names the wrong back-end. A run that names
+a back-end with neither a registration nor a module is refused by that name (:class:`RunOptionsError`) before any
+computation, as is ``RunOptions.gammaloop`` with a back-end other than ``"gammaloop"``. The factory builds the
+back-end of each order ``l`` from the model, the order store (entries of order ``< l``), ``l`` and the options; a
+factory may declare the capabilities of its back-ends as its attribute ``capabilities``
+(:class:`~hepkit_renorm.backend.Capabilities`), which lets the run refuse an order before any computation. The
+driver knows a back-end only by its name and what it declares: the step ``graphs`` of the run report and the manifest
+name the back-end and its :attr:`~hepkit_renorm.backend.LoopBackend.cache_id` (its own identity string). Choosing
+``"python"`` explicitly gives the same outputs as the default.
+
 Units and conventions of the results: the report's. Renormalisation constants ``delta Z_Phi`` and ``delta p``
 without the factor ``(1/(16 pi^2))^l / eps`` (bare ``Phi_0 = Z^(1/2) Phi``, ``p_0 = mu^(w_p eps) (p + delta p)``,
 ``w_p`` the derived loop weight); ``beta_p = mu dp/dmu = sum_l 2 l delta p^(l) / (16 pi^2)^l`` and ``gamma_Phi =
 (1/2) mu d ln Z_Phi / d mu = -sum_l l delta Z_Phi^(l) / (16 pi^2)^l`` (leading poles; the coefficients are given in
-units of ``(1/(16 pi^2))^l``); ``X_l`` and ``r_alpha`` in units of ``(1/(16 pi^2))^l``.
+units of ``(1/(16 pi^2))^l``); ``X_l`` and ``r_alpha`` in units of ``(1/(16 pi^2))^l``. Class data of order ``l``
+are amplitudes in ``(i/(16 pi^2))^l``; every fitted functional is a vertex function, ``i^(l-1)`` times the readout
+(:mod:`~hepkit_renorm.matching`, 'Units'; :mod:`~hepkit_renorm.orders`, 'The convention of the class data').
 """
 
 from __future__ import annotations
 
 import functools
+import hashlib
+import importlib
+import importlib.util
 import json
 import os
 import platform
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -90,14 +224,17 @@ from typing import Any
 import numpy as np
 from symbolica import Expression
 
+from .backend import Capabilities, LoopBackend
 from .brst import BRST
 from .class_results import ClassComputer, ResultCache
 from .classes import leg_classes
 from .exact import default_field
 from .fingerprint import is_zero
 from .flavour_checks import FlavourCheck, covariance, diagonal_reduction, reference_mismatch
-from .functional import LocalFunctional
+from .functional import Density, LocalFunctional
+from .laurent import Readout
 from .loopdata import ResolvedLoopData, localise, recorded
+from .loops import OneLoopBackend
 from .matching import (
     BREAKING,
     POLE,
@@ -108,48 +245,143 @@ from .matching import (
     beta_functions,
     feynman_gauge,
     match_breaking,
+    match_local,
+    match_remainder,
     match_singular,
     pole_identity,
+    quadratic_by_pole_order,
 )
-from .orders import OrderResult, counterterm_model, loop_factor, update_store
-from .output import WriterOptions, mass_basis, tree_model
+from .orders import (
+    ClassCoverageError,
+    OrderResult,
+    StructuralZero,
+    check_class_coverage,
+    check_insertable,
+    check_prefix,
+    counterterm_model,
+    fit_keys,
+    loop_factor,
+    tree_classes,
+    tree_series,
+    update_store,
+)
+from .output import WriterOptions, insertion_model, mass_basis, tree_model
 from .parametric import Polynomial
+from .quadratic import quadratic_pieces
 from .spec import Model, builtin_model, load_model
 from .st_solve import AnomalyError, ExistenceError, solve_restoring, standard_normalisation
-from .store import OrderStore, Role, StoreEntry, tree_store
+from .store import LaurentKey, OrderStore, Role, StoreEntry, tree_store
 
-__all__ = ["ORDER_DATA", "Check", "OrderNotSupported", "ReferenceRun", "RunOptions", "RunOptionsError", "RunReport",
-           "RunResult", "Step", "flavour_checks", "missing_for_order", "renormalise", "resolve_model"]
+__all__ = [
+    "ADDED_LOOP_BACKENDS",
+    "LOOP_BACKENDS",
+    "LOOP_BACKEND_MODULES",
+    "LOOP_BACKEND_NAMES",
+    "LOOP_WORDS",
+    "MANIFEST",
+    "MAX_ORDER",
+    "ORDER_DATA",
+    "BackendCapabilityError",
+    "Check",
+    "ClassRefused",
+    "ClassSelection",
+    "IncompleteClassSelection",
+    "LoopBackendFactory",
+    "ManifestMismatch",
+    "OrderNotSupported",
+    "OrderSelection",
+    "ReferenceRun",
+    "RunOptions",
+    "RunOptionsError",
+    "RunReport",
+    "RunResult",
+    "Step",
+    "TranscendentalTreeSide",
+    "add_loop_backend",
+    "check_capabilities",
+    "check_coverage",
+    "flavour_checks",
+    "forest_classes",
+    "load_selection",
+    "loop_backend_factory",
+    "missing_for_order",
+    "register_loop_backend",
+    "renormalise",
+    "resolve_model",
+    "run_from_store",
+]
 
 
-ORDER_DATA = ("per order l: C with deltaS^(l) = (1/(16 pi^2))^l C / eps (from the ghost-number-0 poles) and X_l in "
-              "units of (1/(16 pi^2))^l (from P N1 of the ghost-number-1 classes), as canonical Symbolica strings of "
-              "their densities: LocalFunctional(model.fields, Expression.parse(s), _canonical=True)")
+ORDER_DATA = (
+    "per order l: C with deltaS^(l) = (1/(16 pi^2))^l C / eps (from the ghost-number-0 poles) and X_l in "
+    "units of (1/(16 pi^2))^l (from P N1 of the ghost-number-1 classes), as canonical Symbolica strings of "
+    "their densities: LocalFunctional(model.fields, Expression.parse(s), _canonical=True)"
+)
+
+MANIFEST = "run_manifest.json"
+"""The file name of the run manifest (module docstring, 'Manifest, resume, start store')."""
+
+MAX_ORDER = 4
+"""The highest loop order the loop runs (the interfaces are designed for ``l = 4``; BRIEF, PI decision of
+2026-11-29 15:50 UTC); any higher order is refused before any computation."""
+
+LOOP_WORDS = {1: "one-loop", 2: "two-loop", 3: "three-loop", 4: "four-loop", 5: "five-loop"}
+"""The loop count of an order, as the refusals name it."""
 
 
 class OrderNotSupported(NotImplementedError):
-    """The target order needs pieces that are not implemented (:func:`missing_for_order`)."""
+    """The target order needs pieces that are not available (:func:`missing_for_order`, the back-end's
+    capabilities)."""
+
+
+class BackendCapabilityError(OrderNotSupported):
+    """The loop back-end does not reach the order, the bookkeeping or the exactness the run asks for (module
+    docstring, 'Refusals'); the message names the loop count."""
 
 
 class RunOptionsError(ValueError):
     """The options cannot apply to the model (raised before any computation)."""
 
 
+class ManifestMismatch(RunOptionsError):
+    """``--resume`` in a directory whose manifest describes another run (raised before any computation)."""
+
+
+class IncompleteClassSelection(RuntimeError):
+    """A step that needs every class of a fit with an order-``l`` graph meets a class the selection does not hold
+    (``missing``: the classes). A missing class is never a zero."""
+
+    def __init__(self, message: str, missing: Sequence[tuple[str, ...]] = ()) -> None:
+        super().__init__(message)
+        self.missing = [tuple(c) for c in missing]
+
+
+class TranscendentalTreeSide(OrderNotSupported):
+    """``deltaS^(l)`` of an order ``l >= 3`` has a transcendental part (``zeta3``, ...): the tree side of the order
+    identities, ``X_l`` and the remainders of this loop are rational (module docstring, 'Refusals'); raised at the
+    step ``poles``, never dropped."""
+
+
+class ClassRefused(RuntimeError):
+    """The loop back-end refused a graph of a selected class (``refused``: ``{class: "ErrorName: message"}``): those
+    classes have no class sum, and the loop stops."""
+
+    def __init__(self, message: str, refused: Mapping[tuple[str, ...], str]) -> None:
+        super().__init__(message)
+        self.refused = {tuple(c): r for c, r in refused.items()}
+
+
 def missing_for_order(order: int) -> list[str]:
-    """What the order loop lacks at loop order ``order`` (empty for ``order = 1``)."""
-    if order <= 1:
+    """What the order loop lacks at loop order ``order`` for every back-end: nothing for ``1 <= order <=``
+    :data:`MAX_ORDER` (an order is then refused by the chosen back-end's capabilities only,
+    :func:`check_capabilities`), the reason for a higher order."""
+    if order < 1:
+        raise ValueError(f"the loop order is >= 1, got {order}")
+    if order <= MAX_ORDER:
         return []
     return [
-        ("a loop back-end for L >= 2 loops (OneLoopBackend refuses L != 1; the LoopBackend interface and the "
-         "l-loop graph enumeration with counterterm insertions exist)"),
-        ("the subtraction of subdivergences (forest of divergent subgraphs, loops.divergent_subgraphs, and the "
-         "R-bar operation are not applied)"),
-        ("the readout of graphs with L < l loops (counterterm insertions) in units (i/(16 pi^2))^l and of the "
-         "general Laurent coefficients c[r, k] (ResolvedLoopData and LoopData read N0 = c[0, 1], N1 = c[1, 1])"),
-        ("the quadratic Slavnov-Taylor pieces [S_q(C)]^(L) of the order-l breaking Delta^[l] (not built into the "
-         "store)"),
-        ("the bookkeeping-B remainder hatDelta^(L) on every class (matching.match_remainder exists, is run on "
-         "request only and was validated on two classes)"),
+        f"orders above {MAX_ORDER}: the order loop, its store keys, windows and back-end requests are designed and "
+        f"tested up to l = {MAX_ORDER} ({LOOP_WORDS.get(order, f'{order}-loop')} graphs are not planned)"
     ]
 
 
@@ -168,7 +400,32 @@ class RunOptions:
     also write the models in the mass-basis parametrisation of the flavour matrices (models with flavour matrices
     only); ``reference``: the output directory of a finished run of the same specification with one generation
     (its ``run_report.json`` names the model), against which the results are checked on diagonal flavour matrices
-    (module docstring, 'Flavour')."""
+    (module docstring, 'Flavour'); ``loop_backend``: the name of the loop back-end, one of
+    :data:`LOOP_BACKEND_NAMES` with a registered back-end or a name added by :func:`add_loop_backend` (module
+    docstring, 'Loop back-ends'); ``gammaloop``: the GammaLoop command-line binary of the back-end ``"gammaloop"``
+    (refused with any other back-end).
+
+    The order loop (module docstring): ``target``: the target order ``T >= order`` (default ``order``): the B*
+    remainders of every order ``l < T`` are written to the depth ``T - l``; ``bookkeeping``: ``"B"`` (B*, the
+    default) or ``"A"`` (needs a back-end with exact finite parts at ``l >= 2``); ``classes``: the class selection of
+    the orders ``l >= 2`` (``"all"``, a JSON file, a mapping or a :class:`ClassSelection`; required for every such
+    order); ``coefficient_parameters``: the internal-parameter form of the written models (default: on when ``T >
+    1`` or ``order >= 2``); ``start_store``: an order store of an earlier run to start from; ``resume``: continue
+    the run of the manifest in ``output``; ``structural``: zero-by-structure records of ``E<L>``
+    (:class:`~hepkit_renorm.orders.StructuralZero`, C10 (a')), passed to the checks and recorded in the manifest;
+    ``fixed``: parameter values fixed in every order step (default: Feynman gauge); ``basis``: the basis of the
+    fits of an order ``l >= 2``, ``basis(ctx, ghost_number, classes)`` (default: the all-order basis restricted to
+    the classes; a model without one, such as a toy, passes its own); ``lp_check``: at ``l = 1`` with ``T > 1`` also
+    compute eq:m-LP, against which ``hatDelta1[0]`` is checked; ``families``: the vertex families of the graphs of an
+    order ``l >= 2``, ``families(model, store, l, bookkeeping)`` (default
+    :func:`~hepkit_renorm.diagrams.store_families` in the forest form; a toy whose couplings the parameter space
+    cannot grade passes its own); ``fit_dimensions``: the fingerprint dimensions of the per-key and per-class fits
+    (:func:`~hepkit_renorm.orders.fit_keys`, :func:`~hepkit_renorm.matching.match_local`, at ``l = 1`` the eq:m-LP fit
+    :func:`~hepkit_renorm.matching.match_remainder`, at ``l >= 2`` :func:`~hepkit_renorm.matching.match_singular`;
+    default :data:`~hepkit_renorm.matching.FIT_DIMENSIONS`, ``(6, 8)`` for eq:m-LP), each
+    fit verified in them and two dimensions above the highest, or in ``fit_check_dimension`` when given (both recorded
+    in the manifest; the one-loop back-end evaluates a ghost-number-1 graph in ``D = 8`` many times slower than in
+    ``D = 6``)."""
 
     output: Path | str = "renormalised"
     order: int = 1
@@ -184,9 +441,309 @@ class RunOptions:
     name: str | None = None
     mass_basis: bool = False
     reference: Path | str | None = None
+    loop_backend: str = "python"
+    gammaloop: Path | str | None = None
     log: Callable[[str], None] | None = None
+    target: int | None = None
+    bookkeeping: str = "B"
+    classes: Any = None
+    coefficient_parameters: bool | None = None
+    start_store: Path | str | None = None
+    resume: bool = False
+    structural: Sequence[StructuralZero] = ()
+    fixed: Mapping[str, Any] | None = None
+    basis: Callable[[OrderContext, int, list[tuple[str, ...]]], Any] | None = None
+    lp_check: bool = True
+    families: Callable[[Model, OrderStore, int, str], Sequence] | None = None
+    fit_dimensions: tuple[int, ...] | None = None
+    fit_check_dimension: int | None = None
 
 
+# ---------------------------------------------------------------------------------------------- loop back-ends
+LoopBackendFactory = Callable[[Model, OrderStore, int, "RunOptions"], LoopBackend]
+"""Builds the loop back-end of order ``l``: ``factory(model, store, l, options)`` (module docstring, 'Loop
+back-ends'); may declare its back-ends' capabilities as its attribute ``capabilities``."""
+
+LOOP_BACKEND_NAMES = ("python", "gammaloop")
+"""The names a run may give as ``RunOptions.loop_backend`` on the command line (the choices of
+``--loop-backend``)."""
+
+
+def _python_backend(model: Model, store: OrderStore, order: int, options: RunOptions) -> LoopBackend:
+    return OneLoopBackend()
+
+
+_python_backend.capabilities = OneLoopBackend.capabilities  # type: ignore[attr-defined]
+
+LOOP_BACKENDS: dict[str, LoopBackendFactory] = {"python": _python_backend}
+"""The registered back-ends by name (:func:`register_loop_backend`); a name of :data:`LOOP_BACKEND_NAMES` without an
+entry here is refused unless its module (:data:`LOOP_BACKEND_MODULES`) registers one when imported."""
+
+LOOP_BACKEND_MODULES: dict[str, str | None] = {"python": None, "gammaloop": "hepkit_renorm.gammaloop_backend"}
+"""The module of each name that registers its back-end on import (:func:`register_loop_backend` at module level);
+:func:`loop_backend_factory` imports it when the name is not registered yet and the module exists (``None``: the
+driver registers the back-end itself)."""
+
+ADDED_LOOP_BACKENDS: dict[str, LoopBackendFactory] = {}
+"""Back-ends under names of their own that the command line does not offer (:func:`add_loop_backend`)."""
+
+_NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
+
+
+def _module_exists(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:  # a parent package is missing
+        return False
+
+
+def register_loop_backend(name: str, factory: LoopBackendFactory) -> None:
+    """Register ``factory`` under ``name``, one of :data:`LOOP_BACKEND_NAMES` that has no back-end yet (a registered
+    back-end is never replaced silently: :class:`ValueError`)."""
+    if name not in LOOP_BACKEND_NAMES:
+        raise ValueError(f"unknown loop back-end name {name!r}; the names are {list(LOOP_BACKEND_NAMES)}")
+    if name in LOOP_BACKENDS:
+        raise ValueError(f"a loop back-end is already registered under {name!r}")
+    LOOP_BACKENDS[name] = factory
+
+
+def add_loop_backend(name: str, factory: LoopBackendFactory) -> None:
+    """Add ``factory`` under a name of its own (lowercase letters, digits, ``_``), outside :data:`LOOP_BACKEND_NAMES`:
+    a back-end the command line does not offer, named by that name in the run report and the manifest (module
+    docstring, 'Loop back-ends'). A name of :data:`LOOP_BACKEND_NAMES` or one already added is refused
+    (:class:`ValueError`)."""
+    if not isinstance(name, str) or not _NAME.match(name):
+        raise ValueError(f"a loop back-end name is lowercase letters, digits and '_', got {name!r}")
+    if name in LOOP_BACKEND_NAMES:
+        raise ValueError(
+            f"{name!r} is a name of the command line ({list(LOOP_BACKEND_NAMES)}): register_loop_backend registers it"
+        )
+    if name in ADDED_LOOP_BACKENDS:
+        raise ValueError(f"a loop back-end is already added under {name!r}")
+    ADDED_LOOP_BACKENDS[name] = factory
+
+
+def loop_backend_factory(options: RunOptions) -> LoopBackendFactory:
+    """The factory of ``options.loop_backend``, importing the name's module (:data:`LOOP_BACKEND_MODULES`) first when
+    the name is not registered and the module exists; :class:`RunOptionsError` for an unknown name, a name without a
+    registered back-end after that, or ``options.gammaloop`` with a back-end other than ``"gammaloop"``."""
+    name = options.loop_backend
+    if name in ADDED_LOOP_BACKENDS:
+        if options.gammaloop is not None:
+            raise RunOptionsError(
+                f"a GammaLoop binary ({options.gammaloop}) is given, but the loop back-end is {name!r}; "
+                "it applies to the back-end 'gammaloop' only"
+            )
+        return ADDED_LOOP_BACKENDS[name]
+    if name not in LOOP_BACKEND_NAMES:
+        added = f" (added: {sorted(ADDED_LOOP_BACKENDS)})" if ADDED_LOOP_BACKENDS else ""
+        raise RunOptionsError(f"unknown loop back-end {name!r}; the names are {list(LOOP_BACKEND_NAMES)}{added}")
+    module = LOOP_BACKEND_MODULES.get(name)
+    if name not in LOOP_BACKENDS and module is not None and _module_exists(module):
+        importlib.import_module(module)  # registers the back-end; an error inside the module is not masked
+        if name not in LOOP_BACKENDS:
+            raise RunOptionsError(
+                f"the loop back-end {name!r} is not available: its module {module} registered no back-end "
+                f"under that name (registered: {sorted(LOOP_BACKENDS)})"
+            )
+    if name not in LOOP_BACKENDS:
+        found = f"; module {module} not found" if module is not None else ""
+        raise RunOptionsError(
+            f"the loop back-end {name!r} is not available: no back-end is registered under that "
+            f"name (registered: {sorted(LOOP_BACKENDS)}{found})"
+        )
+    if options.gammaloop is not None and name != "gammaloop":
+        raise RunOptionsError(
+            f"a GammaLoop binary ({options.gammaloop}) is given, but the loop back-end is {name!r}; "
+            "it applies to the back-end 'gammaloop' only"
+        )
+    return LOOP_BACKENDS[name]
+
+
+def _loops(n: int) -> str:
+    return LOOP_WORDS.get(n, f"{n}-loop")
+
+
+def check_capabilities(name: str, capabilities: Capabilities, order: int, bookkeeping: str = "B") -> None:
+    """Refuse (:class:`BackendCapabilityError`) an order ``order`` that the back-end ``name`` with ``capabilities``
+    cannot serve: more loops than ``max_order`` (the message names the loop count), at ``order >= 2`` a bookkeeping
+    it does not implement, or bookkeeping A without exact finite parts."""
+    m = capabilities.max_order
+    if order > m:
+        raise BackendCapabilityError(
+            f"order {order} needs {_loops(order)} graphs: the loop back-end {name!r} reaches {_loops(m)} graphs only "
+            f"(capabilities max_order {m}); choose a loop back-end whose capabilities reach {order} loops"
+        )
+    if order >= 2 and bookkeeping == "A" and not capabilities.exact_finite:
+        raise BackendCapabilityError(
+            f"bookkeeping A at order {order} needs exact finite parts (the complete finite parts of every class, "
+            f"Readout.at_eta_eps); the loop back-end {name!r} has none (exact_finite False): use bookkeeping B"
+        )
+    if order >= 2 and bookkeeping not in capabilities.bookkeepings:
+        raise BackendCapabilityError(
+            f"bookkeeping {bookkeeping} at order {order}: the loop back-end {name!r} implements "
+            f"{sorted(capabilities.bookkeepings)} only"
+        )
+
+
+# ---------------------------------------------------------------------------------------------- class selections
+_SCOPES = ("all", "poles", "readouts")
+
+
+@dataclass(frozen=True)
+class OrderSelection:
+    """The classes of one order ``l >= 2`` (module docstring, 'Class selection'): ``classes[g]`` the resolved classes
+    of ghost number ``g`` (``None``: every class); ``through``: ``"all"``, ``"poles"`` (the loop stops after
+    ``deltaS^(l)`` and the pole identity) or ``"readouts"`` (it stops after the readouts), ``reason`` says why;
+    ``excluded``: recorded only."""
+
+    order: int
+    classes: Mapping[int, tuple[tuple[str, ...], ...] | None]
+    through: str = "all"
+    reason: str = ""
+    excluded: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ClassSelection:
+    """The class selections of the orders ``l >= 2`` of a run: ``orders[l]``; ``source``: where it was read
+    (``"all"``, a path, ``"mapping"``); ``document``: the document as read (recorded in the manifest)."""
+
+    orders: Mapping[int, OrderSelection]
+    source: str
+    document: Any
+
+    def order(self, l: int) -> OrderSelection | None:
+        return self.orders.get(l)
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(json.dumps(self.document, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _classes_of(value: Any, what: str) -> tuple[tuple[str, ...], ...] | None:
+    if value is None or value == "all":
+        return None
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise RunOptionsError(f"{what}: 'all' or a list of classes (lists of field names), got {value!r}")
+    out = []
+    for c in value:
+        if isinstance(c, str) or not isinstance(c, Sequence) or not c or not all(isinstance(x, str) for x in c):
+            raise RunOptionsError(f"{what}: a class is a non-empty list of field names, got {c!r}")
+        out.append(tuple(c))
+    return tuple(out)
+
+
+def _order_selection(order: int, doc: Mapping) -> OrderSelection:
+    unknown = set(doc) - {"order", "ghost_number_0", "ghost_number_1", "through", "reason", "excluded"}
+    if unknown:
+        raise RunOptionsError(f"class selection of order {order}: unknown keys {sorted(unknown)}")
+    through = doc.get("through", "all")
+    if through not in _SCOPES:
+        raise RunOptionsError(f"class selection of order {order}: 'through' is one of {list(_SCOPES)}, got {through!r}")
+    if through != "all" and not doc.get("reason"):
+        raise RunOptionsError(f"class selection of order {order}: a scope {through!r} needs its 'reason'")
+    for g in (0, 1):
+        if f"ghost_number_{g}" not in doc:
+            raise RunOptionsError(
+                f"class selection of order {order}: 'ghost_number_{g}' is missing ('all' or a list; [] for none): "
+                "a selection is explicit, never a default"
+            )
+    return OrderSelection(
+        order,
+        {g: _classes_of(doc[f"ghost_number_{g}"], f"order {order}, ghost number {g}") for g in (0, 1)},
+        through,
+        str(doc.get("reason", "")),
+        dict(doc.get("excluded", {})),
+    )
+
+
+def load_selection(spec: Any, orders: Sequence[int]) -> ClassSelection | None:
+    """The class selection of ``RunOptions.classes`` for the orders ``orders`` (``l >= 2``; module docstring, 'Class
+    selection'): ``"all"``, a path of a JSON document, a mapping or a :class:`ClassSelection`. ``None`` when ``spec``
+    is ``None``. Every order of ``orders`` must be covered (:class:`RunOptionsError`)."""
+    if spec is None:
+        return None
+    if isinstance(spec, ClassSelection):
+        sel = spec
+    elif isinstance(spec, str) and spec == "all":
+        doc = {"orders": {str(l): {"ghost_number_0": "all", "ghost_number_1": "all"} for l in orders}}
+        sel = _selection_from(doc, "all")
+    elif isinstance(spec, Mapping):
+        sel = _selection_from(dict(spec), "mapping")
+    else:
+        path = Path(spec)
+        if not path.is_file():
+            raise RunOptionsError(f"the class selection {spec!r} is neither 'all' nor a file")
+        try:
+            doc = json.loads(path.read_text())
+        except json.JSONDecodeError as exc:
+            raise RunOptionsError(f"the class selection {path} is not JSON: {exc}") from exc
+        sel = _selection_from(doc, str(path))
+    missing = [l for l in orders if sel.order(l) is None]
+    if missing:
+        raise RunOptionsError(f"the class selection ({sel.source}) has no entry for the order(s) {missing}")
+    return sel
+
+
+def _selection_from(doc: Any, source: str) -> ClassSelection:
+    if not isinstance(doc, Mapping):
+        raise RunOptionsError(f"the class selection ({source}) is a JSON object, got {type(doc).__name__}")
+    if "orders" in doc:
+        if set(doc) - {"orders"}:
+            raise RunOptionsError(f"the class selection ({source}): with 'orders' no other top-level key")
+        per = {}
+        for key, sub in doc["orders"].items():
+            l = int(key)
+            if l < 2:
+                raise RunOptionsError(f"the class selection ({source}): order 1 always runs on every class")
+            per[l] = _order_selection(l, sub)
+        return ClassSelection(per, source, doc)
+    if "order" not in doc:
+        raise RunOptionsError(f"the class selection ({source}) names its order ('order') or holds 'orders'")
+    l = int(doc["order"])
+    if l < 2:
+        raise RunOptionsError(f"the class selection ({source}): order 1 always runs on every class")
+    return ClassSelection({l: _order_selection(l, doc)}, source, doc)
+
+
+def _universe(model: Model, g: int) -> list[tuple[str, ...]]:
+    return [tuple(c.fields) for c in leg_classes(model, g, physical=False)]
+
+
+def _resolve_selection(model: Model, sel: OrderSelection) -> dict[int, list[tuple[str, ...]]]:
+    """``{g: classes}`` of an order selection, each class the model's class with the same field multiset
+    (:class:`RunOptionsError` for an unknown class, one of another ghost number, or a duplicate)."""
+    out: dict[int, list[tuple[str, ...]]] = {}
+    for g in (0, 1):
+        universe = _universe(model, g)
+        listed = sel.classes.get(g)
+        if listed is None:
+            out[g] = universe
+            continue
+        by_multiset = {tuple(sorted(c)): c for c in universe}
+        resolved: list[tuple[str, ...]] = []
+        for c in listed:
+            match = by_multiset.get(tuple(sorted(c)))
+            if match is None:
+                try:
+                    why = f"ghost number {sum(model.fields[x].ghost_number for x in c)}, not {g}"
+                except KeyError:
+                    why = "unknown field"
+                if why.endswith(f"{g}, not {g}"):
+                    why = "not a class of the model's list"
+                raise RunOptionsError(
+                    f"class selection of order {sel.order}, ghost number {g}: {list(c)} is refused ({why}; the "
+                    "classes are those of leg_classes(model, g, physical=False))"
+                )
+            if match in resolved:
+                raise RunOptionsError(f"class selection of order {sel.order}: {list(c)} is listed twice")
+            resolved.append(match)
+        out[g] = resolved
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- report
 @dataclass
 class Check:
     """One check: ``passed`` with a short ``detail`` (numbers compared, counts)."""
@@ -227,19 +784,34 @@ class RunReport:
         return self.status == "done" and all(c.passed for c in self.checks)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"model": self.model, "order": self.order, "status": self.status, "error": self.error,
-                "all_checks_passed": self.passed, "options": self.options, "environment": self.environment,
-                "outputs": self.outputs, "steps": [asdict(s) for s in self.steps],
-                "checks": [asdict(c) for c in self.checks], "results": self.results}
+        return {
+            "model": self.model,
+            "order": self.order,
+            "status": self.status,
+            "error": self.error,
+            "all_checks_passed": self.passed,
+            "options": self.options,
+            "environment": self.environment,
+            "outputs": self.outputs,
+            "steps": [asdict(s) for s in self.steps],
+            "checks": [asdict(c) for c in self.checks],
+            "results": self.results,
+        }
 
     def text(self) -> str:
         """A readable summary (the JSON report holds everything)."""
-        lines = [f"hepkit_renorm run report: model {self.model}, target order {self.order}",
-                 f"status: {self.status}" + (f" ({self.error})" if self.error else ""),
-                 f"checks: {sum(c.passed for c in self.checks)} of {len(self.checks)} passed", "", "steps:"]
+        lines = [
+            f"hepkit_renorm run report: model {self.model}, target order {self.order}",
+            f"status: {self.status}" + (f" ({self.error})" if self.error else ""),
+            f"checks: {sum(c.passed for c in self.checks)} of {len(self.checks)} passed",
+            "",
+            "steps:",
+        ]
         for s in self.steps:
-            lines.append(f"  [l={s.order}] {s.name:<16} {s.seconds:9.1f} s  " +
-                         ", ".join(f"{k}={v}" for k, v in s.summary.items() if not isinstance(v, (dict, list))))
+            lines.append(
+                f"  [l={s.order}] {s.name:<16} {s.seconds:9.1f} s  "
+                + ", ".join(f"{k}={v}" for k, v in s.summary.items() if not isinstance(v, (dict, list)))
+            )
         lines += ["", "checks:"]
         for c in self.checks:
             lines.append(f"  [{'PASS' if c.passed else 'FAIL'}] [l={c.order}] {c.name}: {c.detail}")
@@ -250,10 +822,14 @@ class RunReport:
     def summary(self) -> str:
         """The results of every order alone (constants, beta functions, anomalous dimensions, evanescent and
         restoring coefficients with their operators, existence conditions)."""
-        head = [f"hepkit_renorm results: model {self.model}, target order {self.order}, status {self.status}",
-                f"checks: {sum(c.passed for c in self.checks)} of {len(self.checks)} passed (run_report.txt)",
-                ("flavour tensors: sum over the structures W of coefficient x W ('1' the trivial structure; "
-                 "[w]_(i,j) a matrix word from start leg i to end leg j, Tr(w) a trace)")]
+        head = [
+            f"hepkit_renorm results: model {self.model}, target order {self.order}, status {self.status}",
+            f"checks: {sum(c.passed for c in self.checks)} of {len(self.checks)} passed (run_report.txt)",
+            (
+                "flavour tensors: sum over the structures W of coefficient x W ('1' the trivial structure; "
+                "[w]_(i,j) a matrix word from start leg i to end leg j, Tr(w) a trace)"
+            ),
+        ]
         return "\n".join(head + self._results_lines()) + "\n"
 
     def _results_lines(self) -> list[str]:
@@ -262,12 +838,14 @@ class RunReport:
             if not isinstance(res, dict):
                 continue
             lines += ["", f"results of order {l_key}:"]
-            for title, key in (("renormalisation constants (units (1/(16 pi^2))^l / eps)", "constants"),
-                               ("beta functions (units (1/(16 pi^2))^l)", "beta"),
-                               ("anomalous dimensions (units (1/(16 pi^2))^l)", "gamma"),
-                               ("evanescent counterterm coefficients [b_d-closed]", "evanescent"),
-                               ("restoring counterterm r_alpha (non-zero)", "restoring"),
-                               ("existence conditions", "existence")):
+            for title, key in (
+                ("renormalisation constants (units (1/(16 pi^2))^l / eps)", "constants"),
+                ("beta functions (units (1/(16 pi^2))^l)", "beta"),
+                ("anomalous dimensions (units (1/(16 pi^2))^l)", "gamma"),
+                ("evanescent counterterm coefficients [b_d-closed]", "evanescent"),
+                ("restoring counterterm r_alpha (non-zero)", "restoring"),
+                ("existence conditions", "existence"),
+            ):
                 block = res.get(key)
                 if not block:
                     continue
@@ -281,6 +859,8 @@ class RunReport:
                     lines += [f"      {k} = {v}" for k, v in operators.items()]
             if "breaking" in res:
                 lines.append(f"  breaking X_l: {res['breaking'].get('nonzero', '?')} non-zero components on N")
+            if "readouts" in res:
+                lines.append(f"  readouts of {len(res['readouts'])} selected classes (<name>_order<l>_classes.json)")
         return lines
 
     def write(self, directory: Path) -> None:
@@ -300,7 +880,8 @@ def _result_lines(key, value) -> list[str]:
 
 @dataclass
 class RunResult:
-    """The outcome: the model, the order store, the results of every order, the written model and the report."""
+    """The outcome: the model, the order store, the results of every order, the written model and the report
+    (``status`` ``done`` or ``partial``; ``manifest`` the run manifest)."""
 
     model: Model
     brst: BRST
@@ -310,6 +891,8 @@ class RunResult:
     written: object
     report: RunReport
     loop_data: list[ResolvedLoopData]
+    manifest: dict[str, Any] = field(default_factory=dict)
+    readouts: dict[int, dict] = field(default_factory=dict)
 
 
 def resolve_model(spec: Model | str | os.PathLike) -> Model:
@@ -327,13 +910,25 @@ def _expr(ctx: OrderContext, poly: Polynomial) -> str:
     return str(ctx.space.expression(poly)) if poly else "0"
 
 
-def _unit(entry: StoreEntry, k: int) -> LocalFunctional:
-    """The Laurent coefficient ``k`` of a store entry without its loop factor ``(1/(16 pi^2))^L``."""
+def _unit(entry: StoreEntry, k: LaurentKey) -> LocalFunctional:
+    """The Laurent coefficient ``k = (r, e)`` of a store entry without its loop factor ``(1/(16 pi^2))^L``."""
     return LocalFunctional.integrate(entry.coefficient(k).scale(loop_factor(-entry.loop_order)))
 
 
 def _class_name(c) -> str:
     return " ".join(c)
+
+
+def _on_class(model: Model, f: LocalFunctional, cls: Sequence[str]) -> LocalFunctional:
+    """The part of ``f`` on the leg class ``cls`` (any field order)."""
+    want = sorted(cls)
+    return LocalFunctional.integrate(
+        Density.from_monomials(model.fields, [m for m in f.monomials() if sorted(m.fields()) == want])
+    )
+
+
+def _canonical(f: LocalFunctional) -> str:
+    return f.expr.to_canonical_string() if not f.is_zero() else "0"
 
 
 def _tensors(ctx: OrderContext, tensors: dict[str, dict[str, Polynomial]], flavour: bool) -> dict[str, Any]:
@@ -345,8 +940,17 @@ def _tensors(ctx: OrderContext, tensors: dict[str, dict[str, Polynomial]], flavo
 
 
 def _check_detail(check: FlavourCheck, what: str) -> str:
-    return (f"{check.classes} classes ({check.nonzero} non-zero) {what}"
-            + (f"; failed: {[_class_name(c) for c in check.failed]}" if check.failed else ""))
+    return f"{check.classes} classes ({check.nonzero} non-zero) {what}" + (
+        f"; failed: {[_class_name(c) for c in check.failed]}" if check.failed else ""
+    )
+
+
+def _digest_text(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _utc() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 @dataclass
@@ -372,8 +976,9 @@ class ReferenceRun:
         ref = resolve_model(report["model"])
         mismatch = reference_mismatch(model, ref)
         if mismatch:
-            raise RunOptionsError(f"the reference run in {d} is not the one-generation run of {model.name}: "
-                                  + "; ".join(mismatch))
+            raise RunOptionsError(
+                f"the reference run in {d} is not the one-generation run of {model.name}: " + "; ".join(mismatch)
+            )
         outputs = report.get("outputs", {})
         store = d / Path(outputs.get("store", f"{ref.name}_store.json")).name
         data = d / Path(outputs.get("order_data", f"{ref.name}_order_data.json")).name
@@ -396,9 +1001,16 @@ class ReferenceRun:
         return LocalFunctional(self.model.fields, Expression.parse(doc["X"]), _canonical=True)
 
 
-def flavour_checks(model: Model, store: OrderStore, order: int, breaking: LocalFunctional,
-                   reference: ReferenceRun | None = None, *, seed: int = 0, dimensions: tuple[int, ...] = (4, 6)
-                   ) -> tuple[list[Check], dict[str, Any]]:
+def flavour_checks(
+    model: Model,
+    store: OrderStore,
+    order: int,
+    breaking: LocalFunctional,
+    reference: ReferenceRun | None = None,
+    *,
+    seed: int = 0,
+    dimensions: tuple[int, ...] = (4, 6),
+) -> tuple[list[Check], dict[str, Any]]:
     """The model-independent flavour checks of order ``order`` (module docstring, 'Flavour'), exact fingerprints in
     each dimension of ``dimensions``:
 
@@ -416,46 +1028,326 @@ def flavour_checks(model: Model, store: OrderStore, order: int, breaking: LocalF
     entries = [(e.name, _unit(e, k)) for e in store if e.loop_order == order for k in sorted(e.laurent)]
     for name, f in entries + [(f"X{order}", breaking)]:
         cov = [covariance(model, f, dimension=D, seed=seed + 3) for D in dimensions]
-        checks.append(Check(f"spurion covariance of {name}", all(c.passed for c in cov) and any(c.nonzero for c in cov),
-                            "; ".join(_check_detail(c, f"in D = {D}") for c, D in zip(cov, dimensions))
-                            + "; random GL(N_f) rotation of every flavoured multiplet, matrices as spurions", order))
+        checks.append(
+            Check(
+                f"spurion covariance of {name}",
+                all(c.passed for c in cov) and any(c.nonzero for c in cov),
+                "; ".join(_check_detail(c, f"in D = {D}") for c, D in zip(cov, dimensions))
+                + "; random GL(N_f) rotation of every flavoured multiplet, matrices as spurions",
+                order,
+            )
+        )
         summary[f"covariance {name}"] = [asdict(c) for c in cov]
     if reference is None:
         return checks, summary
     rng = np.random.default_rng(seed + 11)
     fixed = feynman_gauge(model)
-    scalars = {n: fixed.get(n, int(rng.integers(2, 1000))) for n in
-               [f.coupling for f in model.factors.values()] + list(model.parameters) if not model.is_matrix(n)}
+    scalars = {
+        n: fixed.get(n, int(rng.integers(2, 1000)))
+        for n in [f.coupling for f in model.factors.values()] + list(model.parameters)
+        if not model.is_matrix(n)
+    }
     nf, matrices = model.generations, list(model.flavour_matrices)
-    families = {"one family": [{y: int(rng.integers(2, 1000)) if k == 0 else 0 for y in matrices} for k in range(nf)],
-                f"{nf} families": [{y: int(rng.integers(2, 1000)) for y in matrices} for _ in range(nf)]}
-    strict = {f"DeltaS{order}", f"bd_DeltaS{order}", f"X{order}"}     # orders.order_entries names
+    families = {
+        "one family": [{y: int(rng.integers(2, 1000)) if k == 0 else 0 for y in matrices} for k in range(nf)],
+        f"{nf} families": [{y: int(rng.integers(2, 1000)) for y in matrices} for _ in range(nf)],
+    }
+    strict = {f"DeltaS{order}", f"bd_DeltaS{order}", f"X{order}"}  # orders.order_entries names
     names = {e.name for e in reference.store}
-    items = [(e.name, _unit(e, k), _unit(reference.store.entry(e.name), k)) for e in store
-             if e.loop_order in (0, order) and e.name in names for k in sorted(e.laurent)]
+    items = [
+        (e.name, _unit(e, k), _unit(reference.store.entry(e.name), k))
+        for e in store
+        if e.loop_order in (0, order) and e.name in names
+        for k in sorted(e.laurent)
+    ]
     items.append((f"X{order}", breaking, reference.breaking(order)))
     for name, f, f1 in items:
         mode = "sum" if name in strict else "flavour"
-        red = {(D, what): diagonal_reduction(model, reference.model, f, f1, scalars, fams, bosonic=mode, dimension=D,
-                                             seed=seed)
-               for D in dimensions for what, fams in families.items()}
-        checks.append(Check(
-            f"{name} on diagonal matrices = sum over the families of the one-generation result",
-            all(c.passed for c in red.values()),
-            ("classes without flavoured legs in full" if mode == "sum" else
-             "classes without flavoured legs in their flavour-dependent part") + "; "
-            + "; ".join(_check_detail(c, f"(D = {D}, {what})") for (D, what), c in red.items())
-            + f"; reference {reference.model.name} in {reference.directory}", order))
+        red = {
+            (D, what): diagonal_reduction(
+                model, reference.model, f, f1, scalars, fams, bosonic=mode, dimension=D, seed=seed
+            )
+            for D in dimensions
+            for what, fams in families.items()
+        }
+        checks.append(
+            Check(
+                f"{name} on diagonal matrices = sum over the families of the one-generation result",
+                all(c.passed for c in red.values()),
+                (
+                    "classes without flavoured legs in full"
+                    if mode == "sum"
+                    else "classes without flavoured legs in their flavour-dependent part"
+                )
+                + "; "
+                + "; ".join(_check_detail(c, f"(D = {D}, {what})") for (D, what), c in red.items())
+                + f"; reference {reference.model.name} in {reference.directory}",
+                order,
+            )
+        )
         summary[f"reduction {name}"] = {f"D={D}, {what}": asdict(c) for (D, what), c in red.items()}
     return checks, summary
 
 
+# ---------------------------------------------------------------------------------------------- class coverage
+def forest_classes(model: Model, computer: ClassComputer) -> dict[int, list[tuple[str, ...]]]:
+    """``F^g_l`` (C10 (1), GB 2.9): the classes of ``leg_classes(model, g, physical=False)``, ``g = 0, 1``, with at
+    least one graph of the order of ``computer`` (its graph enumeration; nothing is evaluated)."""
+    return {g: [c for c in _universe(model, g) if computer.records(c)[1]] for g in (0, 1)}
+
+
+_NOT_A_STORED_LEG = ("antighost", "auxiliary")
+
+
+def _storable(model: Model, cls: Sequence[str]) -> bool:
+    """A class a B* entry records (the rule of :class:`~hepkit_renorm.orders.KeyFits`: at least two legs, no
+    antighost or auxiliary leg; GB 2.2)."""
+    return len(cls) >= 2 and not any(model.fields[x].kind in _NOT_A_STORED_LEG for x in cls)
+
+
+def check_coverage(
+    store: OrderStore,
+    model: Model,
+    brst: BRST,
+    *,
+    forest: Mapping[int, Mapping[int, Sequence[tuple[str, ...]]]],
+    tree: Mapping[int, Sequence[tuple[str, ...]]],
+    trees: Mapping[int, Mapping[int, LocalFunctional]],
+    structural: Sequence[StructuralZero] = (),
+) -> dict[str, Any]:
+    """Step 10b of the order loop (module docstring): C10 (:func:`~hepkit_renorm.orders.check_class_coverage`) on
+    ``store`` for every order ``L`` below its target, with ``forest[L][g]`` = ``F^g_L`` (:func:`forest_classes`),
+    ``tree[L]`` = ``T_L`` (:func:`~hepkit_renorm.orders.tree_classes`) and ``trees[L]`` the tree side of order ``L``
+    (:func:`~hepkit_renorm.orders.tree_series`, the functional the order step used), so that the tree part is checked
+    on every stored class (C10 (b)), and the ghost equation (C10 (c)).
+
+    A B* entry records only classes with at least two legs and no antighost or auxiliary leg
+    (:class:`~hepkit_renorm.orders.KeyFits`, GB 2.2), so ``F^g_L`` is compared on those; a class of ``F^g_L`` outside
+    them (a one-leg class such as the ghost tadpole ``(gh_X,)``) is listed in the result and must carry no part of
+    any B* entry of order ``L`` (``E<L>``, ``hatDelta<L>``; the fits ran on it, so a non-zero part there would be a
+    vertex no record names). Raises :class:`~hepkit_renorm.orders.ClassCoverageError`; returns the counts of the sets
+    and the classes not storable."""
+    storable: dict[int, dict[int, list[tuple[str, ...]]]] = {}
+    outside: dict[int, dict[int, list[tuple[str, ...]]]] = {}
+    tree_storable = {L: [tuple(c) for c in cs if _storable(model, c)] for L, cs in tree.items()}
+    for L in sorted(set(forest) | set(tree)):
+        per = forest.get(L, {})
+        storable[L] = {g: [tuple(c) for c in cs if _storable(model, c)] for g, cs in per.items()}
+        outside[L] = {g: [tuple(c) for c in cs if not _storable(model, c)] for g, cs in per.items()}
+        outside[L]["tree"] = [tuple(c) for c in tree.get(L, ()) if not _storable(model, c)]
+        keys = {tuple(sorted(c)) for cs in outside[L].values() for c in cs}
+        for entry in store:
+            if entry.loop_order != L or entry.bookkeeping != "B" or not entry.vertex:
+                continue
+            for k, f in entry.laurent.items():
+                hit = [c for c in f.leg_classes() if tuple(sorted(c)) in keys]
+                if hit:
+                    raise ClassCoverageError(
+                        f"order {L}: {entry.name}{k} has a part on {hit}, classes of F_{L} that a B* entry records "
+                        "never (one-leg, antighost or auxiliary): a vertex no class record names"
+                    )
+    check_class_coverage(store, storable, tree_storable, model=model, brst=brst, trees=trees, structural=structural)
+    rec = store.remainder_classes
+    out: dict[str, Any] = {}
+    for L in sorted(storable):
+        out[f"F^0_{L}"] = len(storable[L].get(0, ()))
+        out[f"F^1_{L}"] = len(storable[L].get(1, ()))
+        for g in (0, 1, "tree"):
+            if outside[L].get(g):
+                name = f"T_{L}" if g == "tree" else f"F^{g}_{L}"
+                out[f"{name} not storable, no B* part"] = [list(c) for c in outside[L][g]]
+        out[f"T_{L}"] = len(tree_storable.get(L, ()))
+        out[f"recorded E{L}"] = len(rec.get(f"E{L}", ()))
+        out[f"recorded hatDelta{L}"] = len(rec.get(f"hatDelta{L}", ()))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- the plan of a run
+@dataclass
+class _Plan:
+    """What a run computes, fixed before any computation: orders ``first .. order``, the target, the selections, the
+    start store and the manifest's run block."""
+
+    order: int
+    target: int
+    first: int
+    rerun: bool
+    selection: ClassSelection | None
+    resolved: dict[int, dict[int, list[tuple[str, ...]]]]
+    start_store: OrderStore | None
+    start_text: str
+    coefficient_parameters: bool
+    run: dict[str, Any]
+
+
+def _static_checks(options: RunOptions) -> LoopBackendFactory:
+    """The checks of the options alone (module docstring, 'Refusals'), before the model is read."""
+    if not isinstance(options.order, int) or options.order < 1:
+        raise RunOptionsError(f"the order is an integer >= 1, got {options.order!r}")
+    missing = missing_for_order(options.order)
+    if missing:
+        raise OrderNotSupported(f"order {options.order} is not supported; missing: " + "; ".join(missing))
+    target = options.order if options.target is None else options.target
+    if not isinstance(target, int) or target < options.order:
+        raise RunOptionsError(f"the target order is an integer >= the order {options.order}, got {target!r}")
+    if missing_for_order(target):
+        raise OrderNotSupported(f"target {target} is not supported; missing: " + "; ".join(missing_for_order(target)))
+    if options.bookkeeping not in ("A", "B"):
+        raise RunOptionsError(f"the bookkeeping is 'A' or 'B', got {options.bookkeeping!r}")
+    if options.bookkeeping == "A" and target > options.order:
+        raise RunOptionsError(
+            f"bookkeeping A with target {target} > order {options.order}: the remainders E<L>, hatDelta<L> written "
+            "for a higher target are those of bookkeeping B*"
+        )
+    if options.resume and options.cache is False:
+        raise RunOptionsError("--resume needs the per-graph cache (it serves the graph values computed before)")
+    factory = loop_backend_factory(options)
+    caps = getattr(factory, "capabilities", None)
+    if isinstance(caps, Capabilities):
+        for l in range(options.order, 0, -1):  # the order of the run first: the refusal names its loop count
+            check_capabilities(options.loop_backend, caps, l, options.bookkeeping)
+    return factory
+
+
+def _check_structural(model: Model, records: Sequence[StructuralZero], target: int) -> None:
+    """The zero-by-structure records of a run (C10 (a'), module docstring 'Class selection'): each a
+    :class:`~hepkit_renorm.orders.StructuralZero` of an order ``1 <= L < target`` (``E<L>`` is written only there)
+    naming at least one class, every class a ghost-number-0 class of ``leg_classes(model, 0, physical=False)`` and
+    none twice. Raises :class:`RunOptionsError` before any computation. Whether the records' admission and C12
+    results hold is the caller's statement (:func:`~hepkit_renorm.orders.check_insertable` refuses a record whose
+    results are missing or failed)."""
+    ghost0 = {tuple(sorted(c)) for c in _universe(model, 0)}
+    for z in records:
+        if not isinstance(z, StructuralZero):
+            raise RunOptionsError(f"a zero-by-structure record is a StructuralZero, got {type(z).__name__}")
+        if not 1 <= z.order < target:
+            raise RunOptionsError(
+                f"zero-by-structure record of order {z.order}: E<L> is written only for 1 <= L < target {target}"
+            )
+        if not z.classes:
+            raise RunOptionsError(f"zero-by-structure record of order {z.order} names no class")
+        keys = [tuple(sorted(c)) for c in z.classes]
+        bad = [list(c) for c, k in zip(z.classes, keys) if k not in ghost0]
+        if bad:
+            raise RunOptionsError(
+                f"zero-by-structure record of order {z.order}: {bad} are not ghost-number-0 classes of "
+                "leg_classes(model, 0, physical=False) (C10 (a') records E<L> only)"
+            )
+        if len(set(keys)) != len(keys):
+            raise RunOptionsError(f"zero-by-structure record of order {z.order} lists a class twice")
+
+
+def _plan(options: RunOptions, model: Model, store: OrderStore | None = None, store_text: str = "") -> _Plan:
+    """The plan of a run on ``model`` (module docstring): start store (``options.start_store`` or ``store``, the store
+    of :func:`run_from_store`), selections, manifest run block, resume check. Raises before any computation."""
+    order = options.order
+    target = options.order if options.target is None else options.target
+    start, text = store, store_text
+    if options.start_store is not None:
+        if store is not None:
+            raise RunOptionsError("a start store is given twice (options.start_store and the store argument)")
+        path = Path(options.start_store)
+        if not path.is_file():
+            raise RunOptionsError(f"the start store {path} does not exist")
+        text = path.read_text()
+        try:
+            start = OrderStore.from_json(model, text)
+        except Exception as exc:  # noqa: BLE001 -- any reading error refuses the store by name
+            raise RunOptionsError(f"the start store {path} cannot be read for {model.name}: {exc}") from exc
+    first, rerun = 1, False
+    if start is not None:
+        held = [l for l in start.loop_orders() if l >= 1]
+        top = max(held, default=0)
+        if held != list(range(1, top + 1)):
+            raise RunOptionsError(f"the start store holds the orders {held}, not 1..{top}")
+        if start.target < target and top >= 1:
+            # C11: every order L <= T - 1 of the store is computed again at the new target (never extended by keys)
+            if top > order:
+                raise RunOptionsError(
+                    f"the start store holds the orders {held} for target {start.target}: the target {target} "
+                    f"recomputes all of them, so the order of the run is at least {top}, not {order}"
+                )
+            rerun = True
+        elif top >= order:
+            raise RunOptionsError(
+                f"the start store holds the orders {held} for target {start.target} >= {target}: nothing to compute "
+                f"up to order {order}"
+            )
+        else:
+            first = top + 1
+    computed = list(range(first, order + 1))
+    higher = [l for l in computed if l >= 2]
+    if higher and options.classes is None:
+        raise RunOptionsError(
+            f"order(s) {higher} need an explicit class selection (--classes FILE or --classes all; module docstring "
+            "'Class selection'): a selection is never a silent default"
+        )
+    selection = load_selection(options.classes, higher) if higher else None
+    if options.classes is not None and not higher:
+        raise RunOptionsError(
+            "a class selection is given, but the run computes no order >= 2 (order 1 runs on every class)"
+        )
+    resolved = {l: _resolve_selection(model, selection.order(l)) for l in higher} if selection else {}
+    _check_structural(model, options.structural, target)
+    coefficient_parameters = (
+        (target > 1 or order >= 2) if options.coefficient_parameters is None else bool(options.coefficient_parameters)
+    )
+    run = {
+        "model": model.name,
+        "order": order,
+        "target": target,
+        "bookkeeping": options.bookkeeping,
+        "loop_backend": options.loop_backend,
+        "gammaloop": None if options.gammaloop is None else str(options.gammaloop),
+        "first_order": first,
+        "rerun_lower_orders": rerun,
+        "start_store": None if start is None else str(options.start_store or "argument"),
+        "start_store_sha256": _digest_text(text) if start is not None and text else None,
+        "class_selection": None
+        if selection is None
+        else {
+            "source": selection.source,
+            "sha256": selection.digest,
+            "document": selection.document,
+        },
+        "coefficient_parameters": coefficient_parameters,
+        "structural": [asdict(z) for z in options.structural],
+        "structural_witness": (
+            "the caller's statement: the driver runs no C12 (no loop back-end hands it per-graph child records)"
+            if options.structural
+            else None
+        ),
+        "seed": options.seed,
+        "fit_dimensions": None if options.fit_dimensions is None else list(options.fit_dimensions),
+        "fit_check_dimension": options.fit_check_dimension,
+        "lp_check": options.lp_check,
+    }
+    out = Path(options.output)
+    if options.resume:
+        old = out / MANIFEST
+        if not old.is_file():
+            raise ManifestMismatch(f"--resume: no manifest {old}")
+        previous = json.loads(old.read_text()).get("run", {})
+        now = json.loads(json.dumps(run, default=str))
+        diff = sorted(k for k in set(previous) | set(now) if previous.get(k) != now.get(k))
+        if diff:
+            raise ManifestMismatch(f"--resume: the manifest in {out} describes another run (differs in {diff})")
+    return _Plan(order, target, first, rerun, selection, resolved, start, text, coefficient_parameters, run)
+
+
 # ---------------------------------------------------------------------------------------------- the run
+class _Stop(Exception):
+    """The scope of a class selection ends here (not an error: the run is partial)."""
+
+
 class _Run:
-    def __init__(self, model: Model, options: RunOptions, reference: ReferenceRun | None = None) -> None:
+    def __init__(self, model: Model, options: RunOptions, plan: _Plan, reference: ReferenceRun | None = None) -> None:
         self.model = model
         self.opt = options
+        self.plan = plan
+        self.target = plan.target
         self.reference = reference
+        self.backend_factory = loop_backend_factory(options)
         self.flavour = bool(model.flavour_matrices) or any(not p.real for p in model.parameters.values())
         self.out = Path(options.output)
         self.out.mkdir(parents=True, exist_ok=True)
@@ -465,15 +1357,48 @@ class _Run:
             cache = self.out / "graph_cache"
         self.cache = ResultCache(cache) if cache else None
         opts = {k: str(v) for k, v in asdict(options).items() if k != "log"}
-        self.report = RunReport(model.name, options.order, opts, environment={
-            "python": platform.python_version(), "host": platform.node(), "processes": str(options.processes)})
+        self.report = RunReport(
+            model.name,
+            options.order,
+            opts,
+            environment={
+                "python": platform.python_version(),
+                "host": platform.node(),
+                "processes": str(options.processes),
+            },
+        )
         self.order = 0
         self.order_data: list[dict[str, Any]] = []
+        self.readouts: dict[int, dict] = {}
+        self.manifest: dict[str, Any] = {
+            "manifest_version": 1,
+            "description": "module docstring of hepkit_renorm.driver, 'Manifest, resume, start store'",
+            "run": plan.run,
+            "status": "running",
+            "error": None,
+            "started": _utc(),
+            "updated": _utc(),
+            "orders": {},
+        }
+        if options.resume:
+            previous = json.loads((self.out / MANIFEST).read_text())
+            self.manifest["resumed_from"] = {"status": previous.get("status"), "updated": previous.get("updated")}
+        self.write_manifest()
 
     # ------------------------------------------------------------------ bookkeeping
     def log(self, text: str) -> None:
         if self.opt.log is not None:
             self.opt.log(text)
+
+    def write_manifest(self) -> None:
+        self.manifest["updated"] = _utc()
+        (self.out / MANIFEST).write_text(json.dumps(self.manifest, indent=1, default=str))
+        self.report.outputs["manifest"] = str(self.out / MANIFEST)
+
+    def manifest_order(self, l: int) -> dict[str, Any]:
+        return self.manifest["orders"].setdefault(
+            str(l), {"status": "running", "steps": [], "not_run": {}, "classes": {}, "loop_backend": {}}
+        )
 
     def step(self, name: str, fn: Callable[[], dict[str, Any]]):
         self.log(f"[l={self.order}] {name} ...")
@@ -483,6 +1408,9 @@ class _Run:
         self.report.steps.append(Step(name, round(dt, 2), summary, self.order))
         self.log(f"[l={self.order}] {name} done in {dt:.1f} s")
         self.report.write(self.out)
+        if self.order >= 1:
+            self.manifest_order(self.order)["steps"].append(name)
+        self.write_manifest()
         return summary
 
     def check(self, name: str, passed: bool, detail: str = "") -> bool:
@@ -493,6 +1421,24 @@ class _Run:
     def results(self, l: int) -> dict[str, Any]:
         return self.report.results.setdefault(str(l), {})
 
+    def backend(self, l: int) -> LoopBackend:
+        """The back-end of order ``l`` from the factory, its capabilities checked (:func:`check_capabilities`) and
+        recorded with its identity in the manifest."""
+        be = self.backend_factory(self.model, self.store, l, self.opt)
+        check_capabilities(self.opt.loop_backend, be.capabilities, l, self.opt.bookkeeping)
+        caps = be.capabilities
+        self.manifest_order(l)["loop_backend"] = {
+            "name": self.opt.loop_backend,
+            "identity": be.cache_id,
+            "capabilities": {
+                "max_order": caps.max_order,
+                "bookkeepings": sorted(caps.bookkeepings),
+                "exact_finite": caps.exact_finite,
+            },
+        }
+        self.write_manifest()
+        return be
+
     # ------------------------------------------------------------------ steps of order 0
     def tree(self) -> None:
         model = self.model
@@ -502,16 +1448,24 @@ class _Run:
             S0, D1 = self.brst.action, self.brst.breaking
             st = LocalFunctional.integrate(self.brst.slavnov_taylor(S0) - D1)
             self.check("ST(S_0) = Delta_1", is_zero(model, st), "exact zero test (D = 4, 6, 8) of ST(S_0) - s S_0")
-            self.check("Delta_1 is non-zero and evanescent",
-                       not D1.is_zero() and is_zero(model, LocalFunctional.integrate(
-                           D1.four_dimensional_limit(model.simplifier()))),
-                       f"{len(D1.leg_classes())} classes; its four-dimensional limit vanishes")
+            self.check(
+                "Delta_1 is non-zero and evanescent",
+                not D1.is_zero()
+                and is_zero(model, LocalFunctional.integrate(D1.four_dimensional_limit(model.simplifier()))),
+                f"{len(D1.leg_classes())} classes; its four-dimensional limit vanishes",
+            )
             field_ = default_field()
-            self.check("gauge anomaly tensor vanishes", field_.is_zero(model.anomaly_tensor(field_)),
-                       f"D^abc = sum_L Tr(T^a {{T^b, T^c}}) - sum_R ... over all fermion multiplets and "
-                       f"{model.generations} generation(s), exact over GF({field_.p})")
-            return {"fields": len(model.fields), "S0_classes": len(S0.leg_classes()),
-                    "Delta1_classes": len(D1.leg_classes())}
+            self.check(
+                "gauge anomaly tensor vanishes",
+                field_.is_zero(model.anomaly_tensor(field_)),
+                f"D^abc = sum_L Tr(T^a {{T^b, T^c}}) - sum_R ... over all fermion multiplets and "
+                f"{model.generations} generation(s), exact over GF({field_.p})",
+            )
+            return {
+                "fields": len(model.fields),
+                "S0_classes": len(S0.leg_classes()),
+                "Delta1_classes": len(D1.leg_classes()),
+            }
 
         self.step("action", action)
 
@@ -522,10 +1476,16 @@ class _Run:
             loaded = written.load()
             self.report.outputs["tree_model"] = str(path)
             d = written.data
-            self.check("tree model loads in HepKIT", len(loaded.vertex_rules) == len(d["vertex_rules"]),
-                       f"{len(d['particles'])} particles, {len(d['vertex_rules'])} vertex rules")
-            out = {"particles": len(d["particles"]), "vertex_rules": len(d["vertex_rules"]),
-                   "couplings": len(d["couplings"])}
+            self.check(
+                "tree model loads in HepKIT",
+                len(loaded.vertex_rules) == len(d["vertex_rules"]),
+                f"{len(d['particles'])} particles, {len(d['vertex_rules'])} vertex rules",
+            )
+            out = {
+                "particles": len(d["particles"]),
+                "vertex_rules": len(d["vertex_rules"]),
+                "couplings": len(d["couplings"]),
+            }
             if self.opt.mass_basis:
                 mb = tree_model(model, self._writer_options(mass=True), brst=self.brst)
                 out["mass_basis_vertex_rules"] = self._write_mass_basis(mb, "tree")
@@ -533,12 +1493,37 @@ class _Run:
 
         self.step("tree_model", tree_file)
 
-    def _writer_options(self, mass: bool = False, operators: bool = False) -> WriterOptions:
+    def adopt(self, store: OrderStore) -> None:
+        """Start from ``store`` (module docstring, 'Manifest, resume, start store'): its tree entries must equal this
+        model's (``S0``, ``Delta1``: certified zero test of the difference). With :attr:`_Plan.rerun` only its tree
+        entries are kept (its orders are computed again at the new target and compared, C11)."""
+        model = self.model
+        for e in self.store:
+            other = next((x for x in store if x.name == e.name and x.loop_order == 0), None)
+            if other is None:
+                raise RunOptionsError(f"the start store has no tree entry {e.name!r}")
+            for k in sorted(set(e.keys) | set(other.keys)):
+                diff = LocalFunctional.integrate(e.coefficient(k) - other.coefficient(k))
+                if not (diff.is_zero() or is_zero(model, diff)):
+                    raise RunOptionsError(
+                        f"the start store's tree entry {e.name!r} differs from {model.name}'s (key {k})"
+                    )
+        if not self.plan.rerun:
+            self.store = store
+        self.old_store = store
+
+    def _writer_options(
+        self, mass: bool = False, operators: bool = False, coefficient_parameters: bool = False
+    ) -> WriterOptions:
         """Writer options of this run; ``mass``: the mass-basis restriction; ``operators``: the operator records of
-        the counterterm model (format version 2 only)."""
-        return WriterOptions(schema=self.opt.schema, substitutions=self._gauge(),
-                             operators=self._operators() if operators else {},
-                             mass_basis=mass_basis(self.model) if mass else None)
+        the counterterm model (format version 2 only); ``coefficient_parameters``: the internal-parameter form."""
+        return WriterOptions(
+            schema=self.opt.schema,
+            substitutions=self._gauge(),
+            operators=self._operators() if operators else {},
+            mass_basis=mass_basis(self.model) if mass else None,
+            coefficient_parameters=coefficient_parameters,
+        )
 
     def _write_mass_basis(self, written, kind: str) -> int:
         """Write a mass-basis model (``kind`` ``tree`` or ``renormalised``), check that it loads; its rule count."""
@@ -546,11 +1531,15 @@ class _Run:
         loaded = written.load()
         self.report.outputs[f"{kind}_model_mass_basis"] = str(path)
         n = len(written.data["vertex_rules"])
-        meta = written.data.get("extensions", {}).get("hepkit_renorm", {}).get("flavour") or \
-            written.data.get("flavour", {})  # format version 2 keeps the writer's flavour metadata in the extension
+        meta = written.data.get("extensions", {}).get("hepkit_renorm", {}).get("flavour") or written.data.get(
+            "flavour", {}
+        )  # format version 2 keeps the writer's flavour metadata in the extension
         basis = meta.get("mass_basis")
-        self.check(f"{kind} model in the mass basis loads in HepKIT", len(loaded.vertex_rules) == n,
-                   f"{n} vertex rules, {len(written.data['couplings'])} couplings; parametrisation {basis}")
+        self.check(
+            f"{kind} model in the mass basis loads in HepKIT",
+            len(loaded.vertex_rules) == n,
+            f"{n} vertex rules, {len(written.data['couplings'])} couplings; parametrisation {basis}",
+        )
         return n
 
     def _gauge(self) -> dict[str, int]:
@@ -558,10 +1547,71 @@ class _Run:
 
     # ------------------------------------------------------------------ order l
     def run_order(self, l: int) -> tuple[OrderResult, OrderContext, ResolvedLoopData]:
+        if l == 1:
+            out = self._order_one()
+        else:
+            out = self._order_higher(l)
+        mf = self.manifest_order(l)
+        mf["status"] = "done"
+        self.write_manifest()
+        if self.plan.rerun and l == max((x for x in self.old_store.loop_orders() if x >= 1), default=0):
+            self._prefix(l)
+        return out
+
+    def _prefix(self, l: int) -> None:
+        def prefix():
+            check_prefix(self.old_store, self.store, model=self.model)
+            self.check(
+                "C11: the store rebuilt for the new target agrees with the start store on its keys",
+                True,
+                f"start store of target {self.old_store.target}, rebuilt for target {self.target}, orders 1..{l}",
+            )
+            return {"old_target": self.old_store.target, "new_target": self.target}
+
+        self.step("prefix", prefix)
+
+    def _coverage(self, l: int, computer: ClassComputer, tree: Mapping[int, LocalFunctional]) -> None:
+        """Step 10b (module docstring): C10 on the store of target ``T`` after the order ``l``
+        (:func:`check_coverage`)."""
+        model = self.model
+
+        def coverage():
+            # the store just written can be inserted at the next order (S33, C4, the B* keys and windows)
+            check_insertable(self.store, l + 1, structural=self.opt.structural, model=model)
+            self.check(
+                f"the store written at order {l} can be inserted at order {l + 1} (check_insertable)",
+                True,
+                f"recorded target {self.store.target}",
+            )
+            self.coverage_input = getattr(self, "coverage_input", {"forest": {}, "tree": {}, "trees": {}})
+            self.coverage_input["forest"][l] = forest_classes(model, computer)
+            self.coverage_input["tree"][l] = tree_classes(model, tree, order=l, target=self.target)
+            self.coverage_input["trees"][l] = tree
+            counts = check_coverage(
+                self.store,
+                model,
+                self.brst,
+                forest=self.coverage_input["forest"],
+                tree=self.coverage_input["tree"],
+                trees=self.coverage_input["trees"],
+                structural=self.opt.structural,
+            )
+            self.check(
+                "C10: class coverage of the remainders (forest, tree, tree parts on every stored class)",
+                True,
+                "; ".join(f"{k}: {v}" for k, v in counts.items()),
+            )
+            return counts
+
+        self.step("coverage", coverage)
+
+    def _order_one(self) -> tuple[OrderResult, OrderContext, ResolvedLoopData]:
         model, brst = self.model, self.brst
+        l = 1
         self.order = l
         res = self.results(l)
-        ctx = OrderContext(model, l, brst=brst, seed=self.opt.seed)
+        ctx = OrderContext(model, l, brst=brst, seed=self.opt.seed, fixed=self.opt.fixed)
+        self.manifest_order(l)["classes"] = {"selection": "every class (order 1)"}
 
         def classes():
             out = {}
@@ -569,28 +1619,37 @@ class _Run:
                 cl = leg_classes(model, g)
                 out[f"ghost_number_{g}"] = len(cl)
                 out[f"structures_{g}"] = sum(ctx.n_structures(c) for c in cl)
-            self.check("classes derived", out["ghost_number_0"] > 0 and out["ghost_number_1"] > 0,
-                       f"{out['ghost_number_0']} / {out['ghost_number_1']} / {out['ghost_number_2']} classes of "
-                       "ghost number 0 / 1 / 2")
+            self.check(
+                "classes derived",
+                out["ghost_number_0"] > 0 and out["ghost_number_1"] > 0,
+                f"{out['ghost_number_0']} / {out['ghost_number_1']} / {out['ghost_number_2']} classes of "
+                "ghost number 0 / 1 / 2",
+            )
             return out
 
         self.step("classes", classes)
 
         def bases():
-            out = {"Q": len(ctx.Q), "N": len(ctx.N), "singular": len(ctx.singular.elements),
-                   "evanescent": len(ctx.singular.evanescent)}
+            out = {
+                "Q": len(ctx.Q),
+                "N": len(ctx.N),
+                "singular": len(ctx.singular.elements),
+                "evanescent": len(ctx.singular.evanescent),
+            }
             nq = sum(ctx.n_structures(c) for c in leg_classes(model, 0))
             nn = sum(ctx.n_structures(c) for c in leg_classes(model, 1))
-            self.check("Q and N complete", len(ctx.Q) == nq and len(ctx.N) == nn,
-                       f"|Q| = {len(ctx.Q)}, |N| = {len(ctx.N)}; structure counts of their classes (Lorentz and "
-                       f"group structures x independent flavour structures) {nq}, {nn}")
+            self.check(
+                "Q and N complete",
+                len(ctx.Q) == nq and len(ctx.N) == nn,
+                f"|Q| = {len(ctx.Q)}, |N| = {len(ctx.N)}; structure counts of their classes (Lorentz and "
+                f"group structures x independent flavour structures) {nq}, {nn}",
+            )
             return out
 
         self.step("bases", bases)
 
-        computer = ClassComputer(model, self.store, l)
-        data = ResolvedLoopData(computer, ctx.space, processes=self.opt.processes, cache=self.cache,
-                                seed=self.opt.seed)
+        computer = ClassComputer(model, self.store, l, backend=self.backend(l))
+        data = ResolvedLoopData(computer, ctx.space, processes=self.opt.processes, cache=self.cache, seed=self.opt.seed)
         g0, g1 = ctx.classes(0), ctx.classes(1)
 
         def graphs():
@@ -603,10 +1662,17 @@ class _Run:
             n0 = sum(per[_class_name(c)] for c in g0)
             n1 = sum(per[_class_name(c)] for c in g1)
             res["graphs_per_class"] = per
-            return {"graphs_ghost_number_0": n0, "graphs_ghost_number_1": n1, "vanishing_odd_automorphism": vanishing,
-                    "families": [f.name for f in computer.families]}
+            return {
+                "graphs_ghost_number_0": n0,
+                "graphs_ghost_number_1": n1,
+                "vanishing_odd_automorphism": vanishing,
+                "families": [f.name for f in computer.families],
+                "loop_backend": self.opt.loop_backend,
+                "cache_id": computer.backend.cache_id,
+            }
 
         self.step("graphs", graphs)
+        self.manifest_order(l)["classes"]["finished"] = [list(c) for c in g0 + g1]
 
         # 5-6: poles and the singular counterterm
         state: dict[str, Any] = {}
@@ -616,139 +1682,635 @@ class _Run:
             # the poles are N0 = -V_C with deltaS^(l) = (1/(16 pi^2))^l C / eps (matching.FunctionalData)
             C = LocalFunctional.integrate(form.functional(ctx).scale(-1))
             state["C"] = C
-            self.check("ghost-number-0 poles in the span of the singular basis", True,
-                       f"{form.rows} exact equations on {len(g0)} classes (D = 6, full spinors), coefficients "
-                       f"polynomials on their graded supports; reconstructed at {len(form.primes)} prime(s), "
-                       "confirmed at a further prime")
+            self.check(
+                "ghost-number-0 poles in the span of the singular basis",
+                True,
+                f"{form.rows} exact equations on {len(g0)} classes (D = 6, full spinors), coefficients "
+                f"polynomials on their graded supports; reconstructed at {len(form.primes)} prime(s), "
+                "confirmed at a further prime",
+            )
             try:
                 singular = match_singular(ctx, FunctionalData(brst, counterterm=C))
             except MatchingError as exc:
-                self.check("four-dimensional limit of deltaS is b-closed and spanned by the directions", False,
-                           str(exc))
+                self.check(
+                    "four-dimensional limit of deltaS is b-closed and spanned by the directions", False, str(exc)
+                )
                 raise
-            self.check("four-dimensional limit of deltaS is b-closed", True,
-                       f"all {singular.closure_rank} relations of b on the Q coefficients hold")
-            self.check("deltaS spanned by field and parameter directions", not singular.unmatched_directions,
-                       f"{len(singular.directions)} derived directions; unmatched: {singular.unmatched_directions}")
+            self.check(
+                "four-dimensional limit of deltaS is b-closed",
+                True,
+                f"all {singular.closure_rank} relations of b on the Q coefficients hold",
+            )
+            self.check(
+                "deltaS spanned by field and parameter directions",
+                not singular.unmatched_directions,
+                f"{len(singular.directions)} derived directions; unmatched: {singular.unmatched_directions}",
+            )
             state["singular"] = singular
             res["constants"] = _tensors(ctx, singular.matrices(), self.flavour)
             res["beta"] = _tensors(ctx, beta_functions(singular), self.flavour)
             res["gamma"] = _tensors(ctx, anomalous_dimensions(singular), self.flavour)
-            res["evanescent"] = {k: f"{_expr(ctx, v)} [{'closed' if cl else 'not closed'}]"
-                                 for k, (v, cl) in singular.evanescent.items()}
+            res["evanescent"] = {
+                k: f"{_expr(ctx, v)} [{'closed' if cl else 'not closed'}]" for k, (v, cl) in singular.evanescent.items()
+            }
             res["evanescent_operators"] = {e.name: e.origin for e in ctx.singular.evanescent}
             res["singular_coefficients"] = {k: _expr(ctx, v) for k, v in singular.coefficients.items() if v}
-            return {"nonzero_singular_coefficients": len(res["singular_coefficients"]),
-                    "evanescent_nonzero": len(singular.evanescent), "closure_rank": singular.closure_rank,
-                    "loop_evaluations": data.stats.evaluations, "cache_hits": data.stats.cached}
+            return {
+                "nonzero_singular_coefficients": len(res["singular_coefficients"]),
+                "evanescent_nonzero": len(singular.evanescent),
+                "closure_rank": singular.closure_rank,
+                "loop_evaluations": data.stats.evaluations,
+                "cache_hits": data.stats.cached,
+            }
 
         self.step("poles", poles)
         singular = state["singular"]
 
         identity = None
         if self.opt.pole_identity:
+
             def poles1():
                 nonlocal identity
                 data.prefetch(recorded(lambda d: pole_identity(ctx, singular, d), ctx.space))
                 identity = pole_identity(ctx, singular, data)
-                self.check("pole identity (ghost-number-1 poles = -V_{b_d deltaS})", identity.holds,
-                           f"{len(identity.classes) - len(identity.failed)} of {len(identity.classes)} classes "
-                           f"(D = {identity.dimension}, {identity.points} parameter points); failed: "
-                           f"{[_class_name(c) for c in identity.failed]}")
-                return {"classes": len(identity.classes), "failed": len(identity.failed),
-                        "loop_evaluations": data.stats.evaluations, "cache_hits": data.stats.cached}
+                self.check(
+                    "pole identity (ghost-number-1 poles = -V_{b_d deltaS})",
+                    identity.holds,
+                    f"{len(identity.classes) - len(identity.failed)} of {len(identity.classes)} classes "
+                    f"(D = {identity.dimension}, {identity.points} parameter points); failed: "
+                    f"{[_class_name(c) for c in identity.failed]}",
+                )
+                return {
+                    "classes": len(identity.classes),
+                    "failed": len(identity.failed),
+                    "loop_evaluations": data.stats.evaluations,
+                    "cache_hits": data.stats.cached,
+                }
 
             self.step("pole_identity", poles1)
         else:
             self.report.steps.append(Step("pole_identity", 0.0, {"skipped": "RunOptions.pole_identity = False"}, l))
 
         def breaking():
-            form = localise(ctx, data, BREAKING, ctx.N.elements, g1, dimension=4, physical=True,
-                            complex_values=True, salt=53)
+            form = localise(
+                ctx, data, BREAKING, ctx.N.elements, g1, dimension=4, physical=True, complex_values=True, salt=53
+            )
             X = form.functional(ctx)
             state["X"] = X
-            self.check("P N1 of the ghost-number-1 classes in the span of N", True,
-                       f"{form.rows} exact equations on {len(g1)} classes (D = 4, physical spinors, both "
-                       f"embeddings of i), coefficients polynomials on their graded supports; reconstructed at "
-                       f"{len(form.primes)} prime(s), confirmed at a further prime")
+            self.check(
+                "P N1 of the ghost-number-1 classes in the span of N",
+                True,
+                f"{form.rows} exact equations on {len(g1)} classes (D = 4, physical spinors, both "
+                f"embeddings of i), coefficients polynomials on their graded supports; reconstructed at "
+                f"{len(form.primes)} prime(s), confirmed at a further prime",
+            )
             analysis = match_breaking(ctx, FunctionalData(brst, breaking=X), cohomology=self.opt.cohomology)
             state["analysis"] = analysis
-            self.check("b X = 0", analysis.closed, f"on {analysis.closure_rows} rows of the ghost-number-2 classes")
-            comps = analysis.anomaly.components()
-            self.check("no anomaly (X in b(span Q))", not analysis.anomaly.anomalous,
-                       f"rank b(span Q) = {analysis.anomaly.image_rank}; components outside: {comps}"
-                       + (f"; cohomology dimension {analysis.anomaly.cohomology}"
-                          if analysis.anomaly.cohomology is not None else ""))
-            nz = form.nonzero()
-            res["breaking"] = {"nonzero": len(nz), "coefficients": {k: _expr(ctx, v) for k, v in nz.items()},
-                               "anomaly_components": {k: str(v) for k, v in comps.items()},
-                               "image_rank": analysis.anomaly.image_rank}
-            return {"nonzero_components": len(nz), "closed": analysis.closed,
-                    "anomalous": analysis.anomaly.anomalous, "loop_evaluations": data.stats.evaluations,
-                    "cache_hits": data.stats.cached}
+            self._breaking_checks(analysis, form.nonzero, ctx, res)
+            return {
+                "nonzero_components": res["breaking"]["nonzero"],
+                "closed": analysis.closed,
+                "anomalous": analysis.anomaly.anomalous,
+                "loop_evaluations": data.stats.evaluations,
+                "cache_hits": data.stats.cached,
+            }
 
         self.step("breaking", breaking)
-
-        def restoring():
-            norm = standard_normalisation(model, mode=self.opt.normalisation, fallback=self.opt.fallback,
-                                         fermion_kinetic=self.opt.fermion_kinetic)
-            try:
-                sol = solve_restoring(ctx, FunctionalData(brst, breaking=state["X"]), norm)
-            except AnomalyError as exc:
-                self.check("restoring counterterm exists", False, f"anomaly: {exc}")
-                raise
-            except ExistenceError as exc:
-                self.check("restoring counterterm exists", False, str(exc))
-                raise
-            state["restoring"] = sol
-            relaxed = [c.name for c in sol.conditions if c.relaxed]
-            self.check("restoring counterterm unique", sol.unique,
-                       f"{sol.unknowns} unknowns, {sol.allowed} allowed by the normalisation, rank {sol.rank_allowed}; "
-                       f"rank of b on Q {sol.rank_all}")
-            self.check("normalisation conditions applied without relaxation", not relaxed,
-                       f"relaxed: {relaxed}" if relaxed else
-                       ", ".join(f"{c.name}: {len(c.applied)}/{c.rows}" for c in sol.conditions))
-            res["restoring"] = {k: _expr(ctx, v) for k, v in sol.nonzero().items()}
-            origins = {e.name: e.origin for e in sol.basis.elements}
-            res["restoring_operators"] = {k: origins[k] for k in res["restoring"]}
-            res["existence"] = [f"{n} (testable in {[_class_name(c) for c in cls]})" for n, cls in sol.existence]
-            res["normalisation"] = [asdict(c) for c in sol.conditions]
-            return {"unknowns": sol.unknowns, "allowed": sol.allowed, "rank": sol.rank_allowed,
-                    "nonzero": len(sol.nonzero()), "existence_conditions": sol.existence_total}
-
-        self.step("restoring", restoring)
-        result = OrderResult(l, singular, state["restoring"], state["analysis"], identity)
-
-        def store():
-            update_store(self.store, result)
-            path = self.out / f"{self.name}_store.json"
-            path.write_text(self.store.to_json())
-            self.report.outputs["store"] = str(path)
-            self.order_data.append({"order": l, "C": state["C"].expr.to_canonical_string(),
-                                    "X": state["X"].expr.to_canonical_string()})
-            od = self.out / f"{self.name}_order_data.json"
-            od.write_text(json.dumps({"description": ORDER_DATA, "orders": self.order_data}, indent=1))
-            self.report.outputs["order_data"] = str(od)
-            entries = [e for e in self.store if e.loop_order == l]
-            return {"entries": [e.name for e in entries],
-                    "classes": {e.name: sum(len(f.leg_classes()) for f in e.laurent.values()) for e in entries}}
-
-        self.step("store", store)
-        if self.model.flavour_matrices:
-            def flavour():
-                checks, summary = flavour_checks(model, self.store, l, state["X"], self.reference,
-                                                 seed=self.opt.seed)
-                for c in checks:
-                    self.check(c.name, c.passed, c.detail)
-                return summary
-
-            self.step("flavour_checks", flavour)
+        self.step("restoring", lambda: self._restoring(ctx, state, FunctionalData(brst, breaking=state["X"]), res))
+        if self.target > l:
+            result = self._remainders_one(ctx, data, state, singular, identity)
+        else:
+            result = OrderResult(l, singular, state["restoring"], state["analysis"], identity)
+        self.step(
+            "store",
+            lambda: self._store(
+                l,
+                result,
+                {"order": l, "C": state["C"].expr.to_canonical_string(), "X": state["X"].expr.to_canonical_string()},
+            ),
+        )
+        if self.target > l:
+            self._coverage(l, computer, result.tree)
+        self._flavour(l, state["X"])
         res["loop_statistics"] = asdict(data.stats)
         return result, ctx, data
 
+    def _breaking_checks(self, analysis, nonzero: Callable[[], Mapping], ctx: OrderContext, res: dict) -> None:
+        """The checks and results of ``X_l`` (``nonzero``: its non-zero components on ``N``, read after the anomaly
+        components, in the order of the one-loop run)."""
+        self.check("b X = 0", analysis.closed, f"on {analysis.closure_rows} rows of the ghost-number-2 classes")
+        comps = analysis.anomaly.components()
+        self.check(
+            "no anomaly (X in b(span Q))",
+            not analysis.anomaly.anomalous,
+            f"rank b(span Q) = {analysis.anomaly.image_rank}; components outside: {comps}"
+            + (
+                f"; cohomology dimension {analysis.anomaly.cohomology}"
+                if analysis.anomaly.cohomology is not None
+                else ""
+            ),
+        )
+        nz = nonzero()
+        res["breaking"] = {
+            "nonzero": len(nz),
+            "coefficients": {k: _expr(ctx, v) for k, v in nz.items()},
+            "anomaly_components": {k: str(v) for k, v in comps.items()},
+            "image_rank": analysis.anomaly.image_rank,
+        }
+
+    def _restoring(self, ctx: OrderContext, state: dict, data: FunctionalData, res: dict) -> dict[str, Any]:
+        norm = standard_normalisation(
+            self.model,
+            mode=self.opt.normalisation,
+            fallback=self.opt.fallback,
+            fermion_kinetic=self.opt.fermion_kinetic,
+        )
+        try:
+            sol = solve_restoring(ctx, data, norm)
+        except AnomalyError as exc:
+            self.check("restoring counterterm exists", False, f"anomaly: {exc}")
+            raise
+        except ExistenceError as exc:
+            self.check("restoring counterterm exists", False, str(exc))
+            raise
+        state["restoring"] = sol
+        relaxed = [c.name for c in sol.conditions if c.relaxed]
+        self.check(
+            "restoring counterterm unique",
+            sol.unique,
+            f"{sol.unknowns} unknowns, {sol.allowed} allowed by the normalisation, rank {sol.rank_allowed}; "
+            f"rank of b on Q {sol.rank_all}",
+        )
+        self.check(
+            "normalisation conditions applied without relaxation",
+            not relaxed,
+            f"relaxed: {relaxed}"
+            if relaxed
+            else ", ".join(f"{c.name}: {len(c.applied)}/{c.rows}" for c in sol.conditions),
+        )
+        res["restoring"] = {k: _expr(ctx, v) for k, v in sol.nonzero().items()}
+        origins = {e.name: e.origin for e in sol.basis.elements}
+        res["restoring_operators"] = {k: origins[k] for k in res["restoring"]}
+        res["existence"] = [f"{n} (testable in {[_class_name(c) for c in cls]})" for n, cls in sol.existence]
+        res["normalisation"] = [asdict(c) for c in sol.conditions]
+        return {
+            "unknowns": sol.unknowns,
+            "allowed": sol.allowed,
+            "rank": sol.rank_allowed,
+            "nonzero": len(sol.nonzero()),
+            "existence_conditions": sol.existence_total,
+        }
+
+    def _remainders_one(self, ctx, data, state, singular, identity) -> OrderResult:
+        """Step 9b at ``l = 1`` (module docstring)."""
+        model, brst, T = self.model, self.brst, self.target
+        out: dict[str, Any] = {}
+
+        def remainders():
+            t0 = time.time()
+            ghost0 = fit_keys(
+                ctx, data, ghost_number=0, target=T, classes=self._computed_classes(ctx, 0), **self._fit_options()
+            )
+            self.log(f"    ghost-number-0 keys fitted on {len(ghost0.classes)} classes ({time.time() - t0:.1f} s)")
+            ghost1 = fit_keys(
+                ctx, data, ghost_number=1, target=T, classes=self._computed_classes(ctx, 1), **self._fit_options()
+            )
+            self.log(f"    ghost-number-1 keys fitted on {len(ghost1.classes)} classes ({time.time() - t0:.1f} s)")
+            ds = state["restoring"].functional()
+            tree = tree_series(1, self.store, brst, singular={1: singular.functional()}, restoring=ds, upto=T - 1)
+            remainder = None
+            if self.opt.lp_check:
+                dims = {} if self.opt.fit_dimensions is None else {"dimensions": tuple(self.opt.fit_dimensions)}
+                remainder = match_remainder(ctx, data, ds, list(ghost1.classes), **dims).functional()
+                self.log(f"    eq:m-LP matched ({time.time() - t0:.1f} s)")
+            out["result"] = OrderResult(
+                1,
+                singular,
+                state["restoring"],
+                state["analysis"],
+                identity,
+                remainder=remainder,
+                target=T,
+                ghost0=ghost0,
+                ghost1=ghost1,
+                tree=tree,
+                model=model,
+                brst=brst,
+            )
+            return {
+                "target": T,
+                "ghost_number_0_keys": sorted(map(list, ghost0.keys)),
+                "ghost_number_1_keys": sorted(map(list, ghost1.keys)),
+                "classes_0": len(ghost0.classes),
+                "classes_1": len(ghost1.classes),
+                "tree_powers": sorted(tree),
+                "eq_m_lp": self.opt.lp_check,
+            }
+
+        self.step("remainders", remainders)
+        return out["result"]
+
+    def _store(self, l: int, result: OrderResult, order_data: dict[str, Any]) -> dict[str, Any]:
+        update_store(self.store, result, target=self.target)
+        path = self.out / f"{self.name}_store.json"
+        path.write_text(self.store.to_json())
+        self.report.outputs["store"] = str(path)
+        self.order_data = [o for o in self.order_data if o["order"] != l] + [order_data]
+        od = self.out / f"{self.name}_order_data.json"
+        od.write_text(json.dumps({"description": ORDER_DATA, "orders": self.order_data}, indent=1))
+        self.report.outputs["order_data"] = str(od)
+        entries = [e for e in self.store if e.loop_order == l]
+        out = {
+            "entries": [e.name for e in entries],
+            "classes": {e.name: sum(len(f.leg_classes()) for f in e.laurent.values()) for e in entries},
+        }
+        if self.target > 1:
+            out["target"] = self.store.target
+            out["remainder_classes"] = {k: len(v) for k, v in self.store.remainder_classes.items()}
+        return out
+
+    def _flavour(self, l: int, X: LocalFunctional) -> None:
+        if not self.model.flavour_matrices:
+            return
+
+        def flavour():
+            checks, summary = flavour_checks(self.model, self.store, l, X, self.reference, seed=self.opt.seed)
+            for c in checks:
+                self.check(c.name, c.passed, c.detail)
+            return summary
+
+        self.step("flavour_checks", flavour)
+
+    def _fit_options(self) -> dict[str, Any]:
+        """The dimensions of the per-key and per-class fits and of their verification (``RunOptions.fit_dimensions``,
+        ``RunOptions.fit_check_dimension``; empty: the defaults)."""
+        out: dict[str, Any] = {}
+        if self.opt.fit_dimensions is not None:
+            out["dimensions"] = tuple(self.opt.fit_dimensions)
+        if self.opt.fit_check_dimension is not None:
+            out["check_dimension"] = int(self.opt.fit_check_dimension)
+        return out
+
+    def _computed_classes(
+        self, ctx: OrderContext, g: int, computer: ClassComputer | None = None, chosen: Sequence | None = None
+    ) -> list[tuple[str, ...]]:
+        """The classes of ghost number ``g`` on which the order step of ``ctx`` computed its class data, in the
+        order of :meth:`~hepkit_renorm.matching.OrderContext.fit_classes`: at order 1 every class of the fit (the
+        class data evaluate the graphs of each class they are asked for); at order ``l >= 2`` the selected classes
+        ``chosen`` and the classes without an order-``l`` graph in ``computer``'s enumeration (computed zeros). The
+        remainder fits are made on these and the store records them, so that C10 (a) compares them with ``F^g_l``
+        (module docstring, 'Class selection')."""
+        if ctx.order == 1:
+            return list(ctx.fit_classes(g))
+        have = {tuple(sorted(c)) for c in chosen or ()}
+        return [c for c in ctx.fit_classes(g) if tuple(sorted(c)) in have or not computer.records(c)[1]]
+
+    # ------------------------------------------------------------------ orders l >= 2
+    def _basis(self, ctx: OrderContext, g: int, classes: list[tuple[str, ...]]):
+        if self.opt.basis is not None:
+            return self.opt.basis(ctx, g, classes)
+        return ctx.all_order(g).restrict(classes)
+
+    def _missing(self, ctx: OrderContext, computer: ClassComputer, g: int, selected: Sequence) -> list:
+        """The classes of the fit of ghost number ``g`` (:meth:`~hepkit_renorm.matching.OrderContext.fit_classes`)
+        with at least one graph of the order that the selection does not hold."""
+        have = {tuple(sorted(c)) for c in selected}
+        return [c for c in ctx.fit_classes(g) if tuple(sorted(c)) not in have and computer.records(c)[1]]
+
+    def _not_run(self, l: int, steps: Sequence[str], reason: str) -> None:
+        mf = self.manifest_order(l)
+        for s in steps:
+            mf["not_run"][s] = reason
+            self.report.steps.append(Step(s, 0.0, {"not_run": reason}, l))
+        self.write_manifest()
+
+    def _order_higher(self, l: int) -> tuple[OrderResult, OrderContext, ResolvedLoopData]:
+        model, brst = self.model, self.brst
+        self.order = l
+        res = self.results(l)
+        sel = self.plan.selection.order(l)
+        chosen = self.plan.resolved[l]
+        mf = self.manifest_order(l)
+        mf["classes"] = {
+            "selected": {str(g): [list(c) for c in chosen[g]] for g in (0, 1)},
+            "through": sel.through,
+            "reason": sel.reason,
+            "excluded": sel.excluded,
+            "finished": [],
+            "refused": {},
+        }
+        self.write_manifest()
+        ctx = OrderContext(model, l, brst=brst, seed=self.opt.seed, fixed=self.opt.fixed)
+
+        def insertable():
+            check_insertable(self.store, l, structural=self.opt.structural, model=model)
+            self.check(
+                f"the store can be inserted at order {l} (S33, C4; check_insertable)",
+                True,
+                f"recorded target {self.store.target}; remainders of the orders 1..{l - 1}; zero-by-structure "
+                f"records {[z.order for z in self.opt.structural]}",
+            )
+            return {"target": self.store.target, "structural": [z.order for z in self.opt.structural]}
+
+        self.step("insertable", insertable)
+        backend = self.backend(l)
+        families = None
+        if self.opt.families is not None:
+            families = self.opt.families(model, self.store, l, self.opt.bookkeeping)
+        computer = ClassComputer(
+            model,
+            self.store,
+            l,
+            backend=backend,
+            bookkeeping=self.opt.bookkeeping,
+            processes=self.opt.processes,
+            families=families,
+        )
+        data = ResolvedLoopData(computer, ctx.space, processes=self.opt.processes, cache=self.cache, seed=self.opt.seed)
+
+        def graphs():
+            per: dict[str, int] = {}
+            refused: dict[tuple[str, ...], str] = {}
+            request = data.request
+            for g in (0, 1):
+                for c in chosen[g]:
+                    try:
+                        _, recs = computer.records(c)
+                        for rec in recs:
+                            if sorted(leg.field for leg in rec.legs) != sorted(c):
+                                raise ValueError(f"graph {rec.name}: external legs {[x.field for x in rec.legs]}")
+                            if not backend.supports(rec, request):
+                                raise _Unsupported(f"the back-end does not support the graph {rec.name or rec}")
+                        data.graphs(c)  # the back-end prepares every graph (its own refusals)
+                    except Exception as exc:  # noqa: BLE001 -- recorded by name; the loop stops below
+                        refused[c] = f"{type(exc).__name__}: {exc}"
+                        mf["classes"]["refused"][_class_name(c)] = refused[c]
+                        self.write_manifest()
+                        continue
+                    per[_class_name(c)] = len(recs)
+                    mf["classes"]["finished"].append(list(c))
+                    self.write_manifest()
+            res["graphs_per_class"] = per
+            if refused:
+                raise ClassRefused(
+                    f"order {l}: the loop back-end {self.opt.loop_backend!r} refused {len(refused)} selected "
+                    f"class(es), which have no class sum: "
+                    + "; ".join(f"{_class_name(c)}: {r}" for c, r in refused.items()),
+                    refused,
+                )
+            return {
+                "classes": len(per),
+                "graphs": sum(per.values()),
+                "families": [f.name for f in computer.families],
+                "loop_backend": self.opt.loop_backend,
+                "cache_id": backend.cache_id,
+            }
+
+        self.step("graphs", graphs)
+        self.readouts[l] = self._readouts(l, ctx, data, chosen, res)
+        if sel.through == "readouts":
+            self._not_run(
+                l,
+                ["poles", "pole_identity", "breaking", "restoring", "remainders", "store", "coverage", "model"],
+                f"the class selection's scope ends after the readouts: {sel.reason}",
+            )
+            raise _Stop(sel.reason)
+        return self._order_higher_whole(l, ctx, computer, data, chosen, res, sel)
+
+    def _readouts(self, l, ctx, data, chosen, res) -> dict:
+        """Step 2 of an order ``l >= 2`` (module docstring): per selected class the pole counterterms ``C_j``, the
+        finite part and (ghost number 1) the loop part of ``X_l``, all vertex functions in ``(1/(16 pi^2))^l``."""
+        model = self.model
+        per_class: dict[tuple[str, ...], dict[str, Any]] = {}
+
+        def readouts():
+            for g in (0, 1):
+                classes = list(chosen[g])
+                if not classes:
+                    continue
+                basis = self._basis(ctx, g, classes)
+                fit = self._fit_options()
+                poles = {
+                    j: match_local(ctx, data, Readout.pole(j), basis, classes=classes, **fit) for j in range(1, l + 1)
+                }
+                finite = match_local(ctx, data, Readout.finite(), basis, classes=classes, **fit)
+                xl = None
+                if g == 1:
+                    elements = [e for e in ctx.N.elements if any(tuple(x) in classes for x in e.classes)]
+                    form = localise(
+                        ctx, data, BREAKING, elements, classes, dimension=4, physical=True, complex_values=True, salt=53
+                    )
+                    xl = LocalFunctional.integrate(form.functional(ctx).scale(Expression.I ** (l - 1)))
+                for c in classes:
+                    entry = {
+                        "ghost_number": g,
+                        "C": {
+                            str(j): _canonical(_on_class(model, LocalFunctional.integrate(m.functional().scale(-1)), c))
+                            for j, m in poles.items()
+                        },
+                        "finite": _canonical(_on_class(model, finite.functional(), c)),
+                    }
+                    if xl is not None:
+                        entry["X_loop"] = _canonical(_on_class(model, xl, c))
+                    # transcendental parts (zeta3 from three loops), per monomial, never dropped
+                    trans = {
+                        str(j): {
+                            t: _canonical(_on_class(model, LocalFunctional.integrate(m.functional(t).scale(-1)), c))
+                            for t in m.monomials
+                        }
+                        for j, m in poles.items()
+                        if m.monomials
+                    }
+                    if trans:
+                        entry["C_transcendental"] = trans
+                    if finite.monomials:
+                        entry["finite_transcendental"] = {
+                            t: _canonical(_on_class(model, finite.functional(t), c)) for t in finite.monomials
+                        }
+                    per_class[c] = entry
+                self.readout_functionals = getattr(self, "readout_functionals", {})
+                self.readout_functionals[(l, g)] = {
+                    "C": {j: LocalFunctional.integrate(m.functional().scale(-1)) for j, m in poles.items()},
+                    "finite": finite.functional(),
+                    "X_loop": xl,
+                }
+            doc = {
+                "description": (
+                    f"readouts of order {l} per selected class (driver module docstring, 'Orders l >= 2'): C[j] = "
+                    f"-i^(l-1) pole(j), finite = i^(l-1) finite(), X_loop = i^(l-1) P finite() on N in D = 4 "
+                    f"(ghost number 1), vertex functions in (1/(16 pi^2))^{l}, canonical Symbolica strings"
+                ),
+                "order": l,
+                "classes": {_class_name(c): v for c, v in per_class.items()},
+            }
+            path = self.out / f"{self.name}_order{l}_classes.json"
+            path.write_text(json.dumps(doc, indent=1))
+            self.report.outputs[f"order{l}_classes"] = str(path)
+            res["readouts"] = {_class_name(c): v for c, v in per_class.items()}
+            return {"classes": len(per_class)}
+
+        self.step("readouts", readouts)
+        return per_class
+
+    def _order_higher_whole(self, l, ctx, computer, data, chosen, res, sel: OrderSelection):
+        """Step 3 of an order ``l >= 2`` (module docstring); a selection of scope ``"poles"`` stops after the pole
+        identity."""
+        model, brst, T = self.model, self.brst, self.target
+        state: dict[str, Any] = {}
+
+        def complete(g: int, what: str) -> None:
+            missing = self._missing(ctx, computer, g, chosen[g])
+            if missing:
+                self.manifest_order(l)["classes"]["missing"] = {str(g): [list(c) for c in missing]}
+                self.write_manifest()
+                raise IncompleteClassSelection(
+                    f"order {l}: {what} needs every ghost-number-{g} class of the fit with an order-{l} graph; the "
+                    f"selection lacks {len(missing)}: {[_class_name(c) for c in missing]}",
+                    missing,
+                )
+
+        def poles():
+            complete(0, "deltaS^(l) (match_singular on the whole ghost-number-0 basis)")
+            singular = match_singular(ctx, data, **self._fit_options())
+            state["singular"] = singular
+            channels = {j: sorted(fit.transcendental) for j, fit in singular.poles.items() if fit.transcendental}
+            if channels:
+                # the tree side (tree_series, tree_classes, C10 (b)) and X_l are rational in this package: a
+                # transcendental pole is never dropped from them silently
+                raise TranscendentalTreeSide(
+                    f"order {l}: deltaS^({l}) has transcendental parts {channels} (pole order: monomials); the tree "
+                    "side, X_l and the remainders of the Python order loop take rational poles only"
+                )
+            state["C"] = {j: fit.functional() for j, fit in singular.poles.items()}
+            res["poles"] = {str(j): _canonical(f) for j, f in state["C"].items()}
+            res["constants"] = _tensors(ctx, singular.matrices(), self.flavour)  # undetermined: MatchingError
+            res["beta"] = _tensors(ctx, beta_functions(singular), self.flavour)
+            res["gamma"] = _tensors(ctx, anomalous_dimensions(singular), self.flavour)
+            res["diagnostics"] = dict(singular.diagnostics)
+            return {"pole_orders": sorted(singular.poles), "diagnostics": dict(singular.diagnostics)}
+
+        self.step("poles", poles)
+        singular = state["singular"]
+        pieces = quadratic_pieces(self.store, l, brst)
+        quadratic = quadratic_by_pole_order(pieces, l)
+        identity = None
+        if self.opt.pole_identity:
+
+            def poles1():
+                nonlocal identity
+                failed = {}
+                for j in range(1, l + 1):
+                    identity = pole_identity(
+                        ctx, singular, data, pole_order=j, quadratic=quadratic, classes=list(chosen[1])
+                    )
+                    failed[j] = [_class_name(c) for c in identity.failed]
+                    self.check(
+                        f"pole identity at eps^-{j} (ghost-number-1 poles = -V_(b_d deltaS + S_q), unprojected)",
+                        identity.holds,
+                        f"{len(identity.classes) - len(identity.failed)} of {len(identity.classes)} selected classes; "
+                        f"failed: {failed[j]}",
+                    )
+                return {"failed": failed}
+
+            self.step("pole_identity", poles1)
+        if sel.through == "poles":
+            self._not_run(
+                l,
+                ["breaking", "restoring", "remainders", "store", "coverage", "model"],
+                f"the class selection's scope ends after deltaS^({l}) and the pole identity: {sel.reason}",
+            )
+            raise _Stop(sel.reason)
+
+        def breaking():
+            complete(1, "X_l and the restoring solve (every class of N)")
+            xl = self.readout_functionals[(l, 1)]["X_loop"]
+            tree0 = tree_series(l, self.store, brst, singular=state["C"], upto=0).get(0)
+            X = xl
+            if tree0 is not None:
+                X = LocalFunctional.integrate(xl + tree0.physical(model.simplifier()))
+            state["X"] = X
+            analysis = match_breaking(
+                ctx,
+                FunctionalData(brst, breaking=X, order=l),
+                cohomology=self.opt.cohomology,
+                reconstruct_coordinates=True,
+            )
+            state["analysis"] = analysis
+            self._breaking_checks(analysis, lambda: {k: v for k, v in analysis.polynomials.items() if v}, ctx, res)
+            res["breaking"]["X"] = _canonical(X)
+            return {"closed": analysis.closed, "anomalous": analysis.anomaly.anomalous}
+
+        self.step("breaking", breaking)
+        self.step(
+            "restoring", lambda: self._restoring(ctx, state, FunctionalData(brst, breaking=state["X"], order=l), res)
+        )
+        result_box: dict[str, OrderResult] = {}
+        if T > l:
+
+            def remainders():
+                ghost0, ghost1 = (
+                    fit_keys(
+                        ctx,
+                        data,
+                        ghost_number=g,
+                        target=T,
+                        classes=self._computed_classes(ctx, g, computer, chosen[g]),
+                        **self._fit_options(),
+                    )
+                    for g in (0, 1)
+                )
+                tree = tree_series(
+                    l, self.store, brst, singular=state["C"], restoring=state["restoring"].functional(), upto=T - l
+                )
+                result_box["result"] = OrderResult(
+                    l,
+                    singular,
+                    state["restoring"],
+                    state["analysis"],
+                    identity,
+                    target=T,
+                    ghost0=ghost0,
+                    ghost1=ghost1,
+                    tree=tree,
+                    quadratic=pieces,
+                    model=model,
+                    brst=brst,
+                )
+                return {"target": T, "classes_0": len(ghost0.classes), "classes_1": len(ghost1.classes)}
+
+            self.step("remainders", remainders)
+        else:
+            result_box["result"] = OrderResult(
+                l,
+                singular,
+                state["restoring"],
+                state["analysis"],
+                identity,
+                target=T,
+                quadratic=pieces,
+                model=model,
+                brst=brst,
+            )
+        result = result_box["result"]
+        order_data = {
+            "order": l,
+            "C": {str(j): f.expr.to_canonical_string() for j, f in state["C"].items()},
+            "X": state["X"].expr.to_canonical_string(),
+        }
+        self.step("store", lambda: self._store(l, result, order_data))
+        if T > l:
+            self._coverage(l, computer, result.tree)
+        self._flavour(l, state["X"])
+        res["loop_statistics"] = asdict(data.stats)
+        return result, ctx, data
+
+    # ------------------------------------------------------------------ model files
     def model_file(self):
         def write():
-            written = counterterm_model(self.model, self.store, self._writer_options(operators=True))
+            cp = self.plan.coefficient_parameters
+            written = counterterm_model(
+                self.model, self.store, self._writer_options(operators=True, coefficient_parameters=cp)
+            )
             path = written.write(self.out / f"{self.name}_renormalised.json")
             loaded = written.load()
             self.written = written
@@ -756,13 +2318,40 @@ class _Run:
             ops: dict[str, int] = {}
             for v in written.data["vertex_rules"]:
                 ops[v.get("operator", "")] = ops.get(v.get("operator", ""), 0) + 1
-            self.check("renormalised model loads in HepKIT", len(loaded.vertex_rules) == len(written.data[
-                "vertex_rules"]), f"{len(written.data['vertex_rules'])} vertex rules: {ops}")
-            out = {"vertex_rules": len(written.data["vertex_rules"]), "by_entry": ops,
-                   "particles": len(written.data["particles"]), "couplings": len(written.data["couplings"])}
+            self.check(
+                "renormalised model loads in HepKIT",
+                len(loaded.vertex_rules) == len(written.data["vertex_rules"]),
+                f"{len(written.data['vertex_rules'])} vertex rules: {ops}",
+            )
+            out = {
+                "vertex_rules": len(written.data["vertex_rules"]),
+                "by_entry": ops,
+                "particles": len(written.data["particles"]),
+                "couplings": len(written.data["couplings"]),
+            }
             if self.opt.mass_basis:
-                mb = counterterm_model(self.model, self.store, self._writer_options(mass=True, operators=True))
+                mb = counterterm_model(
+                    self.model, self.store, self._writer_options(mass=True, operators=True, coefficient_parameters=cp)
+                )
                 out["mass_basis_vertex_rules"] = self._write_mass_basis(mb, "renormalised")
+            top = max((l for l in self.store.loop_orders()), default=0)
+            if self.store.target > top:
+                ins = insertion_model(
+                    self.model, self.store, self._writer_options(operators=True, coefficient_parameters=cp)
+                )
+                ipath = ins.write(self.out / f"{self.name}_bstar_insertions.json")
+                iloaded = ins.load()
+                self.report.outputs["insertion_model"] = str(ipath)
+                iops: dict[str, int] = {}
+                for v in ins.data["vertex_rules"]:
+                    iops[v.get("operator", "")] = iops.get(v.get("operator", ""), 0) + 1
+                self.check(
+                    f"insertion model of order {top + 1} loads in HepKIT",
+                    len(iloaded.vertex_rules) == len(ins.data["vertex_rules"]),
+                    f"{len(ins.data['vertex_rules'])} vertex rules: {iops}",
+                )
+                out["insertion_vertex_rules"] = len(ins.data["vertex_rules"])
+                out["insertion_by_entry"] = iops
             return out
 
         self.step("model", write)
@@ -771,24 +2360,29 @@ class _Run:
         """The operator records of a model file in format version 2 (:attr:`WriterOptions.operators`, ignored in
         v1): per store entry its definition and, for the counterterms of order ``l``, their coefficients from the
         results of the run (renormalisation constants and evanescent coefficients of ``deltaS^(l)``, the
-        ``r_alpha`` of ``DeltaS^(l)`` on the generated basis ``Q``)."""
+        ``r_alpha`` of ``DeltaS^(l)`` on the generated basis ``Q``); the B* entries keep their own description."""
         out = {}
         for entry in self.store:
             res, l = self.report.results.get(str(entry.loop_order), {}), entry.loop_order
-            if entry.role is Role.CT_SINGULAR:
+            if entry.bookkeeping == "B":
+                out[entry.name] = {"definition": entry.description}
+            elif entry.role is Role.CT_SINGULAR:
                 out[entry.name] = {
                     "definition": f"deltaS^({l}) = (1/(16 pi^2))^{l} C_{l} / eps: the field and parameter "
-                                  "renormalisation of S_0 (Phi_0 = Z^(1/2) Phi, p_0 = mu^(w_p eps) (p + delta p)) "
-                                  "and the evanescent operators, with the coefficients in extensions.hepkit_renorm",
+                    "renormalisation of S_0 (Phi_0 = Z^(1/2) Phi, p_0 = mu^(w_p eps) (p + delta p)) "
+                    "and the evanescent operators, with the coefficients in extensions.hepkit_renorm",
                     "units": f"(1/(16 pi^2))^{l} / eps",
                     "renormalisation_constants": res.get("constants", {}),
                     "evanescent_coefficients": res.get("evanescent", {}),
-                    "singular_coefficients": res.get("singular_coefficients", {})}
+                    "singular_coefficients": res.get("singular_coefficients", {}),
+                }
             elif entry.role is Role.CT_FINITE:
                 out[entry.name] = {
                     "definition": f"DeltaS^({l}) = (1/(16 pi^2))^{l} sum_alpha r_alpha Q_alpha on the generated "
-                                  "basis Q, with the r_alpha in extensions.hepkit_renorm",
-                    "units": f"(1/(16 pi^2))^{l}", "coefficients": res.get("restoring", {})}
+                    "basis Q, with the r_alpha in extensions.hepkit_renorm",
+                    "units": f"(1/(16 pi^2))^{l}",
+                    "coefficients": res.get("restoring", {}),
+                }
             else:
                 out[entry.name] = {"definition": entry.description}
         return out
@@ -799,16 +2393,69 @@ class _Run:
         self.report.outputs["summary"] = str(path)
 
 
+class _Unsupported(Exception):
+    """A graph the back-end does not support (:meth:`~hepkit_renorm.backend.LoopBackend.supports`)."""
+
+
+def _loop(run: _Run, plan: _Plan) -> tuple[list, list, list, bool]:
+    orders, contexts, datas = [], [], []
+    first = 1 if plan.rerun else plan.first
+    for l in range(first, plan.order + 1):
+        try:
+            res, ctx, data = run.run_order(l)
+        except _Stop:
+            run.manifest_order(l)["status"] = "partial"
+            return orders, contexts, datas, False
+        orders.append(res)
+        contexts.append(ctx)
+        datas.append(data)
+    return orders, contexts, datas, True
+
+
+def _finish(run: _Run, plan: _Plan, body: Callable[[], tuple[list, list, list, bool]]) -> RunResult:
+    try:
+        orders, contexts, datas, complete = body()
+        if complete:
+            run.model_file()
+        run.report.status = "done" if complete else "partial"
+        run.manifest["status"] = run.report.status
+    except Exception as exc:
+        run.report.status = "failed"
+        run.report.error = f"{type(exc).__name__}: {exc}"
+        run.manifest["status"] = "failed"
+        run.manifest["error"] = {"type": type(exc).__name__, "message": str(exc)}
+        if run.order >= 1:
+            run.manifest_order(run.order)["status"] = "failed"
+        run.write_summary()
+        run.report.write(run.out)
+        run.write_manifest()
+        raise
+    run.write_summary()
+    run.report.write(run.out)
+    run.write_manifest()
+    return RunResult(
+        run.model,
+        run.brst,
+        run.store,
+        orders,
+        contexts,
+        getattr(run, "written", None),
+        run.report,
+        datas,
+        run.manifest,
+        run.readouts,
+    )
+
 
 def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = None) -> RunResult:
-    """Run the order loop up to ``options.order`` from a model specification and write the outputs (module
-    docstring). Raises :class:`OrderNotSupported` for an order the loop cannot reach (before any computation);
-    a failing step (no anomaly-free solution, data outside the span of a basis) is recorded in the report, which is
-    written, and re-raised."""
+    """Run the order loop up to ``options.order`` (target ``options.target``) from a model specification and write
+    the outputs (module docstring). Raises :class:`OrderNotSupported` or :class:`RunOptionsError` for what the run
+    cannot do (before any computation); a failing step (no anomaly-free solution, data outside the span of a basis, a
+    refused class, an incomplete selection, an undetermined constant) is recorded in the report and the manifest,
+    which are written, and re-raised. A class selection whose scope ends early gives a result of status
+    ``partial``."""
     options = options or RunOptions()
-    missing = missing_for_order(options.order)
-    if missing:
-        raise OrderNotSupported(f"order {options.order} is not supported; missing: " + "; ".join(missing))
+    _static_checks(options)
     model = resolve_model(spec)
     if options.mass_basis and not model.flavour_matrices:
         raise RunOptionsError(f"the mass basis needs flavour matrices; {model.name} has none")
@@ -818,27 +2465,37 @@ def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = No
         except NotImplementedError as exc:
             raise RunOptionsError(f"no mass basis for {model.name}: {exc}") from exc
     if options.reference is not None and not model.flavour_matrices:
-        raise RunOptionsError(f"a one-generation reference needs a model with flavour matrices; {model.name} has "
-                              "none")
+        raise RunOptionsError(f"a one-generation reference needs a model with flavour matrices; {model.name} has none")
     reference = None if options.reference is None else ReferenceRun.load(options.reference, model)
-    run = _Run(model, options, reference)
-    orders, contexts, datas = [], [], []
-    try:
-        run.tree()
-        for l in range(1, options.order + 1):
-            res, ctx, data = run.run_order(l)
-            orders.append(res)
-            contexts.append(ctx)
-            datas.append(data)
-        run.model_file()
-        run.report.status = "done"
-    except Exception as exc:
-        run.report.status = "failed"
-        run.report.error = f"{type(exc).__name__}: {exc}"
-        run.write_summary()
-        run.report.write(run.out)
-        raise
-    run.write_summary()
-    run.report.write(run.out)
-    return RunResult(model, run.brst, run.store, orders, contexts, run.written, run.report, datas)
+    plan = _plan(options, model)
+    run = _Run(model, options, plan, reference)
 
+    def body():
+        run.tree()
+        if plan.start_store is not None:
+            run.adopt(plan.start_store)
+        return _loop(run, plan)
+
+    return _finish(run, plan, body)
+
+
+def run_from_store(model: Model, store: OrderStore, options: RunOptions, *, brst: BRST | None = None) -> RunResult:
+    """The order loop from ``store`` (the entries of the orders ``< l``, its tree entries included) at the orders
+    ``l .. options.order``, without the steps of order 0 (for a model whose tree vertices are store entries the
+    specification cannot express, such as the two-loop toy of the report; module docstring, 'Manifest, resume,
+    start store'). The checks and refusals are those of :func:`renormalise`."""
+    _static_checks(options)
+    plan = _plan(options, model, store=store, store_text=store.to_json())
+    if plan.rerun:
+        raise RunOptionsError(
+            f"the store was written for target {store.target} < {plan.target}: its orders must be computed again "
+            "at the new target (renormalise with a start store)"
+        )
+    run = _Run(model, options, plan)
+    run.brst = brst or BRST(model)
+    run.store = store
+
+    def body():
+        return _loop(run, plan)
+
+    return _finish(run, plan, body)

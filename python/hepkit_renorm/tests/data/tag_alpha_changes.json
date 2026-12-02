@@ -1,0 +1,1021 @@
+{
+ "provenance": {
+  "description": "per-graph, per-(r, k) one-loop values that rule alpha changed within the classes listed below (DESIGN section 3, items 1-3): the value of the stage-A rule (every internal summation tagged) and the value under rule alpha, on the samples below; every graph of the listed classes was compared and only the differing entries are listed; classes outside the list are not covered (rule alpha changes some of their values too)",
+  "parent_commit": "dc267f99b327843014fba3646d45c3357502c71c",
+  "old_values_commit": "5cc12941f4c114cbd6c2f59974fe01b2313bd08b",
+  "old_values_note": "the old values were computed at old_values_commit, whose loops.py and fingerprint.py are those of parent_commit, the parent of the change",
+  "old": "OneLoopBackend() at old_values_commit (git archive of python/hepkit_renorm)",
+  "new": "OneLoopBackend() of the tag_alpha_py commit that adds this file (rule alpha)",
+  "command": "class_values.py plain <out> 'G G;W W;B B;H Hdag;Q Qbar;L Lbar;G G G;W W W;G Q Qbar;W H Hdag;B H Hdag;G gh_G;W gh_W;B gh_B;gh_G Q Qbar;gh_B H Hdag;gh_B L Lbar;W W gh_B;G gh_G Q Qbar;gh_W L Ebar Hdag;gh_W Q Ubar H' 4,6 2 (in python/hepkit_renorm of each tree, PYTHONPATH=.), then make_changes.py old.json new.json",
+  "generator": "SCRATCHPAD/automation/stageE/tag_alpha_py/{class_values,make_changes}.py"
+ },
+ "samples": {
+  "seed": 11,
+  "salt": 3,
+  "n": 2,
+  "spinors": "full",
+  "prime": 2146435201,
+  "store": "tree_store(sm, BRST(sm))",
+  "model": "sm_one_family"
+ },
+ "classes": [
+  {
+   "fields": [
+    "G",
+    "G"
+   ],
+   "D": 4,
+   "graphs": 6
+  },
+  {
+   "fields": [
+    "G",
+    "G"
+   ],
+   "D": 6,
+   "graphs": 6
+  },
+  {
+   "fields": [
+    "W",
+    "W"
+   ],
+   "D": 4,
+   "graphs": 7
+  },
+  {
+   "fields": [
+    "W",
+    "W"
+   ],
+   "D": 6,
+   "graphs": 7
+  },
+  {
+   "fields": [
+    "B",
+    "B"
+   ],
+   "D": 4,
+   "graphs": 7
+  },
+  {
+   "fields": [
+    "B",
+    "B"
+   ],
+   "D": 6,
+   "graphs": 7
+  },
+  {
+   "fields": [
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graphs": 8
+  },
+  {
+   "fields": [
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graphs": 8
+  },
+  {
+   "fields": [
+    "Q",
+    "Qbar"
+   ],
+   "D": 4,
+   "graphs": 5
+  },
+  {
+   "fields": [
+    "Q",
+    "Qbar"
+   ],
+   "D": 6,
+   "graphs": 5
+  },
+  {
+   "fields": [
+    "L",
+    "Lbar"
+   ],
+   "D": 4,
+   "graphs": 3
+  },
+  {
+   "fields": [
+    "L",
+    "Lbar"
+   ],
+   "D": 6,
+   "graphs": 3
+  },
+  {
+   "fields": [
+    "G",
+    "G",
+    "G"
+   ],
+   "D": 4,
+   "graphs": 12
+  },
+  {
+   "fields": [
+    "G",
+    "G",
+    "G"
+   ],
+   "D": 6,
+   "graphs": 12
+  },
+  {
+   "fields": [
+    "W",
+    "W",
+    "W"
+   ],
+   "D": 4,
+   "graphs": 15
+  },
+  {
+   "fields": [
+    "W",
+    "W",
+    "W"
+   ],
+   "D": 6,
+   "graphs": 15
+  },
+  {
+   "fields": [
+    "G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 4,
+   "graphs": 6
+  },
+  {
+   "fields": [
+    "G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 6,
+   "graphs": 6
+  },
+  {
+   "fields": [
+    "W",
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graphs": 12
+  },
+  {
+   "fields": [
+    "W",
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graphs": 12
+  },
+  {
+   "fields": [
+    "B",
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graphs": 13
+  },
+  {
+   "fields": [
+    "B",
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graphs": 13
+  },
+  {
+   "fields": [
+    "G",
+    "gh_G"
+   ],
+   "D": 4,
+   "graphs": 3
+  },
+  {
+   "fields": [
+    "G",
+    "gh_G"
+   ],
+   "D": 6,
+   "graphs": 3
+  },
+  {
+   "fields": [
+    "W",
+    "gh_W"
+   ],
+   "D": 4,
+   "graphs": 2
+  },
+  {
+   "fields": [
+    "W",
+    "gh_W"
+   ],
+   "D": 6,
+   "graphs": 2
+  },
+  {
+   "fields": [
+    "B",
+    "gh_B"
+   ],
+   "D": 4,
+   "graphs": 5
+  },
+  {
+   "fields": [
+    "B",
+    "gh_B"
+   ],
+   "D": 6,
+   "graphs": 5
+  },
+  {
+   "fields": [
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 4,
+   "graphs": 7
+  },
+  {
+   "fields": [
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 6,
+   "graphs": 7
+  },
+  {
+   "fields": [
+    "gh_B",
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graphs": 6
+  },
+  {
+   "fields": [
+    "gh_B",
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graphs": 6
+  },
+  {
+   "fields": [
+    "gh_B",
+    "L",
+    "Lbar"
+   ],
+   "D": 4,
+   "graphs": 3
+  },
+  {
+   "fields": [
+    "gh_B",
+    "L",
+    "Lbar"
+   ],
+   "D": 6,
+   "graphs": 3
+  },
+  {
+   "fields": [
+    "W",
+    "W",
+    "gh_B"
+   ],
+   "D": 4,
+   "graphs": 4
+  },
+  {
+   "fields": [
+    "W",
+    "W",
+    "gh_B"
+   ],
+   "D": 6,
+   "graphs": 4
+  },
+  {
+   "fields": [
+    "G",
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 4,
+   "graphs": 17
+  },
+  {
+   "fields": [
+    "G",
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 6,
+   "graphs": 17
+  },
+  {
+   "fields": [
+    "gh_W",
+    "L",
+    "Ebar",
+    "Hdag"
+   ],
+   "D": 4,
+   "graphs": 4
+  },
+  {
+   "fields": [
+    "gh_W",
+    "L",
+    "Ebar",
+    "Hdag"
+   ],
+   "D": 6,
+   "graphs": 4
+  },
+  {
+   "fields": [
+    "gh_W",
+    "Q",
+    "Ubar",
+    "H"
+   ],
+   "D": 4,
+   "graphs": 6
+  },
+  {
+   "fields": [
+    "gh_W",
+    "Q",
+    "Ubar",
+    "H"
+   ],
+   "D": 6,
+   "graphs": 6
+  }
+ ],
+ "changes": [
+  {
+   "fields": [
+    "G",
+    "G"
+   ],
+   "D": 4,
+   "graph": 1,
+   "graph_name": "[S0:G G G @0] [S0:G G G @1] | 0-1:G 0-1:G",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    534514063,
+    1025938457
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "G",
+    "G"
+   ],
+   "D": 6,
+   "graph": 1,
+   "graph_name": "[S0:G G G @0] [S0:G G G @1] | 0-1:G 0-1:G",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    745976635,
+    728326586
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "W"
+   ],
+   "D": 4,
+   "graph": 4,
+   "graph_name": "[S0:W W W @0] [S0:W W W @1] | 0-1:W 0-1:W",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    147330847,
+    992502209
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "W"
+   ],
+   "D": 6,
+   "graph": 4,
+   "graph_name": "[S0:W W W @0] [S0:W W W @1] | 0-1:W 0-1:W",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    255304896,
+    2080972530
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graph": 1,
+   "graph_name": "[S0:B H Hdag @0] [S0:B H Hdag @1] | 0-1:B 1-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    149795815,
+    933672419
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graph": 6,
+   "graph_name": "[S0:W H Hdag @0] [S0:W H Hdag @1] | 0-1:W 1-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    621552466,
+    190485986
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graph": 1,
+   "graph_name": "[S0:B H Hdag @0] [S0:B H Hdag @1] | 0-1:B 1-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    499489422,
+    731017945
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graph": 6,
+   "graph_name": "[S0:W H Hdag @0] [S0:W H Hdag @1] | 0-1:W 1-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    736028416,
+    1213174467
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "G",
+    "G",
+    "G"
+   ],
+   "D": 4,
+   "graph": 2,
+   "graph_name": "[S0:G G G @0] [S0:G G G @1] [S0:G G G @2] | 0-1:G 0-2:G 1-2:G",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1735445399,
+    1928072058
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "G",
+    "G",
+    "G"
+   ],
+   "D": 6,
+   "graph": 2,
+   "graph_name": "[S0:G G G @0] [S0:G G G @1] [S0:G G G @2] | 0-1:G 0-2:G 1-2:G",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1514439660,
+    1577742212
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "W",
+    "W"
+   ],
+   "D": 4,
+   "graph": 9,
+   "graph_name": "[S0:W W W @0] [S0:W W W @1] [S0:W W W @2] | 0-1:W 0-2:W 1-2:W",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    990970288,
+    2116148264
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "W",
+    "W"
+   ],
+   "D": 6,
+   "graph": 9,
+   "graph_name": "[S0:W W W @0] [S0:W W W @1] [S0:W W W @2] | 0-1:W 0-2:W 1-2:W",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    534835352,
+    958241023
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graph": 0,
+   "graph_name": "[S0:B H Hdag @1] [S0:B H Hdag @2] [S0:W H Hdag @0] | 0-1:B 1-2:H/Hdag 2-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1568808612,
+    641913186
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graph": 7,
+   "graph_name": "[S0:W H Hdag @0] [S0:W H Hdag @1] [S0:W H Hdag @2] | 0-1:H/Hdag 1-2:W 2-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1624077362,
+    895524189
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graph": 8,
+   "graph_name": "[S0:W H Hdag @1] [S0:W H Hdag @2] [S0:W W W @0] | 1-0:H/Hdag 2-0:W 2-1:W",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1804412131,
+    2118206675
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graph": 0,
+   "graph_name": "[S0:B H Hdag @1] [S0:B H Hdag @2] [S0:W H Hdag @0] | 0-1:B 1-2:H/Hdag 2-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    833225440,
+    50967220
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graph": 7,
+   "graph_name": "[S0:W H Hdag @0] [S0:W H Hdag @1] [S0:W H Hdag @2] | 0-1:H/Hdag 1-2:W 2-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    308801813,
+    1994139855
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "W",
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graph": 8,
+   "graph_name": "[S0:W H Hdag @1] [S0:W H Hdag @2] [S0:W W W @0] | 1-0:H/Hdag 2-0:W 2-1:W",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1174497292,
+    1508653103
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "B",
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graph": 4,
+   "graph_name": "[S0:B H Hdag @0] [S0:B H Hdag @1] [S0:B H Hdag @2] | 0-1:H/Hdag 1-2:B 2-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1573614574,
+    1285344119
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "B",
+    "H",
+    "Hdag"
+   ],
+   "D": 4,
+   "graph": 6,
+   "graph_name": "[S0:B H Hdag @0] [S0:W H Hdag @1] [S0:W H Hdag @2] | 0-1:H/Hdag 1-2:W 2-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    253065636,
+    1266493501
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "B",
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graph": 4,
+   "graph_name": "[S0:B H Hdag @0] [S0:B H Hdag @1] [S0:B H Hdag @2] | 0-1:H/Hdag 1-2:B 2-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1736318483,
+    70675844
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "B",
+    "H",
+    "Hdag"
+   ],
+   "D": 6,
+   "graph": 6,
+   "graph_name": "[S0:B H Hdag @0] [S0:W H Hdag @1] [S0:W H Hdag @2] | 0-1:H/Hdag 1-2:W 2-0:H/Hdag",
+   "r": 1,
+   "k": 1,
+   "item": 1,
+   "old": [
+    1264130791,
+    1090078426
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "G",
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 4,
+   "graph": 5,
+   "graph_name": "[S0:G G G @0] [S0:G Q Qbar @2] [S0:G gh_G agh_G @1] [Delta1:gh_G Q Qbar @3] | 0-2:G 0-1:G 3-2:gh_G/agh_G 3-1:Q/Qbar",
+   "r": 2,
+   "k": 1,
+   "item": 2,
+   "old": [
+    1635123122,
+    589020323
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "G",
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 4,
+   "graph": 6,
+   "graph_name": "[S0:G G G @0] [S0:G Q Qbar @3] [S0:G gh_G agh_G @1] [Delta1:gh_G Q Qbar @2] | 0-2:G 0-1:G 1-3:Q/Qbar 3-2:gh_G/agh_G",
+   "r": 2,
+   "k": 1,
+   "item": 2,
+   "old": [
+    1883261247,
+    824079891
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "G",
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 6,
+   "graph": 5,
+   "graph_name": "[S0:G G G @0] [S0:G Q Qbar @2] [S0:G gh_G agh_G @1] [Delta1:gh_G Q Qbar @3] | 0-2:G 0-1:G 3-2:gh_G/agh_G 3-1:Q/Qbar",
+   "r": 2,
+   "k": 1,
+   "item": 2,
+   "old": [
+    636430141,
+    1308052110
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "G",
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "D": 6,
+   "graph": 6,
+   "graph_name": "[S0:G G G @0] [S0:G Q Qbar @3] [S0:G gh_G agh_G @1] [Delta1:gh_G Q Qbar @2] | 0-2:G 0-1:G 1-3:Q/Qbar 3-2:gh_G/agh_G",
+   "r": 2,
+   "k": 1,
+   "item": 2,
+   "old": [
+    1951839993,
+    323424655
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "gh_W",
+    "L",
+    "Ebar",
+    "Hdag"
+   ],
+   "D": 4,
+   "graph": 3,
+   "graph_name": "[S0:L Ebar Hdag @2] [S0:W H Hdag @3] [S0:W gh_W agh_W @0] [Delta1:gh_W L Lbar @1] | 0-3:L/Lbar 1-0:H/Hdag 2-1:W 3-2:gh_W/agh_W",
+   "r": 2,
+   "k": 1,
+   "item": 2,
+   "old": [
+    87126982,
+    1935779857
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "gh_W",
+    "L",
+    "Ebar",
+    "Hdag"
+   ],
+   "D": 6,
+   "graph": 3,
+   "graph_name": "[S0:L Ebar Hdag @2] [S0:W H Hdag @3] [S0:W gh_W agh_W @0] [Delta1:gh_W L Lbar @1] | 0-3:L/Lbar 1-0:H/Hdag 2-1:W 3-2:gh_W/agh_W",
+   "r": 2,
+   "k": 1,
+   "item": 2,
+   "old": [
+    1922612219,
+    1224892120
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "gh_W",
+    "Q",
+    "Ubar",
+    "H"
+   ],
+   "D": 4,
+   "graph": 5,
+   "graph_name": "[S0:Q Ubar H @2] [S0:W H Hdag @3] [S0:W gh_W agh_W @0] [Delta1:gh_W Q Qbar @1] | 0-3:Q/Qbar 0-1:H/Hdag 2-1:W 3-2:gh_W/agh_W",
+   "r": 2,
+   "k": 1,
+   "item": 2,
+   "old": [
+    1631783129,
+    713090759
+   ],
+   "new": [
+    0,
+    0
+   ]
+  },
+  {
+   "fields": [
+    "gh_W",
+    "Q",
+    "Ubar",
+    "H"
+   ],
+   "D": 6,
+   "graph": 5,
+   "graph_name": "[S0:Q Ubar H @2] [S0:W H Hdag @3] [S0:W gh_W agh_W @0] [Delta1:gh_W Q Qbar @1] | 0-3:Q/Qbar 0-1:H/Hdag 2-1:W 3-2:gh_W/agh_W",
+   "r": 2,
+   "k": 1,
+   "item": 2,
+   "old": [
+    1083053052,
+    578439009
+   ],
+   "new": [
+    0,
+    0
+   ]
+  }
+ ]
+}
