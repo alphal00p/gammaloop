@@ -54,7 +54,7 @@ oneloop = ["dep:oneloop-python", "native"]
 # Generic Linnet graph exports are opt-in; callbacks use core Symbolica graphs.
 linnet-python = ["dep:linnet-py"]
 native = [
-  "linnet-render-py/native", "linnet-py?/native", "feynkit-amplitude/native", "spynso3/native", "feynkit-cff/native", "feynkit-generator/native", "feynkit-graph/native", "feynkit-tensor/native", "feynkit-kinematics/native", "idenso/native"]
+  "linnet-render-py/default", "linnet-py?/default", "feynkit-amplitude/default", "spynso3/default", "feynkit-cff/default", "feynkit-generator/default", "feynkit-graph/default", "feynkit-tensor/default", "feynkit-kinematics/default", "idenso/default"]
 wasm = [
   "linnet-render-py/wasm", "linnet-py?/wasm", "feynkit-amplitude/wasm", "spynso3/wasm", "feynkit-cff/wasm", "feynkit-generator/wasm", "feynkit-graph/wasm", "feynkit-tensor/wasm", "feynkit-kinematics/wasm", "idenso/wasm"]
 # The shipped Community host includes generic Linnet graph exports; its canonical

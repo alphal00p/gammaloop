@@ -28,5 +28,5 @@ idenso = { workspace = true, default-features = false }
 [features]
 default = ["native"]
 svg = ["dep:linnest"]
-native = ["linnet/native", "feynkit-model/native", "feynkit-kinematics/native", "idenso/native"]
+native = ["linnet/default", "feynkit-model/native", "feynkit-kinematics/default", "idenso/default"]
 wasm = ["linnet/wasm", "symbolica/wasm", "spenso/wasm", "feynkit-kinematics/wasm", "idenso/wasm"]

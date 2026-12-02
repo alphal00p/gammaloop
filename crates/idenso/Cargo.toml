@@ -61,11 +61,11 @@ required-features = ["reference-cases"]
 default = ["native"]
 bincode = ["dep:bincode", "dep:bincode-trait-derive"]
 native = [
-  "linnet/native",
-  "spenso/native",
+  "linnet/default",
+  "spenso/default",
   "symbolica/integer-gmp",
   "symbolica/float-mpfr",
-  "symbolica-utils/native",
+  "symbolica-utils/default",
 ]
 reference-cases = []
 wasm = [

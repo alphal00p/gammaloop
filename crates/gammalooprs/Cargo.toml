@@ -19,7 +19,7 @@ bench = false
 [dependencies]
 symbolica-notation = { workspace = true }
 dyn-clone = "1.0.17"
-feynkit-amplitude = { version = "0.1.0", path = "../feynkit-amplitude", default-features = false }
+feynkit-amplitude = { workspace = true }
 ahash = { workspace = true, features = ["serde"] }
 base62 = "2.2.4"
 bincode = { workspace = true, features = ["serde"] }
@@ -40,7 +40,7 @@ feynkit-graph = { workspace = true }
 feynkit-kinematics = { workspace = true }
 feynkit-model = { workspace = true }
 gammaloop-tracing-filter = { workspace = true, features = ["symbolica"] }
-idenso = { workspace = true, features = ["bincode", "native"] }
+idenso = { workspace = true, features = ["bincode", "default"] }
 include_dir = { workspace = true }
 indicatif = { workspace = true, features = ["improved_unicode", "rayon"] }
 itertools = { workspace = true }
@@ -70,8 +70,8 @@ slotmap = { version = "1.1.1", features = ["serde"] }
 smallvec = { version = "1.15.1", features = ["const_generics", "serde"] }
 smartstring = { workspace = true, features = ["serde"] }
 spenso = { workspace = true, features = ["native-code-generation", "symbolica"] }
-spenso-hep-lib = { workspace = true, features = ["native"] }
-symbolica-utils = { workspace = true, features = ["native"] }
+spenso-hep-lib = { workspace = true, features = ["default"] }
+symbolica-utils = { workspace = true, features = ["default"] }
 # compensated-summation = "0.3.0"
 # serde_with = "3.9.0"
 tabled = { workspace = true, features = ["ansi", "derive"] }

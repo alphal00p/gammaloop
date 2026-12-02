@@ -15,13 +15,17 @@ that formatting and Clippy cannot enforce, and report validation and any
 departures from the documented allowances.
 
 Before editing Python, read the [Python guidance](CONTRIBUTING.typ#python-style)
-and use the Ruff formatter. For native tests, builds and PyO3 packaging, use the
-[development commands](CONTRIBUTING.typ#development-commands): `just test CRATE`,
-`just build CRATE`, and `just python-wheel` / `just python-develop`.
+and use the Ruff formatter. For native tests, builds, formatting, Clippy, and
+PyO3 packaging, use the
+[development commands](CONTRIBUTING.typ#development-commands): `just test CRATE`
+(or comma-separated `just test CRATE1,CRATE2` / repeated `-p` to test multiple
+crates in one invocation), `just build CRATE` (including `--example ...`),
+`just fmt`, `just clippy`, and `just python-wheel` / `just python-develop`.
 The default `backend=auto` uses Hybrid dyndrv for interactive Rust builds,
 tests, listings, checks, Clippy, and runs on Linux hosts with a configured system
 store. Other commands use Nix when available and Cargo/Maturin otherwise. The
-shared shell constructs Cargo arguments for both native backends. See the
+shared shell constructs Cargo arguments for both native backends and loads
+`SYMBOLICA_LICENSE` automatically. See the
 [dyndrv workflow](CONTRIBUTING.typ#dyndrv-development) for the local pin,
 store promotion, and state ownership.
 Native commands and wheels share `.config/build-profile`; use
@@ -29,7 +33,9 @@ Native commands and wheels share `.config/build-profile`; use
 Use `backend=cargo` for local Cargo iteration. Never use `nix develop` in agent
 shells: in non-colocated JJ workspaces it copies the full repository into
 `/nix/store` as a `path:` flake and re-evaluates `flake.nix` on every command.
-Run `just ...` directly when `just` is on `PATH`, or from the workspace root run
+Run `just ...` directly when `just` is on `PATH` (do not wrap `just` in
+`./scripts/with_dev_env.sh` unless `just` itself is absent or you explicitly
+need pinned `flake.lock` tools outside `just`), or from the workspace root run
 `./scripts/with_dev_env.sh just backend=cargo COMMAND` to select the pinned
 native tools without importing the full checkout, including in non-colocated
 JJ workspaces. For example, run `./scripts/with_dev_env.sh just backend=cargo test linnet`.
