@@ -505,44 +505,193 @@ fn sweep_slot(slot: &OnceLock<vakint::RustRedPSweepSettings>) -> &vakint::RustRe
     slot.get_or_init(vakint::RustRedPSweepSettings::default)
 }
 
-/// A p request that vakint left as a sweep campaign package (its
-/// `PSweepCampaign`, which vakint's factorised entry hands over as
-/// `FactorizedError::Evaluation` text): the message is the text the caller
-/// saw before, unchanged. Only a sweep-on call produces it. A two-point row
-/// goes on with its other terms and channels and ends with one
-/// `PSweepPending` carrying every term's campaign, so a request-only pass
-/// leaves ALL the entry's packages, not the first one alone.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PSweepPending(pub String);
+/// The waiting outcome of a sweep-on vakint call: a p request that vakint
+/// left as a sweep campaign package (vakint's
+/// `FactorizedError::PSweepCampaign`, KEPT AS THE SOURCE, so
+/// [`Self::in_report`], or `chain()` + `FactorizedError::p_sweep_campaign`,
+/// finds the campaign directory and every package), or the outcome of several
+/// calls merged by [`PSweepWaiting`] (one campaign naming every package once,
+/// `vakint::PSweepCampaign::absorb`). `Display` is the site's message: the
+/// text the site returned before the outcome was typed. Only a sweep-on call
+/// produces it (vakint builds a campaign only behind a policy that is not
+/// Off).
+#[derive(Debug)]
+pub struct PSweepPending {
+    message: String,
+    source: vakint::p_integral::FactorizedError,
+}
 
 impl Display for PSweepPending {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
-impl std::error::Error for PSweepPending {}
+impl std::error::Error for PSweepPending {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
 
 impl PSweepPending {
-    /// Whether vakint's evaluation error `detail` (the text of
-    /// `FactorizedError::Evaluation`) is a sweep campaign (vakint's
-    /// `PSweepCampaign` display) of a sweep-on call.
-    pub fn is_campaign_text(settings: &vakint::VakintSettings, detail: &str) -> bool {
-        settings.rustred_p_sweep.policy != vakint::RustRedPSweepPolicy::Off
-            && detail.starts_with("the sweep of ")
-            && detail.contains(" package(s) without a result in ")
+    /// The error of a vakint evaluation at a site that names it with
+    /// `message`: a sweep campaign as a typed [`PSweepPending`] (the vakint
+    /// error its source), any other error as the plain message, exactly as
+    /// before. The report's `Display` is `message` either way.
+    pub fn report(message: String, error: vakint::p_integral::FactorizedError) -> eyre::Report {
+        if error.p_sweep_campaign().is_some() {
+            eyre::Report::new(Self {
+                message,
+                source: error,
+            })
+        } else {
+            eyre::eyre!("{message}")
+        }
     }
 
-    /// Whether `error` (anywhere in its chain) is a [`PSweepPending`].
-    pub fn in_report(error: &eyre::Report) -> bool {
-        error
+    /// The campaign (its directory and packages) this outcome waits for.
+    pub fn campaign(&self) -> &vakint::PSweepCampaign {
+        self.source
+            .p_sweep_campaign()
+            .expect("a PSweepPending holds a campaign")
+    }
+
+    /// The sweep campaign `report` waits for (`None`: not a waiting outcome):
+    /// the first [`PSweepPending`], vakint `FactorizedError::PSweepCampaign`
+    /// or `RustRedEvaluationError::PSweepCampaign` in its chain. Never by
+    /// text.
+    pub fn in_report(report: &eyre::Report) -> Option<&vakint::PSweepCampaign> {
+        report.chain().find_map(|cause| {
+            if let Some(pending) = cause.downcast_ref::<PSweepPending>() {
+                return Some(pending.campaign());
+            }
+            if let Some(error) = cause.downcast_ref::<vakint::p_integral::FactorizedError>() {
+                return error.p_sweep_campaign();
+            }
+            match cause.downcast_ref::<vakint::VakintError>() {
+                Some(vakint::VakintError::RustRedEvaluation(
+                    vakint::RustRedEvaluationError::PSweepCampaign(campaign),
+                )) => Some(campaign.as_ref()),
+                _ => None,
+            }
+        })
+    }
+
+    /// The context vakint gave the campaign (`FactorizedError`'s `context`;
+    /// "" when the chain holds vakint's own error).
+    fn context_in(report: &eyre::Report) -> String {
+        report
             .chain()
-            .any(|cause| cause.downcast_ref::<PSweepPending>().is_some())
+            .find_map(|cause| {
+                let error = cause
+                    .downcast_ref::<PSweepPending>()
+                    .map(|pending| &pending.source)
+                    .or_else(|| cause.downcast_ref::<vakint::p_integral::FactorizedError>())?;
+                match error {
+                    vakint::p_integral::FactorizedError::PSweepCampaign { context, .. } => {
+                        Some(context.clone())
+                    }
+                    _ => None,
+                }
+            })
+            .unwrap_or_default()
     }
 
-    /// One error of the pending messages of several calls (`None`: none).
-    pub fn combined(messages: Vec<String>) -> Option<eyre::Report> {
-        (!messages.is_empty()).then(|| eyre::Report::new(PSweepPending(messages.join("\n"))))
+    /// The text of `report` down to its waiting outcome (the callers'
+    /// contexts and the site's message, `": "`-joined as `{report:#}` joins
+    /// them), without the vakint text below it that the message already holds.
+    fn message_of(report: &eyre::Report) -> String {
+        let mut parts = Vec::new();
+        for cause in report.chain() {
+            parts.push(cause.to_string());
+            if cause.downcast_ref::<PSweepPending>().is_some()
+                || cause
+                    .downcast_ref::<vakint::p_integral::FactorizedError>()
+                    .is_some_and(|error| error.p_sweep_campaign().is_some())
+                || cause.downcast_ref::<vakint::VakintError>().is_some()
+            {
+                break;
+            }
+        }
+        parts.join(": ")
+    }
+}
+
+/// The waiting outcomes of the iterations of ONE loop over vakint calls (a
+/// two-point row's forest terms, its channels, an entry's colour branches):
+/// an iteration that ends with a sweep campaign ([`PSweepPending::in_report`])
+/// is remembered and the loop goes on, so one pass writes every package the
+/// loop needs; [`Self::finish`] then returns ONE typed outcome naming every
+/// package once, in loop order (`vakint::PSweepCampaign::absorb`, the rule of
+/// vakint's own loops). Any other error is returned at once and wins over the
+/// waiting outcome (as in vakint). With the sweep off there is no campaign and
+/// every result passes unchanged. Waiting is repeatable: a later pass that
+/// reads some results may wait again, for the packages still without one.
+#[derive(Debug, Default)]
+pub struct PSweepWaiting {
+    reports: Vec<eyre::Report>,
+}
+
+impl PSweepWaiting {
+    /// `Some(value)`; `None` for a waiting outcome (remembered); any other
+    /// error as it is.
+    pub fn note<T>(&mut self, result: eyre::Result<T>) -> eyre::Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(report) if PSweepPending::in_report(&report).is_some() => {
+                self.reports.push(report);
+                Ok(None)
+            }
+            Err(report) => Err(report),
+        }
+    }
+
+    /// Whether an iteration ended with a waiting outcome.
+    pub fn is_waiting(&self) -> bool {
+        !self.reports.is_empty()
+    }
+
+    /// `value` when no iteration waits, else the one waiting outcome.
+    pub fn finish<T>(self, value: T) -> eyre::Result<T> {
+        match self.into_report() {
+            None => Ok(value),
+            Some(report) => Err(report),
+        }
+    }
+
+    /// The one waiting outcome (`None`: nothing waits). A single iteration's
+    /// report is returned unchanged (its whole chain); several are merged into
+    /// one [`PSweepPending`]: every iteration's text, one per line, and
+    /// vakint's `FactorizedError::PSweepCampaign` with the first context and
+    /// the campaign of all (each package once, compared by its directory,
+    /// appended in loop order) as its source.
+    pub fn into_report(mut self) -> Option<eyre::Report> {
+        if self.reports.len() <= 1 {
+            return self.reports.pop();
+        }
+        let mut merged: Option<vakint::PSweepCampaign> = None;
+        for report in &self.reports {
+            let campaign = PSweepPending::in_report(report)
+                .expect("a noted report waits for a campaign")
+                .clone();
+            match &mut merged {
+                Some(all) => all.absorb(campaign),
+                None => merged = Some(campaign),
+            }
+        }
+        let message = self
+            .reports
+            .iter()
+            .map(PSweepPending::message_of)
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(eyre::Report::new(PSweepPending {
+            message,
+            source: vakint::p_integral::FactorizedError::PSweepCampaign {
+                context: PSweepPending::context_in(&self.reports[0]),
+                campaign: Box::new(merged.expect("two or more campaigns")),
+            },
+        }))
     }
 }
 
@@ -952,37 +1101,197 @@ mod tests {
         assert!(error.contains("fixed already"), "{error}");
     }
 
-    /// A sweep-on call's campaign is typed (the row goes on with its other
-    /// terms); the same text with the sweep off, or another evaluation error,
-    /// is not; the type survives the callers' wrap_err and one error carries
-    /// every campaign.
+    fn sweep_unit(name: &str, keys: usize) -> vakint::PSweepCampaignUnit {
+        vakint::PSweepCampaignUnit {
+            directory: format!("/x/p-sweep/L5-a/{name}").into(),
+            digest: format!("{name}-digest"),
+            loops: 5,
+            family: "P".into(),
+            right_hand_sides: 1,
+            keys,
+            estimated_core_seconds: 3600,
+        }
+    }
+
+    fn sweep_campaign(units: &[(&str, usize)]) -> vakint::p_integral::FactorizedError {
+        vakint::p_integral::FactorizedError::PSweepCampaign {
+            context: String::new(),
+            campaign: Box::new(vakint::PSweepCampaign {
+                directory: "/x/p-sweep/L5-a".into(),
+                units: units.iter().map(|(n, k)| sweep_unit(n, *k)).collect(),
+            }),
+        }
+    }
+
+    /// A site's sweep campaign is typed, with vakint's error as its source
+    /// (never recognised by text: the same text as another evaluation error
+    /// is not a campaign); the type survives the callers' wrap_err; the site's
+    /// message is the report's text as before.
     #[test]
-    fn a_sweep_campaign_is_typed_only_with_the_sweep_on() {
+    fn a_sweep_campaign_is_typed_with_vakints_error_as_its_source() {
         use super::PSweepPending;
-        let campaign = "the sweep of 1 p-integral topologies was not run: 1 package(s) without a result in \
-                        /x/p-sweep/L5-a (estimated 1.38 core-hours; run ...)\n  /x/p-sweep/L5-a/5L-P-0123456789abcdef: \
-                        5L P, 1 right-hand side(s), 983 keys, 1.38 core-hours";
-        let mut on = vakint::VakintSettings::default();
-        on.rustred_p_sweep.policy = vakint::RustRedPSweepPolicy::Always;
-        let off = vakint::VakintSettings::default();
-        assert!(PSweepPending::is_campaign_text(&on, campaign));
-        assert!(!PSweepPending::is_campaign_text(&off, campaign));
-        assert!(!PSweepPending::is_campaign_text(
-            &on,
-            "vakint could not reduce the integral"
-        ));
-        let first = eyre::Report::new(PSweepPending(format!("term 1: {campaign}")));
-        let wrapped = first
+        let campaign = sweep_campaign(&[("5L-P-0123456789abcdef", 983)]);
+        let text = campaign.to_string();
+        assert!(
+            text.starts_with("evaluation: the sweep of 1 p-integral topologies"),
+            "{text}"
+        );
+        let message =
+            format!("two-point row term of g: vakint refused the record: {campaign}\nrecord");
+        let report = PSweepPending::report(message.clone(), campaign);
+        assert_eq!(report.to_string(), message, "the site's text, as before");
+        let wrapped = report
             .wrap_err("one-graph two-point row of g")
             .wrap_err("two-point row of g");
-        assert!(PSweepPending::in_report(&wrapped));
-        assert!(!PSweepPending::in_report(&eyre::eyre!(
-            "term 1: {campaign}"
-        )));
-        assert!(PSweepPending::combined(vec![]).is_none());
-        let both = PSweepPending::combined(vec!["a".into(), "b".into()]).unwrap();
-        assert!(PSweepPending::in_report(&both));
-        assert_eq!(both.to_string(), "a\nb");
+        let found = PSweepPending::in_report(&wrapped).expect("typed through wrap_err");
+        assert_eq!(found.units.len(), 1);
+        assert_eq!(found.directory, std::path::PathBuf::from("/x/p-sweep/L5-a"));
+        // the vakint error is the source (beta's lookup of the coordinator's note)
+        let typed = wrapped
+            .chain()
+            .find_map(|e| e.downcast_ref::<vakint::p_integral::FactorizedError>())
+            .and_then(|e| e.p_sweep_campaign());
+        assert_eq!(typed, Some(found));
+        // the same text as another error is not a campaign
+        let other = vakint::p_integral::FactorizedError::Evaluation {
+            detail: text.trim_start_matches("evaluation: ").to_owned(),
+        };
+        assert_eq!(other.to_string(), text);
+        let plain = PSweepPending::report(format!("vakint refused the record: {other}"), other);
+        assert!(PSweepPending::in_report(&plain).is_none());
+        assert!(PSweepPending::in_report(&eyre::eyre!("{text}")).is_none());
+        // vakint's own error type in a chain is found too
+        let direct = eyre::Report::new(vakint::VakintError::RustRedEvaluation(
+            vakint::RustRedEvaluationError::PSweepCampaign(Box::new(vakint::PSweepCampaign {
+                directory: "/x/p-sweep/L5-a".into(),
+                units: vec![sweep_unit("5L-P-1111111111111111", 7)],
+            })),
+        ));
+        assert_eq!(
+            PSweepPending::in_report(&direct).map(|c| c.units.len()),
+            Some(1)
+        );
+    }
+
+    /// One loop over vakint calls collects every waiting outcome into ONE
+    /// typed outcome (each package once, by directory, in loop order: vakint's
+    /// absorb); a single one passes unchanged; another error wins at once; with
+    /// nothing waiting the value passes; a merged outcome waits again when a
+    /// later loop collects it (repeatable).
+    #[test]
+    fn a_loop_collects_every_campaign_into_one_typed_outcome() {
+        use super::{PSweepPending, PSweepWaiting};
+        let term = |units: &[(&str, usize)], what: &str| -> eyre::Result<u32> {
+            Err(PSweepPending::report(
+                format!("term {what}: {}", sweep_campaign(units)),
+                sweep_campaign(units),
+            )
+            .wrap_err(format!("row of {what}")))
+        };
+        // nothing waits
+        let mut waiting = PSweepWaiting::default();
+        assert_eq!(waiting.note(Ok(3)).unwrap(), Some(3));
+        assert!(!waiting.is_waiting());
+        assert_eq!(waiting.finish(7).unwrap(), 7);
+        // one waits: the report unchanged
+        let mut waiting = PSweepWaiting::default();
+        assert_eq!(
+            waiting
+                .note(term(&[("5L-A-0000000000000001", 1)], "a"))
+                .unwrap(),
+            None
+        );
+        let one = waiting.finish(()).unwrap_err();
+        assert_eq!(one.to_string(), "row of a");
+        assert_eq!(PSweepPending::in_report(&one).unwrap().units.len(), 1);
+        // three iterations, two waiting with a shared package: one outcome
+        let mut waiting = PSweepWaiting::default();
+        assert_eq!(
+            waiting
+                .note(term(
+                    &[("5L-A-0000000000000001", 1), ("5L-B-0000000000000002", 2)],
+                    "a"
+                ))
+                .unwrap(),
+            None
+        );
+        assert_eq!(waiting.note(Ok(5)).unwrap(), Some(5));
+        assert_eq!(
+            waiting
+                .note(term(
+                    &[("5L-B-0000000000000002", 2), ("5L-C-0000000000000003", 3)],
+                    "b"
+                ))
+                .unwrap(),
+            None
+        );
+        let merged = waiting.finish(()).unwrap_err();
+        let campaign = PSweepPending::in_report(&merged).unwrap();
+        let names: Vec<_> = campaign
+            .units
+            .iter()
+            .map(|u| {
+                u.directory
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "5L-A-0000000000000001",
+                "5L-B-0000000000000002",
+                "5L-C-0000000000000003"
+            ]
+        );
+        let text = merged.to_string();
+        assert!(
+            text.starts_with("row of a: term a: evaluation: the sweep of 2"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\nrow of b: term b: evaluation: the sweep of 2"),
+            "{text}"
+        );
+        // the merged vakint error is the source; its text names all three packages
+        let source = merged
+            .chain()
+            .find_map(|e| e.downcast_ref::<vakint::p_integral::FactorizedError>())
+            .unwrap();
+        assert!(
+            source
+                .to_string()
+                .contains("3 package(s) without a result in /x/p-sweep/L5-a")
+        );
+        // repeatable: an outer loop (colour branches) collects a merged outcome again
+        let mut outer = PSweepWaiting::default();
+        assert_eq!(
+            outer.note::<u32>(Err(merged.wrap_err("branch 1"))).unwrap(),
+            None
+        );
+        assert_eq!(
+            outer
+                .note(term(&[("5L-D-0000000000000004", 4)], "c"))
+                .unwrap(),
+            None
+        );
+        let all = outer.finish(()).unwrap_err();
+        assert_eq!(PSweepPending::in_report(&all).unwrap().units.len(), 4);
+        // another error wins at once
+        let mut waiting = PSweepWaiting::default();
+        assert_eq!(
+            waiting
+                .note(term(&[("5L-A-0000000000000001", 1)], "a"))
+                .unwrap(),
+            None
+        );
+        let error = waiting
+            .note::<u32>(Err(eyre::eyre!("vakint could not reduce")))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "vakint could not reduce");
+        assert!(PSweepPending::in_report(&error).is_none());
     }
 
     #[test]

@@ -1778,6 +1778,17 @@ fn attempt_direct(
     let value = match result {
         Ok(value) => value,
         Err(error) => {
+            if error.p_sweep_campaign().is_some() {
+                // sweep on: a waiting outcome, never a refusal; typed, vakint's
+                // error its source (the coordinator's SWEEP-FINDINGS-ANSWER F1)
+                return Err(crate::uv::settings::PSweepPending::report(
+                    format!(
+                        "the uncontracted record kind=surrogate graph={} id=0 waits for the sweep campaign: {error}",
+                        attempt.graph
+                    ),
+                    error,
+                ));
+            }
             let text = error.to_string();
             if is_budget_text(&text) {
                 return Err(eyre!(

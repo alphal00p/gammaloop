@@ -1879,10 +1879,11 @@ impl PropagatorInsertionEvaluator {
         // Every term of every channel from vakint (scalars), continued in d.
         let mut channel_terms = Vec::with_capacity(channels.len());
         // sweep on: the channels whose terms vakint left as campaign packages
-        // (every channel's packages are written in one pass)
-        let mut pending = Vec::new();
+        // (every channel's packages are written in one pass; one typed
+        // outcome naming every package, vakint's error its source)
+        let mut waiting = crate::uv::settings::PSweepWaiting::default();
         for (projector, p2_power) in &channels {
-            let groups = match plan.physical_row_terms(
+            let Some(groups) = waiting.note(plan.physical_row_terms(
                 &gl,
                 graph.model(),
                 vakint,
@@ -1890,13 +1891,9 @@ impl PropagatorInsertionEvaluator {
                 depth,
                 projector,
                 *p2_power,
-            ) {
-                Ok(groups) => groups,
-                Err(error) if crate::uv::settings::PSweepPending::in_report(&error) => {
-                    pending.push(error.to_string());
-                    continue;
-                }
-                Err(error) => return Err(error),
+            ))?
+            else {
+                continue;
             };
             channel_terms.push(
                 groups
@@ -1905,9 +1902,7 @@ impl PropagatorInsertionEvaluator {
                     .collect::<Result<std::collections::BTreeMap<_, _>>>()?,
             );
         }
-        if let Some(campaign) = crate::uv::settings::PSweepPending::combined(pending) {
-            return Err(campaign);
-        }
+        waiting.finish(())?;
         // Each term on the form factors of the open tensor BEFORE the
         // renormalisation algebra: K (and δ = −K[total]) acts on the form
         // factors of X = a p² g + b p p (gluon), X = A p² (ghost), X = A p̸
