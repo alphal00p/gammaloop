@@ -914,12 +914,34 @@ fn swept_campaign_round_trip() {
     )
     .unwrap();
     assert_eq!(report.report.status, "ok");
+    let listing = |path: &Path| {
+        let mut names = std::fs::read_dir(path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    let before = listing(&unit);
     let read = engine
         .evaluate(&campaign_settings, first.as_view())
         .unwrap();
     assert_eq!(
         (last_stats().sweeps, last_stats().sweep_results_read),
         (0, 1)
+    );
+    // Reading the result writes nothing into the package: no row store
+    // `masters-<16 hex>.jsonl` (a p library without a content digest, as
+    // shipped, keeps RustRed's store closed).
+    let after = listing(&unit);
+    eprintln!("PACKAGE_FILES {after:?}");
+    assert_eq!(after, before, "the read wrote into the package");
+    for file in ["demand.json", "spec.json", "vakint.json", "result.json"] {
+        assert!(after.iter().any(|name| name == file), "{file}: {after:?}");
+    }
+    assert!(
+        !after.iter().any(|name| name.starts_with("masters-")),
+        "{after:?}"
     );
     let inline = engine
         .evaluate(
