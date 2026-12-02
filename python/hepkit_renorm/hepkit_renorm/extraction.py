@@ -97,6 +97,7 @@ from symbolica import AtomType, Expression, S
 from . import tensors as tn
 from .fingerprint import Samples
 from .functional import Leg
+from .orders import constant_symbol
 from .spec import Model
 
 __all__ = [
@@ -133,10 +134,10 @@ IDENSO_EPSILON = -1
 """Idenso's ``epsilon`` = ``IDENSO_EPSILON * I`` times the package's ``eps`` (Idenso normalises ``Tr(g5 g g g g) = 4
 epsilon``, i.e. ``epsilon^0123 = -i``; the package's ``eps^0123 = +1``)."""
 
-ZETA = {n: S(f"hepkit_renorm::zeta{n}", is_real=True) for n in (3, 4, 5)}
-"""The package's symbols of ``zeta(3)``, ``zeta(4)``, ``zeta(5)`` (transcendental monomials ``"zeta3"``, ...), declared
-real as :func:`hepkit_renorm.orders.constant_symbol` declares them (Symbolica refuses a second declaration with other
-attributes, so the two must agree whichever module is imported first)."""
+ZETA = {n: constant_symbol(f"zeta{n}") for n in (3, 4, 5)}
+"""The package's symbols of ``zeta(3)``, ``zeta(4)``, ``zeta(5)`` (transcendental monomials ``"zeta3"``, ...): the ONE
+definition, :func:`hepkit_renorm.orders.constant_symbol` (Symbolica refuses a second declaration of a symbol with
+other attributes, so the translator never declares them itself; review of gl_adapter, item 6)."""
 
 UFO_PREFIX = "ufoR_"
 _IDENT = re.compile(r"(?<![\w:])([A-Za-z_]\w*)")
