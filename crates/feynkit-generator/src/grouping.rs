@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use feynkit_graph::expressions;
+#[cfg(test)]
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
 use feynkit_graph::{
@@ -21,7 +22,7 @@ use feynkit_graph::{
 use feynkit_model::{Model, ModelError, ParameterId, ParameterNature, Particle, ParticleId};
 use idenso::color::{CS, ColorSimplifySettings};
 use idenso::dirac;
-use idenso::dirac::{AGS, spinor_matrix_structure};
+use idenso::dirac::AGS;
 use idenso::rep_symbols::RS;
 use idenso::representations::{Bispinor, ColorAdjoint, ColorFundamental, ColorSextet};
 use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
@@ -33,7 +34,7 @@ use linnet::half_edge::involution::{Flow, Orientation};
 use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
 use spenso::network::library::LibraryTensor;
 use spenso::network::library::function_lib::{INBUILTS, Panic, SymbolLib};
-use spenso::network::library::symbolic::{ETS, ExplicitKey, TensorLibrary};
+use spenso::network::library::symbolic::{ExplicitKey, TensorLibrary};
 use spenso::network::parsing::{
     ParseSettings as TensorParseSettings, ShadowedStructure, ShorthandParsing,
 };
@@ -57,9 +58,6 @@ use symbolica::atom::representation::FunView;
 use symbolica::atom::{
     Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol, ZeroTestSettings,
 };
-use symbolica::coefficient::CoefficientView;
-use symbolica::domains::algebraic::AlgebraicExtension;
-use symbolica::domains::rational::Q;
 use symbolica::id::Replacement;
 #[cfg(test)]
 use symbolica::parser::ParseSettings;
@@ -3672,7 +3670,18 @@ impl SampleEvaluator {
                 let collect = true;
                 let lorentz = if collect {
                     lorentz
-                        .with_checked_expression(lorentz.expression().collect_factors())
+                        .map_produced_expression(&HashMap::new(), |node| {
+                            if !matches!(
+                                node,
+                                AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_)
+                            ) {
+                                return Ok(None);
+                            }
+                            let mapped = node.collect_factors();
+                            Ok::<_, TensorInferenceError>(
+                                (mapped.as_view() != node).then_some(mapped),
+                            )
+                        })
                         .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
                 } else {
                     lorentz
@@ -4804,7 +4813,6 @@ mod tests {
     use crate::FeynmanDiagramRulesExt;
     use crate::Process;
     use crate::{GenerationControl, Stage};
-    use feynkit_amplitude::ColorSum;
     use feynkit_graph as graph_api;
     use feynkit_graph::NumeratorInterface;
     use feynkit_model::ParameterCard;

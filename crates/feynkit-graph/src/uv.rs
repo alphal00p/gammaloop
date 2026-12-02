@@ -104,7 +104,7 @@ impl FeynmanDiagram {
         let numerator = expansion.basis.route_tensor(numerator)?;
         let numerator = numerator.map_produced_expression(&HashMap::new(), |node| {
             Ok::<_, TensorInferenceError>(
-                matches!(node, AtomView::Fun(function) if function.get_symbol() == symbols::loop_momentum())
+                matches!(node, AtomView::Fun(function) if function.get_symbol() == kinematics_symbols::loop_momentum())
                     .then(|| node / expansion.scale),
             )
         })?;
@@ -135,8 +135,8 @@ impl FeynmanDiagram {
         )?;
         Ok(expanded.map_produced_expression(&HashMap::new(), |node| {
             if !matches!(node, AtomView::Fun(function)
-                if function.get_symbol() == symbols::loop_momentum()
-                    || function.get_symbol() == symbols::external_momentum())
+                if function.get_symbol() == kinematics_symbols::loop_momentum()
+                    || function.get_symbol() == kinematics_symbols::external_momentum())
             {
                 return Ok(None);
             }

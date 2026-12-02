@@ -12033,14 +12033,14 @@ mod tests {
     #[test]
     fn uv_limit_contracts_cograph_interface_for_vanishing_nested_sectors() -> Result<()> {
         test_initialise()?;
-        let mut graph: Graph = finalized_runtime_dot!(digraph nested_zero_pole_interface {
+        let mut graph: Graph = dot!(digraph nested_zero_pole_interface {
             projector=1
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            a -> b [id=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
-            b -> c [id=2 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            c -> a [id=3 source="{ufo_order:1}" sink="{ufo_order:2}"]
+            a -> b [particle=H id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
+            a -> b [particle=H id=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            b -> c [particle=H id=2 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:0}"]
+            c -> a [particle=H id=3 source="{ufo_order:1}" sink="{ufo_order:2}"]
         })?;
         let [a, b, c, d, u, v]: [Atom; 6] =
             array::from_fn(|i| coad!(8, Atom::from(Aind::Normal(90 + i))));

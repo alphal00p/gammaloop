@@ -49,9 +49,7 @@ use idenso::dirac::AGS;
 use idenso::epsilon::EPSILON_SYMBOL;
 use idenso::representations::Bispinor;
 use idenso::tensor::SymbolicTensor;
-use idenso::tensor::composition;
-use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
-use idenso::{CookMode, CookSettings};
+use idenso::tensor::inference::TensorInferenceError;
 use linnet::half_edge::canon::{CanonicalForm, KeyedEdge};
 use linnet::half_edge::generate::{
     Diagram as CompactDiagram, Plan, Run as EngineRun, SkeletonSnapshot,
@@ -7669,6 +7667,7 @@ mod tests {
         let mut total = 0;
         let mut rejected = 0;
         let mut with_interface = 0;
+        let mut with_ports = 0;
         for diagram in result.diagrams() {
             assert_eq!(
                 diagram.to_json().unwrap(),
@@ -7684,6 +7683,8 @@ mod tests {
                 let (text, interface) = isolated.export(tensor);
                 rejected += usize::from(isolated.is_empty());
                 with_interface += usize::from(interface.is_some());
+                with_ports +=
+                    usize::from(interface.as_ref().is_some_and(|ports| !ports.0.is_empty()));
                 let expected = NumeratorInterface::export(tensor);
                 assert_eq!(text, expected.0.to_canonical_string());
                 assert_eq!(
@@ -7692,7 +7693,7 @@ mod tests {
                 );
             }
         }
-        assert!(total > 0 && with_interface > 0 && with_interface < total);
+        assert!(total > 0 && with_interface == total && with_ports > 0 && with_ports < total);
         assert!(
             rejected * 5 <= total,
             "E coverage cutoff: {rejected}/{total}"
@@ -7702,7 +7703,7 @@ mod tests {
             "generated fragments populate and hit the shared cache"
         );
         eprintln!(
-            "E fragment coverage: {total} exports, {rejected} rejected, {} distinct eligible values, {with_interface} interfaces",
+            "E fragment coverage: {total} exports, {rejected} rejected, {} distinct eligible values, {with_interface} interfaces ({with_ports} non-empty)",
             cache.len()
         );
     }
@@ -12224,7 +12225,7 @@ mod tests {
                 };
                 assert!(tensor.is_zero());
                 assert_eq!(tensor.rank(), 1);
-                assert!(!labels.is_empty());
+                assert!(labels.iter().next().is_some());
                 if let Some(previous) = previous {
                     assert!(Arc::ptr_eq(&previous, &template));
                 }

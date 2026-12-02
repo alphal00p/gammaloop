@@ -355,7 +355,7 @@ impl SymbolicTensor<PartialStructure> {
         // Multiplying a subset of normalized intrinsic factors introduces
         // no new function heads. This proof is for the resulting product.
         if !domain.expression.as_view().needs_normalization() {
-            let _ = domain.proofs.intrinsic.set(true);
+            let _ = domain.work.intrinsic.set(true);
         }
         domain.observe_replacement(self);
         #[cfg(test)]
@@ -369,9 +369,8 @@ impl SymbolicTensor<PartialStructure> {
         let mut opaque_level = None;
         let mut metric_slots = None;
         let normalize_metrics = self
-            .proofs
-            .observations
-            .get()
+            .work
+            .observations()
             .is_none_or(|observed| observed.has_literal_colour_metric());
         let expression = self.expression.replace_map(|node, context, output| {
             if opaque_level.is_some_and(|level| context.function_level > level) {
@@ -5363,10 +5362,7 @@ mod reconstruction_tests {
         );
         assert_eq!(reduced.structure(), source.structure());
         assert_eq!(reduced.reduction_status(), ReductionStatus::Complete);
-        assert!(Arc::ptr_eq(
-            reduced.proofs.occurrences.get().unwrap(),
-            source.proofs.occurrences.get().unwrap(),
-        ));
+        assert!(reduced.same_collision_history(&source).unwrap());
         assert!(Arc::ptr_eq(
             reduced.reduction_observations(),
             reduced

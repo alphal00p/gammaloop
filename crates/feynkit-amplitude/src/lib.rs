@@ -13,7 +13,6 @@ pub use color::{ColorRepresentation, ColorSum, ColorSumError};
 pub use spin::{AxialReference, SpinSum, SpinSumError};
 
 use feynkit_graph::expressions;
-use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::{DiagramError, ExternalState, FeynmanDiagram, symbols};
 use feynkit_kinematics::symbols as kinematics_symbols;
 use feynkit_model::{Model, ModelError, ParameterType, ParticleId};
@@ -644,7 +643,7 @@ impl Amplitude {
         )?;
         let numerator = basis.route_tensor(&numerator)?;
         let numerator = numerator.map_produced_expression(&HashMap::new(), |node| {
-            if !matches!(node, AtomView::Fun(function) if function.get_symbol() == symbols::external_momentum()) {
+            if !matches!(node, AtomView::Fun(function) if function.get_symbol() == kinematics_symbols::external_momentum()) {
                 return Ok(None);
             }
             let mapped = node.replace_multiple(&momentum_rules);

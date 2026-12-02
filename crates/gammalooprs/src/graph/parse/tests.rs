@@ -219,7 +219,7 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         super::NumeratorInterface::export(&edge.data.num)
             .1
             .map(|ports| ports.0),
-        Some(vec![port.clone()])
+        Some(Vec::new())
     );
 
     let exported = graph.dot_serialize(&DotExportSettings::default());

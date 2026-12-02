@@ -27,8 +27,6 @@ use symbolica::id::Replacement;
 use symbolica::{function, symbol};
 use thiserror::Error;
 
-use crate::symbols;
-
 mod cache;
 pub use cache::CanonicalRoutingCache;
 /// A spanning-forest routing in the underlying graph's edge coordinates.
@@ -1967,7 +1965,9 @@ impl crate::LoopMomentumBasis {
         let replacements = self.momentum_replacements();
         tensor.map_produced_expression(&HashMap::new(), |node| {
             let routed = match node {
-                AtomView::Fun(function) if function.get_symbol() == kinematics_symbols::momentum() => {
+                AtomView::Fun(function)
+                    if function.get_symbol() == kinematics_symbols::momentum() =>
+                {
                     node.replace_multiple(&replacements).expand_num()
                 }
                 AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_) => node.expand_num(),

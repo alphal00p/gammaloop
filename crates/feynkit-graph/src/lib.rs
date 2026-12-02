@@ -3635,7 +3635,6 @@ mod tests {
     use std::slice;
     use std::sync::Arc;
     use symbolica::atom::AtomView;
-    use symbolica::function;
     use symbolica::parser::ParseSettings;
     use symbolica::{function, symbol};
 
@@ -5353,7 +5352,7 @@ mod tests {
         let basis = diagram.momentum_basis_of(&selected).unwrap();
         let edge = basis.loop_edges[0];
         let port = mink!(4, 71461);
-        let momentum = function!(symbols::momentum(), edge.0, &port);
+        let momentum = function!(kinematics_symbols::momentum(), edge.0, &port);
         let generic = function!(tensor_symbol!("uv_retained_generic"), &port);
         let source = SymbolicTensor::infer(momentum * generic).unwrap();
         let mass = Atom::var(symbol!("feynkit_graph::typed_uv_mass"));
@@ -5395,7 +5394,7 @@ mod tests {
             tensor_symbol!("uv_metadata_derivative"),
             function!(
                 symbol!("uv_owner"; Scalar),
-                function!(symbols::momentum(), edge.0)
+                function!(kinematics_symbols::momentum(), edge.0)
             ),
             &port
         ))
@@ -5426,8 +5425,9 @@ mod tests {
                 |id, _, edge| {
                     let mut edge = edge.clone();
                     if id == internal_edge {
-                        edge.numerator =
-                            NumeratorInterface::admit(open_leaf.clone(), None).unwrap();
+                        edge.numerator = NumeratorInterface::admit(open_leaf.clone(), None)
+                            .unwrap()
+                            .into();
                     }
                     edge
                 },
@@ -5720,13 +5720,13 @@ mod tests {
                 [],
             )
             .unwrap();
-        assert!(
-            NumeratorInterface::export(diagram.numerator().unwrap())
-                .1
-                .is_none()
+        let (exported, interface) = NumeratorInterface::export(diagram.numerator().unwrap());
+        assert!(interface.is_some());
+        let inferred = NumeratorInterface::admit(exported, None).unwrap();
+        assert_eq!(
+            inferred.structure().logical_slots(),
+            diagram.numerator().unwrap().structure().logical_slots()
         );
-        assert!(!diagram.to_json().unwrap().contains("num_interface"));
-        assert!(!diagram.to_dot().unwrap().contains("num_interface"));
         for restored in [
             FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json().unwrap()).unwrap(),
             FeynmanDiagram::from_dot(diagram.model_arc(), &diagram.to_dot().unwrap()).unwrap(),
