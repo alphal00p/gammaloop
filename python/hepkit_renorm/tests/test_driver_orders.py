@@ -355,7 +355,13 @@ def _synthetic_store(model, brst, *, delta=None, hat=None, hat_classes=(), targe
 def _record(status, classes=("gh_X P Pbar",), failed=None, checks=True) -> dict:
     """A driver block for the synthetic store: the fit status of its classes and (``checks``) the record of order 1's
     checks (none failed, unless ``failed``) and of its C10."""
-    out = {"fits": {"E1": {}, "hatDelta1": {c: {"fit_dimensions": [6], "status": status} for c in classes}}}
+    rule1 = {"h": 1, "t": 1, "set": [6, 8, 10, 12], "decided": True}
+    out = {
+        "fits": {
+            "E1": {},
+            "hatDelta1": {c: {"fit_dimensions": [6], "status": status, "rule1": rule1} for c in classes},
+        }
+    }
     if checks:
         out["failed_checks"] = {"1": []}
         out["coverage"] = {"1": {"passed": True}}
@@ -368,50 +374,42 @@ GH_P_PBAR = ("gh_X", "P", "Pbar")
 
 
 def test_rule_one_of_the_dimension_sets():
-    """Rule 1 of GB 2.9 (Revision 2.4): a set of dimensions decides terms with ``h`` hatted gammas and ``t`` hatted
-    contractions iff for every rank ``k`` its dimensions with ``D >= 4 + k`` outnumber the degree ``(h - k)/2 + t``.
-    The table of GB 2.9 (recomputed there by ``dimset.py``) and the review of the Rust port's telling case
-    (``S/r4/port/P6/P6_review.md`` section 2): ``(D - 6)(D - 8)(D - 10) E``, degree 3 at rank 0, vanishes in every
-    dimension of ``(6, 8, 10)`` and was accepted silently there: that set does not decide it, ``(6, 8, 10, 12)``
-    does; ``(D - 6) E`` (degree 1) is decided by two dimensions, not by ``D = 6`` alone."""
-    table = {(4, 6, 8): (4, 2, 0), (6, 8, 10): (5, 3, 1), (4, 6, 8, 10): (6, 4, 2), (6, 8, 10, 12): (7, 5, 3)}
+    """Rule 1 of GB 2.9 (Revision 2.5): a set decides terms with ``h`` hatted open-index objects and ``t`` hatted
+    contractions iff for every rank ``k <= h`` its dimensions with ``D >= 4 + k`` outnumber ``(h - k)/2 + t``, ``D = 4``
+    never counting for a term that holds a hatted object. GB's table (largest ``h`` at ``t = 0 / 1 / 2``) and the Rust
+    port review's telling case (``S/r4/port/P6/P6_review.md`` 2: ``(D-6)(D-8)(D-10) E``, degree 3, accepted silently by
+    ``(6, 8, 10)``): not decided by that set, decided by ``(6, 8, 10, 12)``; ``D = 4`` added changes nothing for a
+    hatted term and counts for a term without one."""
+    table = {(4, 6, 8): (3, 1, -1), (6, 8, 10): (5, 3, 1), (4, 6, 8, 10): (5, 3, 1), (6, 8, 10, 12): (7, 5, 3)}
     for dims, hmax in table.items():
         for t, hm in enumerate(hmax):
-            got = max(h for h in range(10) if all(driver.rule1_decides(dims, x, t) for x in range(h + 1)))
+            got = max([h for h in range(10) if all(driver.rule1_decides(dims, x, t) for x in range(h + 1))], default=-1)
             assert got == hm, (dims, t, got)
-    assert not driver.rule1_decides((4, 6, 8), 5, 0) and driver.rule1_decides((6, 8, 10), 5, 0)
     assert not driver.rule1_decides((6, 8, 10), 0, 3) and driver.rule1_decides((6, 8, 10, 12), 0, 3)  # P6's case
     assert not driver.rule1_decides((6,), 0, 1) and driver.rule1_decides((6, 8), 0, 1)
+    assert not driver.rule1_decides((4, 6), 0, 2) and driver.rule1_decides((4, 6, 8), 0, 2, hatted=False)
     assert driver.rule1_minimal_set(0, 3) == (6, 8, 10, 12) and driver.rule1_minimal_set(1, 0) == (6,)
 
 
-def test_the_hatted_content_of_a_term():
-    """``hatted_content``: Dirac matrices that can be hatted (``gamma``, ``gammahat``; never ``gammabar``), and the
-    contractions that can be hatted (a full or hatted metric once, a scalar product, a label contracted between two
-    objects that are neither barred nor Dirac matrices)."""
+def test_the_rule_one_bound_of_a_class():
+    """The bound of rule 1 for class data that reach the fits as numbers (GB 2.9 r2.5 (iii)), derived from the class:
+    ``h = I + omega``, ``t = omega // 2`` (``I`` the Lorentz indices of the legs, ``omega`` the superficial degree)."""
     model = _qed()
-    tab = model.fields
-    mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
-    xx = Density.monomial(tab, 1, Occurrence("X", (mu,)), Occurrence("X", (mu,), (nu, nu)))  # X . box X
-    assert driver.hatted_content(LocalFunctional.integrate(xx)) == (0, 2)
-    metric = Density.monomial(tab, tn.HEADS["ghat"](mu, nu), Occurrence("X", (mu,)), Occurrence("X", (nu,)))
-    assert driver.hatted_content(LocalFunctional.integrate(metric)) == (0, 1)
-    barred = Density.monomial(tab, tn.HEADS["gbar"](mu, nu), Occurrence("X", (mu,)), Occurrence("X", (nu,)))
-    assert driver.hatted_content(LocalFunctional.integrate(barred)) == (0, 0)
-    ctx = OrderContext(model, brst=BRST(model))
-    (q,) = [e for e in ctx.all_order(1).elements if e.name == "gh_X_P~s_Pbar_e1"]  # gammahat d P: h = 1
-    assert driver.hatted_content(q.functional) == (1, 0)
-    req = driver.rule1_requirements({1: [q]}, 2)
-    assert req == {tuple(sorted(GH_P_PBAR)): (1, 2)}  # t = l, one hatted trace or contraction per loop
+    assert driver.rule1_bound(model, ("X", "X")) == (4, 1, 2, 2)
+    assert driver.rule1_bound(model, ("X", "gh_X")) == (4, 1, 1, 3)
+    assert driver.rule1_bound(model, ("gh_X",)) == (4, 2, 0, 4)
+    assert driver.rule1_bound(model, ("X", "X", "X", "X")) == (4, 0, 4, 0)
+    req = driver.rule1_requirements(model, [("gh_X", "X"), ("P", "Pbar")])
+    assert set(req) == {("X", "gh_X"), ("P", "Pbar")}
 
 
 def test_a_set_that_does_not_decide_the_data_is_refused_before_any_loop(tmp_path):
-    """Rule 1 at order 2 on chiral QED: with VERIFIED fits the set of fit and verification dimensions ``{6, 8}``
-    decides one loop (``t = 1``) but not two (``t = 2``: three dimensions with ``D >= 4 + k`` are needed), so the order-2
-    run is refused by name after ``insertable`` and before the insertion model and the graphs (no loop evaluation),
-    naming the classes and the smallest deciding set ``6, 8, 10``; the manifest records the step. The default set
-    (fits in ``6, 8, 10``, verification in 12) decides every class of chiral QED at orders 1 to 3; unverified fits in
-    ``D = 6`` are recorded as not deciding, not refused."""
+    """Rule 1 (GB 2.9 r2.5) at order 2 on chiral QED: the class data are numbers, bounded per class by ``h <= I +
+    omega``, ``t <= omega/2``; with VERIFIED fits the set ``{6, 8}`` does not decide e.g. ``(X, X)`` (``h = 4, t = 1``),
+    so the run is refused by name after ``insertable`` and before the insertion model and the graphs (no loop
+    evaluation), naming the classes and the smallest deciding set ``6, 8, 10, 12``; a one-leg class is exempt (never
+    inserted); the manifest records the step. ``(6, 8, 10, 12)`` (the default: fits in 6, 8, 10, verification in 12)
+    decides every chiral-QED class with two legs or more, ``(6, 8, 10)`` does not."""
     model = _qed()
     brst = BRST(model)
     store = _synthetic_store(model, brst)
@@ -429,21 +427,22 @@ def test_a_set_that_does_not_decide_the_data_is_refused_before_any_loop(tmp_path
         fit_dimensions=(6,),
     )
     with pytest.raises(
-        driver.RuleOneRefused, match=r"\[6, 8\] do not decide the data of \d+ class.*\(h=1, t=2\).* is \[6, 8, 10\]"
+        driver.RuleOneRefused,
+        match=r"\[6, 8\] do not decide the data of \d+ class.*X X \(h=4, t=1\).* is \[6, 8, 10, 12\]",
     ) as err:
         run_from_store(model, store, RunOptions(output=tmp_path / "a", fit_check_dimension=8, **common), brst=brst)
-    assert err.value.classes["X X"] == (0, 2) and err.value.classes["X gh_X"] == (0, 2)
+    assert err.value.classes["X X"] == (4, 1) and err.value.classes["X gh_X"] == (4, 1)
+    assert "gh_X" not in err.value.classes  # one leg: never inserted, exempt (recorded)
     m = _manifest(tmp_path / "a")
     assert m["orders"]["2"]["steps"] == ["insertable"] and m["error"]["type"] == "RuleOneRefused"
     assert m["orders"]["2"]["rule1"]["set"] == [6, 8] and m["orders"]["2"]["rule1"]["verified"] is True
     assert not (tmp_path / "a" / "chiral_qed_order2_insertions.json").exists()
     ctx = OrderContext(model, brst=brst)
-    elements = {g: ctx.all_order(g).elements for g in (0, 1)}
-    assert max(h for h, _ in driver.rule1_requirements(elements, 1).values()) == 1
-    for order in (1, 2, 3):
-        req = driver.rule1_requirements(elements, order)
-        assert all(driver.rule1_decides((6, 8, 10, 12), h, t) for h, t in req.values())
-        assert all(driver.rule1_decides((6, 8), h, t) for h, t in req.values()) == (order == 1)
+    classes = [c for g in (0, 1) for c in ctx.fit_classes(g) if len(c) >= 2]
+    req = driver.rule1_requirements(model, classes)
+    assert max(h for h, *_ in req.values()) == 4  # e.g. X X: I = 2, omega = 2
+    assert all(driver.rule1_decides((6, 8, 10, 12), h, t) for h, t, *_ in req.values())
+    assert not all(driver.rule1_decides((6, 8, 10), h, t) for h, t, *_ in req.values())
 
 
 def test_remainders_fitted_but_not_verified_are_not_inserted(tmp_path):
@@ -495,6 +494,13 @@ def test_remainders_fitted_but_not_verified_are_not_inserted(tmp_path):
     assert "NOT a production result" in check.detail
     assert res.manifest["orders"]["2"]["inserted_unverified"] == {"hatDelta1": [["gh_X P Pbar", UNVERIFIED]]}
     assert driver._unverified(store, _record(VERIFIED), 2) == {}
+    # GB 2.5: every class of an insertable entry carries its rule-1 record, decided when verified
+    no_rule1 = _record(VERIFIED)
+    del no_rule1["fits"]["hatDelta1"]["gh_X P Pbar"]["rule1"]
+    assert driver._unverified(store, no_rule1, 2) == {"hatDelta1": [["gh_X P Pbar", driver.RULE1_NOT_RECORDED]]}
+    undecided = _record(VERIFIED)
+    undecided["fits"]["hatDelta1"]["gh_X P Pbar"]["rule1"] = {"h": 4, "t": 1, "set": [6, 8], "decided": False}
+    assert driver._unverified(store, undecided, 2) == {"hatDelta1": [["gh_X P Pbar", driver.RULE1_NOT_DECIDED]]}
     assert driver._unverified(store, {}, 2)["hatDelta1"] == [["gh_X P Pbar", NOT_RECORDED]]
 
 

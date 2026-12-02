@@ -273,13 +273,15 @@ import os
 import platform
 import re
 import time
+from fractions import Fraction
+from math import floor
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from symbolica import AtomType, Expression
+from symbolica import Expression
 
 from .backend import Capabilities, LoopBackend
 from .brst import BRST
@@ -328,7 +330,6 @@ from .parametric import Polynomial
 from .quadratic import quadratic_pieces
 from .spec import Model, builtin_model, load_model
 from .st_solve import AnomalyError, ExistenceError, solve_restoring, standard_normalisation
-from . import tensors as tn
 from .store import LaurentKey, OrderStore, Role, StoreEntry, tree_store
 
 __all__ = [
@@ -375,7 +376,7 @@ __all__ = [
     "rule1_decides",
     "rule1_minimal_set",
     "rule1_requirements",
-    "hatted_content",
+    "rule1_bound",
     "loop_backend_factory",
     "missing_for_order",
     "register_loop_backend",
@@ -425,6 +426,8 @@ VERIFIED = "verified"
 UNVERIFIED = "fitted, not verified"
 NOT_RECORDED = "not recorded"
 EXACT = "exact (tree side, no loop fit)"
+RULE1_NOT_RECORDED = "verified, but no rule-1 record"
+RULE1_NOT_DECIDED = "verified on a set that rule 1 does not support"
 """The statuses of a remainder class in the store's driver block (module docstring, 'Fit records'); an order inserts
 the classes ``VERIFIED`` and ``EXACT`` only, the others with ``RunOptions.insert_unverified``."""
 
@@ -1491,90 +1494,42 @@ def _verification_dimension(options: RunOptions) -> int | None:
 
 
 # ---------------------------------------------------------------------------------------------- GB 2.9 rule 1
-def rule1_decides(dimensions: Sequence[int], h: int, t: int) -> bool:
-    """Rule 1 of GB 2.9 (Revision 2.4): after the Clifford reduction a term with ``h`` hatted gamma matrices and ``t``
-    further hatted index contractions or metric traces is a sum of hatted structures of antisymmetric rank ``k``
-    (``k <= h``, ``k = h`` mod 2), each zero for ``n = D - 4 < k``, with a coefficient polynomial in ``n`` of degree at
-    most ``(h - k)/2 + t``; a set of dimensions decides such terms iff, for every such ``k``, the number of its
-    dimensions with ``D >= 4 + k`` exceeds that degree. ``(6, 8, 10)`` decides ``h <= 5`` at ``t = 0``; a term
-    ``(D - 6)(D - 8)(D - 10) E`` (degree 3) is decided by ``(6, 8, 10, 12)``, not by ``(6, 8, 10)``."""
-    dims = set(int(d) for d in dimensions)
-    for k in range(h % 2, h + 1, 2):
-        if sum(1 for d in dims if d - 4 >= k) <= (h - k) // 2 + t:
+def rule1_decides(dimensions: Sequence[int], h: int, t: int, *, hatted: bool = True) -> bool:
+    """Rule 1 of GB 2.9 (Revision 2.5): a term with ``h`` hatted objects with an open index (gamma matrices, momenta,
+    metrics, polarisation slots) and ``t`` hatted scalar products, contractions or traces is a sum of hatted
+    structures of rank ``k <= h`` (every ``k``: open-index bosonic objects carry rank too), each zero for ``n = D - 4 <
+    k``, with a coefficient polynomial in ``n`` of degree at most ``(h - k)/2 + t``; a set of dimensions decides such
+    terms iff, for every ``k``, its dimensions with ``D >= 4 + k`` outnumber that degree, where ``D = 4`` never counts
+    for a term that holds a hatted object (``hatted``). Largest ``h`` decided at ``t = 0 / 1 / 2``: ``(4, 6, 8)`` 3 / 1 /
+    none; ``(6, 8, 10)`` 5 / 3 / 1; ``(4, 6, 8, 10)`` 5 / 3 / 1; ``(6, 8, 10, 12)`` 7 / 5 / 3. A term ``(D - 6)(D - 8)(D
+    - 10) E`` (degree 3) is decided by ``(6, 8, 10, 12)``, not by ``(6, 8, 10)``."""
+    dims = [int(d) for d in set(dimensions)]
+    for k in range(0, h + 1):
+        low = 4 + (max(k, 1) if hatted else k)
+        if sum(1 for d in dims if d >= low) <= (h - k) // 2 + t:
             return False
     return True
 
 
-_GAMMA_HEADS = ("gamma", "gammahat")
-_BARRED_HEADS = ("gbar", "spbar", "gammabar")
-_METRIC_HEADS = ("g", "ghat")
-_PRODUCT_HEADS = ("sp", "sphat")
+def rule1_bound(model: Model, cls: Sequence[str]) -> tuple[int, int, int, int]:
+    """``(h, t, I, omega)`` of rule 1 (GB 2.9, Revision 2.5, (iii)) for the class data of ``cls``, which reach the
+    fits as bare numbers (fingerprints of class sums): ``h <= I + omega``, ``t <= omega/2`` with ``I`` the Lorentz
+    indices of the legs (sources included) and ``omega`` the superficial degree of the class (the dimension bound of its
+    ghost number minus the dimensions of its legs); derived from the class, never typed."""
+    from .classes import dimension_bound
+
+    ghost = sum(model.fields[x].ghost_number for x in cls)
+    lorentz = sum(1 for x in cls for s in model.fields[x].slots if s.space.kind == "lorentz")
+    omega = floor(dimension_bound(model, ghost) - sum((model.fields[x].dimension for x in cls), Fraction(0)))
+    omega = max(omega, 0)
+    return lorentz + omega, omega // 2, lorentz, omega
 
 
-def hatted_content(f: LocalFunctional) -> tuple[int, int]:
-    """``(h, t)`` of rule 1 for the terms of ``f`` (the maximum over its expanded terms): ``h`` the Dirac matrices
-    that can be hatted (``gamma``, ``gammahat``; never ``gammabar``); ``t`` the Lorentz contractions and traces that can
-    be hatted, beyond those of the Dirac matrices: each full or hatted metric (``g``, ``ghat``: one contraction or
-    trace, its labels absorbed), each full or hatted scalar product (``sp``, ``sphat``), and each other Lorentz label
-    contracted between two objects (fields, derivatives, momenta) none of which is barred or a Dirac matrix."""
-    names = {
-        k: {tn.HEADS[h].get_name() for h in v}
-        for k, v in (
-            ("gamma", _GAMMA_HEADS),
-            ("barred", _BARRED_HEADS),
-            ("metric", _METRIC_HEADS),
-            ("product", _PRODUCT_HEADS),
-        )
-    }
-    expr = f.expr.expand()
-    terms = list(expr) if expr.get_type() == AtomType.Add else [expr]
-    best_h = best_t = 0
-    for term in terms:
-        factors = list(term) if term.get_type() == AtomType.Mul else [term]
-        h = t = 0
-        excluded: set[str] = set()
-        count: dict[str, int] = {}
-        for fac in factors:
-            mult = 1
-            if fac.get_type() == AtomType.Pow:
-                base, power = list(fac)
-                mult = int(str(power)) if str(power).isdigit() else 1
-                fac = base
-            labels = [lab.to_canonical_string() for lab in tn.labels_in(fac) if tn.label_space(lab) == "lorentz"]
-            name = fac.get_name() if fac.get_type() == AtomType.Fn else None
-            if name in names["gamma"]:
-                h += mult
-                excluded.update(labels)
-            elif name in names["barred"]:
-                excluded.update(labels)
-            elif name in names["metric"]:
-                t += mult
-                excluded.update(labels)
-            elif name in names["product"]:
-                t += mult
-            for lab in labels:
-                count[lab] = count.get(lab, 0) + mult
-        t += sum(1 for lab, n in count.items() if n >= 2 and lab not in excluded)
-        best_h, best_t = max(best_h, h), max(best_t, t)
-    return best_h, best_t
-
-
-def rule1_requirements(elements_by_ghost: Mapping[int, Sequence], order: int) -> dict[tuple[str, ...], tuple[int, int]]:
-    """Per class, the ``(h, t)`` that the fit and verification dimensions of order ``order`` must decide (rule 1 of
-    GB 2.9): ``h`` the most Dirac matrices that can be hatted in a monomial of the basis elements the fits of the class
-    use (:func:`hatted_content`; ``elements_by_ghost``: per ghost number the elements, each with ``functional`` and
-    ``classes``): the hatted rank the class's structures can carry; ``t = order``: the hatted traces and contractions
-    that the loops leave in a coefficient, one per loop (the project's working bound [inf], not derived from the
-    graphs; contractions between the external objects of a structure fix its rank, not the degree of its coefficient,
-    so they do not count). Keys: the classes as field multisets (sorted)."""
-    out: dict[tuple[str, ...], int] = {}
-    for elements in elements_by_ghost.values():
-        for e in elements:
-            h, _ = hatted_content(e.functional)
-            for c in e.classes:
-                key = tuple(sorted(c))
-                out[key] = max(out.get(key, 0), h)
-    return {c: (h, order) for c, h in out.items()}
+def rule1_requirements(
+    model: Model, classes: Sequence[Sequence[str]]
+) -> dict[tuple[str, ...], tuple[int, int, int, int]]:
+    """Per class (field multiset, sorted), :func:`rule1_bound`."""
+    return {tuple(sorted(c)): rule1_bound(model, c) for c in classes}
 
 
 def rule1_minimal_set(h: int, t: int, start: int = 6) -> tuple[int, ...]:
@@ -1823,8 +1778,17 @@ def _unverified(store: OrderStore, record: Mapping[str, Any], below: int) -> dic
         if not per:
             out[e.name] = [[c, NOT_RECORDED] for c in classes]
             continue
-        bad = [[c, per.get(c, {}).get("status", NOT_RECORDED)] for c in classes]
-        bad = [x for x in bad if x[1] not in (VERIFIED, EXACT)]
+        bad = []
+        for c in classes:
+            rec = per.get(c, {})
+            status = rec.get("status", NOT_RECORDED)
+            if status not in (VERIFIED, EXACT):
+                bad.append([c, status])
+            elif "rule1" not in rec:
+                # GB 2.5: every class of an insertable entry carries its rule-1 record
+                bad.append([c, RULE1_NOT_RECORDED])
+            elif status == VERIFIED and not rec["rule1"].get("decided"):
+                bad.append([c, RULE1_NOT_DECIDED])
         if bad:
             out[e.name] = bad
     return out
@@ -2570,7 +2534,7 @@ class _Run:
             for c in rec.get(name, ()):
                 per[_class_name(c)] = dict(info) if tuple(sorted(c)) in have else {"status": EXACT}
                 match = next((v for k, v in rule1.items() if sorted(k.split()) == sorted(c)), None)
-                if match is not None and tuple(sorted(c)) in have:
+                if match is not None:
                     per[_class_name(c)]["rule1"] = match
             self.record["fits"][name] = per
         self.manifest_order(lo)["fits"] = {
@@ -2772,42 +2736,54 @@ class _Run:
 
     def rule1(self, lo: int, ctx: OrderContext, chosen: Mapping[int, Sequence] | None = None) -> None:
         """Step ``rule1`` (module docstring, 'Fit records'): the set of the fit and verification dimensions must decide,
-        per class, the ``(h, t)`` of :func:`rule1_requirements` (rule 1 of GB 2.9). With verified fits an insufficient
-        set is refused before any loop computation of the order (:class:`RuleOneRefused`, naming the classes, their
-        bounds and the smallest set ``6, 8, ...`` that decides them); with fits that are not verified the set is
-        recorded as not deciding (the classes are "fitted, not verified" anyway). Recorded per class in the manifest
-        and the store's driver block."""
+        per class of the order's fits, the ``(h, t)`` of :func:`rule1_bound` (rule 1 of GB 2.9, Revision 2.5: the data
+        are bare numbers, ``h <= I + omega``, ``t <= omega/2``). With verified fits an insufficient set is refused
+        before any loop computation of the order (:class:`RuleOneRefused`, naming the classes, their bounds and the
+        smallest set ``6, 8, ...`` that decides them); a class with one leg is exempt from the refusal (never inserted,
+        GB 2.2; recorded); with fits that are not verified the set is recorded as not deciding (the classes are
+        "fitted, not verified" anyway). Recorded per class in the manifest and the store's driver block."""
 
         def check():
             fits = set(_fit_dimensions(self.opt))
             check_dim = _verification_dimension(self.opt)
             deciding = sorted(fits | ({check_dim} if check_dim is not None else set()))
-            elements = {}
-            for g in (0, 1):
-                if self.opt.basis is not None and chosen is not None:
-                    elements[g] = list(self._basis(ctx, g, list(chosen[g]))) if chosen[g] else []
-                else:
-                    elements[g] = list(ctx.all_order(g).elements)
-            req = rule1_requirements(elements, lo)
-            for g in (0, 1):  # a fitted class without a basis element of its own: no hatted structure, h = 0
-                classes = chosen[g] if (self.opt.basis is not None and chosen is not None) else ctx.fit_classes(g)
-                for c in classes:
-                    req.setdefault(tuple(sorted(c)), (0, lo))
-            per = {
-                _class_name(c): {"h": h, "t": t, "set": deciding, "decided": rule1_decides(deciding, h, t)}
-                for c, (h, t) in sorted(req.items())
-            }
+            classes = [
+                c
+                for g in (0, 1)
+                for c in (chosen[g] if (self.opt.basis is not None and chosen is not None) else ctx.fit_classes(g))
+            ]
+            per = {}
+            for c, (h, t, lorentz, omega) in sorted(rule1_requirements(self.model, classes).items()):
+                per[_class_name(c)] = {
+                    "h": h,
+                    "t": t,
+                    "lorentz_indices": lorentz,
+                    "superficial_degree": omega,
+                    "bound": "GB 2.9 rule 1 (iii): h <= I + omega, t <= omega/2 (class data as numbers)",
+                    "set": deciding,
+                    "decided": rule1_decides(deciding, h, t),
+                }
             self.rule1_record = getattr(self, "rule1_record", {})
             self.rule1_record[lo] = per
-            bad = {c: (v["h"], v["t"]) for c, v in per.items() if not v["decided"]}
+            undecided = {c: (v["h"], v["t"]) for c, v in per.items() if not v["decided"]}
+            bad = {c: v for c, v in undecided.items() if len(c.split()) >= 2}
             worst = max(bad.values(), key=lambda x: len(rule1_minimal_set(*x))) if bad else None
-            summary = {"set": deciding, "classes": len(per), "not_decided": len(bad), "verified": check_dim is not None}
-            self.manifest_order(lo)["rule1"] = {**summary, "not_decided_classes": {c: list(v) for c, v in bad.items()}}
+            summary = {
+                "set": deciding,
+                "classes": len(per),
+                "not_decided": len(undecided),
+                "verified": check_dim is not None,
+                "one_leg_exempt": sorted(c for c in undecided if len(c.split()) < 2),
+            }
+            self.manifest_order(lo)["rule1"] = {
+                **summary,
+                "not_decided_classes": {c: list(v) for c, v in undecided.items()},
+            }
             self.write_manifest()
             if bad and check_dim is not None:
                 raise RuleOneRefused(
                     f"order {lo}: the fit and verification dimensions {deciding} do not decide the data of "
-                    f"{len(bad)} class(es) (rule 1 of GB 2.9: (h hatted gammas, t hatted contractions) per class: "
+                    f"{len(bad)} class(es) (rule 1 of GB 2.9, r2.5: (h, t) per class, h <= I + omega, t <= omega/2: "
                     + "; ".join(f"{c} (h={h}, t={t})" for c, (h, t) in list(bad.items())[:8])
                     + (" ..." if len(bad) > 8 else "")
                     + f"); the smallest set 6, 8, ... that decides them all is {list(rule1_minimal_set(*worst))}",
