@@ -4,6 +4,19 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'CONTRIBUTING.typ'
+      - 'README.md'
+      - 'LICENSE*'
+      - 'docs/**'
+      - 'benchmarks/**'
+      - 'tests/**'
+      - 'crates/alphal00p-docs-*/**'
+      - '.github/workflows/docs-pages.yml'
+      - '.github/workflows/hestia-gc.yml'
+      - '.github/workflows/mirror-typst-packages.yml'
+      - '.github/workflows/performance*.yml'
   workflow_dispatch:
 
 permissions:

@@ -58,7 +58,7 @@ jobs:
               - 'vendor/**'
               - 'assets/**'
               - 'examples/**'
-              - 'docs/**'
+              - 'docs/api/python/*.pyi'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain*'
