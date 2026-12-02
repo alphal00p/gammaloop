@@ -193,7 +193,15 @@ class selection (partial results).
   `6` alone separates every hatted structure of a one-family SM class; the one-loop back-end evaluates a
   ghost-number-1 graph in `D = 8` many times slower than in `D = 6` (the chiral-QED tests fit in `D = 6` without
   verification and insert those stores with `insert_unverified`).
-- Fit records: the store (its block `driver_record`, read by `driver.load_store`) and the manifest record, per
+- Rule 1 of GB 2.9 (step `rule1`, at every order whose fits use these options): the set of fit and verification
+  dimensions must decide, per class, terms with `h` hatted gammas and `t` hatted contractions (`driver.rule1_decides`:
+  `(6, 8, 10)` decides `h <= 5` at `t = 0`, `(6, 8, 10, 12)` also degree-3 terms such as `(D-6)(D-8)(D-10) E`), with
+  `h` the hatted-capable gammas of the class's basis monomials and `t = l` (`driver.rule1_requirements`, a working
+  bound: one hatted trace or contraction per loop).
+  Verified fits with an insufficient set are refused before any loop computation (`RuleOneRefused`, naming the
+  classes and the smallest deciding set `6, 8, ...`); unverified fits record the set as not deciding.
+- Fit records: the store (its block `driver_record`, part of the store schema: `OrderStore.driver_record`, read and
+  written by `OrderStore.from_json` / `to_json`; `driver.load_store`) and the manifest record, per
   remainder class of `E<l>`, `hatDelta<l>`, the fit dimensions, the verification dimension and the status
   `verified`, `fitted, not verified` or `exact (tree side, no loop fit)`. An order `>= 2` inserts only verified or
   exact classes; a class fitted but not verified, or a store without the block, is refused before any computation

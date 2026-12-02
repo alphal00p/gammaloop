@@ -147,7 +147,8 @@ its step ``poles``, and one whose ghost-number-1 finite parts (``X_l``) have one
 Fit records
 -----------
 Every remainder class of order ``l`` (the classes the store records for ``E<l>``, ``hatDelta<l>``) carries, in the
-store's driver block (:data:`STORE_RECORD`, written into ``<name>_store.json`` next to the entries; read back by
+store's driver block (:data:`STORE_RECORD`, :attr:`~hepkit_renorm.store.OrderStore.driver_record`, written into
+``<name>_store.json`` next to the entries by the store's own serialisation; read back by
 :func:`load_store` and from a start store) and in the manifest, the fingerprint dimensions of its fit, the dimension
 of its verification and its status: :data:`VERIFIED` (fitted in ``RunOptions.fit_dimensions`` and verified on
 independent samples in them and in the verification dimension, which is never a fit dimension), :data:`UNVERIFIED`
@@ -157,6 +158,17 @@ the tree side only). An order ``l >= 2`` inserts only verified or exact classes;
 store without a record (:data:`NOT_RECORDED`), is refused by :class:`UnverifiedRemainders` before any computation,
 unless ``RunOptions.insert_unverified`` (``--insert-unverified``) says so, which the manifest and a check of the run
 record. The block also lists the checks of every order that failed (a later order refuses to insert such an order).
+
+Rule 1 of GB 2.9 (Revision 2.4; step ``rule1``, at every order whose fits use ``RunOptions.fit_dimensions``: an order
+``l`` with ``T > l``, every order ``l >= 2``): the set of the fit dimensions and the verification dimension must
+decide, per class, terms with ``h`` hatted gamma matrices and ``t`` further hatted contractions or traces
+(:func:`rule1_decides`; ``(6, 8, 10)`` decides ``h <= 5`` at ``t = 0``), where ``h`` is the most hatted-capable Dirac
+matrices in a basis monomial of the class and ``t = l``, one hatted trace or contraction per loop
+(:func:`rule1_requirements`; a working bound, not derived from the graphs). With verified fits an insufficient set is
+refused before any loop computation of the order (:class:`RuleOneRefused`, naming the classes and the smallest set
+``6, 8, ...`` that decides them); with fits that are not verified it is recorded as not deciding. The record of a class
+carries ``rule1 = {h, t, set, decided}``. The one-loop localisation of the poles (step ``poles`` at order 1, ``D = 6``)
+does not use these options and is not covered.
 At target 1 the block is empty and not written (the store's bytes are those of the one-loop run).
 
 Outputs (in ``RunOptions.output``)
@@ -263,7 +275,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from symbolica import Expression
+from symbolica import AtomType, Expression
 
 from .backend import Capabilities, LoopBackend
 from .brst import BRST
@@ -312,6 +324,7 @@ from .parametric import Polynomial
 from .quadratic import quadratic_pieces
 from .spec import Model, builtin_model, load_model
 from .st_solve import AnomalyError, ExistenceError, solve_restoring, standard_normalisation
+from . import tensors as tn
 from .store import LaurentKey, OrderStore, Role, StoreEntry, tree_store
 
 __all__ = [
@@ -331,6 +344,7 @@ __all__ = [
     "ClassRefused",
     "ClassSelection",
     "IncompleteClassSelection",
+    "RuleOneRefused",
     "InsertionMissing",
     "InsertionModel",
     "LoopBackendFactory",
@@ -352,6 +366,10 @@ __all__ = [
     "forest_classes",
     "load_selection",
     "load_store",
+    "rule1_decides",
+    "rule1_minimal_set",
+    "rule1_requirements",
+    "hatted_content",
     "loop_backend_factory",
     "missing_for_order",
     "register_loop_backend",
@@ -384,8 +402,9 @@ run of a higher order with such a back-end is refused before any computation, na
 
 STORE_RECORD = "driver_record"
 """The key of the driver's own block in a written order store (module docstring, 'Fit records'): the fit and
-verification dimensions and the status of every remainder class, and the failed checks of every order. Not read by
-:meth:`~hepkit_renorm.store.OrderStore.from_json` (which ignores it); read by the driver from a start store."""
+verification dimensions, the deciding set of rule 1 and the status of every remainder class, and the failed checks of
+every order; part of the store's schema (:attr:`~hepkit_renorm.store.OrderStore.driver_record`, read and written by
+:meth:`~hepkit_renorm.store.OrderStore.from_json` / ``to_json``)."""
 
 VERIFIED = "verified"
 UNVERIFIED = "fitted, not verified"
@@ -446,6 +465,15 @@ class UnverifiedRemainders(RunOptionsError):
     def __init__(self, message: str, classes: Mapping[str, Sequence] | None = None) -> None:
         super().__init__(message)
         self.classes = {k: list(v) for k, v in (classes or {}).items()}
+
+
+class RuleOneRefused(RunOptionsError):
+    """The fit and verification dimensions of a run do not decide the data of some classes (rule 1 of GB 2.9,
+    :func:`rule1_decides`; ``classes``: ``{class: (h, t)}``); raised before any loop computation of the order."""
+
+    def __init__(self, message: str, classes: Mapping[str, tuple[int, int]] | None = None) -> None:
+        super().__init__(message)
+        self.classes = dict(classes or {})
 
 
 class InsertionMissing(RuntimeError):
@@ -1251,7 +1279,9 @@ def check_coverage(
     enter loop graphs only, never the tree side (GB 2.1; ``T^(l)`` is built from the counterterms ``C^(L)``), so no
     B* part on such a class can change any later readout; the store holds nothing for it (antighost classes are the
     ``src_A~`` images that the writer generates; GB 2.2 of Revision 2.4: a one-leg class is never inserted, and a
-    non-zero part there is refused here as the symmetric-phase diagnostic GB allows). Raises :class:`~hepkit_renorm.orders.ClassCoverageError`;
+    non-zero part there is refused here as the symmetric-phase diagnostic GB allows: in every model run today such a
+    part means an error; a recording mode comes with a model that needs it, a neutral scalar's tadpole. The refusal as
+    the default is the coordinator's decision of 2026-12-02, not the PI's). Raises :class:`~hepkit_renorm.orders.ClassCoverageError`;
     returns the counts of the sets and the classes not storable."""
     storable: dict[int, dict[int, list[tuple[str, ...]]]] = {}
     outside: dict[int, dict[int, list[tuple[str, ...]]]] = {}
@@ -1370,6 +1400,101 @@ def _verification_dimension(options: RunOptions) -> int | None:
     return max(dims) + 2 if options.fit_check_dimension is None else int(options.fit_check_dimension)
 
 
+# ---------------------------------------------------------------------------------------------- GB 2.9 rule 1
+def rule1_decides(dimensions: Sequence[int], h: int, t: int) -> bool:
+    """Rule 1 of GB 2.9 (Revision 2.4): after the Clifford reduction a term with ``h`` hatted gamma matrices and ``t``
+    further hatted index contractions or metric traces is a sum of hatted structures of antisymmetric rank ``k``
+    (``k <= h``, ``k = h`` mod 2), each zero for ``n = D - 4 < k``, with a coefficient polynomial in ``n`` of degree at
+    most ``(h - k)/2 + t``; a set of dimensions decides such terms iff, for every such ``k``, the number of its
+    dimensions with ``D >= 4 + k`` exceeds that degree. ``(6, 8, 10)`` decides ``h <= 5`` at ``t = 0``; a term
+    ``(D - 6)(D - 8)(D - 10) E`` (degree 3) is decided by ``(6, 8, 10, 12)``, not by ``(6, 8, 10)``."""
+    dims = set(int(d) for d in dimensions)
+    for k in range(h % 2, h + 1, 2):
+        if sum(1 for d in dims if d - 4 >= k) <= (h - k) // 2 + t:
+            return False
+    return True
+
+
+_GAMMA_HEADS = ("gamma", "gammahat")
+_BARRED_HEADS = ("gbar", "spbar", "gammabar")
+_METRIC_HEADS = ("g", "ghat")
+_PRODUCT_HEADS = ("sp", "sphat")
+
+
+def hatted_content(f: LocalFunctional) -> tuple[int, int]:
+    """``(h, t)`` of rule 1 for the terms of ``f`` (the maximum over its expanded terms): ``h`` the Dirac matrices
+    that can be hatted (``gamma``, ``gammahat``; never ``gammabar``); ``t`` the Lorentz contractions and traces that can
+    be hatted, beyond those of the Dirac matrices: each full or hatted metric (``g``, ``ghat``: one contraction or
+    trace, its labels absorbed), each full or hatted scalar product (``sp``, ``sphat``), and each other Lorentz label
+    contracted between two objects (fields, derivatives, momenta) none of which is barred or a Dirac matrix."""
+    names = {
+        k: {tn.HEADS[h].get_name() for h in v}
+        for k, v in (
+            ("gamma", _GAMMA_HEADS),
+            ("barred", _BARRED_HEADS),
+            ("metric", _METRIC_HEADS),
+            ("product", _PRODUCT_HEADS),
+        )
+    }
+    expr = f.expr.expand()
+    terms = list(expr) if expr.get_type() == AtomType.Add else [expr]
+    best_h = best_t = 0
+    for term in terms:
+        factors = list(term) if term.get_type() == AtomType.Mul else [term]
+        h = t = 0
+        excluded: set[str] = set()
+        count: dict[str, int] = {}
+        for fac in factors:
+            mult = 1
+            if fac.get_type() == AtomType.Pow:
+                base, power = list(fac)
+                mult = int(str(power)) if str(power).isdigit() else 1
+                fac = base
+            labels = [lab.to_canonical_string() for lab in tn.labels_in(fac) if tn.label_space(lab) == "lorentz"]
+            name = fac.get_name() if fac.get_type() == AtomType.Fn else None
+            if name in names["gamma"]:
+                h += mult
+                excluded.update(labels)
+            elif name in names["barred"]:
+                excluded.update(labels)
+            elif name in names["metric"]:
+                t += mult
+                excluded.update(labels)
+            elif name in names["product"]:
+                t += mult
+            for lab in labels:
+                count[lab] = count.get(lab, 0) + mult
+        t += sum(1 for lab, n in count.items() if n >= 2 and lab not in excluded)
+        best_h, best_t = max(best_h, h), max(best_t, t)
+    return best_h, best_t
+
+
+def rule1_requirements(elements_by_ghost: Mapping[int, Sequence], order: int) -> dict[tuple[str, ...], tuple[int, int]]:
+    """Per class, the ``(h, t)`` that the fit and verification dimensions of order ``order`` must decide (rule 1 of
+    GB 2.9): ``h`` the most Dirac matrices that can be hatted in a monomial of the basis elements the fits of the class
+    use (:func:`hatted_content`; ``elements_by_ghost``: per ghost number the elements, each with ``functional`` and
+    ``classes``): the hatted rank the class's structures can carry; ``t = order``: the hatted traces and contractions
+    that the loops leave in a coefficient, one per loop (the project's working bound [inf], not derived from the
+    graphs; contractions between the external objects of a structure fix its rank, not the degree of its coefficient,
+    so they do not count). Keys: the classes as field multisets (sorted)."""
+    out: dict[tuple[str, ...], int] = {}
+    for elements in elements_by_ghost.values():
+        for e in elements:
+            h, _ = hatted_content(e.functional)
+            for c in e.classes:
+                key = tuple(sorted(c))
+                out[key] = max(out.get(key, 0), h)
+    return {c: (h, order) for c, h in out.items()}
+
+
+def rule1_minimal_set(h: int, t: int, start: int = 6) -> tuple[int, ...]:
+    """The smallest set ``start, start + 2, ...`` that decides ``(h, t)`` (:func:`rule1_decides`)."""
+    dims = [start]
+    while not rule1_decides(dims, h, t):
+        dims.append(dims[-1] + 2)
+    return tuple(dims)
+
+
 def _check_fit_options(options: RunOptions) -> None:
     """The fit and verification dimensions (module docstring, 'Fit records'): the verification dimension is never one
     of the fit dimensions, and none is given when the fits are not verified (:class:`RunOptionsError`)."""
@@ -1433,7 +1558,6 @@ def _plan(
     order = options.order
     target = options.order if options.target is None else options.target
     start, text = store, store_text
-    record = dict(record or {})
     if options.start_store is not None:
         if store is not None:
             raise RunOptionsError("a start store is given twice (options.start_store and the store argument)")
@@ -1445,7 +1569,10 @@ def _plan(
             start = OrderStore.from_json(model, text)
         except Exception as exc:  # noqa: BLE001 -- any reading error refuses the store by name
             raise RunOptionsError(f"the start store {path} cannot be read for {model.name}: {exc}") from exc
-        record = dict(json.loads(text).get(STORE_RECORD) or {})
+        record = start.driver_record
+    elif start is not None and record is None:
+        record = start.driver_record
+    record = dict(record or {})
     first, rerun = 1, False
     if start is not None:
         held = [lo for lo in start.loop_orders() if lo >= 1]
@@ -1939,6 +2066,8 @@ class _Run:
             return out
 
         self.step("bases", bases)
+        if self.target > lo:
+            self.rule1(lo, ctx)  # the remainder fits use the fit and verification dimensions
 
         computer = ClassComputer(model, self.store, lo, backend=self.backend(lo))
         data = ResolvedLoopData(computer, ctx.space, processes=self.opt.processes, cache=self.cache, seed=self.opt.seed)
@@ -2225,13 +2354,8 @@ class _Run:
         """Write the order store with the driver's block (:data:`STORE_RECORD`, module docstring 'Fit records') when
         it holds anything; without it the bytes are those of :meth:`~hepkit_renorm.store.OrderStore.to_json`."""
         path = self.out / f"{self.name}_store.json"
-        record = {k: v for k, v in self.record.items() if v}
-        if record:
-            doc = self.store.to_dict()
-            doc[STORE_RECORD] = record
-            path.write_text(json.dumps(doc, indent=1))
-        else:
-            path.write_text(self.store.to_json())
+        self.store.set_driver_record({k: v for k, v in self.record.items() if v})
+        path.write_text(self.store.to_json())
         self.report.outputs["store"] = str(path)
 
     def _flavour(self, lo: int, X: LocalFunctional) -> None:
@@ -2277,8 +2401,12 @@ class _Run:
         for g, name in ((0, f"E{lo}"), (1, f"hatDelta{lo}")):
             have = {tuple(sorted(c)) for c in fitted.get(g, ())}
             per = {}
+            rule1 = getattr(self, "rule1_record", {}).get(lo, {})
             for c in rec.get(name, ()):
                 per[_class_name(c)] = dict(info) if tuple(sorted(c)) in have else {"status": EXACT}
+                match = next((v for k, v in rule1.items() if sorted(k.split()) == sorted(c)), None)
+                if match is not None and tuple(sorted(c)) in have:
+                    per[_class_name(c)]["rule1"] = match
             self.record["fits"][name] = per
         self.manifest_order(lo)["fits"] = {
             "fit_dimensions": info["fit_dimensions"],
@@ -2367,6 +2495,7 @@ class _Run:
             }
 
         self.step("insertable", insertable)
+        self.rule1(lo, ctx, chosen)
         self.write_insertion_model(lo)
         backend = self.backend(lo)
         # one store for the vertex families and the graph computer: its entries of orders < l (hatDelta<L>, E<L>,
@@ -2470,6 +2599,53 @@ class _Run:
                 f"{found} (class: monomials), which enter X_{lo}, DeltaS^({lo}) and the remainders; the Python order loop "
                 "carries X_l on the rational channel only, so the run is refused here, never with them dropped"
             )
+
+    def rule1(self, lo: int, ctx: OrderContext, chosen: Mapping[int, Sequence] | None = None) -> None:
+        """Step ``rule1`` (module docstring, 'Fit records'): the set of the fit and verification dimensions must decide,
+        per class, the ``(h, t)`` of :func:`rule1_requirements` (rule 1 of GB 2.9). With verified fits an insufficient
+        set is refused before any loop computation of the order (:class:`RuleOneRefused`, naming the classes, their
+        bounds and the smallest set ``6, 8, ...`` that decides them); with fits that are not verified the set is
+        recorded as not deciding (the classes are "fitted, not verified" anyway). Recorded per class in the manifest
+        and the store's driver block."""
+
+        def check():
+            fits = set(_fit_dimensions(self.opt))
+            check_dim = _verification_dimension(self.opt)
+            deciding = sorted(fits | ({check_dim} if check_dim is not None else set()))
+            elements = {}
+            for g in (0, 1):
+                if self.opt.basis is not None and chosen is not None:
+                    elements[g] = list(self._basis(ctx, g, list(chosen[g]))) if chosen[g] else []
+                else:
+                    elements[g] = list(ctx.all_order(g).elements)
+            req = rule1_requirements(elements, lo)
+            for g in (0, 1):  # a fitted class without a basis element of its own: no hatted structure, h = 0
+                classes = chosen[g] if (self.opt.basis is not None and chosen is not None) else ctx.fit_classes(g)
+                for c in classes:
+                    req.setdefault(tuple(sorted(c)), (0, lo))
+            per = {
+                _class_name(c): {"h": h, "t": t, "set": deciding, "decided": rule1_decides(deciding, h, t)}
+                for c, (h, t) in sorted(req.items())
+            }
+            self.rule1_record = getattr(self, "rule1_record", {})
+            self.rule1_record[lo] = per
+            bad = {c: (v["h"], v["t"]) for c, v in per.items() if not v["decided"]}
+            worst = max(bad.values(), key=lambda x: len(rule1_minimal_set(*x))) if bad else None
+            summary = {"set": deciding, "classes": len(per), "not_decided": len(bad), "verified": check_dim is not None}
+            self.manifest_order(lo)["rule1"] = {**summary, "not_decided_classes": {c: list(v) for c, v in bad.items()}}
+            self.write_manifest()
+            if bad and check_dim is not None:
+                raise RuleOneRefused(
+                    f"order {lo}: the fit and verification dimensions {deciding} do not decide the data of "
+                    f"{len(bad)} class(es) (rule 1 of GB 2.9: (h hatted gammas, t hatted contractions) per class: "
+                    + "; ".join(f"{c} (h={h}, t={t})" for c, (h, t) in list(bad.items())[:8])
+                    + (" ..." if len(bad) > 8 else "")
+                    + f"); the smallest set 6, 8, ... that decides them all is {list(rule1_minimal_set(*worst))}",
+                    bad,
+                )
+            return summary
+
+        self.step("rule1", check)
 
     def write_insertion_model(self, lo: int) -> None:
         """Step ``insertion_model`` of an order ``l >= 2``: ONE :func:`~hepkit_renorm.output.insertion_model` call, in
@@ -2910,8 +3086,8 @@ def _finish(run: _Run, plan: _Plan, body: Callable[[], tuple[list, list, list, b
 def load_store(model: Model, path: Path | str) -> tuple[OrderStore, dict[str, Any]]:
     """An order store written by the driver and its driver block (:data:`STORE_RECORD`; empty when the file has
     none), for :func:`run_from_store` (module docstring, 'Fit records')."""
-    text = Path(path).read_text()
-    return OrderStore.from_json(model, text), dict(json.loads(text).get(STORE_RECORD) or {})
+    store = OrderStore.from_json(model, Path(path).read_text())
+    return store, store.driver_record
 
 
 def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = None) -> RunResult:
@@ -2957,9 +3133,9 @@ def run_from_store(
     """The order loop from ``store`` (the entries of the orders ``< l``, its tree entries included) at the orders
     ``l .. options.order``, without the steps of order 0 (for a model whose tree vertices are store entries the
     specification cannot express, such as the two-loop toy of the report; module docstring, 'Manifest, resume,
-    start store'). ``record``: the store's driver block (:func:`load_store`; module docstring, 'Fit records'),
-    without which every remainder class counts as "not recorded". The checks and refusals are those of
-    :func:`renormalise`."""
+    start store'). ``record``: the store's driver block (default: :attr:`~hepkit_renorm.store.OrderStore.driver_record`
+    of ``store``; module docstring, 'Fit records'); without one every remainder class counts as "not recorded". The
+    checks and refusals are those of :func:`renormalise`."""
     _static_checks(options)
     plan = _plan(options, model, store=store, store_text=store.to_json(), record=record)
     if plan.rerun:

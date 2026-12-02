@@ -574,3 +574,35 @@ def test_a_bstar_remainder_is_checked_in_the_continued_source(agh_toy):  # noqa:
     entry(full, bookkeeping="").check_decomposition(model, basis)  # not a remainder: compared as stored
     with pytest.raises(DecompositionError, match=r"differs from its decomposition on the basis$"):
         entry(stored, bookkeeping="").check_decomposition(model, basis)
+
+
+def test_the_driver_record_round_trips(sm, one_family, gluon_basis):
+    """The order loop's block (``OrderStore.driver_record``, ``hepkit_renorm.driver`` 'Fit records') is part of the
+    store schema: written under ``"driver_record"`` after the other keys, read back equal (JSON round trip byte-exact);
+    a store without it reads with an empty record and writes no key (the committed one-loop stores are unchanged,
+    ``test_committed_stores_have_no_new_field_and_reserialise_byte_identically``); a non-mapping is refused."""
+    store = _store(sm, one_family, gluon_basis, target=2)
+    assert store.driver_record == {} and "driver_record" not in json.loads(store.to_json())
+    record = {
+        "fits": {
+            "hatDelta1": {
+                "B gh_B": {
+                    "fit_dimensions": [6],
+                    "status": "fitted, not verified",
+                    "rule1": {"h": 0, "t": 2, "set": [6], "decided": False},
+                }
+            }
+        },
+        "failed_checks": {"1": ["a check"]},
+    }
+    store.set_driver_record(record)
+    text = store.to_json()
+    doc = json.loads(text)
+    assert list(doc)[-1] == "driver_record" and doc["driver_record"] == record
+    back = OrderStore.from_json(sm, text)
+    assert back.driver_record == record and back.to_json() == text
+    got = back.driver_record
+    got["fits"].clear()  # a copy: the store's record is not changed through it
+    assert back.driver_record == record
+    with pytest.raises(TypeError, match="a mapping"):
+        store.set_driver_record([("fits", {})])

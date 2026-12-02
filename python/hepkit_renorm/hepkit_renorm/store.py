@@ -102,7 +102,7 @@ any other. The class-coverage check compares these lists with the sets it enumer
 Serialisation: :meth:`OrderStore.to_dict` stores every coefficient as the canonical Symbolica string of its
 density, under the key ``"e"`` for ``r = 0`` and ``"r,e"`` otherwise (e.g. ``"-1"``, ``"2,0"``, ``"1,-1"``);
 ``"vertex"`` is written only when it is ``False``, ``"target"`` only when it is not 1, and ``"coefficients"``,
-``"basis"`` and ``"remainder_classes"`` only when present, so a one-loop store is written byte for byte as before.
+``"basis"``, ``"remainder_classes"`` and ``"driver_record"`` (the order loop's block, :attr:`OrderStore.driver_record`) only when present, so a one-loop store is written byte for byte as before.
 :meth:`OrderStore.from_dict` restores it exactly over the fields of the model and accepts only the canonical
 spelling of a key, so the key spelling is unique and the output canonical; explicitly written default values
 (``"target": 1``, ``"vertex": true``, ``"bookkeeping": ""``) are read and not written back.
@@ -791,9 +791,24 @@ class OrderStore:
     target: int = 1
     _basis: dict[str, BasisRecord] = field(default_factory=dict)
     _remainder_classes: dict[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
+    _driver_record: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._check_target()
+
+    @property
+    def driver_record(self) -> dict:
+        """The order loop's block of the store (``hepkit_renorm.driver``, module docstring 'Fit records'): per
+        remainder entry and class the fit and verification dimensions and the status, the failed checks of every
+        order; a JSON-compatible mapping kept as given (a copy), written under ``"driver_record"`` only when not empty.
+        A store without it is read with an empty record (the driver treats its remainders as "not recorded")."""
+        return json.loads(json.dumps(self._driver_record))
+
+    def set_driver_record(self, record: Mapping) -> None:
+        """Replace the driver's block (JSON-compatible; checked by a JSON round trip)."""
+        if not isinstance(record, Mapping):
+            raise TypeError(f"the driver record is a mapping, got {type(record).__name__}")
+        self._driver_record = json.loads(json.dumps(dict(record)))
 
     def _check_target(self) -> None:
         if not _is_int(self.target) or self.target < 1:
@@ -954,6 +969,8 @@ class OrderStore:
         classes = self.remainder_classes
         if classes:
             out["remainder_classes"] = {n: [list(c) for c in cs] for n, cs in classes.items()}
+        if self._driver_record:
+            out["driver_record"] = self.driver_record
         return out
 
     @classmethod
@@ -966,6 +983,9 @@ class OrderStore:
             store.add(StoreEntry.from_dict(model.fields, d))
         for name, classes in doc.get("remainder_classes", {}).items():
             store.record_classes(name, classes)
+        record = doc.get("driver_record")
+        if record is not None:
+            store.set_driver_record(record)
         return store
 
     def to_json(self) -> str:

@@ -357,6 +357,84 @@ def _record(status, classes=("gh_X P Pbar",), failed=None) -> dict:
 GH_P_PBAR = ("gh_X", "P", "Pbar")
 
 
+def test_rule_one_of_the_dimension_sets():
+    """Rule 1 of GB 2.9 (Revision 2.4): a set of dimensions decides terms with ``h`` hatted gammas and ``t`` hatted
+    contractions iff for every rank ``k`` its dimensions with ``D >= 4 + k`` outnumber the degree ``(h - k)/2 + t``.
+    The table of GB 2.9 (recomputed there by ``dimset.py``) and the review of the Rust port's telling case
+    (``S/r4/port/P6/P6_review.md`` section 2): ``(D - 6)(D - 8)(D - 10) E``, degree 3 at rank 0, vanishes in every
+    dimension of ``(6, 8, 10)`` and was accepted silently there: that set does not decide it, ``(6, 8, 10, 12)``
+    does; ``(D - 6) E`` (degree 1) is decided by two dimensions, not by ``D = 6`` alone."""
+    table = {(4, 6, 8): (4, 2, 0), (6, 8, 10): (5, 3, 1), (4, 6, 8, 10): (6, 4, 2), (6, 8, 10, 12): (7, 5, 3)}
+    for dims, hmax in table.items():
+        for t, hm in enumerate(hmax):
+            got = max(h for h in range(10) if all(driver.rule1_decides(dims, x, t) for x in range(h + 1)))
+            assert got == hm, (dims, t, got)
+    assert not driver.rule1_decides((4, 6, 8), 5, 0) and driver.rule1_decides((6, 8, 10), 5, 0)
+    assert not driver.rule1_decides((6, 8, 10), 0, 3) and driver.rule1_decides((6, 8, 10, 12), 0, 3)  # P6's case
+    assert not driver.rule1_decides((6,), 0, 1) and driver.rule1_decides((6, 8), 0, 1)
+    assert driver.rule1_minimal_set(0, 3) == (6, 8, 10, 12) and driver.rule1_minimal_set(1, 0) == (6,)
+
+
+def test_the_hatted_content_of_a_term():
+    """``hatted_content``: Dirac matrices that can be hatted (``gamma``, ``gammahat``; never ``gammabar``), and the
+    contractions that can be hatted (a full or hatted metric once, a scalar product, a label contracted between two
+    objects that are neither barred nor Dirac matrices)."""
+    model = _qed()
+    tab = model.fields
+    mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
+    xx = Density.monomial(tab, 1, Occurrence("X", (mu,)), Occurrence("X", (mu,), (nu, nu)))  # X . box X
+    assert driver.hatted_content(LocalFunctional.integrate(xx)) == (0, 2)
+    metric = Density.monomial(tab, tn.HEADS["ghat"](mu, nu), Occurrence("X", (mu,)), Occurrence("X", (nu,)))
+    assert driver.hatted_content(LocalFunctional.integrate(metric)) == (0, 1)
+    barred = Density.monomial(tab, tn.HEADS["gbar"](mu, nu), Occurrence("X", (mu,)), Occurrence("X", (nu,)))
+    assert driver.hatted_content(LocalFunctional.integrate(barred)) == (0, 0)
+    ctx = OrderContext(model, brst=BRST(model))
+    (q,) = [e for e in ctx.all_order(1).elements if e.name == "gh_X_P~s_Pbar_e1"]  # gammahat d P: h = 1
+    assert driver.hatted_content(q.functional) == (1, 0)
+    req = driver.rule1_requirements({1: [q]}, 2)
+    assert req == {tuple(sorted(GH_P_PBAR)): (1, 2)}  # t = l, one hatted trace or contraction per loop
+
+
+def test_a_set_that_does_not_decide_the_data_is_refused_before_any_loop(tmp_path):
+    """Rule 1 at order 2 on chiral QED: with VERIFIED fits the set of fit and verification dimensions ``{6, 8}``
+    decides one loop (``t = 1``) but not two (``t = 2``: three dimensions with ``D >= 4 + k`` are needed), so the order-2
+    run is refused by name after ``insertable`` and before the insertion model and the graphs (no loop evaluation),
+    naming the classes and the smallest deciding set ``6, 8, 10``; the manifest records the step. The default set
+    (fits in ``6, 8, 10``, verification in 12) decides every class of chiral QED at orders 1 to 3; unverified fits in
+    ``D = 6`` are recorded as not deciding, not refused."""
+    model = _qed()
+    brst = BRST(model)
+    store = _synthetic_store(model, brst)
+    add_loop_backend("zero_two_loop", _zero_two_loop)
+    sel = {"order": 2, "ghost_number_0": "all", "ghost_number_1": "all", "through": "poles", "reason": "test"}
+    common = dict(
+        order=2,
+        classes=sel,
+        loop_backend="zero_two_loop",
+        cache=False,
+        processes=1,
+        insert_unverified=True,
+        coefficient_parameters=False,
+        fit_dimensions=(6,),
+    )
+    with pytest.raises(
+        driver.RuleOneRefused, match=r"\[6, 8\] do not decide the data of \d+ class.*\(h=1, t=2\).* is \[6, 8, 10\]"
+    ) as err:
+        run_from_store(model, store, RunOptions(output=tmp_path / "a", fit_check_dimension=8, **common), brst=brst)
+    assert err.value.classes["X X"] == (0, 2) and err.value.classes["X gh_X"] == (0, 2)
+    m = _manifest(tmp_path / "a")
+    assert m["orders"]["2"]["steps"] == ["insertable"] and m["error"]["type"] == "RuleOneRefused"
+    assert m["orders"]["2"]["rule1"]["set"] == [6, 8] and m["orders"]["2"]["rule1"]["verified"] is True
+    assert not (tmp_path / "a" / "chiral_qed_order2_insertions.json").exists()
+    ctx = OrderContext(model, brst=brst)
+    elements = {g: ctx.all_order(g).elements for g in (0, 1)}
+    assert max(h for h, _ in driver.rule1_requirements(elements, 1).values()) == 1
+    for order in (1, 2, 3):
+        req = driver.rule1_requirements(elements, order)
+        assert all(driver.rule1_decides((6, 8, 10, 12), h, t) for h, t in req.values())
+        assert all(driver.rule1_decides((6, 8), h, t) for h, t in req.values()) == (order == 1)
+
+
 def test_remainders_fitted_but_not_verified_are_not_inserted(tmp_path):
     """Review M4, the status "fitted, not verified": an order ``l >= 2`` refuses, before any computation, to insert
     a store whose remainder classes are recorded "fitted, not verified" or carry no record at all (naming the
@@ -547,10 +625,15 @@ def test_order_one_at_target_two_writes_the_remainders(qed_runs):
     for name in ("E1", "hatDelta1"):
         per = record["fits"][name]
         assert sorted(per) == sorted(" ".join(c) for c in store.remainder_classes[name]), name
-        assert all(
-            v == {"fit_dimensions": [6], "verification_dimension": None, "status": UNVERIFIED} for v in per.values()
-        )
+        for v in per.values():
+            rule1 = v.pop("rule1", None)
+            assert v == {"fit_dimensions": [6], "verification_dimension": None, "status": UNVERIFIED}
+            # rule 1 of GB 2.9 per class: one dimension decides only (h, t) = (0, 0) or (1, 0)
+            assert rule1 is not None and rule1["set"] == [6]
+            assert rule1["decided"] == driver.rule1_decides([6], rule1["h"], rule1["t"])
     assert m["orders"]["1"]["fits"]["status"] == UNVERIFIED and not record.get("failed_checks")
+    assert m["orders"]["1"]["rule1"]["not_decided"] > 0 and m["orders"]["1"]["rule1"]["verified"] is False
+    assert "rule1" in m["orders"]["1"]["steps"]
     # a one-leg class (the ghost tadpole (gh_X,), with one-loop graphs) carries no B* record and no B* part: a one-leg
     # vertex cannot sit in a one-particle-irreducible graph (driver.check_coverage)
     for name in ("E1", "hatDelta1"):
@@ -743,7 +826,7 @@ def test_the_loop_checks_the_store_before_it_inserts(qed_t3, tmp_path):
     with pytest.raises(BackendCapabilityError, match="order 2 needs two-loop graphs"):
         run_from_store(model, e1, RunOptions(output=tmp_path / "accepted", **opts))
     m = _manifest(tmp_path / "accepted")
-    assert m["orders"]["2"]["steps"] == ["insertable", "insertion_model"]
+    assert m["orders"]["2"]["steps"] == ["insertable", "rule1", "insertion_model"]
     assert m["error"]["type"] == "BackendCapabilityError"
     pole = _replaced(store, "E1", {(0, -1): nonzero})
     with pytest.raises(InsertabilityError, match=r"'E1': keys \[\(0, -1\)\]"):
@@ -933,7 +1016,7 @@ def test_order_two_on_zero_data_reaches_the_pole_identity(qed_runs, tmp_path):
     m = _manifest(tmp_path)
     o2 = m["orders"]["2"]
     assert m["status"] == "partial" and o2["status"] == "partial"
-    assert o2["steps"] == ["insertable", "insertion_model", "graphs", "readouts", "poles", "pole_identity"]
+    assert o2["steps"] == ["insertable", "rule1", "insertion_model", "graphs", "readouts", "poles", "pole_identity"]
     assert set(o2["not_run"]) == {"breaking", "restoring", "remainders", "store", "coverage", "model"}
     assert o2["loop_backend"] == {
         "name": "zero_two_loop",
@@ -987,6 +1070,7 @@ def test_order_two_on_zero_data_runs_every_step_to_the_target_three_store(qed_t3
     steps = m["orders"]["2"]["steps"]
     for name in (
         "insertable",
+        "rule1",
         "insertion_model",
         "graphs",
         "readouts",
@@ -1195,7 +1279,7 @@ def test_order_two_inserts_the_lower_order_vertices_and_the_quadratic_piece(tmp_
     with pytest.raises(InsertionMissing, match=r"the non-zero store entries \['hatDelta1'\]") as err:
         run("dropped", 1, families=without_hat)
     assert err.value.missing == ["hatDelta1"]
-    assert _manifest(tmp_path / "dropped")["orders"]["2"]["steps"] == ["insertable", "insertion_model"]
+    assert _manifest(tmp_path / "dropped")["orders"]["2"]["steps"] == ["insertable", "rule1", "insertion_model"]
     # an insertion model that would not carry an inserted family (here: the writer's output without the hatDelta1
     # rules) is refused before the back-end generates anything from it
     real = driver.insertion_model
@@ -1246,7 +1330,7 @@ def test_a_transcendental_part_of_x_l_is_refused_never_dropped(tmp_path):
     ):
         run_from_store(model, store, opts, brst=brst)
     m = _manifest(tmp_path)
-    assert m["orders"]["3"]["steps"] == ["insertable", "insertion_model", "graphs", "readouts"]
+    assert m["orders"]["3"]["steps"] == ["insertable", "rule1", "insertion_model", "graphs", "readouts"]
     assert m["orders"]["3"]["transcendental_breaking"] == {"X gh_X": ["zeta3"]}
     doc = json.loads((tmp_path / "chiral_qed_order3_classes.json").read_text())
     assert set(doc["classes"]["X gh_X"]["finite_transcendental"]) == {"zeta3"}
@@ -1493,7 +1577,7 @@ def test_the_toy_run_is_partial_with_the_steps_not_run_named(toy, toy_run):
     assert o2["loop_backend"]["name"] == "recorded" and o2["loop_backend"]["identity"] == rec.backend().cache_id
     assert o2["loop_backend"]["identity"].startswith("RecordedLaurentBackend[")
     assert o2["classes"]["selected"] == {"0": [], "1": [["gh_X", "E"]]} and o2["classes"]["finished"] == [["gh_X", "E"]]
-    assert o2["steps"] == ["insertable", "insertion_model", "graphs", "readouts"]
+    assert o2["steps"] == ["insertable", "rule1", "insertion_model", "graphs", "readouts"]
     assert set(o2["not_run"]) == {
         "poles",
         "pole_identity",
@@ -1553,7 +1637,7 @@ def test_a_whole_basis_step_needs_every_class_with_a_graph(toy, tmp_path, throug
     )
     m = _manifest(tmp_path)
     assert m["status"] == "failed" and m["error"]["type"] == "IncompleteClassSelection"
-    assert m["orders"]["2"]["steps"] == ["insertable", "insertion_model", "graphs", "readouts"]
+    assert m["orders"]["2"]["steps"] == ["insertable", "rule1", "insertion_model", "graphs", "readouts"]
     assert {tuple(c) for c in m["orders"]["2"]["classes"]["missing"]["0"]} == set(err.value.missing)
     assert (tmp_path / "toy_two_loop_order2_classes.json").exists()
 
