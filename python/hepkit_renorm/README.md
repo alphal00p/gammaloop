@@ -241,7 +241,9 @@ computation; a factory without the declaration is taken to reach one loop (`driv
 `driver.InsertionModel` (the `WrittenModel` the writer returned, the absolute path of the file it was written to, its
 sha256; path and sha256 also in the manifest): the back-end generates the order's graphs from that model, which holds
 every inserted vertex family (checked by the driver) with the writer's antighost vertices, and never writes a second
-one from the store.
+one from the store. The model is written in a form the back-end declares it reads (`insertion_model_forms` on its
+`Capabilities` or its factory: `"coupling"`, `"coefficient_parameters"`; the form handed is in the manifest); a
+back-end that declares none is refused at orders `>= 2` before any computation.
 
 A name works once a factory is registered under it (`driver.LOOP_BACKENDS`, `driver.register_loop_backend(name,
 factory)`, `factory(model, store, order, options) -> LoopBackend`, called once per order with the store of the lower

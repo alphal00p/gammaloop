@@ -110,6 +110,7 @@ def _stand_in(capabilities: Capabilities | None):
 
     if capabilities is not None:
         factory.capabilities = capabilities
+        factory.insertion_model_forms = frozenset({"coupling", "coefficient_parameters"})
     return factory
 
 
@@ -975,6 +976,7 @@ def _zero_two_loop(model, store, order, options):
 
 
 _zero_two_loop.capabilities = _ZeroTwoLoop.capabilities
+_zero_two_loop.insertion_model_forms = frozenset({"coupling", "coefficient_parameters"})
 
 
 @pytest.mark.slow
@@ -1144,6 +1146,7 @@ def _serving(name, backend):
         return backend
 
     factory.capabilities = backend.capabilities
+    factory.insertion_model_forms = frozenset({"coupling", "coefficient_parameters"})
     add_loop_backend(name, factory)
 
 
@@ -1286,7 +1289,11 @@ def test_order_two_inserts_the_lower_order_vertices_and_the_quadratic_piece(tmp_
 
     def stripped(*args, **kwargs):
         w = real(*args, **kwargs)
-        w.data["vertex_rules"] = [v for v in w.data["vertex_rules"] if v.get("operator") != "hatDelta1"]
+        # strict HepKIT (the wheel) loads only a consistent document: the rules AND the operator's references to them go
+        gone = {v["name"] for v in w.data["vertex_rules"] if v.get("operator") == "hatDelta1"}
+        w.data["vertex_rules"] = [v for v in w.data["vertex_rules"] if v["name"] not in gone]
+        for op in w.data.get("operators", []):  # a consistent document: no operator names a removed rule
+            op["vertex_rules"] = [n for n in op.get("vertex_rules", []) if n not in gone]
         return w
 
     driver.insertion_model, saved = stripped, real
@@ -1439,7 +1446,9 @@ def toy():
     return {"model": model, "order1": order1, "store": store, "zero": zero, "toy": toy_model, "rec": rec}
 
 
-def _toy_options(toy, out, selection) -> RunOptions:
+def _toy_options(
+    toy, out, selection, *, forms=("coupling", "coefficient_parameters"), name="recorded", **kw
+) -> RunOptions:
     tm, rec = toy["toy"], toy["rec"]
 
     def factory(model, store, order, options):
@@ -1447,16 +1456,23 @@ def _toy_options(toy, out, selection) -> RunOptions:
         return rec.loop_backend_factory(model, store, order, options)
 
     factory.capabilities = rec.backend().capabilities
-    if "recorded" not in driver.ADDED_LOOP_BACKENDS:
-        add_loop_backend("recorded", factory)
+    if forms is not None:
+        factory.insertion_model_forms = frozenset(forms)
+    if name not in driver.ADDED_LOOP_BACKENDS:
+        add_loop_backend(name, factory)
+    opts = dict(
+        # the toy has no all-order basis: its models are written in the direct (coupling) form
+        coefficient_parameters=False,
+    )
+    opts.update(kw)
     return RunOptions(
         output=out,
         order=2,
         target=2,
         # the toy's hatDelta1 comes from the toy fixture, not from a fit of the loop: "not recorded", inserted on purpose
         insert_unverified=True,
-        coefficient_parameters=False,  # the toy has no all-order basis: its models are written in the direct form
-        loop_backend="recorded",
+        loop_backend=name,
+        **opts,
         classes=selection,
         cache=False,
         processes=1,
@@ -1675,6 +1691,46 @@ def test_bstar_keys_keep_the_recorded_remainder_graph(toy):
     for e in toy["store"]:
         t3b.add(deeper if e.name == "hatDelta1" else e)
     assert not be.supports(c_prime(t3b), request)
+
+
+def test_the_back_end_gets_the_insertion_model_in_a_form_it_reads(toy, toy_run, tmp_path):
+    """The coordinator's decision of 2026-12-02 (FOR_ADAPTERS 11-13): the driver hands each back-end the insertion model
+    in a form the back-end declares it reads (``insertion_model_forms``). With the recorded toy back-end: one that reads
+    only the coupling form gets it although the run's own form is the internal-parameter one (the default at order 2,
+    which the toy cannot even be written in), and its readouts equal, string for string, those of the toy run whose
+    back-end reads the run's form; the manifest names the form handed. A back-end that declares no form, or only a form
+    the driver does not write, is refused by name before anything is written."""
+    sel = {
+        "order": 2,
+        "ghost_number_0": [],
+        "ghost_number_1": [["E", "gh_X"]],
+        "through": "readouts",
+        "reason": TOY_REASON,
+    }
+    out = tmp_path / "coupling_only"
+    opts = _toy_options(toy, out, sel, forms=("coupling",), name="recorded_coupling", coefficient_parameters=None)
+    res = run_from_store(toy["model"], toy["store"], opts, brst=toy["order1"].brst)
+    assert res.report.status == "partial" and res.manifest["run"]["coefficient_parameters"] is True
+    rec = res.manifest["orders"]["2"]["insertion_model"]
+    assert rec["form"] == "coupling"
+    ((order, ins),) = [h for h in toy["handed"] if h[1] is not None and h[1].path.parent == out.resolve()]
+    assert ins.form == "coupling" and order == 2
+    _, ref_out = toy_run
+    ref = json.loads((ref_out / "toy_two_loop_order2_classes.json").read_text())["classes"]
+    got = json.loads((out / "toy_two_loop_order2_classes.json").read_text())["classes"]
+    assert got == ref
+    assert json.loads((ref_out / MANIFEST).read_text())["orders"]["2"]["insertion_model"]["form"] == "coupling"
+    for forms, what in (
+        (None, "declares no insertion-model form"),
+        (("vertex_form",), r"reads the insertion-model forms \['vertex_form'\] only"),
+    ):
+        name = "recorded_none" if forms is None else "recorded_other"
+        bad = tmp_path / name
+        with pytest.raises(BackendCapabilityError, match=f"'{name}' {what}"):
+            run_from_store(
+                toy["model"], toy["store"], _toy_options(toy, bad, sel, forms=forms, name=name), brst=toy["order1"].brst
+            )
+        assert not bad.exists()
 
 
 def test_a_graph_whose_legs_are_not_its_class_is_refused(toy, tmp_path, monkeypatch):

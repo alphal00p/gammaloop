@@ -239,7 +239,11 @@ name the back-end and its :attr:`~hepkit_renorm.backend.LoopBackend.cache_id` (i
 ``"python"`` explicitly gives the same outputs as the default.
 
 From order 2 on, the driver makes ONE :func:`~hepkit_renorm.output.insertion_model` call per order, in format version
-2 whatever the run's ``schema`` (step ``insertion_model``: the renormalised model plus the B* remainders of the store
+2 whatever the run's ``schema`` and in a FORM the back-end declares it reads (:data:`INSERTION_MODEL_FORMS`:
+``"coupling"`` or ``"coefficient_parameters"``, declared in ``Capabilities.insertion_model_forms`` or a factory attribute
+of that name; the run's own form when the back-end reads it, else another it reads; a back-end that declares no form,
+or only forms the driver does not write, is refused before any computation; the run's own output files keep the run's
+form) (step ``insertion_model``: the renormalised model plus the B* remainders of the store
 the order inserts, with the writer's antighost vertices; written to ``<name>_order<l>_insertions.json``, its path and
 sha256 in the manifest), before it builds the back-end, and hands that model to the factory as
 ``options.insertion_model``, an :class:`InsertionModel` (the :class:`~hepkit_renorm.output.WrittenModel` the writer
@@ -343,6 +347,8 @@ __all__ = [
     "ChecksFailed",
     "ClassRefused",
     "ClassSelection",
+    "INSERTION_MODEL_FORMS",
+    "FORMS_FIELD",
     "IncompleteClassSelection",
     "RuleOneRefused",
     "InsertionMissing",
@@ -394,6 +400,15 @@ MAX_ORDER = 4
 
 LOOP_WORDS = {1: "one-loop", 2: "two-loop", 3: "three-loop", 4: "four-loop", 5: "five-loop"}
 """The loop count of an order, as the refusals name it."""
+
+INSERTION_MODEL_FORMS = ("coupling", "coefficient_parameters")
+"""The insertion-model forms the driver writes (module docstring, 'Loop back-ends'): ``"coupling"`` (every coupling an
+expression in the model's parameters, ``WriterOptions(coefficient_parameters=False)``) and ``"coefficient_parameters"``
+(the internal-parameter form). A back-end names those it reads in ``Capabilities.insertion_model_forms`` (or, while its
+``Capabilities`` has no such field, in a factory attribute of that name)."""
+
+FORMS_FIELD = "insertion_model_forms"
+"""The name of the declaration of the insertion-model forms a back-end reads (:data:`INSERTION_MODEL_FORMS`)."""
 
 UNDECLARED_MAX_ORDER = 1
 """The highest order a loop back-end whose factory declares no ``capabilities`` may be assumed to reach: one loop. A
@@ -600,13 +615,15 @@ class InsertionModel:
     :class:`~hepkit_renorm.output.WrittenModel` of the driver's one format-2 :func:`~hepkit_renorm.output.insertion_model`
     call for the order (``model.data`` the document, ``model.load()`` the HepKIT model, ``model.reverse_map``),
     ``path`` the absolute path of the file it was written to, ``sha256`` the digest of that file (both in the
-    manifest), ``order`` the order whose graphs it serves. Every vertex family the order's graphs insert is an
+    manifest), ``order`` the order whose graphs it serves, ``form`` the insertion-model form it is written in (one of
+    :data:`INSERTION_MODEL_FORMS` that the back-end declares it accepts). Every vertex family the order's graphs insert is an
     operator of it, the writer's antighost vertices of the B* remainders included."""
 
     model: Any
     path: Path
     sha256: str
     order: int
+    form: str = "coupling"
 
 
 LoopBackendFactory = Callable[[Model, OrderStore, int, "RunOptions"], LoopBackend]
@@ -1375,6 +1392,8 @@ def _static_checks(options: RunOptions) -> LoopBackendFactory:
     if isinstance(caps, Capabilities):
         for lo in range(options.order, 0, -1):  # the order of the run first: the refusal names its loop count
             check_capabilities(options.loop_backend, caps, lo, options.bookkeeping)
+        if options.order >= 2:
+            _accepted_forms(options.loop_backend, caps, factory)  # refused here when it reads no form the driver writes
     elif options.order > UNDECLARED_MAX_ORDER:
         raise BackendCapabilityError(
             f"order {options.order} needs {_loops(options.order)} graphs: the loop back-end {options.loop_backend!r} "
@@ -1384,6 +1403,31 @@ def _static_checks(options: RunOptions) -> LoopBackendFactory:
             "the hours of the lower orders, never after them"
         )
     return factory
+
+
+def _accepted_forms(name: str, capabilities: Any, factory: Any) -> tuple[str, ...]:
+    """The insertion-model forms (:data:`INSERTION_MODEL_FORMS`, in that order) that the back-end ``name`` declares
+    it reads: ``capabilities.insertion_model_forms`` when present and not empty, else the factory's attribute of that
+    name. Refuses (:class:`BackendCapabilityError`) a back-end that declares none, or only forms the driver does not
+    write (module docstring, 'Loop back-ends')."""
+    declared = getattr(capabilities, FORMS_FIELD, None) or getattr(factory, FORMS_FIELD, None)
+    if not declared:
+        raise BackendCapabilityError(
+            f"the loop back-end {name!r} declares no insertion-model form ({FORMS_FIELD} on its Capabilities or its "
+            f"factory): from order 2 on the driver hands it the insertion model of each order in a form it reads, one "
+            f"of {list(INSERTION_MODEL_FORMS)}"
+        )
+    if isinstance(declared, str) or not all(isinstance(f, str) for f in declared):
+        raise BackendCapabilityError(
+            f"the loop back-end {name!r}: {FORMS_FIELD} is a set of form names, got {declared!r}"
+        )
+    forms = tuple(f for f in INSERTION_MODEL_FORMS if f in set(declared))
+    if not forms:
+        raise BackendCapabilityError(
+            f"the loop back-end {name!r} reads the insertion-model forms {sorted(declared)} only; the driver writes "
+            f"{list(INSERTION_MODEL_FORMS)}"
+        )
+    return forms
 
 
 def _fit_dimensions(options: RunOptions) -> tuple[int, ...]:
@@ -2655,7 +2699,12 @@ class _Run:
         (``RunOptions.insertion_model`` of the factory call; module docstring, 'Loop back-ends')."""
 
         def write():
-            cp = self.plan.coefficient_parameters
+            forms = _accepted_forms(
+                self.opt.loop_backend, getattr(self.backend_factory, "capabilities", None), self.backend_factory
+            )
+            own = "coefficient_parameters" if self.plan.coefficient_parameters else "coupling"
+            form = own if own in forms else forms[0]
+            cp = form == "coefficient_parameters"
             ins = insertion_model(
                 self.model, self.store, self._writer_options(operators=True, coefficient_parameters=cp, schema="v2")
             )
@@ -2663,8 +2712,8 @@ class _Run:
             loaded = ins.load()
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             self.insertion = getattr(self, "insertion", {})
-            self.insertion[lo] = InsertionModel(ins, path, digest, lo)
-            self.manifest_order(lo)["insertion_model"] = {"path": str(path), "sha256": digest}
+            self.insertion[lo] = InsertionModel(ins, path, digest, lo, form)
+            self.manifest_order(lo)["insertion_model"] = {"form": form, "path": str(path), "sha256": digest}
             self.report.outputs[f"order{lo}_insertion_model"] = str(path)
             n = len(ins.data["vertex_rules"])
             self.check(
@@ -2672,7 +2721,7 @@ class _Run:
                 len(loaded.vertex_rules) == n,
                 f"{n} vertex rules; {path.name} sha256 {digest[:16]}",
             )
-            return {"vertex_rules": n, "path": str(path), "sha256": digest}
+            return {"vertex_rules": n, "form": form, "run_form": own, "path": str(path), "sha256": digest}
 
         self.step("insertion_model", write)
 
