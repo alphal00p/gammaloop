@@ -470,7 +470,12 @@ def test_the_toy_at_order_two_through_the_binary(split, order1, tmp_path):
     store = toy_store(order1)
     backend = make_backend(order1, store, BINARY, tmp_path / "hatted")
     check_exact(*evaluate(order1, store, backend))
-    assert backend.statistics["key_forms"] == {"raw_dummies_renamed/1": 2}
+    # the binary's key form under BMHV: raw relabelled dummies up to contract 13, canonical from contract 14 (its
+    # capabilities name it per scheme); the values are the same either way (the translator decides by value)
+    from hepkit_renorm.gammaloop_backend import gammaloop_capabilities
+
+    form = gammaloop_capabilities(BINARY, tmp_path / "caps")["key_form"]
+    assert backend.statistics["key_forms"] == {form["bmhv"] if isinstance(form, dict) else form: 2}
     fmb = toy_store(order1, remainder="full_minus_barred")
     backend = make_backend(order1, fmb, BINARY, tmp_path / "fmb")
     _, total, _ = evaluate(order1, fmb, backend)
