@@ -96,6 +96,7 @@ pub use rustred::propagator::recipes::POutsideSettings as RustRedPOutsideSetting
 pub use rustred::scalar_numerator::ScalarNumeratorLimits as RustRedScalarNumeratorLimits;
 use rustred::solver::CandidateRoutedApplicationObserver;
 use rustred_evaluation::MathSpan;
+pub use rustred_evaluation::PRequestConcurrency;
 pub use rustred_evaluation::five_loop::{RustRedSymbolicEvaluation, RustRedWitnessCacheStatistics};
 use rustred_evaluation::monitor::{CallerProgress, MonitorContext};
 pub use rustred_evaluation::monitor::{
@@ -109,7 +110,6 @@ pub use rustred_evaluation::{
     RustRedOrderedStepCacheSaveReport, RustRedOrderedStepCacheShardStatistics,
     RustRedOrderedStepCacheStatistics,
 };
-pub use rustred_evaluation::PRequestConcurrency;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use rustred_evaluation::{
     ExternalDataLoadReport, ExternalDataLoopReport, OfficialExternalDataOptions,

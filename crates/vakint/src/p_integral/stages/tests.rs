@@ -4690,7 +4690,11 @@ fn concurrent_bucket_job_publishes_the_same_bytes() {
     ));
     assert!(captures.len() >= 2);
     for (index, (_, capture)) in captures.iter().enumerate() {
-        std::fs::write(input.join(format!("c{index:03}.lowered.vks")), written(capture)).unwrap();
+        std::fs::write(
+            input.join(format!("c{index:03}.lowered.vks")),
+            written(capture),
+        )
+        .unwrap();
     }
     let (merged, _) =
         LoweredCapture::merge_all(captures.iter().map(|(_, capture)| capture.clone())).unwrap();
@@ -4715,7 +4719,10 @@ fn concurrent_bucket_job_publishes_the_same_bytes() {
         run(&concurrent(&base, 4), &directory.path().join("concurrent"));
     assert_eq!(sequential_reduced, concurrent_reduced);
     assert_eq!(sequential_series, concurrent_series);
-    assert_eq!(sequential.reduced_fingerprint, concurrent.reduced_fingerprint);
+    assert_eq!(
+        sequential.reduced_fingerprint,
+        concurrent.reduced_fingerprint
+    );
     assert_eq!(sequential.series_digest, concurrent.series_digest);
     assert_eq!(
         serde_json::to_string(&sequential.merge).unwrap(),
@@ -4812,7 +4819,8 @@ fn deferred_merge_equals_the_step_by_step_merge() {
     for order in [captures.clone(), captures.iter().rev().cloned().collect()] {
         let step = merge_stream_with(order.clone().into_iter().map(Ok), false).unwrap();
         for shards in [1, 2, 3, 7] {
-            let deferred = merge_stream_in(order.clone().into_iter().map(Ok), true, shards).unwrap();
+            let deferred =
+                merge_stream_in(order.clone().into_iter().map(Ok), true, shards).unwrap();
             assert_eq!(written(&step.0), written(&deferred.0), "{shards} shards");
             assert_eq!(step.0.fingerprint(), deferred.0.fingerprint());
             assert_eq!(step.0.groups, deferred.0.groups, "{shards} shards");
@@ -4831,7 +4839,11 @@ fn deferred_merge_equals_the_step_by_step_merge() {
     // An error in the stream is returned (here: the second capture).
     for shards in [1, 3] {
         let failed = merge_stream_in(
-            [Ok(captures[0].clone()), Err(StageError::Invalid("test".to_owned()))].into_iter(),
+            [
+                Ok(captures[0].clone()),
+                Err(StageError::Invalid("test".to_owned())),
+            ]
+            .into_iter(),
             true,
             shards,
         );

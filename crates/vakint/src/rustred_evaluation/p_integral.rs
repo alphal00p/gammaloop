@@ -1857,7 +1857,7 @@ pub(crate) struct PReduceStats {
 impl PReduceStats {
     /// Add the statistics of one request of a concurrent call
     /// ([`super::p_concurrency`]) to the caller's: every counter and time
-    /// summed, the replay notes appended.
+    /// summed (the sweep's too), the replay notes appended.
     pub(crate) fn absorb(&mut self, other: PReduceStats) {
         self.channels += other.channels;
         self.reductions += other.reductions;
@@ -1876,6 +1876,11 @@ impl PReduceStats {
         self.lowered += other.lowered;
         self.folded += other.folded;
         self.keys += other.keys;
+        self.sweeps += other.sweeps;
+        self.sweep_results_read += other.sweep_results_read;
+        self.sweep_sums += other.sweep_sums;
+        self.sweep_keys += other.sweep_keys;
+        self.sweep_seconds += other.sweep_seconds;
         self.dispatch.table += other.dispatch.table;
         self.dispatch.explicit += other.dispatch.explicit;
         self.dispatch.cached += other.dispatch.cached;
@@ -2941,17 +2946,23 @@ pub(crate) fn reduce_folded_channels(
     Ok(values)
 }
 
-/// The scheduling estimate of a folded channel: its (presentation, powers)
-/// entries over every basis (about the request's input pairs), weighted by
-/// the loop count. It only orders the dispatch of a concurrent call.
+/// The input entries of a folded channel: its (presentation, powers) entries
+/// over every basis (about the request's input pairs). The memory reserve of
+/// its request in a concurrent call grows with them.
+fn channel_entries(inputs: &FoldedInputs) -> u64 {
+    inputs.by_basis.values().map(BTreeMap::len).sum::<usize>() as u64
+}
+
+/// The scheduling estimate of a folded channel: its input entries
+/// ([`channel_entries`]) weighted by the loop count. It orders the dispatch
+/// of a concurrent call and splits its threads, nothing else.
 fn channel_cost(channel: &Channel, inputs: &FoldedInputs) -> u64 {
-    let entries: usize = inputs.by_basis.values().map(BTreeMap::len).sum();
-    (entries as u64).saturating_mul(1u64 << (4 * channel.loops.min(8)))
+    channel_entries(inputs).saturating_mul(1u64 << (4 * channel.loops.min(8)))
 }
 
 /// [`reduce_folded_channels`] with its channels reduced concurrently
 /// ([`super::p_concurrency`]): every channel is the sequential path's call on
-/// that channel alone, with the plan's threads, and the values are assembled
+/// that channel alone, with its share of the threads, and the values are assembled
 /// in channel order, so the returned map, its value order and the
 /// statistics' counters ([`PReduceStats`]) are those of the sequential call.
 /// Not used with checkpoints or the channel replay (they stay sequential).
@@ -2968,11 +2979,11 @@ fn reduce_folded_channels_concurrent(
 ) -> Result<BTreeMap<(usize, Atom), Vec<ReducedPropagatorValue>>, VakintError> {
     let _timing = crate::timing::reduce();
     let total = folded.len();
-    let request_settings = super::p_concurrency::request_settings(settings, plan);
     let costs: Vec<u64> = folded
         .iter()
         .map(|(channel, inputs)| channel_cost(channel, inputs))
         .collect();
+    let entries: Vec<u64> = folded.values().map(channel_entries).collect();
     let slots: Vec<std::sync::Mutex<Option<(Channel, FoldedInputs)>>> = folded
         .into_iter()
         .map(|entry| std::sync::Mutex::new(Some(entry)))
@@ -2984,7 +2995,8 @@ fn reduce_folded_channels_concurrent(
         plan,
         "reduce_folded_channels",
         &costs,
-        |index, _threads| {
+        &entries,
+        |index, threads| {
             let (channel, inputs) = slots[index]
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
@@ -2993,7 +3005,7 @@ fn reduce_folded_channels_concurrent(
             with_stats(|stats| *stats = PReduceStats::default());
             let values = reduce_folded_channels(
                 vakint,
-                &request_settings,
+                &super::p_concurrency::request_settings(settings, threads),
                 handle,
                 BTreeMap::from([(channel, inputs)]),
                 None,
@@ -3029,7 +3041,8 @@ fn reduce_folded_channels_concurrent(
 /// group what [`reduce_folded_channels_captured`] returns for it (its
 /// reduced channels, its request statistics, its [`PReduceStats`]), with the
 /// channels of every group reduced concurrently under `plan`. Every channel
-/// is that function's call on the channel alone, with the plan's threads; the
+/// is that function's call on the channel alone, with its share of the
+/// threads; the
 /// results are assembled in group and channel order, so every group's result
 /// is the one of the sequential call on it, except RustRed's work counters in
 /// the request statistics (the requests share the step cache in another
@@ -3041,28 +3054,42 @@ pub(crate) fn reduce_folded_groups_captured(
     handle: &PLibraryHandle,
     groups: &[&BTreeMap<Channel, FoldedInputs>],
     plan: &super::p_concurrency::Plan,
-) -> Result<Vec<(Vec<(Channel, ReducedChannel)>, Vec<RustRedRequestStats>, PReduceStats)>, VakintError>
-{
-    let request_settings = super::p_concurrency::request_settings(settings, plan);
+) -> Result<
+    Vec<(
+        Vec<(Channel, ReducedChannel)>,
+        Vec<RustRedRequestStats>,
+        PReduceStats,
+    )>,
+    VakintError,
+> {
     let jobs: Vec<(usize, &Channel, &FoldedInputs)> = groups
         .iter()
         .enumerate()
-        .flat_map(|(group, folded)| folded.iter().map(move |(channel, inputs)| (group, channel, inputs)))
+        .flat_map(|(group, folded)| {
+            folded
+                .iter()
+                .map(move |(channel, inputs)| (group, channel, inputs))
+        })
         .collect();
     let costs: Vec<u64> = jobs
         .iter()
         .map(|(_, channel, inputs)| channel_cost(channel, inputs))
         .collect();
+    let entries: Vec<u64> = jobs
+        .iter()
+        .map(|(_, _, inputs)| channel_entries(inputs))
+        .collect();
     let results = super::p_concurrency::run(
         plan,
         "stage_reduce",
         &costs,
-        |index, _threads| {
+        &entries,
+        |index, threads| {
             let (_, channel, inputs) = jobs[index];
             let mut requests = Vec::new();
             let reduced = reduce_folded_channels_captured(
                 vakint,
-                &request_settings,
+                &super::p_concurrency::request_settings(settings, threads),
                 handle,
                 BTreeMap::from([(channel.clone(), inputs.clone())]),
                 &mut requests,
@@ -3072,11 +3099,14 @@ pub(crate) fn reduce_folded_groups_captured(
         |(reduced, _, _)| reduced.is_err(),
         |_| {},
     );
-    let mut out: Vec<(Vec<(Channel, ReducedChannel)>, Vec<RustRedRequestStats>, PReduceStats)> =
-        groups
-            .iter()
-            .map(|_| (Vec::new(), Vec::new(), PReduceStats::default()))
-            .collect();
+    let mut out: Vec<(
+        Vec<(Channel, ReducedChannel)>,
+        Vec<RustRedRequestStats>,
+        PReduceStats,
+    )> = groups
+        .iter()
+        .map(|_| (Vec::new(), Vec::new(), PReduceStats::default()))
+        .collect();
     for ((group, _, _), result) in jobs.iter().zip(results) {
         let Some((reduced, requests, statistics)) = result else {
             unreachable!("a request is skipped only after a failed one")
