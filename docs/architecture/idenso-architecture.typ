@@ -540,13 +540,47 @@ Each family retains its internal kernel:
 - the shared component contractor and internal chain/dot normalization own metric
   contraction, compact scalar products, open chains and closed traces;
 - the Dirac pass collects bispinor chains and applies dimension-gated Clifford, trace,
-  projector, gamma5, and optional four-dimensional epsilon rules;
+  projector, gamma5, and optional four-dimensional epsilon rules; the opt-in BMHV scheme
+  (`GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?)`, module `dirac::bmhv`) adds two hooks: in the
+  Dirac pass, chains and traces first pass through `BmhvSpaces::normalize_word`
+  (`dirac/simplify/bmhv_words.rs`) to split full gammas into barred/hatted subspaces, order
+  letters, and factorise traces. The shared planner schedules the BMHV tensor rules before
+  generic contraction can consume a full Dirac word. Each change consumes the same pass budget
+  as other reductions. The rules evaluate pure-full traces in `4 + dh` via `split_full_word`
+  and `full_cycles` when trace evaluation is enabled, contract embeddings, and project the
+  Levi-Civita tensor when epsilon identities are enabled. `BmhvSpaces::physical_projection`,
+  `BmhvSpaces::declare_four_dimensional`, and `BmhvSpaces::embed_in_full_space` are separate
+  explicit operations;
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,
   structure-constant, Fierz, and Casimir rules, prunes antisymmetric zero terms, and iterates to a
   fixed point;
 - the epsilon kernel owns epsilon contractions and reductions;
 - `Cookable` replaces selected functions or representation-index payloads with compact symbols,
   either as readable flattened names or reversible Symbolica `UserData::Atom` encodings.
+
+Under NDR, the Dirac pass moves chiral factors along an open word using
+anticommutation in its Lorentz dimension. The same chiral-letter multiplication
+rules combine projectors and gamma fives. The ordinary trace path can reduce an
+even pair while retaining a dimensionally ambiguous odd axial trace.
+
+For Larin, the constructors retain the operator type and dimension in a matrix
+leaf through composition. Lowering each occurrence allocates fresh dummy
+indices. An axial current introduces three gamma matrices contracted with an
+epsilon tensor in the caller's Lorentz dimension. The pseudoscalar uses four.
+Raw gamma-five words can be lowered when their matrices determine one Lorentz
+dimension. The Dirac and epsilon rules then reduce the explicit operators.
+The algebra does not attach a perturbative finite renormalization to an operator.
+#link("https://arxiv.org/abs/hep-ph/9302240")[Larin, equations 2–9.]
+
+For the Körner–Kreimer–Schilcher (KKS) prescription, fermion-line closure must supply
+the ordered word and the prescribed reading point before calling Spenso's `shadowing::trace`.
+That constructor identifies cyclic rotations through `trace(rep, cyclic(factors...))`, so the
+result can no longer distinguish different readings of an axial loop. The reading point can
+depend on the graph's UV subdivergences. `KksTrace::evaluate` reads one ordered
+loop. It moves gamma five to the reading point and projects its odd part onto the
+physical four-form. A caller implementing an average evaluates the same oriented
+line at each admissible point before combining the results.
+#link("https://arxiv.org/abs/hep-ph/9401354")[Kreimer, section 2 and appendix C.]
 
 Collection gives parser-lowered power arms independent internal labels in both
 monomial and factored modes before tape coalescence. Public boundary labels still
@@ -1017,6 +1051,8 @@ representation-bearing factors when completeness matters.
   state. Cross-expression hygiene remains explicit through wrapping or canonicalization.
 - Dimension-specific identities fire only when the required representation dimension can be
   established; four-dimensional gamma/epsilon rules are not generic-dimensional rules.
+- The BMHV scheme (`GammaScheme::Bmhv`) is the only place where words of different Lorentz
+  dimensions interact.
 - Fixed-point simplifiers compare whole Symbolica atoms, so canonical ordering and normalization
   are part of their termination contract.
 - A reversible cooked symbol is meaningful only with its Symbolica user data and matching tag

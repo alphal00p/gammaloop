@@ -37,7 +37,7 @@ use thiserror::Error;
 
 use crate::{
     color::{CS, color_conj_impl},
-    dirac::AGS,
+    dirac::{AGS, BMHV, Larin},
     epsilon::EPSILON_SYMBOL,
     rep_symbols::RS,
     representations::{Bispinor, ColorAdjoint, ColorFundamental, ColorSextet, SpinFundamental},
@@ -61,6 +61,9 @@ initialize!(|| {
         let _ = CS.force_in_initializer().cas;
         let _ = ETS.force_in_initializer().delta;
         let _ = ETS.force_in_initializer().metric;
+        // Register opt-in scheme heads after the original algebra symbols.
+        let _ = BMHV.force_in_initializer().bar;
+        Larin::initialize();
     });
 });
 

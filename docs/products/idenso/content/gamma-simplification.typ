@@ -23,7 +23,17 @@ number of metric pairings.
 The default repeated-pair ordering avoids unnecessary open-chain expansion. Canonical
 ordering can expose cancellations between different gamma orders. Gamma-five rules remain
 strictly four-dimensional: the simplifier does not choose a dimensional-regularization
-prescription. Mixed dimensions and unsupported transposed words can remain unevaluated.
+prescription. A trace with two gamma-five is therefore reduced only when one of the two
+arcs between them holds four-dimensional gammas alone; otherwise it stays unevaluated.
+`gamma_scheme="anticommuting_gamma5_pairs"` (Rust:
+`with_scheme(GammaScheme::AnticommutingGamma5Pairs)`) selects the naive anticommuting
+prescription for such traces explicitly, and `gamma_scheme="bmhv"` (Rust:
+`with_scheme(GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?))`) selects the
+Breitenlohner--Maison--'t Hooft--Veltman scheme. The `ndr`, `larin`, and `kks`
+options select anticommuting dimensional words, bare epsilon-based axial insertions, and
+an algebra with an explicit reading point for odd axial loops, respectively. See “Choosing
+a gamma-five prescription” on the algebra page for the input required by each option.
+Mixed dimensions and unsupported transposed words can remain unevaluated.
 The notebook checks these boundaries as well as successful reductions.
 
 `simplify_algebra(color=False)` selects gamma identities and returns a `TensorExpression`: both ordinary and axial
