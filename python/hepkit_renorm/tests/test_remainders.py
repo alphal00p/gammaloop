@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from fractions import Fraction
 from pathlib import Path
 
 import pytest
+from symbolica import Expression, S
 from toy_two_loop.model import toy_model
 
 from hepkit_renorm import model_from_dict
@@ -1329,47 +1331,329 @@ def test_standard_entries_keep_the_transcendental_channels(qed2):
 
 
 # ---------------------------------------------------------------------------------------------- C10 (c): where the ghost equation is tested
-@pytest.mark.xfail(
-    strict=True,
-    reason="writer gap found in the fixing pass of `remainders` (2026-12-01): a B* entry is stored without its antighost "
-    "classes (src_A~ = src_A + d agh, GB 2.2; orders._stored), and insertion_model writes no agh vertex for its src_A "
-    "classes; output.py is not owned by this package (request to the coordinator)",
-)
-def test_writer_carries_the_agh_vertices_of_stored_source_classes():
-    """Review M7: the ghost-equation clause of C10 (c) holds identically after ``src_A -> src_A + d agh``; what can fail
-    is that the insertion model lacks the ``agh`` vertices of a stored ``src_A~`` class (GB 2.2: without them the
-    diagonal agreement fails). Non-abelian toy of ``test_bases`` (SU(2) x U(1)): ``hatDelta1`` = a combination of
-    all-order ghost-number-1 elements on ``src_X`` classes, stored as :func:`order_entries` stores it (antighost
-    classes checked to be the image of the others, then dropped); the insertion model must carry ``hatDelta1``
-    vertices with an ``agh_X`` leg. Control: the same entry stored with its antighost classes has them."""
+# The writer's antighost vertices of the remainders (GB 2.2, request R5; derivation in S/writer_agh_report.md section 0):
+# non-abelian toy of ``test_bases`` (SU(2) x U(1), without its scalar mass term); synthetic remainders on the ``src_X`` classes, since no stored B*
+# class of chiral QED or of the order loop's toy has a source leg and the SM's order-1 ones are zero (GB 2.2).
+AGH_SRC = ("gh_X_gh_X_src_X_e1", "gh_X_gh_Y_src_X_e1", "gh_X_gh_Y_src_X_e2", "X_gh_X_gh_X_src_X_e1")  # hatted
+AGH_BAR = ("gh_X_gh_X_src_X_b1", "gh_X_gh_Y_src_X_b2")  # barred (an eta^1 coordinate)
+
+
+@pytest.fixture(scope="module")
+def agh_toy():
     from test_bases import TOY
 
-    from hepkit_renorm.orders import _stored
-    from hepkit_renorm.output import WriterOptions, insertion_model
-
-    model = model_from_dict(TOY)
+    # the toy without its scalar mass term: format version 2 needs a squared-mass parameter (the toy's is 2 mphi)
+    spec = {k: v for k, v in copy.deepcopy(TOY).items() if k not in ("potential", "parameters")}
+    model = model_from_dict(spec)
     brst = BRST(model)
     ctx = OrderContext(model, brst=brst)
-    src = [e for e in ctx.all_order(1).elements if any("src_X" in c for c in e.classes[0])][:4]
-    f = LocalFunctional.integrate(sum((e.functional for e in src[1:]), src[0].functional))
-    assert any("agh_X" in c for c in f.leg_classes())
-    kept = _stored(model, f)  # the image check passes; the antighost classes are dropped
+    return (
+        model,
+        brst,
+        {1: {e.name: e for e in ctx.all_order(1).elements}, 0: {e.name: e for e in ctx.all_order(0).elements}},
+    )
+
+
+def _agh_stored(model, elements, names, coefficients=None) -> LocalFunctional:
+    """``sum c_k Q_k`` over the named all-order elements, stored as :func:`order_entries` stores a B* entry (antighost
+    classes checked to be the source-shift image, then dropped)."""
+    from hepkit_renorm.orders import _stored
+
+    coefficients = coefficients or [1] * len(names)
+    total = LocalFunctional(model.fields)
+    for name, c in zip(names, coefficients):
+        c = Fraction(c)
+        total = LocalFunctional.integrate(
+            total + elements[name].functional.scale(Expression.num(c.numerator) / c.denominator)
+        )
+    return _stored(model, total)
+
+
+def _agh_store(model, brst, hat: dict, e1: dict | None = None, target: int = 2) -> OrderStore:
+    """The toy's tree store at ``target`` with ``hatDelta1`` = ``hat`` (``{key: functional in package units}``) and
+    ``E1`` = ``e1`` (a computed zero by default), both in loop-factor units as the order loop stores them."""
+    store = tree_store(model, brst)
+    store.target = target
+    zero = LocalFunctional(model.fields)
+    store.add(StoreEntry("hatDelta1", 1, Role.BREAKING, {k: _scaled_lf(v) for k, v in hat.items()}, "", "B"))
+    store.add(
+        StoreEntry("E1", 1, Role.CT_FINITE, {k: _scaled_lf(v) for k, v in (e1 or {(0, 0): zero}).items()}, "", "B")
+    )
+    return store
+
+
+def _scaled_lf(f: LocalFunctional) -> LocalFunctional:
+    return LocalFunctional.integrate(f.scale(loop_factor(1)))
+
+
+def _agh_insertion(model, store, parameters: bool = False):
+    from hepkit_renorm.output import WriterOptions, insertion_model
+
+    return insertion_model(
+        model, store, WriterOptions(schema="v2", substitutions={}, coefficient_parameters=parameters)
+    )
+
+
+def _ext(written) -> dict:
+    """The writer's extension block (format version 2: ``extensions.hepkit_renorm``; version 1: ``hepkit_renorm``)."""
+    d = written.data
+    return d.get("extensions", {}).get("hepkit_renorm") or d["hepkit_renorm"]
+
+
+def _rules(written, entry: str, antighost: bool | None = None) -> list[dict]:
+    """The written rules of ``entry`` (only those with / without an antighost leg when ``antighost`` is given)."""
+    vertices = written.reverse_map.vertices
+    out = []
+    for v in written.data["vertex_rules"]:
+        rec = vertices[v["name"]]
+        if rec.entry != entry:
+            continue
+        if antighost is not None and antighost != any(f.startswith("agh_") for f in rec.fields):
+            continue
+        out.append(v)
+    return out
+
+
+def _structures(written, rules: list[dict]) -> list[str]:
+    lor = {x["name"]: x for x in written.data["lorentz_structures"]}
+    out = []
+    for v in rules:
+        for name in v["lorentz_structures"]:
+            x = lor[name]
+            out.append(x.get("v2_overrides", {}).get("structure", x["structure"]))
+    return out
+
+
+def _agh_written_without_shift(monkeypatch, model, store, parameters: bool):
+    """The insertion model with the writer's source shift switched off (the writer of ``8ccbbba9d`` in this
+    respect): the reference of the byte-identity test and the negative control of the others."""
+    from hepkit_renorm import output
+
+    with monkeypatch.context() as m:
+        m.setattr(output._Writer, "with_antighost_images", lambda self, e: e)
+        return _agh_insertion(model, store, parameters)
+
+
+def test_writer_carries_the_agh_vertices_of_stored_source_classes(agh_toy, monkeypatch):
+    """Review M7 / request R5 (formerly a strict xfail): a ``hatDelta1`` on ``src_X`` classes stored as
+    :func:`order_entries` stores it (antighost classes checked, then dropped) gets its ``agh_X`` vertices in the
+    insertion model, and they are exactly the rules of the same entry stored with its antighost classes (control:
+    the writer does not shift twice). The block ``antighost_images`` records the source classes and their images;
+    without the shift there is no ``agh`` vertex (the gap the xfail named). An entry whose antighost class is not
+    the image of its source classes is refused."""
+    model, brst, els = agh_toy
+    names = ("gh_X_gh_X_src_X_b1", "gh_X_gh_X_src_X_e1", "gh_X_gh_Y_src_X_b1", "gh_X_gh_Y_src_X_b2")
+    full = LocalFunctional(model.fields)
+    for n in names:
+        full = LocalFunctional.integrate(full + els[1][n].functional)
+    assert any("agh_X" in c for c in full.leg_classes())
+    kept = _agh_stored(model, els[1], names)
     assert not any("agh_X" in c for c in kept.leg_classes())
 
-    def agh_vertices(value: LocalFunctional) -> int:
-        store = tree_store(model, brst)
-        store.target = 2
-        zero = LocalFunctional(model.fields)
-        store.add(
-            StoreEntry(
-                "hatDelta1", 1, Role.BREAKING, {(0, 0): LocalFunctional.integrate(value.scale(loop_factor(1)))}, "", "B"
-            )
+    w_kept = _agh_insertion(model, _agh_store(model, brst, {(0, 0): kept}))
+    w_full = _agh_insertion(model, _agh_store(model, brst, {(0, 0): full}))
+    agh = _rules(w_kept, "hatDelta1", True)
+    assert {tuple(w_kept.reverse_map.vertices[v["name"]].fields) for v in agh} == {
+        ("gh_X", "gh_X", "agh_X"),
+        ("gh_X", "agh_X", "gh_Y"),
+    }
+    assert len(agh) == 6  # three components of each class
+    # the same rules, couplings and structures as the entry stored with its antighost classes
+    assert json.dumps(w_kept.data["vertex_rules"]) == json.dumps(w_full.data["vertex_rules"])
+    assert w_kept.data["couplings"] == w_full.data["couplings"]
+    assert w_kept.data["lorentz_structures"] == w_full.data["lorentz_structures"]
+    images = _ext(w_kept)["insertion_model"]["antighost_images"]
+    assert images == {
+        "hatDelta1": {
+            "0": [
+                {"source_class": ["gh_X", "gh_X", "src_X"], "antighost_classes": [["gh_X", "gh_X", "agh_X"]]},
+                {"source_class": ["gh_X", "gh_Y", "src_X"], "antighost_classes": [["gh_X", "agh_X", "gh_Y"]]},
+            ]
+        }
+    }
+    # the gap: without the shift the stored entry has no agh vertex
+    assert (
+        _rules(
+            _agh_written_without_shift(monkeypatch, model, _agh_store(model, brst, {(0, 0): kept}), False),
+            "hatDelta1",
+            True,
         )
-        store.add(StoreEntry("E1", 1, Role.CT_FINITE, {(0, 0): zero}, "", "B"))
-        vertices = insertion_model(model, store, WriterOptions(substitutions={})).data["hepkit_renorm"]["reverse_map"][
-            "vertices"
-        ]
-        return sum(1 for name, v in vertices.items() if name.startswith("hatDelta1") and "agh_X" in v["fields"])
+        == []
+    )
+    # an antighost part that is not the image (here: twice the image) is refused, never shifted twice
+    twice = LocalFunctional.integrate(full + (full - kept))
+    with pytest.raises(
+        WriterError, match=r"hatDelta1, key \(0, 0\): the class \('gh_X', 'gh_X', 'agh_X'\).*not the src_A"
+    ):
+        _agh_insertion(model, _agh_store(model, brst, {(0, 0): twice}))
 
-    assert agh_vertices(f) > 0  # control
-    assert agh_vertices(kept) > 0
+
+_INDEX = re.compile(r"(?:dummy|idx)\(\d+(?:,\d+)?\)")
+
+
+def _unhatted_indices(structure: str, wrapper: str) -> list[str]:
+    """Lorentz indices of a version-2 structure that are not wrapped by ``wrapper(...)``."""
+    return [m.group(0) for m in _INDEX.finditer(structure) if not structure[: m.start()].endswith(f"{wrapper}(")]
+
+
+@pytest.mark.parametrize("parameters", [False, True], ids=["direct", "parameter_form"])
+def test_written_agh_vertices_are_hatted_never_full(agh_toy, parameters):
+    """The form test (FACTS 11:21, 14:58): the ``agh`` rules of a hatted ``eta^0`` coordinate carry a hatted object on
+    every Lorentz index (no full metric, no full momentum, no "full minus barred" pair: every index of every
+    version-2 structure is ``Hat(...)``); with a barred ``eta^1`` coordinate added, every structure is purely hatted
+    or purely barred and both occur (``(src_A + d agh)_W``: the momentum takes the continuation of the source's
+    index; nothing full appears). Both forms of the writer."""
+    model, brst, els = agh_toy
+    hat = _agh_stored(model, els[1], AGH_SRC, [1, 2, -3, 5])
+    bar = _agh_stored(model, els[1], AGH_BAR, [7, -1])
+    w = _agh_insertion(model, _agh_store(model, brst, {(0, 0): hat}), parameters)
+    agh = _rules(w, "hatDelta1", True)
+    assert len(agh) >= 6
+    for s in _structures(w, agh):
+        assert "Bar(" not in s and _unhatted_indices(s, "Hat") == [], s
+    w = _agh_insertion(model, _agh_store(model, brst, {(0, 0): hat, (1, 0): bar}), parameters)
+    assert set(_ext(w)["insertion_model"]["antighost_images"]["hatDelta1"]) == {"0", "1,0"}
+    kinds = set()
+    for s in _structures(w, _rules(w, "hatDelta1", True)):
+        hatted, barred = _unhatted_indices(s, "Hat") == [], _unhatted_indices(s, "Bar") == []
+        assert hatted or barred, s  # no full index, never full minus barred in one structure
+        kinds.add("hat" if hatted else "bar")
+    assert kinds == {"hat", "bar"}
+
+
+def test_one_written_agh_vertex_against_the_hand_derivation(agh_toy):
+    """The value test (report section 0, worked example): ``hatDelta1[(0,0)] = (3/5) Q`` with ``Q =
+    gh_X_gh_Y_src_X_e1 = tr(T^a T^b) ghat_{mu nu} gh_X^b gh_Y d^nu rho^mu_a`` (+ its image). By hand: the ``src`` rule
+    of ``(gh_X, gh_Y, src_X)`` is ``(3/5) (1/(32 pi^2)) phat_3^mu`` and the ``agh`` rule of ``(gh_X, agh_X, gh_Y)`` is
+    ``(3/5) i/(32 pi^2) phat_2 . phat_2`` (``-i p`` on the source's index, one exchange of odd legs), coupling by the
+    inserted-coupling rule ``i (16 pi^2)^-1 x v``, operator ``hatDelta1``, loop order 1, key ``(0, 0)``, absolutely."""
+    from test_output import ufo_expression
+
+    model, brst, els = agh_toy
+    stored = _agh_stored(model, els[1], ("gh_X_gh_Y_src_X_e1",), [Fraction(3, 5)])
+    w = _agh_insertion(model, _agh_store(model, brst, {(0, 0): stored}))
+    lor = {x["name"]: x for x in w.data["lorentz_structures"]}
+    cps = {x["name"]: x for x in w.data["couplings"]}
+    pi = S("pi")
+    found = {}
+    for v in _rules(w, "hatDelta1"):
+        rec = w.reverse_map.vertices[v["name"]]
+        assert rec.loop_order == 1 and v["operator"] == "hatDelta1" and v["role"] == "breaking"
+        ((gc,),) = v["couplings"]
+        (ls,) = v["lorentz_structures"]
+        coupling = ufo_expression(cps[gc]["expression"]).replace(pi, Expression.num(1))
+        structure = lor[ls].get("v2_overrides", lor[ls])["structure"]
+        found[tuple(v["particles"])] = (coupling.expand(), sorted(structure.split("*")))  # a product: its factors
+    hk_i = S("hkI")
+    for a in (1, 2, 3):
+        src = found[(f"gh_X{a}", "gh_Y", f"src_X{a}")]
+        agh = found[(f"gh_X{a}", f"gh_X{a}~", "gh_Y")]
+        assert src == (Expression.num(3) / 160, sorted(["Metric(Hat(dummy(1)),Hat(idx(1,3)))", "P(Hat(dummy(1)),3)"]))
+        assert agh == (
+            Expression.num(3) / 160 * hk_i,
+            sorted(["Metric(Hat(dummy(1)),Hat(dummy(2)))", "P(Hat(dummy(1)),2)", "P(Hat(dummy(2)),2)"]),
+        )
+    assert len(found) == 6
+
+
+@pytest.mark.parametrize("parameters", [False, True], ids=["direct", "parameter_form"])
+def test_the_antighost_equation_holds_for_the_written_remainders(agh_toy, parameters, monkeypatch):
+    """GB 2.2 / report section 0 item 5: the remainders the insertion model writes (``hatDelta1`` at two keys with
+    hatted and barred coordinates, ``E1`` on a ghost-0 ``src_X`` class) satisfy ``dS/d agh + d_mu dS/d src^mu = 0``
+    for both factors (:meth:`BRST.ghost_equation`, functional derivatives: independent of the shift), agree with the
+    store on every class without an antighost leg, and every written rule (``agh`` rules included), read back from its
+    strings, is ``i V`` of that functional at its components. Negative controls: the image with the opposite sign
+    violates the equation; without the shift the direct form has no antighost rule at all and the parameter form
+    refuses the entry (its basis elements carry the image, so the stored coordinates do not reproduce it)."""
+    from test_output_orders import keyed_vertex_check, parameters_of
+    from written_model_support import file_parameters
+
+    from hepkit_renorm.fingerprint import is_zero as fp_zero
+
+    model, brst, els = agh_toy
+    hat = _agh_stored(model, els[1], AGH_SRC, [1, 2, -3, 5])
+    bar = _agh_stored(model, els[1], AGH_BAR, [7, -1])
+    g0 = [n for n in els[0] if "src_X" in n and n.startswith("X_gh_X_src_X")][:2]
+    assert g0
+    e1 = _agh_stored(model, els[0], tuple(g0), [2, -1])
+    store = _agh_store(model, brst, {(0, 0): hat, (1, 0): bar}, {(0, 0): e1})
+    w = _agh_insertion(model, store, parameters)
+    assert set(w.written) == {"hatDelta1", "E1"}
+    assert set(_ext(w)["insertion_model"]["antighost_images"]) == {"hatDelta1", "E1"}
+    pi = Expression.PI
+
+    def zero(f: LocalFunctional) -> bool:
+        return f.is_zero() or fp_zero(model, LocalFunctional(f.fields, f.expr.replace(pi, Expression.num(7))))
+
+    from hepkit_renorm.classes import EXCLUDED_KINDS
+
+    for name in ("hatDelta1", "E1"):
+        for key, f in w.written[name].laurent.items():
+            stored = store.entry(name).coefficient(key)
+            plain = LocalFunctional.integrate(
+                Density.from_monomials(
+                    f.fields,
+                    [m for m in f.monomials() if not any(model.fields[x].kind in EXCLUDED_KINDS for x in m.fields())],
+                )
+            )
+            assert zero(LocalFunctional.integrate(plain - stored)), (name, key)
+            assert any("agh_X" in c for c in f.leg_classes()), (name, key)
+            for factor in ("X", "Y"):
+                assert brst.ghost_equation(f, factor).simplify(model.simplifier()).is_zero(), (name, key, factor)
+            # negative control: the image with the opposite sign breaks the equation of the non-abelian factor
+            flipped = LocalFunctional.integrate(stored - (f - stored))
+            assert not brst.ghost_equation(flipped, "X").simplify(model.simplifier()).is_zero(), (name, key)
+    # every written rule of the two remainders (agh rules included) against i V of the written functionals, key by
+    # key and component by component (a component without a rule must vanish)
+    shown = OrderStore(model.fields)
+    for e in w.written.values():
+        shown.add(e)
+    params = parameters_of(model, w) if parameters else file_parameters(model, w.data, w.reverse_map)
+    counts, failures = keyed_vertex_check(model, shown, w, params)
+    assert failures == [] and counts["nonzero"] > 0, failures[:5]
+    if parameters:  # without the shift the parameter form refuses (the basis elements carry the image)
+        with pytest.raises(WriterError, match="do not reproduce the coefficient"):
+            _agh_written_without_shift(monkeypatch, model, store, parameters)
+    else:  # without the shift the direct form drops the agh rules silently (the gap of R5)
+        off = _agh_written_without_shift(monkeypatch, model, store, parameters)
+        assert _rules(off, "hatDelta1", True) == [] and _rules(off, "E1", True) == []
+
+
+@pytest.mark.parametrize("parameters", [False, True], ids=["direct", "parameter_form"])
+def test_a_model_without_source_remainders_is_written_as_before(agh_toy, parameters, monkeypatch):
+    """Byte identity: remainders without a ``src_A`` class (toy: ``hatDelta1`` on ``(X, gh_X, P, Pbar)``-type and
+    other non-source classes, ``E1`` zero) are written byte for byte as by the writer without the shift (the writer
+    of ``8ccbbba9d`` in this respect; S/writer_agh_report.md compares the order loop's outputs with ``8ccbbba9d``
+    itself), the entries are passed through untouched and no ``antighost_images`` block is written."""
+    model, brst, els = agh_toy
+    plain = [n for n, e in els[1].items() if not any("src_" in x for c in e.classes for x in c)][:3]
+    assert len(plain) == 3
+    stored = _agh_stored(model, els[1], tuple(plain), [1, -2, 3])
+    store = _agh_store(model, brst, {(0, 0): stored})
+    new = _agh_insertion(model, store, parameters)
+    old = _agh_written_without_shift(monkeypatch, model, store, parameters)
+    assert new.written == {}
+    assert "antighost_images" not in _ext(new)["insertion_model"]
+    assert new.json_string() == old.json_string()
+
+
+def test_a_source_class_whose_image_vanishes_is_recorded_as_a_computed_zero(agh_toy):
+    """ "Zeros recorded as computed" (package text): ``F = int rho_Y^mu d^nu (d_mu c d_nu c)`` (``c = gh_Y``; the
+    bracket is antisymmetric in ``mu, nu``) has a non-zero ``src_Y`` rule, but its image ``int (d^mu agh_Y) d^nu (...)``
+    vanishes by integration by parts: no ``agh_Y`` rule is written and the class is recorded with an empty image
+    list (direct form; the operator lies outside the all-order basis, so the parameter form does not apply)."""
+    model, brst, _ = agh_toy
+    mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
+    f = LocalFunctional.integrate(
+        Density.monomial(
+            model.fields, 1, Occurrence("src_Y", (mu,)), Occurrence("gh_Y", (), (nu, mu)), Occurrence("gh_Y", (), (nu,))
+        )
+        + Density.monomial(
+            model.fields, 1, Occurrence("src_Y", (mu,)), Occurrence("gh_Y", (), (mu,)), Occurrence("gh_Y", (), (nu, nu))
+        )
+    )
+    w = _agh_insertion(model, _agh_store(model, brst, {(0, 0): f}))
+    assert _ext(w)["insertion_model"]["antighost_images"] == {
+        "hatDelta1": {"0": [{"source_class": ["gh_Y", "gh_Y", "src_Y"], "antighost_classes": []}]}
+    }
+    assert [w.reverse_map.vertices[v["name"]].fields for v in _rules(w, "hatDelta1")] == [("gh_Y", "gh_Y", "src_Y")]

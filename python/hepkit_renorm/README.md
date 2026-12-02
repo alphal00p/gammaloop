@@ -135,14 +135,63 @@ SYMBOLICA_LICENSE=... python -m hepkit_renorm sm_one_family \
     -o /path/outside/the/repository/run_sm -j 128
 ```
 
-Options: `-l/--order` (only 1 is supported; a higher order is refused before any computation with the list of what
-is missing), `-j/--processes` (forked workers for the graphs), `--cache DIR` (per-graph cache, default
+Options: `-l/--order` (1 to 4; an order is refused before any computation when the loop back-end does not reach it,
+section "The order loop"), `--target T`, `--bookkeeping B|A`, `--classes all|FILE`, `--start-store FILE`,
+`--resume`, `--coefficient-parameters`, `--fit-dimensions D[,D...]`, `--fit-check-dimension D` (section "The order
+loop"), `-j/--processes`
+(forked workers for the graphs), `--cache DIR` (per-graph cache, default
 `<output>/graph_cache`; a rerun with a warm cache evaluates no graph), `--no-cache`, `--normalisation full|minimal`,
 `--fermion-kinetic` (the representative with fermion kinetic restoring counterterms), `--no-fallback`,
 `--no-pole-identity` (skips the most expensive loop pass, the check of the ghost-number-1 poles in `D = 6`),
 `--cohomology`, `--schema v1|v2`, `--seed`, `--name`, `--loop-backend python|gammaloop`, `--gammaloop BINARY`
 (section "Loop back-ends"), `-q`. Exit status 0: finished and every check passed; 1: a check failed; 2: stopped with an
-error (anomaly, data outside a basis, unsupported order) or options refused before any computation.
+error (anomaly, data outside a basis, a refused class, a class selection without a class a step needs, an
+undetermined constant) or options refused before any computation; 3: stopped on purpose at the end of the scope of the
+class selection (partial results).
+
+### The order loop (targets, orders above one, class selections, manifest)
+
+`driver` module docstring (sections "Orders l >= 2", "Class selection", "Manifest, resume, start store",
+"Refusals") has the details; physics: `GENERAL_BOOKKEEPING` (bookkeeping B\*, Revision 2.3).
+
+- `--target T` (default the order): the bookkeeping-B\* remainders of every order `l < T` are written to the depth
+  `T - l` (`E<l>`, `hatDelta<l>` with keys `(n, 0)`, `n <= T - l`; the auxiliary `deltaS<l>_eta`, `Lambda<l>`; the
+  classes of each remainder recorded in the store; after writing them the store is checked insertable at the next
+  order and C10 is run, on the classes a B\* entry records: two legs or more, no antighost or auxiliary leg; a class
+  of the graph enumeration outside them, such as the ghost tadpole `(gh_X,)`, is listed and must carry no B\* part),
+  and the insertion model of the next order is written beside the renormalised one (`<name>_bstar_insertions.json`;
+  every hatted remainder written with `Hat` slots, never as full minus barred). Example, the order-1 remainders of
+  the one-family SM for the order-2 insertion model: `python -m hepkit_renorm sm_one_family --schema v2 --target 2
+  -o OUT`. With `T > 1` or an order `>= 2` the models are written in the internal-parameter form (default; switch
+  with `--no-coefficient-parameters`).
+- Orders `l >= 2` need a loop back-end whose capabilities reach `l` loops (`--loop-backend gammaloop --gammaloop
+  BINARY` once its order-`l` back-end exists; bookkeeping A only with exact finite parts, never on that route) and an
+  explicit class selection: `--classes all` or a JSON file `{"order": 2, "ghost_number_0": "all" | [[fields]],
+  "ghost_number_1": ..., "through": "all" | "poles" | "readouts", "reason": ..., "excluded": {...}}`. A class
+  missing from the selection is missing: a step that needs it stops the loop by `IncompleteClassSelection`; a class
+  whose graph the back-end refuses has no sum (`ClassRefused`), never a zero. `"through": "poles"` stops after
+  `deltaS^(l)` (every ghost-number-0 class with a graph selected) and the pole identity on the selected
+  ghost-number-1 classes (the first two-loop SM run of decision D12, without the twelve degree-1 four-leg
+  ghost-number-1 classes); `"readouts"` after the per-class readouts; both end with status `partial` (exit 3), the
+  later steps recorded as not run with the selection's reason.
+- `--fit-dimensions D[,D...]`: the fingerprint dimensions of the remainder fits and of the order-`l >= 2` fits
+  (default `6,8,10`, `matching.FIT_DIMENSIONS`; every fit is verified on independent samples in them and in
+  `--fit-check-dimension D`, default two above the highest). `6` alone separates every hatted structure of a
+  one-family SM class; the one-loop back-end evaluates a ghost-number-1 graph in `D = 8` many times slower than in
+  `D = 6` (the chiral-QED tests fit and verify in `D = 6`).
+- Zero-by-structure records of `E<L>` (C10 (a'), `RunOptions.structural`, Python API only) are checked before any
+  computation (ghost-number-0 classes of the model's list, an order below the target); the driver runs no C12 (no
+  back-end hands it per-graph child records yet), and the manifest says that the records' witness is the caller's.
+- `run_manifest.json` (written after every step): the run (model, order, target, back-end name, per order its
+  identity and capabilities, the selection, the start store), what finished, what was refused and why, the steps not
+  run. `--resume` continues the run of the manifest in `--output` (graph values from the cache); `--start-store`
+  starts from the store of an earlier run: a store of a lower target has all its orders recomputed at the new target
+  (so `--order` is at least its highest order) and the old entries are checked equal on their keys (C11); a store of
+  a target at least the run's is continued at its first missing order.
+- Tests: `tests/test_driver_orders.py` (refusals; chiral QED at targets 2 and 3: remainders, C10, C11, the insertion
+  model, the stored and written forms; the order-2 step of chiral QED on a zero-valued stand-in back-end, which
+  checks the wiring of every order-2 step, not physics; the report's two-loop toy at order 2 through the loop on
+  recorded data).
 
 ### Loop back-ends
 
@@ -151,7 +200,12 @@ The graphs are evaluated by the loop back-end that `--loop-backend` (`RunOptions
 | name | back-end | state |
 |---|---|---|
 | `python` (default) | `loops.OneLoopBackend`, the package's own one-loop back-end | registered |
-| `gammaloop` | GammaLoop's UV forest through the command-line binary given by `--gammaloop BINARY` (`RunOptions.gammaloop`) | module `hepkit_renorm.gammaloop_backend` not written yet: a run that names it is refused by that name (exit status 2) |
+| `gammaloop` | GammaLoop's UV forest through the command-line binary given by `--gammaloop BINARY` (`RunOptions.gammaloop`) | registered by the module `hepkit_renorm.gammaloop_backend` when it exists (package `swap_adapter`, one loop; orders `>= 2`: `gl_adapter`); without it a run that names it is refused by that name (exit status 2) |
+
+A back-end the command line does not offer (the recorded data of a test, for instance) is added under a name of its
+own with `driver.add_loop_backend(name, factory)`, never under `python` or `gammaloop`; a factory may declare its
+back-ends' capabilities as its attribute `capabilities`, so that an order it does not reach is refused before any
+computation (otherwise when its back-end is built, at the start of that order).
 
 A name works once a factory is registered under it (`driver.LOOP_BACKENDS`, `driver.register_loop_backend(name,
 factory)`, `factory(model, store, order, options) -> LoopBackend`, called once per order with the store of the lower
@@ -295,9 +349,9 @@ the report's names. Comparisons with the report go by functionals (fingerprints)
 
 ### What is not supported (yet)
 
-- Loop order 2 and higher (`driver.missing_for_order(2)`): an `L >= 2` loop back-end, the subtraction of
-  subdivergences, the readout of graphs with counterterm insertions, the `S_q` pieces of `Delta^[l]`, the bookkeeping-B
-  remainder on every class.
+- A loop back-end for `L >= 2` loops in this package (the order loop runs orders up to 4 and refuses an order by
+  the back-end's capabilities: `OneLoopBackend` reaches one loop; the two-loop back-end on GammaLoop's forest is the
+  package `gl_adapter`); orders above 4 (`driver.missing_for_order(5)`).
 - Gauges other than Feynman gauge in the graphs; four-fermion vertices; different numbers of generations per
   multiplet, flavoured scalars, flavour vectors (a matrix between a flavoured and an unflavoured fermion); neutral
   chiral fermions at one generation (their fermion-number-violating classes, e.g. `L L` of `toy_flavour` with
@@ -741,17 +795,27 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
 ### driver
 
 - `renormalise(spec, RunOptions(...)) -> RunResult(model, brst, store, orders, contexts, written, report,
-  loop_data)`; `RunOptions(output, order=1, cache=None, processes, normalisation="full", fermion_kinetic=False,
-  fallback=True, pole_identity=True, cohomology=False, schema="v1", seed=0, name=None, mass_basis=False,
-  reference=None, loop_backend="python", gammaloop=None, log=None)`; loop back-ends: `LOOP_BACKEND_NAMES`,
-  `LOOP_BACKENDS`, `LOOP_BACKEND_MODULES`, `register_loop_backend(name, factory)`, `loop_backend_factory(options)`, `LoopBackendFactory`
+  loop_data, manifest, readouts)`; `run_from_store(model, store, options, *, brst=None)` (the loop from an order store,
+  without the steps of order 0: a toy whose vertices are store entries); `RunOptions(output, order=1, cache=None,
+  processes, normalisation="full", fermion_kinetic=False, fallback=True, pole_identity=True, cohomology=False,
+  schema="v1", seed=0, name=None, mass_basis=False, reference=None, loop_backend="python", gammaloop=None, log=None,
+  target=None, bookkeeping="B", classes=None, coefficient_parameters=None, start_store=None, resume=False,
+  structural=(), fixed=None, basis=None, lp_check=True, families=None, fit_dimensions=None, fit_check_dimension=None)`; the order loop:
+  `MAX_ORDER`, `LOOP_WORDS`,
+  `MANIFEST`, `ClassSelection`, `OrderSelection`, `load_selection(spec, orders)`, `check_capabilities(name,
+  capabilities, order, bookkeeping)`, `forest_classes(model, computer)`, `check_coverage(store, model, brst, *,
+  forest, tree, trees, structural)`, errors `BackendCapabilityError` (an `OrderNotSupported`), `ManifestMismatch` (a
+  `RunOptionsError`), `IncompleteClassSelection`, `ClassRefused` (section "The order loop"); loop back-ends:
+  `LOOP_BACKEND_NAMES`, `LOOP_BACKENDS`, `LOOP_BACKEND_MODULES`, `register_loop_backend(name, factory)`,
+  `ADDED_LOOP_BACKENDS`, `add_loop_backend(name, factory)`, `loop_backend_factory(options)`, `LoopBackendFactory`
   (section "Loop back-ends"); `RunReport` (`steps`, `checks`, `results`, `outputs`, `status`, `passed`, `to_dict()`,
   `text()`, `summary()`); `Check`, `Step`; `missing_for_order(l)`, `OrderNotSupported`; `RunOptionsError` (options
   that cannot apply to the model, raised before any computation); `ReferenceRun.load(directory, model)` (a finished
   one-generation run of the same specification); `flavour_checks(model, store, order, breaking, reference=None, *,
   seed=0, dimensions=(4, 6)) -> (checks, summary)`; `resolve_model(spec)` (model, `.toml` file or built-in name);
   `ORDER_DATA`. Command line: `python -m hepkit_renorm --help` (`--mass-basis`, `--reference DIR`, `--loop-backend`,
-  `--gammaloop`).
+  `--gammaloop`, `--target`, `--bookkeeping`, `--classes`, `--start-store`, `--resume`, `--coefficient-parameters`,
+  `--fit-dimensions`, `--fit-check-dimension`).
 - `flavour_checks` (module): `covariance(model, functional, *, dimension=4, samples=3, seed=3) -> FlavourCheck`,
   `diagonal_reduction(model, reference, functional, reference_functional, scalars, families, *, bosonic="sum" |
   "flavour", dimension=4, ...) -> FlavourCheck(classes, nonzero, failed, passed)`, `reference_mismatch(model,
@@ -764,7 +828,8 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
   functions, the golden constants and store, the flavour structures and the mass basis; `HEPKIT_RENORM_SM3_RUN`
   checks a finished run instead of running); `tests/test_loop_backend_options.py` (the loop-back-end options and
   their refusals; chiral QED with `--loop-backend python` equal to the default byte for byte; a back-end registered
-  under `gammaloop` is the one the driver builds and names).
+  under `gammaloop` is the one the driver builds and names); `tests/test_driver_orders.py` (the order loop: section
+  "The order loop").
 
 ## Interfaces for the next modules
 

@@ -98,6 +98,22 @@ counterterms. The insertion model (:func:`insertion_model`, ``<name>_bstar_inser
 plus these remainders, each its own operator per loop order (``bookkeeping: "B"``, ``insertion_only: true`` in
 ``extensions.hepkit_renorm.operators``; ``extensions.hepkit_renorm.insertion_model`` says it is not a physical model).
 
+Antighost vertices of the remainders (GENERAL_BOOKKEEPING 2.2). A remainder is stored without antighost classes:
+it is a functional of ``src_A~ = src_A + d agh`` (``d`` the full derivative, report eq:rhotilde), written through its
+``src_A`` coordinates only. The insertion model writes every remainder as that functional
+(:func:`hepkit_renorm.bases.shift_gauge_sources` of the stored entry, key by key), so a stored term
+``int rho~^mu_a X^a_mu`` gives the rule of its ``src_A`` legs and, with the same coupling (the inserted-coupling rule
+``i (16 pi^2)^-l v``), the rule with that leg replaced by an ``agh_A`` leg of the same momentum ``p`` and colour
+label, the source's Lorentz index contracted with ``-i p_mu`` in the continuation of the stored coordinate (a hatted
+or barred object that carries the index carries the momentum: ``(src_A + d agh)_W``, no full object is introduced),
+then the legs in the canonical order (the sign of the permutation of the odd legs). The bare insertion action then
+depends on the antighost only through ``src_A~``, and the antighost equation ``dS/d agh + d_mu dS/d src_A^mu = 0``
+holds for it off the diagonal. A stored entry that already holds an antighost or auxiliary class is written only if
+that class is exactly the image of its other classes (else :class:`WriterError`; never shifted twice). Per entry
+and key the ``src_A`` classes and the antighost classes of their image are recorded in
+``extensions.hepkit_renorm.insertion_model.antighost_images`` (an empty list: the image is a computed zero); the
+block is absent when no remainder has a ``src_A`` class, so such models are written as before.
+
 Internal-parameter form (``WriterOptions.coefficient_parameters``)
 ------------------------------------------------------------------
 Every counterterm and insertion entry of loop order ``l >= 1`` is written on one all-order operator basis
@@ -583,13 +599,15 @@ class ReverseMap:
 @dataclass
 class WrittenModel:
     """The written model: ``data`` (the JSON document), its ``reverse_map``, and the sources (``model``,
-    ``store``, ``options``)."""
+    ``store``, ``options``). ``written``: the entries written in another form than the store holds them (the
+    remainders of an insertion model as functionals of ``src_A~``, module docstring "Antighost vertices"), by name."""
 
     data: dict
     reverse_map: ReverseMap
     model: Model
     store: OrderStore
     options: WriterOptions
+    written: Mapping[str, StoreEntry] = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, text: str, model: Model) -> WrittenModel:
@@ -619,7 +637,7 @@ class WrittenModel:
         vertex, for the coefficient of ``eps^power`` (a key ``(r, e)``: of ``eta^r eps^e``) of its store entry; the
         components of the legs are in :attr:`VertexRecord.components` (evaluate with :func:`component_samples`)."""
         rec = self.reverse_map.vertices[vertex]
-        entry = self.store.entry(rec.entry)
+        entry = self.written.get(rec.entry) or self.store.entry(rec.entry)
         rule = vertex_rule(
             entry.coefficient(power), rec.fields, self.model.simplifier(expand_projectors=False), eliminate=None
         )
@@ -1480,10 +1498,93 @@ class _Writer:
                 digest = hashlib.sha256(repr((name, options.seed)).encode()).digest()
                 symbol = Expression.PI if name == Expression.PI.get_name() else Expression.parse(name)
                 self.symbol_values.append((symbol, Expression.num(2 + int.from_bytes(digest[:3], "little"))))
+        # the remainders as functionals of src_A~ = src_A + d agh (module docstring, "Antighost vertices")
+        self.antighost_images: dict[str, dict] = {}
+        self.written: dict[str, StoreEntry] = {}
+        if options.insertion_model:
+            self.entries = [self.with_antighost_images(e) for e in self.entries]
+            self.written = {e.name: e for e in self.entries if e is not store.entry(e.name)}
         self.form = None
         if options.coefficient_parameters:
             self.form = _ParameterForm(self)
             self.entries = self.form.entries(self.entries)
+
+    def with_antighost_images(self, entry: StoreEntry) -> StoreEntry:
+        """A bookkeeping-B* vertex entry as a functional of ``src_A~ = src_A + d agh`` (GENERAL_BOOKKEEPING 2.2): every
+        key ``F`` becomes ``F[src_A -> src_A + d agh]`` (:func:`hepkit_renorm.bases.shift_gauge_sources` of its classes
+        without an antighost or auxiliary leg). A class with such a leg that the entry already holds must be exactly
+        that image (:class:`WriterError` otherwise). Records the ``src_A`` classes and their image classes. Any other
+        entry is returned unchanged."""
+        if entry.bookkeeping != "B" or not entry.vertex:
+            return entry
+        from .bases import shift_gauge_sources
+        from .classes import EXCLUDED_KINDS
+        from .fingerprint import is_zero
+
+        model = self.model
+        fields = model.fields
+        sources = {fields[name].source for name in model.factors if f"agh_{name}" in fields}
+        sources.discard(None)
+
+        def bad(cls: tuple[str, ...]) -> bool:
+            return any(fields[x].kind in EXCLUDED_KINDS for x in cls)
+
+        def on(f: LocalFunctional, keep) -> LocalFunctional:
+            """The monomials of ``f`` whose leg class satisfies ``keep``."""
+            monos = [m for m in f.monomials() if keep(m.fields())]
+            return LocalFunctional.integrate(Density.from_monomials(f.fields, monos))
+
+        def zero(f: LocalFunctional) -> bool:
+            # symbols that are not model parameters (pi of the loop factor, named constants) at fixed integers
+            expr = f.expr
+            for sym, val in self.symbol_values:
+                expr = expr.replace(sym, val)
+            return f.is_zero() or is_zero(model, LocalFunctional(f.fields, expr))
+
+        laurent, record = {}, {}
+        for key, f in entry.laurent.items():
+            excluded = [c for c in f.leg_classes() if bad(c)]
+            kept = on(f, lambda c: not bad(c)) if excluded else f
+            image = shift_gauge_sources(model, kept)
+            for c in excluded:
+                same = sorted(c)
+                if not zero(
+                    LocalFunctional.integrate(
+                        on(f, lambda x: sorted(x) == same) - on(image, lambda x: sorted(x) == same)
+                    )
+                ):
+                    raise WriterError(
+                        f"entry {entry.name}, key {key}: the class {c} has an antighost or auxiliary leg and is not "
+                        "the src_A -> src_A + d agh image of the other classes (GENERAL_BOOKKEEPING 2.2)"
+                    )
+            laurent[key] = image
+            rows = []
+            for c in kept.leg_classes():
+                if not sources.intersection(c):
+                    continue
+                same = sorted(c)
+                own = on(kept, lambda x: sorted(x) == same)
+                shifted = LocalFunctional.integrate(shift_gauge_sources(model, own) - own)
+                images = [x for x in shifted.leg_classes() if not zero(on(shifted, lambda y: sorted(y) == sorted(x)))]
+                rows.append({"source_class": list(c), "antighost_classes": [list(x) for x in images]})
+            if rows:
+                record[key] = rows
+        if record:
+            self.antighost_images[entry.name] = {
+                (str(e) if r == 0 else f"{r},{e}"): rows for (r, e), rows in sorted(record.items())
+            }
+        if all(laurent[k] is entry.laurent[k] for k in laurent):
+            return entry
+        return StoreEntry(
+            entry.name,
+            entry.loop_order,
+            entry.role,
+            laurent,
+            entry.description,
+            entry.bookkeeping,
+            entry.vertex,
+            entry.coefficients,
+        )
 
     # ------------------------------------------------------------------ helpers of the parameter form
     def letter(self, name: str, conjugate: bool, i: int, j: int) -> Expression:
@@ -1540,7 +1641,7 @@ class _Writer:
                     )
         self.reverse.parameters.update(self.flavour.reverse)
         data = self.document(particles, prop_json)
-        return WrittenModel(data, self.reverse, model, self.store, self.options)
+        return WrittenModel(data, self.reverse, model, self.store, self.options, dict(self.written))
 
     # ------------------------------------------------------------------ particles
     def particles(self) -> list[dict]:
@@ -2264,6 +2365,8 @@ class _Writer:
                 "inserted into the graphs of the higher orders only",
                 "remainders": [e.name for e in self.entries if e.bookkeeping == "B"],
             }
+            if self.antighost_images:
+                out["insertion_model"]["antighost_images"] = self.antighost_images
         if self.form is not None:
             out.update(self.form.extension())
         return out
