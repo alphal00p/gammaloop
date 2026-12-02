@@ -500,7 +500,7 @@
             "source": {
               "identifier": "spenso::structure::TensorStructure",
               "file": "crates/spenso/src/structure.rs",
-              "line": 390,
+              "line": 406,
               "column": 1
             }
           },
@@ -857,7 +857,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionStrategy",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 3432,
+              "line": 3451,
               "column": 1
             }
           },
@@ -934,7 +934,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionMode",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 4326,
+              "line": 4366,
               "column": 1
             }
           },
@@ -1009,7 +1009,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionResult",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2926,
+              "line": 2945,
               "column": 1
             }
           },
@@ -1634,7 +1634,7 @@
             "source": {
               "identifier": "spenso::network::TensorNetworkError",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2779,
+              "line": 2798,
               "column": 1
             }
           },
@@ -1735,7 +1735,7 @@
             "source": {
               "identifier": "spenso::network::parsing::ParseSettings",
               "file": "crates/spenso/src/network/parsing/mod.rs",
-              "line": 196,
+              "line": 197,
               "column": 1
             }
           },
@@ -1781,7 +1781,7 @@
             "source": {
               "identifier": "spenso::network::parsing::NetworkParse",
               "file": "crates/spenso/src/network/parsing/mod.rs",
-              "line": 1671,
+              "line": 1841,
               "column": 1
             }
           },

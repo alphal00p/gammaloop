@@ -13,7 +13,7 @@
 <a href=#12 id=12 data-nosnippet>12</a>    involution::{EdgeIndex, Flow},
 <a href=#13 id=13 data-nosnippet>13</a>    subgraph::{Inclusion, InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps},
 <a href=#14 id=14 data-nosnippet>14</a>};
-<a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span>spenso::structure::IndexedStructure;
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span>spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
 <a href=#16 id=16 data-nosnippet>16</a><span class="kw">use </span>symbolica::{
 <a href=#17 id=17 data-nosnippet>17</a>    atom::{Atom, AtomCore, AtomView, Indeterminate},
 <a href=#18 id=18 data-nosnippet>18</a>    domains::rational::Rational,
@@ -436,7 +436,7 @@
 <a href=#435 id=435 data-nosnippet>435</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
 <a href=#436 id=436 data-nosnippet>436</a>            <span class="kw-2">**</span>output = GS.indexed_momentum(<span class="kw-2">&amp;</span><span class="macro">function!</span>(GS.emr_mom, usize::from(owner)), <span class="kw-2">&amp;</span>indices);
 <a href=#437 id=437 data-nosnippet>437</a>        });
-<a href=#438 id=438 data-nosnippet>438</a>        <span class="prelude-val">Ok</span>(numerator.with_checked_expression(<span class="self">self</span>.scope_masses(<span class="kw-2">&amp;</span>original))<span class="question-mark">?</span>)
+<a href=#438 id=438 data-nosnippet>438</a>        <span class="prelude-val">Ok</span>(numerator.with_produced_expression(<span class="self">self</span>.scope_masses(<span class="kw-2">&amp;</span>original))<span class="question-mark">?</span>)
 <a href=#439 id=439 data-nosnippet>439</a>    }
 <a href=#440 id=440 data-nosnippet>440</a>}
 <a href=#441 id=441 data-nosnippet>441</a>
@@ -584,7 +584,7 @@
 <a href=#583 id=583 data-nosnippet>583</a>            .dummy_stripped_external_flows_of(current.subgraph());
 <a href=#584 id=584 data-nosnippet>584</a>        <span class="comment">// This parses only the original propagator product. No U, S, or
 <a href=#585 id=585 data-nosnippet>585</a>        // recursive Local4dCts object is used to create this direct contour.
-<a href=#586 id=586 data-nosnippet>586</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>source = FourDTerm::from_view(
+<a href=#586 id=586 data-nosnippet>586</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>source = FourDTerm::&lt;Atom&gt;::split_view(
 <a href=#587 id=587 data-nosnippet>587</a>            <span class="self">self</span>.graph
 <a href=#588 id=588 data-nosnippet>588</a>                .denominator(current.subgraph(), <span class="kw-2">&amp;</span><span class="self">self</span>.graph.model, |<span class="kw">_</span>| -<span class="number">1</span>)
 <a href=#589 id=589 data-nosnippet>589</a>                .as_view(),
@@ -632,7 +632,7 @@
 <a href=#631 id=631 data-nosnippet>631</a>        <span class="kw">let </span><span class="kw-2">mut </span>context = Local4dProjectionContext::default();
 <a href=#632 id=632 data-nosnippet>632</a>        <span class="kw">let </span><span class="kw-2">mut </span>coefficients = Vec::new();
 <a href=#633 id=633 data-nosnippet>633</a>        <span class="kw">for </span>(sigma, numerator) <span class="kw">in </span>[<span class="number">1</span>, -<span class="number">1</span>].into_iter().zip(<span class="kw-2">&amp;</span>prepared.branches) {
-<a href=#634 id=634 data-nosnippet>634</a>            <span class="kw">let </span>numerator = numerator.with_checked_expression(
+<a href=#634 id=634 data-nosnippet>634</a>            <span class="kw">let </span>numerator = numerator.with_produced_expression(
 <a href=#635 id=635 data-nosnippet>635</a>                prepared.scope_masses(<span class="kw-2">&amp;</span>GS.erase_uv_momentum_provenance(numerator.expression())),
 <a href=#636 id=636 data-nosnippet>636</a>            )<span class="question-mark">?</span>;
 <a href=#637 id=637 data-nosnippet>637</a>            <span class="kw">let </span>point = prepared.point(sigma);
@@ -667,7 +667,7 @@
 <a href=#666 id=666 data-nosnippet>666</a>                    .call_args(std::iter::once(scope.clone()).chain(parameters.iter().cloned()));
 <a href=#667 id=667 data-nosnippet>667</a>                <span class="kw">let </span>entry = Arc::new(FnMapEntry {
 <a href=#668 id=668 data-nosnippet>668</a>                    lhs,
-<a href=#669 id=669 data-nosnippet>669</a>                    rhs: numerator.with_checked_expression(compact_energies(<span class="kw-2">&amp;</span>body))<span class="question-mark">?</span>,
+<a href=#669 id=669 data-nosnippet>669</a>                    rhs: numerator.with_produced_expression(compact_energies(<span class="kw-2">&amp;</span>body))<span class="question-mark">?</span>,
 <a href=#670 id=670 data-nosnippet>670</a>                    args: parameters
 <a href=#671 id=671 data-nosnippet>671</a>                        .iter()
 <a href=#672 id=672 data-nosnippet>672</a>                        .cloned()
@@ -802,7 +802,7 @@
 <a href=#801 id=801 data-nosnippet>801</a>                <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span><span class="self">self</span>.source_frame.lmb),
 <a href=#802 id=802 data-nosnippet>802</a>            )<span class="question-mark">?
 <a href=#803 id=803 data-nosnippet>803</a>        </span>};
-<a href=#804 id=804 data-nosnippet>804</a>        <span class="kw">let </span>source = FourDTerm::from_view(
+<a href=#804 id=804 data-nosnippet>804</a>        <span class="kw">let </span>source = FourDTerm::&lt;Atom&gt;::split_view(
 <a href=#805 id=805 data-nosnippet>805</a>            <span class="self">self</span>.graph
 <a href=#806 id=806 data-nosnippet>806</a>                .denominator(<span class="kw-2">&amp;</span>remaining, <span class="kw-2">&amp;</span><span class="self">self</span>.graph.model, |<span class="kw">_</span>| -<span class="number">1</span>)
 <a href=#807 id=807 data-nosnippet>807</a>                .as_view(),
@@ -1457,170 +1457,173 @@
 <a href=#1456 id=1456 data-nosnippet>1456</a>        // Equal masses in disjoint integrated prefixes must remain distinct
 <a href=#1457 id=1457 data-nosnippet>1457</a>        // until an enclosing operation contains their respective components.
 <a href=#1458 id=1458 data-nosnippet>1458</a>        </span><span class="kw">let </span>finite_counterterm = finite_counterterms.iter().try_fold(
-<a href=#1459 id=1459 data-nosnippet>1459</a>            SymbolicTensor::infer_indexed(Atom::one())<span class="question-mark">?</span>,
-<a href=#1460 id=1460 data-nosnippet>1460</a>            |product, (coefficient, component)| -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>&gt; {
-<a href=#1461 id=1461 data-nosnippet>1461</a>                <span class="kw">let </span>mass_scope =
-<a href=#1462 id=1462 data-nosnippet>1462</a>                    <span class="macro">function!</span>(<span class="kw-2">*</span>LOCAL_3D_MASS_SCOPE, usize::from(component.lmb_id()) <span class="kw">as </span>i64);
-<a href=#1463 id=1463 data-nosnippet>1463</a>                <span class="comment">// Preserve each completed component's vacuum mass before multiplying
-<a href=#1464 id=1464 data-nosnippet>1464</a>                // coefficients. A disjoint Taylor operation leaves it fixed;
-<a href=#1465 id=1465 data-nosnippet>1465</a>                // an enclosing operation gives it the same hard weight as
-<a href=#1466 id=1466 data-nosnippet>1466</a>                // the component's loop momenta. The one-argument mUV head
-<a href=#1467 id=1467 data-nosnippet>1467</a>                // retains the ordinary mass attributes and no Taylor-dependent
-<a href=#1468 id=1468 data-nosnippet>1468</a>                // payload.
-<a href=#1469 id=1469 data-nosnippet>1469</a>                </span><span class="kw">let </span><span class="kw-2">mut </span>expression = coefficient
-<a href=#1470 id=1470 data-nosnippet>1470</a>                    .expression()
-<a href=#1471 id=1471 data-nosnippet>1471</a>                    .replace(GS.m_uv_vacuum)
-<a href=#1472 id=1472 data-nosnippet>1472</a>                    .with(<span class="macro">function!</span>(GS.m_uv_vacuum, component.subgraph().symbol()));
-<a href=#1473 id=1473 data-nosnippet>1473</a>                <span class="kw">let </span><span class="kw-2">mut </span>masses = Vec::new();
-<a href=#1474 id=1474 data-nosnippet>1474</a>                <span class="kw">for </span>(pair, <span class="kw">_</span>, edge) <span class="kw">in </span><span class="self">self</span>.graph.iter_edges_of(component.subgraph()) {
-<a href=#1475 id=1475 data-nosnippet>1475</a>                    <span class="kw">let </span>mass = edge.data.mass_atom(<span class="kw-2">&amp;</span><span class="self">self</span>.graph.model);
-<a href=#1476 id=1476 data-nosnippet>1476</a>                    <span class="kw">if </span>pair.is_paired() &amp;&amp; !mass.is_zero() &amp;&amp; !masses.contains(<span class="kw-2">&amp;</span>mass) {
-<a href=#1477 id=1477 data-nosnippet>1477</a>                        <span class="comment">// The soft jet holds scalar mass logarithms fixed.
-<a href=#1478 id=1478 data-nosnippet>1478</a>                        // Only algebraic mass factors carry the effective
-<a href=#1479 id=1479 data-nosnippet>1479</a>                        // vertex's engineering weight in the hard-dual chart.
-<a href=#1480 id=1480 data-nosnippet>1480</a>                        </span>expression = expression
-<a href=#1481 id=1481 data-nosnippet>1481</a>                            .replace(mass.clone())
-<a href=#1482 id=1482 data-nosnippet>1482</a>                            .max_level(<span class="number">0</span>)
-<a href=#1483 id=1483 data-nosnippet>1483</a>                            .with(<span class="kw-2">&amp;</span>mass * <span class="kw-2">&amp;</span>mass_scope);
-<a href=#1484 id=1484 data-nosnippet>1484</a>                        masses.push(mass);
-<a href=#1485 id=1485 data-nosnippet>1485</a>                    }
-<a href=#1486 id=1486 data-nosnippet>1486</a>                }
-<a href=#1487 id=1487 data-nosnippet>1487</a>                <span class="kw">let </span>coefficient = coefficient.with_checked_expression(expression)<span class="question-mark">?</span>;
-<a href=#1488 id=1488 data-nosnippet>1488</a>                <span class="prelude-val">Ok</span>(product.multiply(coefficient)<span class="question-mark">?</span>)
-<a href=#1489 id=1489 data-nosnippet>1489</a>            },
-<a href=#1490 id=1490 data-nosnippet>1490</a>        )<span class="question-mark">?</span>;
-<a href=#1491 id=1491 data-nosnippet>1491</a>        <span class="kw">let </span>(active, frozen_integrands) =
-<a href=#1492 id=1492 data-nosnippet>1492</a>            <span class="self">self</span>.localize_integrated(<span class="kw-2">&amp;</span>finite_counterterm, integrated_node)<span class="question-mark">?</span>;
-<a href=#1493 id=1493 data-nosnippet>1493</a>        <span class="kw">let </span>active_subgraph = current.reduced_subgraph(given);
-<a href=#1494 id=1494 data-nosnippet>1494</a>        <span class="kw">let </span>(canonical_lmb, coordinate_lmb) = coordinate_lmb(
-<a href=#1495 id=1495 data-nosnippet>1495</a>            <span class="kw-2">&amp;</span>UVCtx::new(<span class="self">self</span>.graph, <span class="kw-2">&amp;</span><span class="self">self</span>.graph.model, <span class="self">self</span>.settings),
-<a href=#1496 id=1496 data-nosnippet>1496</a>            current,
-<a href=#1497 id=1497 data-nosnippet>1497</a>            given,
-<a href=#1498 id=1498 data-nosnippet>1498</a>            <span class="prelude-val">None</span>,
-<a href=#1499 id=1499 data-nosnippet>1499</a>            <span class="kw-2">&amp;</span>[],
-<a href=#1500 id=1500 data-nosnippet>1500</a>            <span class="kw-2">&amp;</span>active_subgraph,
-<a href=#1501 id=1501 data-nosnippet>1501</a>        )<span class="question-mark">?</span>;
-<a href=#1502 id=1502 data-nosnippet>1502</a>        <span class="kw">let </span>on_shell = <span class="kw">if </span>current.renormalization_scheme() == <span class="kw">crate</span>::uv::ApproximationType::OS {
-<a href=#1503 id=1503 data-nosnippet>1503</a>            <span class="prelude-val">Some</span>(
-<a href=#1504 id=1504 data-nosnippet>1504</a>                <span class="kw">if </span><span class="self">self</span>.graph.paired_edges(current.subgraph())
-<a href=#1505 id=1505 data-nosnippet>1505</a>                    == <span class="self">self</span>.graph.paired_edges(<span class="kw-2">&amp;</span><span class="self">self</span>.source_frame.active_subgraph)
-<a href=#1506 id=1506 data-nosnippet>1506</a>                {
-<a href=#1507 id=1507 data-nosnippet>1507</a>                    <span class="self">self</span>.on_shell_source(
-<a href=#1508 id=1508 data-nosnippet>1508</a>                        current,
-<a href=#1509 id=1509 data-nosnippet>1509</a>                        given,
-<a href=#1510 id=1510 data-nosnippet>1510</a>                        <span class="kw-2">&amp;</span>coordinate_lmb,
-<a href=#1511 id=1511 data-nosnippet>1511</a>                        <span class="kw-2">&amp;</span>active,
-<a href=#1512 id=1512 data-nosnippet>1512</a>                        <span class="kw-2">&amp;</span>active_subgraph,
-<a href=#1513 id=1513 data-nosnippet>1513</a>                    )<span class="question-mark">?
-<a href=#1514 id=1514 data-nosnippet>1514</a>                </span>} <span class="kw">else if </span>current.subgraph().includes(integrated_node.subgraph())
-<a href=#1515 id=1515 data-nosnippet>1515</a>                    &amp;&amp; given.subgraph() == integrated_node.subgraph()
-<a href=#1516 id=1516 data-nosnippet>1516</a>                {
-<a href=#1517 id=1517 data-nosnippet>1517</a>                    <span class="kw">if </span>finite_counterterms
-<a href=#1518 id=1518 data-nosnippet>1518</a>                        .iter()
-<a href=#1519 id=1519 data-nosnippet>1519</a>                        .any(|(<span class="kw">_</span>, owner)| !integrated_node.subgraph().includes(owner.subgraph()))
-<a href=#1520 id=1520 data-nosnippet>1520</a>                    {
-<a href=#1521 id=1521 data-nosnippet>1521</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(
-<a href=#1522 id=1522 data-nosnippet>1522</a>                            <span class="string">"a nested finite source requires its explicit contained owners"
-<a href=#1523 id=1523 data-nosnippet>1523</a>                        </span>));
-<a href=#1524 id=1524 data-nosnippet>1524</a>                    }
-<a href=#1525 id=1525 data-nosnippet>1525</a>                    <span class="self">self</span>.nested_finite_on_shell_source(
-<a href=#1526 id=1526 data-nosnippet>1526</a>                        current,
-<a href=#1527 id=1527 data-nosnippet>1527</a>                        given,
-<a href=#1528 id=1528 data-nosnippet>1528</a>                        integrated_node,
-<a href=#1529 id=1529 data-nosnippet>1529</a>                        <span class="kw-2">&amp;</span>finite_counterterm,
-<a href=#1530 id=1530 data-nosnippet>1530</a>                        <span class="kw-2">&amp;</span>canonical_lmb,
-<a href=#1531 id=1531 data-nosnippet>1531</a>                        <span class="kw-2">&amp;</span>coordinate_lmb,
-<a href=#1532 id=1532 data-nosnippet>1532</a>                        <span class="kw-2">&amp;</span>active_subgraph,
-<a href=#1533 id=1533 data-nosnippet>1533</a>                    )<span class="question-mark">?
-<a href=#1534 id=1534 data-nosnippet>1534</a>                </span>} <span class="kw">else </span>{
-<a href=#1535 id=1535 data-nosnippet>1535</a>                    <span class="kw">if </span>integrated_node.subgraph().intersects(current.subgraph())
-<a href=#1536 id=1536 data-nosnippet>1536</a>                        || !given.subgraph().is_empty()
-<a href=#1537 id=1537 data-nosnippet>1537</a>                        || current.dod() != <span class="number">1
-<a href=#1538 id=1538 data-nosnippet>1538</a>                        </span>|| <span class="self">self</span>.graph.n_loops(current.subgraph()) != <span class="number">1
-<a href=#1539 id=1539 data-nosnippet>1539</a>                        </span>|| finite_counterterms.iter().any(|(<span class="kw">_</span>, owner)| {
-<a href=#1540 id=1540 data-nosnippet>1540</a>                            owner.subgraph().intersects(current.subgraph())
-<a href=#1541 id=1541 data-nosnippet>1541</a>                                || !integrated_node.subgraph().includes(owner.subgraph())
-<a href=#1542 id=1542 data-nosnippet>1542</a>                        })
-<a href=#1543 id=1543 data-nosnippet>1543</a>                    {
-<a href=#1544 id=1544 data-nosnippet>1544</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(
-<a href=#1545 id=1545 data-nosnippet>1545</a>                            <span class="string">"proper direct OS finite replay requires explicit disjoint integrated owners"
-<a href=#1546 id=1546 data-nosnippet>1546</a>                        </span>));
-<a href=#1547 id=1547 data-nosnippet>1547</a>                    }
-<a href=#1548 id=1548 data-nosnippet>1548</a>                    <span class="comment">// The given analytic coefficients and their physical/vacuum
-<a href=#1549 id=1549 data-nosnippet>1549</a>                    // mass scopes remain outside this component's fixed point.
-<a href=#1550 id=1550 data-nosnippet>1550</a>                    // Its normalized localization kernel stays in `frozen_integrands`.
-<a href=#1551 id=1551 data-nosnippet>1551</a>                    </span><span class="kw">let </span>coefficient = <span class="self">self</span>.on_shell_component(current, given, <span class="kw-2">&amp;</span>coordinate_lmb)<span class="question-mark">?</span>;
-<a href=#1552 id=1552 data-nosnippet>1552</a>                    <span class="self">self</span>.attach_on_shell_components(
-<a href=#1553 id=1553 data-nosnippet>1553</a>                        <span class="kw-2">&amp;</span>integrated_node.subgraph().union(current.subgraph()),
-<a href=#1554 id=1554 data-nosnippet>1554</a>                        <span class="kw-2">&amp;</span>coefficient,
-<a href=#1555 id=1555 data-nosnippet>1555</a>                        <span class="kw-2">&amp;</span>finite_counterterm,
-<a href=#1556 id=1556 data-nosnippet>1556</a>                    )<span class="question-mark">?
-<a href=#1557 id=1557 data-nosnippet>1557</a>                </span>},
-<a href=#1558 id=1558 data-nosnippet>1558</a>            )
-<a href=#1559 id=1559 data-nosnippet>1559</a>        } <span class="kw">else </span>{
-<a href=#1560 id=1560 data-nosnippet>1560</a>            <span class="prelude-val">None
-<a href=#1561 id=1561 data-nosnippet>1561</a>        </span>};
-<a href=#1562 id=1562 data-nosnippet>1562</a>        <span class="kw">let </span>ctx = UVCtx::new(<span class="self">self</span>.graph, <span class="kw-2">&amp;</span><span class="self">self</span>.graph.model, <span class="self">self</span>.settings);
-<a href=#1563 id=1563 data-nosnippet>1563</a>        <span class="kw">let </span>active = -apply_taylor(
-<a href=#1564 id=1564 data-nosnippet>1564</a>            <span class="kw-2">&amp;</span>ctx,
-<a href=#1565 id=1565 data-nosnippet>1565</a>            <span class="self">self</span>.localizer.orientation,
-<a href=#1566 id=1566 data-nosnippet>1566</a>            current,
-<a href=#1567 id=1567 data-nosnippet>1567</a>            given,
-<a href=#1568 id=1568 data-nosnippet>1568</a>            <span class="prelude-val">Some</span>(active_subgraph.clone()),
-<a href=#1569 id=1569 data-nosnippet>1569</a>            <span class="kw-2">&amp;</span>coordinate_lmb,
-<a href=#1570 id=1570 data-nosnippet>1570</a>            <span class="kw-2">&amp;</span>active,
-<a href=#1571 id=1571 data-nosnippet>1571</a>            on_shell.as_ref(),
-<a href=#1572 id=1572 data-nosnippet>1572</a>        )<span class="question-mark">?</span>;
-<a href=#1573 id=1573 data-nosnippet>1573</a>        <span class="kw">let </span>step = Local3DLoopRescaling::ReducedSubgraph.projection_step(
-<a href=#1574 id=1574 data-nosnippet>1574</a>            <span class="kw-2">&amp;</span>ctx,
-<a href=#1575 id=1575 data-nosnippet>1575</a>            current,
-<a href=#1576 id=1576 data-nosnippet>1576</a>            given,
-<a href=#1577 id=1577 data-nosnippet>1577</a>            <span class="kw-2">&amp;</span>active_subgraph,
-<a href=#1578 id=1578 data-nosnippet>1578</a>            <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>active_subgraph),
-<a href=#1579 id=1579 data-nosnippet>1579</a>            <span class="kw-2">&amp;</span>canonical_lmb,
-<a href=#1580 id=1580 data-nosnippet>1580</a>            <span class="kw-2">&amp;</span>coordinate_lmb,
-<a href=#1581 id=1581 data-nosnippet>1581</a>        );
-<a href=#1582 id=1582 data-nosnippet>1582</a>        <span class="kw">let </span>sector = DirectSector {
-<a href=#1583 id=1583 data-nosnippet>1583</a>            active_subgraph: active_subgraph.clone(),
-<a href=#1584 id=1584 data-nosnippet>1584</a>            projection_paths: paths_with_step(<span class="kw-2">&amp;</span>[], <span class="kw-2">&amp;</span>step),
-<a href=#1585 id=1585 data-nosnippet>1585</a>            coordinate_frames: <span class="macro">vec!</span>[DirectCoordinateFrame {
-<a href=#1586 id=1586 data-nosnippet>1586</a>                active_subgraph,
-<a href=#1587 id=1587 data-nosnippet>1587</a>                lmb: coordinate_lmb,
-<a href=#1588 id=1588 data-nosnippet>1588</a>            }],
-<a href=#1589 id=1589 data-nosnippet>1589</a>            active,
-<a href=#1590 id=1590 data-nosnippet>1590</a>            frozen_integrands,
-<a href=#1591 id=1591 data-nosnippet>1591</a>        };
-<a href=#1592 id=1592 data-nosnippet>1592</a>
-<a href=#1593 id=1593 data-nosnippet>1593</a>        <span class="kw">let </span>local = Direct3dCts::from_sectors(<span class="macro">vec!</span>[sector])<span class="question-mark">?</span>.map(|atom| {
-<a href=#1594 id=1594 data-nosnippet>1594</a>            <span class="prelude-val">Ok</span>(UvMarker::new(ctx.settings).apply(
-<a href=#1595 id=1595 data-nosnippet>1595</a>                UvOperation::Approx,
-<a href=#1596 id=1596 data-nosnippet>1596</a>                marker_current.subgraph(),
-<a href=#1597 id=1597 data-nosnippet>1597</a>                marker_given.subgraph(),
-<a href=#1598 id=1598 data-nosnippet>1598</a>                atom,
-<a href=#1599 id=1599 data-nosnippet>1599</a>            ))
-<a href=#1600 id=1600 data-nosnippet>1600</a>        })<span class="question-mark">?</span>;
-<a href=#1601 id=1601 data-nosnippet>1601</a>        <span class="macro">crate::debug_tags!</span>(#generation, #uv, #local, #three_d, #profile, #summary;
-<a href=#1602 id=1602 data-nosnippet>1602</a>            stage = <span class="string">"direct_3d_finite_prefix_construction"</span>,
-<a href=#1603 id=1603 data-nosnippet>1603</a>            graph = %<span class="self">self</span>.graph.name,
-<a href=#1604 id=1604 data-nosnippet>1604</a>            current = %current.log_display(),
-<a href=#1605 id=1605 data-nosnippet>1605</a>            given = %given.log_display(),
-<a href=#1606 id=1606 data-nosnippet>1606</a>            elapsed_ms = started.elapsed().as_secs_f64() * <span class="number">1000.0</span>,
-<a href=#1607 id=1607 data-nosnippet>1607</a>            finished_unix_milliseconds = u64::try_from(
-<a href=#1608 id=1608 data-nosnippet>1608</a>                std::time::SystemTime::now()
-<a href=#1609 id=1609 data-nosnippet>1609</a>                    .duration_since(std::time::UNIX_EPOCH)<span class="question-mark">?
-<a href=#1610 id=1610 data-nosnippet>1610</a>                    </span>.as_millis(),
-<a href=#1611 id=1611 data-nosnippet>1611</a>            )<span class="question-mark">?</span>,
-<a href=#1612 id=1612 data-nosnippet>1612</a>            <span class="string">"Constructed direct local-3D sectors from a complete finite prefix"
-<a href=#1613 id=1613 data-nosnippet>1613</a>        </span>);
-<a href=#1614 id=1614 data-nosnippet>1614</a>        <span class="prelude-val">Ok</span>(local)
-<a href=#1615 id=1615 data-nosnippet>1615</a>    }
-<a href=#1616 id=1616 data-nosnippet>1616</a>}
-<a href=#1617 id=1617 data-nosnippet>1617</a>
-<a href=#1618 id=1618 data-nosnippet>1618</a><span class="attr">#[cfg(test)]
-<a href=#1619 id=1619 data-nosnippet>1619</a>#[path = <span class="string">"source_owner_tests.rs"</span>]
-<a href=#1620 id=1620 data-nosnippet>1620</a></span><span class="kw">mod </span>source_owner_tests;
-<a href=#1621 id=1621 data-nosnippet>1621</a>
-<a href=#1622 id=1622 data-nosnippet>1622</a><span class="attr">#[cfg(test)]
-<a href=#1623 id=1623 data-nosnippet>1623</a>#[path = <span class="string">"nested_source_tests.rs"</span>]
-<a href=#1624 id=1624 data-nosnippet>1624</a></span><span class="kw">mod </span>nested_source_tests;
+<a href=#1459 id=1459 data-nosnippet>1459</a>            SymbolicTensor::from_produced_indexed_parts(
+<a href=#1460 id=1460 data-nosnippet>1460</a>                Atom::one(),
+<a href=#1461 id=1461 data-nosnippet>1461</a>                IndexedStructure::identity(OrderedStructure::scalar_structure()),
+<a href=#1462 id=1462 data-nosnippet>1462</a>            )<span class="question-mark">?</span>,
+<a href=#1463 id=1463 data-nosnippet>1463</a>            |product, (coefficient, component)| -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>&gt; {
+<a href=#1464 id=1464 data-nosnippet>1464</a>                <span class="kw">let </span>mass_scope =
+<a href=#1465 id=1465 data-nosnippet>1465</a>                    <span class="macro">function!</span>(<span class="kw-2">*</span>LOCAL_3D_MASS_SCOPE, usize::from(component.lmb_id()) <span class="kw">as </span>i64);
+<a href=#1466 id=1466 data-nosnippet>1466</a>                <span class="comment">// Preserve each completed component's vacuum mass before multiplying
+<a href=#1467 id=1467 data-nosnippet>1467</a>                // coefficients. A disjoint Taylor operation leaves it fixed;
+<a href=#1468 id=1468 data-nosnippet>1468</a>                // an enclosing operation gives it the same hard weight as
+<a href=#1469 id=1469 data-nosnippet>1469</a>                // the component's loop momenta. The one-argument mUV head
+<a href=#1470 id=1470 data-nosnippet>1470</a>                // retains the ordinary mass attributes and no Taylor-dependent
+<a href=#1471 id=1471 data-nosnippet>1471</a>                // payload.
+<a href=#1472 id=1472 data-nosnippet>1472</a>                </span><span class="kw">let </span><span class="kw-2">mut </span>expression = coefficient
+<a href=#1473 id=1473 data-nosnippet>1473</a>                    .expression()
+<a href=#1474 id=1474 data-nosnippet>1474</a>                    .replace(GS.m_uv_vacuum)
+<a href=#1475 id=1475 data-nosnippet>1475</a>                    .with(<span class="macro">function!</span>(GS.m_uv_vacuum, component.subgraph().symbol()));
+<a href=#1476 id=1476 data-nosnippet>1476</a>                <span class="kw">let </span><span class="kw-2">mut </span>masses = Vec::new();
+<a href=#1477 id=1477 data-nosnippet>1477</a>                <span class="kw">for </span>(pair, <span class="kw">_</span>, edge) <span class="kw">in </span><span class="self">self</span>.graph.iter_edges_of(component.subgraph()) {
+<a href=#1478 id=1478 data-nosnippet>1478</a>                    <span class="kw">let </span>mass = edge.data.mass_atom(<span class="kw-2">&amp;</span><span class="self">self</span>.graph.model);
+<a href=#1479 id=1479 data-nosnippet>1479</a>                    <span class="kw">if </span>pair.is_paired() &amp;&amp; !mass.is_zero() &amp;&amp; !masses.contains(<span class="kw-2">&amp;</span>mass) {
+<a href=#1480 id=1480 data-nosnippet>1480</a>                        <span class="comment">// The soft jet holds scalar mass logarithms fixed.
+<a href=#1481 id=1481 data-nosnippet>1481</a>                        // Only algebraic mass factors carry the effective
+<a href=#1482 id=1482 data-nosnippet>1482</a>                        // vertex's engineering weight in the hard-dual chart.
+<a href=#1483 id=1483 data-nosnippet>1483</a>                        </span>expression = expression
+<a href=#1484 id=1484 data-nosnippet>1484</a>                            .replace(mass.clone())
+<a href=#1485 id=1485 data-nosnippet>1485</a>                            .max_level(<span class="number">0</span>)
+<a href=#1486 id=1486 data-nosnippet>1486</a>                            .with(<span class="kw-2">&amp;</span>mass * <span class="kw-2">&amp;</span>mass_scope);
+<a href=#1487 id=1487 data-nosnippet>1487</a>                        masses.push(mass);
+<a href=#1488 id=1488 data-nosnippet>1488</a>                    }
+<a href=#1489 id=1489 data-nosnippet>1489</a>                }
+<a href=#1490 id=1490 data-nosnippet>1490</a>                <span class="kw">let </span>coefficient = coefficient.with_produced_expression(expression)<span class="question-mark">?</span>;
+<a href=#1491 id=1491 data-nosnippet>1491</a>                <span class="prelude-val">Ok</span>(product.multiply(coefficient)<span class="question-mark">?</span>)
+<a href=#1492 id=1492 data-nosnippet>1492</a>            },
+<a href=#1493 id=1493 data-nosnippet>1493</a>        )<span class="question-mark">?</span>;
+<a href=#1494 id=1494 data-nosnippet>1494</a>        <span class="kw">let </span>(active, frozen_integrands) =
+<a href=#1495 id=1495 data-nosnippet>1495</a>            <span class="self">self</span>.localize_integrated(<span class="kw-2">&amp;</span>finite_counterterm, integrated_node)<span class="question-mark">?</span>;
+<a href=#1496 id=1496 data-nosnippet>1496</a>        <span class="kw">let </span>active_subgraph = current.reduced_subgraph(given);
+<a href=#1497 id=1497 data-nosnippet>1497</a>        <span class="kw">let </span>(canonical_lmb, coordinate_lmb) = coordinate_lmb(
+<a href=#1498 id=1498 data-nosnippet>1498</a>            <span class="kw-2">&amp;</span>UVCtx::new(<span class="self">self</span>.graph, <span class="kw-2">&amp;</span><span class="self">self</span>.graph.model, <span class="self">self</span>.settings),
+<a href=#1499 id=1499 data-nosnippet>1499</a>            current,
+<a href=#1500 id=1500 data-nosnippet>1500</a>            given,
+<a href=#1501 id=1501 data-nosnippet>1501</a>            <span class="prelude-val">None</span>,
+<a href=#1502 id=1502 data-nosnippet>1502</a>            <span class="kw-2">&amp;</span>[],
+<a href=#1503 id=1503 data-nosnippet>1503</a>            <span class="kw-2">&amp;</span>active_subgraph,
+<a href=#1504 id=1504 data-nosnippet>1504</a>        )<span class="question-mark">?</span>;
+<a href=#1505 id=1505 data-nosnippet>1505</a>        <span class="kw">let </span>on_shell = <span class="kw">if </span>current.renormalization_scheme() == <span class="kw">crate</span>::uv::ApproximationType::OS {
+<a href=#1506 id=1506 data-nosnippet>1506</a>            <span class="prelude-val">Some</span>(
+<a href=#1507 id=1507 data-nosnippet>1507</a>                <span class="kw">if </span><span class="self">self</span>.graph.paired_edges(current.subgraph())
+<a href=#1508 id=1508 data-nosnippet>1508</a>                    == <span class="self">self</span>.graph.paired_edges(<span class="kw-2">&amp;</span><span class="self">self</span>.source_frame.active_subgraph)
+<a href=#1509 id=1509 data-nosnippet>1509</a>                {
+<a href=#1510 id=1510 data-nosnippet>1510</a>                    <span class="self">self</span>.on_shell_source(
+<a href=#1511 id=1511 data-nosnippet>1511</a>                        current,
+<a href=#1512 id=1512 data-nosnippet>1512</a>                        given,
+<a href=#1513 id=1513 data-nosnippet>1513</a>                        <span class="kw-2">&amp;</span>coordinate_lmb,
+<a href=#1514 id=1514 data-nosnippet>1514</a>                        <span class="kw-2">&amp;</span>active,
+<a href=#1515 id=1515 data-nosnippet>1515</a>                        <span class="kw-2">&amp;</span>active_subgraph,
+<a href=#1516 id=1516 data-nosnippet>1516</a>                    )<span class="question-mark">?
+<a href=#1517 id=1517 data-nosnippet>1517</a>                </span>} <span class="kw">else if </span>current.subgraph().includes(integrated_node.subgraph())
+<a href=#1518 id=1518 data-nosnippet>1518</a>                    &amp;&amp; given.subgraph() == integrated_node.subgraph()
+<a href=#1519 id=1519 data-nosnippet>1519</a>                {
+<a href=#1520 id=1520 data-nosnippet>1520</a>                    <span class="kw">if </span>finite_counterterms
+<a href=#1521 id=1521 data-nosnippet>1521</a>                        .iter()
+<a href=#1522 id=1522 data-nosnippet>1522</a>                        .any(|(<span class="kw">_</span>, owner)| !integrated_node.subgraph().includes(owner.subgraph()))
+<a href=#1523 id=1523 data-nosnippet>1523</a>                    {
+<a href=#1524 id=1524 data-nosnippet>1524</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(
+<a href=#1525 id=1525 data-nosnippet>1525</a>                            <span class="string">"a nested finite source requires its explicit contained owners"
+<a href=#1526 id=1526 data-nosnippet>1526</a>                        </span>));
+<a href=#1527 id=1527 data-nosnippet>1527</a>                    }
+<a href=#1528 id=1528 data-nosnippet>1528</a>                    <span class="self">self</span>.nested_finite_on_shell_source(
+<a href=#1529 id=1529 data-nosnippet>1529</a>                        current,
+<a href=#1530 id=1530 data-nosnippet>1530</a>                        given,
+<a href=#1531 id=1531 data-nosnippet>1531</a>                        integrated_node,
+<a href=#1532 id=1532 data-nosnippet>1532</a>                        <span class="kw-2">&amp;</span>finite_counterterm,
+<a href=#1533 id=1533 data-nosnippet>1533</a>                        <span class="kw-2">&amp;</span>canonical_lmb,
+<a href=#1534 id=1534 data-nosnippet>1534</a>                        <span class="kw-2">&amp;</span>coordinate_lmb,
+<a href=#1535 id=1535 data-nosnippet>1535</a>                        <span class="kw-2">&amp;</span>active_subgraph,
+<a href=#1536 id=1536 data-nosnippet>1536</a>                    )<span class="question-mark">?
+<a href=#1537 id=1537 data-nosnippet>1537</a>                </span>} <span class="kw">else </span>{
+<a href=#1538 id=1538 data-nosnippet>1538</a>                    <span class="kw">if </span>integrated_node.subgraph().intersects(current.subgraph())
+<a href=#1539 id=1539 data-nosnippet>1539</a>                        || !given.subgraph().is_empty()
+<a href=#1540 id=1540 data-nosnippet>1540</a>                        || current.dod() != <span class="number">1
+<a href=#1541 id=1541 data-nosnippet>1541</a>                        </span>|| <span class="self">self</span>.graph.n_loops(current.subgraph()) != <span class="number">1
+<a href=#1542 id=1542 data-nosnippet>1542</a>                        </span>|| finite_counterterms.iter().any(|(<span class="kw">_</span>, owner)| {
+<a href=#1543 id=1543 data-nosnippet>1543</a>                            owner.subgraph().intersects(current.subgraph())
+<a href=#1544 id=1544 data-nosnippet>1544</a>                                || !integrated_node.subgraph().includes(owner.subgraph())
+<a href=#1545 id=1545 data-nosnippet>1545</a>                        })
+<a href=#1546 id=1546 data-nosnippet>1546</a>                    {
+<a href=#1547 id=1547 data-nosnippet>1547</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(
+<a href=#1548 id=1548 data-nosnippet>1548</a>                            <span class="string">"proper direct OS finite replay requires explicit disjoint integrated owners"
+<a href=#1549 id=1549 data-nosnippet>1549</a>                        </span>));
+<a href=#1550 id=1550 data-nosnippet>1550</a>                    }
+<a href=#1551 id=1551 data-nosnippet>1551</a>                    <span class="comment">// The given analytic coefficients and their physical/vacuum
+<a href=#1552 id=1552 data-nosnippet>1552</a>                    // mass scopes remain outside this component's fixed point.
+<a href=#1553 id=1553 data-nosnippet>1553</a>                    // Its normalized localization kernel stays in `frozen_integrands`.
+<a href=#1554 id=1554 data-nosnippet>1554</a>                    </span><span class="kw">let </span>coefficient = <span class="self">self</span>.on_shell_component(current, given, <span class="kw-2">&amp;</span>coordinate_lmb)<span class="question-mark">?</span>;
+<a href=#1555 id=1555 data-nosnippet>1555</a>                    <span class="self">self</span>.attach_on_shell_components(
+<a href=#1556 id=1556 data-nosnippet>1556</a>                        <span class="kw-2">&amp;</span>integrated_node.subgraph().union(current.subgraph()),
+<a href=#1557 id=1557 data-nosnippet>1557</a>                        <span class="kw-2">&amp;</span>coefficient,
+<a href=#1558 id=1558 data-nosnippet>1558</a>                        <span class="kw-2">&amp;</span>finite_counterterm,
+<a href=#1559 id=1559 data-nosnippet>1559</a>                    )<span class="question-mark">?
+<a href=#1560 id=1560 data-nosnippet>1560</a>                </span>},
+<a href=#1561 id=1561 data-nosnippet>1561</a>            )
+<a href=#1562 id=1562 data-nosnippet>1562</a>        } <span class="kw">else </span>{
+<a href=#1563 id=1563 data-nosnippet>1563</a>            <span class="prelude-val">None
+<a href=#1564 id=1564 data-nosnippet>1564</a>        </span>};
+<a href=#1565 id=1565 data-nosnippet>1565</a>        <span class="kw">let </span>ctx = UVCtx::new(<span class="self">self</span>.graph, <span class="kw-2">&amp;</span><span class="self">self</span>.graph.model, <span class="self">self</span>.settings);
+<a href=#1566 id=1566 data-nosnippet>1566</a>        <span class="kw">let </span>active = -apply_taylor(
+<a href=#1567 id=1567 data-nosnippet>1567</a>            <span class="kw-2">&amp;</span>ctx,
+<a href=#1568 id=1568 data-nosnippet>1568</a>            <span class="self">self</span>.localizer.orientation,
+<a href=#1569 id=1569 data-nosnippet>1569</a>            current,
+<a href=#1570 id=1570 data-nosnippet>1570</a>            given,
+<a href=#1571 id=1571 data-nosnippet>1571</a>            <span class="prelude-val">Some</span>(active_subgraph.clone()),
+<a href=#1572 id=1572 data-nosnippet>1572</a>            <span class="kw-2">&amp;</span>coordinate_lmb,
+<a href=#1573 id=1573 data-nosnippet>1573</a>            <span class="kw-2">&amp;</span>active,
+<a href=#1574 id=1574 data-nosnippet>1574</a>            on_shell.as_ref(),
+<a href=#1575 id=1575 data-nosnippet>1575</a>        )<span class="question-mark">?</span>;
+<a href=#1576 id=1576 data-nosnippet>1576</a>        <span class="kw">let </span>step = Local3DLoopRescaling::ReducedSubgraph.projection_step(
+<a href=#1577 id=1577 data-nosnippet>1577</a>            <span class="kw-2">&amp;</span>ctx,
+<a href=#1578 id=1578 data-nosnippet>1578</a>            current,
+<a href=#1579 id=1579 data-nosnippet>1579</a>            given,
+<a href=#1580 id=1580 data-nosnippet>1580</a>            <span class="kw-2">&amp;</span>active_subgraph,
+<a href=#1581 id=1581 data-nosnippet>1581</a>            <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>active_subgraph),
+<a href=#1582 id=1582 data-nosnippet>1582</a>            <span class="kw-2">&amp;</span>canonical_lmb,
+<a href=#1583 id=1583 data-nosnippet>1583</a>            <span class="kw-2">&amp;</span>coordinate_lmb,
+<a href=#1584 id=1584 data-nosnippet>1584</a>        );
+<a href=#1585 id=1585 data-nosnippet>1585</a>        <span class="kw">let </span>sector = DirectSector {
+<a href=#1586 id=1586 data-nosnippet>1586</a>            active_subgraph: active_subgraph.clone(),
+<a href=#1587 id=1587 data-nosnippet>1587</a>            projection_paths: paths_with_step(<span class="kw-2">&amp;</span>[], <span class="kw-2">&amp;</span>step),
+<a href=#1588 id=1588 data-nosnippet>1588</a>            coordinate_frames: <span class="macro">vec!</span>[DirectCoordinateFrame {
+<a href=#1589 id=1589 data-nosnippet>1589</a>                active_subgraph,
+<a href=#1590 id=1590 data-nosnippet>1590</a>                lmb: coordinate_lmb,
+<a href=#1591 id=1591 data-nosnippet>1591</a>            }],
+<a href=#1592 id=1592 data-nosnippet>1592</a>            active,
+<a href=#1593 id=1593 data-nosnippet>1593</a>            frozen_integrands,
+<a href=#1594 id=1594 data-nosnippet>1594</a>        };
+<a href=#1595 id=1595 data-nosnippet>1595</a>
+<a href=#1596 id=1596 data-nosnippet>1596</a>        <span class="kw">let </span>local = Direct3dCts::from_sectors(<span class="macro">vec!</span>[sector])<span class="question-mark">?</span>.map(|atom| {
+<a href=#1597 id=1597 data-nosnippet>1597</a>            <span class="prelude-val">Ok</span>(UvMarker::new(ctx.settings).apply(
+<a href=#1598 id=1598 data-nosnippet>1598</a>                UvOperation::Approx,
+<a href=#1599 id=1599 data-nosnippet>1599</a>                marker_current.subgraph(),
+<a href=#1600 id=1600 data-nosnippet>1600</a>                marker_given.subgraph(),
+<a href=#1601 id=1601 data-nosnippet>1601</a>                atom,
+<a href=#1602 id=1602 data-nosnippet>1602</a>            ))
+<a href=#1603 id=1603 data-nosnippet>1603</a>        })<span class="question-mark">?</span>;
+<a href=#1604 id=1604 data-nosnippet>1604</a>        <span class="macro">crate::debug_tags!</span>(#generation, #uv, #local, #three_d, #profile, #summary;
+<a href=#1605 id=1605 data-nosnippet>1605</a>            stage = <span class="string">"direct_3d_finite_prefix_construction"</span>,
+<a href=#1606 id=1606 data-nosnippet>1606</a>            graph = %<span class="self">self</span>.graph.name,
+<a href=#1607 id=1607 data-nosnippet>1607</a>            current = %current.log_display(),
+<a href=#1608 id=1608 data-nosnippet>1608</a>            given = %given.log_display(),
+<a href=#1609 id=1609 data-nosnippet>1609</a>            elapsed_ms = started.elapsed().as_secs_f64() * <span class="number">1000.0</span>,
+<a href=#1610 id=1610 data-nosnippet>1610</a>            finished_unix_milliseconds = u64::try_from(
+<a href=#1611 id=1611 data-nosnippet>1611</a>                std::time::SystemTime::now()
+<a href=#1612 id=1612 data-nosnippet>1612</a>                    .duration_since(std::time::UNIX_EPOCH)<span class="question-mark">?
+<a href=#1613 id=1613 data-nosnippet>1613</a>                    </span>.as_millis(),
+<a href=#1614 id=1614 data-nosnippet>1614</a>            )<span class="question-mark">?</span>,
+<a href=#1615 id=1615 data-nosnippet>1615</a>            <span class="string">"Constructed direct local-3D sectors from a complete finite prefix"
+<a href=#1616 id=1616 data-nosnippet>1616</a>        </span>);
+<a href=#1617 id=1617 data-nosnippet>1617</a>        <span class="prelude-val">Ok</span>(local)
+<a href=#1618 id=1618 data-nosnippet>1618</a>    }
+<a href=#1619 id=1619 data-nosnippet>1619</a>}
+<a href=#1620 id=1620 data-nosnippet>1620</a>
+<a href=#1621 id=1621 data-nosnippet>1621</a><span class="attr">#[cfg(test)]
+<a href=#1622 id=1622 data-nosnippet>1622</a>#[path = <span class="string">"source_owner_tests.rs"</span>]
+<a href=#1623 id=1623 data-nosnippet>1623</a></span><span class="kw">mod </span>source_owner_tests;
+<a href=#1624 id=1624 data-nosnippet>1624</a>
+<a href=#1625 id=1625 data-nosnippet>1625</a><span class="attr">#[cfg(test)]
+<a href=#1626 id=1626 data-nosnippet>1626</a>#[path = <span class="string">"nested_source_tests.rs"</span>]
+<a href=#1627 id=1627 data-nosnippet>1627</a></span><span class="kw">mod </span>nested_source_tests;
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

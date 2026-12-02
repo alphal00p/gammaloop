@@ -1,299 +1,335 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/spenso/src/network/parsing/tensor_from_expression.rs`."><title>tensor_from_expression.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" crossorigin as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-1ed95124.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="spenso" data-themes="" data-resource-suffix="" data-rustdoc-version="1.98.1 (48a229cea 2026-09-01)" data-channel="1.98.1" data-search-js="search-9944d736.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../src-files.js"></script><script defer src="../../../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="stylesheet" href="../../../../theme.css"><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><div class="alphal00p-rustdoc-bar"><header class="portal-header site-header"><a class="portal-brand" href="../../../../../../../../../" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="../../../../../../assets/alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="../../../../../../assets/alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary"><a href="../../../../../../../../../libraries/" aria-current="page">Documentation</a><a href="https://alphal00p.github.io/gammabench/ci-history/">Benchmarks</a><a href="../../../../../../../../../about/">About</a><a href="../../../../../../../../../people/">People</a><a href="../../../../../../../../../talks/">Talks</a><a href="../../../../../../../../../publications/">Publications</a></nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header></div>
-<nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">spenso/network/parsing/</div>tensor_from_expression.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="kw">use </span>std::{
-<a href=#2 id=2 data-nosnippet>2</a>    fmt::{Debug, Display},
-<a href=#3 id=3 data-nosnippet>3</a>    ops::AddAssign,
-<a href=#4 id=4 data-nosnippet>4</a>};
+<nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">spenso/network/parsing/</div>tensor_from_expression.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="kw">use </span>std::fmt::{Debug, Display};
+<a href=#2 id=2 data-nosnippet>2</a><span class="kw">use </span>std::ops::AddAssign;
+<a href=#3 id=3 data-nosnippet>3</a>
+<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span>symbolica::atom::{Atom, AtomOrView, AtomView, Symbol};
 <a href=#5 id=5 data-nosnippet>5</a>
-<a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>symbolica::atom::{Atom, AtomOrView, AtomView};
-<a href=#7 id=7 data-nosnippet>7</a>
-<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use super</span>::{ParseSettings, ShorthandParsing, StructureFromAtom};
-<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use crate</span>::{
-<a href=#10 id=10 data-nosnippet>10</a>    algebra::ScalarMul,
-<a href=#11 id=11 data-nosnippet>11</a>    network::{
-<a href=#12 id=12 data-nosnippet>12</a>        ContractionStrategy, ExecuteOp, ExecutionResult, FastTensorSum, MinIntermediateCost,
-<a href=#13 id=13 data-nosnippet>13</a>        Network, Ref, Sequential, TensorNetworkError,
-<a href=#14 id=14 data-nosnippet>14</a>        library::{FunctionLibrary, Library, LibraryTensor},
-<a href=#15 id=15 data-nosnippet>15</a>        store::NetworkStore,
-<a href=#16 id=16 data-nosnippet>16</a>    },
-<a href=#17 id=17 data-nosnippet>17</a>    shadowing::Concretize,
-<a href=#18 id=18 data-nosnippet>18</a>    structure::{
-<a href=#19 id=19 data-nosnippet>19</a>        Canonicalized, HasStructure, ScalarStructure, ScalarTensor, TensorShell, TensorStructure,
-<a href=#20 id=20 data-nosnippet>20</a>        permuted::ApplyPendingIndexPermutation, slot::IsAbstractSlot,
-<a href=#21 id=21 data-nosnippet>21</a>    },
-<a href=#22 id=22 data-nosnippet>22</a>    tensors::{
-<a href=#23 id=23 data-nosnippet>23</a>        complex::RealOrComplexTensor,
-<a href=#24 id=24 data-nosnippet>24</a>        data::{DataTensor, DenseTensor, SparseTensor},
-<a href=#25 id=25 data-nosnippet>25</a>        parametric::{EvalTensor, ParamOrConcrete, ParamTensor},
-<a href=#26 id=26 data-nosnippet>26</a>    },
-<a href=#27 id=27 data-nosnippet>27</a>};
-<a href=#28 id=28 data-nosnippet>28</a>
-<a href=#29 id=29 data-nosnippet>29</a><span class="doccomment">/// Builds a tensor leaf from an opaque expression once its structure is known.
-<a href=#30 id=30 data-nosnippet>30</a>///
-<a href=#31 id=31 data-nosnippet>31</a>/// Opaque shorthand parsing separates topology from realization: structure
-<a href=#32 id=32 data-nosnippet>32</a>/// inference decides the exposed slots, then this trait decides how the target
-<a href=#33 id=33 data-nosnippet>33</a>/// tensor type represents the original expression. Symbolic tensors can keep
-<a href=#34 id=34 data-nosnippet>34</a>/// the expression directly, while concretized tensor types may parse and
-<a href=#35 id=35 data-nosnippet>35</a>/// execute an expanded sub-network here with the MinIntermediateCost policy.
-<a href=#36 id=36 data-nosnippet>36</a>/// The returned layout describes the realized tensor: eager contraction can
-<a href=#37 id=37 data-nosnippet>37</a>/// remove internal ports from the originally inferred interface.
-<a href=#38 id=38 data-nosnippet>38</a></span><span class="kw">pub trait </span>TensorFromExpression&lt;<span class="lifetime">'src</span>, S, Sc, K, FK, Aind, Lib, FunLib&gt;: Sized
-<a href=#39 id=39 data-nosnippet>39</a><span class="kw">where
-<a href=#40 id=40 data-nosnippet>40</a>    </span>S: TensorStructure,
-<a href=#41 id=41 data-nosnippet>41</a>    <span class="self">Self</span>: HasStructure,
-<a href=#42 id=42 data-nosnippet>42</a>    Lib: TensorLibraryFor&lt;S, <span class="self">Self</span>, Key = K&gt;,
-<a href=#43 id=43 data-nosnippet>43</a>    FunLib: FunctionLibrary&lt;<span class="self">Self</span>, Sc, Key = FK&gt;,
-<a href=#44 id=44 data-nosnippet>44</a>{
-<a href=#45 id=45 data-nosnippet>45</a>    <span class="attr">#[allow(clippy::result_large_err)]
-<a href=#46 id=46 data-nosnippet>46</a>    </span><span class="kw">fn </span>tensor_from_expression(
-<a href=#47 id=47 data-nosnippet>47</a>        expression: AtomOrView&lt;<span class="lifetime">'src</span>&gt;,
-<a href=#48 id=48 data-nosnippet>48</a>        structure: Canonicalized&lt;S&gt;,
-<a href=#49 id=49 data-nosnippet>49</a>        tensor_library: <span class="kw-2">&amp;</span>Lib,
-<a href=#50 id=50 data-nosnippet>50</a>        function_library: <span class="kw-2">&amp;</span>FunLib,
-<a href=#51 id=51 data-nosnippet>51</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
-<a href=#52 id=52 data-nosnippet>52</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;<span class="self">Self</span>&gt;, TensorNetworkError&lt;K, FK&gt;&gt;
-<a href=#53 id=53 data-nosnippet>53</a>    <span class="kw">where
-<a href=#54 id=54 data-nosnippet>54</a>        </span>K: Display,
-<a href=#55 id=55 data-nosnippet>55</a>        FK: Display;
+<a href=#6 id=6 data-nosnippet>6</a><span class="kw">use super</span>::{LeafInterfaceCache, ParseSettings, ShorthandParsing, StructureFromAtom};
+<a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span><span class="kw">crate</span>::algebra::ScalarMul;
+<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span><span class="kw">crate</span>::network::library::{FunctionLibrary, Library, LibraryTensor};
+<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span><span class="kw">crate</span>::network::store::NetworkStore;
+<a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span><span class="kw">crate</span>::network::{
+<a href=#11 id=11 data-nosnippet>11</a>    ContractionStrategy, ExecuteOp, ExecutionResult, FastTensorSum, MinIntermediateCost, Network,
+<a href=#12 id=12 data-nosnippet>12</a>    Ref, Sequential, TensorNetworkError,
+<a href=#13 id=13 data-nosnippet>13</a>};
+<a href=#14 id=14 data-nosnippet>14</a><span class="kw">use </span><span class="kw">crate</span>::shadowing::Concretize;
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span><span class="kw">crate</span>::structure::permuted::ApplyPendingIndexPermutation;
+<a href=#16 id=16 data-nosnippet>16</a><span class="kw">use </span><span class="kw">crate</span>::structure::slot::{IsAbstractSlot, SlotMatcher};
+<a href=#17 id=17 data-nosnippet>17</a><span class="kw">use </span><span class="kw">crate</span>::structure::{
+<a href=#18 id=18 data-nosnippet>18</a>    Canonicalized, HasStructure, ScalarStructure, ScalarTensor, StructureError, TensorShell,
+<a href=#19 id=19 data-nosnippet>19</a>    TensorStructure,
+<a href=#20 id=20 data-nosnippet>20</a>};
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">use </span><span class="kw">crate</span>::tensors::complex::RealOrComplexTensor;
+<a href=#22 id=22 data-nosnippet>22</a><span class="kw">use </span><span class="kw">crate</span>::tensors::data::{DataTensor, DenseTensor, SparseTensor};
+<a href=#23 id=23 data-nosnippet>23</a><span class="kw">use </span><span class="kw">crate</span>::tensors::parametric::{EvalTensor, ParamOrConcrete, ParamTensor};
+<a href=#24 id=24 data-nosnippet>24</a>
+<a href=#25 id=25 data-nosnippet>25</a><span class="doccomment">/// Builds a tensor leaf from an opaque expression once its structure is known.
+<a href=#26 id=26 data-nosnippet>26</a>///
+<a href=#27 id=27 data-nosnippet>27</a>/// Opaque shorthand parsing separates topology from realization: structure
+<a href=#28 id=28 data-nosnippet>28</a>/// inference decides the exposed slots, then this trait decides how the target
+<a href=#29 id=29 data-nosnippet>29</a>/// tensor type represents the original expression. Symbolic tensors can keep
+<a href=#30 id=30 data-nosnippet>30</a>/// the expression directly, while concretized tensor types may parse and
+<a href=#31 id=31 data-nosnippet>31</a>/// execute an expanded sub-network here with the MinIntermediateCost policy.
+<a href=#32 id=32 data-nosnippet>32</a>/// The returned layout describes the realized tensor: eager contraction can
+<a href=#33 id=33 data-nosnippet>33</a>/// remove internal ports from the originally inferred interface.
+<a href=#34 id=34 data-nosnippet>34</a></span><span class="kw">pub trait </span>TensorFromExpression&lt;<span class="lifetime">'src</span>, S, Sc, K, FK, Aind, Lib, FunLib&gt;: Sized
+<a href=#35 id=35 data-nosnippet>35</a><span class="kw">where
+<a href=#36 id=36 data-nosnippet>36</a>    </span>S: TensorStructure,
+<a href=#37 id=37 data-nosnippet>37</a>    <span class="self">Self</span>: HasStructure,
+<a href=#38 id=38 data-nosnippet>38</a>    Lib: TensorLibraryFor&lt;S, <span class="self">Self</span>, Key = K&gt;,
+<a href=#39 id=39 data-nosnippet>39</a>    FunLib: FunctionLibrary&lt;<span class="self">Self</span>, Sc, Key = FK&gt;,
+<a href=#40 id=40 data-nosnippet>40</a>{
+<a href=#41 id=41 data-nosnippet>41</a>    <span class="doccomment">/// Metadata retained by the source admission owner. Component tensors do
+<a href=#42 id=42 data-nosnippet>42</a>    /// not need an extra context; symbolic tensors reuse their regional facts.
+<a href=#43 id=43 data-nosnippet>43</a>    </span><span class="kw">type </span>Admission: Clone;
+<a href=#44 id=44 data-nosnippet>44</a>
+<a href=#45 id=45 data-nosnippet>45</a>    <span class="doccomment">/// Read a previously admitted boundary. Targets without an admission owner
+<a href=#46 id=46 data-nosnippet>46</a>    /// reject this path instead of falling back to structural inference.
+<a href=#47 id=47 data-nosnippet>47</a>    </span><span class="kw">fn </span>admitted_structure(
+<a href=#48 id=48 data-nosnippet>48</a>        _expression: AtomView&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#49 id=49 data-nosnippet>49</a>        _admission: <span class="kw-2">&amp;</span><span class="self">Self</span>::Admission,
+<a href=#50 id=50 data-nosnippet>50</a>        _next_index: <span class="kw">impl </span>FnMut() -&gt; Aind,
+<a href=#51 id=51 data-nosnippet>51</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;S&gt;, StructureError&gt; {
+<a href=#52 id=52 data-nosnippet>52</a>        <span class="prelude-val">Err</span>(StructureError::ParsingError(
+<a href=#53 id=53 data-nosnippet>53</a>            <span class="string">"tensor target has no admitted structure provider"</span>.into(),
+<a href=#54 id=54 data-nosnippet>54</a>        ))
+<a href=#55 id=55 data-nosnippet>55</a>    }
 <a href=#56 id=56 data-nosnippet>56</a>
-<a href=#57 id=57 data-nosnippet>57</a>    <span class="doccomment">/// Realize an ordinary tensor leaf after the library has declined it.
-<a href=#58 id=58 data-nosnippet>58</a>    /// Unlike an opaque composite, this leaf must not recursively parse itself.
-<a href=#59 id=59 data-nosnippet>59</a>    </span><span class="attr">#[allow(clippy::result_large_err)]
-<a href=#60 id=60 data-nosnippet>60</a>    </span><span class="kw">fn </span>tensor_from_leaf(
-<a href=#61 id=61 data-nosnippet>61</a>        expression: AtomOrView&lt;<span class="lifetime">'src</span>&gt;,
-<a href=#62 id=62 data-nosnippet>62</a>        structure: Canonicalized&lt;S&gt;,
-<a href=#63 id=63 data-nosnippet>63</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;<span class="self">Self</span>&gt;, TensorNetworkError&lt;K, FK&gt;&gt;
-<a href=#64 id=64 data-nosnippet>64</a>    <span class="kw">where
-<a href=#65 id=65 data-nosnippet>65</a>        </span>K: Display,
-<a href=#66 id=66 data-nosnippet>66</a>        FK: Display;
-<a href=#67 id=67 data-nosnippet>67</a>}
-<a href=#68 id=68 data-nosnippet>68</a>
-<a href=#69 id=69 data-nosnippet>69</a><span class="doccomment">/// A tensor library whose stored tensor can be indexed into `T`.
-<a href=#70 id=70 data-nosnippet>70</a></span><span class="kw">pub trait </span>TensorLibraryFor&lt;S, T&gt;:
-<a href=#71 id=71 data-nosnippet>71</a>    Library&lt;S, Value = Canonicalized&lt;&lt;<span class="self">Self </span><span class="kw">as </span>TensorLibraryFor&lt;S, T&gt;&gt;::LibraryTensor&gt;&gt;
-<a href=#72 id=72 data-nosnippet>72</a><span class="kw">where
-<a href=#73 id=73 data-nosnippet>73</a>    </span>S: TensorStructure,
-<a href=#74 id=74 data-nosnippet>74</a>    T: HasStructure,
-<a href=#75 id=75 data-nosnippet>75</a>{
-<a href=#76 id=76 data-nosnippet>76</a>    <span class="kw">type </span>LibraryTensor: LibraryTensor&lt;WithIndices = T&gt; + Clone;
-<a href=#77 id=77 data-nosnippet>77</a>}
-<a href=#78 id=78 data-nosnippet>78</a>
-<a href=#79 id=79 data-nosnippet>79</a><span class="kw">impl</span>&lt;S, T, L, LT&gt; TensorLibraryFor&lt;S, T&gt; <span class="kw">for </span>L
-<a href=#80 id=80 data-nosnippet>80</a><span class="kw">where
-<a href=#81 id=81 data-nosnippet>81</a>    </span>S: TensorStructure,
-<a href=#82 id=82 data-nosnippet>82</a>    T: HasStructure,
-<a href=#83 id=83 data-nosnippet>83</a>    L: Library&lt;S, Value = Canonicalized&lt;LT&gt;&gt;,
-<a href=#84 id=84 data-nosnippet>84</a>    LT: LibraryTensor&lt;WithIndices = T&gt; + Clone,
-<a href=#85 id=85 data-nosnippet>85</a>{
-<a href=#86 id=86 data-nosnippet>86</a>    <span class="kw">type </span>LibraryTensor = LT;
-<a href=#87 id=87 data-nosnippet>87</a>}
-<a href=#88 id=88 data-nosnippet>88</a>
-<a href=#89 id=89 data-nosnippet>89</a><span class="doccomment">/// Marker for tensor types whose opaque expression can be realized by
-<a href=#90 id=90 data-nosnippet>90</a>/// expanding and executing a nested network.
-<a href=#91 id=91 data-nosnippet>91</a></span><span class="kw">pub trait </span>ExpandedTensorFromExpression {}
-<a href=#92 id=92 data-nosnippet>92</a>
-<a href=#93 id=93 data-nosnippet>93</a><span class="kw">impl</span>&lt;S&gt; ExpandedTensorFromExpression <span class="kw">for </span>ParamTensor&lt;S&gt; {}
-<a href=#94 id=94 data-nosnippet>94</a><span class="kw">impl</span>&lt;C, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>ParamOrConcrete&lt;C, S&gt; {}
-<a href=#95 id=95 data-nosnippet>95</a><span class="kw">impl</span>&lt;T, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>EvalTensor&lt;T, S&gt; {}
-<a href=#96 id=96 data-nosnippet>96</a><span class="kw">impl</span>&lt;T, S: TensorStructure&gt; ExpandedTensorFromExpression <span class="kw">for </span>RealOrComplexTensor&lt;T, S&gt; {}
-<a href=#97 id=97 data-nosnippet>97</a><span class="kw">impl</span>&lt;T, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>DataTensor&lt;T, S&gt; {}
-<a href=#98 id=98 data-nosnippet>98</a><span class="kw">impl</span>&lt;T, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>DenseTensor&lt;T, S&gt; {}
-<a href=#99 id=99 data-nosnippet>99</a><span class="kw">impl</span>&lt;T, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>SparseTensor&lt;T, S&gt; {}
-<a href=#100 id=100 data-nosnippet>100</a>
-<a href=#101 id=101 data-nosnippet>101</a><span class="kw">impl</span>&lt;<span class="lifetime">'src</span>, S, Sc, T, K, Aind, Lib, FunLib&gt;
-<a href=#102 id=102 data-nosnippet>102</a>    TensorFromExpression&lt;<span class="lifetime">'src</span>, S, Sc, K, symbolica::atom::Symbol, Aind, Lib, FunLib&gt; <span class="kw">for </span>T
-<a href=#103 id=103 data-nosnippet>103</a><span class="kw">where
-<a href=#104 id=104 data-nosnippet>104</a>    </span>S: TensorStructure + ScalarStructure + Clone + StructureFromAtom,
-<a href=#105 id=105 data-nosnippet>105</a>    TensorShell&lt;S&gt;: Concretize&lt;T&gt;,
-<a href=#106 id=106 data-nosnippet>106</a>    S::Slot: IsAbstractSlot&lt;Aind = Aind&gt;,
-<a href=#107 id=107 data-nosnippet>107</a>    T::Slot: IsAbstractSlot&lt;Aind = Aind&gt;,
-<a href=#108 id=108 data-nosnippet>108</a>    T: ExpandedTensorFromExpression
-<a href=#109 id=109 data-nosnippet>109</a>        + HasStructure&lt;Structure = S&gt;
-<a href=#110 id=110 data-nosnippet>110</a>        + TensorStructure
-<a href=#111 id=111 data-nosnippet>111</a>        + Clone
-<a href=#112 id=112 data-nosnippet>112</a>        + ScalarTensor
-<a href=#113 id=113 data-nosnippet>113</a>        + ApplyPendingIndexPermutation&lt;Output = T&gt;
-<a href=#114 id=114 data-nosnippet>114</a>        + Ref
-<a href=#115 id=115 data-nosnippet>115</a>        + FastTensorSum
-<a href=#116 id=116 data-nosnippet>116</a>        + ScalarMul&lt;Sc, Output = T&gt;
-<a href=#117 id=117 data-nosnippet>117</a>        + <span class="kw">for</span>&lt;<span class="lifetime">'a</span>&gt; AddAssign&lt;&lt;T <span class="kw">as </span>Ref&gt;::Ref&lt;<span class="lifetime">'a</span>&gt;&gt;,
-<a href=#118 id=118 data-nosnippet>118</a>    Sc: <span class="kw">for</span>&lt;<span class="lifetime">'r</span>&gt; TryFrom&lt;AtomView&lt;<span class="lifetime">'r</span>&gt;&gt; + TryFrom&lt;Atom&gt; + Clone + Into&lt;T::Scalar&gt;,
-<a href=#119 id=119 data-nosnippet>119</a>    TensorNetworkError&lt;K, symbolica::atom::Symbol&gt;: From&lt;&lt;Sc <span class="kw">as </span>TryFrom&lt;Atom&gt;&gt;::Error&gt;,
-<a href=#120 id=120 data-nosnippet>120</a>    <span class="kw">for</span>&lt;<span class="lifetime">'r</span>&gt; TensorNetworkError&lt;K, symbolica::atom::Symbol&gt;:
-<a href=#121 id=121 data-nosnippet>121</a>        From&lt;&lt;Sc <span class="kw">as </span>TryFrom&lt;AtomView&lt;<span class="lifetime">'r</span>&gt;&gt;&gt;::Error&gt;,
-<a href=#122 id=122 data-nosnippet>122</a>    K: Display + Debug + Clone,
-<a href=#123 id=123 data-nosnippet>123</a>    Aind: <span class="kw">crate</span>::structure::slot::AbsInd
-<a href=#124 id=124 data-nosnippet>124</a>        + <span class="kw">crate</span>::structure::slot::DummyAind
-<a href=#125 id=125 data-nosnippet>125</a>        + <span class="kw">crate</span>::structure::slot::ParseableAind,
-<a href=#126 id=126 data-nosnippet>126</a>    Lib: TensorLibraryFor&lt;S, T, Key = K&gt; + Sync,
-<a href=#127 id=127 data-nosnippet>127</a>    FunLib: FunctionLibrary&lt;T, Sc, Key = symbolica::atom::Symbol&gt;,
-<a href=#128 id=128 data-nosnippet>128</a>    NetworkStore&lt;T, Sc&gt;:
-<a href=#129 id=129 data-nosnippet>129</a>        ExecuteOp&lt;FunLib, Lib, K, symbolica::atom::Symbol, Aind, Tensor = T, Scalar = Sc&gt;,
-<a href=#130 id=130 data-nosnippet>130</a>    MinIntermediateCost:
-<a href=#131 id=131 data-nosnippet>131</a>        ContractionStrategy&lt;NetworkStore&lt;T, Sc&gt;, Lib, K, symbolica::atom::Symbol, Aind&gt;,
-<a href=#132 id=132 data-nosnippet>132</a>{
-<a href=#133 id=133 data-nosnippet>133</a>    <span class="kw">fn </span>tensor_from_leaf(
-<a href=#134 id=134 data-nosnippet>134</a>        _expression: AtomOrView&lt;<span class="lifetime">'src</span>&gt;,
-<a href=#135 id=135 data-nosnippet>135</a>        structure: Canonicalized&lt;S&gt;,
-<a href=#136 id=136 data-nosnippet>136</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;<span class="self">Self</span>&gt;, TensorNetworkError&lt;K, symbolica::atom::Symbol&gt;&gt; {
-<a href=#137 id=137 data-nosnippet>137</a>        <span class="kw">let </span>(canonical, layout) = structure.into_parts();
-<a href=#138 id=138 data-nosnippet>138</a>        <span class="kw">let </span>tensor = canonical.to_shell().concretize_logical(<span class="kw-2">&amp;</span>layout)<span class="question-mark">?</span>;
-<a href=#139 id=139 data-nosnippet>139</a>        <span class="prelude-val">Ok</span>(Canonicalized::from_parts(tensor, layout))
-<a href=#140 id=140 data-nosnippet>140</a>    }
-<a href=#141 id=141 data-nosnippet>141</a>
-<a href=#142 id=142 data-nosnippet>142</a>    <span class="kw">fn </span>tensor_from_expression(
-<a href=#143 id=143 data-nosnippet>143</a>        expression: AtomOrView&lt;<span class="lifetime">'src</span>&gt;,
-<a href=#144 id=144 data-nosnippet>144</a>        _structure: Canonicalized&lt;S&gt;,
-<a href=#145 id=145 data-nosnippet>145</a>        tensor_library: <span class="kw-2">&amp;</span>Lib,
-<a href=#146 id=146 data-nosnippet>146</a>        function_library: <span class="kw-2">&amp;</span>FunLib,
-<a href=#147 id=147 data-nosnippet>147</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
-<a href=#148 id=148 data-nosnippet>148</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;<span class="self">Self</span>&gt;, TensorNetworkError&lt;K, symbolica::atom::Symbol&gt;&gt;
-<a href=#149 id=149 data-nosnippet>149</a>    <span class="kw">where
-<a href=#150 id=150 data-nosnippet>150</a>        </span>K: Display,
-<a href=#151 id=151 data-nosnippet>151</a>        symbolica::atom::Symbol: Display,
-<a href=#152 id=152 data-nosnippet>152</a>    {
-<a href=#153 id=153 data-nosnippet>153</a>        <span class="kw">let </span><span class="kw-2">mut </span>expanded_settings = settings.clone();
-<a href=#154 id=154 data-nosnippet>154</a>        expanded_settings.shorthand_parsing = ShorthandParsing::expand_all();
-<a href=#155 id=155 data-nosnippet>155</a>
-<a href=#156 id=156 data-nosnippet>156</a>        <span class="kw">let </span><span class="kw-2">mut </span>network =
-<a href=#157 id=157 data-nosnippet>157</a>            Network::&lt;NetworkStore&lt;T, Sc&gt;, K, symbolica::atom::Symbol, Aind&gt;::try_from_view_with_function_library::&lt;
-<a href=#158 id=158 data-nosnippet>158</a>                S,
-<a href=#159 id=159 data-nosnippet>159</a>                Lib,
-<a href=#160 id=160 data-nosnippet>160</a>                FunLib,
-<a href=#161 id=161 data-nosnippet>161</a>            &gt;(
-<a href=#162 id=162 data-nosnippet>162</a>                expression.as_view(),
-<a href=#163 id=163 data-nosnippet>163</a>                tensor_library,
-<a href=#164 id=164 data-nosnippet>164</a>                function_library,
-<a href=#165 id=165 data-nosnippet>165</a>                <span class="kw-2">&amp;</span>expanded_settings,
-<a href=#166 id=166 data-nosnippet>166</a>            )<span class="question-mark">?</span>;
-<a href=#167 id=167 data-nosnippet>167</a>        network.execute::&lt;Sequential, MinIntermediateCost, Lib::LibraryTensor, Lib, FunLib&gt;(
-<a href=#168 id=168 data-nosnippet>168</a>            tensor_library,
-<a href=#169 id=169 data-nosnippet>169</a>            function_library,
-<a href=#170 id=170 data-nosnippet>170</a>        )<span class="question-mark">?</span>;
-<a href=#171 id=171 data-nosnippet>171</a>
-<a href=#172 id=172 data-nosnippet>172</a>        <span class="kw">let </span>tensor = <span class="kw">match </span>network.result_tensor(tensor_library)<span class="question-mark">? </span>{
-<a href=#173 id=173 data-nosnippet>173</a>            ExecutionResult::Val(tensor) =&gt; tensor.into_owned(),
-<a href=#174 id=174 data-nosnippet>174</a>            ExecutionResult::One =&gt; {
-<a href=#175 id=175 data-nosnippet>175</a>                <span class="kw">let </span>one: Sc = Atom::num(<span class="number">1</span>).as_view().try_into()<span class="question-mark">?</span>;
-<a href=#176 id=176 data-nosnippet>176</a>                T::new_scalar(one.into())
-<a href=#177 id=177 data-nosnippet>177</a>            }
-<a href=#178 id=178 data-nosnippet>178</a>            ExecutionResult::Zero =&gt; {
-<a href=#179 id=179 data-nosnippet>179</a>                <span class="kw">let </span>zero: Sc = Atom::num(<span class="number">0</span>).as_view().try_into()<span class="question-mark">?</span>;
-<a href=#180 id=180 data-nosnippet>180</a>                T::new_scalar(zero.into())
-<a href=#181 id=181 data-nosnippet>181</a>            }
-<a href=#182 id=182 data-nosnippet>182</a>        };
-<a href=#183 id=183 data-nosnippet>183</a>        <span class="comment">// Execution has already applied logical permutations and contracted
-<a href=#184 id=184 data-nosnippet>184</a>        // internal ports. Its stored coordinate order is the interface to sew.
-<a href=#185 id=185 data-nosnippet>185</a>        </span><span class="prelude-val">Ok</span>(Canonicalized::identity(tensor))
-<a href=#186 id=186 data-nosnippet>186</a>    }
-<a href=#187 id=187 data-nosnippet>187</a>}
-<a href=#188 id=188 data-nosnippet>188</a>
-<a href=#189 id=189 data-nosnippet>189</a><span class="attr">#[cfg(test)]
-<a href=#190 id=190 data-nosnippet>190</a></span><span class="kw">mod </span>tests {
-<a href=#191 id=191 data-nosnippet>191</a>    <span class="kw">use </span>symbolica::{
-<a href=#192 id=192 data-nosnippet>192</a>        atom::{Atom, AtomCore, Symbol},
-<a href=#193 id=193 data-nosnippet>193</a>        function, symbol,
-<a href=#194 id=194 data-nosnippet>194</a>    };
-<a href=#195 id=195 data-nosnippet>195</a>
-<a href=#196 id=196 data-nosnippet>196</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#197 id=197 data-nosnippet>197</a>    <span class="kw">use crate</span>::{
-<a href=#198 id=198 data-nosnippet>198</a>        network::library::{DummyKey, DummyLibrary, panicing::ErroringLibrary},
-<a href=#199 id=199 data-nosnippet>199</a>        structure::{
-<a href=#200 id=200 data-nosnippet>200</a>            HasStructure, NamedStructure,
-<a href=#201 id=201 data-nosnippet>201</a>            abstract_index::AbstractIndex,
-<a href=#202 id=202 data-nosnippet>202</a>            representation::{LibraryRep, Minkowski, RepName},
-<a href=#203 id=203 data-nosnippet>203</a>            slot::IsAbstractSlot,
-<a href=#204 id=204 data-nosnippet>204</a>        },
-<a href=#205 id=205 data-nosnippet>205</a>        tensor_symbol,
-<a href=#206 id=206 data-nosnippet>206</a>        tensors::parametric::ParamTensor,
-<a href=#207 id=207 data-nosnippet>207</a>    };
-<a href=#208 id=208 data-nosnippet>208</a>
-<a href=#209 id=209 data-nosnippet>209</a>    <span class="attr">#[test]
-<a href=#210 id=210 data-nosnippet>210</a>    </span><span class="kw">fn </span>param_tensor_from_expression_uses_inferred_structure() {
-<a href=#211 id=211 data-nosnippet>211</a>        <span class="kw">type </span>Structure = NamedStructure&lt;Symbol, Vec&lt;Atom&gt;, LibraryRep, AbstractIndex&gt;;
-<a href=#212 id=212 data-nosnippet>212</a>
-<a href=#213 id=213 data-nosnippet>213</a>        <span class="kw">let </span>rep = Minkowski {}.new_rep(<span class="number">4</span>);
-<a href=#214 id=214 data-nosnippet>214</a>        <span class="kw">let </span>slot = rep.slot(AbstractIndex::from(<span class="number">1</span>));
-<a href=#215 id=215 data-nosnippet>215</a>        <span class="kw">let </span>structure: Canonicalized&lt;Structure&gt; =
-<a href=#216 id=216 data-nosnippet>216</a>            NamedStructure::from_iter([slot], <span class="macro">symbol!</span>(<span class="string">"f"</span>), <span class="prelude-val">None</span>::&lt;Vec&lt;Atom&gt;&gt;);
-<a href=#217 id=217 data-nosnippet>217</a>        <span class="kw">let </span>expression = <span class="macro">function!</span>(
-<a href=#218 id=218 data-nosnippet>218</a>            <span class="macro">tensor_symbol!</span>(param_tensor_inferred_structure_opaque),
-<a href=#219 id=219 data-nosnippet>219</a>            slot.to_atom()
-<a href=#220 id=220 data-nosnippet>220</a>        );
-<a href=#221 id=221 data-nosnippet>221</a>        <span class="kw">type </span>TensorLib = DummyLibrary&lt;ParamTensor&lt;Structure&gt;, DummyKey&gt;;
-<a href=#222 id=222 data-nosnippet>222</a>        <span class="kw">type </span>FunLib = ErroringLibrary&lt;Symbol&gt;;
-<a href=#223 id=223 data-nosnippet>223</a>        <span class="kw">let </span>tensor = &lt;ParamTensor&lt;Structure&gt; <span class="kw">as </span>TensorFromExpression&lt;
-<a href=#224 id=224 data-nosnippet>224</a>            <span class="lifetime">'_</span>,
-<a href=#225 id=225 data-nosnippet>225</a>            Structure,
-<a href=#226 id=226 data-nosnippet>226</a>            Atom,
-<a href=#227 id=227 data-nosnippet>227</a>            DummyKey,
-<a href=#228 id=228 data-nosnippet>228</a>            Symbol,
-<a href=#229 id=229 data-nosnippet>229</a>            AbstractIndex,
-<a href=#230 id=230 data-nosnippet>230</a>            TensorLib,
-<a href=#231 id=231 data-nosnippet>231</a>            FunLib,
-<a href=#232 id=232 data-nosnippet>232</a>        &gt;&gt;::tensor_from_expression(
-<a href=#233 id=233 data-nosnippet>233</a>            expression.as_view().into(),
-<a href=#234 id=234 data-nosnippet>234</a>            structure,
-<a href=#235 id=235 data-nosnippet>235</a>            <span class="kw-2">&amp;</span>TensorLib::new(),
-<a href=#236 id=236 data-nosnippet>236</a>            <span class="kw-2">&amp;</span>FunLib::new(),
-<a href=#237 id=237 data-nosnippet>237</a>            <span class="kw-2">&amp;</span>ParseSettings::default(),
-<a href=#238 id=238 data-nosnippet>238</a>        )
-<a href=#239 id=239 data-nosnippet>239</a>        .unwrap();
-<a href=#240 id=240 data-nosnippet>240</a>
-<a href=#241 id=241 data-nosnippet>241</a>        <span class="macro">assert_eq!</span>(tensor.canonical().structure().order(), <span class="number">1</span>);
-<a href=#242 id=242 data-nosnippet>242</a>    }
-<a href=#243 id=243 data-nosnippet>243</a>
-<a href=#244 id=244 data-nosnippet>244</a>    <span class="attr">#[test]
-<a href=#245 id=245 data-nosnippet>245</a>    </span><span class="kw">fn </span>realized_opaque_chain_keeps_its_contracted_interface() {
-<a href=#246 id=246 data-nosnippet>246</a>        <span class="kw">type </span>Structure = NamedStructure&lt;Symbol, Vec&lt;Atom&gt;, LibraryRep, AbstractIndex&gt;;
-<a href=#247 id=247 data-nosnippet>247</a>        <span class="kw">type </span>Tensor = ParamTensor&lt;Structure&gt;;
-<a href=#248 id=248 data-nosnippet>248</a>        <span class="kw">type </span>Net = Network&lt;NetworkStore&lt;Tensor, Atom&gt;, DummyKey, Symbol, AbstractIndex&gt;;
-<a href=#249 id=249 data-nosnippet>249</a>        <span class="kw">let </span>rep = Minkowski {}.new_rep(<span class="number">2</span>);
-<a href=#250 id=250 data-nosnippet>250</a>        <span class="kw">let </span>left = rep.slot::&lt;AbstractIndex, <span class="kw">_</span>&gt;(AbstractIndex::from(<span class="number">1</span>));
-<a href=#251 id=251 data-nosnippet>251</a>        <span class="kw">let </span>right = rep.slot::&lt;AbstractIndex, <span class="kw">_</span>&gt;(AbstractIndex::from(<span class="number">2</span>));
-<a href=#252 id=252 data-nosnippet>252</a>        <span class="kw">let </span>spectator = rep.slot::&lt;AbstractIndex, <span class="kw">_</span>&gt;(AbstractIndex::from(<span class="number">3</span>));
-<a href=#253 id=253 data-nosnippet>253</a>        <span class="kw">let </span>tags = <span class="kw">crate</span>::network::tags::SPENSO_TAG;
-<a href=#254 id=254 data-nosnippet>254</a>        <span class="kw">let </span>factor = <span class="macro">function!</span>(
-<a href=#255 id=255 data-nosnippet>255</a>            <span class="macro">tensor_symbol!</span>(realized_opaque_matrix),
-<a href=#256 id=256 data-nosnippet>256</a>            tags.chain_in,
-<a href=#257 id=257 data-nosnippet>257</a>            tags.chain_out,
-<a href=#258 id=258 data-nosnippet>258</a>            spectator.to_atom()
-<a href=#259 id=259 data-nosnippet>259</a>        );
-<a href=#260 id=260 data-nosnippet>260</a>        <span class="comment">// A weighted word may finish as a lazy ScaledTensor rather than a
-<a href=#261 id=261 data-nosnippet>261</a>        // LocalTensor. Eager realization must retain that scale too.
-<a href=#262 id=262 data-nosnippet>262</a>        </span><span class="kw">let </span>word = <span class="macro">crate::chain!</span>(left.to_atom(), right.to_atom(); [Atom::num(<span class="number">7</span>) * <span class="kw-2">&amp;</span>factor, factor]);
-<a href=#263 id=263 data-nosnippet>263</a>        <span class="kw">let </span>source = word
-<a href=#264 id=264 data-nosnippet>264</a>            * <span class="macro">function!</span>(<span class="macro">tensor_symbol!</span>(realized_opaque_left), left.to_atom())
-<a href=#265 id=265 data-nosnippet>265</a>            * <span class="macro">function!</span>(<span class="macro">tensor_symbol!</span>(realized_opaque_right), right.to_atom());
-<a href=#266 id=266 data-nosnippet>266</a>        <span class="kw">let </span>library = DummyLibrary::&lt;Tensor&gt;::new();
-<a href=#267 id=267 data-nosnippet>267</a>        <span class="kw">let </span>functions = ErroringLibrary::&lt;Symbol&gt;::new();
-<a href=#268 id=268 data-nosnippet>268</a>        <span class="kw">let </span><span class="kw-2">mut </span>results = Vec::new();
-<a href=#269 id=269 data-nosnippet>269</a>        <span class="kw">for </span>shorthand_parsing <span class="kw">in </span>[
-<a href=#270 id=270 data-nosnippet>270</a>            ShorthandParsing::expand_all(),
-<a href=#271 id=271 data-nosnippet>271</a>            ShorthandParsing::expand_schoonschip_only(),
-<a href=#272 id=272 data-nosnippet>272</a>            ShorthandParsing::Opaque,
-<a href=#273 id=273 data-nosnippet>273</a>        ] {
-<a href=#274 id=274 data-nosnippet>274</a>            <span class="kw">let </span><span class="kw-2">mut </span>network = Net::try_from_view::&lt;Structure, <span class="kw">_</span>&gt;(
-<a href=#275 id=275 data-nosnippet>275</a>                source.as_view(),
-<a href=#276 id=276 data-nosnippet>276</a>                <span class="kw-2">&amp;</span>library,
-<a href=#277 id=277 data-nosnippet>277</a>                <span class="kw-2">&amp;</span>ParseSettings {
-<a href=#278 id=278 data-nosnippet>278</a>                    shorthand_parsing,
-<a href=#279 id=279 data-nosnippet>279</a>                    ..Default::default()
-<a href=#280 id=280 data-nosnippet>280</a>                },
-<a href=#281 id=281 data-nosnippet>281</a>            )
-<a href=#282 id=282 data-nosnippet>282</a>            .unwrap();
-<a href=#283 id=283 data-nosnippet>283</a>            <span class="macro">assert!</span>(network.state.is_scalar());
-<a href=#284 id=284 data-nosnippet>284</a>            <span class="macro">assert!</span>(network.graph.dangling_indices().is_empty());
-<a href=#285 id=285 data-nosnippet>285</a>            network
-<a href=#286 id=286 data-nosnippet>286</a>                .execute::&lt;Sequential, MinIntermediateCost, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(<span class="kw-2">&amp;</span>library, <span class="kw-2">&amp;</span>functions)
-<a href=#287 id=287 data-nosnippet>287</a>                .unwrap();
-<a href=#288 id=288 data-nosnippet>288</a>            <span class="kw">let </span>scalar: Atom = network.result_scalar().unwrap().into();
-<a href=#289 id=289 data-nosnippet>289</a>            results.push(scalar);
-<a href=#290 id=290 data-nosnippet>290</a>        }
-<a href=#291 id=291 data-nosnippet>291</a>        <span class="macro">assert_ne!</span>(results[<span class="number">0</span>], Atom::Zero);
-<a href=#292 id=292 data-nosnippet>292</a>        <span class="comment">// Compare the finite two-dimensional component polynomial independently
-<a href=#293 id=293 data-nosnippet>293</a>        // of contraction schedule. Distinct vectors detect endpoint transposes.
-<a href=#294 id=294 data-nosnippet>294</a>        </span><span class="macro">assert_eq!</span>(results[<span class="number">0</span>].expand(), results[<span class="number">1</span>].expand());
-<a href=#295 id=295 data-nosnippet>295</a>        <span class="macro">assert_eq!</span>(results[<span class="number">0</span>].expand(), results[<span class="number">2</span>].expand());
-<a href=#296 id=296 data-nosnippet>296</a>    }
-<a href=#297 id=297 data-nosnippet>297</a>}
+<a href=#57 id=57 data-nosnippet>57</a>    <span class="doccomment">/// Share operation-local recognition state across admitted parser leaves.
+<a href=#58 id=58 data-nosnippet>58</a>    </span><span class="kw">fn </span>admitted_structure_with_matcher(
+<a href=#59 id=59 data-nosnippet>59</a>        expression: AtomView&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#60 id=60 data-nosnippet>60</a>        admission: <span class="kw-2">&amp;</span><span class="self">Self</span>::Admission,
+<a href=#61 id=61 data-nosnippet>61</a>        _matcher: <span class="kw-2">&amp;mut </span>SlotMatcher,
+<a href=#62 id=62 data-nosnippet>62</a>        next_index: <span class="kw">impl </span>FnMut() -&gt; Aind,
+<a href=#63 id=63 data-nosnippet>63</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;S&gt;, StructureError&gt; {
+<a href=#64 id=64 data-nosnippet>64</a>        <span class="self">Self</span>::admitted_structure(expression, admission, next_index)
+<a href=#65 id=65 data-nosnippet>65</a>    }
+<a href=#66 id=66 data-nosnippet>66</a>
+<a href=#67 id=67 data-nosnippet>67</a>    <span class="attr">#[allow(clippy::result_large_err)]
+<a href=#68 id=68 data-nosnippet>68</a>    </span><span class="kw">fn </span>tensor_from_expression(
+<a href=#69 id=69 data-nosnippet>69</a>        expression: AtomOrView&lt;<span class="lifetime">'src</span>&gt;,
+<a href=#70 id=70 data-nosnippet>70</a>        structure: Canonicalized&lt;S&gt;,
+<a href=#71 id=71 data-nosnippet>71</a>        tensor_library: <span class="kw-2">&amp;</span>Lib,
+<a href=#72 id=72 data-nosnippet>72</a>        function_library: <span class="kw-2">&amp;</span>FunLib,
+<a href=#73 id=73 data-nosnippet>73</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
+<a href=#74 id=74 data-nosnippet>74</a>        admission: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="self">Self</span>::Admission&gt;,
+<a href=#75 id=75 data-nosnippet>75</a>        leaf_interfaces: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>LeafInterfaceCache&gt;,
+<a href=#76 id=76 data-nosnippet>76</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;<span class="self">Self</span>&gt;, TensorNetworkError&lt;K, FK&gt;&gt;
+<a href=#77 id=77 data-nosnippet>77</a>    <span class="kw">where
+<a href=#78 id=78 data-nosnippet>78</a>        </span>K: Display,
+<a href=#79 id=79 data-nosnippet>79</a>        FK: Display;
+<a href=#80 id=80 data-nosnippet>80</a>
+<a href=#81 id=81 data-nosnippet>81</a>    <span class="doccomment">/// Realize an ordinary tensor leaf after the library has declined it.
+<a href=#82 id=82 data-nosnippet>82</a>    /// Unlike an opaque composite, this leaf must not recursively parse itself.
+<a href=#83 id=83 data-nosnippet>83</a>    </span><span class="attr">#[allow(clippy::result_large_err)]
+<a href=#84 id=84 data-nosnippet>84</a>    </span><span class="kw">fn </span>tensor_from_leaf(
+<a href=#85 id=85 data-nosnippet>85</a>        expression: AtomOrView&lt;<span class="lifetime">'src</span>&gt;,
+<a href=#86 id=86 data-nosnippet>86</a>        structure: Canonicalized&lt;S&gt;,
+<a href=#87 id=87 data-nosnippet>87</a>        admission: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="self">Self</span>::Admission&gt;,
+<a href=#88 id=88 data-nosnippet>88</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;<span class="self">Self</span>&gt;, TensorNetworkError&lt;K, FK&gt;&gt;
+<a href=#89 id=89 data-nosnippet>89</a>    <span class="kw">where
+<a href=#90 id=90 data-nosnippet>90</a>        </span>K: Display,
+<a href=#91 id=91 data-nosnippet>91</a>        FK: Display;
+<a href=#92 id=92 data-nosnippet>92</a>}
+<a href=#93 id=93 data-nosnippet>93</a>
+<a href=#94 id=94 data-nosnippet>94</a><span class="doccomment">/// A tensor library whose stored tensor can be indexed into `T`.
+<a href=#95 id=95 data-nosnippet>95</a></span><span class="kw">pub trait </span>TensorLibraryFor&lt;S, T&gt;:
+<a href=#96 id=96 data-nosnippet>96</a>    Library&lt;S, Value = Canonicalized&lt;&lt;<span class="self">Self </span><span class="kw">as </span>TensorLibraryFor&lt;S, T&gt;&gt;::LibraryTensor&gt;&gt;
+<a href=#97 id=97 data-nosnippet>97</a><span class="kw">where
+<a href=#98 id=98 data-nosnippet>98</a>    </span>S: TensorStructure,
+<a href=#99 id=99 data-nosnippet>99</a>    T: HasStructure,
+<a href=#100 id=100 data-nosnippet>100</a>{
+<a href=#101 id=101 data-nosnippet>101</a>    <span class="kw">type </span>LibraryTensor: LibraryTensor&lt;WithIndices = T&gt; + Clone;
+<a href=#102 id=102 data-nosnippet>102</a>}
+<a href=#103 id=103 data-nosnippet>103</a>
+<a href=#104 id=104 data-nosnippet>104</a><span class="kw">impl</span>&lt;S, T, L, LT&gt; TensorLibraryFor&lt;S, T&gt; <span class="kw">for </span>L
+<a href=#105 id=105 data-nosnippet>105</a><span class="kw">where
+<a href=#106 id=106 data-nosnippet>106</a>    </span>S: TensorStructure,
+<a href=#107 id=107 data-nosnippet>107</a>    T: HasStructure,
+<a href=#108 id=108 data-nosnippet>108</a>    L: Library&lt;S, Value = Canonicalized&lt;LT&gt;&gt;,
+<a href=#109 id=109 data-nosnippet>109</a>    LT: LibraryTensor&lt;WithIndices = T&gt; + Clone,
+<a href=#110 id=110 data-nosnippet>110</a>{
+<a href=#111 id=111 data-nosnippet>111</a>    <span class="kw">type </span>LibraryTensor = LT;
+<a href=#112 id=112 data-nosnippet>112</a>}
+<a href=#113 id=113 data-nosnippet>113</a>
+<a href=#114 id=114 data-nosnippet>114</a><span class="doccomment">/// Marker for tensor types whose opaque expression can be realized by
+<a href=#115 id=115 data-nosnippet>115</a>/// expanding and executing a nested network.
+<a href=#116 id=116 data-nosnippet>116</a></span><span class="kw">pub trait </span>ExpandedTensorFromExpression {}
+<a href=#117 id=117 data-nosnippet>117</a>
+<a href=#118 id=118 data-nosnippet>118</a><span class="kw">impl</span>&lt;S&gt; ExpandedTensorFromExpression <span class="kw">for </span>ParamTensor&lt;S&gt; {}
+<a href=#119 id=119 data-nosnippet>119</a><span class="kw">impl</span>&lt;C, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>ParamOrConcrete&lt;C, S&gt; {}
+<a href=#120 id=120 data-nosnippet>120</a><span class="kw">impl</span>&lt;T, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>EvalTensor&lt;T, S&gt; {}
+<a href=#121 id=121 data-nosnippet>121</a><span class="kw">impl</span>&lt;T, S: TensorStructure&gt; ExpandedTensorFromExpression <span class="kw">for </span>RealOrComplexTensor&lt;T, S&gt; {}
+<a href=#122 id=122 data-nosnippet>122</a><span class="kw">impl</span>&lt;T, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>DataTensor&lt;T, S&gt; {}
+<a href=#123 id=123 data-nosnippet>123</a><span class="kw">impl</span>&lt;T, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>DenseTensor&lt;T, S&gt; {}
+<a href=#124 id=124 data-nosnippet>124</a><span class="kw">impl</span>&lt;T, S&gt; ExpandedTensorFromExpression <span class="kw">for </span>SparseTensor&lt;T, S&gt; {}
+<a href=#125 id=125 data-nosnippet>125</a>
+<a href=#126 id=126 data-nosnippet>126</a><span class="kw">impl</span>&lt;<span class="lifetime">'src</span>, S, Sc, T, K, Aind, Lib, FunLib&gt;
+<a href=#127 id=127 data-nosnippet>127</a>    TensorFromExpression&lt;<span class="lifetime">'src</span>, S, Sc, K, Symbol, Aind, Lib, FunLib&gt; <span class="kw">for </span>T
+<a href=#128 id=128 data-nosnippet>128</a><span class="kw">where
+<a href=#129 id=129 data-nosnippet>129</a>    </span>S: TensorStructure + ScalarStructure + Clone + StructureFromAtom,
+<a href=#130 id=130 data-nosnippet>130</a>    TensorShell&lt;S&gt;: Concretize&lt;T&gt;,
+<a href=#131 id=131 data-nosnippet>131</a>    S::Slot: IsAbstractSlot&lt;Aind = Aind&gt;,
+<a href=#132 id=132 data-nosnippet>132</a>    T::Slot: IsAbstractSlot&lt;Aind = Aind&gt;,
+<a href=#133 id=133 data-nosnippet>133</a>    T: ExpandedTensorFromExpression
+<a href=#134 id=134 data-nosnippet>134</a>        + HasStructure&lt;Structure = S&gt;
+<a href=#135 id=135 data-nosnippet>135</a>        + TensorStructure
+<a href=#136 id=136 data-nosnippet>136</a>        + Clone
+<a href=#137 id=137 data-nosnippet>137</a>        + ScalarTensor
+<a href=#138 id=138 data-nosnippet>138</a>        + ApplyPendingIndexPermutation&lt;Output = T&gt;
+<a href=#139 id=139 data-nosnippet>139</a>        + Ref
+<a href=#140 id=140 data-nosnippet>140</a>        + FastTensorSum
+<a href=#141 id=141 data-nosnippet>141</a>        + ScalarMul&lt;Sc, Output = T&gt;
+<a href=#142 id=142 data-nosnippet>142</a>        + <span class="kw">for</span>&lt;<span class="lifetime">'a</span>&gt; AddAssign&lt;&lt;T <span class="kw">as </span>Ref&gt;::Ref&lt;<span class="lifetime">'a</span>&gt;&gt;,
+<a href=#143 id=143 data-nosnippet>143</a>    Sc: <span class="kw">for</span>&lt;<span class="lifetime">'r</span>&gt; TryFrom&lt;AtomView&lt;<span class="lifetime">'r</span>&gt;&gt; + TryFrom&lt;Atom&gt; + Clone + Into&lt;T::Scalar&gt;,
+<a href=#144 id=144 data-nosnippet>144</a>    TensorNetworkError&lt;K, Symbol&gt;: From&lt;&lt;Sc <span class="kw">as </span>TryFrom&lt;Atom&gt;&gt;::Error&gt;,
+<a href=#145 id=145 data-nosnippet>145</a>    <span class="kw">for</span>&lt;<span class="lifetime">'r</span>&gt; TensorNetworkError&lt;K, Symbol&gt;: From&lt;&lt;Sc <span class="kw">as </span>TryFrom&lt;AtomView&lt;<span class="lifetime">'r</span>&gt;&gt;&gt;::Error&gt;,
+<a href=#146 id=146 data-nosnippet>146</a>    K: Display + Debug + Clone,
+<a href=#147 id=147 data-nosnippet>147</a>    Aind: <span class="kw">crate</span>::structure::slot::AbsInd
+<a href=#148 id=148 data-nosnippet>148</a>        + <span class="kw">crate</span>::structure::slot::DummyAind
+<a href=#149 id=149 data-nosnippet>149</a>        + <span class="kw">crate</span>::structure::slot::ParseableAind,
+<a href=#150 id=150 data-nosnippet>150</a>    Lib: TensorLibraryFor&lt;S, T, Key = K&gt; + Sync,
+<a href=#151 id=151 data-nosnippet>151</a>    FunLib: FunctionLibrary&lt;T, Sc, Key = Symbol&gt;,
+<a href=#152 id=152 data-nosnippet>152</a>    NetworkStore&lt;T, Sc&gt;: ExecuteOp&lt;FunLib, Lib, K, Symbol, Aind, Tensor = T, Scalar = Sc&gt;,
+<a href=#153 id=153 data-nosnippet>153</a>    MinIntermediateCost: ContractionStrategy&lt;NetworkStore&lt;T, Sc&gt;, Lib, K, Symbol, Aind&gt;,
+<a href=#154 id=154 data-nosnippet>154</a>{
+<a href=#155 id=155 data-nosnippet>155</a>    <span class="kw">type </span>Admission = ();
+<a href=#156 id=156 data-nosnippet>156</a>
+<a href=#157 id=157 data-nosnippet>157</a>    <span class="kw">fn </span>tensor_from_leaf(
+<a href=#158 id=158 data-nosnippet>158</a>        _expression: AtomOrView&lt;<span class="lifetime">'src</span>&gt;,
+<a href=#159 id=159 data-nosnippet>159</a>        structure: Canonicalized&lt;S&gt;,
+<a href=#160 id=160 data-nosnippet>160</a>        _admission: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="self">Self</span>::Admission&gt;,
+<a href=#161 id=161 data-nosnippet>161</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;<span class="self">Self</span>&gt;, TensorNetworkError&lt;K, Symbol&gt;&gt; {
+<a href=#162 id=162 data-nosnippet>162</a>        <span class="kw">let </span>(canonical, layout) = structure.into_parts();
+<a href=#163 id=163 data-nosnippet>163</a>        <span class="kw">let </span>tensor = canonical.to_shell().concretize_logical(<span class="kw-2">&amp;</span>layout)<span class="question-mark">?</span>;
+<a href=#164 id=164 data-nosnippet>164</a>        <span class="prelude-val">Ok</span>(Canonicalized::from_parts(tensor, layout))
+<a href=#165 id=165 data-nosnippet>165</a>    }
+<a href=#166 id=166 data-nosnippet>166</a>
+<a href=#167 id=167 data-nosnippet>167</a>    <span class="kw">fn </span>tensor_from_expression(
+<a href=#168 id=168 data-nosnippet>168</a>        expression: AtomOrView&lt;<span class="lifetime">'src</span>&gt;,
+<a href=#169 id=169 data-nosnippet>169</a>        _structure: Canonicalized&lt;S&gt;,
+<a href=#170 id=170 data-nosnippet>170</a>        tensor_library: <span class="kw-2">&amp;</span>Lib,
+<a href=#171 id=171 data-nosnippet>171</a>        function_library: <span class="kw-2">&amp;</span>FunLib,
+<a href=#172 id=172 data-nosnippet>172</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
+<a href=#173 id=173 data-nosnippet>173</a>        _admission: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="self">Self</span>::Admission&gt;,
+<a href=#174 id=174 data-nosnippet>174</a>        leaf_interfaces: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>LeafInterfaceCache&gt;,
+<a href=#175 id=175 data-nosnippet>175</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Canonicalized&lt;<span class="self">Self</span>&gt;, TensorNetworkError&lt;K, Symbol&gt;&gt;
+<a href=#176 id=176 data-nosnippet>176</a>    <span class="kw">where
+<a href=#177 id=177 data-nosnippet>177</a>        </span>K: Display,
+<a href=#178 id=178 data-nosnippet>178</a>        Symbol: Display,
+<a href=#179 id=179 data-nosnippet>179</a>    {
+<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">let </span><span class="kw-2">mut </span>expanded_settings = settings.clone();
+<a href=#181 id=181 data-nosnippet>181</a>        expanded_settings.shorthand_parsing = ShorthandParsing::expand_all();
+<a href=#182 id=182 data-nosnippet>182</a>        expanded_settings.depth_limit = <span class="prelude-val">None</span>;
+<a href=#183 id=183 data-nosnippet>183</a>
+<a href=#184 id=184 data-nosnippet>184</a>        <span class="kw">let </span><span class="kw-2">mut </span>network = <span class="kw">if let </span><span class="prelude-val">Some</span>(leaf_interfaces) = leaf_interfaces {
+<a href=#185 id=185 data-nosnippet>185</a>            Network::&lt;NetworkStore&lt;T, Sc&gt;, K, Symbol, Aind&gt;::try_from_admitted_view_with_function_library::&lt;S, Lib, FunLib&gt;(
+<a href=#186 id=186 data-nosnippet>186</a>                expression.as_view(), tensor_library, function_library, <span class="kw-2">&amp;</span>expanded_settings,
+<a href=#187 id=187 data-nosnippet>187</a>                leaf_interfaces.clone(), <span class="prelude-val">None</span>,
+<a href=#188 id=188 data-nosnippet>188</a>            )<span class="question-mark">?
+<a href=#189 id=189 data-nosnippet>189</a>        </span>} <span class="kw">else </span>{
+<a href=#190 id=190 data-nosnippet>190</a>            Network::&lt;NetworkStore&lt;T, Sc&gt;, K, Symbol, Aind&gt;::try_from_view_with_function_library::&lt;
+<a href=#191 id=191 data-nosnippet>191</a>                S,
+<a href=#192 id=192 data-nosnippet>192</a>                Lib,
+<a href=#193 id=193 data-nosnippet>193</a>                FunLib,
+<a href=#194 id=194 data-nosnippet>194</a>            &gt;(
+<a href=#195 id=195 data-nosnippet>195</a>                expression.as_view(),
+<a href=#196 id=196 data-nosnippet>196</a>                tensor_library,
+<a href=#197 id=197 data-nosnippet>197</a>                function_library,
+<a href=#198 id=198 data-nosnippet>198</a>                <span class="kw-2">&amp;</span>expanded_settings,
+<a href=#199 id=199 data-nosnippet>199</a>            )<span class="question-mark">?
+<a href=#200 id=200 data-nosnippet>200</a>        </span>};
+<a href=#201 id=201 data-nosnippet>201</a>        network.execute::&lt;Sequential, MinIntermediateCost, Lib::LibraryTensor, Lib, FunLib&gt;(
+<a href=#202 id=202 data-nosnippet>202</a>            tensor_library,
+<a href=#203 id=203 data-nosnippet>203</a>            function_library,
+<a href=#204 id=204 data-nosnippet>204</a>        )<span class="question-mark">?</span>;
+<a href=#205 id=205 data-nosnippet>205</a>
+<a href=#206 id=206 data-nosnippet>206</a>        <span class="kw">let </span>tensor = <span class="kw">match </span>network.result_tensor(tensor_library)<span class="question-mark">? </span>{
+<a href=#207 id=207 data-nosnippet>207</a>            ExecutionResult::Val(tensor) =&gt; tensor.into_owned(),
+<a href=#208 id=208 data-nosnippet>208</a>            ExecutionResult::One =&gt; {
+<a href=#209 id=209 data-nosnippet>209</a>                <span class="kw">let </span>one: Sc = Atom::num(<span class="number">1</span>).as_view().try_into()<span class="question-mark">?</span>;
+<a href=#210 id=210 data-nosnippet>210</a>                T::new_scalar(one.into())
+<a href=#211 id=211 data-nosnippet>211</a>            }
+<a href=#212 id=212 data-nosnippet>212</a>            ExecutionResult::Zero =&gt; {
+<a href=#213 id=213 data-nosnippet>213</a>                <span class="kw">let </span>zero: Sc = Atom::num(<span class="number">0</span>).as_view().try_into()<span class="question-mark">?</span>;
+<a href=#214 id=214 data-nosnippet>214</a>                T::new_scalar(zero.into())
+<a href=#215 id=215 data-nosnippet>215</a>            }
+<a href=#216 id=216 data-nosnippet>216</a>        };
+<a href=#217 id=217 data-nosnippet>217</a>        <span class="comment">// Execution has already applied logical permutations and contracted
+<a href=#218 id=218 data-nosnippet>218</a>        // internal ports. Its stored coordinate order is the interface to sew.
+<a href=#219 id=219 data-nosnippet>219</a>        </span><span class="prelude-val">Ok</span>(Canonicalized::identity(tensor))
+<a href=#220 id=220 data-nosnippet>220</a>    }
+<a href=#221 id=221 data-nosnippet>221</a>}
+<a href=#222 id=222 data-nosnippet>222</a>
+<a href=#223 id=223 data-nosnippet>223</a><span class="attr">#[cfg(test)]
+<a href=#224 id=224 data-nosnippet>224</a></span><span class="kw">mod </span>tests {
+<a href=#225 id=225 data-nosnippet>225</a>    <span class="kw">use </span>symbolica::{
+<a href=#226 id=226 data-nosnippet>226</a>        atom::{Atom, AtomCore, Symbol},
+<a href=#227 id=227 data-nosnippet>227</a>        function, symbol,
+<a href=#228 id=228 data-nosnippet>228</a>    };
+<a href=#229 id=229 data-nosnippet>229</a>
+<a href=#230 id=230 data-nosnippet>230</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#231 id=231 data-nosnippet>231</a>    <span class="kw">use crate</span>::{
+<a href=#232 id=232 data-nosnippet>232</a>        network::library::{DummyKey, DummyLibrary, panicing::ErroringLibrary},
+<a href=#233 id=233 data-nosnippet>233</a>        structure::{
+<a href=#234 id=234 data-nosnippet>234</a>            HasStructure, NamedStructure,
+<a href=#235 id=235 data-nosnippet>235</a>            abstract_index::AbstractIndex,
+<a href=#236 id=236 data-nosnippet>236</a>            representation::{LibraryRep, Minkowski, RepName},
+<a href=#237 id=237 data-nosnippet>237</a>            slot::IsAbstractSlot,
+<a href=#238 id=238 data-nosnippet>238</a>        },
+<a href=#239 id=239 data-nosnippet>239</a>        tensor_symbol,
+<a href=#240 id=240 data-nosnippet>240</a>        tensors::parametric::ParamTensor,
+<a href=#241 id=241 data-nosnippet>241</a>    };
+<a href=#242 id=242 data-nosnippet>242</a>
+<a href=#243 id=243 data-nosnippet>243</a>    <span class="attr">#[test]
+<a href=#244 id=244 data-nosnippet>244</a>    </span><span class="kw">fn </span>param_tensor_from_expression_uses_inferred_structure() {
+<a href=#245 id=245 data-nosnippet>245</a>        <span class="kw">type </span>Structure = NamedStructure&lt;Symbol, Vec&lt;Atom&gt;, LibraryRep, AbstractIndex&gt;;
+<a href=#246 id=246 data-nosnippet>246</a>
+<a href=#247 id=247 data-nosnippet>247</a>        <span class="kw">let </span>rep = Minkowski {}.new_rep(<span class="number">4</span>);
+<a href=#248 id=248 data-nosnippet>248</a>        <span class="kw">let </span>slot = rep.slot(AbstractIndex::from(<span class="number">1</span>));
+<a href=#249 id=249 data-nosnippet>249</a>        <span class="kw">let </span>structure: Canonicalized&lt;Structure&gt; =
+<a href=#250 id=250 data-nosnippet>250</a>            NamedStructure::from_iter([slot], <span class="macro">symbol!</span>(<span class="string">"f"</span>), <span class="prelude-val">None</span>::&lt;Vec&lt;Atom&gt;&gt;);
+<a href=#251 id=251 data-nosnippet>251</a>        <span class="kw">let </span>expression = <span class="macro">function!</span>(
+<a href=#252 id=252 data-nosnippet>252</a>            <span class="macro">tensor_symbol!</span>(param_tensor_inferred_structure_opaque),
+<a href=#253 id=253 data-nosnippet>253</a>            slot.to_atom()
+<a href=#254 id=254 data-nosnippet>254</a>        );
+<a href=#255 id=255 data-nosnippet>255</a>        <span class="kw">type </span>TensorLib = DummyLibrary&lt;ParamTensor&lt;Structure&gt;, DummyKey&gt;;
+<a href=#256 id=256 data-nosnippet>256</a>        <span class="kw">type </span>FunLib = ErroringLibrary&lt;Symbol&gt;;
+<a href=#257 id=257 data-nosnippet>257</a>        <span class="kw">let </span>tensor = &lt;ParamTensor&lt;Structure&gt; <span class="kw">as </span>TensorFromExpression&lt;
+<a href=#258 id=258 data-nosnippet>258</a>            <span class="lifetime">'_</span>,
+<a href=#259 id=259 data-nosnippet>259</a>            Structure,
+<a href=#260 id=260 data-nosnippet>260</a>            Atom,
+<a href=#261 id=261 data-nosnippet>261</a>            DummyKey,
+<a href=#262 id=262 data-nosnippet>262</a>            Symbol,
+<a href=#263 id=263 data-nosnippet>263</a>            AbstractIndex,
+<a href=#264 id=264 data-nosnippet>264</a>            TensorLib,
+<a href=#265 id=265 data-nosnippet>265</a>            FunLib,
+<a href=#266 id=266 data-nosnippet>266</a>        &gt;&gt;::tensor_from_expression(
+<a href=#267 id=267 data-nosnippet>267</a>            expression.as_view().into(),
+<a href=#268 id=268 data-nosnippet>268</a>            structure,
+<a href=#269 id=269 data-nosnippet>269</a>            <span class="kw-2">&amp;</span>TensorLib::new(),
+<a href=#270 id=270 data-nosnippet>270</a>            <span class="kw-2">&amp;</span>FunLib::new(),
+<a href=#271 id=271 data-nosnippet>271</a>            <span class="kw-2">&amp;</span>ParseSettings::default(),
+<a href=#272 id=272 data-nosnippet>272</a>            <span class="prelude-val">None</span>,
+<a href=#273 id=273 data-nosnippet>273</a>            <span class="prelude-val">None</span>,
+<a href=#274 id=274 data-nosnippet>274</a>        )
+<a href=#275 id=275 data-nosnippet>275</a>        .unwrap();
+<a href=#276 id=276 data-nosnippet>276</a>
+<a href=#277 id=277 data-nosnippet>277</a>        <span class="macro">assert_eq!</span>(tensor.canonical().structure().order(), <span class="number">1</span>);
+<a href=#278 id=278 data-nosnippet>278</a>    }
+<a href=#279 id=279 data-nosnippet>279</a>
+<a href=#280 id=280 data-nosnippet>280</a>    <span class="attr">#[test]
+<a href=#281 id=281 data-nosnippet>281</a>    </span><span class="kw">fn </span>realized_opaque_chain_keeps_its_contracted_interface() {
+<a href=#282 id=282 data-nosnippet>282</a>        <span class="kw">type </span>Structure = NamedStructure&lt;Symbol, Vec&lt;Atom&gt;, LibraryRep, AbstractIndex&gt;;
+<a href=#283 id=283 data-nosnippet>283</a>        <span class="kw">type </span>Tensor = ParamTensor&lt;Structure&gt;;
+<a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">type </span>Net = Network&lt;NetworkStore&lt;Tensor, Atom&gt;, DummyKey, Symbol, AbstractIndex&gt;;
+<a href=#285 id=285 data-nosnippet>285</a>        <span class="kw">let </span>rep = Minkowski {}.new_rep(<span class="number">2</span>);
+<a href=#286 id=286 data-nosnippet>286</a>        <span class="kw">let </span>left = rep.slot::&lt;AbstractIndex, <span class="kw">_</span>&gt;(AbstractIndex::from(<span class="number">1</span>));
+<a href=#287 id=287 data-nosnippet>287</a>        <span class="kw">let </span>right = rep.slot::&lt;AbstractIndex, <span class="kw">_</span>&gt;(AbstractIndex::from(<span class="number">2</span>));
+<a href=#288 id=288 data-nosnippet>288</a>        <span class="kw">let </span>spectator = rep.slot::&lt;AbstractIndex, <span class="kw">_</span>&gt;(AbstractIndex::from(<span class="number">3</span>));
+<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">let </span>tags = <span class="kw">crate</span>::network::tags::SPENSO_TAG;
+<a href=#290 id=290 data-nosnippet>290</a>        <span class="kw">let </span>factor = <span class="macro">function!</span>(
+<a href=#291 id=291 data-nosnippet>291</a>            <span class="macro">tensor_symbol!</span>(realized_opaque_matrix),
+<a href=#292 id=292 data-nosnippet>292</a>            tags.chain_in,
+<a href=#293 id=293 data-nosnippet>293</a>            tags.chain_out,
+<a href=#294 id=294 data-nosnippet>294</a>            spectator.to_atom()
+<a href=#295 id=295 data-nosnippet>295</a>        );
+<a href=#296 id=296 data-nosnippet>296</a>        <span class="comment">// A weighted word may finish as a lazy ScaledTensor rather than a
+<a href=#297 id=297 data-nosnippet>297</a>        // LocalTensor. Eager realization must retain that scale too.
+<a href=#298 id=298 data-nosnippet>298</a>        </span><span class="kw">let </span>word = <span class="macro">crate::chain!</span>(left.to_atom(), right.to_atom(); [Atom::num(<span class="number">7</span>) * <span class="kw-2">&amp;</span>factor, factor]);
+<a href=#299 id=299 data-nosnippet>299</a>        <span class="kw">let </span>source = word
+<a href=#300 id=300 data-nosnippet>300</a>            * <span class="macro">function!</span>(<span class="macro">tensor_symbol!</span>(realized_opaque_left), left.to_atom())
+<a href=#301 id=301 data-nosnippet>301</a>            * <span class="macro">function!</span>(<span class="macro">tensor_symbol!</span>(realized_opaque_right), right.to_atom());
+<a href=#302 id=302 data-nosnippet>302</a>        <span class="kw">let </span>library = DummyLibrary::&lt;Tensor&gt;::new();
+<a href=#303 id=303 data-nosnippet>303</a>        <span class="kw">let </span>functions = ErroringLibrary::&lt;Symbol&gt;::new();
+<a href=#304 id=304 data-nosnippet>304</a>        <span class="kw">let </span><span class="kw-2">mut </span>results = Vec::new();
+<a href=#305 id=305 data-nosnippet>305</a>        <span class="kw">for </span>shorthand_parsing <span class="kw">in </span>[
+<a href=#306 id=306 data-nosnippet>306</a>            ShorthandParsing::expand_all(),
+<a href=#307 id=307 data-nosnippet>307</a>            ShorthandParsing::expand_schoonschip_only(),
+<a href=#308 id=308 data-nosnippet>308</a>            ShorthandParsing::Opaque,
+<a href=#309 id=309 data-nosnippet>309</a>        ] {
+<a href=#310 id=310 data-nosnippet>310</a>            <span class="kw">let </span><span class="kw-2">mut </span>network = Net::try_from_view::&lt;Structure, <span class="kw">_</span>&gt;(
+<a href=#311 id=311 data-nosnippet>311</a>                source.as_view(),
+<a href=#312 id=312 data-nosnippet>312</a>                <span class="kw-2">&amp;</span>library,
+<a href=#313 id=313 data-nosnippet>313</a>                <span class="kw-2">&amp;</span>ParseSettings {
+<a href=#314 id=314 data-nosnippet>314</a>                    shorthand_parsing,
+<a href=#315 id=315 data-nosnippet>315</a>                    ..Default::default()
+<a href=#316 id=316 data-nosnippet>316</a>                },
+<a href=#317 id=317 data-nosnippet>317</a>            )
+<a href=#318 id=318 data-nosnippet>318</a>            .unwrap();
+<a href=#319 id=319 data-nosnippet>319</a>            <span class="macro">assert!</span>(network.state.is_scalar());
+<a href=#320 id=320 data-nosnippet>320</a>            <span class="macro">assert!</span>(network.graph.dangling_indices().is_empty());
+<a href=#321 id=321 data-nosnippet>321</a>            network
+<a href=#322 id=322 data-nosnippet>322</a>                .execute::&lt;Sequential, MinIntermediateCost, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(<span class="kw-2">&amp;</span>library, <span class="kw-2">&amp;</span>functions)
+<a href=#323 id=323 data-nosnippet>323</a>                .unwrap();
+<a href=#324 id=324 data-nosnippet>324</a>            <span class="kw">let </span>scalar: Atom = network.result_scalar().unwrap().into();
+<a href=#325 id=325 data-nosnippet>325</a>            results.push(scalar);
+<a href=#326 id=326 data-nosnippet>326</a>        }
+<a href=#327 id=327 data-nosnippet>327</a>        <span class="macro">assert_ne!</span>(results[<span class="number">0</span>], Atom::Zero);
+<a href=#328 id=328 data-nosnippet>328</a>        <span class="comment">// Compare the finite two-dimensional component polynomial independently
+<a href=#329 id=329 data-nosnippet>329</a>        // of contraction schedule. Distinct vectors detect endpoint transposes.
+<a href=#330 id=330 data-nosnippet>330</a>        </span><span class="macro">assert_eq!</span>(results[<span class="number">0</span>].expand(), results[<span class="number">1</span>].expand());
+<a href=#331 id=331 data-nosnippet>331</a>        <span class="macro">assert_eq!</span>(results[<span class="number">0</span>].expand(), results[<span class="number">2</span>].expand());
+<a href=#332 id=332 data-nosnippet>332</a>    }
+<a href=#333 id=333 data-nosnippet>333</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

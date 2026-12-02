@@ -330,7 +330,7 @@
 <a href=#329 id=329 data-nosnippet>329</a>/// component leaves it untouched.  Final-integrand construction replaces the
 <a href=#330 id=330 data-nosnippet>330</a>/// tag by one before numerical compilation.
 <a href=#331 id=331 data-nosnippet>331</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">static </span>LOCAL_3D_MASS_SCOPE: LazyLock&lt;Symbol&gt; =
-<a href=#332 id=332 data-nosnippet>332</a>    LazyLock::new(|| <span class="macro">symbol!</span>(<span class="string">"gammalooprs::local_3d_mass_scope"</span>));
+<a href=#332 id=332 data-nosnippet>332</a>    LazyLock::new(|| <span class="macro">symbol!</span>(<span class="string">"gammalooprs::local_3d_mass_scope"</span>; Scalar));
 <a href=#333 id=333 data-nosnippet>333</a>
 <a href=#334 id=334 data-nosnippet>334</a><span class="doccomment">/// Apply one local-3D Taylor operation to a complete residue-map family.
 <a href=#335 id=335 data-nosnippet>335</a>/// Selectors remain outside the atoms. Newly attached factors share one
@@ -392,7 +392,7 @@
 <a href=#391 id=391 data-nosnippet>391</a>            file.tagged = %tagged.to_plain_string(),
 <a href=#392 id=392 data-nosnippet>392</a>            <span class="string">"Scoped a physical numerator mass before its Taylor operation"
 <a href=#393 id=393 data-nosnippet>393</a>        </span>);
-<a href=#394 id=394 data-nosnippet>394</a>        numerator = numerator.with_checked_expression(tagged)<span class="question-mark">?</span>;
+<a href=#394 id=394 data-nosnippet>394</a>        numerator = numerator.with_produced_expression(tagged)<span class="question-mark">?</span>;
 <a href=#395 id=395 data-nosnippet>395</a>    }
 <a href=#396 id=396 data-nosnippet>396</a>    <span class="comment">// Every local UV kernel starts from the vacuum-explicit reduced graph, including
 <a href=#397 id=397 data-nosnippet>397</a>    // thermal runs; the medium dependence lives in the unreduced observable.
@@ -923,7 +923,7 @@
 <a href=#922 id=922 data-nosnippet>922</a>                    lmb,
 <a href=#923 id=923 data-nosnippet>923</a>                    <span class="bool-val">false</span>,
 <a href=#924 id=924 data-nosnippet>924</a>                )<span class="question-mark">?</span>;
-<a href=#925 id=925 data-nosnippet>925</a>                <span class="prelude-val">Ok</span>(entry.rhs.with_checked_expression(rescaled)<span class="question-mark">?</span>)
+<a href=#925 id=925 data-nosnippet>925</a>                <span class="prelude-val">Ok</span>(entry.rhs.with_produced_expression(rescaled)<span class="question-mark">?</span>)
 <a href=#926 id=926 data-nosnippet>926</a>            })<span class="question-mark">?</span>;
 <a href=#927 id=927 data-nosnippet>927</a>        <span class="kw">let </span>endpoint = <span class="kw">match </span>deformation {
 <a href=#928 id=928 data-nosnippet>928</a>            Local3DDeformation::Ordinary =&gt; <span class="number">0</span>,

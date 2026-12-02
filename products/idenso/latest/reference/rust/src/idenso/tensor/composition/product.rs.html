@@ -2,8 +2,8 @@
 <nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">idenso/tensor/composition/</div>product.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Sorted metadata products, with expression assembly independent of index history.
 <a href=#2 id=2 data-nosnippet>2</a>
 <a href=#3 id=3 data-nosnippet>3</a></span><span class="kw">use super</span>::{ExplicitIndexOccurrences, PortPair, ProductPlan, TensorCompositionError};
-<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span><span class="kw">crate</span>::tensor::SymbolicTensor;
-<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span><span class="kw">crate</span>::tensor::composition;
+<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span><span class="kw">crate</span>::tensor::composition;
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span><span class="kw">crate</span>::tensor::{SymbolicTensor, TensorProofs};
 <a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>spenso::network::tags::SPENSO_TAG;
 <a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span>spenso::structure::abstract_index::AbstractIndex;
 <a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>spenso::structure::partial::{PartialIndex, PartialSlot, PartialStructure};
@@ -312,326 +312,399 @@
 <a href=#311 id=311 data-nosnippet>311</a>    </span><span class="kw">fn </span>named_product_expression(
 <a href=#312 id=312 data-nosnippet>312</a>        sources: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span><span class="self">Self</span>],
 <a href=#313 id=313 data-nosnippet>313</a>        steps: <span class="kw-2">&amp;</span>[NamedStep],
-<a href=#314 id=314 data-nosnippet>314</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Atom, TensorCompositionError&gt; {
-<a href=#315 id=315 data-nosnippet>315</a>        <span class="kw">let </span><span class="kw-2">mut </span>expression = Atom::one();
-<a href=#316 id=316 data-nosnippet>316</a>        <span class="kw">let </span><span class="kw-2">mut </span>pending = <span class="number">0</span>;
-<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">let </span><span class="kw-2">mut </span>rank = <span class="number">0</span>;
-<a href=#318 id=318 data-nosnippet>318</a>        <span class="kw">for </span>(factor, (source, step)) <span class="kw">in </span>sources.iter().zip(steps).enumerate() {
-<a href=#319 id=319 data-nosnippet>319</a>            <span class="kw">if </span>rank == <span class="number">1
-<a href=#320 id=320 data-nosnippet>320</a>                </span>&amp;&amp; source.rank() == <span class="number">1
-<a href=#321 id=321 data-nosnippet>321</a>                </span>&amp;&amp; step.contractions == <span class="number">1
-<a href=#322 id=322 data-nosnippet>322</a>                </span>&amp;&amp; <span class="macro">matches!</span>(source.expression.as_view(), AtomView::Fun(vector)
-<a href=#323 id=323 data-nosnippet>323</a>                    <span class="kw">if </span>vector.get_symbol().has_tag(<span class="kw-2">&amp;</span>SPENSO_TAG.rank1))
-<a href=#324 id=324 data-nosnippet>324</a>            {
-<a href=#325 id=325 data-nosnippet>325</a>                expression = Atom::mul_many(
-<a href=#326 id=326 data-nosnippet>326</a>                    iter::once(<span class="kw-2">&amp;</span>expression).chain(
-<a href=#327 id=327 data-nosnippet>327</a>                        sources[pending..factor]
-<a href=#328 id=328 data-nosnippet>328</a>                            .iter()
-<a href=#329 id=329 data-nosnippet>329</a>                            .map(|source| <span class="kw-2">&amp;</span>source.expression),
-<a href=#330 id=330 data-nosnippet>330</a>                    ),
-<a href=#331 id=331 data-nosnippet>331</a>                );
-<a href=#332 id=332 data-nosnippet>332</a>                pending = factor;
-<a href=#333 id=333 data-nosnippet>333</a>                <span class="kw">if </span><span class="macro">matches!</span>(expression.as_view(), AtomView::Fun(vector)
-<a href=#334 id=334 data-nosnippet>334</a>                    <span class="kw">if </span>vector.get_symbol().has_tag(<span class="kw-2">&amp;</span>SPENSO_TAG.rank1))
-<a href=#335 id=335 data-nosnippet>335</a>                {
-<a href=#336 id=336 data-nosnippet>336</a>                    expression = <span class="self">Self</span>::compact_dot_parts(
-<a href=#337 id=337 data-nosnippet>337</a>                        <span class="kw-2">&amp;</span>expression,
-<a href=#338 id=338 data-nosnippet>338</a>                        step.left_slot
-<a href=#339 id=339 data-nosnippet>339</a>                            .expect(<span class="string">"a selected contraction has a left port"</span>),
-<a href=#340 id=340 data-nosnippet>340</a>                        source,
-<a href=#341 id=341 data-nosnippet>341</a>                    )<span class="question-mark">?</span>;
-<a href=#342 id=342 data-nosnippet>342</a>                    pending += <span class="number">1</span>;
-<a href=#343 id=343 data-nosnippet>343</a>                }
-<a href=#344 id=344 data-nosnippet>344</a>            }
-<a href=#345 id=345 data-nosnippet>345</a>            rank = rank + source.rank() - <span class="number">2 </span>* step.contractions;
-<a href=#346 id=346 data-nosnippet>346</a>        }
-<a href=#347 id=347 data-nosnippet>347</a>        <span class="prelude-val">Ok</span>(Atom::mul_many(iter::once(<span class="kw-2">&amp;</span>expression).chain(
-<a href=#348 id=348 data-nosnippet>348</a>            sources[pending..].iter().map(|source| <span class="kw-2">&amp;</span>source.expression),
-<a href=#349 id=349 data-nosnippet>349</a>        )))
-<a href=#350 id=350 data-nosnippet>350</a>    }
-<a href=#351 id=351 data-nosnippet>351</a>
-<a href=#352 id=352 data-nosnippet>352</a>    <span class="doccomment">/// Multiply borrowed tensors, using one sorted metadata merge per named run.
-<a href=#353 id=353 data-nosnippet>353</a>    ///
-<a href=#354 id=354 data-nosnippet>354</a>    /// Inputs own complete public interfaces and scoped explicit-index histories.
-<a href=#355 id=355 data-nosnippet>355</a>    /// Named runs merge those borrowed streams without inspecting payloads for
-<a href=#356 id=356 data-nosnippet>356</a>    /// admission, reconstructing prefixes or sorting output. Duplicates in one
-<a href=#357 id=357 data-nosnippet>357</a>    /// factor remain separate ports; contractions join different factors. Open
-<a href=#358 id=358 data-nosnippet>358</a>    /// ports and channels use the existing multiplication operation. Expression
-<a href=#359 id=359 data-nosnippet>359</a>    /// assembly uses Symbolica arithmetic and the existing compact-dot owner.
-<a href=#360 id=360 data-nosnippet>360</a>    ///
-<a href=#361 id=361 data-nosnippet>361</a>    /// Empty input returns scalar one. A singleton receives canonical named-axis
-<a href=#362 id=362 data-nosnippet>362</a>    /// order, including the nominal ports of zero. Iteration stops at its first
-<a href=#363 id=363 data-nosnippet>363</a>    /// `None`, including for non-fused sources.
-<a href=#364 id=364 data-nosnippet>364</a>    ///
-<a href=#365 id=365 data-nosnippet>365</a>    /// # Errors
-<a href=#366 id=366 data-nosnippet>366</a>    ///
-<a href=#367 id=367 data-nosnippet>367</a>    /// Returns multiplication errors for newly ambiguous pairings, excessive
-<a href=#368 id=368 data-nosnippet>368</a>    /// explicit multiplicity or unsupported channel composition. Named errors are
-<a href=#369 id=369 data-nosnippet>369</a>    /// selected in global exact-key order. Ambiguity witnesses identify logical
-<a href=#370 id=370 data-nosnippet>370</a>    /// source ports flattened in factor order; no earliest-prefix error is promised.
-<a href=#371 id=371 data-nosnippet>371</a>    ///
-<a href=#372 id=372 data-nosnippet>372</a>    /// ```
-<a href=#373 id=373 data-nosnippet>373</a>    /// use idenso::tensor::SymbolicTensor;
-<a href=#374 id=374 data-nosnippet>374</a>    /// use symbolica::atom::Atom;
+<a href=#314 id=314 data-nosnippet>314</a>        generated: <span class="kw-2">&amp;</span>TensorProofs,
+<a href=#315 id=315 data-nosnippet>315</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Atom, TensorCompositionError&gt; {
+<a href=#316 id=316 data-nosnippet>316</a>        <span class="kw">let </span><span class="kw-2">mut </span>expression = Atom::one();
+<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">let </span><span class="kw-2">mut </span>pending = <span class="number">0</span>;
+<a href=#318 id=318 data-nosnippet>318</a>        <span class="kw">let </span><span class="kw-2">mut </span>rank = <span class="number">0</span>;
+<a href=#319 id=319 data-nosnippet>319</a>        <span class="kw">for </span>(factor, (source, step)) <span class="kw">in </span>sources.iter().zip(steps).enumerate() {
+<a href=#320 id=320 data-nosnippet>320</a>            <span class="kw">if </span>rank == <span class="number">1
+<a href=#321 id=321 data-nosnippet>321</a>                </span>&amp;&amp; source.rank() == <span class="number">1
+<a href=#322 id=322 data-nosnippet>322</a>                </span>&amp;&amp; step.contractions == <span class="number">1
+<a href=#323 id=323 data-nosnippet>323</a>                </span>&amp;&amp; <span class="macro">matches!</span>(source.expression.as_view(), AtomView::Fun(vector)
+<a href=#324 id=324 data-nosnippet>324</a>                    <span class="kw">if </span>vector.get_symbol().has_tag(<span class="kw-2">&amp;</span>SPENSO_TAG.rank1))
+<a href=#325 id=325 data-nosnippet>325</a>            {
+<a href=#326 id=326 data-nosnippet>326</a>                expression = Atom::mul_many(
+<a href=#327 id=327 data-nosnippet>327</a>                    iter::once(<span class="kw-2">&amp;</span>expression).chain(
+<a href=#328 id=328 data-nosnippet>328</a>                        sources[pending..factor]
+<a href=#329 id=329 data-nosnippet>329</a>                            .iter()
+<a href=#330 id=330 data-nosnippet>330</a>                            .map(|source| <span class="kw-2">&amp;</span>source.expression),
+<a href=#331 id=331 data-nosnippet>331</a>                    ),
+<a href=#332 id=332 data-nosnippet>332</a>                );
+<a href=#333 id=333 data-nosnippet>333</a>                pending = factor;
+<a href=#334 id=334 data-nosnippet>334</a>                <span class="kw">if </span><span class="macro">matches!</span>(expression.as_view(), AtomView::Fun(vector)
+<a href=#335 id=335 data-nosnippet>335</a>                    <span class="kw">if </span>vector.get_symbol().has_tag(<span class="kw-2">&amp;</span>SPENSO_TAG.rank1))
+<a href=#336 id=336 data-nosnippet>336</a>                {
+<a href=#337 id=337 data-nosnippet>337</a>                    expression = <span class="self">Self</span>::compact_dot_parts(
+<a href=#338 id=338 data-nosnippet>338</a>                        <span class="kw-2">&amp;</span>expression,
+<a href=#339 id=339 data-nosnippet>339</a>                        step.left_slot
+<a href=#340 id=340 data-nosnippet>340</a>                            .expect(<span class="string">"a selected contraction has a left port"</span>),
+<a href=#341 id=341 data-nosnippet>341</a>                        sources[..factor]
+<a href=#342 id=342 data-nosnippet>342</a>                            .iter()
+<a href=#343 id=343 data-nosnippet>343</a>                            .rev()
+<a href=#344 id=344 data-nosnippet>344</a>                            .find(|source| source.expression == expression)
+<a href=#345 id=345 data-nosnippet>345</a>                            .map(|source| <span class="kw-2">&amp;</span>source.proofs),
+<a href=#346 id=346 data-nosnippet>346</a>                        source,
+<a href=#347 id=347 data-nosnippet>347</a>                        generated,
+<a href=#348 id=348 data-nosnippet>348</a>                    )<span class="question-mark">?</span>;
+<a href=#349 id=349 data-nosnippet>349</a>                    pending += <span class="number">1</span>;
+<a href=#350 id=350 data-nosnippet>350</a>                }
+<a href=#351 id=351 data-nosnippet>351</a>            }
+<a href=#352 id=352 data-nosnippet>352</a>            rank = rank + source.rank() - <span class="number">2 </span>* step.contractions;
+<a href=#353 id=353 data-nosnippet>353</a>        }
+<a href=#354 id=354 data-nosnippet>354</a>        <span class="kw">if </span>pending == <span class="number">0 </span>{
+<a href=#355 id=355 data-nosnippet>355</a>            <span class="kw">if </span>sources.len() == <span class="number">1 </span>{
+<a href=#356 id=356 data-nosnippet>356</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(sources[<span class="number">0</span>].expression.clone());
+<a href=#357 id=357 data-nosnippet>357</a>            }
+<a href=#358 id=358 data-nosnippet>358</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(Atom::mul_many(
+<a href=#359 id=359 data-nosnippet>359</a>                sources.iter().map(|source| <span class="kw-2">&amp;</span>source.expression),
+<a href=#360 id=360 data-nosnippet>360</a>            ));
+<a href=#361 id=361 data-nosnippet>361</a>        }
+<a href=#362 id=362 data-nosnippet>362</a>        <span class="prelude-val">Ok</span>(Atom::mul_many(iter::once(<span class="kw-2">&amp;</span>expression).chain(
+<a href=#363 id=363 data-nosnippet>363</a>            sources[pending..].iter().map(|source| <span class="kw-2">&amp;</span>source.expression),
+<a href=#364 id=364 data-nosnippet>364</a>        )))
+<a href=#365 id=365 data-nosnippet>365</a>    }
+<a href=#366 id=366 data-nosnippet>366</a>
+<a href=#367 id=367 data-nosnippet>367</a>    <span class="doccomment">/// Multiply borrowed tensors, using one sorted metadata merge per named run.
+<a href=#368 id=368 data-nosnippet>368</a>    ///
+<a href=#369 id=369 data-nosnippet>369</a>    /// Inputs own complete public interfaces and scoped explicit-index histories.
+<a href=#370 id=370 data-nosnippet>370</a>    /// Named runs merge those borrowed streams without inspecting payloads for
+<a href=#371 id=371 data-nosnippet>371</a>    /// admission, reconstructing prefixes or sorting output. Duplicates in one
+<a href=#372 id=372 data-nosnippet>372</a>    /// factor remain separate ports; contractions join different factors. Open
+<a href=#373 id=373 data-nosnippet>373</a>    /// ports and channels use the existing multiplication operation. Expression
+<a href=#374 id=374 data-nosnippet>374</a>    /// assembly uses Symbolica arithmetic and the existing compact-dot owner.
 <a href=#375 id=375 data-nosnippet>375</a>    ///
-<a href=#376 id=376 data-nosnippet>376</a>    /// let factors = [SymbolicTensor::infer(Atom::num(2))?,
-<a href=#377 id=377 data-nosnippet>377</a>    ///                SymbolicTensor::infer(Atom::num(3))?];
-<a href=#378 id=378 data-nosnippet>378</a>    /// let product = SymbolicTensor::multiply_many(&amp;factors)?;
-<a href=#379 id=379 data-nosnippet>379</a>    /// assert_eq!(product.expression(), &amp;Atom::num(6));
-<a href=#380 id=380 data-nosnippet>380</a>    /// # Ok::&lt;_, Box&lt;dyn std::error::Error&gt;&gt;(())
-<a href=#381 id=381 data-nosnippet>381</a>    /// ```
-<a href=#382 id=382 data-nosnippet>382</a>    </span><span class="kw">pub fn </span>multiply_many&lt;<span class="lifetime">'a</span>&gt;(
-<a href=#383 id=383 data-nosnippet>383</a>        factors: <span class="kw">impl </span>IntoIterator&lt;Item = <span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">Self</span>&gt;,
-<a href=#384 id=384 data-nosnippet>384</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, TensorCompositionError&gt; {
-<a href=#385 id=385 data-nosnippet>385</a>        <span class="kw">let </span>factors = factors.into_iter().fuse().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#386 id=386 data-nosnippet>386</a>        <span class="kw">let </span><span class="kw-2">mut </span>product = <span class="self">Self</span>::from_validated_parts(
-<a href=#387 id=387 data-nosnippet>387</a>            Atom::one(),
-<a href=#388 id=388 data-nosnippet>388</a>            Canonicalized::identity(OrderedStructure::default()),
-<a href=#389 id=389 data-nosnippet>389</a>            Arc::new(ExplicitIndexOccurrences::default()),
-<a href=#390 id=390 data-nosnippet>390</a>        );
-<a href=#391 id=391 data-nosnippet>391</a>        <span class="kw">let </span><span class="kw-2">mut </span>position = <span class="number">0</span>;
-<a href=#392 id=392 data-nosnippet>392</a>        <span class="kw">while </span>position &lt; factors.len() {
-<a href=#393 id=393 data-nosnippet>393</a>            <span class="kw">if </span><span class="self">Self</span>::interface_is_named(<span class="kw-2">&amp;</span>product.structure)
-<a href=#394 id=394 data-nosnippet>394</a>                &amp;&amp; <span class="self">Self</span>::interface_is_named(<span class="kw-2">&amp;</span>factors[position].structure)
-<a href=#395 id=395 data-nosnippet>395</a>            {
-<a href=#396 id=396 data-nosnippet>396</a>                <span class="kw">let </span>start = position;
-<a href=#397 id=397 data-nosnippet>397</a>                position += <span class="number">1</span>;
-<a href=#398 id=398 data-nosnippet>398</a>                <span class="kw">while </span>position &lt; factors.len()
-<a href=#399 id=399 data-nosnippet>399</a>                    &amp;&amp; <span class="self">Self</span>::interface_is_named(<span class="kw-2">&amp;</span>factors[position].structure)
-<a href=#400 id=400 data-nosnippet>400</a>                {
-<a href=#401 id=401 data-nosnippet>401</a>                    position += <span class="number">1</span>;
-<a href=#402 id=402 data-nosnippet>402</a>                }
-<a href=#403 id=403 data-nosnippet>403</a>                <span class="kw">let </span>sources = iter::once(<span class="kw-2">&amp;</span>product)
-<a href=#404 id=404 data-nosnippet>404</a>                    .chain(factors[start..position].iter().copied())
-<a href=#405 id=405 data-nosnippet>405</a>                    .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#406 id=406 data-nosnippet>406</a>                <span class="kw">let </span>NamedProduct {
-<a href=#407 id=407 data-nosnippet>407</a>                    interface,
-<a href=#408 id=408 data-nosnippet>408</a>                    occurrences,
-<a href=#409 id=409 data-nosnippet>409</a>                    steps,
-<a href=#410 id=410 data-nosnippet>410</a>                } = ProductPlan::merge_named(<span class="kw-2">&amp;</span>sources)<span class="question-mark">?</span>;
-<a href=#411 id=411 data-nosnippet>411</a>                <span class="kw">let </span>expression = <span class="self">Self</span>::named_product_expression(<span class="kw-2">&amp;</span>sources, <span class="kw-2">&amp;</span>steps)<span class="question-mark">?</span>;
-<a href=#412 id=412 data-nosnippet>412</a>                product = <span class="self">Self</span>::from_validated_parts(expression, interface, Arc::new(occurrences));
-<a href=#413 id=413 data-nosnippet>413</a>            } <span class="kw">else </span>{
-<a href=#414 id=414 data-nosnippet>414</a>                product = product.multiply(factors[position])<span class="question-mark">?</span>;
-<a href=#415 id=415 data-nosnippet>415</a>                position += <span class="number">1</span>;
-<a href=#416 id=416 data-nosnippet>416</a>            }
-<a href=#417 id=417 data-nosnippet>417</a>        }
-<a href=#418 id=418 data-nosnippet>418</a>        <span class="prelude-val">Ok</span>(product)
-<a href=#419 id=419 data-nosnippet>419</a>    }
-<a href=#420 id=420 data-nosnippet>420</a>}
-<a href=#421 id=421 data-nosnippet>421</a>
-<a href=#422 id=422 data-nosnippet>422</a><span class="attr">#[cfg(test)]
-<a href=#423 id=423 data-nosnippet>423</a></span><span class="kw">mod </span>tests {
-<a href=#424 id=424 data-nosnippet>424</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#425 id=425 data-nosnippet>425</a>    <span class="kw">use </span><span class="kw">crate</span>::representations::ColorFundamental;
-<a href=#426 id=426 data-nosnippet>426</a>    <span class="kw">use </span><span class="kw">crate</span>::test_support;
-<a href=#427 id=427 data-nosnippet>427</a>    <span class="kw">use </span>spenso::structure::dimension::Dimension;
-<a href=#428 id=428 data-nosnippet>428</a>    <span class="kw">use </span>spenso::structure::partial::PartialStructureExt;
-<a href=#429 id=429 data-nosnippet>429</a>    <span class="kw">use </span>spenso::structure::representation::{ExtendibleReps, Representation};
-<a href=#430 id=430 data-nosnippet>430</a>    <span class="kw">use </span>symbolica::symbol;
-<a href=#431 id=431 data-nosnippet>431</a>
-<a href=#432 id=432 data-nosnippet>432</a>    <span class="kw">fn </span>rep() -&gt; Representation&lt;LibraryRep&gt; {
-<a href=#433 id=433 data-nosnippet>433</a>        ExtendibleReps::EUCLIDEAN.new_rep(<span class="number">4</span>).cast()
-<a href=#434 id=434 data-nosnippet>434</a>    }
-<a href=#435 id=435 data-nosnippet>435</a>
-<a href=#436 id=436 data-nosnippet>436</a>    <span class="kw">fn </span>admitted_zero(
-<a href=#437 id=437 data-nosnippet>437</a>        slots: <span class="kw">impl </span>IntoIterator&lt;Item = PartialSlot&gt;,
-<a href=#438 id=438 data-nosnippet>438</a>    ) -&gt; SymbolicTensor&lt;PartialStructure&gt; {
-<a href=#439 id=439 data-nosnippet>439</a>        <span class="kw">let </span>interface = PartialStructure::from_logical_slots(slots);
-<a href=#440 id=440 data-nosnippet>440</a>        <span class="kw">let </span>occurrences = ExplicitIndexOccurrences::from_interface(<span class="kw-2">&amp;</span>interface);
-<a href=#441 id=441 data-nosnippet>441</a>        occurrences.validate().unwrap();
-<a href=#442 id=442 data-nosnippet>442</a>        SymbolicTensor::from_validated_parts(Atom::Zero, interface, Arc::new(occurrences))
-<a href=#443 id=443 data-nosnippet>443</a>    }
-<a href=#444 id=444 data-nosnippet>444</a>
-<a href=#445 id=445 data-nosnippet>445</a>    <span class="attr">#[test]
-<a href=#446 id=446 data-nosnippet>446</a>    </span><span class="kw">fn </span>merge_keeps_same_factor_duplicates_and_only_contracts_different_factors() {
-<a href=#447 id=447 data-nosnippet>447</a>        test_support::test_initialize();
-<a href=#448 id=448 data-nosnippet>448</a>        <span class="kw">let </span>base: Representation&lt;LibraryRep&gt; = ColorFundamental {}.new_rep(<span class="number">3</span>).cast();
-<a href=#449 id=449 data-nosnippet>449</a>        <span class="kw">let </span>[i, j, k] = [<span class="number">99901</span>, <span class="number">99903</span>, <span class="number">99905</span>].map(AbstractIndex::Normal);
-<a href=#450 id=450 data-nosnippet>450</a>        <span class="kw">let </span>slot = |representation: Representation&lt;LibraryRep&gt;, index| {
-<a href=#451 id=451 data-nosnippet>451</a>            representation.slot(PartialIndex::Explicit(index))
-<a href=#452 id=452 data-nosnippet>452</a>        };
-<a href=#453 id=453 data-nosnippet>453</a>        <span class="kw">let </span>left = admitted_zero([
-<a href=#454 id=454 data-nosnippet>454</a>            slot(rep(), i),
-<a href=#455 id=455 data-nosnippet>455</a>            slot(rep(), i),
-<a href=#456 id=456 data-nosnippet>456</a>            slot(base, j),
-<a href=#457 id=457 data-nosnippet>457</a>            slot(base.dual(), j),
-<a href=#458 id=458 data-nosnippet>458</a>            slot(base.dual(), k),
-<a href=#459 id=459 data-nosnippet>459</a>        ]);
-<a href=#460 id=460 data-nosnippet>460</a>        <span class="kw">let </span>right = admitted_zero([slot(base, k)]);
-<a href=#461 id=461 data-nosnippet>461</a>        <span class="kw">let </span>merged = ProductPlan::merge_named(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>left, <span class="kw-2">&amp;</span>right]).unwrap();
-<a href=#462 id=462 data-nosnippet>462</a>        <span class="macro">assert_eq!</span>(merged.steps[<span class="number">0</span>].contractions, <span class="number">0</span>);
-<a href=#463 id=463 data-nosnippet>463</a>        <span class="macro">assert_eq!</span>(merged.steps[<span class="number">1</span>].contractions, <span class="number">1</span>);
-<a href=#464 id=464 data-nosnippet>464</a>        <span class="macro">assert_eq!</span>(merged.steps[<span class="number">1</span>].left_slot, <span class="prelude-val">Some</span>(slot(base.dual(), k)));
-<a href=#465 id=465 data-nosnippet>465</a>        <span class="macro">assert_eq!</span>(
-<a href=#466 id=466 data-nosnippet>466</a>            merged.interface.logical_slots(),
-<a href=#467 id=467 data-nosnippet>467</a>            [
-<a href=#468 id=468 data-nosnippet>468</a>                slot(rep(), i),
-<a href=#469 id=469 data-nosnippet>469</a>                slot(rep(), i),
-<a href=#470 id=470 data-nosnippet>470</a>                slot(base, j),
-<a href=#471 id=471 data-nosnippet>471</a>                slot(base.dual(), j)
-<a href=#472 id=472 data-nosnippet>472</a>            ]
-<a href=#473 id=473 data-nosnippet>473</a>        );
-<a href=#474 id=474 data-nosnippet>474</a>        <span class="kw">for </span>(representation, index) <span class="kw">in </span>[(rep(), i), (base, j), (base, k)] {
-<a href=#475 id=475 data-nosnippet>475</a>            <span class="macro">assert_eq!</span>(merged.occurrences.count(representation.slot(index)), <span class="number">2</span>);
-<a href=#476 id=476 data-nosnippet>476</a>        }
-<a href=#477 id=477 data-nosnippet>477</a>    }
+<a href=#376 id=376 data-nosnippet>376</a>    /// Empty input returns scalar one. A singleton receives canonical named-axis
+<a href=#377 id=377 data-nosnippet>377</a>    /// order, including the nominal ports of zero. Iteration stops at its first
+<a href=#378 id=378 data-nosnippet>378</a>    /// `None`, including for non-fused sources.
+<a href=#379 id=379 data-nosnippet>379</a>    ///
+<a href=#380 id=380 data-nosnippet>380</a>    /// # Errors
+<a href=#381 id=381 data-nosnippet>381</a>    ///
+<a href=#382 id=382 data-nosnippet>382</a>    /// Returns multiplication errors for newly ambiguous pairings, excessive
+<a href=#383 id=383 data-nosnippet>383</a>    /// explicit multiplicity or unsupported channel composition. Named errors are
+<a href=#384 id=384 data-nosnippet>384</a>    /// selected in global exact-key order. Ambiguity witnesses identify logical
+<a href=#385 id=385 data-nosnippet>385</a>    /// source ports flattened in factor order; no earliest-prefix error is promised.
+<a href=#386 id=386 data-nosnippet>386</a>    ///
+<a href=#387 id=387 data-nosnippet>387</a>    /// ```
+<a href=#388 id=388 data-nosnippet>388</a>    /// use idenso::tensor::SymbolicTensor;
+<a href=#389 id=389 data-nosnippet>389</a>    /// use symbolica::atom::Atom;
+<a href=#390 id=390 data-nosnippet>390</a>    ///
+<a href=#391 id=391 data-nosnippet>391</a>    /// let factors = [SymbolicTensor::infer(Atom::num(2))?,
+<a href=#392 id=392 data-nosnippet>392</a>    ///                SymbolicTensor::infer(Atom::num(3))?];
+<a href=#393 id=393 data-nosnippet>393</a>    /// let product = SymbolicTensor::multiply_many(&amp;factors)?;
+<a href=#394 id=394 data-nosnippet>394</a>    /// assert_eq!(product.expression(), &amp;Atom::num(6));
+<a href=#395 id=395 data-nosnippet>395</a>    /// # Ok::&lt;_, Box&lt;dyn std::error::Error&gt;&gt;(())
+<a href=#396 id=396 data-nosnippet>396</a>    /// ```
+<a href=#397 id=397 data-nosnippet>397</a>    </span><span class="kw">pub fn </span>multiply_many&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#398 id=398 data-nosnippet>398</a>        factors: <span class="kw">impl </span>IntoIterator&lt;Item = <span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">Self</span>&gt;,
+<a href=#399 id=399 data-nosnippet>399</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, TensorCompositionError&gt; {
+<a href=#400 id=400 data-nosnippet>400</a>        <span class="kw">let </span>factors = factors
+<a href=#401 id=401 data-nosnippet>401</a>            .into_iter()
+<a href=#402 id=402 data-nosnippet>402</a>            .fuse()
+<a href=#403 id=403 data-nosnippet>403</a>            .filter(|factor| {
+<a href=#404 id=404 data-nosnippet>404</a>                !(factor.is_scalar()
+<a href=#405 id=405 data-nosnippet>405</a>                    &amp;&amp; factor.expression == Atom::one()
+<a href=#406 id=406 data-nosnippet>406</a>                    &amp;&amp; factor
+<a href=#407 id=407 data-nosnippet>407</a>                        .proofs
+<a href=#408 id=408 data-nosnippet>408</a>                        .occurrences
+<a href=#409 id=409 data-nosnippet>409</a>                        .get()
+<a href=#410 id=410 data-nosnippet>410</a>                        .is_some_and(|occurrences| occurrences.is_empty())
+<a href=#411 id=411 data-nosnippet>411</a>                    &amp;&amp; !factor.proofs.leaf_interfaces.is_present())
+<a href=#412 id=412 data-nosnippet>412</a>            })
+<a href=#413 id=413 data-nosnippet>413</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#414 id=414 data-nosnippet>414</a>        <span class="kw">let </span><span class="kw-2">mut </span>product = <span class="self">Self</span>::from_validated_parts(
+<a href=#415 id=415 data-nosnippet>415</a>            Atom::one(),
+<a href=#416 id=416 data-nosnippet>416</a>            Canonicalized::identity(OrderedStructure::default()),
+<a href=#417 id=417 data-nosnippet>417</a>            Arc::new(ExplicitIndexOccurrences::default()),
+<a href=#418 id=418 data-nosnippet>418</a>        );
+<a href=#419 id=419 data-nosnippet>419</a>        <span class="kw">let </span><span class="kw-2">mut </span>position = <span class="number">0</span>;
+<a href=#420 id=420 data-nosnippet>420</a>        <span class="kw">while </span>position &lt; factors.len() {
+<a href=#421 id=421 data-nosnippet>421</a>            <span class="kw">if </span><span class="self">Self</span>::interface_is_named(<span class="kw-2">&amp;</span>product.structure)
+<a href=#422 id=422 data-nosnippet>422</a>                &amp;&amp; <span class="self">Self</span>::interface_is_named(<span class="kw-2">&amp;</span>factors[position].structure)
+<a href=#423 id=423 data-nosnippet>423</a>            {
+<a href=#424 id=424 data-nosnippet>424</a>                <span class="kw">let </span>start = position;
+<a href=#425 id=425 data-nosnippet>425</a>                position += <span class="number">1</span>;
+<a href=#426 id=426 data-nosnippet>426</a>                <span class="kw">while </span>position &lt; factors.len()
+<a href=#427 id=427 data-nosnippet>427</a>                    &amp;&amp; <span class="self">Self</span>::interface_is_named(<span class="kw-2">&amp;</span>factors[position].structure)
+<a href=#428 id=428 data-nosnippet>428</a>                {
+<a href=#429 id=429 data-nosnippet>429</a>                    position += <span class="number">1</span>;
+<a href=#430 id=430 data-nosnippet>430</a>                }
+<a href=#431 id=431 data-nosnippet>431</a>                <span class="kw">let </span>product_is_unit = product.is_scalar()
+<a href=#432 id=432 data-nosnippet>432</a>                    &amp;&amp; product.expression == Atom::one()
+<a href=#433 id=433 data-nosnippet>433</a>                    &amp;&amp; product
+<a href=#434 id=434 data-nosnippet>434</a>                        .proofs
+<a href=#435 id=435 data-nosnippet>435</a>                        .occurrences
+<a href=#436 id=436 data-nosnippet>436</a>                        .get()
+<a href=#437 id=437 data-nosnippet>437</a>                        .is_some_and(|occurrences| occurrences.is_empty())
+<a href=#438 id=438 data-nosnippet>438</a>                    &amp;&amp; !product.proofs.leaf_interfaces.is_present();
+<a href=#439 id=439 data-nosnippet>439</a>                <span class="kw">let </span>sources = <span class="kw">if </span>product_is_unit {
+<a href=#440 id=440 data-nosnippet>440</a>                    factors[start..position].to_vec()
+<a href=#441 id=441 data-nosnippet>441</a>                } <span class="kw">else </span>{
+<a href=#442 id=442 data-nosnippet>442</a>                    iter::once(<span class="kw-2">&amp;</span>product)
+<a href=#443 id=443 data-nosnippet>443</a>                        .chain(factors[start..position].iter().copied())
+<a href=#444 id=444 data-nosnippet>444</a>                        .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;()
+<a href=#445 id=445 data-nosnippet>445</a>                };
+<a href=#446 id=446 data-nosnippet>446</a>                <span class="kw">let </span>NamedProduct {
+<a href=#447 id=447 data-nosnippet>447</a>                    interface,
+<a href=#448 id=448 data-nosnippet>448</a>                    occurrences,
+<a href=#449 id=449 data-nosnippet>449</a>                    steps,
+<a href=#450 id=450 data-nosnippet>450</a>                } = ProductPlan::merge_named(<span class="kw-2">&amp;</span>sources)<span class="question-mark">?</span>;
+<a href=#451 id=451 data-nosnippet>451</a>                <span class="kw">let </span>generated = TensorProofs::default();
+<a href=#452 id=452 data-nosnippet>452</a>                <span class="kw">let </span>expression = <span class="self">Self</span>::named_product_expression(<span class="kw-2">&amp;</span>sources, <span class="kw-2">&amp;</span>steps, <span class="kw-2">&amp;</span>generated)<span class="question-mark">?</span>;
+<a href=#453 id=453 data-nosnippet>453</a>                <span class="kw">let </span><span class="kw-2">mut </span>result =
+<a href=#454 id=454 data-nosnippet>454</a>                    <span class="self">Self</span>::from_validated_parts(expression, interface, Arc::new(occurrences));
+<a href=#455 id=455 data-nosnippet>455</a>                result.proofs.inherit_interfaces(
+<a href=#456 id=456 data-nosnippet>456</a>                    iter::once(<span class="kw-2">&amp;</span>generated).chain(sources.iter().map(|source| <span class="kw-2">&amp;</span>source.proofs)),
+<a href=#457 id=457 data-nosnippet>457</a>                );
+<a href=#458 id=458 data-nosnippet>458</a>                product = result;
+<a href=#459 id=459 data-nosnippet>459</a>            } <span class="kw">else </span>{
+<a href=#460 id=460 data-nosnippet>460</a>                product = product.multiply(factors[position])<span class="question-mark">?</span>;
+<a href=#461 id=461 data-nosnippet>461</a>                position += <span class="number">1</span>;
+<a href=#462 id=462 data-nosnippet>462</a>            }
+<a href=#463 id=463 data-nosnippet>463</a>        }
+<a href=#464 id=464 data-nosnippet>464</a>        <span class="prelude-val">Ok</span>(product)
+<a href=#465 id=465 data-nosnippet>465</a>    }
+<a href=#466 id=466 data-nosnippet>466</a>}
+<a href=#467 id=467 data-nosnippet>467</a>
+<a href=#468 id=468 data-nosnippet>468</a><span class="attr">#[cfg(test)]
+<a href=#469 id=469 data-nosnippet>469</a></span><span class="kw">mod </span>tests {
+<a href=#470 id=470 data-nosnippet>470</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#471 id=471 data-nosnippet>471</a>    <span class="kw">use </span><span class="kw">crate</span>::representations::ColorFundamental;
+<a href=#472 id=472 data-nosnippet>472</a>    <span class="kw">use </span><span class="kw">crate</span>::test_support;
+<a href=#473 id=473 data-nosnippet>473</a>    <span class="kw">use </span>spenso::mink;
+<a href=#474 id=474 data-nosnippet>474</a>    <span class="kw">use </span>spenso::structure::dimension::Dimension;
+<a href=#475 id=475 data-nosnippet>475</a>    <span class="kw">use </span>spenso::structure::partial::PartialStructureExt;
+<a href=#476 id=476 data-nosnippet>476</a>    <span class="kw">use </span>spenso::structure::representation::{ExtendibleReps, Representation};
+<a href=#477 id=477 data-nosnippet>477</a>    <span class="kw">use </span>symbolica::{function, symbol};
 <a href=#478 id=478 data-nosnippet>478</a>
-<a href=#479 id=479 data-nosnippet>479</a>    <span class="attr">#[test]
-<a href=#480 id=480 data-nosnippet>480</a>    </span><span class="kw">fn </span>merge_keeps_equal_orientation_ports_from_different_factors() {
-<a href=#481 id=481 data-nosnippet>481</a>        test_support::test_initialize();
-<a href=#482 id=482 data-nosnippet>482</a>        <span class="kw">let </span>base: Representation&lt;LibraryRep&gt; = ColorFundamental {}.new_rep(<span class="number">3</span>).cast();
-<a href=#483 id=483 data-nosnippet>483</a>        <span class="kw">let </span>index = AbstractIndex::Normal(<span class="number">99907</span>);
-<a href=#484 id=484 data-nosnippet>484</a>        <span class="kw">for </span>representation <span class="kw">in </span>[base, base.dual()] {
-<a href=#485 id=485 data-nosnippet>485</a>            <span class="kw">let </span>slot = representation.slot(PartialIndex::Explicit(index));
-<a href=#486 id=486 data-nosnippet>486</a>            <span class="kw">let </span>left = admitted_zero([slot]);
-<a href=#487 id=487 data-nosnippet>487</a>            <span class="kw">let </span>right = admitted_zero([slot]);
-<a href=#488 id=488 data-nosnippet>488</a>            <span class="kw">let </span>merged = ProductPlan::merge_named(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>left, <span class="kw-2">&amp;</span>right]).unwrap();
-<a href=#489 id=489 data-nosnippet>489</a>            <span class="macro">assert_eq!</span>(merged.interface.logical_slots(), [slot, slot]);
-<a href=#490 id=490 data-nosnippet>490</a>            <span class="macro">assert_eq!</span>(merged.steps[<span class="number">1</span>].contractions, <span class="number">0</span>);
-<a href=#491 id=491 data-nosnippet>491</a>            <span class="macro">assert_eq!</span>(merged.occurrences.count(base.slot(index)), <span class="number">2</span>);
-<a href=#492 id=492 data-nosnippet>492</a>        }
-<a href=#493 id=493 data-nosnippet>493</a>    }
-<a href=#494 id=494 data-nosnippet>494</a>
-<a href=#495 id=495 data-nosnippet>495</a>    <span class="attr">#[test]
-<a href=#496 id=496 data-nosnippet>496</a>    </span><span class="kw">fn </span>duplicate_partners_report_a_cross_factor_ambiguity_witness() {
-<a href=#497 id=497 data-nosnippet>497</a>        test_support::test_initialize();
-<a href=#498 id=498 data-nosnippet>498</a>        <span class="kw">let </span>slot = rep().slot(PartialIndex::Explicit(AbstractIndex::Normal(<span class="number">99909</span>)));
-<a href=#499 id=499 data-nosnippet>499</a>        <span class="kw">let </span>repeated = admitted_zero([slot, slot]);
-<a href=#500 id=500 data-nosnippet>500</a>        <span class="kw">let </span>single = admitted_zero([slot]);
-<a href=#501 id=501 data-nosnippet>501</a>        <span class="kw">for </span>sources <span class="kw">in </span>[[<span class="kw-2">&amp;</span>repeated, <span class="kw-2">&amp;</span>single], [<span class="kw-2">&amp;</span>single, <span class="kw-2">&amp;</span>repeated]] {
-<a href=#502 id=502 data-nosnippet>502</a>            <span class="kw">let </span><span class="prelude-val">Err</span>(TensorCompositionError::Ambiguous(pairs)) = ProductPlan::merge_named(<span class="kw-2">&amp;</span>sources)
-<a href=#503 id=503 data-nosnippet>503</a>            <span class="kw">else </span>{
-<a href=#504 id=504 data-nosnippet>504</a>                <span class="macro">panic!</span>(<span class="string">"two cross-factor partners must be ambiguous"</span>);
-<a href=#505 id=505 data-nosnippet>505</a>            };
-<a href=#506 id=506 data-nosnippet>506</a>            <span class="macro">assert_eq!</span>(pairs.len(), <span class="number">2</span>);
-<a href=#507 id=507 data-nosnippet>507</a>            <span class="macro">assert_eq!</span>(pairs[<span class="number">0</span>].left, pairs[<span class="number">1</span>].left);
-<a href=#508 id=508 data-nosnippet>508</a>            <span class="macro">assert_ne!</span>(pairs[<span class="number">0</span>].right, pairs[<span class="number">1</span>].right);
-<a href=#509 id=509 data-nosnippet>509</a>            <span class="kw">let </span>boundary = sources[<span class="number">0</span>].rank();
-<a href=#510 id=510 data-nosnippet>510</a>            <span class="macro">assert!</span>(pairs.iter().all(|pair| {
-<a href=#511 id=511 data-nosnippet>511</a>                (pair.left &lt; boundary &amp;&amp; pair.right &gt;= boundary)
-<a href=#512 id=512 data-nosnippet>512</a>                    || (pair.right &lt; boundary &amp;&amp; pair.left &gt;= boundary)
-<a href=#513 id=513 data-nosnippet>513</a>            }));
-<a href=#514 id=514 data-nosnippet>514</a>        }
-<a href=#515 id=515 data-nosnippet>515</a>    }
-<a href=#516 id=516 data-nosnippet>516</a>
-<a href=#517 id=517 data-nosnippet>517</a>    <span class="attr">#[test]
-<a href=#518 id=518 data-nosnippet>518</a>    </span><span class="kw">fn </span>history_preserves_first_orientation_independent_bounds_scopes_and_selected_pair() {
-<a href=#519 id=519 data-nosnippet>519</a>        test_support::test_initialize();
-<a href=#520 id=520 data-nosnippet>520</a>        <span class="kw">let </span>base: Representation&lt;LibraryRep&gt; = ColorFundamental {}.new_rep(<span class="number">3</span>).cast();
-<a href=#521 id=521 data-nosnippet>521</a>        <span class="kw">let </span>index = AbstractIndex::Normal(<span class="number">99911</span>);
-<a href=#522 id=522 data-nosnippet>522</a>        <span class="kw">let </span>scoped = index.scoped(<span class="macro">symbol!</span>(<span class="string">"sorted_product_history_scope"</span>));
-<a href=#523 id=523 data-nosnippet>523</a>        <span class="kw">let </span>symbolic = Representation {
-<a href=#524 id=524 data-nosnippet>524</a>            rep: base.rep,
-<a href=#525 id=525 data-nosnippet>525</a>            dim: Dimension::Symbolic(<span class="macro">symbol!</span>(<span class="string">"sorted_product_history_dimension"</span>).into()),
-<a href=#526 id=526 data-nosnippet>526</a>        };
-<a href=#527 id=527 data-nosnippet>527</a>        <span class="kw">let </span><span class="kw-2">mut </span>alternatives = ExplicitIndexOccurrences::default();
-<a href=#528 id=528 data-nosnippet>528</a>        alternatives.add_oriented(base.dual().slot(index), <span class="number">1</span>, <span class="number">1</span>, <span class="number">1</span>);
-<a href=#529 id=529 data-nosnippet>529</a>        alternatives.add(symbolic.slot(index), <span class="number">1</span>);
-<a href=#530 id=530 data-nosnippet>530</a>        alternatives.selected_pair = <span class="bool-val">true</span>;
-<a href=#531 id=531 data-nosnippet>531</a>        <span class="kw">let </span><span class="kw-2">mut </span>fundamental = ExplicitIndexOccurrences::default();
-<a href=#532 id=532 data-nosnippet>532</a>        fundamental.add(base.slot(index), <span class="number">1</span>);
-<a href=#533 id=533 data-nosnippet>533</a>        fundamental.add(base.slot(scoped), <span class="number">1</span>);
-<a href=#534 id=534 data-nosnippet>534</a>        <span class="kw">let </span>left = SymbolicTensor::from_validated_parts(
-<a href=#535 id=535 data-nosnippet>535</a>            Atom::Zero,
-<a href=#536 id=536 data-nosnippet>536</a>            Canonicalized::identity(OrderedStructure::default()),
-<a href=#537 id=537 data-nosnippet>537</a>            Arc::new(alternatives),
-<a href=#538 id=538 data-nosnippet>538</a>        );
-<a href=#539 id=539 data-nosnippet>539</a>        <span class="kw">let </span>right = SymbolicTensor::from_validated_parts(
-<a href=#540 id=540 data-nosnippet>540</a>            Atom::Zero,
-<a href=#541 id=541 data-nosnippet>541</a>            Canonicalized::identity(OrderedStructure::default()),
-<a href=#542 id=542 data-nosnippet>542</a>            Arc::new(fundamental),
-<a href=#543 id=543 data-nosnippet>543</a>        );
-<a href=#544 id=544 data-nosnippet>544</a>        <span class="kw">for </span>(sources, representative) <span class="kw">in </span>[
-<a href=#545 id=545 data-nosnippet>545</a>            ([<span class="kw-2">&amp;</span>left, <span class="kw-2">&amp;</span>right], base.dual().slot(index)),
-<a href=#546 id=546 data-nosnippet>546</a>            ([<span class="kw-2">&amp;</span>right, <span class="kw-2">&amp;</span>left], base.slot(index)),
-<a href=#547 id=547 data-nosnippet>547</a>        ] {
-<a href=#548 id=548 data-nosnippet>548</a>            <span class="kw">let </span>merged = ProductPlan::merge_named(<span class="kw-2">&amp;</span>sources).unwrap();
-<a href=#549 id=549 data-nosnippet>549</a>            <span class="macro">assert!</span>(merged.interface.logical_slots().is_empty());
-<a href=#550 id=550 data-nosnippet>550</a>            <span class="macro">assert!</span>(merged.occurrences.selected_pair);
-<a href=#551 id=551 data-nosnippet>551</a>            <span class="macro">assert_eq!</span>(merged.occurrences.entries().count(), <span class="number">3</span>);
-<a href=#552 id=552 data-nosnippet>552</a>            <span class="macro">assert_eq!</span>(merged.occurrences.count(symbolic.slot(index)), <span class="number">1</span>);
-<a href=#553 id=553 data-nosnippet>553</a>            <span class="macro">assert_eq!</span>(merged.occurrences.count(base.slot(scoped)), <span class="number">1</span>);
-<a href=#554 id=554 data-nosnippet>554</a>            <span class="macro">assert!</span>(
-<a href=#555 id=555 data-nosnippet>555</a>                merged
-<a href=#556 id=556 data-nosnippet>556</a>                    .occurrences
-<a href=#557 id=557 data-nosnippet>557</a>                    .oriented_entries()
-<a href=#558 id=558 data-nosnippet>558</a>                    .any(|entry| { entry == (representative, <span class="number">2</span>, <span class="number">2</span>, <span class="number">1</span>) })
-<a href=#559 id=559 data-nosnippet>559</a>            );
-<a href=#560 id=560 data-nosnippet>560</a>        }
-<a href=#561 id=561 data-nosnippet>561</a>    }
-<a href=#562 id=562 data-nosnippet>562</a>
-<a href=#563 id=563 data-nosnippet>563</a>    <span class="attr">#[test]
-<a href=#564 id=564 data-nosnippet>564</a>    </span><span class="kw">fn </span>hidden_history_collisions_follow_global_key_order() {
-<a href=#565 id=565 data-nosnippet>565</a>        test_support::test_initialize();
-<a href=#566 id=566 data-nosnippet>566</a>        <span class="kw">let </span>[low, high] = [<span class="number">99913</span>, <span class="number">99915</span>].map(AbstractIndex::Normal);
-<a href=#567 id=567 data-nosnippet>567</a>        <span class="kw">let </span>hidden = |index, count| {
-<a href=#568 id=568 data-nosnippet>568</a>            <span class="kw">let </span><span class="kw-2">mut </span>history = ExplicitIndexOccurrences::default();
-<a href=#569 id=569 data-nosnippet>569</a>            history.add(rep().slot(index), count);
-<a href=#570 id=570 data-nosnippet>570</a>            SymbolicTensor::from_validated_parts(
-<a href=#571 id=571 data-nosnippet>571</a>                Atom::Zero,
-<a href=#572 id=572 data-nosnippet>572</a>                Canonicalized::identity(OrderedStructure::default()),
-<a href=#573 id=573 data-nosnippet>573</a>                Arc::new(history),
-<a href=#574 id=574 data-nosnippet>574</a>            )
-<a href=#575 id=575 data-nosnippet>575</a>        };
-<a href=#576 id=576 data-nosnippet>576</a>        <span class="kw">let </span>first = hidden(high, <span class="number">2</span>);
-<a href=#577 id=577 data-nosnippet>577</a>        <span class="kw">let </span>second = hidden(high, <span class="number">1</span>);
-<a href=#578 id=578 data-nosnippet>578</a>        <span class="kw">let </span>third = hidden(low, <span class="number">2</span>);
-<a href=#579 id=579 data-nosnippet>579</a>        <span class="kw">let </span>fourth = hidden(low, <span class="number">1</span>);
-<a href=#580 id=580 data-nosnippet>580</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#581 id=581 data-nosnippet>581</a>            ProductPlan::merge_named(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>first, <span class="kw-2">&amp;</span>second, <span class="kw-2">&amp;</span>third, <span class="kw-2">&amp;</span>fourth]),
-<a href=#582 id=582 data-nosnippet>582</a>            <span class="prelude-val">Err</span>(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: <span class="number">3 </span>})
-<a href=#583 id=583 data-nosnippet>583</a>                <span class="kw">if </span>index == low
-<a href=#584 id=584 data-nosnippet>584</a>        ));
-<a href=#585 id=585 data-nosnippet>585</a>    }
-<a href=#586 id=586 data-nosnippet>586</a>
-<a href=#587 id=587 data-nosnippet>587</a>    <span class="attr">#[test]
-<a href=#588 id=588 data-nosnippet>588</a>    </span><span class="kw">fn </span>sorted_output_distinguishes_dimensions_and_appends_dual_survivors() {
-<a href=#589 id=589 data-nosnippet>589</a>        test_support::test_initialize();
-<a href=#590 id=590 data-nosnippet>590</a>        <span class="kw">let </span>base: Representation&lt;LibraryRep&gt; = ColorFundamental {}.new_rep(<span class="number">3</span>).cast();
-<a href=#591 id=591 data-nosnippet>591</a>        <span class="kw">let </span>index = AbstractIndex::Normal(<span class="number">99917</span>);
-<a href=#592 id=592 data-nosnippet>592</a>        <span class="kw">let </span>dimensions = [
-<a href=#593 id=593 data-nosnippet>593</a>            Dimension::Concrete(<span class="number">2</span>),
-<a href=#594 id=594 data-nosnippet>594</a>            Dimension::Concrete(<span class="number">5</span>),
-<a href=#595 id=595 data-nosnippet>595</a>            Dimension::Symbolic(<span class="macro">symbol!</span>(<span class="string">"sorted_product_dim_a"</span>).into()),
-<a href=#596 id=596 data-nosnippet>596</a>            Dimension::Symbolic(<span class="macro">symbol!</span>(<span class="string">"sorted_product_dim_b"</span>).into()),
-<a href=#597 id=597 data-nosnippet>597</a>        ];
-<a href=#598 id=598 data-nosnippet>598</a>        <span class="kw">let </span>slot = |representation, dim| {
-<a href=#599 id=599 data-nosnippet>599</a>            Representation {
-<a href=#600 id=600 data-nosnippet>600</a>                rep: representation,
-<a href=#601 id=601 data-nosnippet>601</a>                dim,
-<a href=#602 id=602 data-nosnippet>602</a>            }
-<a href=#603 id=603 data-nosnippet>603</a>            .slot(PartialIndex::Explicit(index))
-<a href=#604 id=604 data-nosnippet>604</a>        };
-<a href=#605 id=605 data-nosnippet>605</a>        <span class="kw">let </span>paired =
-<a href=#606 id=606 data-nosnippet>606</a>            dimensions.map(|dim| admitted_zero([slot(base.rep, dim), slot(base.dual().rep, dim)]));
-<a href=#607 id=607 data-nosnippet>607</a>        <span class="kw">let </span>independent = dimensions
-<a href=#608 id=608 data-nosnippet>608</a>            .into_iter()
-<a href=#609 id=609 data-nosnippet>609</a>            .rev()
-<a href=#610 id=610 data-nosnippet>610</a>            .flat_map(|dim| {
-<a href=#611 id=611 data-nosnippet>611</a>                [rep().rep, LibraryRep::Dummy]
-<a href=#612 id=612 data-nosnippet>612</a>                    .map(|representation| admitted_zero([slot(representation, dim)]))
-<a href=#613 id=613 data-nosnippet>613</a>            })
-<a href=#614 id=614 data-nosnippet>614</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#615 id=615 data-nosnippet>615</a>        <span class="kw">let </span>borrowed = independent.iter().chain(paired.iter()).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#616 id=616 data-nosnippet>616</a>        <span class="kw">let </span>merged = ProductPlan::merge_named(<span class="kw-2">&amp;</span>borrowed).unwrap();
-<a href=#617 id=617 data-nosnippet>617</a>        <span class="kw">let </span><span class="kw-2">mut </span>expected = dimensions
-<a href=#618 id=618 data-nosnippet>618</a>            .into_iter()
-<a href=#619 id=619 data-nosnippet>619</a>            .flat_map(|dim| {
-<a href=#620 id=620 data-nosnippet>620</a>                [rep().rep, base.rep, base.dual().rep, LibraryRep::Dummy]
-<a href=#621 id=621 data-nosnippet>621</a>                    .map(|representation| slot(representation, dim))
-<a href=#622 id=622 data-nosnippet>622</a>            })
-<a href=#623 id=623 data-nosnippet>623</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#624 id=624 data-nosnippet>624</a>        expected.sort_unstable();
-<a href=#625 id=625 data-nosnippet>625</a>        <span class="macro">assert_eq!</span>(merged.interface.logical_slots(), expected);
-<a href=#626 id=626 data-nosnippet>626</a>        <span class="macro">assert_eq!</span>(merged.occurrences.entries().count(), <span class="number">12</span>);
-<a href=#627 id=627 data-nosnippet>627</a>        <span class="kw">let </span>history_keys = merged
-<a href=#628 id=628 data-nosnippet>628</a>            .occurrences
-<a href=#629 id=629 data-nosnippet>629</a>            .indices
-<a href=#630 id=630 data-nosnippet>630</a>            .iter()
-<a href=#631 id=631 data-nosnippet>631</a>            .map(|slot| slot.rep().base().slot::&lt;AbstractIndex, <span class="kw">_</span>&gt;(slot.aind()))
-<a href=#632 id=632 data-nosnippet>632</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#633 id=633 data-nosnippet>633</a>        <span class="macro">assert!</span>(history_keys.windows(<span class="number">2</span>).all(|pair| pair[<span class="number">0</span>] &lt; pair[<span class="number">1</span>]));
-<a href=#634 id=634 data-nosnippet>634</a>    }
-<a href=#635 id=635 data-nosnippet>635</a>}
+<a href=#479 id=479 data-nosnippet>479</a>    <span class="kw">fn </span>rep() -&gt; Representation&lt;LibraryRep&gt; {
+<a href=#480 id=480 data-nosnippet>480</a>        ExtendibleReps::EUCLIDEAN.new_rep(<span class="number">4</span>).cast()
+<a href=#481 id=481 data-nosnippet>481</a>    }
+<a href=#482 id=482 data-nosnippet>482</a>
+<a href=#483 id=483 data-nosnippet>483</a>    <span class="kw">fn </span>admitted_zero(
+<a href=#484 id=484 data-nosnippet>484</a>        slots: <span class="kw">impl </span>IntoIterator&lt;Item = PartialSlot&gt;,
+<a href=#485 id=485 data-nosnippet>485</a>    ) -&gt; SymbolicTensor&lt;PartialStructure&gt; {
+<a href=#486 id=486 data-nosnippet>486</a>        <span class="kw">let </span>interface = PartialStructure::from_logical_slots(slots);
+<a href=#487 id=487 data-nosnippet>487</a>        <span class="kw">let </span>occurrences = ExplicitIndexOccurrences::from_interface(<span class="kw-2">&amp;</span>interface);
+<a href=#488 id=488 data-nosnippet>488</a>        occurrences.validate().unwrap();
+<a href=#489 id=489 data-nosnippet>489</a>        SymbolicTensor::from_validated_parts(Atom::Zero, interface, Arc::new(occurrences))
+<a href=#490 id=490 data-nosnippet>490</a>    }
+<a href=#491 id=491 data-nosnippet>491</a>
+<a href=#492 id=492 data-nosnippet>492</a>    <span class="attr">#[test]
+<a href=#493 id=493 data-nosnippet>493</a>    </span><span class="kw">fn </span>merge_keeps_same_factor_duplicates_and_only_contracts_different_factors() {
+<a href=#494 id=494 data-nosnippet>494</a>        test_support::test_initialize();
+<a href=#495 id=495 data-nosnippet>495</a>        <span class="kw">let </span>base: Representation&lt;LibraryRep&gt; = ColorFundamental {}.new_rep(<span class="number">3</span>).cast();
+<a href=#496 id=496 data-nosnippet>496</a>        <span class="kw">let </span>[i, j, k] = [<span class="number">99901</span>, <span class="number">99903</span>, <span class="number">99905</span>].map(AbstractIndex::Normal);
+<a href=#497 id=497 data-nosnippet>497</a>        <span class="kw">let </span>slot = |representation: Representation&lt;LibraryRep&gt;, index| {
+<a href=#498 id=498 data-nosnippet>498</a>            representation.slot(PartialIndex::Explicit(index))
+<a href=#499 id=499 data-nosnippet>499</a>        };
+<a href=#500 id=500 data-nosnippet>500</a>        <span class="kw">let </span>left = admitted_zero([
+<a href=#501 id=501 data-nosnippet>501</a>            slot(rep(), i),
+<a href=#502 id=502 data-nosnippet>502</a>            slot(rep(), i),
+<a href=#503 id=503 data-nosnippet>503</a>            slot(base, j),
+<a href=#504 id=504 data-nosnippet>504</a>            slot(base.dual(), j),
+<a href=#505 id=505 data-nosnippet>505</a>            slot(base.dual(), k),
+<a href=#506 id=506 data-nosnippet>506</a>        ]);
+<a href=#507 id=507 data-nosnippet>507</a>        <span class="kw">let </span>right = admitted_zero([slot(base, k)]);
+<a href=#508 id=508 data-nosnippet>508</a>        <span class="kw">let </span>merged = ProductPlan::merge_named(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>left, <span class="kw-2">&amp;</span>right]).unwrap();
+<a href=#509 id=509 data-nosnippet>509</a>        <span class="macro">assert_eq!</span>(merged.steps[<span class="number">0</span>].contractions, <span class="number">0</span>);
+<a href=#510 id=510 data-nosnippet>510</a>        <span class="macro">assert_eq!</span>(merged.steps[<span class="number">1</span>].contractions, <span class="number">1</span>);
+<a href=#511 id=511 data-nosnippet>511</a>        <span class="macro">assert_eq!</span>(merged.steps[<span class="number">1</span>].left_slot, <span class="prelude-val">Some</span>(slot(base.dual(), k)));
+<a href=#512 id=512 data-nosnippet>512</a>        <span class="macro">assert_eq!</span>(
+<a href=#513 id=513 data-nosnippet>513</a>            merged.interface.logical_slots(),
+<a href=#514 id=514 data-nosnippet>514</a>            [
+<a href=#515 id=515 data-nosnippet>515</a>                slot(rep(), i),
+<a href=#516 id=516 data-nosnippet>516</a>                slot(rep(), i),
+<a href=#517 id=517 data-nosnippet>517</a>                slot(base, j),
+<a href=#518 id=518 data-nosnippet>518</a>                slot(base.dual(), j)
+<a href=#519 id=519 data-nosnippet>519</a>            ]
+<a href=#520 id=520 data-nosnippet>520</a>        );
+<a href=#521 id=521 data-nosnippet>521</a>        <span class="kw">for </span>(representation, index) <span class="kw">in </span>[(rep(), i), (base, j), (base, k)] {
+<a href=#522 id=522 data-nosnippet>522</a>            <span class="macro">assert_eq!</span>(merged.occurrences.count(representation.slot(index)), <span class="number">2</span>);
+<a href=#523 id=523 data-nosnippet>523</a>        }
+<a href=#524 id=524 data-nosnippet>524</a>    }
+<a href=#525 id=525 data-nosnippet>525</a>
+<a href=#526 id=526 data-nosnippet>526</a>    <span class="attr">#[test]
+<a href=#527 id=527 data-nosnippet>527</a>    </span><span class="kw">fn </span>merge_keeps_equal_orientation_ports_from_different_factors() {
+<a href=#528 id=528 data-nosnippet>528</a>        test_support::test_initialize();
+<a href=#529 id=529 data-nosnippet>529</a>        <span class="kw">let </span>base: Representation&lt;LibraryRep&gt; = ColorFundamental {}.new_rep(<span class="number">3</span>).cast();
+<a href=#530 id=530 data-nosnippet>530</a>        <span class="kw">let </span>index = AbstractIndex::Normal(<span class="number">99907</span>);
+<a href=#531 id=531 data-nosnippet>531</a>        <span class="kw">for </span>representation <span class="kw">in </span>[base, base.dual()] {
+<a href=#532 id=532 data-nosnippet>532</a>            <span class="kw">let </span>slot = representation.slot(PartialIndex::Explicit(index));
+<a href=#533 id=533 data-nosnippet>533</a>            <span class="kw">let </span>left = admitted_zero([slot]);
+<a href=#534 id=534 data-nosnippet>534</a>            <span class="kw">let </span>right = admitted_zero([slot]);
+<a href=#535 id=535 data-nosnippet>535</a>            <span class="kw">let </span>merged = ProductPlan::merge_named(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>left, <span class="kw-2">&amp;</span>right]).unwrap();
+<a href=#536 id=536 data-nosnippet>536</a>            <span class="macro">assert_eq!</span>(merged.interface.logical_slots(), [slot, slot]);
+<a href=#537 id=537 data-nosnippet>537</a>            <span class="macro">assert_eq!</span>(merged.steps[<span class="number">1</span>].contractions, <span class="number">0</span>);
+<a href=#538 id=538 data-nosnippet>538</a>            <span class="macro">assert_eq!</span>(merged.occurrences.count(base.slot(index)), <span class="number">2</span>);
+<a href=#539 id=539 data-nosnippet>539</a>        }
+<a href=#540 id=540 data-nosnippet>540</a>    }
+<a href=#541 id=541 data-nosnippet>541</a>
+<a href=#542 id=542 data-nosnippet>542</a>    <span class="attr">#[test]
+<a href=#543 id=543 data-nosnippet>543</a>    </span><span class="kw">fn </span>duplicate_partners_report_a_cross_factor_ambiguity_witness() {
+<a href=#544 id=544 data-nosnippet>544</a>        test_support::test_initialize();
+<a href=#545 id=545 data-nosnippet>545</a>        <span class="kw">let </span>slot = rep().slot(PartialIndex::Explicit(AbstractIndex::Normal(<span class="number">99909</span>)));
+<a href=#546 id=546 data-nosnippet>546</a>        <span class="kw">let </span>repeated = admitted_zero([slot, slot]);
+<a href=#547 id=547 data-nosnippet>547</a>        <span class="kw">let </span>single = admitted_zero([slot]);
+<a href=#548 id=548 data-nosnippet>548</a>        <span class="kw">for </span>sources <span class="kw">in </span>[[<span class="kw-2">&amp;</span>repeated, <span class="kw-2">&amp;</span>single], [<span class="kw-2">&amp;</span>single, <span class="kw-2">&amp;</span>repeated]] {
+<a href=#549 id=549 data-nosnippet>549</a>            <span class="kw">let </span><span class="prelude-val">Err</span>(TensorCompositionError::Ambiguous(pairs)) = ProductPlan::merge_named(<span class="kw-2">&amp;</span>sources)
+<a href=#550 id=550 data-nosnippet>550</a>            <span class="kw">else </span>{
+<a href=#551 id=551 data-nosnippet>551</a>                <span class="macro">panic!</span>(<span class="string">"two cross-factor partners must be ambiguous"</span>);
+<a href=#552 id=552 data-nosnippet>552</a>            };
+<a href=#553 id=553 data-nosnippet>553</a>            <span class="macro">assert_eq!</span>(pairs.len(), <span class="number">2</span>);
+<a href=#554 id=554 data-nosnippet>554</a>            <span class="macro">assert_eq!</span>(pairs[<span class="number">0</span>].left, pairs[<span class="number">1</span>].left);
+<a href=#555 id=555 data-nosnippet>555</a>            <span class="macro">assert_ne!</span>(pairs[<span class="number">0</span>].right, pairs[<span class="number">1</span>].right);
+<a href=#556 id=556 data-nosnippet>556</a>            <span class="kw">let </span>boundary = sources[<span class="number">0</span>].rank();
+<a href=#557 id=557 data-nosnippet>557</a>            <span class="macro">assert!</span>(pairs.iter().all(|pair| {
+<a href=#558 id=558 data-nosnippet>558</a>                (pair.left &lt; boundary &amp;&amp; pair.right &gt;= boundary)
+<a href=#559 id=559 data-nosnippet>559</a>                    || (pair.right &lt; boundary &amp;&amp; pair.left &gt;= boundary)
+<a href=#560 id=560 data-nosnippet>560</a>            }));
+<a href=#561 id=561 data-nosnippet>561</a>        }
+<a href=#562 id=562 data-nosnippet>562</a>    }
+<a href=#563 id=563 data-nosnippet>563</a>
+<a href=#564 id=564 data-nosnippet>564</a>    <span class="attr">#[test]
+<a href=#565 id=565 data-nosnippet>565</a>    </span><span class="kw">fn </span>history_preserves_first_orientation_independent_bounds_scopes_and_selected_pair() {
+<a href=#566 id=566 data-nosnippet>566</a>        test_support::test_initialize();
+<a href=#567 id=567 data-nosnippet>567</a>        <span class="kw">let </span>base: Representation&lt;LibraryRep&gt; = ColorFundamental {}.new_rep(<span class="number">3</span>).cast();
+<a href=#568 id=568 data-nosnippet>568</a>        <span class="kw">let </span>index = AbstractIndex::Normal(<span class="number">99911</span>);
+<a href=#569 id=569 data-nosnippet>569</a>        <span class="kw">let </span>scoped = index.scoped(<span class="macro">symbol!</span>(<span class="string">"sorted_product_history_scope"</span>));
+<a href=#570 id=570 data-nosnippet>570</a>        <span class="kw">let </span>symbolic = Representation {
+<a href=#571 id=571 data-nosnippet>571</a>            rep: base.rep,
+<a href=#572 id=572 data-nosnippet>572</a>            dim: Dimension::Symbolic(<span class="macro">symbol!</span>(<span class="string">"sorted_product_history_dimension"</span>).into()),
+<a href=#573 id=573 data-nosnippet>573</a>        };
+<a href=#574 id=574 data-nosnippet>574</a>        <span class="kw">let </span><span class="kw-2">mut </span>alternatives = ExplicitIndexOccurrences::default();
+<a href=#575 id=575 data-nosnippet>575</a>        alternatives.add_oriented(base.dual().slot(index), <span class="number">1</span>, <span class="number">1</span>, <span class="number">1</span>);
+<a href=#576 id=576 data-nosnippet>576</a>        alternatives.add(symbolic.slot(index), <span class="number">1</span>);
+<a href=#577 id=577 data-nosnippet>577</a>        alternatives.selected_pair = <span class="bool-val">true</span>;
+<a href=#578 id=578 data-nosnippet>578</a>        <span class="kw">let </span><span class="kw-2">mut </span>fundamental = ExplicitIndexOccurrences::default();
+<a href=#579 id=579 data-nosnippet>579</a>        fundamental.add(base.slot(index), <span class="number">1</span>);
+<a href=#580 id=580 data-nosnippet>580</a>        fundamental.add(base.slot(scoped), <span class="number">1</span>);
+<a href=#581 id=581 data-nosnippet>581</a>        <span class="kw">let </span>left = SymbolicTensor::from_validated_parts(
+<a href=#582 id=582 data-nosnippet>582</a>            Atom::Zero,
+<a href=#583 id=583 data-nosnippet>583</a>            Canonicalized::identity(OrderedStructure::default()),
+<a href=#584 id=584 data-nosnippet>584</a>            Arc::new(alternatives),
+<a href=#585 id=585 data-nosnippet>585</a>        );
+<a href=#586 id=586 data-nosnippet>586</a>        <span class="kw">let </span>right = SymbolicTensor::from_validated_parts(
+<a href=#587 id=587 data-nosnippet>587</a>            Atom::Zero,
+<a href=#588 id=588 data-nosnippet>588</a>            Canonicalized::identity(OrderedStructure::default()),
+<a href=#589 id=589 data-nosnippet>589</a>            Arc::new(fundamental),
+<a href=#590 id=590 data-nosnippet>590</a>        );
+<a href=#591 id=591 data-nosnippet>591</a>        <span class="kw">for </span>(sources, representative) <span class="kw">in </span>[
+<a href=#592 id=592 data-nosnippet>592</a>            ([<span class="kw-2">&amp;</span>left, <span class="kw-2">&amp;</span>right], base.dual().slot(index)),
+<a href=#593 id=593 data-nosnippet>593</a>            ([<span class="kw-2">&amp;</span>right, <span class="kw-2">&amp;</span>left], base.slot(index)),
+<a href=#594 id=594 data-nosnippet>594</a>        ] {
+<a href=#595 id=595 data-nosnippet>595</a>            <span class="kw">let </span>merged = ProductPlan::merge_named(<span class="kw-2">&amp;</span>sources).unwrap();
+<a href=#596 id=596 data-nosnippet>596</a>            <span class="macro">assert!</span>(merged.interface.logical_slots().is_empty());
+<a href=#597 id=597 data-nosnippet>597</a>            <span class="macro">assert!</span>(merged.occurrences.selected_pair);
+<a href=#598 id=598 data-nosnippet>598</a>            <span class="macro">assert_eq!</span>(merged.occurrences.entries().count(), <span class="number">3</span>);
+<a href=#599 id=599 data-nosnippet>599</a>            <span class="macro">assert_eq!</span>(merged.occurrences.count(symbolic.slot(index)), <span class="number">1</span>);
+<a href=#600 id=600 data-nosnippet>600</a>            <span class="macro">assert_eq!</span>(merged.occurrences.count(base.slot(scoped)), <span class="number">1</span>);
+<a href=#601 id=601 data-nosnippet>601</a>            <span class="macro">assert!</span>(
+<a href=#602 id=602 data-nosnippet>602</a>                merged
+<a href=#603 id=603 data-nosnippet>603</a>                    .occurrences
+<a href=#604 id=604 data-nosnippet>604</a>                    .oriented_entries()
+<a href=#605 id=605 data-nosnippet>605</a>                    .any(|entry| { entry == (representative, <span class="number">2</span>, <span class="number">2</span>, <span class="number">1</span>) })
+<a href=#606 id=606 data-nosnippet>606</a>            );
+<a href=#607 id=607 data-nosnippet>607</a>        }
+<a href=#608 id=608 data-nosnippet>608</a>    }
+<a href=#609 id=609 data-nosnippet>609</a>
+<a href=#610 id=610 data-nosnippet>610</a>    <span class="attr">#[test]
+<a href=#611 id=611 data-nosnippet>611</a>    </span><span class="kw">fn </span>hidden_history_collisions_follow_global_key_order() {
+<a href=#612 id=612 data-nosnippet>612</a>        test_support::test_initialize();
+<a href=#613 id=613 data-nosnippet>613</a>        <span class="kw">let </span>[low, high] = [<span class="number">99913</span>, <span class="number">99915</span>].map(AbstractIndex::Normal);
+<a href=#614 id=614 data-nosnippet>614</a>        <span class="kw">let </span>hidden = |index, count| {
+<a href=#615 id=615 data-nosnippet>615</a>            <span class="kw">let </span><span class="kw-2">mut </span>history = ExplicitIndexOccurrences::default();
+<a href=#616 id=616 data-nosnippet>616</a>            history.add(rep().slot(index), count);
+<a href=#617 id=617 data-nosnippet>617</a>            SymbolicTensor::from_validated_parts(
+<a href=#618 id=618 data-nosnippet>618</a>                Atom::Zero,
+<a href=#619 id=619 data-nosnippet>619</a>                Canonicalized::identity(OrderedStructure::default()),
+<a href=#620 id=620 data-nosnippet>620</a>                Arc::new(history),
+<a href=#621 id=621 data-nosnippet>621</a>            )
+<a href=#622 id=622 data-nosnippet>622</a>        };
+<a href=#623 id=623 data-nosnippet>623</a>        <span class="kw">let </span>first = hidden(high, <span class="number">2</span>);
+<a href=#624 id=624 data-nosnippet>624</a>        <span class="kw">let </span>second = hidden(high, <span class="number">1</span>);
+<a href=#625 id=625 data-nosnippet>625</a>        <span class="kw">let </span>third = hidden(low, <span class="number">2</span>);
+<a href=#626 id=626 data-nosnippet>626</a>        <span class="kw">let </span>fourth = hidden(low, <span class="number">1</span>);
+<a href=#627 id=627 data-nosnippet>627</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#628 id=628 data-nosnippet>628</a>            ProductPlan::merge_named(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>first, <span class="kw-2">&amp;</span>second, <span class="kw-2">&amp;</span>third, <span class="kw-2">&amp;</span>fourth]),
+<a href=#629 id=629 data-nosnippet>629</a>            <span class="prelude-val">Err</span>(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: <span class="number">3 </span>})
+<a href=#630 id=630 data-nosnippet>630</a>                <span class="kw">if </span>index == low
+<a href=#631 id=631 data-nosnippet>631</a>        ));
+<a href=#632 id=632 data-nosnippet>632</a>    }
+<a href=#633 id=633 data-nosnippet>633</a>
+<a href=#634 id=634 data-nosnippet>634</a>    <span class="attr">#[test]
+<a href=#635 id=635 data-nosnippet>635</a>    </span><span class="kw">fn </span>sorted_output_distinguishes_dimensions_and_appends_dual_survivors() {
+<a href=#636 id=636 data-nosnippet>636</a>        test_support::test_initialize();
+<a href=#637 id=637 data-nosnippet>637</a>        <span class="kw">let </span>base: Representation&lt;LibraryRep&gt; = ColorFundamental {}.new_rep(<span class="number">3</span>).cast();
+<a href=#638 id=638 data-nosnippet>638</a>        <span class="kw">let </span>index = AbstractIndex::Normal(<span class="number">99917</span>);
+<a href=#639 id=639 data-nosnippet>639</a>        <span class="kw">let </span>dimensions = [
+<a href=#640 id=640 data-nosnippet>640</a>            Dimension::Concrete(<span class="number">2</span>),
+<a href=#641 id=641 data-nosnippet>641</a>            Dimension::Concrete(<span class="number">5</span>),
+<a href=#642 id=642 data-nosnippet>642</a>            Dimension::Symbolic(<span class="macro">symbol!</span>(<span class="string">"sorted_product_dim_a"</span>).into()),
+<a href=#643 id=643 data-nosnippet>643</a>            Dimension::Symbolic(<span class="macro">symbol!</span>(<span class="string">"sorted_product_dim_b"</span>).into()),
+<a href=#644 id=644 data-nosnippet>644</a>        ];
+<a href=#645 id=645 data-nosnippet>645</a>        <span class="kw">let </span>slot = |representation, dim| {
+<a href=#646 id=646 data-nosnippet>646</a>            Representation {
+<a href=#647 id=647 data-nosnippet>647</a>                rep: representation,
+<a href=#648 id=648 data-nosnippet>648</a>                dim,
+<a href=#649 id=649 data-nosnippet>649</a>            }
+<a href=#650 id=650 data-nosnippet>650</a>            .slot(PartialIndex::Explicit(index))
+<a href=#651 id=651 data-nosnippet>651</a>        };
+<a href=#652 id=652 data-nosnippet>652</a>        <span class="kw">let </span>paired =
+<a href=#653 id=653 data-nosnippet>653</a>            dimensions.map(|dim| admitted_zero([slot(base.rep, dim), slot(base.dual().rep, dim)]));
+<a href=#654 id=654 data-nosnippet>654</a>        <span class="kw">let </span>independent = dimensions
+<a href=#655 id=655 data-nosnippet>655</a>            .into_iter()
+<a href=#656 id=656 data-nosnippet>656</a>            .rev()
+<a href=#657 id=657 data-nosnippet>657</a>            .flat_map(|dim| {
+<a href=#658 id=658 data-nosnippet>658</a>                [rep().rep, LibraryRep::Dummy]
+<a href=#659 id=659 data-nosnippet>659</a>                    .map(|representation| admitted_zero([slot(representation, dim)]))
+<a href=#660 id=660 data-nosnippet>660</a>            })
+<a href=#661 id=661 data-nosnippet>661</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#662 id=662 data-nosnippet>662</a>        <span class="kw">let </span>borrowed = independent.iter().chain(paired.iter()).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#663 id=663 data-nosnippet>663</a>        <span class="kw">let </span>merged = ProductPlan::merge_named(<span class="kw-2">&amp;</span>borrowed).unwrap();
+<a href=#664 id=664 data-nosnippet>664</a>        <span class="kw">let </span><span class="kw-2">mut </span>expected = dimensions
+<a href=#665 id=665 data-nosnippet>665</a>            .into_iter()
+<a href=#666 id=666 data-nosnippet>666</a>            .flat_map(|dim| {
+<a href=#667 id=667 data-nosnippet>667</a>                [rep().rep, base.rep, base.dual().rep, LibraryRep::Dummy]
+<a href=#668 id=668 data-nosnippet>668</a>                    .map(|representation| slot(representation, dim))
+<a href=#669 id=669 data-nosnippet>669</a>            })
+<a href=#670 id=670 data-nosnippet>670</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#671 id=671 data-nosnippet>671</a>        expected.sort_unstable();
+<a href=#672 id=672 data-nosnippet>672</a>        <span class="macro">assert_eq!</span>(merged.interface.logical_slots(), expected);
+<a href=#673 id=673 data-nosnippet>673</a>        <span class="macro">assert_eq!</span>(merged.occurrences.entries().count(), <span class="number">12</span>);
+<a href=#674 id=674 data-nosnippet>674</a>        <span class="kw">let </span>history_keys = merged
+<a href=#675 id=675 data-nosnippet>675</a>            .occurrences
+<a href=#676 id=676 data-nosnippet>676</a>            .indices
+<a href=#677 id=677 data-nosnippet>677</a>            .iter()
+<a href=#678 id=678 data-nosnippet>678</a>            .map(|slot| slot.rep().base().slot::&lt;AbstractIndex, <span class="kw">_</span>&gt;(slot.aind()))
+<a href=#679 id=679 data-nosnippet>679</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#680 id=680 data-nosnippet>680</a>        <span class="macro">assert!</span>(history_keys.windows(<span class="number">2</span>).all(|pair| pair[<span class="number">0</span>] &lt; pair[<span class="number">1</span>]));
+<a href=#681 id=681 data-nosnippet>681</a>    }
+<a href=#682 id=682 data-nosnippet>682</a>
+<a href=#683 id=683 data-nosnippet>683</a>    <span class="attr">#[test]
+<a href=#684 id=684 data-nosnippet>684</a>    </span><span class="kw">fn </span>multiply_many_skips_trivial_unit_factors_but_keeps_history() {
+<a href=#685 id=685 data-nosnippet>685</a>        test_support::test_initialize();
+<a href=#686 id=686 data-nosnippet>686</a>        <span class="kw">let </span>unit = SymbolicTensor::infer(Atom::one()).unwrap();
+<a href=#687 id=687 data-nosnippet>687</a>        <span class="kw">let </span>vector = SymbolicTensor::infer(<span class="macro">function!</span>(
+<a href=#688 id=688 data-nosnippet>688</a>            SPENSO_TAG.rank_one_tensor_symbol(<span class="string">"product_unit_skip_p"</span>),
+<a href=#689 id=689 data-nosnippet>689</a>            <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">71810</span>)
+<a href=#690 id=690 data-nosnippet>690</a>        ))
+<a href=#691 id=691 data-nosnippet>691</a>        .unwrap();
+<a href=#692 id=692 data-nosnippet>692</a>        <span class="kw">let </span>product = SymbolicTensor::multiply_many([<span class="kw-2">&amp;</span>unit, <span class="kw-2">&amp;</span>vector, <span class="kw-2">&amp;</span>unit]).unwrap();
+<a href=#693 id=693 data-nosnippet>693</a>        <span class="macro">assert_eq!</span>(product.expression(), vector.expression());
+<a href=#694 id=694 data-nosnippet>694</a>        <span class="macro">assert_eq!</span>(product.structure(), vector.structure());
+<a href=#695 id=695 data-nosnippet>695</a>        <span class="kw">let </span>left_head = SPENSO_TAG.rank_one_tensor_symbol(<span class="string">"product_unit_skip_q"</span>);
+<a href=#696 id=696 data-nosnippet>696</a>        <span class="kw">let </span>right_head = SPENSO_TAG.rank_one_tensor_symbol(<span class="string">"product_unit_skip_r"</span>);
+<a href=#697 id=697 data-nosnippet>697</a>        <span class="kw">let </span>with_hidden = SymbolicTensor::infer(
+<a href=#698 id=698 data-nosnippet>698</a>            <span class="macro">function!</span>(left_head, <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">71811</span>)) * <span class="macro">function!</span>(right_head, <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">71811</span>)),
+<a href=#699 id=699 data-nosnippet>699</a>        )
+<a href=#700 id=700 data-nosnippet>700</a>        .unwrap()
+<a href=#701 id=701 data-nosnippet>701</a>        .with_rewritten_expression(Atom::one())
+<a href=#702 id=702 data-nosnippet>702</a>        .unwrap();
+<a href=#703 id=703 data-nosnippet>703</a>        <span class="macro">assert_eq!</span>(with_hidden.expression(), <span class="kw-2">&amp;</span>Atom::one());
+<a href=#704 id=704 data-nosnippet>704</a>        <span class="macro">assert_eq!</span>(with_hidden.explicit_indices().unwrap().count(), <span class="number">1</span>);
+<a href=#705 id=705 data-nosnippet>705</a>        <span class="kw">let </span>kept = SymbolicTensor::multiply_many([<span class="kw-2">&amp;</span>with_hidden, <span class="kw-2">&amp;</span>vector]).unwrap();
+<a href=#706 id=706 data-nosnippet>706</a>        <span class="macro">assert_eq!</span>(kept.explicit_indices().unwrap().count(), <span class="number">2</span>);
+<a href=#707 id=707 data-nosnippet>707</a>    }
+<a href=#708 id=708 data-nosnippet>708</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

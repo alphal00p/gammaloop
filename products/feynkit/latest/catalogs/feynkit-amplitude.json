@@ -69,7 +69,7 @@
             "source": {
               "identifier": "feynkit_amplitude::Amplitude",
               "file": "crates/feynkit-amplitude/src/lib.rs",
-              "line": 151,
+              "line": 144,
               "column": 1
             }
           }

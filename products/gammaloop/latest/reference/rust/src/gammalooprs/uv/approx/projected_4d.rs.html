@@ -67,7 +67,7 @@
 <a href=#66 id=66 data-nosnippet>66</a>                .map(|sector| {
 <a href=#67 id=67 data-nosnippet>67</a>                    <span class="prelude-val">Ok</span>(Projected4dSector {
 <a href=#68 id=68 data-nosnippet>68</a>                        coefficient: sector.coefficient.fallible_map(<span class="kw-2">&amp;mut </span>f)<span class="question-mark">?</span>.map_numerators(
-<a href=#69 id=69 data-nosnippet>69</a>                            |tensor| <span class="prelude-val">Ok</span>(tensor.with_checked_expression(f(tensor.expression())<span class="question-mark">?</span>)<span class="question-mark">?</span>),
+<a href=#69 id=69 data-nosnippet>69</a>                            |tensor| <span class="prelude-val">Ok</span>(tensor.with_produced_expression(f(tensor.expression())<span class="question-mark">?</span>)<span class="question-mark">?</span>),
 <a href=#70 id=70 data-nosnippet>70</a>                        )<span class="question-mark">?</span>,
 <a href=#71 id=71 data-nosnippet>71</a>                        frozen_factor: sector.frozen_factor.clone(),
 <a href=#72 id=72 data-nosnippet>72</a>                    })
@@ -425,7 +425,7 @@
 <a href=#424 id=424 data-nosnippet>424</a>                        (!carrier.is_zero()).then_some((carrier, arguments))
 <a href=#425 id=425 data-nosnippet>425</a>                    })
 <a href=#426 id=426 data-nosnippet>426</a>                    .collect();
-<a href=#427 id=427 data-nosnippet>427</a>                <span class="kw-2">*</span>numerator = numerator.with_checked_expression(mapped)<span class="question-mark">?</span>;
+<a href=#427 id=427 data-nosnippet>427</a>                <span class="kw-2">*</span>numerator = numerator.with_produced_expression(mapped)<span class="question-mark">?</span>;
 <a href=#428 id=428 data-nosnippet>428</a>                on_shell_points.retain(|point| point.component != component);
 <a href=#429 id=429 data-nosnippet>429</a>                parameters.extend(new_parameters);
 <a href=#430 id=430 data-nosnippet>430</a>                <span class="comment">// Equal complete argument rows share one summed carrier. Other
