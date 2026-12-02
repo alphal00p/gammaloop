@@ -21,6 +21,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 from conftest import DATA
+from test_remainders import agh_toy  # noqa: F401 -- the fixture: the writer's SU(2) x U(1) toy
 from symbolica import Expression
 
 from hepkit_renorm import builtin_model
@@ -532,3 +533,44 @@ def test_store_pickles(sm, one_family, gluon_basis):
     store.record_classes("E2", [("G", "G")])
     back = pickle.loads(pickle.dumps(store))
     assert back.to_json() == store.to_json()
+
+
+# ------------------------------------------------------------------------------------------- B* remainders in src_A~
+def test_a_bstar_remainder_is_checked_in_the_continued_source(agh_toy):  # noqa: F811 -- the imported fixture
+    """Request R1 of the package writer_agh (GENERAL_BOOKKEEPING 2.2): a B* remainder (``hatDelta<L>``, ``E<L>``) is
+    a functional of ``src_A~ = src_A + d agh`` stored through its classes without an antighost leg, while each basis
+    element carries its antighost image, so :meth:`StoreEntry.check_decomposition` compares the stored coefficient
+    continued in ``src_A~`` (as the writer writes it) with ``sum c Q``. On the SU(2) x U(1) toy of the writer's tests:
+    ``hatDelta2[(0, 0)] = (3/5) Q`` with ``Q = gh_X_gh_Y_src_X_e1`` (a non-zero ``src_X`` coordinate), stored as the
+    order loop stores it, passes (it was refused before); a wrong coefficient fails; an entry that holds its antighost
+    class passes when that class is the image and fails when it is not; an entry of every bookkeeping is compared as
+    stored (no continuation)."""
+    from test_remainders import _agh_stored
+
+    model, _, els = agh_toy
+    name = "gh_X_gh_Y_src_X_e1"
+    q = els[1][name].functional
+    record = BasisRecord.from_functional(name, q, 1, "e", "complex")
+    basis = {name: record}
+    three = Fraction(3, 5)
+    stored = _agh_stored(model, els[1], (name,), [three])
+    agh = [c for c in q.leg_classes() if "agh_X" in c]
+    assert agh and not [c for c in stored.leg_classes() if "agh_X" in c]  # stored without its antighost class
+
+    def entry(value, coefficient=three, bookkeeping="B"):
+        return StoreEntry(
+            "hatDelta2", 2, Role.BREAKING, {(0, 0): value}, "", bookkeeping, True, {(0, 0): {name: _num(coefficient)}}
+        )
+
+    entry(stored).check_decomposition(model, basis)
+    with pytest.raises(DecompositionError, match=r"hatDelta2.*\(0, 0\) differs .*src_A~"):
+        entry(stored, Fraction(2, 5)).check_decomposition(model, basis)
+    full = LocalFunctional.integrate(q.scale(_num(three)))  # with its antighost class, the image
+    entry(full).check_decomposition(model, basis)
+    image = LocalFunctional.integrate(full - stored)  # the antighost class alone
+    wrong = LocalFunctional.integrate(stored - image)  # the antighost class with the opposite sign
+    with pytest.raises(DecompositionError, match="src_A~"):
+        entry(wrong).check_decomposition(model, basis)
+    entry(full, bookkeeping="").check_decomposition(model, basis)  # not a remainder: compared as stored
+    with pytest.raises(DecompositionError, match=r"differs from its decomposition on the basis$"):
+        entry(stored, bookkeeping="").check_decomposition(model, basis)
