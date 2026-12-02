@@ -803,6 +803,27 @@ def benchmark_result(path, fixture, index, *, metadata=None):
     return timing, numbers, value["total_samples"]
 
 
+def read_hyperfine_peak_ram_bytes(path):
+    """Read exact kernel peak RSS (bytes) from a Hyperfine 2.0.0 JSON export."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    measurement = document["results"][0]["measurements"][0]
+    peak = measurement.get("memory_peak_resident")
+    if not isinstance(peak, dict) or peak.get("unit") != "byte":
+        raise ValueError("Hyperfine export requires memory_peak_resident in bytes")
+    value = peak.get("value")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or not float(value).is_integer()
+    ):
+        raise ValueError("Invalid Hyperfine whole-generation peak RAM")
+    peak_ram = int(value)
+    if not 0 < peak_ram < 2**64:
+        raise ValueError("Invalid Hyperfine whole-generation peak RAM")
+    return peak_ram
+
+
 def generate(binary, repository, directory, fixture, deadline):
     directory.mkdir(parents=True, exist_ok=False)
     state = directory / "state"
@@ -834,6 +855,7 @@ def generate(binary, repository, directory, fixture, deadline):
     if measured["returncode"]:
         raise ValueError("Generation CLI failed")
     generation_seconds = measured["process_wall_ns"] / 1e9
+    peak_ram = read_hyperfine_peak_ram_bytes(export)
     if fixture.certified_imaginary_zero is not None:
         # Check implicit native defaults after the generation timer. The frozen
         # card/model hashes alone cannot constrain a changed native default.
@@ -942,8 +964,8 @@ def generate(binary, repository, directory, fixture, deadline):
     count = stats["evaluator_count"]
     if type(count) is not int or count <= 0:
         raise ValueError("Fresh generation did not build any evaluators")
-    peak_ram = summary["peak_ram_bytes"]
-    if type(peak_ram) is not int or not 0 < peak_ram < 2**64:
+    sampled_peak_ram = summary["peak_ram_bytes"]
+    if type(sampled_peak_ram) is not int or not 0 < sampled_peak_ram < 2**64:
         raise ValueError("Invalid whole-generation peak RAM")
     metrics = {
         "generation_seconds": generation_seconds,
@@ -978,6 +1000,7 @@ def generate(binary, repository, directory, fixture, deadline):
         {
             "evaluator_count": count,
             "generation_peak_ram_bytes": peak_ram,
+            "generation_sampled_peak_ram_bytes": sampled_peak_ram,
             **generation_timings,
             **construction,
             "metrics": metrics,
