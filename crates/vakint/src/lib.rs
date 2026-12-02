@@ -2878,8 +2878,9 @@ pub struct RustRedPSweepSettings {
     /// `sweep_data` key, an empty list, or no entry of this schema and library
     /// identity. [`Vakint::p_sweep_data_directory`] makes the same lookup at
     /// once, for a start-up check. `false`, the default, keeps the silent
-    /// fall-back. No effect with `Directory` (a missing directory is an error
-    /// already) or `Disabled`, nor under the policy `Off` (no lookup is made).
+    /// fall-back. With `Directory(path)` the existing directory error is raised
+    /// at the start of the batch; no effect with `Disabled`, nor under the
+    /// policy `Off` (no lookup is made).
     /// It changes no value and is not in the route identity.
     pub require_data: bool,
     /// A lasting directory of what sweeps learn (structures and plans, keyed

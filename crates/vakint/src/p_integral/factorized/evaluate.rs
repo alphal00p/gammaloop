@@ -124,6 +124,7 @@ fn is_sweep_outcome(error: &crate::VakintError) -> bool {
                 | E::PSweep { .. }
                 | E::PSweepOverLimit { .. }
                 | E::PSweepUncertified { .. }
+                | E::PSweepDataNotFound { .. }
         )
     )
 }
