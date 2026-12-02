@@ -981,7 +981,7 @@ impl IdentityBuilder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         finalized_runtime_dot,
@@ -995,7 +995,7 @@ mod tests {
         structure::representation::{Minkowski, RepName},
     };
 
-    fn bubble(model: &Model, permuted: bool) -> Result<Graph> {
+    pub(crate) fn bubble(model: &Model, permuted: bool) -> Result<Graph> {
         let mut graph: Graph = if permuted {
             finalized_runtime_dot!(
                 digraph G {
@@ -1030,13 +1030,13 @@ mod tests {
         Ok(graph)
     }
 
-    fn support(graph: &Graph) -> SuBitGraph {
+    pub(crate) fn support(graph: &Graph) -> SuBitGraph {
         graph
             .no_dummy()
             .subtract(&graph.external_filter::<SuBitGraph>())
     }
 
-    fn decorate(graph: &mut Graph, external: [usize; 2], dummy: usize) -> [Aind; 2] {
+    pub(crate) fn decorate(graph: &mut Graph, external: [usize; 2], dummy: usize) -> [Aind; 2] {
         let mink = Minkowski {}.new_rep(GS.dim);
         let mut ports = Vec::new();
         for (position, edge) in external.into_iter().enumerate() {

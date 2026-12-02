@@ -500,6 +500,8 @@
     "feynkit-model" = [
       "crates/feynkit-model/tests/fixtures"
       "assets/models/json/sm/sm.json"
+      "assets/models/json/scalars/scalars.json"
+      "crates/gammalooprs/src/uv/rstar/testdata/background_qcd.json"
     ];
     "feynkit-py" = [
       "crates/feynkit-model/tests/fixtures"
