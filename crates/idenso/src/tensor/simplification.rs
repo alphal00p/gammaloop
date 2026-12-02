@@ -532,6 +532,13 @@ impl SymbolicTensor<PartialStructure> {
                         (value, status, notation_only) = before.contract_domain(structural)?;
                         (value, status)
                     } else if operation == GAMMA
+                        && crate::dirac::quark_loop::applies(settings)
+                        && let Some(evaluated) = crate::dirac::quark_loop::evaluate(&before)?
+                    {
+                        // A long quark loop is evaluated as a whole with the
+                        // metrics, vectors and vertex sums on its ports.
+                        (evaluated, ReductionStatus::Complete)
+                    } else if operation == GAMMA
                         && let Some(closing) = crate::dirac::GammaClosing::effective(settings)
                         && let Some((worded, worded_status)) =
                             match crate::dirac::closing::frontier_step(&before, &closing)? {
