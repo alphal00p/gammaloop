@@ -2854,6 +2854,17 @@ pub struct RustRedPSweepSettings {
     /// certificate is set in the package's editable `spec.json`; the result's
     /// statistics record what was certified.
     pub accept_uncertified: bool,
+    /// Stored data of the sweep (exact results by the digest of their demand,
+    /// the terminals of a topology, its terminals on the masters): used only
+    /// while the policy is not `Off`. They change no value: a stored result is
+    /// one of the same demand, a stored basis fixes which terminals a sweep
+    /// ends on (a sum it does not cover takes RustRed's own choice), stored
+    /// rows are what the tables give.
+    pub data: RustRedPSweepData,
+    /// A lasting directory of what sweeps learn (structures and plans, keyed
+    /// as RustRed keys them; fields are not kept): used only while the policy
+    /// is not `Off`.
+    pub cache: RustRedPSweepCache,
     /// The loop floor: channels with fewer loops are reduced by the tables
     /// alone, as with [`RustRedPSweepPolicy::Off`]; the policy applies from
     /// this loop count on. `0`, the default, is no floor. A campaign of heavy
@@ -2871,9 +2882,42 @@ impl Default for RustRedPSweepSettings {
             cost_limit_core_hours: DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS,
             campaign_directory: None,
             accept_uncertified: false,
+            data: RustRedPSweepData::default(),
+            cache: RustRedPSweepCache::default(),
             min_loops: 0,
         }
     }
+}
+
+/// Where the stored data of the sweep come from
+/// ([`RustRedPSweepSettings::data`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RustRedPSweepData {
+    /// The data that the loaded external data list next to their p library
+    /// (`p_integral/manifest.json`, key `sweep_data`, bound to that library by
+    /// its identity; every file checked against its sha256 and size), if any.
+    #[default]
+    FromExternalData,
+    /// A directory of sweep data (`INDEX.json`, `rustred.p-sweep-data.v1`),
+    /// checked by the content digests of its files only.
+    Directory(PathBuf),
+    /// No stored data.
+    Disabled,
+}
+
+/// Where the sweep keeps what it learns ([`RustRedPSweepSettings::cache`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RustRedPSweepCache {
+    /// `<vakint cache directory>/p_sweep`: the Ordered step cache's directory
+    /// when one is set, else `$VAKINT_CACHE_DIR`, else
+    /// `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint` (as for the
+    /// relation cache); none when no such directory is known.
+    #[default]
+    Default,
+    /// This directory.
+    Directory(PathBuf),
+    /// Nothing is kept beyond a call.
+    Disabled,
 }
 
 #[derive(Debug, Clone)]
@@ -11080,6 +11124,10 @@ mod tests {
                 cost_limit_core_hours: 0.0,
                 campaign_directory: Some("/the-normalization-key-test/campaign".into()),
                 accept_uncertified: true,
+                data: RustRedPSweepData::Directory("/the-normalization-key-test/sweep-data".into()),
+                cache: RustRedPSweepCache::Directory(
+                    "/the-normalization-key-test/sweep-cache".into(),
+                ),
                 min_loops: 5,
             },
             p_master_basis: PMasterBasis::PoleBounded,

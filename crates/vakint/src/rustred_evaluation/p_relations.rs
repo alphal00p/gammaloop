@@ -125,7 +125,7 @@ impl PRelationCacheSettings {
 }
 
 /// vakint's cache directory (module documentation of [`PRelationCacheLocation::Default`]).
-fn default_cache_directory(ordered_cache_directory: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn default_cache_directory(ordered_cache_directory: Option<&Path>) -> Option<PathBuf> {
     let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     ordered_cache_directory
         .map(Path::to_path_buf)

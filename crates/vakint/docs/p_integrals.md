@@ -809,7 +809,7 @@ Five-loop p-integrals (vk5l WP4):
     out, and `ReducedCapture::absorb` merges captures whose lines differ only in it. The merged line names the stronger
     policy (`WhenRefused` over none, `Always` over both). The line names the settings' route, not what ran: a capture
     with no swept channel, e.g. below `min_loops`, still carries it. Only `policy` is recorded. `min_loops`,
-    `cost_limit_core_hours`, `campaign_directory` and `accept_uncertified` are not, so with
+    `cost_limit_core_hours`, `campaign_directory`, `data`, `cache` and `accept_uncertified` are not, so with
     `accept_uncertified` on an uncertified campaign result is used under the same line. Under `WhenRefused`, a bucket
     that `Off` reduces under the default `rustred_p_uncovered = Reject` gets the same reduced fingerprint and series as
     with `Off`: the sweep runs only where the tables certainly refuse. The reduced fingerprints differ in general under
@@ -869,6 +869,31 @@ Five-loop p-integrals (vk5l WP4):
     `rustred_p_uncovered = Reject` (the default), with the tables' typed refusal (`NodeNotClosed`) naming the terminal,
     as the tables refuse its keys; under `Retain` they stay `PResidual(node, k..)`. Everything else is mapped to masters
     by RustRed, or the sweep is an error.
+  - Stored sweep data (`data`, `RustRedPSweepData`; read only while `policy` is not `Off`): what a finished sweep
+    produced that is worth reusing, in RustRed's format (`rustred.p-sweep-data.v1`, RustRed
+    `propagator::sweep_data`): per topology the independent terminals and the exact relations of the other terminals
+    of a box through them (a basis), the terminals on the library's masters (rows), and exact results keyed by the
+    digest of their demand. `FromExternalData` (default): the directory that the loaded external data list next to
+    their p library (`p_integral/manifest.json`, key `sweep_data`, bound to the library's identity; every file
+    checked against its sha256 and size before use; an entry of another library or schema is ignored with one
+    stderr line); `Directory(path)`: a directory of sweep data (its files checked by their content digests only);
+    `Disabled`. A unit whose demand digest has a stored result takes it (no sweep, no package, whatever the
+    estimate); a unit whose keys lie in the box of a stored basis is swept onto exactly those terminals (a sum the
+    basis does not cover is swept again with RustRed's own choice: time, never a value), and packages are written
+    with them (a package whose sum needs a terminal the stored basis does not cover stops in its plan with an error
+    naming the basis: set `"terminals": "automatic"` in its `spec.json` and run it again); stored rows take terminals to
+    the masters before the tables do. The `vakint-p-sweep` line then
+    counts `stored_results`, `stored_bases` and `stored_rows`. Results of a campaign get their digests from the
+    packages vakint writes (above), so a later call of the same demand finds them by construction.
+  - Cache (`cache`, `RustRedPSweepCache`; used only while `policy` is not `Off`): a lasting directory of what sweeps
+    learn, keyed as RustRed keys it: per topology (family name and slots) the structures of its sectors and dot
+    states, shared by all its requests, and per demand digest the plan and the points (a stopped call resumes).
+    Fields are not kept (they depend on the prime; for a five-loop top several GB per prime): each call removes its
+    own. `Default`: `<vakint cache directory>/p_sweep` (the Ordered step cache's directory when one is set, else
+    `$VAKINT_CACHE_DIR`, else `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint`, as for the relation cache): the
+    learning of a hard five-loop top costs about 18 core-hours for about 0.3 GB of structures, so it is kept unless
+    `Disabled`; `Directory(path)`. The versions of RustRed's files are part of the path: another RustRed uses
+    another subdirectory. Neither setting changes a value nor the route identity of captures.
 - Terminals: residual terminals render as `PResidual(node, k..)`; the finalizer resolves them through the p master
   source (`finalize_with`): five-loop channels use the engine's catalogue (`Vakint::set_p_master_catalogue`), one to
   four loops the Forcer table. Without a catalogue `Retain` returns them and `Symbolic`/`Numerical` refuse

@@ -14,7 +14,7 @@ use crate::p_integral::compare::tag_basis_difference;
 use crate::utils::vakint_macros::{vk_parse, vk_symbol};
 use crate::{
     EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, RustRedEvaluationOptions,
-    RustRedMasterMode, RustRedPSweepSettings, Vakint,
+    RustRedMasterMode, RustRedPSweepCache, RustRedPSweepData, RustRedPSweepSettings, Vakint,
 };
 
 fn parse(text: &str) -> Atom {
@@ -40,6 +40,9 @@ fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -
             cost_limit_core_hours: limit,
             campaign_directory: directory.map(Path::to_path_buf),
             accept_uncertified: false,
+            // Hermetic: no stored data of the test machine, nothing kept.
+            data: RustRedPSweepData::Disabled,
+            cache: RustRedPSweepCache::Disabled,
             min_loops: 0,
         },
         ..VakintSettings::default()

@@ -4072,6 +4072,8 @@ fn a_closure_call_names_the_packages_of_all_its_records() {
             cost_limit_core_hours: 0.0,
             campaign_directory: Some(directory.to_path_buf()),
             accept_uncertified: false,
+            data: crate::RustRedPSweepData::Disabled,
+            cache: crate::RustRedPSweepCache::Disabled,
             min_loops: 0,
         };
         settings

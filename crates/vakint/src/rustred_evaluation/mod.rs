@@ -68,6 +68,7 @@ pub(crate) mod p_relations;
 pub mod p_route;
 pub(crate) mod p_shipped_cache;
 pub(crate) mod p_sweep;
+pub(crate) mod p_sweep_data;
 pub use p_sweep::{PSweepCampaign, PSweepCampaignUnit};
 #[cfg(test)]
 mod p_shipped_cache_tests;

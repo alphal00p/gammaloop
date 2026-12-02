@@ -212,6 +212,8 @@ fn a_sweep_outcome_of_the_integral_entry_is_not_retried() {
             policy: crate::RustRedPSweepPolicy::Always,
             cost_limit_core_hours: 0.0,
             campaign_directory: Some(directory.path().to_path_buf()),
+            data: crate::RustRedPSweepData::Disabled,
+            cache: crate::RustRedPSweepCache::Disabled,
             ..Default::default()
         },
         ..site_settings(2)

@@ -1766,13 +1766,25 @@ fn reduce_requests_with(
             fold_mode()
         );
         if stats.sweeps + stats.sweep_results_read > 0 {
+            let stored =
+                stats.sweep_stored_results + stats.sweep_stored_bases + stats.sweep_stored_rows;
             eprintln!(
-                "vakint-p-sweep sweeps={} results_read={} sums={} keys={} seconds={:.6}",
+                "vakint-p-sweep sweeps={} results_read={} sums={} keys={} seconds={:.6}{}",
                 stats.sweeps,
                 stats.sweep_results_read,
                 stats.sweep_sums,
                 stats.sweep_keys,
-                stats.sweep_seconds
+                stats.sweep_seconds,
+                if stored > 0 {
+                    format!(
+                        " stored_results={} stored_bases={} stored_rows={}",
+                        stats.sweep_stored_results,
+                        stats.sweep_stored_bases,
+                        stats.sweep_stored_rows
+                    )
+                } else {
+                    String::new()
+                }
             );
         }
     }
@@ -1850,6 +1862,12 @@ pub(crate) struct PReduceStats {
     pub sweep_sums: usize,
     pub sweep_keys: usize,
     pub sweep_seconds: f64,
+    /// What stored sweep data served ([`super::p_sweep_data`]): results used
+    /// instead of a sweep, sweeps onto a stored basis, terminals taken to the
+    /// masters by a stored row.
+    pub sweep_stored_results: usize,
+    pub sweep_stored_bases: usize,
+    pub sweep_stored_rows: usize,
     /// How the keys were served, by kind (vk5l WP4, three kinds).
     pub dispatch: super::p_relations::PDispatchCounters,
 }

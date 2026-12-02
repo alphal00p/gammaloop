@@ -20,6 +20,8 @@ use rustred::propagator::PresentationId;
 use rustred::propagator::error::PError;
 use rustred::propagator::library::{PReduction, PTerm, PUncoveredPolicy};
 use rustred::propagator::sweep::{PSweepOptions, PSweepRequest};
+use rustred::propagator::sweep_data::PSweepData;
+use std::sync::Arc;
 use symbolica::atom::AtomCore;
 
 use super::p_integral::{
@@ -814,10 +816,11 @@ fn sweep_units(
     let library = &reducer.handle.library;
     let sweep = &settings.rustred_p_sweep;
     refuse_missing_arities(units.iter().map(|unit| unit.loops))?;
+    let stored = Stored::of(settings, reducer)?;
     let mut results: Vec<Option<Vec<PReduction>>> = Vec::with_capacity(units.len());
     let mut campaign = Vec::new();
     for unit in units {
-        let request = sweep_request(settings, unit);
+        let request = sweep_request(settings, &stored, unit);
         let native = |error: PError| reduction_error(error, &unit.integrals);
         let digest = library.sweep_digest(&request).map_err(native)?;
         let directory = sweep
@@ -826,11 +829,19 @@ fn sweep_units(
             .map(|root| root.join(package_name(library, unit, &digest)));
         if let Some(directory) = directory.as_deref().filter(|path| path.is_dir()) {
             require_certified(settings, unit, directory, &digest)?;
-            if let Some(reductions) = library.sweep_read(&request, directory).map_err(native)? {
+            if let Some(reductions) = stored
+                .counted(|| library.sweep_read(&request, directory))
+                .map_err(native)?
+            {
                 with_stats(|stats| stats.sweep_results_read += 1);
                 results.push(Some(check(reducer, unit, reductions)?));
                 continue;
             }
+        }
+        // A stored result of this demand is used as it is, whatever it cost.
+        if stored.has_result(&digest) {
+            results.push(Some(run(settings, &stored, reducer, unit)?));
+            continue;
         }
         results.push(None);
         let estimate = library.sweep_estimate(&request).map_err(native)?;
@@ -870,9 +881,49 @@ fn sweep_units(
         .zip(results)
         .map(|(unit, result)| match result {
             Some(result) => Ok(result),
-            None => run(settings, reducer, unit),
+            None => run(settings, &stored, reducer, unit),
         })
         .collect()
+}
+
+/// The stored data and the cache of the sweeps of one batch
+/// ([`super::p_sweep_data`]).
+struct Stored {
+    data: Option<Arc<PSweepData>>,
+    cache: Option<PathBuf>,
+}
+
+impl Stored {
+    fn of(settings: &VakintSettings, reducer: &ChannelReducer) -> Result<Self, VakintError> {
+        Ok(Self {
+            data: super::p_sweep_data::stored_data(settings, &reducer.handle)?,
+            cache: super::p_sweep_data::cache_root(settings),
+        })
+    }
+
+    fn has_result(&self, digest: &str) -> bool {
+        self.data.as_ref().is_some_and(|data| {
+            data.index()
+                .results
+                .iter()
+                .any(|result| result.digest == digest)
+        })
+    }
+
+    /// Run `work` and count what the stored data served.
+    fn counted<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.data.as_ref().map(|data| data.statistics());
+        let value = work();
+        if let (Some(data), Some(before)) = (&self.data, before) {
+            let after = data.statistics();
+            with_stats(|stats| {
+                stats.sweep_stored_results += after.results - before.results;
+                stats.sweep_stored_bases += after.bases - before.bases;
+                stats.sweep_stored_rows += after.rows - before.rows;
+            });
+        }
+        value
+    }
 }
 
 fn family(reducer: &ChannelReducer, unit: &Unit) -> String {
@@ -885,13 +936,19 @@ fn family(reducer: &ChannelReducer, unit: &Unit) -> String {
         .to_owned()
 }
 
-fn sweep_request<'a>(settings: &VakintSettings, unit: &'a Unit) -> PSweepRequest<'a> {
+fn sweep_request<'a>(
+    settings: &VakintSettings,
+    stored: &Stored,
+    unit: &'a Unit,
+) -> PSweepRequest<'a> {
     PSweepRequest {
         presentation: unit.presentation,
         rhs: &unit.sums,
         options: PSweepOptions {
             workers: settings.n_cores,
             certificate: true,
+            data: stored.data.clone(),
+            cache: stored.cache.clone(),
             ..PSweepOptions::default()
         },
     }
@@ -1020,16 +1077,20 @@ fn package_digest(directory: &Path) -> Option<String> {
 /// Run one sweep inline.
 fn run(
     settings: &VakintSettings,
+    stored: &Stored,
     reducer: &ChannelReducer,
     unit: &Unit,
 ) -> Result<Vec<PReduction>, VakintError> {
     let started = std::time::Instant::now();
     let reductions = {
         let _math = MathSpan::new();
-        reducer
-            .handle
-            .library
-            .sweep_reduce(&sweep_request(settings, unit))
+        stored
+            .counted(|| {
+                reducer
+                    .handle
+                    .library
+                    .sweep_reduce(&sweep_request(settings, stored, unit))
+            })
             .map_err(|error| reduction_error(error, &unit.integrals))?
     };
     with_stats(|stats| {

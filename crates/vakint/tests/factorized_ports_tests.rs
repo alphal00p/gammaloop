@@ -1226,6 +1226,8 @@ fn a_sweep_campaign_through_the_ports_entry_is_typed() {
     sweep.policy = vakint::RustRedPSweepPolicy::Always;
     sweep.cost_limit_core_hours = 0.0;
     sweep.campaign_directory = Some(directory.path().to_path_buf());
+    sweep.data = vakint::RustRedPSweepData::Disabled;
+    sweep.cache = vakint::RustRedPSweepCache::Disabled;
     let mut settings = rstar_site_settings(depth);
     settings.rustred_p_sweep = sweep;
     let error = evaluate_factorized_ports(&vakint, &settings, &value, &prefactor)
