@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::Path,
     sync::OnceLock,
@@ -13,7 +13,7 @@ use linnet::half_edge::{
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use symbolica::{
-    atom::{Atom, AtomCore},
+    atom::{Atom, AtomCore, Symbol},
     domains::rational::Rational,
     id::{Pattern, Replacement},
     parser::ParseSettings,
@@ -289,6 +289,87 @@ impl ModelFingerprint {
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+
+    /// Content identity of the part of `model` that a graph built from
+    /// `particles` and `vertex_rules` can read, for keys that must survive
+    /// additions to the model that such a graph cannot see (for example the
+    /// counterterm vertices of a higher loop order).
+    ///
+    /// The part consists of, in the canonical form of [`Model::fingerprint`]:
+    /// - each given particle and its antiparticle, with its position in the
+    ///   particle table (graphs refer to particles by position), and their
+    ///   propagators;
+    /// - each given vertex rule with its Lorentz structures and couplings;
+    /// - every parameter, coupling, model function and form factor named by
+    ///   one of `symbols` or by a record of the part (masses, widths, chemical
+    ///   potentials, expressions), closed under the definitions it reaches.
+    ///
+    /// Records other than particles are identified by name, not position.
+    /// Particles are identified by position, so a larger model keeps the part
+    /// only if it appends particles: inserting one before a used particle
+    /// changes the part (a different key, never a shared one). The model's
+    /// name, restriction and coupling orders and every record the part does
+    /// not reach are not hashed. The hash is domain-separated from
+    /// [`Model::fingerprint`]. Unknown identifiers are errors; symbols that
+    /// name no model record are ignored. Each call exports the whole model
+    /// once (as [`Model::fingerprint`] does) and keeps the records of the part.
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelFingerprint, VertexRuleId};
+    ///
+    /// let model = Model::standard_model();
+    /// let top = model.particle_id("t").unwrap();
+    /// let gluon = model.particle_id("g").unwrap();
+    /// let rules = model
+    ///     .vertex_rules()
+    ///     .iter()
+    ///     .enumerate()
+    ///     .filter(|(_, rule)| rule.particles.contains(&top) && rule.particles.contains(&gluon))
+    ///     .map(|(index, _)| VertexRuleId::from_index(index))
+    ///     .collect::<Vec<_>>();
+    /// let part = ModelFingerprint::of_sub_model(&model, [top, gluon], rules.clone(), []).unwrap();
+    /// assert_ne!(part, model.fingerprint());
+    ///
+    /// // A vertex rule the graph does not use leaves the part unchanged.
+    /// let mut json: serde_json::Value = serde_json::from_str(&model.to_json().unwrap()).unwrap();
+    /// let mut extra = json["vertex_rules"][0].clone();
+    /// extra["name"] = "V_extra".into();
+    /// json["vertex_rules"].as_array_mut().unwrap().push(extra);
+    /// let larger = Model::from_json(&json.to_string()).unwrap();
+    /// assert_ne!(larger.fingerprint(), model.fingerprint());
+    /// assert_eq!(
+    ///     ModelFingerprint::of_sub_model(&larger, [top, gluon], rules, []).unwrap(),
+    ///     part
+    /// );
+    /// ```
+    pub fn of_sub_model(
+        model: &Model,
+        particles: impl IntoIterator<Item = ParticleId>,
+        vertex_rules: impl IntoIterator<Item = VertexRuleId>,
+        symbols: impl IntoIterator<Item = Symbol>,
+    ) -> Result<Self, ModelError> {
+        let part = model.sub_model_definition(particles, vertex_rules, symbols)?;
+        let bytes = serde_json::to_vec(&part)
+            .expect("canonical model definitions are always JSON serializable");
+        Ok(Self(blake3::derive_key(SUB_MODEL_CONTEXT, &bytes)))
+    }
+}
+
+/// The blake3 key-derivation context of [`ModelFingerprint::of_sub_model`].
+const SUB_MODEL_CONTEXT: &str = "feynkit-model 2026-12-01 sub-model fingerprint v1";
+
+/// The records hashed by [`ModelFingerprint::of_sub_model`]: particles keyed
+/// by their position, every other record by its name.
+#[derive(Default, Serialize)]
+struct SubModelDefinition {
+    particles: BTreeMap<usize, ParticleDefinition>,
+    propagators: BTreeMap<String, PropagatorDefinition>,
+    vertex_rules: BTreeMap<String, VertexRuleDefinition>,
+    lorentz_structures: BTreeMap<String, LorentzStructureDefinition>,
+    couplings: BTreeMap<String, CouplingDefinition>,
+    parameters: BTreeMap<String, ParameterDefinition>,
+    functions: BTreeMap<String, ModelFunctionDefinition>,
+    form_factors: BTreeMap<String, ModelFormFactorDefinition>,
 }
 
 impl std::fmt::Display for ModelFingerprint {
@@ -1259,6 +1340,136 @@ impl Model {
     #[cfg(test)]
     pub(crate) fn into_definition(self) -> ModelDefinition {
         self.definition()
+    }
+
+    /// The records of [`ModelFingerprint::of_sub_model`], taken from
+    /// [`Self::definition`] (whose records are in the order of the model's
+    /// tables), so that they are exported exactly as [`Self::fingerprint`]
+    /// exports them.
+    fn sub_model_definition(
+        &self,
+        particles: impl IntoIterator<Item = ParticleId>,
+        vertex_rules: impl IntoIterator<Item = VertexRuleId>,
+        symbols: impl IntoIterator<Item = Symbol>,
+    ) -> Result<SubModelDefinition, ModelError> {
+        let full = self.definition();
+        let mut part = SubModelDefinition::default();
+        let mut pending = symbols.into_iter().collect::<Vec<_>>();
+        let mut parameters = BTreeSet::new();
+        for id in particles {
+            let antiparticle = self.particle_by_id(id)?.antiparticle;
+            for index in [id.index(), antiparticle.index()] {
+                let particle = &self.particles[index];
+                parameters.extend([particle.mass, particle.width]);
+                parameters.extend(particle.chemical_potential);
+                if let Some(id) = particle.propagator {
+                    let propagator = self.propagator_by_id(id)?;
+                    pending.extend(propagator.numerator.get_all_symbols(true));
+                    pending.extend(propagator.denominator.get_all_symbols(true));
+                    part.propagators.insert(
+                        propagator.name.clone(),
+                        full.propagators[id.index()].clone(),
+                    );
+                }
+                part.particles.insert(index, full.particles[index].clone());
+            }
+        }
+        let mut couplings = BTreeSet::new();
+        for id in vertex_rules {
+            let rule = self.vertex_rule_by_id(id)?;
+            for structure in &rule.color_structures {
+                pending.extend(structure.get_all_symbols(true));
+            }
+            for id in &rule.lorentz_structures {
+                let lorentz = self.lorentz_structure_by_id(*id)?;
+                pending.extend(lorentz.structure.get_all_symbols(true));
+                part.lorentz_structures.insert(
+                    lorentz.name.clone(),
+                    full.lorentz_structures[id.index()].clone(),
+                );
+            }
+            couplings.extend(rule.couplings.iter().flatten().flatten().copied());
+            part.vertex_rules
+                .insert(rule.name.clone(), full.vertex_rules[id.index()].clone());
+        }
+        let mut functions = BTreeSet::new();
+        let mut form_factors = BTreeSet::new();
+        let mut seen = HashSet::new();
+        // Close the part under every name its expressions use.
+        loop {
+            for id in std::mem::take(&mut couplings) {
+                let coupling = self.coupling_by_id(id)?;
+                if part
+                    .couplings
+                    .insert(coupling.name.clone(), full.couplings[id.index()].clone())
+                    .is_none()
+                {
+                    pending.extend(coupling.expression.get_all_symbols(true));
+                }
+            }
+            for id in std::mem::take(&mut parameters) {
+                let parameter = self.parameter_by_id(id)?;
+                if part
+                    .parameters
+                    .insert(parameter.name.clone(), full.parameters[id.index()].clone())
+                    .is_none()
+                {
+                    pending.extend(
+                        parameter
+                            .expression
+                            .iter()
+                            .flat_map(|e| e.get_all_symbols(true)),
+                    );
+                }
+            }
+            for id in std::mem::take(&mut functions) {
+                let function = self.function_by_id(id)?;
+                if part
+                    .functions
+                    .insert(function.name.clone(), full.functions[id.index()].clone())
+                    .is_none()
+                {
+                    pending.extend(
+                        function
+                            .expression
+                            .iter()
+                            .flat_map(|e| e.get_all_symbols(true)),
+                    );
+                }
+            }
+            for id in std::mem::take(&mut form_factors) {
+                let form_factor = self.form_factor_by_id(id)?;
+                if part
+                    .form_factors
+                    .insert(
+                        form_factor.name.clone(),
+                        full.form_factors[id.index()].clone(),
+                    )
+                    .is_none()
+                {
+                    pending.extend(
+                        form_factor
+                            .value
+                            .iter()
+                            .flat_map(|e| e.get_all_symbols(true)),
+                    );
+                }
+            }
+            if pending.is_empty() {
+                break Ok(part);
+            }
+            for symbol in pending.drain(..) {
+                if !seen.insert(symbol) {
+                    continue;
+                }
+                let name = symbol.get_name();
+                let name = name.strip_prefix("UFO::").unwrap_or(name);
+                parameters.extend(self.indexes.parameters.get(name));
+                couplings.extend(self.indexes.couplings.get(name));
+                functions.extend(self.indexes.functions.get(name));
+                form_factors.extend(self.indexes.form_factors.get(name));
+            }
+        }
     }
 
     pub fn fingerprint(&self) -> ModelFingerprint {

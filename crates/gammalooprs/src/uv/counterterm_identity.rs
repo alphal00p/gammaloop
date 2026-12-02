@@ -6,13 +6,14 @@
 //! also supplies the boundary transport needed to reuse a computed integral.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::LazyLock,
 };
 
 use eyre::{Result, ensure, eyre};
 use idenso::{CookMode, CookSettings, tensor::SymbolicTensor};
 use linnet::half_edge::{
+    NodeIndex,
     involution::{Flow, HedgePair, Orientation},
     subgraph::{Inclusion, SuBitGraph, SubSetOps},
 };
@@ -21,7 +22,7 @@ use spenso::{
     structure::{
         abstract_index::AbstractIndex,
         partial::{PartialIndex, PartialStructureExt},
-        representation::{LibraryRep, LibrarySlot, RepName},
+        representation::{LibraryRep, LibrarySlot, Minkowski, RepName},
         slot::{IsAbstractSlot, ParseableAind},
     },
 };
@@ -34,9 +35,9 @@ use symbolica::{
 
 use crate::{
     graph::Graph,
-    model::Model,
+    model::{Model, ParticleIdGammaLoopExt},
     numerator::aind::Aind,
-    utils::GS,
+    utils::{GS, W_},
     uv::{UltravioletGraph, uv_graph::UVE},
 };
 
@@ -105,7 +106,21 @@ enum NodeColor {
     SignClass,
     Term(String),
     AnalyticScalar(String),
+    // BMHV certificates (appended, as above). Portable strings only.
+    /// The scheme and kind of the certificate and the dimension its public
+    /// ports map to `d`; one unlinked node.
+    Scheme(String),
+    /// The role of the vertex that links to it ([`Link::VertexRole`]).
+    VertexRole(String),
 }
+
+// The colours keep the sizes they had before the BMHV variants were appended
+// (measured on the base: 64 and 16 bytes on 64-bit targets), so appending
+// them does not grow any certificate.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<NodeColor>() == 64);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Link>() == 16);
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum Link {
@@ -117,6 +132,8 @@ enum Link {
     MomentumSource,
     Argument(usize),
     Unordered,
+    // BMHV certificates (appended).
+    VertexRole,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -165,6 +182,98 @@ impl CountertermKey {
     pub(crate) fn incidence_nodes(&self) -> usize {
         self.graph.nodes().len()
     }
+}
+
+/// What a BMHV certificate needs beyond the graph: the model's full Lorentz
+/// dimension, the role of each vertex and the parameters of the computation
+/// that change a child's value without being settings.
+///
+/// Under BMHV a Lorentz slot lives in the full space (`mink(d)`, written with
+/// the model's full dimension), the four-dimensional one (barred, `mink(4)`)
+/// or the evanescent one (hatted, `mink(dh)`). The certificate keeps the three
+/// apart: only the full dimension is mapped to `d` when the public ports are
+/// found, and every slot keeps its space in the key.
+///
+/// Roles (the serde names of the model's vertex roles, such as `tree` or
+/// `breaking`) are part of the key of each vertex that has one; vertices
+/// outside the support are ignored. The key cannot see a role it is not
+/// given: a caller builds the roles of every support vertex from one source.
+///
+/// Compute parameters (for example the target order, the window or a
+/// truncation depth: arguments of the request, not settings, so not in the
+/// settings text of the key) are part of the key as `name=value` pairs; a
+/// value that a child's computation reads and that is neither in the settings
+/// text nor here would let two different values share one key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BmhvCertificate {
+    full_dimension: Symbol,
+    roles: BTreeMap<usize, String>,
+    compute: BTreeMap<String, String>,
+}
+
+// The first caller outside the tests is the BMHV dispatch of `counterterm`.
+#[cfg_attr(not(test), allow(dead_code))]
+impl BmhvCertificate {
+    pub(crate) fn new(full_dimension: Symbol) -> Self {
+        Self {
+            full_dimension,
+            roles: BTreeMap::new(),
+            compute: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn with_role(mut self, vertex: NodeIndex, role: impl Into<String>) -> Self {
+        self.roles.insert(usize::from(vertex), role.into());
+        self
+    }
+
+    /// A compute parameter `name=value` of the key; a later value for the
+    /// same name replaces the earlier one.
+    pub(crate) fn with_compute_parameter(
+        mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        self.compute.insert(name.into(), value.into());
+        self
+    }
+
+    /// The text of the certificate's [`NodeColor::Scheme`] node: the scheme
+    /// and its version, the full dimension, whether a boundary line is
+    /// massive (the classification of the sub-spinneys reads it, and the key
+    /// keeps no boundary mass) and the compute parameters. Root or child is
+    /// not in it: they differ by what they own.
+    fn scheme_text(&self, massive_boundary: bool) -> String {
+        let mut text = format!(
+            "bmhv/1 full={} boundary={}",
+            self.full_dimension.get_name(),
+            if massive_boundary {
+                "massive"
+            } else {
+                "massless"
+            }
+        );
+        for (name, value) in &self.compute {
+            text.push_str(&format!(" {name:?}={value:?}"));
+        }
+        text
+    }
+
+    /// `numerator` with the slots of the full dimension in `d`, for finding
+    /// the public ports; barred and hatted slots keep their spaces.
+    fn ports_in_d(&self, numerator: &Atom) -> Atom {
+        numerator
+            .replace(Minkowski {}.to_symbolic([Atom::var(self.full_dimension), Atom::var(W_.a___)]))
+            .with(Minkowski {}.to_symbolic([Atom::var(GS.dim), Atom::var(W_.a___)]))
+    }
+}
+
+/// A BMHV build of [`CountertermIdentity::build_decorated`]: its inputs and
+/// whether the certificate is a root, which owns the global prefactor and
+/// projector, or a child, which must not depend on its parent's.
+struct BmhvBuild<'a> {
+    certificate: &'a BmhvCertificate,
+    root: bool,
 }
 
 /// The key and the particular isomorphism from one occurrence to that key.
@@ -220,7 +329,7 @@ impl CountertermIdentity {
         decorated: &BTreeSet<usize>,
     ) -> Result<Self> {
         Self::build_decorated(
-            graph, support, model, false, false, marked, decorated, false,
+            graph, support, model, false, false, marked, decorated, false, None,
         )
     }
 
@@ -248,6 +357,7 @@ impl CountertermIdentity {
             None,
             &BTreeSet::new(),
             false,
+            None,
         )
     }
 
@@ -267,9 +377,111 @@ impl CountertermIdentity {
             None,
             &BTreeSet::new(),
             true,
+            None,
         )
     }
 
+    /// The BMHV certificate of a child (a UV subgraph inside a parent):
+    /// portable colours, every slot in its own space, vertex roles, and the
+    /// orientation and flow of every line that is not self-conjugate, so a
+    /// loop carrying `gamma5`, a chiral projector or a barred gamma is never
+    /// identified with its reverse. The parent's global prefactor and
+    /// projector are left out, so a child is found again under any parent.
+    /// The model enters through [`Self::bmhv_sub_model`], not the whole
+    /// model, so a child stays valid when higher-order vertices are added.
+    pub(crate) fn for_bmhv_child(
+        graph: &Graph,
+        support: &SuBitGraph,
+        model: &Model,
+        certificate: &BmhvCertificate,
+    ) -> Result<Self> {
+        Self::for_bmhv(graph, support, model, certificate, false)
+    }
+
+    /// [`Self::for_bmhv_child`] for a whole diagram, which owns its global
+    /// prefactor and projector: they are part of the certificate, which is
+    /// otherwise the child's. No key kind reaches it, so it is never looked
+    /// up or stored: an open root is keyed as a child, by
+    /// [`Self::for_bmhv_child`]; a closed root that had to be cached would
+    /// take a separate, class-level suffix passed at the call site.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn for_bmhv_root(
+        graph: &Graph,
+        support: &SuBitGraph,
+        model: &Model,
+        certificate: &BmhvCertificate,
+    ) -> Result<Self> {
+        Self::for_bmhv(graph, support, model, certificate, true)
+    }
+
+    fn for_bmhv(
+        graph: &Graph,
+        support: &SuBitGraph,
+        model: &Model,
+        certificate: &BmhvCertificate,
+        root: bool,
+    ) -> Result<Self> {
+        // The certificate drops the orientation of a self-conjugate line; a
+        // self-conjugate fermion could carry a chiral structure.
+        let all = support.union(&graph.dummy_less_full_crown(support));
+        ensure!(
+            graph.iter_edges_of(&all).all(|(_, _, data)| {
+                data.data.particle().is_none_or(|particle| {
+                    !particle.is_self_antiparticle(model) || !particle.resolve(model).is_fermion()
+                })
+            }),
+            "a BMHV counterterm certificate does not keep the orientation of a self-conjugate fermion line"
+        );
+        Self::build_decorated(
+            graph,
+            support,
+            model,
+            false,
+            false,
+            None,
+            &BTreeSet::new(),
+            true,
+            Some(BmhvBuild { certificate, root }),
+        )
+    }
+
+    /// The identity of the part of `model` that the support and its boundary
+    /// read (see [`feynkit_model::ModelFingerprint::of_sub_model`]): the
+    /// particles of their lines, the vertex rules of the support's vertices,
+    /// and every model record named in the support's numerators and masses
+    /// (and, for a root, in its global prefactor and projector). Records
+    /// added for a higher loop order, such as its counterterm vertices, are
+    /// outside it unless the support uses them.
+    fn bmhv_sub_model(
+        graph: &Graph,
+        support: &SuBitGraph,
+        all: &SuBitGraph,
+        model: &Model,
+        root: bool,
+    ) -> Result<feynkit_model::ModelFingerprint> {
+        let mut symbols = HashSet::new();
+        let mut particles = BTreeSet::new();
+        for (_, _, data) in graph.iter_edges_of(all) {
+            particles.extend(data.data.particle());
+            symbols.extend(data.data.mass_atom(model).get_all_symbols(true));
+        }
+        for (_, _, data) in graph.iter_edges_of(support) {
+            symbols.extend(data.data.num.value.get_all_symbols(true));
+        }
+        let mut vertex_rules = BTreeSet::new();
+        for (_, _, data) in graph.underlying.iter_nodes_of(support) {
+            vertex_rules.extend(data.vertex_rule);
+            symbols.extend(data.num.value.get_all_symbols(true));
+        }
+        if root {
+            symbols.extend(graph.global_prefactor.num.get_all_symbols(true));
+            symbols.extend(graph.global_prefactor.projector.get_all_symbols(true));
+        }
+        feynkit_model::ModelFingerprint::of_sub_model(model, particles, vertex_rules, symbols)
+            .map_err(|error| eyre!("BMHV sub-model identity: {error}"))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn build_decorated(
         graph: &Graph,
         support: &SuBitGraph,
@@ -279,6 +491,7 @@ impl CountertermIdentity {
         marked: Option<linnet::half_edge::involution::EdgeIndex>,
         decorated: &BTreeSet<usize>,
         portable: bool,
+        bmhv: Option<BmhvBuild<'_>>,
     ) -> Result<Self> {
         ensure!(
             graph.is_connected(support),
@@ -314,13 +527,18 @@ impl CountertermIdentity {
                 .map(move |(coordinate, edge)| ((head, coordinate), usize::from(edge)))
         })
         .collect::<BTreeMap<_, _>>();
-        let numerator = graph
-            .numerator(support, &graph.empty_subgraph())
-            .to_d_dim(GS.dim)
-            .get_single_atom()?;
+        let numerator = graph.numerator(support, &graph.empty_subgraph());
+        let numerator = match &bmhv {
+            None => numerator.to_d_dim(GS.dim).get_single_atom()?,
+            Some(bmhv) => bmhv.certificate.ports_in_d(&numerator.get_single_atom()?),
+        };
+        // A BMHV child leaves out its parent's prefactor and projector.
+        let global = bmhv
+            .as_ref()
+            .map_or(bare_skeleton || portable, |bmhv| bmhv.root);
         let mut public = BTreeSet::new();
         let mut interfaces = vec![&numerator];
-        if bare_skeleton || portable {
+        if global {
             interfaces.extend([
                 &graph.global_prefactor.num,
                 &graph.global_prefactor.projector,
@@ -359,6 +577,18 @@ impl CountertermIdentity {
         for (vertex, _, data) in graph.underlying.iter_nodes_of(support) {
             let node = builder.graph.add_node(NodeColor::Vertex(data.dod.value));
             builder.vertices.insert(usize::from(vertex), node);
+        }
+        if let Some(bmhv) = &bmhv {
+            builder.graph.add_node(NodeColor::Scheme(
+                bmhv.certificate
+                    .scheme_text(graph.has_massive_boundary_external(support, model)),
+            ));
+            for (vertex, role) in &bmhv.certificate.roles {
+                if let Some(&node) = builder.vertices.get(vertex) {
+                    let role = builder.graph.add_node(NodeColor::VertexRole(role.clone()));
+                    builder.link(node, role, Link::VertexRole);
+                }
+            }
         }
         let all = support.union(&boundary);
         for (pair, edge, data) in graph.iter_edges_of(&all) {
@@ -480,7 +710,7 @@ impl CountertermIdentity {
             let root = builder.expression(expression.as_view())?;
             builder.link(builder.edges[&usize::from(edge)], root, Link::Numerator);
         }
-        if bare_skeleton || portable {
+        if global {
             for (color, expression) in [
                 (NodeColor::GlobalPrefactor, &graph.global_prefactor.num),
                 (
@@ -538,9 +768,13 @@ impl CountertermIdentity {
                 graph.global_prefactor.projector.clone(),
             ])
             .collect();
+        let model = match &bmhv {
+            None => model.fingerprint(),
+            Some(bmhv) => Self::bmhv_sub_model(graph, support, &all, model, bmhv.root)?,
+        };
         Ok(Self {
             key: CountertermKey {
-                model: model.fingerprint(),
+                model,
                 graph: canonical.graph,
             },
             ports,
@@ -630,6 +864,24 @@ impl CountertermIdentity {
             "computed counterterm retains a non-boundary momentum"
         );
         Ok(result)
+    }
+
+    /// Whether the stored canonical value agrees with `fresh` exactly:
+    /// `(identical, equal)`, identical in the canonical frame or equal after
+    /// transport and expansion. These are the first two steps of
+    /// [`Self::verify_agree`], repeated here so that its module is left as it
+    /// is; its further steps (momentum conservation, the conventional Dirac
+    /// and colour algebra) are not taken: for BMHV values a difference that
+    /// only that algebra removes is a disagreement, and two writers whose
+    /// values differ only by momentum conservation are reported as a dispute.
+    pub(crate) fn agrees_exactly(&self, stored: &Atom, fresh: &Atom) -> Result<(bool, bool)> {
+        if let Ok(canonical) = self.canonicalize_delta(fresh)
+            && (&canonical - stored).expand().is_zero()
+        {
+            return Ok((true, true));
+        }
+        let restored = self.restore_delta(stored)?;
+        Ok((false, (&restored - fresh).expand().is_zero()))
     }
 
     pub(crate) fn restore_delta(&self, value: &Atom) -> Result<Atom> {

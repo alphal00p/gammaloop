@@ -392,6 +392,7 @@ fn key_kinds_take_their_certificates_in_this_process() -> Result<()> {
                 KeyKind::BareInsertion | KeyKind::RenormalizedInsertion => {
                     (&insertion, false, false)
                 }
+                KeyKind::BmhvChildDelta(_) => unreachable!("not one of the existing kinds"),
             };
             let (key_graph, settings, is_legacy) = match &key {
                 Key::Legacy { graph, settings } => (graph, settings, true),

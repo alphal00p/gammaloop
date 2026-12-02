@@ -26,7 +26,7 @@ use crate::{
             local_4d::{self, Full4dCts},
         },
         counterterm_identity::{
-            CountertermIdentity, CountertermKey,
+            BmhvCertificate, CountertermIdentity, CountertermKey,
             graph_key::{self, OccurrenceFeatures},
         },
         delta_key::{self, DeltaKeyMode, DeltaVerify},
@@ -268,23 +268,104 @@ struct StoreHit {
 
 /// What a lookup is: the graph certificate applies to R* child Δs only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KeyKind {
+pub(crate) enum KeyKind<'a> {
     Standard,
     RstarChildDelta,
     BareInsertion,
     RenormalizedInsertion,
+    /// A child Δ under BMHV, keyed by
+    /// [`CountertermIdentity::for_bmhv_child`] with these inputs (store kind
+    /// [`KIND_BMHV_CHILD`]). No conventional lookup selects it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    BmhvChildDelta(&'a BmhvCertificate),
 }
 
-impl KeyKind {
+/// The store kind of [`KeyKind::BmhvChildDelta`]; a new certificate or Δ
+/// format for it takes a new version here, never a new `KEY_FORMAT`. It is
+/// private to the cache, which alone writes it; `delta_store.rs` is left as
+/// it is.
+const KIND_BMHV_CHILD: &str = "bmhv-child-delta/1";
+
+/// What the dispute texts add for a store kind whose values are compared
+/// exactly ([`CountertermIdentity::agrees_exactly`], [`KIND_BMHV_CHILD`]): the
+/// kind and the comparison, so that a dispute of two values equal only up to
+/// momentum conservation is recognisable. Nothing for every other kind.
+fn exact_verify_note(kind: &str) -> String {
+    if kind == KIND_BMHV_CHILD {
+        format!(
+            " kind={kind} verify=exact (values equal only up to momentum conservation disagree for this kind)"
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// The text of a store row that a verifying recomputation contradicts.
+#[allow(clippy::too_many_arguments)]
+fn verify_mismatch_text(
+    kind: &str,
+    key_sha: &[u8; 32],
+    graph_sha: &[u8; 32],
+    graph: &str,
+    support: &str,
+    loops: usize,
+    writer_build: &str,
+    writer_run_id: &str,
+    stored: &str,
+    fresh: &str,
+) -> String {
+    format!(
+        "DELTA_STORE_VERIFY_MISMATCH key_sha={} graph_sha={} graph={} support={} loops={} writer_build={} writer_run_id={}{}\nstored(transported): {}\nfresh: {}",
+        delta_store::hex(key_sha),
+        delta_store::hex(graph_sha),
+        graph,
+        support,
+        loops,
+        writer_build,
+        writer_run_id,
+        exact_verify_note(kind),
+        stored,
+        fresh
+    )
+}
+
+/// The text of a store row that another writer stored with a different value.
+fn conflict_text(
+    kind: &str,
+    key_sha: &[u8; 32],
+    graph: &str,
+    support: &str,
+    loops: usize,
+    stored_build: &str,
+    stored_run_id: &str,
+) -> String {
+    format!(
+        "DELTA_STORE_DISPUTE key_sha={} graph={} support={} loops={} stored_build={} stored_run_id={}{}",
+        delta_store::hex(key_sha),
+        graph,
+        support,
+        loops,
+        stored_build,
+        stored_run_id,
+        exact_verify_note(kind)
+    )
+}
+
+impl KeyKind<'_> {
     fn insertion(self) -> bool {
         matches!(self, Self::BareInsertion | Self::RenormalizedInsertion)
+    }
+
+    fn bmhv(self) -> bool {
+        matches!(self, Self::BmhvChildDelta(_))
     }
 
     fn store_kind(self) -> &'static str {
         match self {
             Self::BareInsertion => "bare-sigma",
             Self::RenormalizedInsertion => "renormalized-sigma",
-            _ => delta_store::KIND_RSTAR_CHILD,
+            Self::Standard | Self::RstarChildDelta => delta_store::KIND_RSTAR_CHILD,
+            Self::BmhvChildDelta(_) => KIND_BMHV_CHILD,
         }
     }
 }
@@ -855,6 +936,16 @@ impl CountertermCache {
         settings_key: String,
         kind: KeyKind,
     ) -> Result<(CountertermIdentity, Key, bool)> {
+        // Not the graph certificate (the bool): no `GAMMALOOP_DELTA_VERIFY`
+        // recomputation, whose normal form uses the conventional Dirac algebra.
+        if let KeyKind::BmhvChildDelta(certificate) = kind {
+            let identity = CountertermIdentity::for_bmhv_child(graph, support, model, certificate)?;
+            let key = Key::Graph {
+                graph: identity.key.clone(),
+                settings: settings_key,
+            };
+            return Ok((identity, key, false));
+        }
         if kind.insertion() {
             let identity = CountertermIdentity::for_insertion(graph, support, model)?;
             let key = Key::Graph {
@@ -981,10 +1072,13 @@ impl CountertermCache {
         // lookup that only waited on that entry computes again under its own
         // budget (MATRIX-R45 review, nested-and-cache finding 1).
         // Census owner of the fill (sink r7, review 8 finding 7).
-        let owner = if kind.insertion() {
-            crate::uv::rstar::strict::Owner::Insertion
-        } else {
-            crate::uv::rstar::strict::Owner::Child
+        let owner = match kind {
+            KeyKind::BareInsertion | KeyKind::RenormalizedInsertion => {
+                crate::uv::rstar::strict::Owner::Insertion
+            }
+            KeyKind::Standard | KeyKind::RstarChildDelta | KeyKind::BmhvChildDelta(_) => {
+                crate::uv::rstar::strict::Owner::Child
+            }
         };
         let compute = move || crate::uv::rstar::strict::with_owner(owner, compute);
         let mut compute = Some(compute);
@@ -997,7 +1091,7 @@ impl CountertermCache {
         // complete there, the same object as in a plain run; a fill that
         // pushed a deferred part is refused below before anything keeps it
         // (`sink::refuse_deferred_fill`, R-store).
-        let store = if (graph_key || kind.insertion()) && !in_cold {
+        let store = if (graph_key || kind.insertion() || kind.bmhv()) && !in_cold {
             delta_store::installed()
         } else {
             None
@@ -1426,7 +1520,11 @@ impl CountertermCache {
             return None;
         };
         let loops = graph.n_loops(support);
-        if loops < delta_store::min_loops(if kind.insertion() { 1 } else { 2 }) {
+        let min_loops = match kind {
+            KeyKind::BareInsertion | KeyKind::RenormalizedInsertion => 1,
+            KeyKind::Standard | KeyKind::RstarChildDelta | KeyKind::BmhvChildDelta(_) => 2,
+        };
+        if loops < delta_store::min_loops(min_loops) {
             delta_store::add(&delta_store::S.store_below_min_loops, 1);
             return None;
         }
@@ -1550,7 +1648,11 @@ impl CountertermCache {
             let (fresh, _) = fresh.map_err(|error| {
                 error.wrap_err("DELTA_STORE_VERIFY: the fresh computation failed")
             })?;
-            let agree = identity.verify_agree(graph, support, model, &value, &fresh)?;
+            let agree = if store_key.kind == KIND_BMHV_CHILD {
+                identity.agrees_exactly(&value, &fresh)?
+            } else {
+                identity.verify_agree(graph, support, model, &value, &fresh)?
+            };
             delta_store::add(&S.verify_ns, started.elapsed().as_nanos() as u64);
             if verify_all {
                 delta_store::add(&S.verify_checked, 1);
@@ -1567,20 +1669,20 @@ impl CountertermCache {
                     let record = self.store_record(
                         store_key, identity, graph, support, &canonical, None, 0.0, None,
                     );
-                    let message = format!(
-                        "DELTA_STORE_VERIFY_MISMATCH key_sha={} graph_sha={} graph={} support={} loops={} writer_build={} writer_run_id={}\nstored(transported): {}\nfresh: {}",
-                        delta_store::hex(&store_key.key_sha),
-                        delta_store::hex(&store_key.graph_sha),
-                        graph.name,
-                        support.string_label(),
+                    let message = verify_mismatch_text(
+                        store_key.kind,
+                        &store_key.key_sha,
+                        &store_key.graph_sha,
+                        &graph.name,
+                        &support.string_label(),
                         store_key.loops,
-                        row.writer_build,
-                        row.writer_run_id,
-                        identity
+                        &row.writer_build,
+                        &row.writer_run_id,
+                        &identity
                             .restore_delta(&value)
                             .map(|value| value.to_string())
                             .unwrap_or_else(|error| format!("{error:#}")),
-                        fresh
+                        &fresh.to_string(),
                     );
                     eprintln!("{message}");
                     if let Ok(record) = record {
@@ -1729,7 +1831,12 @@ impl CountertermCache {
                     delta_store::add(&S.reject_import, 1);
                     return Ok(());
                 };
-                match identity.verify_agree(graph, support, model, &stored, value)? {
+                let agree = if store_key.kind == KIND_BMHV_CHILD {
+                    identity.agrees_exactly(&stored, value)?
+                } else {
+                    identity.verify_agree(graph, support, model, &stored, value)?
+                };
+                match agree {
                     (_, true) => {
                         delta_store::add(&S.existing_agree, 1);
                         backing.event(delta_store::StoreEvent::Confirm {
@@ -1741,14 +1848,14 @@ impl CountertermCache {
                     }
                     (_, false) => {
                         delta_store::add(&S.disputes, 1);
-                        let message = format!(
-                            "DELTA_STORE_DISPUTE key_sha={} graph={} support={} loops={} stored_build={} stored_run_id={}",
-                            delta_store::hex(&store_key.key_sha),
-                            graph.name,
-                            support.string_label(),
+                        let message = conflict_text(
+                            store_key.kind,
+                            &store_key.key_sha,
+                            &graph.name,
+                            &support.string_label(),
                             store_key.loops,
-                            row.writer_build,
-                            row.writer_run_id
+                            &row.writer_build,
+                            &row.writer_run_id,
                         );
                         eprintln!("{message}");
                         backing.event(delta_store::StoreEvent::Dispute {
@@ -1999,3 +2106,7 @@ mod timing_tests {
 #[cfg(test)]
 #[path = "counterterm_pins.rs"]
 mod pin_tests;
+
+#[cfg(test)]
+#[path = "counterterm_bmhv_tests.rs"]
+mod bmhv_tests;
