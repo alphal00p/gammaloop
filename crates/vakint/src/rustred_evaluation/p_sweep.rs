@@ -123,15 +123,35 @@ pub(crate) fn active(settings: &VakintSettings) -> bool {
     settings.rustred_p_sweep.policy != RustRedPSweepPolicy::Off
 }
 
-/// What the route identity of a capture records of the sweep: nothing when it
-/// is off (the keys stay as they were), its policy when it is on. The cost
-/// limit and the campaign directory change no value.
+/// What the reduction line of a capture records of the sweep: nothing when
+/// it is off (the keys stay as they were), its policy when it is on. The line
+/// keeps it, but the reduced fingerprint and the merge of reduced captures
+/// leave it out ([`split_route`]: recorded, not digested). The cost limit and
+/// the campaign directory change no value.
 pub(crate) fn route_line(settings: &VakintSettings) -> String {
     if active(settings) {
         format!(" sweep={:?}", settings.rustred_p_sweep.policy)
     } else {
         String::new()
     }
+}
+
+/// A reduction line without the suffix [`route_line`] adds, and the rank of
+/// the policy it names (0: none, as with `Off`; 1: `WhenRefused`; 2:
+/// `Always`). The sweep's results are exact: the reduced fingerprint and the
+/// merge of reduced captures compare the line without it, while the written
+/// line keeps it (recorded, not digested, as the RustRed route switches of
+/// [`super::p_route`]). A line without the suffix is returned unchanged.
+pub(crate) fn split_route(line: &str) -> (&str, u8) {
+    for (rank, policy) in [
+        (2, RustRedPSweepPolicy::Always),
+        (1, RustRedPSweepPolicy::WhenRefused),
+    ] {
+        if let Some(rest) = line.strip_suffix(format!(" sweep={policy:?}").as_str()) {
+            return (rest, rank);
+        }
+    }
+    (line, 0)
 }
 
 /// The sweep needs the folded channels with their inputs exact in `d`: a

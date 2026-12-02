@@ -804,7 +804,19 @@ Five-loop p-integrals (vk5l WP4):
     refused by name. Channel replay (`VAKINT_P_CHANNEL_REPLAY`) is not used for swept channels.
   - Staged captures: the reduction line records the policy (` sweep=<policy>`, nothing when `Off`), the remnant mode
     does not. A capture with a remnant leaf lowered with the sweep on by an earlier vakint (its remnant mode ends in
-    ` sweep=<policy>`) is refused by the stage check (`remnant_mode differs`): lower it again.
+    ` sweep=<policy>`) is refused by the stage check (`remnant_mode differs`): lower it again. The reduction line keeps
+    the policy, but the reduced fingerprint (`ReducedCapture::fingerprint`, the bucket's `reduced_fingerprint`) leaves it
+    out, and `ReducedCapture::absorb` merges captures whose lines differ only in it. The merged line names the stronger
+    policy (`WhenRefused` over none, `Always` over both). The line names the settings' route, not what ran: a capture
+    with no swept channel, e.g. below `min_loops`, still carries it. Only `policy` is recorded. `min_loops`,
+    `cost_limit_core_hours`, `campaign_directory` and `accept_uncertified` are not, so with
+    `accept_uncertified` on an uncertified campaign result is used under the same line. Under `WhenRefused`, a bucket
+    that `Off` reduces under the default `rustred_p_uncovered = Reject` gets the same reduced fingerprint and series as
+    with `Off`: the sweep runs only where the tables certainly refuse. The reduced fingerprints differ in general under
+    `Always`, where a swept channel's nonzero conditions come from the terminals' table rows and parts are merged in
+    vakint's order, and only the series can agree. They also differ under `Retain`, where the sweep reduces keys the
+    tables keep as residuals, so the series differ too. The file bytes, and so its blake3, the bucket receipt and the
+    generation id, keep the line and differ between policies.
   - Cost: `cost_limit_core_hours` (default 2) bounds RustRed's estimate of the whole exact result of one unit (values
     times primes, plus the learning). The estimate is a guide only: it was found 8 to 16 times too high at three
     loops and 3 to 4 times too low at five loops (RustRed recalibrates it), so an inline run or a package can be

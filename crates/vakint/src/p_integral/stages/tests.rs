@@ -2441,6 +2441,211 @@ fn reduced_round_trips() {
     eprintln!("reduced round trips: {checked} captures and the retained residuals");
 }
 
+/// The lines of `bytes` (split at '\n') that differ from those of `other`.
+fn differing_lines<'a>(bytes: &'a [u8], other: &[u8]) -> Vec<&'a [u8]> {
+    let lines = bytes.split(|byte| *byte == b'\n').collect::<Vec<_>>();
+    let others = other.split(|byte| *byte == b'\n').collect::<Vec<_>>();
+    assert_eq!(lines.len(), others.len(), "different line counts");
+    lines
+        .into_iter()
+        .zip(others)
+        .filter(|(line, other)| line != other)
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// The sweep's route (` sweep=<policy>` at the end of the reduction line) is
+/// recorded in the written line, not digested: the reduced fingerprint
+/// leaves it out, on the first five fixtures that reduce.
+#[test]
+fn the_reduced_fingerprint_leaves_out_the_sweep_suffix() {
+    let mut checked = 0;
+    for (name, settings, _, capture) in lowered_fixtures() {
+        if checked == 5 {
+            break;
+        }
+        let Ok((reduced, _)) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default())
+        else {
+            continue;
+        };
+        let mut off_bytes = Vec::new();
+        reduced.write(&mut off_bytes).unwrap();
+        for suffix in [" sweep=WhenRefused", " sweep=Always"] {
+            let mut on = reduced.clone();
+            on.reduction = format!("{}{suffix}", reduced.reduction);
+            let mut on_bytes = Vec::new();
+            on.write(&mut on_bytes).unwrap();
+            // the written capture keeps the line: it and the closing digest
+            // differ, nothing else
+            let differ = differing_lines(&on_bytes, &off_bytes);
+            assert_eq!(differ.len(), 2, "{name}{suffix}");
+            assert!(differ[0].starts_with(b"reduction "), "{name}{suffix}");
+            assert!(differ[1].starts_with(b"digest blake3 "), "{name}{suffix}");
+            let back = ReducedCapture::read(&VAKINT, &mut on_bytes.as_slice())
+                .unwrap_or_else(|error| panic!("{name}{suffix}: {error}"));
+            assert_eq!(back.reduction, on.reduction, "{name}{suffix}");
+            assert!(back.reduction.ends_with(suffix), "{name}{suffix}");
+            assert_eq!(on.fingerprint(), reduced.fingerprint(), "{name}{suffix}");
+            assert_eq!(back.fingerprint(), reduced.fingerprint(), "{name}{suffix}");
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 5);
+}
+
+/// Reduced captures whose lines differ only in the sweep's route merge, in
+/// either order, to the line of the stronger policy; another coverage line is
+/// still refused.
+#[test]
+fn reduced_captures_differing_only_in_the_sweep_suffix_merge() {
+    let off = lowered_fixtures()
+        .into_iter()
+        .find_map(|(_, settings, _, capture)| {
+            reduce(&VAKINT, &settings, &capture, &ReduceOptions::default())
+                .ok()
+                .map(|(reduced, _)| reduced)
+                .filter(|reduced| reduced.reduction.starts_with("uncovered=Reject"))
+        })
+        .expect("a fixture that reduces under Reject");
+    let with = |suffix: &str| {
+        let mut on = off.clone();
+        on.reduction = format!("{}{suffix}", off.reduction);
+        on
+    };
+    let (when, always) = (with(" sweep=WhenRefused"), with(" sweep=Always"));
+    let merged = |left: &ReducedCapture, right: &ReducedCapture| {
+        let mut merged = left.clone();
+        merged.absorb(right.clone()).map(|()| merged)
+    };
+    let bytes = |capture: &ReducedCapture| {
+        let mut bytes = Vec::new();
+        capture.write(&mut bytes).unwrap();
+        bytes
+    };
+    let off_when = merged(&off, &when).unwrap();
+    let when_off = merged(&when, &off).unwrap();
+    assert!(
+        off_when.reduction.ends_with(" sweep=WhenRefused"),
+        "{}",
+        off_when.reduction
+    );
+    assert!(
+        when_off.reduction.ends_with(" sweep=WhenRefused"),
+        "{}",
+        when_off.reduction
+    );
+    assert_eq!(bytes(&off_when), bytes(&when_off), "the order of the merge");
+    let off_off = merged(&off, &off).unwrap();
+    assert_eq!(off_when.fingerprint(), off_off.fingerprint());
+    assert_eq!(when_off.fingerprint(), off_off.fingerprint());
+    let when_always = merged(&when, &always).unwrap();
+    let always_when = merged(&always, &when).unwrap();
+    assert!(
+        when_always.reduction.ends_with(" sweep=Always"),
+        "{}",
+        when_always.reduction
+    );
+    assert!(
+        always_when.reduction.ends_with(" sweep=Always"),
+        "{}",
+        always_when.reduction
+    );
+    let mut retain = off.clone();
+    retain.reduction = "uncovered=Retain onto_masters=true sweep=WhenRefused".into();
+    assert!(
+        off.reduction.starts_with("uncovered=Reject"),
+        "{}",
+        off.reduction
+    );
+    for (left, right) in [(&off, &retain), (&retain, &off)] {
+        assert!(
+            matches!(
+                merged(left, right),
+                Err(StageError::Incompatible {
+                    field: "reduction",
+                    ..
+                })
+            ),
+            "{} + {}",
+            left.reduction,
+            right.reduction
+        );
+    }
+}
+
+/// Where `Off` reduces (under `Reject`), `WhenRefused` gives the same reduced
+/// fingerprint, the same entries and the same series: the sweep runs only
+/// where the tables refuse (every fifth fixture; every disagreement is listed
+/// before the test fails).
+#[test]
+fn when_refused_and_off_give_the_same_reduced_fingerprint_where_off_reduces() {
+    let mut checked = 0;
+    let mut problems = Vec::new();
+    for (index, (name, settings, _, capture)) in lowered_fixtures().into_iter().enumerate() {
+        if index % 5 != 0 {
+            continue;
+        }
+        let Ok((off, _)) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()) else {
+            continue;
+        };
+        if off.reduction.starts_with("uncovered=Retain") {
+            continue;
+        }
+        let mut when_settings = settings.clone();
+        when_settings.rustred_p_sweep.policy = crate::RustRedPSweepPolicy::WhenRefused;
+        checked += 1;
+        let when = match reduce(&VAKINT, &when_settings, &capture, &ReduceOptions::default()) {
+            Ok((when, _)) => when,
+            Err(error) => {
+                problems.push(format!("{name}: WhenRefused does not reduce: {error}"));
+                continue;
+            }
+        };
+        if when.reduction != format!("{} sweep=WhenRefused", off.reduction) {
+            problems.push(format!(
+                "{name}: line {:?} against {:?}",
+                when.reduction, off.reduction
+            ));
+        }
+        if when.fingerprint() != off.fingerprint() {
+            problems.push(format!("{name}: fingerprints differ"));
+        }
+        if when.entries() != off.entries() {
+            problems.push(format!("{name}: entries differ"));
+        }
+        let options = FinalizeOptions::new(capture.exact_through_bound().unwrap_or(i64::MIN));
+        match (
+            finalize(&VAKINT, &settings, &off, &options),
+            finalize(&VAKINT, &when_settings, &when, &options),
+        ) {
+            (Ok((off, _)), Ok((when, _))) => {
+                if off.digest() != when.digest() {
+                    problems.push(format!("{name}: series digests differ"));
+                }
+            }
+            (Err(off), Err(when)) => {
+                if off.to_string() != when.to_string() {
+                    problems.push(format!("{name}: finalize errors differ: {off} | {when}"));
+                }
+            }
+            (off, when) => problems.push(format!(
+                "{name}: finalize {} (Off) against {} (WhenRefused)",
+                if off.is_ok() { "Ok" } else { "Err" },
+                if when.is_ok() { "Ok" } else { "Err" }
+            )),
+        }
+    }
+    eprintln!(
+        "T3D checked {checked} fixtures, {} problem(s)",
+        problems.len()
+    );
+    for problem in &problems {
+        eprintln!("T3D {problem}");
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+    assert!(checked >= 5, "{checked} fixtures checked");
+}
+
 #[test]
 fn series_round_trips() {
     let mut checked = 0;

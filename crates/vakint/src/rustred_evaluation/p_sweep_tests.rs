@@ -394,19 +394,42 @@ fn staged_reduction_sweeps_one_package_per_presentation_across_contexts() {
     assert_eq!(outcome.units.len(), 1, "{outcome}");
     assert!(outcome.units[0].right_hand_sides >= 2, "{outcome}");
     // Inline, the same values as the tables.
-    let digests = |policy| {
+    let reduced = |policy| {
         let settings = self::settings(policy, f64::INFINITY, None);
-        let (reduced, _) =
-            stages::reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap();
+        stages::reduce(&engine, &settings, &capture, &ReduceOptions::default())
+            .unwrap()
+            .0
+    };
+    let digests = |reduced: &stages::ReducedCapture| {
         reduced
             .entries()
             .iter()
             .map(|entry| (entry.context.clone(), entry.channel.digest.clone()))
             .collect::<Vec<_>>()
     };
-    let swept = digests(RustRedPSweepPolicy::Always);
+    let always = reduced(RustRedPSweepPolicy::Always);
     assert_eq!(last_stats().sweeps, 1);
-    assert_eq!(swept, digests(RustRedPSweepPolicy::Off));
+    let off = reduced(RustRedPSweepPolicy::Off);
+    assert_eq!(digests(&always), digests(&off));
+    // The reduced fingerprint leaves the sweep's route out: the two differ
+    // only through the nonzero conditions of the channels (with `Always` those
+    // of the terminals' table rows).
+    let conditions = |reduced: &stages::ReducedCapture| {
+        reduced
+            .entries()
+            .iter()
+            .map(|entry| entry.channel.nonzero_conditions.clone())
+            .collect::<Vec<_>>()
+    };
+    eprintln!(
+        "T3E conditions_equal={} fingerprints_equal={}",
+        conditions(&always) == conditions(&off),
+        always.fingerprint() == off.fingerprint()
+    );
+    assert_eq!(
+        always.fingerprint() == off.fingerprint(),
+        conditions(&always) == conditions(&off)
+    );
 }
 
 /// A staged capture of two contexts (two closures of different power and
@@ -686,6 +709,44 @@ fn the_route_identity_records_the_sweep_only_when_it_is_on() {
         Some(Path::new("/a/directory")),
     );
     assert_eq!(route_line(&always), " sweep=Always");
+}
+
+/// `split_route` takes off exactly the suffix `route_line` adds, with the rank
+/// of its policy; the line of `Off` is returned as the same slice, and an
+/// unknown policy name is not taken off.
+#[test]
+fn split_route_strips_only_the_route_suffix() {
+    let cases = [
+        (
+            settings(
+                RustRedPSweepPolicy::Off,
+                5.0,
+                Some(Path::new("/a/directory")),
+            ),
+            0,
+        ),
+        (settings(RustRedPSweepPolicy::WhenRefused, 5.0, None), 1),
+        (
+            settings(
+                RustRedPSweepPolicy::Always,
+                0.0,
+                Some(Path::new("/a/directory")),
+            ),
+            2,
+        ),
+    ];
+    for coverage in [
+        "uncovered=Reject onto_masters=true",
+        "uncovered=Retain onto_masters=true",
+    ] {
+        for (settings, rank) in &cases {
+            let line = format!("{coverage}{}", route_line(settings));
+            assert_eq!(split_route(&line), (coverage, *rank), "{line}");
+        }
+        assert!(std::ptr::eq(split_route(coverage).0, coverage));
+    }
+    let other = "uncovered=Reject onto_masters=true sweep=Other";
+    assert_eq!(split_route(other), (other, 0));
 }
 
 /// The one- and two-loop families, which have no numerator slot, are swept too.
