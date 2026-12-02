@@ -505,6 +505,47 @@ fn sweep_slot(slot: &OnceLock<vakint::RustRedPSweepSettings>) -> &vakint::RustRe
     slot.get_or_init(vakint::RustRedPSweepSettings::default)
 }
 
+/// A p request that vakint left as a sweep campaign package (its
+/// `PSweepCampaign`, which vakint's factorised entry hands over as
+/// `FactorizedError::Evaluation` text): the message is the text the caller
+/// saw before, unchanged. Only a sweep-on call produces it. A two-point row
+/// goes on with its other terms and channels and ends with one
+/// `PSweepPending` carrying every term's campaign, so a request-only pass
+/// leaves ALL the entry's packages, not the first one alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PSweepPending(pub String);
+
+impl Display for PSweepPending {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PSweepPending {}
+
+impl PSweepPending {
+    /// Whether vakint's evaluation error `detail` (the text of
+    /// `FactorizedError::Evaluation`) is a sweep campaign (vakint's
+    /// `PSweepCampaign` display) of a sweep-on call.
+    pub fn is_campaign_text(settings: &vakint::VakintSettings, detail: &str) -> bool {
+        settings.rustred_p_sweep.policy != vakint::RustRedPSweepPolicy::Off
+            && detail.starts_with("the sweep of ")
+            && detail.contains(" package(s) without a result in ")
+    }
+
+    /// Whether `error` (anywhere in its chain) is a [`PSweepPending`].
+    pub fn in_report(error: &eyre::Report) -> bool {
+        error
+            .chain()
+            .any(|cause| cause.downcast_ref::<PSweepPending>().is_some())
+    }
+
+    /// One error of the pending messages of several calls (`None`: none).
+    pub fn combined(messages: Vec<String>) -> Option<eyre::Report> {
+        (!messages.is_empty()).then(|| eyre::Report::new(PSweepPending(messages.join("\n"))))
+    }
+}
+
 impl VakintSettings {
     fn is_default_n_cores(value: &usize) -> bool {
         show_defaults_helper(*value == vakint::default_n_cores())
@@ -909,6 +950,39 @@ mod tests {
         );
         let error = super::set_sweep_slot(&read, sweep).unwrap_err().to_string();
         assert!(error.contains("fixed already"), "{error}");
+    }
+
+    /// A sweep-on call's campaign is typed (the row goes on with its other
+    /// terms); the same text with the sweep off, or another evaluation error,
+    /// is not; the type survives the callers' wrap_err and one error carries
+    /// every campaign.
+    #[test]
+    fn a_sweep_campaign_is_typed_only_with_the_sweep_on() {
+        use super::PSweepPending;
+        let campaign = "the sweep of 1 p-integral topologies was not run: 1 package(s) without a result in \
+                        /x/p-sweep/L5-a (estimated 1.38 core-hours; run ...)\n  /x/p-sweep/L5-a/5L-P-0123456789abcdef: \
+                        5L P, 1 right-hand side(s), 983 keys, 1.38 core-hours";
+        let mut on = vakint::VakintSettings::default();
+        on.rustred_p_sweep.policy = vakint::RustRedPSweepPolicy::Always;
+        let off = vakint::VakintSettings::default();
+        assert!(PSweepPending::is_campaign_text(&on, campaign));
+        assert!(!PSweepPending::is_campaign_text(&off, campaign));
+        assert!(!PSweepPending::is_campaign_text(
+            &on,
+            "vakint could not reduce the integral"
+        ));
+        let first = eyre::Report::new(PSweepPending(format!("term 1: {campaign}")));
+        let wrapped = first
+            .wrap_err("one-graph two-point row of g")
+            .wrap_err("two-point row of g");
+        assert!(PSweepPending::in_report(&wrapped));
+        assert!(!PSweepPending::in_report(&eyre::eyre!(
+            "term 1: {campaign}"
+        )));
+        assert!(PSweepPending::combined(vec![]).is_none());
+        let both = PSweepPending::combined(vec!["a".into(), "b".into()]).unwrap();
+        assert!(PSweepPending::in_report(&both));
+        assert_eq!(both.to_string(), "a\nb");
     }
 
     #[test]

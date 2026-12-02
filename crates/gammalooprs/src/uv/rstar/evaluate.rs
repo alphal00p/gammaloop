@@ -1225,17 +1225,27 @@ impl RStarPlan {
         evaluation.closed_root = Some(&closed_root);
         let tag = super::uncontracted::row_power();
         let mut groups = BTreeMap::new();
+        // sweep on: the terms whose request vakint left as a campaign package
+        // (the row goes on, so every term's package is written in one pass)
+        let mut pending = Vec::new();
         let result = (|| -> Result<()> {
             for term in &self.ordinary_uv {
                 evaluation.integration_id += 1;
                 let remainder = evaluation.physical_remainder(term)?;
                 let site = evaluation.uncontracted_site_with(term, "row".to_owned());
-                let value = super::uncontracted::row_record(
+                let value = match super::uncontracted::row_record(
                     &site,
                     &remainder,
                     evaluation.integration_id,
                     terms.max(term.remainder.loops),
-                )?;
+                ) {
+                    Ok(value) => value,
+                    Err(error) if crate::uv::settings::PSweepPending::in_report(&error) => {
+                        pending.push(error.to_string());
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 if value.is_zero() {
                     continue;
                 }
@@ -1261,7 +1271,10 @@ impl RStarPlan {
                     *entry += coefficient.replace_multiple(&external_routing);
                 }
             }
-            Ok(())
+            match crate::uv::settings::PSweepPending::combined(std::mem::take(&mut pending)) {
+                Some(campaign) => Err(campaign),
+                None => Ok(()),
+            }
         })();
         evaluation.close_ledger(result.map(|()| groups))
     }

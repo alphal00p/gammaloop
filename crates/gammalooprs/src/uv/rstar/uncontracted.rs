@@ -4457,11 +4457,20 @@ pub(super) fn row_record(
         )
     })
     .map_err(|error| {
-        eyre!(
+        let message = format!(
             "two-point row term of {}: vakint refused the record: {error}\n{}",
-            site.graph.name,
-            built.text
-        )
+            site.graph.name, built.text
+        );
+        // a sweep-on call whose request vakint left as a campaign package:
+        // typed, so the row goes on with its other terms (same text)
+        match &error {
+            FactorizedError::Evaluation { detail }
+                if crate::uv::settings::PSweepPending::is_campaign_text(&settings, detail) =>
+            {
+                eyre::Report::new(crate::uv::settings::PSweepPending(message))
+            }
+            _ => eyre!("{message}"),
+        }
     })?;
     let shape = record_value_shape(&evaluated.value);
     super::strict::route(&format!("record_value:{shape}"));
