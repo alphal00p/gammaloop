@@ -237,7 +237,20 @@ fn squared_symmetric_traces_keep_internal_dummy_pairs_in_each_copy() {
     let result = source.simplify_algebra(&settings).unwrap();
     // Only the four external slots connect the two copies. Treating all six
     // slots as shared would incorrectly replace two internal traces by gram(6).
-    assert_eq!(result.expression, source.expression);
+    // With the closed-network reducer enabled, each copy reduces via
+    // d_R^{aabcde} = (C_R - C_A/3) d_R^{bcde} + (T_R/30) d_A^{bcde}.
+    let adjoint_rep = reps.coad_da.to_symbolic([]);
+    let cr = crate::color::CS.cas(Atom::num(2), &representation);
+    let ca = crate::color::CS.cas(Atom::num(2), &adjoint_rep);
+    let tr = crate::color::CS.idx(Atom::num(2), &representation);
+    let d_rr = crate::color::CS.gram(Atom::num(4), &representation, &representation);
+    let d_ra = crate::color::CS.gram(Atom::num(4), &adjoint_rep, &representation);
+    let d_aa = crate::color::CS.gram(Atom::num(4), &adjoint_rep, &adjoint_rep);
+    let expected = ((&cr - &ca / Atom::num(3)).pow(2) * &d_rr
+        + Atom::num(2) * (&cr - &ca / Atom::num(3)) * (&tr / Atom::num(30)) * &d_ra
+        + (&tr / Atom::num(30)).pow(2) * &d_aa)
+        .expand();
+    assert_eq!(result.expression, expected);
     assert_ne!(
         result.expression,
         crate::color::CS.gram(Atom::num(6), &representation, &representation)
@@ -245,6 +258,20 @@ fn squared_symmetric_traces_keep_internal_dummy_pairs_in_each_copy() {
     assert_eq!(result.structure, source.structure);
     assert_eq!(result.reduction_status(), ReductionStatus::Complete);
     assert_eq!(result.simplify_algebra(&settings).unwrap(), result);
+
+    let local_only = AlgebraSettings {
+        color: Some(ColorSimplifySettings::default().without_closed_networks()),
+        contract: AlgebraContraction::None,
+        ..Default::default()
+    };
+    let local_result = source.simplify_algebra(&local_only).unwrap();
+    assert_eq!(local_result.expression, source.expression);
+    assert_eq!(local_result.structure, source.structure);
+    assert_eq!(local_result.reduction_status(), ReductionStatus::Complete);
+    assert_eq!(
+        local_result.simplify_algebra(&local_only).unwrap(),
+        local_result
+    );
 }
 
 #[test]

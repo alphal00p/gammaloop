@@ -37,6 +37,7 @@ use crate::{
     tensor::{SymbolicTensor, inference::TensorInferenceError},
 };
 
+use super::network;
 use super::{CS, ColorSimplifier, ColorSimplifySettings};
 use crate::tensor::simplification::observation::{DomainObservations, SettledRegions};
 use crate::tensor::simplification::{COLOR, ReductionStatus};
@@ -181,6 +182,22 @@ pub(crate) fn is_colour_word(head: Symbol) -> bool {
         *shadowing::CYCLIC,
     ]
     .contains(&head)
+}
+
+/// Whether a term of `expression` has an odd adjoint chain between the legs
+/// of one symmetric tensor, which only the chain rule removes. Collecting
+/// structure constants into such a chain is new colour work.
+pub(crate) fn has_odd_chain_between_symmetric_legs(expression: AtomView<'_>) -> bool {
+    let terms: Vec<AtomView<'_>> = match expression {
+        AtomView::Add(sum) => sum.iter().collect(),
+        term => vec![term],
+    };
+    terms.into_iter().any(|term| {
+        ColorAlgebraSimplifier::simplify_odd_adjoint_chain_on_symmetric_legs(&ProductView::parse(
+            term,
+        ))
+        .is_some()
+    })
 }
 
 /// Match a metric's intrinsic trace or compact-vector substitution in colour.
@@ -710,6 +727,16 @@ impl ColorAlgebraSimplifier {
         complete: bool,
         beside: &[AtomView<'_>],
     ) -> Atom {
+        if self.settings.closed_networks
+            && self.settings.evaluate_traces
+            && let Some(reduced) = Self::reduce_closed_terms(expression)
+        {
+            return if self.settings.substitute_cof_dimension_invariants {
+                reduced.to_cof_dimension_invariants()
+            } else {
+                reduced
+            };
+        }
         // Without an indexed fundamental slot there is no generator to join:
         // a closed trace names only its representation.
         let collected = if !has_fundamental_slot(expression) {
@@ -751,6 +778,50 @@ impl ColorAlgebraSimplifier {
         } else {
             rewritten
         }
+    }
+
+    /// Every term whose colour factors form a closed network, reduced to
+    /// group invariants (color.h's algorithm, see [`network`]); its
+    /// other factors are spectators. `None` unless every term with colour
+    /// factors is such a network and no spectator holds colour work (a
+    /// symmetric tensor, a colour sum, a port), so that the local rules see
+    /// the others. Every term is read before any is reduced.
+    fn reduce_closed_terms(expression: AtomView<'_>) -> Option<Atom> {
+        let terms: Vec<AtomView<'_>> = match expression {
+            AtomView::Add(sum) => sum.iter().collect(),
+            term => vec![term],
+        };
+        let mut parsed = Vec::with_capacity(terms.len());
+        for term in terms {
+            let (colour, spectators): (Vec<_>, Vec<_>) = multiplicative_factor_views(term)
+                .into_iter()
+                .partition(|factor| is_closed_network_factor(*factor));
+            if spectators
+                .iter()
+                .any(|spectator| atom_contains_color_port_or_work(*spectator))
+            {
+                return None;
+            }
+            if colour.is_empty() {
+                parsed.push((None, spectators));
+                continue;
+            }
+            parsed.push((Some(network::parse_closed(&colour)?), spectators));
+        }
+        if parsed.iter().all(|(net, _)| net.is_none()) {
+            return None;
+        }
+        let mut reduced = Vec::with_capacity(parsed.len());
+        for (net, spectators) in parsed {
+            let value = match net {
+                Some(net) => net.reduce().ok()?,
+                None => Atom::num(1),
+            };
+            reduced.push(Atom::mul_many(
+                spectators.into_iter().chain([value.as_view()]),
+            ));
+        }
+        Some(Atom::add_many(reduced))
     }
 
     /// [`Self::step`] on the colour factors of a row; its `foreign` factors,
@@ -1448,6 +1519,7 @@ impl ColorAlgebraSimplifier {
         let product = parsed;
 
         Self::simplify_symmetric_prefix_structure_product(&product)
+            .or_else(|| Self::simplify_odd_adjoint_chain_on_symmetric_legs(&product))
             .or_else(|| Self::join_color_chain_product(&product))
             .or_else(|| {
                 self.settings
@@ -1474,7 +1546,7 @@ impl ColorAlgebraSimplifier {
                     .flatten()
                     .inspect(|_| self.certificate.expansion.set(true))
             })
-            .or_else(|| self.simplify_adjoint_chain_connection(&product))
+            .or_else(|| self.simplify_adjoint_chain_connection(&product, whole_term))
             .or_else(|| self.simplify_adjoint_chain_cycle(&product, whole_term))
             .or_else(|| self.distribute_color_sum_factor(&product, complete, whole_term))
             .or_else(|| self.simplify_embedded_color_node(&product, complete, whole_term))
@@ -1485,27 +1557,18 @@ impl ColorAlgebraSimplifier {
             })
     }
 
-    fn simplify_adjoint_chain_connection(&self, product: &ProductView) -> Option<Atom> {
+    fn simplify_adjoint_chain_connection(
+        &self,
+        product: &ProductView,
+        whole_term: bool,
+    ) -> Option<Atom> {
         for (index, factor) in product.factors.iter().enumerate() {
             let Some(chain) = &factor.chain else {
                 continue;
             };
-            let Some(dimension) = color_adjoint_dimension(&chain.start) else {
+            let Some(representation) = chain.adjoint_representation() else {
                 continue;
             };
-            if color_adjoint_dimension(&chain.end).as_ref() != Some(&dimension)
-                || chain.factors.is_empty()
-            {
-                continue;
-            }
-            let representation = adjoint_rep(dimension);
-            if chain
-                .factors
-                .iter()
-                .any(|&matrix| adjoint_generator(representation.as_view(), matrix).is_none())
-            {
-                continue;
-            }
             let ports = SlotCounts::of(factor.atom);
             let outside = SlotCounts::of_factors(
                 product
@@ -1515,14 +1578,29 @@ impl ColorAlgebraSimplifier {
                     .filter(|(other, _)| *other != index)
                     .map(|(_, factor)| factor.atom),
             );
+            let internally_closed =
+                ports.counts.iter().all(|(_, count, _)| *count == 2) && !outside.meets(&ports);
+            // A colour label summed inside the line itself (a generator pair
+            // F^x .. F^x that is not adjacent, or a generator labelled by an
+            // endpoint) closes a cycle of structure constants within the
+            // line, e.g. F^x F^y F^x = -C_A/2 F^y. The chain rules only
+            // contract adjacent pairs, so such a line with two free ends
+            // would otherwise stay a word of generators for good. The summed
+            // label must belong to the line alone: a slot that occurs a
+            // third time, or that another factor also spells, is captured.
+            let self_contracted = ports.counts.iter().any(|(_, count, _)| *count == 2)
+                && ports.counts.iter().all(|(_, count, _)| *count <= 2)
+                && ports.captured_by(&outside).is_empty();
             if ports.opaque
                 || outside.opaque
-                || ports
-                    .ports()
-                    .filter(|port| outside.get(port) == Some(1))
-                    .take(2)
-                    .count()
-                    < 2
+                || (!internally_closed
+                    && !self_contracted
+                    && ports
+                        .ports()
+                        .filter(|port| outside.get(port) == Some(1))
+                        .take(2)
+                        .count()
+                        < 2)
             {
                 continue;
             }
@@ -1537,25 +1615,213 @@ impl ColorAlgebraSimplifier {
             // Expose only this connected colour factor, using the source's
             // reserved dummy state. Commit an existing cross-factor identity,
             // never a notation-only opening that the contractor could recollect.
-            // These local identities do not promote complete/whole-term context.
-            let reduced = Self::simplify_symmetric_prefix_structure_product(&candidate)
-                .or_else(|| {
-                    self.settings
-                        .evaluate_traces
-                        .then(|| {
-                            Self::simplify_cubic_trace_contraction(&candidate)
-                                .or_else(|| self.simplify_trace_structure_product(&candidate))
-                        })
-                        .flatten()
-                })
-                .or_else(|| self.simplify_chain_structure_product(&candidate))
-                .or_else(|| Self::simplify_symmetric_structure_product(&candidate))
-                .or_else(|| Self::simplify_symmetric_structure_pair_product(&candidate));
-            if reduced.is_some() {
-                return reduced;
+            // A self-closure needs no outside ports. Materialization preserves
+            // the caller's whole-term proof; it never establishes one itself.
+            if let Some(reduced) = self.simplify_exposed_adjoint_product(&candidate, whole_term) {
+                return Some(reduced);
+            }
+            for (partner_index, partner) in product.factors.iter().enumerate().skip(index + 1) {
+                let Some(partner_chain) = &partner.chain else {
+                    continue;
+                };
+                if partner_chain.adjoint_representation().as_ref() != Some(&representation) {
+                    continue;
+                }
+                let partner_ports = SlotCounts::of(partner.atom);
+                if partner_ports.opaque
+                    || ports
+                        .ports()
+                        .filter(|port| partner_ports.get(port) == Some(1))
+                        .take(2)
+                        .count()
+                        < 2
+                {
+                    continue;
+                }
+                let pair = SlotCounts::of_factors([factor.atom, partner.atom]);
+                let beside = SlotCounts::of_factors(
+                    product
+                        .factors
+                        .iter()
+                        .enumerate()
+                        .filter(|(other, _)| *other != index && *other != partner_index)
+                        .map(|(_, factor)| factor.atom),
+                );
+                let mut matcher = SlotMatcher::default();
+                let closed_pair = pair.counts.iter().all(|(_, count, slot)| {
+                    *count == 2
+                        && matches!(matcher.classify(*slot), SlotMatch::Explicit(slot)
+                            if !slot.is_concrete_index())
+                });
+                if pair.opaque || beside.opaque || !closed_pair || beside.meets(&pair) {
+                    continue;
+                }
+                let AtomView::Fun(partner_function) = partner.atom else {
+                    continue;
+                };
+                let Some(exposed_partner) = candidate
+                    .factors
+                    .iter()
+                    .position(|factor| factor.atom == partner.atom)
+                else {
+                    continue;
+                };
+                let Ok(explicit_partner) = self.dummies.materialize_indexed_chain(partner_function)
+                else {
+                    continue;
+                };
+                // Only a connected, closed pair is opened speculatively. Keep
+                // the original expression unless an existing identity fires.
+                let pair = candidate.replacing_one(exposed_partner, explicit_partner);
+                let pair = ProductView::parse(pair.as_view());
+                if let Some(reduced) = self.simplify_exposed_adjoint_product(&pair, whole_term) {
+                    return Some(reduced);
+                }
             }
         }
+        self.reduce_adjoint_line_network(product)
+    }
+
+    /// A connected network of adjoint lines, with the structure constants
+    /// joined to them, whose labels are summed within it except for none or
+    /// two free ports is a group invariant times the ports' metric (Schur's
+    /// lemma). The rules above contract a line's adjacent pairs and open one
+    /// line, or a closed pair of lines, only when an identity then fires on
+    /// the exposed structure constants; lines that share their summed labels
+    /// crosswise and keep two ports, e.g. chain(a,b,F^q F^c) chain(c,p,F^a F^b),
+    /// match none of them. Such a network is reduced at once by the
+    /// closed-network reducer, closed by the metric of its ports. Its summed
+    /// labels must belong to it alone, and each port may occur at most once
+    /// more outside it: otherwise the network is left as it is.
+    fn reduce_adjoint_line_network(&self, product: &ProductView) -> Option<Atom> {
+        if !self.settings.closed_networks || !self.settings.evaluate_traces {
+            return None;
+        }
+        let adjoint_slots = |factor: &ProductFactor<'_>| {
+            matches!(factor.atom, AtomView::Fun(function)
+                if function.iter().all(|slot| color_adjoint_dimension(&slot).is_some()))
+        };
+        let members: Vec<usize> = product
+            .factors
+            .iter()
+            .enumerate()
+            .filter(|(_, factor)| {
+                factor
+                    .chain
+                    .as_ref()
+                    .is_some_and(|chain| chain.adjoint_representation().is_some())
+                    || (factor.structure.is_some() && adjoint_slots(factor))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if !members
+            .iter()
+            .any(|&index| product.factors[index].chain.is_some())
+        {
+            return None;
+        }
+        let slots: Vec<SlotCounts<'_>> = members
+            .iter()
+            .map(|&index| SlotCounts::of(product.factors[index].atom))
+            .collect();
+        let mut assigned = vec![false; members.len()];
+        for seed in 0..members.len() {
+            if assigned[seed] || product.factors[members[seed]].chain.is_none() {
+                continue;
+            }
+            assigned[seed] = true;
+            let mut group = vec![seed];
+            let mut next = 0;
+            while next < group.len() {
+                let current = group[next];
+                next += 1;
+                for other in 0..members.len() {
+                    if !assigned[other] && slots[current].meets(&slots[other]) {
+                        assigned[other] = true;
+                        group.push(other);
+                    }
+                }
+            }
+            let mut excluded = vec![false; product.len()];
+            for &member in &group {
+                excluded[members[member]] = true;
+            }
+            let net = SlotCounts::of_factors(
+                group
+                    .iter()
+                    .map(|&member| product.factors[members[member]].atom),
+            );
+            let outside = SlotCounts::of_factors(
+                product
+                    .factors
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| !excluded[*index])
+                    .map(|(_, factor)| factor.atom),
+            );
+            if net.opaque
+                || outside.opaque
+                || net.counts.iter().any(|(_, count, _)| *count > 2)
+                || !net.captured_by(&outside).is_empty()
+            {
+                continue;
+            }
+            let ports: Vec<_> = net
+                .counts
+                .iter()
+                .filter(|(_, count, _)| *count == 1)
+                .collect();
+            if ports.iter().any(|(key, ..)| {
+                outside.get(key).is_some_and(|count| count > 1) || outside.bound.contains(key)
+            }) {
+                continue;
+            }
+            let mut factors: Vec<AtomView<'_>> = group
+                .iter()
+                .map(|&member| product.factors[members[member]].atom)
+                .collect();
+            let (value, metric) = match ports.as_slice() {
+                [] => (network::reduce_closed(&factors), None),
+                [(.., first), (.., second)] => {
+                    let metric = color_metric(first.to_owned(), second.to_owned());
+                    factors.push(metric.as_view());
+                    (network::reduce_two_legs(&factors), Some(metric))
+                }
+                _ => continue,
+            };
+            let Ok(Some(value)) = value else {
+                continue;
+            };
+            let replacement = match metric {
+                Some(metric) => value * metric,
+                None => value,
+            };
+            return Some(product.excluding(&excluded, replacement));
+        }
         None
+    }
+
+    fn simplify_exposed_adjoint_product(
+        &self,
+        product: &ProductView,
+        whole_term: bool,
+    ) -> Option<Atom> {
+        Self::simplify_symmetric_prefix_structure_product(product)
+            .or_else(|| Self::simplify_odd_adjoint_chain_on_symmetric_legs(product))
+            .or_else(|| {
+                self.settings
+                    .evaluate_traces
+                    .then(|| {
+                        Self::simplify_cubic_trace_contraction(product)
+                            .or_else(|| self.simplify_trace_structure_product(product))
+                    })
+                    .flatten()
+            })
+            .or_else(|| self.simplify_chain_structure_product(product))
+            .or_else(|| Self::simplify_symmetric_structure_product(product))
+            .or_else(|| Self::simplify_symmetric_structure_pair_product(product))
+            .or_else(|| self.simplify_two_f_loop_product(product))
+            .or_else(|| self.simplify_adjoint_loop_product(product, whole_term))
     }
 
     /// An adjoint chain is a path of structure constants in matrix notation,
@@ -3226,6 +3492,20 @@ struct ChainView<'a> {
 }
 
 impl<'a> ChainView<'a> {
+    fn adjoint_representation(&self) -> Option<Atom> {
+        let dimension = color_adjoint_dimension(&self.start)?;
+        if color_adjoint_dimension(&self.end).as_ref() != Some(&dimension)
+            || self.factors.is_empty()
+        {
+            return None;
+        }
+        let representation = adjoint_rep(dimension);
+        self.factors
+            .iter()
+            .all(|&factor| adjoint_generator(representation.as_view(), factor).is_some())
+            .then_some(representation)
+    }
+
     fn parse(expr: AtomView<'a>) -> Option<Self> {
         let AtomView::Fun(f) = expr else {
             return None;
@@ -4423,6 +4703,26 @@ fn atom_contains_color_node(expr: AtomView<'_>) -> bool {
     color_node_search(expr, false)
 }
 
+/// A generator, structure constant, colour metric, line or trace, or a power
+/// of one: the factors the closed-network reducer reads.
+fn is_closed_network_factor(factor: AtomView<'_>) -> bool {
+    let factor = match factor {
+        AtomView::Pow(power) => power.get_base_exp().0,
+        _ => factor,
+    };
+    let AtomView::Fun(function) = factor else {
+        return false;
+    };
+    let symbol = function.get_symbol();
+    if symbol == CS.f || symbol == CS.t || symbol == T.chain || symbol == T.trace {
+        return true;
+    }
+    symbol == ETS.metric
+        && function.iter().all(|slot| {
+            color_adjoint_dimension(&slot).is_some() || color_fundamental_slot(slot).is_some()
+        })
+}
+
 /// Scalar invariants such as Casimirs have no ports and no rule of their own,
 /// so they leave every other colour factor of a term isolated.
 fn atom_contains_color_port_or_work(expr: AtomView<'_>) -> bool {
@@ -5607,7 +5907,10 @@ mod reconstruction_tests {
             // when the neighbouring tensor has no applicable colour identity.
             assert!(
                 simplifier
-                    .simplify_adjoint_chain_connection(&ProductView::parse(expression.as_view()))
+                    .simplify_adjoint_chain_connection(
+                        &ProductView::parse(expression.as_view()),
+                        false,
+                    )
                     .is_none(),
                 "{expression}"
             );
@@ -5621,7 +5924,7 @@ mod reconstruction_tests {
         );
         assert!(
             simplifier
-                .simplify_adjoint_chain_connection(&ProductView::parse(retained.as_view()))
+                .simplify_adjoint_chain_connection(&ProductView::parse(retained.as_view()), false)
                 .is_none()
         );
     }
