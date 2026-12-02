@@ -2898,8 +2898,12 @@ pub enum RustRedPSweepData {
     /// its identity; every file checked against its sha256 and size), if any.
     #[default]
     FromExternalData,
-    /// A directory of sweep data (`INDEX.json`, `rustred.p-sweep-data.v1`),
-    /// checked by the content digests of its files only.
+    /// A directory of sweep data (`INDEX.json`, `rustred.p-sweep-data.v1`).
+    /// Basis and rows files are checked against the digests the index records;
+    /// a result file is matched by its demand digest, its number of sums and its
+    /// basis's terminals and has no content check, so an edited coefficient is
+    /// used as it is. No sha256 or size is checked; use [`Self::FromExternalData`]
+    /// (every file checked against its sha256 and size) for data you did not make.
     Directory(PathBuf),
     /// No stored data.
     Disabled,

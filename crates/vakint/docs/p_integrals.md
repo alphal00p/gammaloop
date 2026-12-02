@@ -920,7 +920,7 @@ Five-loop p-integrals:
     - `Directory(path)`: a directory of sweep data. When it is opened, its `INDEX.json` is read and checked, and
       every file the index lists must exist. A basis or rows file is checked against the blake3 content digest that
       the index records, when it is first read. A result file is matched by its demand digest and its number of
-      sums; it has no content hash. No sha256 or size is checked. If the index is bound to another p library than
+      sums; it has no content hash. An edited coefficient in it is used as it is. No sha256 or size is checked. If the index is bound to another p library than
       the loaded one, vakint prints one stderr line and does not use its rows.
     - `Disabled`: no stored data.
     - Use: a unit whose demand digest has a stored result takes it (no sweep, no package, whatever the
@@ -957,7 +957,12 @@ Five-loop p-integrals:
       of the structure files. Directories of earlier layouts under the same root (`v*`, and `f*` of another format)
       are read, never written: their structures are used in place, and their `masters/` files and a request's
       `plan.json` and `*.points` files are copied into `f2/` the first time they are wanted. A copied plan that the
-      solver no longer accepts as it is gets made again, and its points are set aside. Apart from the fields a call
+      solver no longer accepts as it is gets made again, and its points are set aside. A request already planned in
+      the cache on other terminals (before stored data with a covering basis arrived, or on an earlier release's
+      basis) keeps that plan and its points. Its result is on the plan's terminals and the value is the same. Stored
+      rows serve the terminals the basis shares; the others go through the terminal step (statistics: a fallback). To
+      have it on the stored basis, remove `<cache>/f2/<family>-<slots16>/requests/<first 16 hex digits of the demand
+      digest>`. Apart from the fields a call
       removes itself, nothing in the cache is pruned: structures, rows, plans, points and earlier layouts stay until
       they are removed by hand.
 - Terminals: residual terminals render as `PResidual(node, k..)`; the finalizer resolves them through the p master
