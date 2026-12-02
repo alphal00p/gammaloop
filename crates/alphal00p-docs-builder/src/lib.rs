@@ -1890,8 +1890,7 @@ impl SiteBuilder {
             if matches!(
                 source.to_str(),
                 Some(
-                    "vendor/typst-packages/preview/mitex/0.2.6/CHANGELOG.md"
-                        | "vendor/clarabel/CHANGELOG.md"
+                    "vendor/clarabel/CHANGELOG.md"
                         | "vendor/clarabel/LICENSE.md"
                         | "vendor/clarabel/html/rustdocs-header.html"
                         | "crates/feynkit-py/src/cff/display.html"

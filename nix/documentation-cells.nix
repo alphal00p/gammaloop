@@ -33,7 +33,6 @@ let
       (workspaceRoot + "/docs/documentation-cells.toml")
       (workspaceRoot + "/crates/linnest/typst")
       (workspaceRoot + "/crates/kurvst/typst")
-      (workspaceRoot + "/vendor/typst-packages")
       (workspaceRoot + "/crates/linnet-render-py/fonts")
       (workspaceRoot + "/crates/linnet-render-py/src/view.js")
       (workspaceRoot + "/crates/feynkit-model/tests/fixtures")
