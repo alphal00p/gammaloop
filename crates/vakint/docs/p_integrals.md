@@ -892,8 +892,9 @@ Five-loop p-integrals (vk5l WP4):
     own. `Default`: `<vakint cache directory>/p_sweep` (the Ordered step cache's directory when one is set, else
     `$VAKINT_CACHE_DIR`, else `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint`, as for the relation cache): the
     learning of a hard five-loop top costs about 18 core-hours for about 0.3 GB of structures, so it is kept unless
-    `Disabled`; `Directory(path)`. The versions of RustRed's files are part of the path: another RustRed uses
-    another subdirectory. Neither setting changes a value nor the route identity of captures.
+    `Disabled`; `Directory(path)`. The format of the structure files is part of the path (f2); the directories of
+    earlier layouts are read, and their rows and plans are copied over when first wanted. Neither setting changes a
+    value nor the route identity of captures.
 - Terminals: residual terminals render as `PResidual(node, k..)`; the finalizer resolves them through the p master
   source (`finalize_with`): five-loop channels use the engine's catalogue (`Vakint::set_p_master_catalogue`), one to
   four loops the Forcer table. Without a catalogue `Retain` returns them and `Symbolic`/`Numerical` refuse
