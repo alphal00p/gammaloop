@@ -400,19 +400,30 @@ pub(crate) fn application_options(
     }
 }
 
-/// Ordered weight arithmetic of five-loop saved-application requests.
+/// Ordered weight arithmetic of five-loop requests: the saved-application
+/// requests of the five-loop vacuum path and the p-integral requests on the
+/// tables (`PRequestOptions::arithmetic_for`).
 ///
-/// RustRed composes the raw terminals of a modular request with the package's
+/// With the default selection ([`crate::OrderedWeightArithmetic::is_default_selection`]),
+/// five-loop requests use `modular_sampled` on the same workers; an explicit
+/// selection, including an explicit `modular_polynomial`, is kept. Every
+/// arithmetic returns the same exact result.
+///
+/// The reason differs between the two paths. On the vacuum path RustRed
+/// composes the raw terminals of a modular request with the package's
 /// published terminal rows modulo every prime, before the rational
 /// reconstruction (compose before lift), so only the coefficients on the
-/// masters are reconstructed. Their degree in `d` is far below the degree of
-/// the raw terminal coefficients: `modular_sampled` replays the recorded walk
-/// at as many points as that degree needs, while `modular_polynomial` carries
-/// weights of the raw-terminal size through every replay. With the default
-/// selection ([`crate::OrderedWeightArithmetic::is_default_selection`]),
-/// five-loop requests therefore use `modular_sampled` on the same workers; an
-/// explicit selection, including an explicit `modular_polynomial`, is kept.
-/// Every arithmetic returns the same exact result.
+/// masters are reconstructed; their degree in `d` is far below that of the raw
+/// terminal coefficients, and `modular_sampled` replays the recorded walk at as
+/// many points as that degree needs, while `modular_polynomial` carries weights
+/// of the raw-terminal size through every replay. p-integral requests are not
+/// composed; for them the choice is measured: from about 180 factors in the
+/// factor basis of the weights upward the sampled replay is 6 to 8 times faster
+/// than the partial-fraction replay of `modular_polynomial`, light production
+/// requests with 583 to 1,301 factors take 1.2 to 4.5 times as long in total
+/// with partial fractions, and the outputs were byte-identical in every pair
+/// that finished. Below about 180 factors no case was found where partial
+/// fractions are faster (the replay is then a negligible part of a request).
 pub(crate) fn five_loop_ordered_weight_arithmetic(
     settings: &VakintSettings,
 ) -> crate::RustRedOrderedWeightArithmetic {
