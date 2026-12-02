@@ -26,6 +26,7 @@ verification, never one of the fit dimensions; recorded in the manifest and, per
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -116,6 +117,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="insert remainders whose fits are recorded 'fitted, not verified' or not recorded at all (recorded in the "
         "manifest and the run report; never for a production result)",
+    )
+    ap.add_argument(
+        "--insert-unchecked",
+        action="store_true",
+        help="insert a start store that does not record the failed checks and the C10 result of its orders (recorded "
+        "in the manifest; a store written by this driver records both)",
+    )
+    ap.add_argument(
+        "--gammaloop-wall-limits",
+        default=None,
+        metavar="FILE",
+        help="JSON object {class: seconds}, a class its field names separated by blanks in the leg order of the "
+        "model's class list: per-class wall limits of the loop back-end gammaloop (an unknown class is refused)",
     )
     ap.add_argument("--start-store", default=None, metavar="FILE", help="start from the order store of an earlier run")
     ap.add_argument(
@@ -218,6 +232,10 @@ def main(argv: list[str] | None = None) -> int:
         fit_check_dimension=args.fit_check_dimension,
         fit_verification=not args.no_fit_verification,
         insert_unverified=args.insert_unverified,
+        insert_unchecked=args.insert_unchecked,
+        gammaloop_wall_limits=None
+        if args.gammaloop_wall_limits is None
+        else json.loads(open(args.gammaloop_wall_limits).read()),
     )
     try:
         result = renormalise(args.spec, opts)

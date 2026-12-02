@@ -472,6 +472,15 @@ class ChecksFailed(RuntimeError):
         self.failed = list(failed)
 
 
+class ChecksNotRecorded(RunOptionsError):
+    """A start store does not record the failed checks and the C10 result of the orders an order ``l >= 2`` would
+    insert (``orders``), without ``RunOptions.insert_unchecked``; raised before any computation."""
+
+    def __init__(self, message: str, orders: Sequence[int] = ()) -> None:
+        super().__init__(message)
+        self.orders = list(orders)
+
+
 class UnverifiedRemainders(RunOptionsError):
     """An order ``l >= 2`` would insert remainders whose fits are recorded "fitted, not verified" or are not recorded
     (``classes``: ``{entry: [class, ...]}``), without ``RunOptions.insert_unverified`` (module docstring, 'Fit
@@ -570,7 +579,10 @@ class RunOptions:
     module docstring, 'Fit records'); ``insertion_model``: set by the driver only, in the options it hands to the
     back-end factory of an order ``l >= 2``: the :class:`InsertionModel` the driver wrote for that order, the one
     source of the order's inserted vertices (module docstring, 'Loop back-ends'; a value from the caller is
-    refused)."""
+    refused); ``insert_unchecked``: an order ``l >= 2`` inserts a start store that does not record the failed checks
+    and the C10 result of its orders (refused without it); ``gammaloop_wall_limits``: per-class wall limits (seconds)
+    of the back-end ``gammaloop``, keyed by the classes of the model's list in their leg order (checked before any
+    computation; the back-end reads them from the options)."""
 
     output: Path | str = "renormalised"
     order: int = 1
@@ -605,6 +617,8 @@ class RunOptions:
     fit_verification: bool = True
     insert_unverified: bool = False
     insertion_model: InsertionModel | None = None
+    insert_unchecked: bool = False
+    gammaloop_wall_limits: Mapping[Any, float] | None = None
 
 
 # ---------------------------------------------------------------------------------------------- loop back-ends
@@ -906,7 +920,38 @@ def _resolve_selection(model: Model, sel: OrderSelection) -> dict[int, list[tupl
                 raise RunOptionsError(f"class selection of order {sel.order}: {list(c)} is listed twice")
             resolved.append(match)
         out[g] = resolved
+    _check_excluded(model, sel, out)
     return out
+
+
+def _check_excluded(model: Model, sel: OrderSelection, selected: Mapping[int, Sequence[tuple[str, ...]]]) -> None:
+    """``excluded`` of a selection (review m6 (c)): ``{"ghost_number_0": [classes], "ghost_number_1": [classes],
+    "reason": "..."}``; every class a class of the model's list of that ghost number, none selected as well, a reason
+    when any class is excluded (:class:`RunOptionsError`)."""
+    ex = sel.excluded
+    if not ex:
+        return
+    if not isinstance(ex, Mapping):
+        raise RunOptionsError(f"class selection of order {sel.order}: 'excluded' is a mapping, got {ex!r}")
+    unknown = set(ex) - {"ghost_number_0", "ghost_number_1", "reason"}
+    if unknown:
+        raise RunOptionsError(f"class selection of order {sel.order}: 'excluded' has unknown keys {sorted(unknown)}")
+    named = False
+    for g in (0, 1):
+        listed = _classes_of(ex.get(f"ghost_number_{g}", []), f"order {sel.order}, excluded, ghost number {g}") or ()
+        universe = {tuple(sorted(c)) for c in _universe(model, g)}
+        chosen = {tuple(sorted(c)) for c in selected.get(g, ())}
+        for c in listed:
+            named = True
+            if tuple(sorted(c)) not in universe:
+                raise RunOptionsError(
+                    f"class selection of order {sel.order}: the excluded {list(c)} is not a ghost-number-{g} class of "
+                    "the model's list"
+                )
+            if tuple(sorted(c)) in chosen:
+                raise RunOptionsError(f"class selection of order {sel.order}: {list(c)} is both selected and excluded")
+    if named and not ex.get("reason"):
+        raise RunOptionsError(f"class selection of order {sel.order}: excluded classes need their 'reason'")
 
 
 # ---------------------------------------------------------------------------------------------- report
@@ -1352,6 +1397,7 @@ class _Plan:
     coefficient_parameters: bool
     run: dict[str, Any]
     record: dict[str, Any] = field(default_factory=dict)
+    wall_limits: dict[tuple[str, ...], float] | None = None
 
 
 def _static_checks(options: RunOptions) -> LoopBackendFactory:
@@ -1702,6 +1748,7 @@ def _plan(
         "fit_verification": options.fit_verification,
         "verification_dimension": _verification_dimension(options),
         "insert_unverified": options.insert_unverified,
+        "insert_unchecked": options.insert_unchecked,
         "lp_check": options.lp_check,
     }
     out = Path(options.output)
@@ -1714,7 +1761,46 @@ def _plan(
         diff = sorted(k for k in set(previous) | set(now) if previous.get(k) != now.get(k))
         if diff:
             raise ManifestMismatch(f"--resume: the manifest in {out} describes another run (differs in {diff})")
-    return _Plan(order, target, first, rerun, selection, resolved, start, text, coefficient_parameters, run, record)
+    wall = _wall_limits(model, options)
+    run["gammaloop_wall_limits"] = None if wall is None else {" ".join(c): s for c, s in wall.items()}
+    return _Plan(
+        order, target, first, rerun, selection, resolved, start, text, coefficient_parameters, run, record, wall
+    )
+
+
+def _wall_limits(model: Model, options: RunOptions) -> dict[tuple[str, ...], float] | None:
+    """``RunOptions.gammaloop_wall_limits`` checked and normalised (verification N4): ``{class: seconds}``, a class a
+    tuple (or list) of field names, or their names separated by blanks, in the leg order of the model's list
+    (``leg_classes(model, g, physical=False)``, ``g = 0, 1``); seconds a positive number. An unknown class, a class
+    whose legs are in another order, a non-positive limit and limits for a back-end other than ``gammaloop`` are refused
+    (:class:`RunOptionsError`), never ignored."""
+    limits = options.gammaloop_wall_limits
+    if limits is None:
+        return None
+    if options.loop_backend != "gammaloop":
+        raise RunOptionsError(
+            f"per-class wall limits are given, but the loop back-end is {options.loop_backend!r}; they apply to the "
+            "back-end 'gammaloop' only"
+        )
+    if not isinstance(limits, Mapping):
+        raise RunOptionsError(f"the per-class wall limits are a mapping class -> seconds, got {type(limits).__name__}")
+    classes = [c for g in (0, 1) for c in _universe(model, g)]
+    by_multiset = {tuple(sorted(c)): c for c in classes}
+    out: dict[tuple[str, ...], float] = {}
+    for key, seconds in limits.items():
+        cls = tuple(key.split()) if isinstance(key, str) else tuple(key)
+        if cls not in classes:
+            same = by_multiset.get(tuple(sorted(cls)))
+            why = (
+                f"its legs are in another order than the model's class {list(same)}"
+                if same is not None
+                else "it is not a class of leg_classes(model, g, physical=False), g = 0, 1"
+            )
+            raise RunOptionsError(f"per-class wall limit of {list(cls)}: refused, {why}")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds > 0:
+            raise RunOptionsError(f"per-class wall limit of {list(cls)}: a positive number of seconds, got {seconds!r}")
+        out[cls] = float(seconds)
+    return out
 
 
 def _unverified(store: OrderStore, record: Mapping[str, Any], below: int) -> dict[str, list[list[str]]]:
@@ -1728,8 +1814,14 @@ def _unverified(store: OrderStore, record: Mapping[str, Any], below: int) -> dic
             continue
         per = fits.get(e.name)
         classes = [_class_name(c) for c in store.remainder_classes.get(e.name, ())]
-        if per is None:
-            out[e.name] = [[c, NOT_RECORDED] for c in classes] or [["(no class recorded)", NOT_RECORDED]]
+        if not classes:
+            # no class recorded: harmless only for an entry that is zero as written (no vertex); a non-zero one has
+            # parts on classes no record names (verification N2: refused, never passed for lack of a class)
+            if any(not f.is_zero() for f in e.laurent.values()):
+                out[e.name] = [["(no class recorded)", NOT_RECORDED]]
+            continue
+        if not per:
+            out[e.name] = [[c, NOT_RECORDED] for c in classes]
             continue
         bad = [[c, per.get(c, {}).get("status", NOT_RECORDED)] for c in classes]
         bad = [x for x in bad if x[1] not in (VERIFIED, EXACT)]
@@ -1743,6 +1835,18 @@ def _check_start_record(start: OrderStore, record: Mapping[str, Any], first: int
     (:class:`ChecksFailed`), and every remainder class is verified or exact unless ``options.insert_unverified``
     (:class:`UnverifiedRemainders`; module docstring, 'Fit records')."""
     failed = {L: names for L, names in record.get("failed_checks", {}).items() if int(L) < first and names}
+    unchecked = [
+        L
+        for L in range(1, first)
+        if str(L) not in record.get("failed_checks", {}) or str(L) not in record.get("coverage", {})
+    ]
+    if unchecked and not options.insert_unchecked:
+        raise ChecksNotRecorded(
+            f"the start store does not record the checks (failed checks, C10) of the order(s) {unchecked} it would "
+            f"insert into order {first}: a missing record refuses (a store written by this driver at a target above its "
+            "orders records both); insert it on purpose with RunOptions.insert_unchecked (--insert-unchecked)",
+            unchecked,
+        )
     if failed:
         raise ChecksFailed(
             f"the start store records failed checks of the orders it would insert: {failed}; order {first} is refused",
@@ -1766,6 +1870,9 @@ class _Stop(Exception):
 
 class _Run:
     def __init__(self, model: Model, options: RunOptions, plan: _Plan, reference: ReferenceRun | None = None) -> None:
+        if plan.wall_limits is not None:
+            # the back-end reads the limits keyed by the model's class tuples (the checked, normalised form)
+            options = dataclasses.replace(options, gammaloop_wall_limits=plan.wall_limits)
         self.model = model
         self.opt = options
         self.plan = plan
@@ -1792,12 +1899,13 @@ class _Run:
             },
         )
         self.order = 0
-        self.record: dict[str, dict] = {"fits": {}, "failed_checks": {}}
+        self.record: dict[str, dict] = {"fits": {}, "failed_checks": {}, "coverage": {}}
         if plan.start_store is not None and not plan.rerun:
             # the orders the start store holds are kept: so is their record
             self.record = {
                 "fits": dict(plan.record.get("fits", {})),
                 "failed_checks": dict(plan.record.get("failed_checks", {})),
+                "coverage": dict(plan.record.get("coverage", {})),
             }
         self.order_data: list[dict[str, Any]] = []
         self.readouts: dict[int, dict] = {}
@@ -1859,7 +1967,15 @@ class _Run:
         (:meth:`write_insertion_model`)."""
         opts = self.opt
         if lo >= 2:
-            opts = dataclasses.replace(self.opt, insertion_model=self.insertion[lo])
+            families = getattr(self, "families", {}).get(lo)
+            if not families:
+                raise InsertionMissing(f"order {lo}: the back-end is never built without the order's vertex families")
+            frozen = tuple(families)
+            opts = dataclasses.replace(
+                self.opt,
+                insertion_model=self.insertion[lo],
+                families=lambda model, store, order, bookkeeping: list(frozen),
+            )
         be = self.backend_factory(self.model, self.store, lo, opts)
         check_capabilities(self.opt.loop_backend, be.capabilities, lo, self.opt.bookkeeping)
         caps = be.capabilities
@@ -2001,10 +2117,11 @@ class _Run:
         if failed:
             mf["failed_checks"] = failed
             self.write_manifest()
-            if self.target > lo:
-                # the store carries remainders into a later run: it says that this order's checks failed
-                self.record["failed_checks"][str(lo)] = failed
-                self._write_store()
+        if self.target > lo:
+            # the store carries remainders into a later run: it records this order's failed checks (an empty list:
+            # none failed) and, from the step coverage, the C10 result; a later run refuses a store without them
+            self.record["failed_checks"][str(lo)] = failed
+            self._write_store()
         return out
 
     def failed_checks(self, lo: int | None = None) -> list[str]:
@@ -2064,6 +2181,10 @@ class _Run:
                 True,
                 "; ".join(f"{k}: {v}" for k, v in counts.items()),
             )
+            self.record.setdefault("coverage", {})[str(lo)] = {
+                "passed": True,
+                "counts": json.loads(json.dumps(counts, default=str)),
+            }
             return counts
 
         self.step("coverage", coverage)
@@ -2511,6 +2632,13 @@ class _Run:
         ctx = OrderContext(model, lo, brst=brst, seed=self.opt.seed, fixed=self.opt.fixed)
 
         def insertable():
+            if self.store.target != self.target:
+                # the plan refuses a start store of a higher target and recomputes one of a lower target: the store
+                # this order inserts was written for the run's target (review m6 (d): refused, never assumed)
+                raise RunOptionsError(
+                    f"order {lo}: the store to insert was written for target {self.store.target}, not the run's "
+                    f"target {self.target}"
+                )
             check_insertable(self.store, lo, structural=self.opt.structural, model=model)
             self.check(
                 f"the store can be inserted at order {lo} (S33, C4; check_insertable)",
@@ -2541,13 +2669,11 @@ class _Run:
         self.step("insertable", insertable)
         self.rule1(lo, ctx, chosen)
         self.write_insertion_model(lo)
-        backend = self.backend(lo)
         # one store for the vertex families and the graph computer: its entries of orders < l (hatDelta<L>, E<L>,
         # DeltaS<L>) are the inserted vertices of the order-l graphs
         graph_store = self.store
-        families = None
-        if self.opt.families is not None:
-            families = self.opt.families(model, graph_store, lo, self.opt.bookkeeping)
+        families = self.order_families(lo, graph_store)
+        backend = self.backend(lo)
         computer = ClassComputer(
             model,
             graph_store,
@@ -2690,6 +2816,37 @@ class _Run:
             return summary
 
         self.step("rule1", check)
+
+    def order_families(self, lo: int, store: OrderStore) -> list:
+        """The vertex families of the order-``l`` graphs (verification N1): the run's ``families`` option or
+        :func:`~hepkit_renorm.diagrams.store_families`, on the store with every entry the insertion model of the order
+        wrote in another form (``WrittenModel.written``: the B* remainders as functionals of ``src_A~``, with their
+        antighost vertices) in that form, so that the driver's class computer enumerates the graphs the back-end
+        generates from the handed model. The same list goes to the back-end (``options.families`` of the factory
+        call): one families source for both; never empty."""
+        from .diagrams import store_families
+
+        written = dict(getattr(self.insertion[lo].model, "written", {}) or {})
+        source = store
+        if written:
+            source = OrderStore(store.fields, target=store.target)
+            for e in store:
+                source.add(written.get(e.name, e))
+        if self.opt.families is not None:
+            families = list(self.opt.families(self.model, source, lo, self.opt.bookkeeping))
+        else:
+            families = list(store_families(self.model, source, lo, self.opt.bookkeeping))
+        if not families:
+            raise InsertionMissing(f"order {lo}: no vertex family for the order's graphs")
+        self.families = getattr(self, "families", {})
+        self.families[lo] = families
+        self.manifest_order(lo)["families"] = {
+            "source": "RunOptions.families" if self.opt.families is not None else "store_families",
+            "written_forms": sorted(written),
+            "names": sorted({f.name for f in families}),
+        }
+        self.write_manifest()
+        return families
 
     def write_insertion_model(self, lo: int) -> None:
         """Step ``insertion_model`` of an order ``l >= 2``: ONE :func:`~hepkit_renorm.output.insertion_model` call, in
@@ -2882,14 +3039,18 @@ class _Run:
                 nonlocal identity
                 failed = {}
                 for j in range(1, lo + 1):
-                    identity = pole_identity(
+                    current = pole_identity(
                         ctx, singular, data, pole_order=j, quadratic=quadratic, classes=list(chosen[1])
                     )
-                    failed[j] = [_class_name(c) for c in identity.failed]
+                    # the order's result carries the first pole order that fails, else the last (review m6 (a): never
+                    # a passing identity when another pole order failed); every order is a check of its own
+                    if identity is None or identity.holds:
+                        identity = current
+                    failed[j] = [_class_name(c) for c in current.failed]
                     self.check(
                         f"pole identity at eps^-{j} (ghost-number-1 poles = -V_(b_d deltaS + S_q), unprojected)",
-                        identity.holds,
-                        f"{len(identity.classes) - len(identity.failed)} of {len(identity.classes)} selected classes; "
+                        current.holds,
+                        f"{len(current.classes) - len(current.failed)} of {len(current.classes)} selected classes; "
                         f"failed: {failed[j]}",
                     )
                 return {"failed": failed}

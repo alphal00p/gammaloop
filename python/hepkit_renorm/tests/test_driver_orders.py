@@ -29,6 +29,7 @@ import pytest
 from symbolica import AtomType, Expression
 from test_driver import SPEC
 from test_loopdata import QED
+from test_remainders import agh_toy  # noqa: F401 -- the fixture: the writer's SU(2) x U(1) toy
 
 from hepkit_renorm import driver, model_from_dict
 from hepkit_renorm import tensors as tn
@@ -225,7 +226,10 @@ def test_start_stores_are_continued_or_rerun(tmp_path):
     assert plan.rerun and plan.first == 1 and plan.run["rerun_lower_orders"] is True
     with pytest.raises(RunOptionsError, match=r"recomputes all of them, so the order of the run is at least 2, not 1"):
         driver._plan(RunOptions(output=tmp_path, order=1, target=3), model, store=store(2, [1, 2]))
-    plan = driver._plan(RunOptions(output=tmp_path, order=2, target=3, classes="all"), model, store=store(3, [1]))
+    checked = {"failed_checks": {"1": []}, "coverage": {"1": {"passed": True}}}
+    plan = driver._plan(
+        RunOptions(output=tmp_path, order=2, target=3, classes="all"), model, store=store(3, [1]), record=checked
+    )
     assert not plan.rerun and plan.first == 2
     with pytest.raises(RunOptionsError, match="nothing to compute up to order 1"):
         driver._plan(RunOptions(output=tmp_path, order=1, target=2), model, store=store(2, [1]))
@@ -348,8 +352,13 @@ def _synthetic_store(model, brst, *, delta=None, hat=None, hat_classes=(), targe
     return st
 
 
-def _record(status, classes=("gh_X P Pbar",), failed=None) -> dict:
+def _record(status, classes=("gh_X P Pbar",), failed=None, checks=True) -> dict:
+    """A driver block for the synthetic store: the fit status of its classes and (``checks``) the record of order 1's
+    checks (none failed, unless ``failed``) and of its C10."""
     out = {"fits": {"E1": {}, "hatDelta1": {c: {"fit_dimensions": [6], "status": status} for c in classes}}}
+    if checks:
+        out["failed_checks"] = {"1": []}
+        out["coverage"] = {"1": {"passed": True}}
     if failed:
         out["failed_checks"] = failed
     return out
@@ -415,6 +424,7 @@ def test_a_set_that_does_not_decide_the_data_is_refused_before_any_loop(tmp_path
         cache=False,
         processes=1,
         insert_unverified=True,
+        insert_unchecked=True,  # a synthetic / fixture store: its checks are not recorded
         coefficient_parameters=False,
         fit_dimensions=(6,),
     )
@@ -469,8 +479,8 @@ def test_remainders_fitted_but_not_verified_are_not_inserted(tmp_path):
         run_from_store(model, store, opts("a"), brst=brst, record=_record(UNVERIFIED))
     assert err.value.classes == {"hatDelta1": ["gh_X P Pbar"]}
     with pytest.raises(UnverifiedRemainders, match=r"not recorded") as err:
-        run_from_store(model, store, opts("b"), brst=brst)
-    assert set(err.value.classes) == {"E1", "hatDelta1"}
+        run_from_store(model, store, opts("b", insert_unchecked=True), brst=brst)
+    assert set(err.value.classes) == {"hatDelta1"}  # E1: zero, no class: nothing to insert
     with pytest.raises(ChecksFailed, match=r"records failed checks .* order 2 is refused"):
         run_from_store(model, store, opts("c"), brst=brst, record=_record(VERIFIED, failed={"1": ["a check"]}))
     with pytest.raises(UnverifiedRemainders, match=r"order 2 would insert the remainders of order 1"):
@@ -501,6 +511,7 @@ def test_the_pole_identity_is_not_skipped_above_order_one(tmp_path, capsys):
         loop_backend="zero_two_loop",
         pole_identity=False,
         insert_unverified=True,
+        insert_unchecked=True,  # a synthetic / fixture store: its checks are not recorded
     )
     with pytest.raises(RunOptionsError, match="the pole identity cannot be skipped at order 2"):
         run_from_store(model, _synthetic_store(model, BRST(model)), opts)
@@ -632,7 +643,8 @@ def test_order_one_at_target_two_writes_the_remainders(qed_runs):
             # rule 1 of GB 2.9 per class: one dimension decides only (h, t) = (0, 0) or (1, 0)
             assert rule1 is not None and rule1["set"] == [6]
             assert rule1["decided"] == driver.rule1_decides([6], rule1["h"], rule1["t"])
-    assert m["orders"]["1"]["fits"]["status"] == UNVERIFIED and not record.get("failed_checks")
+    assert m["orders"]["1"]["fits"]["status"] == UNVERIFIED and record["failed_checks"] == {"1": []}
+    assert record["coverage"]["1"]["passed"] is True  # C10 of order 1, recorded for a later run (review m6 (f))
     assert m["orders"]["1"]["rule1"]["not_decided"] > 0 and m["orders"]["1"]["rule1"]["verified"] is False
     assert "rule1" in m["orders"]["1"]["steps"]
     # a one-leg class (the ghost tadpole (gh_X,), with one-loop graphs) carries no B* record and no B* part: a one-leg
@@ -823,7 +835,15 @@ def test_the_loop_checks_the_store_before_it_inserts(qed_t3, tmp_path):
     e1 = _replaced(
         e1, "deltaS1_eta", {**eta.laurent, (2, -1): LocalFunctional.integrate(eta.coefficient(2, -1) - nonzero)}
     )
-    opts = dict(order=2, target=3, classes="all", loop_backend="one_loop_stand_in", processes=1, insert_unverified=True)
+    opts = dict(
+        order=2,
+        target=3,
+        classes="all",
+        loop_backend="one_loop_stand_in",
+        processes=1,
+        insert_unverified=True,
+        insert_unchecked=True,
+    )
     with pytest.raises(BackendCapabilityError, match="order 2 needs two-loop graphs"):
         run_from_store(model, e1, RunOptions(output=tmp_path / "accepted", **opts))
     m = _manifest(tmp_path / "accepted")
@@ -1249,6 +1269,7 @@ def test_order_two_inserts_the_lower_order_vertices_and_the_quadratic_piece(tmp_
             fit_dimensions=FIT,
             fit_verification=False,
             insert_unverified=True,
+            insert_unchecked=True,  # a synthetic / fixture store: its checks are not recorded
             coefficient_parameters=False,
             **kw,
         )
@@ -1330,6 +1351,7 @@ def test_a_transcendental_part_of_x_l_is_refused_never_dropped(tmp_path):
         fit_dimensions=FIT,
         fit_verification=False,
         insert_unverified=True,
+        insert_unchecked=True,  # a synthetic / fixture store: its checks are not recorded
         coefficient_parameters=False,
     )
     with pytest.raises(
@@ -1356,6 +1378,268 @@ def test_a_one_leg_class_carries_no_bstar_part():
     assert counts["F^1_1 not storable, no B* part"] == [["gh_X"]] and counts["F^1_1"] == 0
     with pytest.raises(ClassCoverageError, match=r"hatDelta1\(0, 0\) has a part on \[\('gh_X',\)\]"):
         check_coverage(_synthetic_store(model, brst, hat=tad), model, brst, forest=forest, tree={1: []}, trees={1: {}})
+
+
+# ---------------------------------------------------------------------------------------------- verification items
+def test_a_nonzero_remainder_without_a_recorded_class_is_refused(tmp_path):
+    """Verification N2: a non-zero remainder entry whose classes are not recorded (and whose fit record is empty) was
+    inserted; it is refused before any computation ("no class recorded"), whatever its (empty) record says; a zero
+    entry without classes (nothing to insert) is accepted."""
+    model = _qed()
+    brst = BRST(model)
+    ctx = OrderContext(model, brst=brst)
+    (q,) = [e for e in ctx.all_order(1).elements if e.name == "gh_X_P~s_Pbar_e1"]
+    hat = q.functional.scale(model.param("e") ** 2)
+    add_loop_backend("zero_two_loop", _zero_two_loop)
+    sel = {"order": 2, "ghost_number_0": [], "ghost_number_1": [["X", "gh_X"]], "through": "readouts", "reason": "test"}
+    rec = {"fits": {"E1": {}, "hatDelta1": {}}, "failed_checks": {"1": []}, "coverage": {"1": {"passed": True}}}
+
+    def opts(out):
+        return RunOptions(
+            output=tmp_path / out,
+            order=2,
+            classes=sel,
+            loop_backend="zero_two_loop",
+            cache=False,
+            processes=1,
+            fit_dimensions=FIT,
+            fit_verification=False,
+            coefficient_parameters=False,
+        )
+
+    with pytest.raises(UnverifiedRemainders, match=r"hatDelta1: 1 class\(es\), e.g. '\(no class recorded\)'") as err:
+        run_from_store(model, _synthetic_store(model, brst, hat=hat), opts("a"), brst=brst, record=rec)
+    assert err.value.classes == {"hatDelta1": ["(no class recorded)"]} and not (tmp_path / "a").exists()
+    assert driver._unverified(_synthetic_store(model, brst, hat=hat), rec, 2) == {
+        "hatDelta1": [["(no class recorded)", NOT_RECORDED]]
+    }
+    assert driver._unverified(_synthetic_store(model, brst), rec, 2) == {}  # zero entries, no class: nothing to insert
+    res = run_from_store(model, _synthetic_store(model, brst), opts("b"), brst=brst, record=rec)
+    assert res.report.status == "partial"
+
+
+def test_the_checks_of_a_start_store_must_be_recorded(tmp_path):
+    """Verification N9 and review m6 (f): an order ``l >= 2`` inserts the orders of a start store only when its
+    driver block records, per order, the failed checks (an empty list: none) and the C10 result; a store without them
+    is refused by name before any computation (``ChecksNotRecorded``), also with ``insert_unverified`` (which names fit
+    status only); ``insert_unchecked`` inserts it on purpose. A store with failed checks stays refused."""
+    model = _qed()
+    brst = BRST(model)
+    store = _synthetic_store(model, brst, hat_classes=[GH_P_PBAR])
+    add_loop_backend("zero_two_loop", _zero_two_loop)
+    sel = {"order": 2, "ghost_number_0": [], "ghost_number_1": [["X", "gh_X"]], "through": "readouts", "reason": "test"}
+
+    def opts(out, **kw):
+        return RunOptions(
+            output=tmp_path / out,
+            order=2,
+            classes=sel,
+            loop_backend="zero_two_loop",
+            cache=False,
+            processes=1,
+            fit_dimensions=FIT,
+            fit_verification=False,
+            coefficient_parameters=False,
+            **kw,
+        )
+
+    for rec in (_record(VERIFIED, checks=False), {**_record(VERIFIED), "coverage": {}}):
+        with pytest.raises(driver.ChecksNotRecorded, match=r"does not record the checks .* order\(s\) \[1\]") as err:
+            run_from_store(model, store, opts("a", insert_unverified=True), brst=brst, record=rec)
+        assert err.value.orders == [1]
+    assert not (tmp_path / "a").exists()
+    res = run_from_store(
+        model, store, opts("b", insert_unchecked=True), brst=brst, record=_record(VERIFIED, checks=False)
+    )
+    assert res.report.status == "partial" and res.manifest["run"]["insert_unchecked"] is True
+    with pytest.raises(ChecksFailed):
+        run_from_store(
+            model,
+            store,
+            opts("c", insert_unchecked=True),
+            brst=brst,
+            record=_record(VERIFIED, failed={"1": ["a check"]}),
+        )
+
+
+def test_the_excluded_classes_of_a_selection_are_checked(tmp_path):
+    """Review m6 (c) (verification N10): ``excluded`` names classes of the model's list, none of them selected as
+    well, with a reason; anything else is refused before any computation."""
+    model = _qed()
+    add_loop_backend("two_loop_stand_in", _stand_in(Capabilities(2, frozenset({"B"}), False)))
+
+    def plan(excluded, g1=(("X", "gh_X"),)):
+        sel = {
+            "order": 2,
+            "ghost_number_0": [],
+            "ghost_number_1": [list(c) for c in g1],
+            "through": "readouts",
+            "reason": "test",
+            "excluded": excluded,
+        }
+        return driver._plan(
+            RunOptions(output=tmp_path, order=2, classes=sel, loop_backend="two_loop_stand_in"),
+            model,
+            store=_synthetic_store(model, BRST(model)),
+            record=_record(VERIFIED),
+        )
+
+    with pytest.raises(RunOptionsError, match=r"\['gh_X', 'X'\] is both selected and excluded"):
+        plan({"ghost_number_1": [["gh_X", "X"]], "reason": "over its watchdog"})
+    with pytest.raises(RunOptionsError, match="is not a ghost-number-1 class"):
+        plan({"ghost_number_1": [["X", "X"]], "reason": "r"})
+    with pytest.raises(RunOptionsError, match="need their 'reason'"):
+        plan({"ghost_number_1": [["gh_X", "P", "Pbar"]]})
+    with pytest.raises(RunOptionsError, match="unknown keys"):
+        plan({"classes": []})
+    p = plan({"ghost_number_1": [["gh_X", "P", "Pbar"]], "reason": "over its watchdog"})
+    assert p.selection.order(2).excluded["reason"] == "over its watchdog"
+    assert not any(tmp_path.iterdir())
+
+
+def test_the_per_class_wall_limits_reach_the_back_end(tmp_path, monkeypatch):
+    """Verification N4: the per-class wall limits of the back-end ``gammaloop`` (``RunOptions.gammaloop_wall_limits``,
+    ``--gammaloop-wall-limits FILE``) reach the factory, keyed by the model's class tuples; an unknown class, a class
+    whose legs are in another order, a non-positive limit and limits for another back-end are refused before any
+    computation, never ignored. Also verification N1: the factory gets the run's vertex families of the order
+    (``options.families``), the very list the driver's class computer uses."""
+    model = _qed()
+    seen = []
+
+    def factory(m, store, order, options):
+        seen.append((order, options.gammaloop_wall_limits, options.families(m, store, order, "B")))
+        return _ZeroTwoLoop()
+
+    factory.capabilities = _ZeroTwoLoop.capabilities
+    factory.insertion_model_forms = frozenset({"coupling"})
+    monkeypatch.setitem(driver.LOOP_BACKENDS, "gammaloop", factory)
+    sel = {"order": 2, "ghost_number_0": [], "ghost_number_1": [["X", "gh_X"]], "through": "readouts", "reason": "test"}
+    common = dict(
+        order=2,
+        classes=sel,
+        loop_backend="gammaloop",
+        gammaloop="/a/binary",
+        cache=False,
+        processes=1,
+        fit_dimensions=FIT,
+        fit_verification=False,
+        coefficient_parameters=False,
+        insert_unverified=True,
+        insert_unchecked=True,
+    )
+    store = _synthetic_store(model, BRST(model))
+    for limits, what in (
+        ({("X", "Y"): 10}, "not a class of leg_classes"),
+        ({("gh_X", "X"): 10}, r"legs are in another order than the model's class \['X', 'gh_X'\]"),
+        ({("X", "gh_X"): 0}, "a positive number of seconds"),
+    ):
+        with pytest.raises(RunOptionsError, match=what):
+            run_from_store(model, store, RunOptions(output=tmp_path / "x", gammaloop_wall_limits=limits, **common))
+    with pytest.raises(RunOptionsError, match="apply to the back-end 'gammaloop' only"):
+        driver._plan(RunOptions(output=tmp_path / "x", gammaloop_wall_limits={"X gh_X": 10}), model)
+    assert not any(tmp_path.iterdir())
+    res = run_from_store(
+        model, store, RunOptions(output=tmp_path / "ok", gammaloop_wall_limits={"X gh_X": 7200}, **common)
+    )
+    ((order, limits, families),) = seen
+    assert order == 2 and limits == {("X", "gh_X"): 7200.0}
+    assert res.manifest["run"]["gammaloop_wall_limits"] == {"X gh_X": 7200.0}
+    assert sorted({f.name for f in families}) == res.manifest["orders"]["2"]["families"]["names"]
+
+
+def test_the_driver_enumerates_the_antighost_graphs_the_back_end_generates(tmp_path, agh_toy):  # noqa: F811
+    """Verification N1: with a remainder on a gauge-source class (the writer's SU(2) x U(1) toy, ``hatDelta1`` on
+    ``(gh_X, gh_Y, src_X)``), the insertion model writes its antighost vertex (``src_A~``); the driver's class computer
+    enumerates with the same families (the written forms), so a graph with that vertex is asked for, not dropped
+    (``(X, gh_X)``: one graph more than with the stored form). The manifest names the written forms."""
+    from test_remainders import _agh_stored
+
+    from hepkit_renorm.diagrams import store_families
+
+    model, brst, els = agh_toy
+    # the verification's four elements: the hatted one at eta^0, the barred ones at eta^1 (C4: (0, 0) is hatted)
+    hat = _agh_stored(model, els[1], ("gh_X_gh_X_src_X_e1",))
+    bar = _agh_stored(model, els[1], ("gh_X_gh_X_src_X_b1", "gh_X_gh_Y_src_X_b1", "gh_X_gh_Y_src_X_b2"))
+    st = tree_store(model, brst)
+    st.target = 2
+    z = LocalFunctional(model.fields)
+    st.add(StoreEntry("deltaS1", 1, Role.CT_SINGULAR, {(0, -1): z}, "synthetic"))
+    st.add(StoreEntry("deltaS1_eta", 1, Role.CT_SINGULAR, {(0, -1): z}, "synthetic", "B", False))
+    st.add(StoreEntry("E1", 1, Role.CT_FINITE, {(0, 0): z}, "synthetic", "B"))
+    st.add(StoreEntry("hatDelta1", 1, Role.BREAKING, {(0, 0): _scaled(hat), (1, 0): _scaled(bar)}, "synthetic", "B"))
+    st.add(StoreEntry("Lambda1", 1, Role.BREAKING, {(0, -1): z}, "synthetic", "B", False))
+    st.record_classes("E1", [])
+    st.record_classes("hatDelta1", sorted({tuple(c) for f in (hat, bar) for c in f.leg_classes()}))
+    add_loop_backend("zero_two_loop", _zero_two_loop)
+    cls = ["X", "gh_X"]
+    sel = {"order": 2, "ghost_number_0": [], "ghost_number_1": [cls], "through": "readouts", "reason": "test"}
+    opts = RunOptions(
+        output=tmp_path,
+        order=2,
+        classes=sel,
+        loop_backend="zero_two_loop",
+        cache=False,
+        processes=1,
+        fit_dimensions=FIT,
+        fit_verification=False,
+        coefficient_parameters=False,
+        insert_unverified=True,
+        insert_unchecked=True,
+    )
+    res = run_from_store(model, st, opts, brst=brst)
+    fam = res.manifest["orders"]["2"]["families"]
+    assert fam["written_forms"] == ["hatDelta1"] and fam["source"] == "store_families"
+    plain = ClassComputer(model, st, 2, families=store_families(model, st, 2, "B"))
+    stored_count = len(plain.records(tuple(cls))[1])
+    asked = res.report.results["2"]["graphs_per_class"][" ".join(cls)]
+    assert asked == stored_count + 1, (asked, stored_count)
+
+
+def test_a_two_key_inserted_entry_with_one_zero_key_still_needs_its_family(tmp_path):
+    """Verification N12 (mutant d_M1_zero_test): an inserted entry counts as zero only when ALL its keys vanish: a
+    target-3 store whose ``hatDelta1`` has a non-zero ``(0, 0)`` and a zero ``(1, 0)`` key, run with families that
+    leave it out, is refused (``InsertionMissing``)."""
+    model = _qed()
+    brst = BRST(model)
+    ctx = OrderContext(model, brst=brst)
+    (q,) = [e for e in ctx.all_order(1).elements if e.name == "gh_X_P~s_Pbar_e1"]
+    st = _synthetic_store(model, brst, target=3, hat=q.functional.scale(model.param("e") ** 2), hat_classes=[GH_P_PBAR])
+    hat = st.entry("hatDelta1")
+    # a key that is zero by the certified test but not as written: the hatted element minus itself with its gammahat
+    # written as gamma - gammabar (a literal zero key has no ghost number and no family at all)
+    x, y, w = Expression.parse("x_"), Expression.parse("y_"), Expression.parse("w_")
+    h00 = hat.coefficient(0, 0)
+    spelled = h00.expr.replace(
+        tn.HEADS["gammahat"](x, y, w), tn.HEADS["gamma"](x, y, w) - tn.HEADS["gammabar"](x, y, w)
+    )
+    zero_key = LocalFunctional(model.fields, (h00.expr - spelled).expand())
+    assert not zero_key.is_zero() and is_zero(model, LocalFunctional.integrate(zero_key.scale(loop_factor(-1))))
+    st = _replaced(st, "hatDelta1", {(0, 0): h00, (1, 0): zero_key})
+    assert set(st.entry("hatDelta1").keys) == {(0, 0), (1, 0)}
+    from hepkit_renorm.diagrams import store_families
+
+    def without_hat(m, s, order, bookkeeping):
+        return [f for f in store_families(m, s, order, bookkeeping) if not f.name.startswith("hatDelta")]
+
+    add_loop_backend("zero_two_loop", _zero_two_loop)
+    sel = {"order": 2, "ghost_number_0": [], "ghost_number_1": [["X", "gh_X"]], "through": "readouts", "reason": "test"}
+    opts = RunOptions(
+        output=tmp_path,
+        order=2,
+        target=3,
+        classes=sel,
+        loop_backend="zero_two_loop",
+        cache=False,
+        processes=1,
+        fit_dimensions=FIT,
+        fit_verification=False,
+        coefficient_parameters=False,
+        insert_unverified=True,
+        insert_unchecked=True,
+        families=without_hat,
+    )
+    with pytest.raises(InsertionMissing, match=r"the non-zero store entries \['hatDelta1'\]"):
+        run_from_store(model, st, opts, brst=brst)
 
 
 # ---------------------------------------------------------------------------------------------- the two-loop toy
@@ -1471,6 +1755,7 @@ def _toy_options(
         target=2,
         # the toy's hatDelta1 comes from the toy fixture, not from a fit of the loop: "not recorded", inserted on purpose
         insert_unverified=True,
+        insert_unchecked=True,  # a synthetic / fixture store: its checks are not recorded
         loop_backend=name,
         **opts,
         classes=selection,

@@ -185,6 +185,15 @@ class selection (partial results).
   inserted vertices.
 - A check that fails without raising stops the run before the next order and before the insertion model is written
   (`ChecksFailed`); a store carries the failed checks of its orders, and a later run refuses to insert them.
+  A store written at a target above its orders records, per order, its failed checks (an empty list: none) and its
+  C10 result; a start store without them is refused at the next order (`ChecksNotRecorded`) unless `--insert-unchecked`
+  says so; a non-zero remainder entry without a recorded class is refused like an unverified one.
+- The vertex families of an order `>= 2` come from one source, the run's `families` option or the store with the
+  insertion model's written forms (the remainders in `src_A~`, with their antighost vertices); the driver's class
+  computer and the back-end (`options.families`) get the same list. `excluded` classes of a selection are checked
+  (known, not also selected, with a reason). `--gammaloop-wall-limits FILE` (`RunOptions.gammaloop_wall_limits`):
+  per-class wall limits of the back-end `gammaloop`, keyed by the model's classes in their leg order (anything else is
+  refused).
 - `--fit-dimensions D[,D...]`: the fingerprint dimensions of the remainder fits and of the order-`l >= 2` fits
   (default `6,8,10`, `matching.FIT_DIMENSIONS`; every fit is verified on independent samples in them and in
   `--fit-check-dimension D`, default two above the highest, which is NEVER one of the fit dimensions: a part of the
