@@ -4,8 +4,8 @@
   "title": "GammaLoop",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "0a5b9f9fa828490b739fcc06e20982144edbfd44",
-  "git_timestamp": 1796221639,
+  "git_commit": "c4f1bb66ee7fe7ec8cbdea1b2ea8056ea4a90e1a",
+  "git_timestamp": 1796225917,
   "route": "/products/gammaloop/latest/",
   "components": [
     {
