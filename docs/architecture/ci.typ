@@ -675,7 +675,9 @@ excludes CLI initialization, import and state saving. Probe cases also gate
 each evaluator's construction duration from the existing structured milestones,
 summed across the graph's complete evaluator stacks. Missing, duplicate or
 unfinished stages invalidate the measurement. Whole-generation peak RAM is
-gated separately; it is not attributed to individual evaluator modes.
+gated separately from Hyperfine's exact kernel `memory_peak_resident` export;
+it is not attributed to individual evaluator modes, while the CLI's polled
+`generation_summary.json` sample is retained only as auxiliary metadata.
 Runtime measures the existing `bench` command at four distinct fixed points
 for the original cases, and two points for each evaluator or thermal probe,
 with caching disabled and evaluator compilation disabled. Each point is

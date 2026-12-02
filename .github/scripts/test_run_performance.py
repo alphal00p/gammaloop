@@ -29,6 +29,13 @@ class ProducerTests(unittest.TestCase):
         )
         self.hyperfine_read.start()
         self.addCleanup(self.hyperfine_read.stop)
+        self.hyperfine_peak_ram = patch.object(
+            producer,
+            "read_hyperfine_peak_ram_bytes",
+            return_value=200 * 1024**2,
+        )
+        self.hyperfine_peak_ram.start()
+        self.addCleanup(self.hyperfine_peak_ram.stop)
         self.hyperfine_resolve = patch(
             "gammabench.hyperfine.resolve",
             return_value={
@@ -357,7 +364,9 @@ class ProducerTests(unittest.TestCase):
             )
         self.assertEqual(len(calls), 2)
         self.assertEqual(sum("--clean-state" in command for command in calls), 1)
-        self.assertEqual(metrics["generation_peak_ram_bytes"], 128 * 1024**2)
+        self.assertEqual(metrics["generation_peak_ram_bytes"], 200 * 1024**2)
+        self.assertEqual(metadata["generation_peak_ram_bytes"], 200 * 1024**2)
+        self.assertEqual(metadata["generation_sampled_peak_ram_bytes"], 128 * 1024**2)
         for index, method in enumerate(producer.EVALUATOR_METHODS):
             self.assertAlmostEqual(
                 metrics[f"warm_runtime_seconds_per_sample.{method}"],
@@ -441,6 +450,71 @@ class ProducerTests(unittest.TestCase):
                         time.monotonic() + 10,
                     )
                 self.assertEqual(run.call_count, 1)
+
+    def test_read_hyperfine_peak_ram_bytes_validates_export(self):
+        self.hyperfine_peak_ram.stop()
+        export = self.directory / "generation-hyperfine.json"
+        producer.write_json(
+            export,
+            {
+                "results": [
+                    {
+                        "measurements": [
+                            {
+                                "memory_peak_resident": {
+                                    "value": 212074496.0,
+                                    "unit": "byte",
+                                }
+                            }
+                        ]
+                    }
+                ]
+            },
+        )
+        self.assertEqual(producer.read_hyperfine_peak_ram_bytes(export), 212074496)
+
+        invalid_entries = (
+            {},
+            {"memory_peak_resident": {"value": 1024, "unit": "kibibyte"}},
+            {"memory_peak_resident": {"value": 0, "unit": "byte"}},
+            {"memory_peak_resident": {"value": -1, "unit": "byte"}},
+            {"memory_peak_resident": {"value": True, "unit": "byte"}},
+            {"memory_peak_resident": {"value": 0.5, "unit": "byte"}},
+            {"memory_peak_resident": {"value": 2**64, "unit": "byte"}},
+        )
+        for index, measurement in enumerate(invalid_entries):
+            with self.subTest(index=index, measurement=measurement):
+                bad = self.directory / f"bad-{index}.json"
+                producer.write_json(bad, {"results": [{"measurements": [measurement]}]})
+                with self.assertRaisesRegex(
+                    ValueError, "peak RAM|memory_peak_resident"
+                ):
+                    producer.read_hyperfine_peak_ram_bytes(bad)
+
+        directory = self.directory / "bad-hyperfine-ram-run"
+
+        def write_bad_export(*_args, **_kwargs):
+            producer.write_json(
+                directory / "generation-hyperfine.json",
+                {"results": [{"measurements": [{}]}]},
+            )
+            producer.write_json(
+                directory / "state" / "generation_summary.json",
+                self.generation_summary,
+            )
+
+        with (
+            patch.object(producer, "run_cli", side_effect=write_bad_export) as run,
+            self.assertRaisesRegex(ValueError, "memory_peak_resident"),
+        ):
+            producer.measure(
+                sys.executable,
+                self.repository,
+                directory,
+                self.fixture,
+                time.monotonic() + 10,
+            )
+        self.assertEqual(run.call_count, 1)
 
     def test_prepared_case_hands_pins_and_original_budget_to_gammabench(self):
         args = SimpleNamespace(
@@ -652,6 +726,7 @@ class ProducerTests(unittest.TestCase):
         from gammabench.snapshot import load, verify
 
         self.hyperfine_read.stop()
+        self.hyperfine_peak_ram.stop()
         self.hyperfine_resolve.stop()
         binary = self.directory / "synthetic-cli"
         binary.write_text(
@@ -730,10 +805,24 @@ else:
         for case in main_cases:
             snapshot = self.directory / "public" / case / "discovery"
             verify(snapshot)
-            self.assertEqual(len(load(snapshot)["records"]), 10)
+            records = load(snapshot)["records"]
+            self.assertEqual(len(records), 10)
             self.assertEqual(
                 len(list((snapshot / "records").glob("*-generation.json"))), 10
             )
+            for record in records:
+                hyperfine_peak = producer.read_hyperfine_peak_ram_bytes(
+                    snapshot / record["raw"]["generation"]
+                )
+                self.assertEqual(
+                    record["result"]["metadata"]["generation_peak_ram_bytes"],
+                    hyperfine_peak,
+                )
+                if "generation_peak_ram_bytes" in record["metrics"]:
+                    self.assertEqual(
+                        record["metrics"]["generation_peak_ram_bytes"],
+                        hyperfine_peak,
+                    )
             self.assertNotIn(
                 "PRIVATE-SYNTHETIC-CLI-OUTPUT",
                 "".join(p.read_text() for p in snapshot.rglob("*.json")),
