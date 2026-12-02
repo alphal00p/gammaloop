@@ -8,10 +8,19 @@ By default Vakint evaluates with RustRed, which needs neither FORM nor pySecDec.
 (4.2.1 or newer) is available, the default evaluation order keeps AlphaLoop, MATAD and FMFT after
 RustRed as fallbacks, followed by pySecDec when it can be imported. Explicitly requested
 FORM-based backends report a missing FORM installation. Massless propagator integrals
-(p-integrals, one to four loops; `docs/p_integrals.md`): RustRed is the default for 1L-4L
-p-integrals whenever its library is available (built in for one to three loops; for four loops
-the library of vakint-external-data's `p_integral` branch, unreleased until M4, otherwise four
-loops stay on Forcer); Forcer is the fallback. The vendored Forcer program
+(p-integrals, one to five loops; `docs/p_integrals.md`): RustRed is the default whenever its
+library covers the loop count; Forcer is the fallback for one to four loops. The library is built
+in for one to three loops. RustRed reduces four loops when a library whose scope includes four
+loops is available: a package named by `VAKINT_P_LIBRARY` or `load_p_library_directory`, or the
+library of a loaded external-data checkout (a `p/p-library-<a>-<b>` directory, else the library
+listed in its `p_integral/` area; vakint-external-data's `p_integral` branch, not yet released).
+Without one, four loops stay on Forcer. Five loops need a 1-5 library from one of the same
+sources, and a binary built with `--features vakint/five-loop-p` and the build-time variable
+`RUSTRED_RUNTIME_ARITIES=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,20` (`docs/p_integrals.md`,
+"Build"). A download by `load_official_external_data` installs only the loop packs; the
+`p_integral/` area (p libraries, p cache and sweep data) is read only from a local checkout. An
+opt-in tangent-field sweep (`VakintSettings::rustred_p_sweep`, Rust API only; policy `Off` by
+default) can reduce the keys the tables refuse when its `policy` is `WhenRefused` or `Always`. The vendored Forcer program
 (`EvaluationOrder::forcer_only()`) needs FORM 5 and is distributed with its authors' permission
 (see `form_src/forcer/NOTICE`).
 

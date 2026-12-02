@@ -554,7 +554,7 @@ The library program:
   terminal may exist). Any failure is a typed error, never a silent fallback to Forcer.
 - A `p/` area that is present but broken counts as data: its p-integrals fail closed with its error.
 
-Built-in library (M2-V4):
+Built-in library:
 - `data/p/p-library-1-3/` is the directory `rustred p-package --max-loops 3` writes at the pinned RustRed revision
   (scope 1-3: the 5 vakint tops of 1-3 loops, 43 DAG nodes, the Custom owners NO and t1star05, the basis layer
   `layer/p-layer.json` onto Forcer's masters `no` and `t105`; 54 files, about 0.9 MB). `data/p/manifest.json`
@@ -580,13 +580,15 @@ Built-in library (M2-V4):
   payloads (`equivalent_p_libraries`, never bytes), the DAG keys against `rustred_topology` run in vakint's build
   (graphica skew), and the terminals against `{1, PMaster(no), PMaster(t105)}`.
 
-p master catalogue (five-loop masters; `p_integral/master_catalogue.rs`, VK5L plan WP5):
+p master catalogue (five-loop masters; `p_integral/master_catalogue.rs`):
 - Version 2 (schema `vakint.p-master-catalogue.v2`, `P_MASTER_CATALOGUE_VERSION = 2`; version 1 files are still read)
   adds, per master, `unknown_through` (file default `unknown_through_default`; the last EXPECTED order) and
   `placeholder` masters without coefficients: orders `known_through+1..=unknown_through` become the exact symbols
   `UNKNOWN(symbol, k)`, ALARM (`Oep`) starts at `unknown_through + 1`. A result containing UNKNOWN symbols is the
   typed error `UnknownMasterCoefficients` (every (master id, order) that entered it) unless the setting
-  `allow_unknown_master_coefficients` (Python keyword of the same name, default false) keeps them; ALARM is always
+  `allow_unknown_master_coefficients` (Python keyword of the same name) keeps them. Its default is taken from
+  `VAKINT_ALLOW_UNKNOWN_MASTER_COEFFICIENTS` when the settings are built: `1`, `true`, `on` or `allow` (trimmed, any
+  case) make it true; any other value, or no variable, make it false. An explicit setting or keyword wins. ALARM is always
   `MissingMasterOrders`. Depth bound and design: the six-loop R* beta function needs every five-loop p-integral
   through ε^0, so a master is needed through the deepest pole of its reduction coefficients; the uniform default is
   `unknown_through_default: 12` (largest pole seen 11, valid runs <= 9), with ALARM as the fail-closed guard beyond.
@@ -606,10 +608,13 @@ p master catalogue (five-loop masters; `p_integral/master_catalogue.rs`, VK5L pl
   vakint-external-data's `p_integral/masters/5L-ggppss/masters.jsonl` (281 masters, exact through the first
   undetermined order) and merges a terminal map. `PMasterSource::forcer()` is the unchanged 1L-4L path.
 
-Four-loop library (M3):
+Four-loop library:
 - RustRed is the default for 1L-4L p-integrals whenever its library is available; Forcer is the fallback. The
-  library of scope 1-4 is reachable through vakint-external-data's `p_integral` branch (unreleased until M4): after
-  `load_external_data` of such a checkout, 4L p-integrals go to RustRed; otherwise 4L stays on Forcer. There is no
+  library of scope 1-4 is reachable through vakint-external-data's `p_integral` branch (not yet released): after
+  `load_external_data` of such a checkout, 4L p-integrals go to RustRed. Any other library whose scope includes four
+  loops does the same: a package named by `VAKINT_P_LIBRARY` or `load_p_library_directory`, or a
+  `p/p-library-<a>-<b>` directory of a loaded checkout (used before the library listed in its `p_integral/` area).
+  Without such a library 4L stays on Forcer. There is no
   order code: the dispatch asks only whether the engine's library covers `L` (`has_p_data`).
 - The library is `rustred p-package --max-loops 4 --reuse-custom <owners>` at the pinned RustRed: the 16 vakint tops
   of 1-4 loops (all eleven 4L families), 438 DAG nodes with Forcer's actions (the four diamond nodes d384, d394, d399
@@ -756,11 +761,11 @@ Step cache:
 - Once a p library is loaded (`Vakint::loaded_p_library`; listing never loads one), its program is part of
   `load_ordered_cache`, `shipped_ordered_caches` and `export_ordered_caches` (written as `p_integral/` of the export).
 
-Five-loop p-integrals (vk5l WP4):
+Five-loop p-integrals:
 - Registry: `P_INTEGRAL_LOOP_COUNTS = 1..=5` with the 64 five-loop tops of RustRed's `p-families-5L.v1.json`
   (Forcer stays at one to four loops); a six-loop graph is outside the 1L-5L registry. A five-loop package may hold
   only some tops; a missing top is "no family" on request.
-- Package location: the heavy 1-5 package is not built in and not yet a downloadable asset (WP6). Name its
+- Package location: the heavy 1-5 package is not built in and not yet a downloadable asset. Name its
   directory with `Vakint::load_p_library_directory(dir, verify)` or the environment variable
   `VAKINT_P_LIBRARY=<dir>` (any directory name; the layout `rustred p-package` or `p5l_library assemble` writes),
   used ahead of external and built-in data; it loads without the descent certificate unless
@@ -784,7 +789,14 @@ Five-loop p-integrals (vk5l WP4):
   warning, under `master_mode=retain` only (the other modes reject); a Retain request runs without the step cache.
 - Sweep `VakintSettings::rustred_p_sweep` (`RustRedPSweepSettings`): RustRed's tangent-field sweep (RustRed
   `docs/tangent_sweep.md`) for keys the tables refuse. It solves weighted sums of one top topology with relations that
-  never raise a denominator power, exactly in `d`, and returns them on the masters of the p library.
+  never raise a denominator power, exactly in `d`, and returns them on the masters of the p library. The sweep
+  settings exist in the Rust API only: no Python keyword sets them, and no vakint environment variable switches the
+  sweep on or chooses its data, so a Python run never sweeps and uses neither stored sweep data nor campaign
+  packages; a campaign needs a Rust caller that sets `policy` and `campaign_directory`. Under `cache: Default` the
+  cache root is `<vakint cache directory>/p_sweep`: the Ordered step cache's directory when one is set, else
+  `$VAKINT_CACHE_DIR`, else `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint` (see `cache`). The
+  struct is `non_exhaustive`: start from `RustRedPSweepSettings::default()` and set its fields (`policy`,
+  `cost_limit_core_hours`, `campaign_directory`, `accept_uncertified`, `data`, `cache`, `min_loops`).
   - `policy`: `Off` (default: the tables only, results unchanged); `WhenRefused`: the tables first; a topology with a
     key refused as `NodeNotClosed`, `OutsideBox` or `OutsideCertifiedSet` goes to the sweep with all keys of that
     folded channel (RustRed's `sweep_refusal` finds the certain refusals without table work, the others are found by
@@ -873,28 +885,81 @@ Five-loop p-integrals (vk5l WP4):
     produced that is worth reusing, in RustRed's format (`rustred.p-sweep-data.v1`, RustRed
     `propagator::sweep_data`): per topology the independent terminals and the exact relations of the other terminals
     of a box through them (a basis), the terminals on the library's masters (rows), and exact results keyed by the
-    digest of their demand. `FromExternalData` (default): the directory that the loaded external data list next to
-    their p library (`p_integral/manifest.json`, key `sweep_data`, bound to the library's identity; every file
-    checked against its sha256 and size before use; an entry of another library or schema is ignored with one
-    stderr line); `Directory(path)`: a directory of sweep data (its files checked by their content digests only);
-    `Disabled`. A unit whose demand digest has a stored result takes it (no sweep, no package, whatever the
-    estimate); a unit whose keys lie in the box of a stored basis is swept onto exactly those terminals (a sum the
-    basis does not cover is swept again with RustRed's own choice: time, never a value), and packages are written
-    with them (a package whose sum needs a terminal the stored basis does not cover stops in its plan with an error
-    naming the basis: set `"terminals": "automatic"` in its `spec.json` and run it again); stored rows take terminals to
-    the masters before the tables do. The `vakint-p-sweep` line then
-    counts `stored_results`, `stored_bases` and `stored_rows`. Results of a campaign get their digests from the
-    packages vakint writes (above), so a later call of the same demand finds them by construction.
+    digest of their demand. The three choices:
+    - `FromExternalData` (default): sweep data are looked up only beside the p library directory that was loaded,
+      and only when that directory lies in a directory named `p_integral`. vakint then reads
+      `<library directory>/../manifest.json`, key `sweep_data`. This holds for a library listed in the `p_integral/`
+      area of loaded external data, and also for a package named by `VAKINT_P_LIBRARY` or `load_p_library_directory`
+      that lies in such a directory. The built-in library, a library from a `p/` directory of a checkout (its
+      parent is `p`), a package whose parent directory is not named `p_integral`, a missing area manifest and a
+      manifest without the key give no stored data, silently. The package path is not canonicalised: only the name
+      of its literal parent directory counts. A relative `VAKINT_P_LIBRARY=p-library-1-5` run from inside the
+      area, or a symlink to the package placed outside a `p_integral` directory, finds no sweep data. An entry of `sweep_data` is
+      `{"directory": <plain relative path>, "schema": "rustred.p-sweep-data.v1", "identity": <library identity>,
+      "files": {<path below the directory>: {"sha256": .., "bytes": ..}}}` (other fields are not read). An entry
+      is used when its `schema` is `rustred.p-sweep-data.v1` and its `identity` equals the identity of the loaded
+      library. An entry of another schema or of another library is ignored, with one stderr line per such entry
+      (each distinct note is printed once per process). The evaluation fails (broken data) on any of: an area
+      manifest that cannot be read or parsed; a `sweep_data` value that is not a list; any entry that does not
+      parse; two matching entries; for the selected entry, a `directory` or a listed file name that is not a
+      plain relative path; a listed directory that is missing or lists no files; a file that is present but not
+      listed, or listed but missing; a symlink or other non-plain file; a file whose sha256 or size differs from its
+      entry. The area manifest itself is not checked against the root manifest's `manifest_sha256` nor against the
+      area schema (the listed-library loader checks both): sweep data are trusted on their own sha256 and size
+      entries only. The lookup is made when a call reaches the sweep; opened data are kept for the rest of the
+      process, by area directory and library identity, so files changed on disk later in the process are not
+      checked again.
+      `load_official_external_data` installs from a download (a release tag or `latest`) only the loop packs
+      `<n>L/`, never the `p_integral/` area, so such an install gives no sweep data. Sweep data are found beside
+      any loaded p library whose directory lies in a directory named `p_integral` that holds a `manifest.json`:
+      a library listed in the area of a checkout loaded with `load_external_data` (also through
+      `load_rustred_artifacts` with a release root), or in place by `load_official_external_data` from
+      `local_artifacts_path` or from the current directory when that is a checkout; or a `VAKINT_P_LIBRARY` /
+      `load_p_library_directory` package placed in such a directory. RustRed's
+      `rustred tangent-sweep-data seal|masters|add-result|index|verify` writes and checks a sweep-data directory.
+    - `Directory(path)`: a directory of sweep data. When it is opened, its `INDEX.json` is read and checked, and
+      every file the index lists must exist. A basis or rows file is checked against the blake3 content digest that
+      the index records, when it is first read. A result file is matched by its demand digest and its number of
+      sums; it has no content hash. No sha256 or size is checked. If the index is bound to another p library than
+      the loaded one, vakint prints one stderr line and does not use its rows.
+    - `Disabled`: no stored data.
+    - Use: a unit whose demand digest has a stored result takes it (no sweep, no package, whatever the
+      estimate); a unit whose keys lie in the box of a stored basis is swept onto exactly those terminals (a sum the
+      basis does not cover is swept again with RustRed's own choice: time, never a value), and packages are written
+      with them (a package whose sum needs a terminal the stored basis does not cover stops in its plan with an error
+      naming the basis: set `"terminals": "automatic"` in its `spec.json` and run it again); stored rows take
+      terminals to the masters before the tables do. Under `VAKINT_P_PHASES` (section "Environment variables of the
+      p route" below), the stderr line `vakint-p-sweep sweeps=.. results_read=.. sums=.. keys=.. seconds=..` is
+      printed after a call that swept or read a campaign result; it ends with
+      ` stored_results=.. stored_bases=.. stored_rows=..` when stored data served something. A unit served by a
+      stored result also counts in `sweeps=`, so `sweeps=1` alone does not mean that a sweep ran. Results of a campaign
+      get their digests from the packages vakint writes (above), so a later call of the same demand finds them by
+      construction.
   - Cache (`cache`, `RustRedPSweepCache`; used only while `policy` is not `Off`): a lasting directory of what sweeps
     learn, keyed as RustRed keys it: per topology (family name and slots) the structures of its sectors and dot
     states, shared by all its requests, and per demand digest the plan and the points (a stopped call resumes).
     Fields are not kept (they depend on the prime; for a five-loop top several GB per prime): each call removes its
     own. `Default`: `<vakint cache directory>/p_sweep` (the Ordered step cache's directory when one is set, else
-    `$VAKINT_CACHE_DIR`, else `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint`, as for the relation cache): the
+    `$VAKINT_CACHE_DIR`, else `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint`, as for the relation cache; an
+    empty variable counts as unset, and when none of them is known there is no cache): the
     learning of a hard five-loop top costs about 18 core-hours for about 0.3 GB of structures, so it is kept unless
-    `Disabled`; `Directory(path)`. The format of the structure files is part of the path (f2); the directories of
-    earlier layouts are read, and their rows and plans are copied over when first wanted. Neither setting changes a
-    value nor the route identity of captures.
+    `Disabled`; `Directory(path)`. Neither setting changes a value nor the route identity of captures.
+    - Inline sweeps only: the cache is used only by sweeps that vakint runs itself. A campaign package records
+      neither the cache root nor the stored-data directory. Its `spec.json` receives, from stored data, only the
+      terminals of a stored basis whose box holds its keys. `rustred tangent-sweep` run on a package learns in the work directory its
+      `spec.json` names (`work`) and has no cache option.
+    - Layout: `<root>/f2/<family>-<first 16 hex digits of the digest of its slots>/`, where `<family>` is the family
+      name with every character other than ASCII letters, digits, `_`, `.` and `-` replaced by `_`; with
+      `structures/` (shared by every request of the family), `masters/` (rows of the terminal step, one file per
+      library) and `requests/<first 16 hex digits of the demand digest>[-automatic]/` (`plan.json` and
+      `points/*.points` of one request; the `-automatic` directory holds a request swept again with RustRed's own
+      terminal choice after a stored basis did not cover it). `f2` names the format
+      of the structure files. Directories of earlier layouts under the same root (`v*`, and `f*` of another format)
+      are read, never written: their structures are used in place, and their `masters/` files and a request's
+      `plan.json` and `*.points` files are copied into `f2/` the first time they are wanted. A copied plan that the
+      solver no longer accepts as it is gets made again, and its points are set aside. Apart from the fields a call
+      removes itself, nothing in the cache is pruned: structures, rows, plans, points and earlier layouts stay until
+      they are removed by hand.
 - Terminals: residual terminals render as `PResidual(node, k..)`; the finalizer resolves them through the p master
   source (`finalize_with`): five-loop channels use the engine's catalogue (`Vakint::set_p_master_catalogue`), one to
   four loops the Forcer table. Without a catalogue `Retain` returns them and `Symbolic`/`Numerical` refuse
@@ -910,8 +975,140 @@ Five-loop p-integrals (vk5l WP4):
   first written p request.
 
 Not yet: caller families (`register_family`, run-time key computation) and `LocusPolicy` plumbing; the release of
-the `p_integral` area of vakint-external-data (M4); phase-level progress of a p request (the monitor counts its
+the `p_integral` area of vakint-external-data; phase-level progress of a p request (the monitor counts its
 channels as cohorts).
+
+### Environment variables of the p route
+
+The vakint crate reads the variables below at run time, besides those named in the sections above
+(`VAKINT_P_LIBRARY`, `VAKINT_P_LIBRARY_VERIFY`, `VAKINT_P_MASTER_CATALOGUE`, `VAKINT_P_MASTERS_DIRECTORY`,
+`VAKINT_P_REQUEST_TRACE`, `VAKINT_DUMP_ORDERED_REQUEST`, `VAKINT_DUMP_ORDERED_REQUEST_ONLY`, `VAKINT_CACHE_DIR`);
+the last list below names the crate's general variables, which are not specific to the p route. Ordinary use
+needs none of them. An unset variable keeps the default route. How a set value is read is given per entry; for the
+two RustRed route switches, a value that is non-empty after trimming is an explicit choice (an empty or
+whitespace-only value counts as unset), and a value outside the listed `off` words (orbit routes) or `on` words
+(staged transport) is not the default. Most of them are read once per process, so set them before the first
+evaluation. No environment variable switches the tangent-field sweep on or sets its fields. Its default cache root
+is `<vakint cache directory>/p_sweep`: the Ordered step cache's directory when one is set, else `$VAKINT_CACHE_DIR`,
+else `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint` (section 6, `cache`), and the RustRed sweep it runs reads RustRed's
+own `RUSTRED_SWEEP_PROGRESS` (any value: per-line-count progress on stderr) and `RUSTRED_REPLAY_SIMD` (`off` or
+`0`: scalar code).
+
+RustRed route switches. vakint resolves them once per process, before it uses its first p library. They change
+no value and no capture or library identity.
+- `RUSTRED_P_ORBIT_ROUTES` (trimmed; empty counts as unset): Route keys are orbit-canonicalised only when it is set
+  to a value other than `0`, `off`, `no` or `false`. Unset, vakint switches this canonicalisation off on every p
+  library it opens. Apply keys are canonicalised either way.
+- `RUSTRED_P_ROUTE_STAGED`: when it is unset, empty or whitespace only, vakint sets it to `1` in its own process
+  environment before its first p library, so that RustRed's first p engine reads it and Route steps use RustRed's
+  staged transport. Any other value is left as it is. RustRed stages only on exactly `1`, `on` or `true`
+  (untrimmed); every other value (for example `0` or `yes`) is the one-step transport. vakint's record line trims
+  the value, so write it without surrounding spaces: ` 1` is recorded as `route_staged=1(env)` while RustRed runs
+  the one-step transport. A RustRed p engine built in the process before vakint's first p library keeps what it
+  read.
+- `RUSTRED_MODULAR_POLY_SAMPLED_ABOVE`: RustRed's threshold of the sampled replay of polynomial lifts (`off` or `0`:
+  never sampled; `n`: above `n` factors; unset: RustRed's default). vakint sets no default; it only records an
+  explicit value.
+- Every stage d) record carries the route line `orbit_routes=on|off route_staged=1|0`. `(env)` follows a value
+  that came from an explicit variable, and ` sampled_above=<value>(env)` is appended when
+  `RUSTRED_MODULAR_POLY_SAMPLED_ABOVE` is set.
+
+Route and default switches:
+- `VAKINT_ALLOW_UNKNOWN_MASTER_COEFFICIENTS`: the default of `allow_unknown_master_coefficients` (section "p master
+  catalogue" above); read each time settings are built.
+- `VAKINT_P_CLOSED_ROUTING`: by default, the product of a closed factorized-numerator value (one with no open
+  slots) is routed into the record's loop basis before idenso contracts it. `off` or `0` contracts the edge momenta
+  as they are instead (the former route). A value whose loop basis cannot be used, or whose routed product idenso
+  refuses, is contracted on the former route in any case. The two routes are meant to give the same value; the code
+  does not compare them at run time.
+- `VAKINT_P_FOLD=off|basis|coefficient` (`0` and `false` also mean `off`; unset or any other value: `coefficient`):
+  how a p request forms its reductions. `coefficient`: one reduction per loop count, head, scale power and
+  spectator monomial, with the epsilon-rational parts in the inputs as rational functions of `d`; `basis`: one per
+  epsilon basis function as well, with rational inputs, the basis functions multiplied in after the reduction;
+  `off`: one per non-rational coefficient.
+- `VAKINT_P_CHANNEL_REPLAY=1` (only this value): with the `coefficient` fold and without the tangent-field sweep,
+  RustRed's channel replay reduces together the folded channels of one loop count whose most complex input reaches
+  that loop count's maximum, when there are at least two of them. The other channels are reduced on their own.
+  Under `VAKINT_STRICT=1` those channels are reduced one at a time instead.
+- `VAKINT_DOT_CONVERSION=onepass|fast|slow|check`: the conversion from dot notation. Unset or `onepass` (default):
+  every `dot_pow` is opened in one structural pass. Any other value takes the stepwise expansion: `slow` applies
+  its steps to the whole expression, `check` runs both the term-wise and the whole-expression steps and panics on
+  any difference, and every other value (`fast`) applies the steps term by term.
+- `RUST_MIN_STACK=<bytes>`: the stack size of vakint's p request threads (a number; at least 64 MiB whatever the
+  value). The Python module's request thread also takes at least this size.
+- `BETA_RUSTRED_MAX_RANK=<n>`: with RustRed selected, a massive-closure p-integral of numerator rank above `n` goes
+  to Forcer. While the variable holds a non-negative integer (any other value counts as unset), the direct
+  closure lowering and the p hand-over decline every closure, whatever its rank ("not reduced by RustRed
+  alone"), so every closure leaves those routes for the analytic or the ordinary path; under `VAKINT_STRICT=1` the direct reader's decline of a closure without an
+  analytic route is a `StrictFallback` error.
+- `BETA_RUSTRED_MAX_RANK_PHYSICAL=<n>`: with RustRed selected, a physical (non-closure) p-integral of numerator rank
+  above `n` goes to the evaluation order's Forcer entry, if the order has one (otherwise it stays on RustRed). For
+  both variables, unset (or not a number) keeps every rank on RustRed. A run that sets them needs FORM 5 and the
+  vendored Forcer for the integrals sent there.
+- Off switches of the default route: `VAKINT_P_DIRECT_REQUESTS=off` (or `0`, `false`) keeps plain requests on the
+  ordinary split and lowering; `VAKINT_P_REQUEST_MEMO=off` (or `0`, `false`) disables the memo of split, lowered
+  and folded request inputs; `VAKINT_P_BOUNDARY_BLOCKS=off` (or `0`) reads each assembled boundary pattern
+  numerator on its own instead of reusing blocks; `VAKINT_DIRECT_PREFIX_TRIE=off` (or `0`) uses one product per
+  group in the direct reader; `VAKINT_DIRECT_READER=prefix` multiplies prefix products instead of the Horner
+  evaluation; `VAKINT_LOWERING=legacy` evaluates direct closure inputs on the ordinary path (default `direct`);
+  `VAKINT_MAP_IMAGES=former` computes the images of the vacuum map at every occurrence (default: once per call);
+  `VAKINT_ALGEBRA_LEGACY=split_numeric` (or `all`, in a comma list) disables the numeric loop polynomials of the
+  split; `VAKINT_WITNESS_SCREEN_OPAQUE=0` (or `off`, `false`) restores the plain grammar of the five-loop witness screen for
+  every numerator.
+- `VAKINT_P_ZERO_PRUNE=off|end|early|check` (`on`, `1`, `true` mean `early`; default `off`): zero-sector pruning
+  in the direct lowering. `check` prunes as `early`, also substitutes every bucket without pruning, and fails the
+  lowering when the keys outside zero sectors or their values differ. An unknown value prints one stderr line and
+  keeps `off`.
+- Strictness: `VAKINT_STRICT=1` makes every thread strict (a fallback site returns `VakintError::StrictFallback`
+  instead of letting another route run). `VAKINT_P_DIRECT_STRICT=1` keeps its narrower meaning: the boundary's
+  pattern declines only.
+- `VAKINT_P_CHANNEL_LIMIT=<k>`: on the checkpoint or channel-replay path, at most `k` channels are reduced one by
+  one (smallest first within each loop count); the next one stops the call with an error, and checkpoints are kept.
+  Channels the replay reduces together are not counted.
+
+Diagnostics (no value depends on them):
+- `VAKINT_P_PHASES` (any value other than `0`): profiling lines on stderr. `vakint-phase <name> <seconds>
+  rss_gib=<GiB>` per timed phase; `vakint-phase-info <name> terms=.. bytes=.. dots=.. vectors=.. walk_s=..` (the
+  size of an expression at a phase boundary) and `vakint-phase-info p.direct_lowering ..`; after each p reduction
+  call `vakint-p-dispatch ..`, `vakint-p-reduce requests=.. channels=.. ..` and the `vakint-p-sweep` line (section
+  6, "Stored sweep data"); `vakint-massive-stage <stage> <seconds>`; and per closed value
+  `vakint-phase-info front.closed_routing basis=.. route=routed|former ..`, where a retry on the former route after
+  an idenso refusal adds `retry=1 retries_in_process=<n>`.
+- `BETA_RUSTRED_DUMP_DIR=<dir>` (an existing directory): writes the p-integrals of every RustRed closure reduction
+  slower than 1 s to `<dir>/closure-<nnnnn>.txt` (numbered from 00000 in each process, so a later run overwrites an
+  earlier one; write errors are ignored), one vakint expression per line after a `# rustred_seconds` line.
+- `VAKINT_P_KEY_DUMP=<file>` appends every reduced key of a folded channel (`loops<TAB>presentation<TAB>powers`); a
+  file that cannot be opened switches the dump off silently. `VAKINT_P_KEY_DUMP=stderr` prints `VAKINT_P_KEY` lines
+  with the record context instead, and then also the keys of lowered captures (stage c).
+- `VAKINT_P_FOLD_CHECK=<file>`: runs every RustRed closure job unfolded (`VAKINT_P_FOLD=off`) and folded
+  (`VAKINT_P_FOLD_CHECK_MODE=coefficient|basis|off`; unset or any other value: the default fold, `coefficient`),
+  returns the unfolded value, appends one JSON line per job, and fails the evaluation (without a line) when the two
+  finalized values differ, so this diagnostic can stop a run. `VAKINT_P_FOLD_CHECK_ORDER=fold-first` runs the
+  folded job first; `only` runs the chosen mode alone and returns its value, with no comparison.
+- Comparison modes: `VAKINT_LOWERING=check` (direct and ordinary lowering compared, the direct value returned,
+  `LOWERING_CHECK` lines; with `VAKINT_LOWERING_CHECK_DUMP=<dir>` every pair that is not identical, even when equal
+  after expansion, is written to `<dir>/mismatch-<n>.txt`), `VAKINT_LOWERING_SUMCHECK` (summed closures
+  against the sum of their values), `VAKINT_MAP_IMAGES=compare`, `VAKINT_ALGEBRA_CHECK=split_numeric`
+  (`SPLIT_CHECK` lines), `VAKINT_SERIES_COMPARE=1`.
+- Logs and dumps: `VAKINT_LOWERING_CENSUS=<file>` (one JSON line per call of the lowering stages),
+  `VAKINT_DUMP_SPLIT_INPUTS=<dir>` (every split input), `VAKINT_SERIES_DECLINE_LOG=<file>` (declined series
+  inputs), `VAKINT_CLOSURE_DUMP_NETWORK=<file>` (the network of each closure, on the routed and the expanded path, written
+  over the file each time, so it holds the last one; write errors are ignored), `VAKINT_CLOSURE_PROFILE`
+  (`CLOSURE_PROFILE` and `EXPANDED_PROFILE` lines), `VAKINT_SHARE_MERGE_DEBUG` (refused colour-channel merges), `VAKINT_WITNESS_LOG=<file>`
+  (the five-loop witness selection), `VAKINT_RECORD_LOG=1` (one `VAKINT_RECORD` line per factorised record),
+  `VAKINT_TIMING_RESOURCES=1` (thread CPU time and resident memory at every timing stage),
+  `VAKINT_RESOURCE_GUARD_SNAPSHOT=<path>` (input of the progress monitor's resource display; it arms no guard).
+
+General variables of the crate (not specific to the p route):
+- `FORM_PATH` (default `form_exe_path`; unset: `form`) and `PYTHON_BIN_PATH` (default `python_exe_path`; unset:
+  `python3`).
+- `VAKINT_NO_CLEAN_TMP_DIR` (any value): the default of `clean_tmp_dir` is false, so temporary directories are kept.
+- `VAKINT_NO_DISPLAY_FORMS` (any value): symbols are printed without their display forms.
+- `NO_COLOR` (any value): no colours in printed presentations and in the progress monitor. `TERM=dumb`: the
+  progress monitor does not open its terminal screen.
+- With the feature `feynkit-ingress`: `REFPATH_DEBUG` and `REFPATH_DEBUG_COLOUR` (any value: trace lines on stderr)
+  and `REFPATH_DEBUG_DIR=<dir>` (a numerator that `VakintExpression::from_diagram` refuses is written there as
+  `<run>.<name>.numerator`).
 
 ### Bucket merge for a caller that reads its members (`stages::BucketMerge`, `stages::read_in_order`)
 

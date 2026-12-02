@@ -297,15 +297,28 @@ its cold 1L–3L reductions take well under a second. The copied root
 manifest keeps the release version, which also selects the test release above.
 
 The vakint-external-data branch `p_integral` (not released) adds a top-level
-`p_integral/` area, declared by the root-manifest key `p_integral`, with a light
-Ordered step cache of Vakint's built-in 1L–3L p-integral library. It is the
-complete cache of a fixed workload tuned to Vakint's p benchmark and test
-batteries (the 1L–3L benchmark grid, the 2L/3L physics cells, the Forcer
-batteries and anchors). Validity is by versions only: Vakint uses it only when
-the data are loaded from a directory and the cache's directory name, library
-identity, RustRed stamp and tail versions are the running build's; otherwise it
-prints one line and reduces without it. Releases and managed installs do not
-carry the area, and the vendored snapshot never does.
+`p_integral/` area, declared by the root-manifest key `p_integral`. The area may
+hold three things: a RustRed p library listed under `libraries` (directory
+`p-library-<a>-<b>`; an area may list only one library of the schema Vakint
+supports: two or more such entries are an error (broken p data), and libraries of
+other schemas are ignored with one stderr line); a light Ordered step cache, one entry per library program, recorded on a
+fixed workload tuned to Vakint's p benchmark and test batteries; and the data of
+the tangent-field sweep listed under `sweep_data`. `docs/p_integrals.md` describes
+each. Vakint uses the cache entry of the running program only when its label,
+directory name, library identity, RustRed stamp and tail versions are the running
+build's and every cache file is listed in the area manifest with matching sha256
+and size; otherwise it prints one line and reduces without it.
+
+Vakint reads the area only from a directory: a checkout given to
+`load_external_data` (also through `load_rustred_artifacts` with a release root),
+or loaded in place by `load_official_external_data` (from `local_artifacts_path`,
+or from the current directory when no path is given and it is a checkout). A
+managed install (a download by release tag or
+`latest`) installs only the loop packs `<n>L/`. It keeps the root key but has no
+area, so it gives, silently, no p cache, no listed p library and no sweep data.
+The vendored snapshot never carries the area. The loader's `version` defaults to
+`latest`, which follows the `data-latest` alias on each load (above); a run that
+needs one fixed release passes its tag.
 
 Mathematica may be used to develop independent numerical reference values. It is
 not a build or runtime dependency of Vakint or the official-data loader.
