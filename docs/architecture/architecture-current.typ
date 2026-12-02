@@ -284,6 +284,12 @@ model and survive JSON and binary round trips. Exact internal zero expressions
 are propagated through dependent masses and chemical potentials when the model
 is constructed or restricted. An external parameter whose current numerical
 value is zero remains adjustable; it does not establish a structural zero.
+`Parameter::is_zero` is the single structural-zero test, covering the UFO `ZERO`
+convention and exact internal zero expressions. `Model::with_zero_parameters` and
+`Model::with_massless_particles` return a new model in which the selected
+parameters (for particles, their possibly shared mass parameters) become exact
+internal zeros through the same construction and validation. Evaluation requests
+pass exact zeros as known values, so evaluators never compute them.
 Validation of a massive covariant cut multiplet additionally rejects a known
 zero numerical pole mass, because that polarization basis requires a massive
 state. This check does not change the particle's structural classification.
