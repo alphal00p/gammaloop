@@ -1316,17 +1316,22 @@ $
   = 4 (η^(μ ν) η^(ρ σ) - η^(μ ρ) η^(ν σ) + η^(μ σ) η^(ν ρ)).
 $
 
-Chisholm reductions, gamma-zero conjugation, chiral projectors, and gamma-five identities are
-strictly four-dimensional in the implementation. In particular, the shipped gamma-five trace
-convention is
+In the default scheme, Chisholm reductions and the axial trace identity require
+four-dimensional gammas. A separate rule for traces containing a pair of gamma fives
+allows anticommutation across ordinary gamma matrices of symbolic Lorentz dimension.
+The four-dimensional axial trace convention is
 
 $ "tr"(γ_5 γ^μ γ^ν γ^ρ γ^σ) = 4 ε^(μ ν ρ σ). $
 
 This equation fixes Idenso's internal epsilon normalization: it contains no additional factor of
-$i$. It is not a prescription for gamma five in dimensional regularization. Expressions using a
-specific scheme such as 't Hooft--Veltman or Larin require an explicit scheme-aware conversion
-outside this default simplifier. The optional three-gamma epsilon expansion exists in the Rust
-settings but is disabled by the default Python entry point.
+$i$ (with $γ_5 = i γ^0 γ^1 γ^2 γ^3$ it means $ε^(0 1 2 3) = -i$). It is not a prescription for
+gamma five in dimensional regularization. The opt-in BMHV scheme (`GammaScheme::Bmhv`) is
+the 't Hooft--Veltman prescription: $γ_5$ anticommutes with the four-dimensional (barred) gammas and commutes with the $(d-4)$-dimensional (hatted) ones,
+traces factorise as $"tr"(overline(Γ) hat(Γ)) = "tr"(overline(Γ)) "tr"(hat(Γ)) \/ 4$, and the
+Levi-Civita tensor is barred, so the pair rule gives the determinant of the barred metric (24
+for a closed pair, in this normalization). Other schemes such as Larin's still require an
+explicit conversion. The optional three-gamma epsilon expansion exists in the Rust settings but
+is disabled by the default Python entry point.
 
 The maintained runtime cases are
 #source-link(

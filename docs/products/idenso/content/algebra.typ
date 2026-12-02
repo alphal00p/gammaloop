@@ -131,6 +131,41 @@ remain symbolic; this does not claim a general higher-rank invariant reduction.
   substitutions must still be requested explicitly.
 ])
 
+=== The BMHV scheme
+
+To use the Breitenlohner–Maison–'t Hooft–Veltman prescription for gamma five,
+select `GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?))`
+in Rust. The default setting is `GammaScheme::FourDimensional`. Pass distinct
+symbols for the full Lorentz dimension `d` and the hatted dimension `dh`.
+The caller supplies any scalar substitutions such as `d = 4 - 2 eps` and
+`dh = -2 eps`. The spinor representation has dimension four.
+
+The scheme splits a full gamma into its barred (four-dimensional) and
+hatted (`dh`-dimensional) parts. Gamma five anticommutes with barred gammas
+and commutes with hatted gammas. A barred and a hatted gamma anticommute,
+and the Levi-Civita tensor lives in the barred space. A slash splits into
+the two components of its vector. The embedding tensors
+`spenso::PiBar(mink(d,mu), mink(4,x))` and `spenso::PiHat(mink(d,mu), mink(dh,y))`
+carry a free full Lorentz index into the corresponding subspace.
+After ordering the barred gammas, hatted gammas and chiral factor,
+a mixed trace factors into the barred trace (including any chiral factor)
+times the hatted trace, divided by four.
+
+For example, the contracted chain `gamma^a gamma^c gamma_a` gives
+`-(2 + dh) gamma^c`, with the free full gamma written in its two parts.
+Closing the chain with `gamma_c` gives
+`tr(gamma^a gamma^c gamma_a gamma_c) = -4 (2 + dh) (4 + dh)`.
+The factor `dh` records a closed hatted contraction. A purely bosonic
+metric trace outside a Dirac word keeps its own dimension `d`.
+
+Use `BmhvSpaces::declare_four_dimensional` to set the hatted components of
+specified external vectors to zero. Use `BmhvSpaces::embed_in_full_space`
+to write a loop momentum through full components for a tensor reduction in
+`d` dimensions. After contraction, `BmhvSpaces::physical_projection`
+projects the external structures onto the barred space and preserves
+scalar factors of `d` and `dh`. A surviving term with an unresolved summed
+full or hatted index requires contraction before projection.
+
 == Shared structural contraction
 
 `contract()` reads the borrowed Spenso factor graph and applies Idenso’s shared component

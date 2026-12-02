@@ -548,6 +548,37 @@ Each family retains its internal kernel:
 - `Cookable` replaces selected functions or representation-index payloads with compact symbols,
   either as readable flattened names or reversible Symbolica `UserData::Atom` encodings.
 
+The opt-in `GammaScheme::Bmhv` operates on words with four-dimensional spinor
+ports. For gamma reduction with trace evaluation enabled, the planner runs
+the BMHV tensor rules before the ordinary Dirac pass. These rules split full
+Lorentz gamma matrices into barred and hatted parts, including matrices with
+explicit spinor indices that the scheduler can later join into chains or traces.
+For a closed trace of full matrices alone, the trace kernel can evaluate
+pairings directly in dimension `4 + dh`. In the Dirac pass,
+`BmhvSpaces::normalize_word` orders a mixed word into a barred block, a
+hatted block and at most one gamma five or projector. A mixed trace factors
+into traces of the two blocks with the chiral matrix in the barred trace.
+The embedding tensors `spenso::PiBar` and `spenso::PiHat` carry free full
+indices through the split. Tensor-level rules contract those embeddings with
+gammas, vectors, metrics and the barred Levi-Civita tensor. The planner
+charges BMHV transformations to the same pass budget as other reductions.
+Declaring a vector four-dimensional and projecting a reduced expression each
+require an explicit caller operation.
+
+The two implemented schemes use cyclic traces. A future Körner–Kreimer–Schilcher
+(KKS) scheme needs an earlier entry point for closed fermion lines with an odd
+number of gamma fives. Its gamma five anticommutes in the full dimension, and its
+trace functional reads an ordered word from a specified position. The choice
+of admissible reading points can depend on the graph's UV subdivergences.
+#link("https://arxiv.org/abs/hep-ph/9401354")[Kreimer, section 2 and appendix C.]
+
+Spenso's `shadowing::trace` builds `trace(rep, cyclic(factors...))`. Rotations
+already represent the same atom when Idenso receives it. A KKS implementation
+would supply the ordered word and reading point at fermion-line closure, before
+constructing that atom or applying the cyclic axial-trace kernel. A regression
+for that boundary should distinguish two readings of the same axial loop while
+the existing BMHV rotation tests continue to give equal results.
+
 Collection gives parser-lowered power arms independent internal labels in both
 monomial and factored modes before tape coalescence. Public boundary labels still
 connect across arms, and emitted subgraphs retain their index-use history. A
@@ -1017,6 +1048,8 @@ representation-bearing factors when completeness matters.
   state. Cross-expression hygiene remains explicit through wrapping or canonicalization.
 - Dimension-specific identities fire only when the required representation dimension can be
   established; four-dimensional gamma/epsilon rules are not generic-dimensional rules.
+- In BMHV, the mixed Dirac-word rules relate the configured full and hatted
+  Lorentz dimensions to the barred four-dimensional subspace.
 - Fixed-point simplifiers compare whole Symbolica atoms, so canonical ordering and normalization
   are part of their termination contract.
 - A reversible cooked symbol is meaningful only with its Symbolica user data and matching tag

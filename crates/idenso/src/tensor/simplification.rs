@@ -3,10 +3,11 @@
 //! notation undo remain separate APIs.
 
 use super::{ContractSettings, SymbolicTensor, inference::TensorInferenceError};
-use crate::{
-    color::ColorSimplifySettings, dirac::GammaSimplifySettings, epsilon::EpsilonSimplifierPass,
-};
-use spenso::structure::{partial::PartialStructure, representation::RepName};
+use crate::color::ColorSimplifySettings;
+use crate::dirac::{BmhvSpaces, GammaSimplifySettings};
+use crate::epsilon::EpsilonSimplifierPass;
+use spenso::structure::partial::PartialStructure;
+use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use std::{collections::HashMap, sync::Arc};
 use symbolica::atom::{AtomCore, AtomView, Symbol};
 
@@ -118,6 +119,7 @@ const GAMMA: u8 = 2;
 pub(crate) const COLOR: u8 = 4;
 const EPSILON: u8 = 8;
 const DOTS: u8 = 16;
+const BMHV: u8 = 32;
 
 impl ReductionRequest<'_> {
     fn policy(self) -> ReductionPolicy {
@@ -183,7 +185,16 @@ impl DomainPlan {
     }
 
     fn local_candidates(&self) -> u8 {
+        // All scheme rules need a Minkowski port. A kernel can publish an
+        // incomplete inventory, in which case the BMHV pass must inspect it.
+        let bmhv = self.pending & BMHV != 0
+            && (!self.observed.candidates.traversal_complete
+                || self
+                    .observed
+                    .representations
+                    .contains(&LibraryRep::from(Minkowski {})));
         self.observed.identity_candidates()
+            | (u8::from(bmhv) * BMHV)
             | STRUCTURE
             | if self.observed.needs_dot_normalization() {
                 DOTS
@@ -338,7 +349,11 @@ impl SymbolicTensor<PartialStructure> {
         {
             return aliases.reduce(source.as_ref(), request);
         }
-        let enabled = request.enabled();
+        let bmhv = match request {
+            ReductionRequest::Algebra(settings) => BmhvSpaces::of(settings),
+            ReductionRequest::Contract(_) => None,
+        };
+        let enabled = request.enabled() | (u8::from(bmhv.is_some()) * BMHV);
         // Identity prerequisites are independent of the additional structural
         // filter. Both requests use the same contractor with different scope.
         let prerequisite_settings = ContractSettings {
@@ -413,12 +428,15 @@ impl SymbolicTensor<PartialStructure> {
             }
             // Prefer an eligible identity before optional notation can hide it.
             // Recompute costs only when the region's observations have changed.
-            let operation = [STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
+            let operation = [BMHV, STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
                 .into_iter()
                 .filter(|operation| eligible & operation != 0)
                 .min_by_key(|operation| {
                     let counts = &plan.observed.candidates.counts;
                     match *operation {
+                        // Split full words before a generic trace or contraction
+                        // can eliminate their evanescent dimension.
+                        BMHV => 0,
                         STRUCTURE => usize::MAX - 1,
                         GAMMA => (1 + counts[8..17].iter().sum::<usize>())
                             .saturating_mul(plan.observed.identity_branch_cost(GAMMA)),
@@ -452,7 +470,13 @@ impl SymbolicTensor<PartialStructure> {
                     (value, status)
                 }
                 ReductionRequest::Algebra(settings) => {
-                    if operation == DOTS {
+                    if operation == BMHV {
+                        let spaces = bmhv.expect("only the BMHV scheme enables this domain");
+                        (
+                            spaces.tensor_step(&before, settings)?,
+                            ReductionStatus::Complete,
+                        )
+                    } else if operation == DOTS {
                         (
                             dot_result.expect("dot notation follows eligible identities"),
                             ReductionStatus::Complete,
@@ -558,7 +582,7 @@ impl SymbolicTensor<PartialStructure> {
                 // does not unset another family's settled inputs; structural
                 // output and newly affected identities still need consideration.
                 plan.pending |=
-                    enabled & dirty.map_or(enabled, |families| STRUCTURE | DOTS | families);
+                    enabled & dirty.map_or(enabled, |families| BMHV | STRUCTURE | DOTS | families);
                 if colour_settled {
                     plan.pending &= !COLOR;
                 }
