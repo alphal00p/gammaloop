@@ -41,6 +41,18 @@
 //!    open spinor slot, no integer index; a value without new features keeps
 //!    the base's behaviour on the old entries (no such limit).
 //!
+//! 5. TEXTS ARE NOT IDENTIFIERS. The `input` of [`FactorizedValue`] and
+//!    [`PortsValue`] is the integrand as vakint contracted it: a closed record
+//!    is contracted with its edge momenta in its loop basis
+//!    (`VAKINT_P_CLOSED_ROUTING=off` keeps the edge momenta), so the text of
+//!    `input` changes with the route while its value does not; it is not a
+//!    stable identifier of the record. The requests vakint hands to RustRed
+//!    are the same on every route, but their text, as every Symbolica text,
+//!    depends on the order in which symbols were first used in the process
+//!    (the order of the factors of a request's label, the order of a call's
+//!    channels): a digest of request or value texts identifies an evaluation
+//!    only between processes with the same history of first uses.
+//!
 //! No numerator algebra happens here beyond idenso's; the mapping of step 2 is
 //! linear substitution. `prefactor` is the caller's scalar (colour, couplings,
 //! graph weight, projection normalisation: e.g. `value.prefactor.total()`
@@ -87,7 +99,8 @@ pub struct FactorizedValue {
     /// The Laurent expansion vakint returns (ε of the settings).
     pub value: Atom,
     /// The integrand handed to `Vakint::evaluate` (numerator × topology, in
-    /// ε), for dumps and checks.
+    /// ε), for dumps and checks; its text depends on the route (module
+    /// documentation, item 5).
     pub input: Atom,
     /// Wall seconds of the idenso contraction and of the vakint evaluation.
     pub contract_seconds: f64,
@@ -318,11 +331,22 @@ fn contract_to_vakint_dots_with(
     let reduced_here = reduced.is_some();
     let contracted = match reduced {
         Some(reduced) => reduced,
+        // A closed value: idenso contracts the product routed into the loop
+        // basis, a polynomial in the loops' and the leg's scalar products
+        // (on a five-loop gluon row 101,890 summands in 6 s), instead of one
+        // in the dependent edge momenta (11.7 M summands in 470 s); the map
+        // below gives the same vakint momenta either way.
+        None if !open_slots && reduce && !former_route_only() && closed_routing_enabled() => {
+            contract_closed(value)?
+        }
         None => value.contract_naively()?,
     };
     let seconds = started.elapsed().as_secs_f64();
     if !reduced_here {
+        let phase = crate::p_integral::phases::start();
         let mapped = map_to_vakint(&momenta, contracted, open_slots)?;
+        crate::p_integral::phases::end("front.map_to_vakint", phase);
+        crate::p_integral::phases::sizes("front.map_to_vakint", mapped.as_view());
         return Ok((mapped, seconds, false));
     }
     // Reduced here: a refusal of the mapping, or a loop momentum that kept an
@@ -469,23 +493,40 @@ fn map_to_vakint(momenta: &[(usize, Atom)], contracted: Atom, open_slots: bool) 
             .map(|(_, momentum)| momentum.clone())
     };
     let unknown = std::cell::Cell::new(None);
+    // Each pair of edges' dot is built (and normalised: `dot` is linear) once
+    // and reused at every occurrence: the same atom as building it there.
+    let mut dots = std::collections::HashMap::<(i64, i64), Atom>::new();
     let mapped = contracted.replace_map(|part, _, out| {
         let AtomView::Fun(function) = part else {
             return;
         };
         // idenso writes a contracted pair as `g(Q(e, mink(D)), Q(f, mink(D)))`
         // (`AlgebraContraction::Fully`) or `dot(..)` of the same arguments.
-        let symbol = function.get_symbol();
-        let name = symbol.get_name();
-        if (name != names::METRIC && name != "spenso::dot") || function.get_nargs() != 2 {
+        if function.get_nargs() != 2 {
             return;
         }
-        let args = function.iter().collect::<Vec<_>>();
-        let (Some(a), Some(b)) = (bare_momentum(args[0]), bare_momentum(args[1])) else {
+        let symbol = function.get_symbol();
+        let name = symbol.get_name();
+        if name != names::METRIC && name != "spenso::dot" {
+            return;
+        }
+        let mut args = function.iter();
+        let (Some(a), Some(b)) = (
+            args.next().and_then(bare_momentum),
+            args.next().and_then(bare_momentum),
+        ) else {
             return;
         };
+        if let Some(dot) = dots.get(&(a, b)) {
+            **out = dot.clone();
+            return;
+        }
         match (lookup(a), lookup(b)) {
-            (Some(left), Some(right)) => **out = S.dot.call((&left, &right)),
+            (Some(left), Some(right)) => {
+                let dot = S.dot.call((&left, &right));
+                **out = dot.clone();
+                dots.insert((a, b), dot);
+            }
             _ => unknown.set(Some((a, b))),
         }
     });
@@ -651,6 +692,94 @@ thread_local! {
     /// The tests' reference: the entries take the former route everywhere
     /// (no reduction in the adapter), exactly the code before it existed.
     pub(crate) static FORMER_ROUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The tests' idenso error, forced on the next routed closed product.
+    static FORCE_ROUTED_CONTRACTION_ERROR: std::cell::RefCell<Option<FactorizedError>> =
+        const { std::cell::RefCell::new(None) };
+    /// The tests' view of the last closed routing taken.
+    static LAST_CLOSED_ROUTE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether a closed value's product is routed into the loop basis before
+/// idenso contracts it (`VAKINT_P_CLOSED_ROUTING=off`: the edge momenta are
+/// contracted as they are, the former route; read once).
+fn closed_routing_enabled() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        !matches!(
+            std::env::var("VAKINT_P_CLOSED_ROUTING").as_deref(),
+            Ok("off" | "0")
+        )
+    });
+    *ON
+}
+
+/// Closed values whose routed contraction failed in idenso and were
+/// contracted again on the former route, in this process.
+static CLOSED_ROUTING_RETRIES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// The routed contraction of a closed value (module documentation, step 1):
+/// the product with its edge momenta in the record's loop basis, contracted by
+/// idenso. A value whose basis cannot be used (a `loop` line naming no edge),
+/// and a routed product idenso refuses, are contracted on the former route
+/// (the edge momenta as they are), so the routing never loses a result the
+/// former route gives. Under `VAKINT_P_PHASES` one line per value says which
+/// route it took and why.
+fn contract_closed(value: &FactorizedNumerator) -> Result<Atom> {
+    let mut product = value.factor_product();
+    if let Some(projector) = &value.projector {
+        product *= &projector.tensor;
+    }
+    let report = |what: &str| {
+        #[cfg(test)]
+        LAST_CLOSED_ROUTE.with(|last| last.replace(Some(what.to_owned())));
+        if crate::p_integral::phases::enabled() {
+            eprintln!(
+                "vakint-phase-info front.closed_routing {what} label={:?}",
+                value.label
+            );
+        }
+    };
+    let (routed, basis) = match route_in_loop_basis(value, &product) {
+        Ok((routed, _, _)) => (routed, "record"),
+        Err(reason) => {
+            let reason = reason.as_str();
+            report(&format!("basis=none route=former reason={reason}"));
+            return value.contract_naively();
+        }
+    };
+    let contracted = match forced_routed_contraction_error() {
+        Some(error) => Err(error),
+        None => super::oracle::contract_with_idenso(&routed, false),
+    };
+    match contracted {
+        Ok(contracted) => {
+            report(&format!("basis={basis} route=routed"));
+            Ok(contracted)
+        }
+        Err(error) => {
+            let retries =
+                CLOSED_ROUTING_RETRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            report(&format!(
+                "basis={basis} route=former retry=1 retries_in_process={retries} error={:?}",
+                error.to_string().lines().next().unwrap_or("")
+            ));
+            value.contract_naively()
+        }
+    }
+}
+
+/// Whether the tests force idenso to fail on a routed closed product: the
+/// error they set, taken once (always `None` outside the tests).
+fn forced_routed_contraction_error() -> Option<FactorizedError> {
+    #[cfg(test)]
+    {
+        FORCE_ROUTED_CONTRACTION_ERROR.with(|forced| forced.borrow_mut().take())
+    }
+    #[cfg(not(test))]
+    {
+        None
+    }
 }
 
 /// Whether the tests ask for the former route everywhere (always false
@@ -678,6 +807,77 @@ fn forced(reason: OpenTensorFallback) -> bool {
         let _ = reason;
         false
     }
+}
+
+/// `product` (a value's factor product, with its projector) with every edge
+/// momentum `Q(e, slot)` written in the loop-edge basis (`Q(loop_edge(i),
+/// slot)`, the record's `loop` lines) and the momentum of the first external
+/// leg that carries the external momentum (soft legs skipped): a linear
+/// substitution, `Q(e) = Σ_i c_i Q(loop_edge(i)) + c_e σ Q(leg)` with `σ =
+/// ±1` the leg's own component. Also the basis edges and the leg. Refused when
+/// the leg cannot be oriented or a loop momentum has no edge carrying exactly
+/// it.
+fn route_in_loop_basis(
+    value: &FactorizedNumerator,
+    product: &Atom,
+) -> std::result::Result<(Atom, Vec<usize>, usize), OpenTensorFallback> {
+    use OpenTensorFallback as Fallback;
+    let loops = value.loops();
+    let (_, _, orientation) = vakint_momenta_oriented(value).map_err(|_| Fallback::Orientation)?;
+    let leg = orientation.leg;
+    let along = value.edge(leg).ok_or(Fallback::Orientation)?.momentum[loops];
+    let mut basis = Vec::with_capacity(loops);
+    for (i, edge) in value.loop_edges.iter().enumerate() {
+        let edge = edge
+            .and_then(|id| value.edge(id))
+            .ok_or(Fallback::LoopBasis)?;
+        let unit = edge
+            .momentum
+            .iter()
+            .enumerate()
+            .all(|(j, c)| *c == i64::from(j == i));
+        if !unit {
+            return Err(Fallback::LoopBasis);
+        }
+        basis.push(edge.id);
+    }
+    if basis.len() != loops {
+        return Err(Fallback::LoopBasis);
+    }
+    let q = symbolica::symbol!(names::MOMENTUM);
+    let routed = product.replace_map(|part, _, out| {
+        let AtomView::Fun(function) = part else {
+            return;
+        };
+        if function.get_symbol().get_name() != names::MOMENTUM || function.get_nargs() != 2 {
+            return;
+        }
+        let mut args = function.iter();
+        let (Some(id), Some(slot)) = (args.next(), args.next()) else {
+            return;
+        };
+        let Ok(id) = usize::try_from(id) else {
+            return;
+        };
+        if id == leg || basis.contains(&id) {
+            return;
+        }
+        let Some(edge) = value.edge(id) else {
+            return;
+        };
+        let mut sum = Atom::Zero;
+        for (i, c) in edge.momentum[..loops].iter().enumerate() {
+            if *c != 0 {
+                sum += Atom::num(*c) * symbolica::function!(q, Atom::num(basis[i] as i64), slot);
+            }
+        }
+        let c = edge.momentum[loops] * along;
+        if c != 0 {
+            sum += Atom::num(c) * symbolica::function!(q, Atom::num(leg as i64), slot);
+        }
+        **out = sum;
+    });
+    Ok((routed, basis, leg))
 }
 
 /// The open tensor of `value` (its factor product and projector, edge momenta
@@ -715,63 +915,14 @@ pub(crate) fn reduce_open_tensor(
     // canonicalisation, the integral entry does not.
     refused(Fallback::FiveLoop, loops >= 5)?;
     refused(Fallback::Orientation, false)?;
-    let (_, _, orientation) = vakint_momenta_oriented(value).map_err(|_| Fallback::Orientation)?;
-    let leg = orientation.leg;
-    let along = value.edge(leg).ok_or(Fallback::Orientation)?.momentum[loops];
-    let mut basis = Vec::with_capacity(loops);
-    for (i, edge) in value.loop_edges.iter().enumerate() {
-        let edge = edge
-            .and_then(|id| value.edge(id))
-            .ok_or(Fallback::LoopBasis)?;
-        let unit = edge
-            .momentum
-            .iter()
-            .enumerate()
-            .all(|(j, c)| *c == i64::from(j == i));
-        if !unit {
-            return Err(Fallback::LoopBasis);
-        }
-        basis.push(edge.id);
-    }
-    refused(Fallback::LoopBasis, basis.len() != loops)?;
-    let q = symbolica::symbol!(names::MOMENTUM);
     let phase = crate::p_integral::phases::start();
     let mut product = value.factor_product();
     if let Some(projector) = &value.projector {
         product *= &projector.tensor;
     }
-    let routed = product.replace_map(|part, _, out| {
-        let AtomView::Fun(function) = part else {
-            return;
-        };
-        if function.get_symbol().get_name() != names::MOMENTUM || function.get_nargs() != 2 {
-            return;
-        }
-        let mut args = function.iter();
-        let (Some(id), Some(slot)) = (args.next(), args.next()) else {
-            return;
-        };
-        let Ok(id) = usize::try_from(id) else {
-            return;
-        };
-        if id == leg || basis.contains(&id) {
-            return;
-        }
-        let Some(edge) = value.edge(id) else {
-            return;
-        };
-        let mut sum = Atom::Zero;
-        for (i, c) in edge.momentum[..loops].iter().enumerate() {
-            if *c != 0 {
-                sum += Atom::num(*c) * symbolica::function!(q, Atom::num(basis[i] as i64), slot);
-            }
-        }
-        let c = edge.momentum[loops] * along;
-        if c != 0 {
-            sum += Atom::num(c) * symbolica::function!(q, Atom::num(leg as i64), slot);
-        }
-        **out = sum;
-    });
+    let (routed, basis, leg) = route_in_loop_basis(value, &product)?;
+    refused(Fallback::LoopBasis, false)?;
+    let q = symbolica::symbol!(names::MOMENTUM);
     crate::p_integral::phases::end("open.route", phase);
     let phase = crate::p_integral::phases::start();
     let routed = super::oracle::contract_with_idenso_unexpanded(&routed, false)
@@ -903,7 +1054,13 @@ fn vakint_input_parts(
 ) -> Result<(Atom, f64, bool)> {
     let (momenta, head) = vakint_momenta(value)?;
     let (scalar, seconds, reduced) = contract_to_vakint_dots_with(value, reduce)?;
-    match vakint_integrand(settings, value, prefactor, &momenta, &head, scalar) {
+    let phase = crate::p_integral::phases::start();
+    let integrand = vakint_integrand(settings, value, prefactor, &momenta, &head, scalar);
+    crate::p_integral::phases::end("front.integrand", phase);
+    if let Ok(input) = &integrand {
+        crate::p_integral::phases::sizes("front.integrand", input.as_view());
+    }
+    match integrand {
         Ok(input) => Ok((input, seconds, reduced)),
         // the reduced route's integrand refused: the former route, its own
         // integrand or its own error
@@ -1093,6 +1250,8 @@ pub struct PortsValue {
     pub vakint_value: Atom,
     /// The open slots ([`FactorizedNumerator::open_slots`]), sorted.
     pub open: Vec<Atom>,
+    /// The integrand handed to vakint ([`FactorizedValue::input`]); its text
+    /// depends on the route (module documentation, item 5).
     pub input: Atom,
     pub contract_seconds: f64,
     pub evaluate_seconds: f64,
@@ -1508,4 +1667,146 @@ fn evaluate_factorized_v1(
         contract_seconds,
         evaluate_seconds: started.elapsed().as_secs_f64(),
     })
+}
+
+#[cfg(test)]
+mod map_to_vakint_tests {
+    use super::*;
+
+    /// The former map of idenso's edge dots: one dot built at every
+    /// occurrence.
+    fn mapped_per_occurrence(momenta: &[(usize, Atom)], contracted: &Atom) -> Atom {
+        let lookup = |id: i64| {
+            momenta
+                .iter()
+                .find(|(edge, _)| *edge as i64 == id)
+                .map(|(_, momentum)| momentum.clone())
+        };
+        contracted.replace_map(|part, _, out| {
+            let AtomView::Fun(function) = part else {
+                return;
+            };
+            let symbol = function.get_symbol();
+            let name = symbol.get_name();
+            if (name != names::METRIC && name != "spenso::dot") || function.get_nargs() != 2 {
+                return;
+            }
+            let args = function.iter().collect::<Vec<_>>();
+            let (Some(a), Some(b)) = (bare_momentum(args[0]), bare_momentum(args[1])) else {
+                return;
+            };
+            if let (Some(left), Some(right)) = (lookup(a), lookup(b)) {
+                **out = S.dot.call((&left, &right));
+            }
+        })
+    }
+
+    /// Each edge pair's dot built once and reused gives the atom of building
+    /// it at every occurrence (repeated pairs, both orders, powers, sums,
+    /// both of idenso's spellings).
+    #[test]
+    fn memoised_edge_dots_equal_the_per_occurrence_map() {
+        crate::Vakint::initialize_vakint_symbols();
+        let q = symbolica::symbol!(names::MOMENTUM);
+        let mink = symbolica::function!(
+            symbolica::symbol!(names::MINK),
+            Atom::var(symbolica::symbol!("gammalooprs::dim"))
+        );
+        let edge = |e: i64| symbolica::function!(q, Atom::num(e), &mink);
+        let metric = symbolica::symbol!(names::METRIC);
+        let sdot = symbolica::symbol!("spenso::dot");
+        let g = |a: i64, b: i64| symbolica::function!(metric, edge(a), edge(b));
+        let d = |a: i64, b: i64| symbolica::function!(sdot, edge(a), edge(b));
+        let k = |i: i64| S.k.call(i);
+        let p = S.p.call(1);
+        let momenta = vec![
+            (0, p.clone()),
+            (1, k(1)),
+            (2, k(1) + &p),
+            (3, k(2) - k(1)),
+            (4, k(2) + Atom::num(2) * &p),
+        ];
+        let mut contracted = Atom::Zero;
+        for j in 0..30_i64 {
+            let (a, b) = (1 + j % 4, 1 + (j / 4) % 4);
+            contracted += Atom::num(j + 1)
+                * g(a, b).pow(Atom::num(1 + j % 3))
+                * d(b, a)
+                * (g(0, a) + Atom::num(j) * g(1, 1));
+        }
+        let mapped = map_to_vakint(&momenta, contracted.clone(), false).unwrap();
+        assert_eq!(mapped, mapped_per_occurrence(&momenta, &contracted));
+    }
+}
+
+#[cfg(test)]
+mod closed_routing_tests {
+    use super::*;
+
+    /// The polynomial of `text`'s record contracted both ways, expanded.
+    fn both_ways(text: &str) -> (String, Atom, Atom) {
+        let value = FactorizedNumerator::from_text(text).unwrap();
+        assert!(value.open_slots().unwrap().is_empty(), "{}", value.label);
+        FORMER_ROUTE.with(|former| former.set(true));
+        let former = contract_to_vakint_dots(&value);
+        FORMER_ROUTE.with(|former| former.set(false));
+        let (former, _) = former.unwrap();
+        let (routed, _) = contract_to_vakint_dots(&value).unwrap();
+        (value.label.clone(), former.expand(), routed.expand())
+    }
+
+    /// A closed record contracted with its edge momenta routed into the loop
+    /// basis maps to the same polynomial in vakint's scalar products as the
+    /// contraction of the edge momenta themselves (the former route, which
+    /// the tests' FORMER_ROUTE switch selects): four one-loop rows.
+    #[test]
+    fn routed_contraction_maps_to_the_former_polynomial() {
+        crate::Vakint::initialize_vakint_symbols();
+        for text in ONE_LOOP_ROWS {
+            let (label, former, routed) = both_ways(text);
+            assert_eq!(last_route(), "basis=record route=routed", "{label}");
+            assert_eq!(former, routed, "{label}");
+        }
+    }
+
+    const ONE_LOOP_ROWS: [&str; 4] = [
+        include_str!("../../../tests/fixtures/wh_ports/k6-gluon.input.txt"),
+        include_str!("../../../tests/fixtures/wh_ports/k6-quark.input.txt"),
+        include_str!("../../../tests/fixtures/wh_ports/k6-gluon-qloop.input.txt"),
+        include_str!("../../../tests/fixtures/wh_ports/k6-bubble.input.txt"),
+    ];
+
+    fn last_route() -> String {
+        LAST_CLOSED_ROUTE.with(|last| last.borrow().clone().unwrap_or_default())
+    }
+
+    /// An idenso error on the routed product is not returned: the value is
+    /// contracted again on the former route, which gives the former result
+    /// exactly, and the retry is counted.
+    #[test]
+    fn an_idenso_error_on_the_routed_product_retries_the_former_route() {
+        crate::Vakint::initialize_vakint_symbols();
+        for text in ONE_LOOP_ROWS {
+            let value = FactorizedNumerator::from_text(text).unwrap();
+            FORMER_ROUTE.with(|former| former.set(true));
+            let former = contract_to_vakint_dots(&value);
+            FORMER_ROUTE.with(|former| former.set(false));
+            let before = CLOSED_ROUTING_RETRIES.load(std::sync::atomic::Ordering::Relaxed);
+            FORCE_ROUTED_CONTRACTION_ERROR.with(|forced| {
+                forced.replace(Some(FactorizedError::Oracle {
+                    detail: "forced by the tests".into(),
+                }))
+            });
+            let retried = contract_to_vakint_dots(&value);
+            FORCE_ROUTED_CONTRACTION_ERROR.with(|forced| forced.take());
+            let after = CLOSED_ROUTING_RETRIES.load(std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(retried.unwrap().0, former.unwrap().0, "{}", value.label);
+            assert!(after > before, "{}", value.label);
+            assert!(
+                last_route().starts_with("basis=record route=former retry=1"),
+                "{}",
+                last_route()
+            );
+        }
+    }
 }

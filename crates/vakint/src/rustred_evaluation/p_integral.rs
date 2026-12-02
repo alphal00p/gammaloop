@@ -1273,8 +1273,14 @@ fn fold_request_missed(
     if direct_requests_enabled() {
         let started = std::time::Instant::now();
         let mut direct_stats = super::p_lowering::DirectStats::default();
+        let phase = phases::start();
         let lowered =
-            super::p_lowering::lower_request(settings, handle, request, &mut direct_stats)?;
+            super::p_lowering::lower_request(settings, handle, request, &mut direct_stats);
+        phases::end("p.direct_lowering", phase);
+        if phases::enabled() {
+            eprintln!("vakint-phase-info p.direct_lowering {direct_stats:?}");
+        }
+        let lowered = lowered?;
         // Helper VH lane refpath: which requests the direct lowering takes
         // (`None`) or declines (the reason), for an active gate observer.
         super::p_gate::observe_direct(lowered.as_ref().err().map(|declined| declined.0));
@@ -3742,6 +3748,9 @@ pub(crate) fn evaluate_ordered_batch(
         })
         .collect::<Result<Vec<_>, VakintError>>()?;
     phases::end("p.propagator_requests", started);
+    for contribution in contributions {
+        phases::sizes("p.request_numerator", contribution.numerator.as_view());
+    }
     let names = request_names(&requests)?;
     let reduced = reduce_requests(vakint, settings, &requests, progress)?;
     let finalizing = std::time::Instant::now();
