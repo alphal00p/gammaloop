@@ -604,10 +604,12 @@ def _without(order1, store, name):
 
 
 def test_a_graph_without_a_generated_diagram_is_refused_never_zero(split, order1, tmp_path, monkeypatch):
-    """Review of gl_adapter, F1 (probe P1): the insertion model handed to the back-end lacks the vertex of
-    ``hatDelta1`` (a writer that never wrote it) while the package's enumeration has the graph (c'): the generator
-    makes no diagram of (c'), which is refused by name (``failed`` / ``NoDiagram``), never served as zero; the class
-    is incomplete; graph (a) is served."""
+    """Review of gl_adapter, F1 (probe P1), and the zero proof of the full SM run: the insertion model handed to
+    the back-end lacks the vertex of ``hatDelta1`` (a writer that never wrote it) while the package's enumeration has
+    the graph (c'): the generator makes no diagram of (c'). The package's own evaluator gives (c') a non-zero value,
+    so the class is refused with both facts (``failed`` / ``NoDiagramNotZero``: no engine diagram, the non-zero
+    keys), never served as zero; graph (a) is served. A two-loop graph left without its diagrams (artificially) has
+    no evaluator of the package: refused (``NoDiagram``), never zero."""
     from hepkit_renorm.gammaloop_backend import IncompleteClass
     from toy_two_loop.test_toy_gammaloop import (
         make_backend,
@@ -622,13 +624,23 @@ def test_a_graph_without_a_generated_diagram_is_refused_never_zero(split, order1
     written = written_insertion_model(order1.model, _without(order1, store, "hatDelta1"))
     backend = make_backend(order1, store, binary.binary, tmp_path / "work", written=written)
     graphs = _graphs(order1, make_computer(order1, store, backend))
-    with pytest.raises(IncompleteClass, match="NoDiagram") as info:
+    with pytest.raises(IncompleteClass, match="NoDiagramNotZero") as info:
         backend.prepare_many(graphs, order1.model, _request())
     ((_, name, outcomes),) = info.value.graphs
-    assert "hatDelta1" in name and [(o.status, o.reason) for o in outcomes] == [("failed", "NoDiagram")]
+    assert "hatDelta1" in name and [(o.status, o.reason) for o in outcomes] == [("failed", "NoDiagramNotZero")]
+    (detail,) = [o.detail for o in outcomes]
+    assert "no engine diagram" in detail and "non-zero value" in detail and "key (" in detail
     assert backend.statistics["graphs_without_diagram"] == 1
+    assert backend.statistics["zero_by_evaluator"] == 0 and backend.statistics["zeros_by_evaluator"] == []
     (a,) = [g for g in graphs if g.loops == 2]
     assert backend.prepare_many([a], order1.model, _request())[0].data
+    fields = tuple(leg.field for leg in a.legs)
+    backend.outcomes[fields].pop(a.key)
+    with pytest.raises(IncompleteClass, match="NoDiagram") as info:
+        backend.prepare_many([a], order1.model, _request())
+    ((_, _, outcomes),) = info.value.graphs
+    assert [(o.status, o.reason) for o in outcomes] == [("failed", "NoDiagram")]
+    assert "no evaluator" in outcomes[0].detail
 
 
 def test_a_generated_graph_the_enumeration_lacks_refuses_its_class(split, order1, tmp_path, monkeypatch):
@@ -828,3 +840,102 @@ def test_fixed_defects_and_the_loop_momentum_rule_by_the_binary_capabilities(spl
     assert declared.exclusions == () and declared.fixed_defects == {"E5"}
     with pytest.raises(GammaLoopError, match="offers no --loop-momentum-rule"):
         backend("asked", base, loop_momentum_rule=True)
+
+
+def test_a_binary_of_contract_14_by_its_capabilities_and_run_fields(split, order1, tmp_path, monkeypatch):
+    """gl_cli contract 14 from its text (no v14 binary yet; the toy's recorded records given the v14 fields): the
+    capabilities schema ``capabilities/2`` (``key_form`` an object per scheme, ``fixed_defects``, the options
+    ``loop-momentum-rule`` and ``max-split-gammas``) is read; every record must name the routing values the back-end
+    ran with (``loop_momentum_rule``, ``max_split_gammas``), another value refuses its graph by name; BMHV records say
+    ``key_form`` ``"bmhv_canonical/1"``; an unknown capabilities schema, and ``capabilities/2`` with a ``key_form``
+    string, are refused by name. Values equal the exact toy records."""
+    import json as _json
+
+    from hepkit_renorm.gammaloop_backend import GammaLoopError, IncompleteClass
+    from test_gammaloop_backend import StandIn, recorded
+    from toy_two_loop.test_toy_gammaloop import check_exact, evaluate, make_backend, toy_store
+
+    doc, records = recorded("toy_order2.json.gz")
+    v14 = {
+        k: {**v, "loop_momentum_rule": True, "max_split_gammas": 1000, "key_form": "bmhv_canonical/1"}
+        for k, v in records.items()
+    }
+    caps = {
+        "schema": "gammaloop.renormalize.capabilities/2",
+        "max_vacuum_loops": 3,
+        "key_form": {"conventional": "raw_dummies_renamed/1", "bmhv": "bmhv_canonical/1"},
+        "fixed_defects": ["E1", "E2", "E5"],
+        "options": ["records", "symbolic-couplings", "resume", "wall-limit", "loop-momentum-rule", "max-split-gammas"],
+    }
+    store = toy_store(order1)
+
+    def backend(name, recs, capabilities):
+        binary = StandIn(tmp_path / f"binary_{name}", monkeypatch)
+        binary.serve(recs, doc["gammaloop_id"], blank=tuple(doc["blank"]), capabilities=capabilities)
+        return make_backend(order1, store, binary.binary, tmp_path / name), binary
+
+    be, binary = backend("v14", v14, caps)
+    assert be.exclusions == () and be.fixed_defects == {"E1", "E2", "E5"} and be.loop_momentum_rule is True
+    assert be.run_fields["loop_momentum_rule"] is True and be.run_fields["max_split_gammas"] == 1000
+    check_exact(*evaluate(order1, store, be))
+    assert be.statistics["key_forms"] == {"bmhv_canonical/1": 2}
+    assert all("--loop-momentum-rule on" in c for c in binary.calls())
+    for field, value in (("max_split_gammas", 12), ("loop_momentum_rule", False)):
+        bad = {k: {**v, field: value} for k, v in v14.items()}
+        be, _ = backend(f"bad_{field}", bad, caps)
+        with pytest.raises(IncompleteClass, match=f"run field {field}"):
+            evaluate(order1, store, be)
+    with pytest.raises(GammaLoopError, match="capabilities/3"):
+        backend("v15", v14, {**caps, "schema": "gammaloop.renormalize.capabilities/3"})
+    with pytest.raises(GammaLoopError, match="an object per scheme"):
+        backend("v14str", v14, {**caps, "key_form": "bmhv_canonical/1"})
+    assert _json.dumps(caps)  # the shape used, for the record
+
+
+def test_the_insertion_model_forms_the_back_end_reads(split, order1, tmp_path, monkeypatch):
+    """The coordinator's decision of 2026-12-02 (``S/driver_orders/FOR_ADAPTERS.md`` item 11): the back-end declares the
+    insertion-model forms it reads (``insertion_model_forms``, the coupling form only), on its factory and on every
+    back-end; a model in the internal-parameter form is refused by name (:class:`InsertionModelFormError`, naming
+    the form it got and the forms it reads), never with a ``KeyError`` from the translator: recognised by the driver's
+    label (``form``), by the writer's options, and in a file read back by its ``lagrangian`` block."""
+    import copy
+
+    from hepkit_renorm import driver
+    from hepkit_renorm.gammaloop_backend import (
+        INSERTION_MODEL_FORMS,
+        GammaLoopBackend,
+        InsertionModelFormError,
+        insertion_model_form,
+    )
+    from toy_two_loop.test_toy_gammaloop import make_backend, stand_in, toy_store, written_insertion_model
+
+    import hepkit_renorm.gammaloop_backend as glb
+
+    glb._register()
+    assert INSERTION_MODEL_FORMS == {"coupling"} and driver.LOOP_BACKENDS["gammaloop"].insertion_model_forms == {
+        "coupling"
+    }
+    binary, _ = stand_in(tmp_path, monkeypatch, "toy_order2.json.gz")
+    store = toy_store(order1)
+    written = written_insertion_model(order1.model, store)
+    assert insertion_model_form(written, written) == "coupling"
+    be = make_backend(
+        order1, store, binary.binary, tmp_path / "ok", written=SimpleNamespace(model=written, form="coupling")
+    )
+    assert isinstance(be, GammaLoopBackend) and be.insertion_model_forms == {"coupling"}
+    for name, handed in (
+        ("label", SimpleNamespace(model=written, form="coefficient_parameters")),
+        ("options", copy.copy(written)),
+        ("file", None),
+    ):
+        if name == "options":
+            handed.options = SimpleNamespace(coefficient_parameters=True, native_colour=written.options.native_colour)
+        if name == "file":
+            data = copy.deepcopy(written.data)
+            data.setdefault("extensions", {}).setdefault("hepkit_renorm", {})["lagrangian"] = {"keys": "..."}
+            path = tmp_path / "parameter_form.json"
+            path.write_text(json.dumps(data))
+            handed = str(path)
+        with pytest.raises(InsertionModelFormError, match="'coefficient_parameters' form") as info:
+            make_backend(order1, store, binary.binary, tmp_path / name, written=handed)
+        assert info.value.form == "coefficient_parameters" and info.value.reads == {"coupling"}

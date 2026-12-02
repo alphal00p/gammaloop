@@ -145,13 +145,20 @@ _STAND_IN = r'''#!{python}
 the configuration (JSON, path in $HEPKIT_RENORM_TEST_GAMMALOOP) maps the digest of a DOT to its record and to a
 behaviour ("hang": the graph never ends; "crash": the process dies); "blank" lists DOT attributes left out of the
 digest (the model's fingerprint, for a model whose coupling VALUES a test changes: the DOT holds their names)."""
-import collections, hashlib, json, os, re, sys, time
+import collections, hashlib, json, os, re, sys, time, tomllib
 from pathlib import Path
 
 cfg = json.loads(Path(os.environ["HEPKIT_RENORM_TEST_GAMMALOOP"]).read_text())
-line = sys.argv[sys.argv.index("-c") + 1]
+# The commands come in the run card (the boot-commands file, a positional .toml argument), never inline with -c.
+if "-c" in sys.argv or "run" in sys.argv:
+    sys.exit("stand-in: commands on the command line")
+card = [a for a in sys.argv[1:] if a.endswith(".toml")]
+commands = tomllib.loads(Path(card[0]).read_text())["commands"]
+line = "; ".join(commands)
 with open(cfg["calls"], "a") as f:
     f.write(json.dumps(line) + "\n")
+with open(cfg["calls"] + ".argv", "a") as f:
+    f.write(json.dumps([len(a.encode()) for a in sys.argv]) + "\n")
 NAME = re.compile(r'feynkit_name="([^"]*)"')
 INTERFACE = re.compile(r'num_interface="((?:[^"\\]|\\.)*)"')
 
@@ -212,7 +219,7 @@ def renormalize(dots, path, resume):
 
 
 graphs = {{}}
-for command in [c.strip() for c in line.split(";")]:
+for command in [c.strip() for c in commands]:
     w = command.split()
     if not w:
         continue
@@ -274,6 +281,11 @@ class StandIn:
             return []
         lines = [json.loads(x) for x in self.calls_path.read_text().splitlines()]
         return [x for x in lines if "--records" in x]
+
+    def argv(self) -> list[list[int]]:
+        """The byte lengths of the arguments of every call of the stand-in."""
+        path = Path(str(self.calls_path) + ".argv")
+        return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
 
 @pytest.fixture
@@ -1339,3 +1351,97 @@ def test_quark_gluon_vertex_ratio_through_the_binary(split, tree, glb, tmp_path)
     p = fp.field.p
     assert np.all(kinds["abelian"] % p)
     assert np.array_equal(kinds["non-abelian"] % p, (-27 * kinds["abelian"]) % p)
+
+
+def test_a_chunk_longer_than_the_argument_limit_goes_through_the_run_card(stand_in, tmp_path):
+    """E2BIG (full SM run, 16 workers): a chunk's command list exceeded the kernel's limit for one argument. The
+    commands now reach the binary through the run card, whatever their length: a list of the shape of a chunk
+    (``import graphs`` and ``renormalize --records`` per graph set) larger than both ``MAX_ARG_STRLEN`` and
+    ``ARG_MAX`` reaches the stand-in whole (its last command is executed), with short arguments only. Positive
+    control: the same list as one ``-c`` argument, as before, fails with E2BIG."""
+    import errno
+    import subprocess
+
+    from hepkit_renorm.gammaloop_backend import run_card, run_gammaloop
+
+    stand_in.serve({})
+    root = tmp_path / ("w" * 200)
+    commands = ["set global file settings.toml", "import model model.json"]
+    i = 0
+    limit = max(os.sysconf("SC_ARG_MAX"), 32 * 4096)
+    while sum(len(c) + 2 for c in commands) <= 2 * limit:
+        label = f"set{i:05d}"
+        commands.append(f"import graphs {root / label / 'dots'} -p {label} -i {label}")
+        i += 1
+    caps = tmp_path / "caps.json"
+    # (the stand-in's import only notes a set; the last command writes the capabilities: the list arrived whole)
+    commands.append(f"renormalize --capabilities {caps}")
+    line = "; ".join([*commands, "quit"])
+    assert len(line.encode()) > 2 * limit
+    with pytest.raises(OSError) as e:
+        subprocess.run([str(stand_in.binary), "-n", "run", "-c", line], capture_output=True)
+    assert e.value.errno == errno.E2BIG
+
+    rc = run_gammaloop(stand_in.binary, tmp_path / "state", commands, tmp_path / "gl.log", timeout=300)
+    assert rc == 0, (tmp_path / "gl.log").read_text()
+    assert json.loads(caps.read_text())["gammaloop_id"] == "recorded"
+    (argv,) = stand_in.argv()
+    assert max(argv) < 4096
+    card = tmp_path / "gl.log.commands.toml"
+    import tomllib
+
+    assert tomllib.loads(card.read_text())["commands"] == [*commands, "quit"]
+    odd = ['a "quoted" path\\with\tescapes', "ünïcode"]
+    assert tomllib.loads(run_card(odd))["commands"] == odd
+
+
+W_BUBBLE = "[S0:W W H Hdag @1,2] [S0:W W W @0] | 1-0:W 1-0:W"
+
+
+def test_a_graph_without_engine_diagram_is_zero_only_by_the_package_evaluator(split, tree, glb, stand_in, tmp_path):
+    """Full SM run (follow-up 3, defect 1): the enumeration's W bubble of ``W H Hdag`` (group factor zero) has no
+    diagram of the generator (``one_loop_w_h_hdag.json.gz``, recorded through gl-6bbaec7d40cf). The package's own
+    evaluator gives it exactly zero: it is served as zero and recorded once in the run's statistics (class, graph,
+    reason, dimensions); every other graph equals the package. A non-zero graph left without its diagrams
+    (artificially) refuses its class with both facts (``NoDiagramNotZero``: no engine diagram, the non-zero keys)."""
+    from hepkit_renorm.backend import ONE_LOOP
+
+    sm, store = tree
+    doc, records = recorded("one_loop_w_h_hdag.json.gz")
+    fields = ("W", "H", "Hdag")
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], records, processes=PROCESSES)
+    compared, nonzero, failures = compare(backend, sm, store, [fields], PROCESSES)
+    assert not failures and nonzero >= 10 and not backend.incomplete()
+    assert backend.statistics["diagrams"] == doc["diagrams"] == len(records)
+    assert backend.statistics["zero_by_evaluator"] == 1
+    (entry,) = backend.statistics["zeros_by_evaluator"]
+    assert entry["class"] == list(fields) and entry["graph"] == W_BUBBLE
+    assert entry["reason"] == "no engine diagram; zero by the package's evaluator"
+    assert entry["dimensions"] == ["D=6 seed 101", "D=6 seed 103", "D=4 physical seed 107"]
+    graphs = class_records(sm, store, fields)
+    (bubble,) = [g for g in graphs if g.name == W_BUBBLE]
+    assert backend.prepare_many([bubble], sm, ONE_LOOP)[0].data == []
+
+    (triangle,) = [g for g in graphs if g.name.startswith("[S0:W H Hdag @0] [S0:W H Hdag @1] [S0:W H Hdag @2]")]
+    backend.outcomes[fields].pop(triangle.key)
+    backend.values[fields].pop(triangle.key)
+    with pytest.raises(glb.IncompleteClass, match="NoDiagramNotZero") as info:
+        backend.prepare_many([triangle], sm, ONE_LOOP)
+    ((_, name, outcomes),) = info.value.graphs
+    assert name == triangle.name and [(o.status, o.reason) for o in outcomes] == [("failed", "NoDiagramNotZero")]
+    assert "no engine diagram" in outcomes[0].detail and "non-zero value" in outcomes[0].detail
+    assert "key (" in outcomes[0].detail and backend.statistics["zero_by_evaluator"] == 1
+
+    # the check again at evaluation, on the run's own samples: a reference that is not zero there is refused
+    from hepkit_renorm.fingerprint import Fingerprinter
+    from hepkit_renorm.loops import OneLoopBackend
+
+    prepared = backend.prepare_many([bubble], sm, ONE_LOOP)[0]
+    fp = Fingerprinter(sm, dimension=6, seed=37)
+    smp = fp.samples(list(fields), 2, 37)
+    assert not backend.evaluate(prepared, fp, smp).coefficients
+    ref, entry = backend._zero_refs[(fields, bubble.key)]
+    backend._zero_refs[(fields, bubble.key)] = (OneLoopBackend().prepare(triangle, sm, ONE_LOOP), entry)
+    with pytest.raises(glb.IncompleteClass, match="NoDiagramNotZero") as info:
+        backend.evaluate(prepared, fp, smp)
+    assert "run's samples" in info.value.graphs[0][2][0].detail
