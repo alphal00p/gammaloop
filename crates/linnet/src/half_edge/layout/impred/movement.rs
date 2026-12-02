@@ -4,8 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clarabel::algebra::CscMatrix;
-use clarabel::solver::{DefaultSettings, DefaultSolver, IPSolver, NonnegativeConeT};
 use serde::{Deserialize, Serialize};
 use twofloat::TwoFloat as Wide;
 
@@ -417,6 +415,14 @@ impl MovementDofs {
     }
 }
 
+struct QpSolution {
+    values: Vec<f64>,
+    dual: Vec<Wide>,
+    status: String,
+    iterations: u32,
+    active: Vec<usize>,
+}
+
 struct ProjectedComponent<'a> {
     matrix: &'a [Vec<f64>],
     bounds: &'a [f64],
@@ -461,7 +467,8 @@ impl ProjectedComponent<'_> {
                 .collect(),
         };
         let mut candidate_residual = None;
-        let (mut values, dual, mut status, iterations) = if desired.len() <= 2 {
+        let mut active_hint: Option<Vec<usize>> = None;
+        let (mut values, mut dual, mut status, iterations) = if desired.len() <= 2 {
             let candidate = (desired.len() == 2)
                 .then(|| problem.polygon_candidate())
                 .flatten()
@@ -482,70 +489,30 @@ impl ProjectedComponent<'_> {
             };
             (values, dual, status.to_owned(), 0)
         } else {
-            let p = CscMatrix::new(
-                desired.len(),
-                desired.len(),
-                (0..=desired.len()).collect(),
-                (0..desired.len()).collect(),
-                problem.quadratic.clone(),
-            );
-            let mut column_ptr = vec![0];
-            let mut row_index = Vec::new();
-            let mut nonzeros = Vec::new();
-            for column in 0..desired.len() {
-                for (index, row) in matrix.iter().enumerate() {
-                    if row[column] != 0.0 {
-                        row_index.push(index);
-                        nonzeros.push(row[column]);
-                    }
-                }
-                column_ptr.push(nonzeros.len());
-            }
-            let a = CscMatrix::new(matrix.len(), desired.len(), column_ptr, row_index, nonzeros);
-            let settings = DefaultSettings {
-                verbose: false,
-                max_threads: 1,
-                max_iter: 200,
-                direct_solve_method: "qdldl".into(),
-                tol_gap_abs: 1e-12,
-                tol_gap_rel: 1e-12,
-                tol_feas: 1e-12,
-                static_regularization_constant: 0.0,
-                dynamic_regularization_eps: 1e-15,
-                dynamic_regularization_delta: 1e-10,
-                iterative_refinement_abstol: 1e-15,
-                iterative_refinement_reltol: 1e-15,
-                iterative_refinement_max_iter: 30,
-                ..DefaultSettings::default()
-            };
-            let mut solver = DefaultSolver::new(
-                &p,
-                &problem.linear,
-                &a,
-                bounds,
-                &[NonnegativeConeT(bounds.len())],
-                settings,
-            )
-            .map_err(|e| e.to_string())?;
-            solver.solve();
+            let solution = problem.solve_goldfarb_idnani()?;
+            active_hint = Some(solution.active);
             (
-                solver.solution.x,
-                solver.solution.z.into_iter().map(Wide::from).collect(),
-                format!("Clarabel {:?}", solver.solution.status),
-                solver.solution.iterations,
+                solution.values,
+                solution.dual,
+                solution.status,
+                solution.iterations,
             )
         };
         let mut residual = candidate_residual.unwrap_or_else(|| problem.certify(&values, &dual));
         if desired.len() > 2 && !Self::certified(residual) {
-            if let Some((candidate, multipliers)) = problem.polish(&values, &dual) {
+            if let Some((candidate, multipliers)) =
+                problem.polish(&values, &dual, active_hint.as_deref())
+            {
                 let refined = problem.certify(&candidate, &multipliers);
                 if Self::certified(refined) {
                     values = candidate;
+                    dual = multipliers;
                     residual = refined;
                     status.push_str(" (active-face polished)");
                 }
             }
         }
+        let _ = &dual;
         if !Self::certified(residual) {
             return Err(format!(
                 "Uncertified joint movement ({status}): primal={}, stationarity={}, complementarity={}, dual_sign={}",
@@ -564,6 +531,337 @@ impl ProjectedComponent<'_> {
                 components: 1,
             },
         ))
+    }
+
+    /// Dual active-set Goldfarb-Idnani solver for strictly convex diagonal QPs
+    /// `min 1/2 x^T diag(q) x + l^T x` subject to `A x <= b`.
+    ///
+    /// Changing coordinates to `y_i = sqrt(q_i) x_i` reduces the Hessian to
+    /// the identity matrix, so the active constraint QR factorization
+    /// `N = Q [R; 0]` gives both the null-space primal step `-Q_2 d_2` and the
+    /// dual multiplier step `R^{-1} d_1` directly via Givens updates.
+    fn solve_goldfarb_idnani(&self) -> Result<QpSolution, String> {
+        let n = self.quadratic.len();
+        let m = self.bounds.len();
+        let mut roots = Vec::with_capacity(n);
+        let mut target = Vec::with_capacity(n);
+        for (&q, &l) in self.quadratic.iter().zip(&self.linear) {
+            if !q.is_finite() || q <= 0.0 || !l.is_finite() {
+                return Err("Non-positive or non-finite quadratic weight in joint movement".into());
+            }
+            let s = q.sqrt();
+            roots.push(s);
+            target.push(-l / s);
+        }
+
+        let mut normals: Vec<Vec<f64>> = Vec::with_capacity(m);
+        let mut row_norms: Vec<f64> = Vec::with_capacity(m);
+        let mut offsets: Vec<f64> = Vec::with_capacity(m);
+        for (row, &bound) in self.matrix.iter().zip(self.bounds) {
+            if !bound.is_finite() {
+                return Err("Non-finite bound in joint movement".into());
+            }
+            let mut scaled = Vec::with_capacity(n);
+            let mut norm = 0.0_f64;
+            for (&a, &s) in row.iter().zip(&roots) {
+                let v = a / s;
+                norm = norm.hypot(v);
+                scaled.push(v);
+            }
+            if norm == 0.0 {
+                if bound < -1e-12 {
+                    return Err("Infeasible zero-normal constraint in joint movement".into());
+                }
+                normals.push(Vec::new());
+                row_norms.push(0.0);
+                offsets.push(0.0);
+            } else {
+                for v in &mut scaled {
+                    *v /= norm;
+                }
+                normals.push(scaled);
+                row_norms.push(norm);
+                offsets.push(bound / norm);
+            }
+        }
+
+        // Column-major orthogonal Q (n x n) and row-major upper-triangular R (n x n).
+        let mut q_mat = vec![0.0_f64; n * n];
+        for i in 0..n {
+            q_mat[i * n + i] = 1.0;
+        }
+        let mut r_mat = vec![0.0_f64; n * n];
+        let mut active: Vec<usize> = Vec::with_capacity(n);
+        let mut in_active = vec![false; m];
+        let mut u: Vec<f64> = Vec::with_capacity(n);
+        let mut y = target.clone();
+
+        let mut d = vec![0.0_f64; n];
+        let mut r_step = vec![0.0_f64; n];
+        let mut z = vec![0.0_f64; n];
+
+        let max_iters = (20 * (m + n)).max(2000) as u32;
+        let mut iterations = 0_u32;
+
+        let givens = |a: f64, b: f64| -> (f64, f64, f64) {
+            let norm = a.hypot(b);
+            if norm == 0.0 {
+                (1.0, 0.0, 0.0)
+            } else {
+                (a / norm, b / norm, norm)
+            }
+        };
+
+        let drop_active = |drop_idx: usize,
+                           active: &mut Vec<usize>,
+                           in_active: &mut [bool],
+                           u: &mut Vec<f64>,
+                           q_mat: &mut [f64],
+                           r_mat: &mut [f64]| {
+            let removed = active.remove(drop_idx);
+            in_active[removed] = false;
+            u.remove(drop_idx);
+            let k_new = active.len();
+            // Shift columns (drop_idx + 1 ..= k_new) left by one in R.
+            for col in drop_idx..k_new {
+                for row in 0..=(col + 1) {
+                    r_mat[row * n + col] = r_mat[row * n + (col + 1)];
+                }
+            }
+            for row in 0..=k_new {
+                r_mat[row * n + k_new] = 0.0;
+            }
+            // Restore upper-triangular form via Givens rotations on rows (col, col + 1).
+            for col in drop_idx..k_new {
+                let a = r_mat[col * n + col];
+                let b = r_mat[(col + 1) * n + col];
+                if b != 0.0 {
+                    let (c, s, norm) = givens(a, b);
+                    r_mat[col * n + col] = norm;
+                    r_mat[(col + 1) * n + col] = 0.0;
+                    for j in (col + 1)..k_new {
+                        let r0 = r_mat[col * n + j];
+                        let r1 = r_mat[(col + 1) * n + j];
+                        r_mat[col * n + j] = c * r0 + s * r1;
+                        r_mat[(col + 1) * n + j] = -s * r0 + c * r1;
+                    }
+                    let q0_off = col * n;
+                    let q1_off = (col + 1) * n;
+                    for i in 0..n {
+                        let q0 = q_mat[q0_off + i];
+                        let q1 = q_mat[q1_off + i];
+                        q_mat[q0_off + i] = c * q0 + s * q1;
+                        q_mat[q1_off + i] = -s * q0 + c * q1;
+                    }
+                }
+                if r_mat[col * n + col] < 0.0 {
+                    for j in col..k_new {
+                        r_mat[col * n + j] = -r_mat[col * n + j];
+                    }
+                    let q_off = col * n;
+                    for i in 0..n {
+                        q_mat[q_off + i] = -q_mat[q_off + i];
+                    }
+                }
+            }
+        };
+
+        let add_active = |row_idx: usize,
+                          u_plus: f64,
+                          d_vec: &mut [f64],
+                          active: &mut Vec<usize>,
+                          in_active: &mut [bool],
+                          u: &mut Vec<f64>,
+                          q_mat: &mut [f64],
+                          r_mat: &mut [f64]| {
+            let k = active.len();
+            for i in ((k + 1)..n).rev() {
+                let b = d_vec[i];
+                if b != 0.0 {
+                    let a = d_vec[i - 1];
+                    let (c, s, norm) = givens(a, b);
+                    d_vec[i - 1] = norm;
+                    d_vec[i] = 0.0;
+                    let q0_off = (i - 1) * n;
+                    let q1_off = i * n;
+                    for row in 0..n {
+                        let q0 = q_mat[q0_off + row];
+                        let q1 = q_mat[q1_off + row];
+                        q_mat[q0_off + row] = c * q0 + s * q1;
+                        q_mat[q1_off + row] = -s * q0 + c * q1;
+                    }
+                }
+            }
+            if d_vec[k] < 0.0 {
+                d_vec[k] = -d_vec[k];
+                let q_off = k * n;
+                for row in 0..n {
+                    q_mat[q_off + row] = -q_mat[q_off + row];
+                }
+            }
+            for row in 0..=k {
+                r_mat[row * n + k] = d_vec[row];
+            }
+            active.push(row_idx);
+            in_active[row_idx] = true;
+            u.push(u_plus);
+        };
+
+        let mut converged = false;
+        while iterations < max_iters {
+            let y_norm = y.iter().fold(0.0_f64, |acc, &v| acc.hypot(v));
+            let mut best_p: Option<usize> = None;
+            let mut max_violation = 0.0_f64;
+            for j in 0..m {
+                if in_active[j] || row_norms[j] == 0.0 {
+                    continue;
+                }
+                let dot: f64 = normals[j].iter().zip(&y).map(|(&a, &yv)| a * yv).sum();
+                let violation = dot - offsets[j];
+                let tol = 1e-13 * (1.0 + y_norm + offsets[j].abs());
+                if violation > tol && violation > max_violation {
+                    max_violation = violation;
+                    best_p = Some(j);
+                }
+            }
+            let Some(p) = best_p else {
+                converged = true;
+                break;
+            };
+
+            let n_plus = &normals[p];
+            let b_plus = offsets[p];
+            let mut u_plus = 0.0_f64;
+
+            let mut entered = false;
+            while iterations < max_iters {
+                iterations += 1;
+                let k = active.len();
+
+                // d = Q^T n_plus
+                for (col, d_col) in d.iter_mut().enumerate() {
+                    let q_off = col * n;
+                    let mut sum = 0.0;
+                    for row in 0..n {
+                        sum += q_mat[q_off + row] * n_plus[row];
+                    }
+                    *d_col = sum;
+                }
+
+                // Back-solve R r_step = d[0..k]
+                for i in (0..k).rev() {
+                    let mut sum = d[i];
+                    for j in (i + 1)..k {
+                        sum -= r_mat[i * n + j] * r_step[j];
+                    }
+                    r_step[i] = sum / r_mat[i * n + i];
+                }
+
+                // Null-space primal step z = -Q_2 d_2
+                let mut d2_norm_sq = 0.0;
+                for &val in &d[k..n] {
+                    d2_norm_sq += val * val;
+                }
+                let d2_norm = d2_norm_sq.sqrt();
+                z.fill(0.0);
+                if d2_norm > 1e-12 {
+                    for (col, &d_col) in d.iter().enumerate().skip(k) {
+                        let scale = -d_col;
+                        if scale != 0.0 {
+                            let q_off = col * n;
+                            for row in 0..n {
+                                z[row] += scale * q_mat[q_off + row];
+                            }
+                        }
+                    }
+                }
+
+                // Maximum dual-feasible step t1
+                let mut t1 = f64::INFINITY;
+                let mut drop_idx: Option<usize> = None;
+                for i in 0..k {
+                    if r_step[i] > 1e-14 {
+                        let ratio = u[i] / r_step[i];
+                        if ratio < t1 {
+                            t1 = ratio;
+                            drop_idx = Some(i);
+                        }
+                    }
+                }
+
+                // Exact primal step t2 to satisfy n_plus^T (y + t2 z) = b_plus
+                let violation: f64 =
+                    n_plus.iter().zip(&y).map(|(&a, &yv)| a * yv).sum::<f64>() - b_plus;
+                let t2 = if d2_norm > 1e-12 {
+                    (violation / d2_norm_sq).max(0.0)
+                } else {
+                    f64::INFINITY
+                };
+
+                let t = t1.min(t2);
+                if !t.is_finite() {
+                    return Err("Infeasible joint movement QP".into());
+                }
+
+                if t2.is_finite() && t > 0.0 {
+                    for (yv, &zv) in y.iter_mut().zip(&z) {
+                        *yv += t * zv;
+                    }
+                }
+                for i in 0..k {
+                    u[i] = (u[i] - t * r_step[i]).max(0.0);
+                }
+                u_plus += t;
+
+                if t == t2 {
+                    add_active(
+                        p,
+                        u_plus,
+                        &mut d,
+                        &mut active,
+                        &mut in_active,
+                        &mut u,
+                        &mut q_mat,
+                        &mut r_mat,
+                    );
+                    entered = true;
+                    break;
+                } else if let Some(l) = drop_idx {
+                    drop_active(
+                        l,
+                        &mut active,
+                        &mut in_active,
+                        &mut u,
+                        &mut q_mat,
+                        &mut r_mat,
+                    );
+                } else {
+                    return Err("Infeasible joint movement QP (no blocking multiplier)".into());
+                }
+            }
+
+            if !entered {
+                break;
+            }
+        }
+
+        let values: Vec<f64> = y.iter().zip(&roots).map(|(&yv, &s)| yv / s).collect();
+        let mut dual = vec![Wide::from(0.0); m];
+        for (&row_idx, &mult) in active.iter().zip(&u) {
+            dual[row_idx] = Wide::from(mult / row_norms[row_idx]);
+        }
+        let status = if converged {
+            "Goldfarb-Idnani Solved".to_owned()
+        } else {
+            "Goldfarb-Idnani MaxIterations".to_owned()
+        };
+        Ok(QpSolution {
+            values,
+            dual,
+            status,
+            iterations,
+            active,
+        })
     }
 
     fn certified(values: [f64; 4]) -> bool {
@@ -946,7 +1244,12 @@ impl ProjectedComponent<'_> {
         ))
     }
 
-    fn polish(&self, values: &[f64], dual: &[Wide]) -> Option<(Vec<f64>, Vec<Wide>)> {
+    fn polish(
+        &self,
+        values: &[f64],
+        dual: &[Wide],
+        active_hint: Option<&[usize]>,
+    ) -> Option<(Vec<f64>, Vec<Wide>)> {
         if values.len() != self.quadratic.len()
             || dual.len() != self.bounds.len()
             || !values.iter().all(|v| v.is_finite())
@@ -954,19 +1257,22 @@ impl ProjectedComponent<'_> {
         {
             return None;
         }
-        let mut active: Vec<_> = self
-            .matrix
-            .iter()
-            .zip(self.bounds)
-            .zip(dual)
-            .enumerate()
-            .filter_map(|(index, ((row, bound), multiplier))| {
-                (*multiplier > Wide::from(1e-7)
-                    && (row.iter().zip(values).map(|(a, b)| a * b).sum::<f64>() - bound).abs()
-                        < 1e-7)
-                    .then_some(index)
-            })
-            .collect();
+        let mut active: Vec<_> = if let Some(hint) = active_hint {
+            hint.to_vec()
+        } else {
+            self.matrix
+                .iter()
+                .zip(self.bounds)
+                .zip(dual)
+                .enumerate()
+                .filter_map(|(index, ((row, bound), multiplier))| {
+                    (*multiplier > Wide::from(1e-7)
+                        && (row.iter().zip(values).map(|(a, b)| a * b).sum::<f64>() - bound).abs()
+                            < 1e-7)
+                        .then_some(index)
+                })
+                .collect()
+        };
         for _attempt in 0..=active.len() {
             let basis = self.independent_rows(&active);
             let count = self.quadratic.len();
@@ -1457,7 +1763,8 @@ mod tests {
                         .unwrap_or_else(|error| panic!("{name}: {error}"));
                 assert!(values.iter().all(|v| v.is_finite()), "{name}");
                 assert!(
-                    certificate.status.contains("polished"),
+                    certificate.status == "Goldfarb-Idnani Solved"
+                        || certificate.status.contains("polished"),
                     "{name}: {}",
                     certificate.status
                 );
@@ -1502,5 +1809,62 @@ mod tests {
                 assert!(certificate.components > 1, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn goldfarb_idnani_solves_weighted_degenerate_and_infeasible_qps() {
+        // 4D weighted projection with redundant and degenerate active constraints.
+        let matrix = vec![
+            vec![1.0, 1.0, 0.0, 0.0],
+            vec![2.0, 2.0, 0.0, 0.0], // redundant duplicate
+            vec![0.0, 1.0, 1.0, 0.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![1.0, 0.0, 0.0, 1.0],
+            vec![-1.0, 0.0, 0.0, 0.0],
+            vec![0.0, -1.0, 0.0, 0.0],
+            vec![0.0, 0.0, -1.0, 0.0],
+            vec![0.0, 0.0, 0.0, -1.0],
+        ];
+        let bounds = vec![1.0, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        let quadratic = vec![1.0, 2.5, 0.5, 4.0];
+        let desired = vec![1.5, 0.8, 1.2, 0.9];
+        let (values, cert) =
+            ProjectedComponent::solve(&matrix, &bounds, &quadratic, &desired).unwrap();
+        assert_eq!(values.len(), 4);
+        assert!(cert.primal_residual <= 2e-9);
+        assert!(cert.stationarity_residual <= 2e-8);
+        assert!(cert.complementarity_residual <= 2e-8);
+
+        // Infeasible 3D polyhedron: x0 + x1 <= -1 and -x0 - x1 <= -1.
+        let infeasible_matrix = vec![vec![1.0, 1.0, 0.0], vec![-1.0, -1.0, 0.0]];
+        let infeasible_bounds = vec![-1.0, -1.0];
+        let err = ProjectedComponent::solve(
+            &infeasible_matrix,
+            &infeasible_bounds,
+            &[1.0, 1.0, 1.0],
+            &[0.5, 0.5, 0.5],
+        )
+        .unwrap_err();
+        assert!(err.contains("Infeasible"), "unexpected error: {err}");
+
+        // Active-face polish recovers extended-precision certification from an
+        // approximate 3D solution on an ill-conditioned face.
+        let thin_matrix = vec![
+            vec![1.0, 1.0, 0.0],
+            vec![-1.0, -1.0 + 1e-10, 0.0],
+            vec![0.0, 0.0, 1.0],
+        ];
+        let thin_bounds = vec![0.0, 0.0, 0.5];
+        let thin_quad = vec![1.0, 1.0, 2.0];
+        let thin_desired = vec![0.123, 1.0, 1.5];
+        let (thin_vals, thin_cert) =
+            ProjectedComponent::solve(&thin_matrix, &thin_bounds, &thin_quad, &thin_desired)
+                .unwrap();
+        assert!(thin_vals[0].abs() <= 1e-12);
+        assert!(thin_vals[1].abs() <= 1e-12);
+        assert!((thin_vals[2] - 0.5).abs() <= 1e-12);
+        assert!(thin_cert.primal_residual <= 2e-9);
+        assert!(thin_cert.stationarity_residual <= 2e-8);
+        assert!(thin_cert.complementarity_residual <= 2e-8);
     }
 }

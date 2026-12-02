@@ -55,8 +55,7 @@
 
   # Cargo path patches are dependencies, not workspace members. Preserve their
   # manifests and implementation in every filtered dependency/build context.
-  localCargoPatchDirs = lib.filter (name: builtins.pathExists (workspaceRoot + "/vendor/${name}"))
-    ["clarabel"];
+  localCargoPatchDirs = [];
   localCargoPatchSources = lib.fileset.unions (
     map (name: workspaceRoot + "/vendor/${name}") localCargoPatchDirs
   );
@@ -127,7 +126,6 @@
     (workspaceRoot + "/crates/kurvst/typst/typst.toml")
     (workspaceRoot + "/crates/linnest/typst/linnest.wasm")
     (workspaceRoot + "/crates/linnest/typst/ec-layout.wasm")
-    (workspaceRoot + "/crates/linnest/typst/LICENSE.clarabel")
     (workspaceRoot + "/crates/linnest/typst/LICENSE.ec-layout")
     (workspaceRoot + "/crates/linnest/typst/src")
     (workspaceRoot + "/crates/linnest/typst/typst.toml")
@@ -210,7 +208,6 @@
       (workspaceRoot + "/crates/linnest/typst/src")
       (workspaceRoot + "/crates/linnest/typst/typst.toml")
       (workspaceRoot + "/crates/linnest/typst/LICENSE")
-      (workspaceRoot + "/crates/linnest/typst/LICENSE.clarabel")
       (workspaceRoot + "/crates/linnest/typst/LICENSE.ec-layout")
     ];
   };
@@ -488,7 +485,6 @@
       "crates/kurvst/typst/typst.toml"
       "crates/linnest/typst/linnest.wasm"
       "crates/linnest/typst/ec-layout.wasm"
-      "crates/linnest/typst/LICENSE.clarabel"
       "crates/linnest/typst/LICENSE.ec-layout"
       "crates/linnest/typst/src"
       "crates/linnest/typst/typst.toml"
@@ -507,7 +503,6 @@
       "crates/kurvst/typst/typst.toml"
       "crates/linnest/typst/linnest.wasm"
       "crates/linnest/typst/ec-layout.wasm"
-      "crates/linnest/typst/LICENSE.clarabel"
       "crates/linnest/typst/LICENSE.ec-layout"
       "crates/linnest/typst/src"
       "crates/linnest/typst/typst.toml"

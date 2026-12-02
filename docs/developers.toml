@@ -2351,7 +2351,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # generation fixtures; Crane cache and source-tier ownership are unchanged.
 # Reviewed 2026-12-01: rebased onto main (#397/#398 ownTest inventory and static
 # dyndrv test sources) while retaining staged generation test fixture inputs.
-digest = "6d8ce38e4722c121d08270bf5a80367a02fd04a9"
+# No-impact attestation 2026-12-02 (pending owner confirmation): removed
+# crates/linnest/typst/LICENSE.clarabel after replacing Clarabel in ImPrEd with
+# the native Goldfarb-Idnani QP solver and removing vendor/.
+digest = "7ecfa535aabbb0593e8e74fffc53086aec548b8c"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
