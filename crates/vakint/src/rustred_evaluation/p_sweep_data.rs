@@ -338,8 +338,9 @@ impl crate::Vakint {
     /// evaluation would (`VAKINT_P_LIBRARY`, the external data, the built-in
     /// library) and answers for that one, and a later
     /// `load_p_library_directory` replaces it. It consults neither the policy
-    /// nor `min_loops`: with `require_data` set it refuses even under the
-    /// policy `Off`, so call it with the settings of a swept run.
+    /// nor `node_policy` nor `min_loops`: with `require_data` set it
+    /// refuses even under the policy `Off` with no map, so call it with the
+    /// settings of a swept run.
     pub fn p_sweep_data_directory(
         &self,
         settings: &VakintSettings,

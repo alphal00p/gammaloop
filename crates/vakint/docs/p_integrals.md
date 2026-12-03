@@ -796,7 +796,8 @@ Five-loop p-integrals:
   cache root is `<vakint cache directory>/p_sweep`: the Ordered step cache's directory when one is set, else
   `$VAKINT_CACHE_DIR`, else `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint` (see `cache`). The
   struct is `non_exhaustive`: start from `RustRedPSweepSettings::default()` and set its fields (`policy`,
-  `cost_limit_core_hours`, `campaign_directory`, `accept_uncertified`, `data`, `require_data`, `cache`, `min_loops`).
+  `cost_limit_core_hours`, `campaign_directory`, `accept_uncertified`, `data`, `require_data`, `cache`, `min_loops`,
+  `node_policy`).
   - `policy`: `Off` (default: the tables only, results unchanged); `WhenRefused`: the tables first; a topology with a
     key refused as `NodeNotClosed`, `OutsideBox` or `OutsideCertifiedSet` goes to the sweep with all keys of that
     folded channel (RustRed's `sweep_refusal` finds the certain refusals without table work, the others are found by
@@ -808,6 +809,34 @@ Five-loop p-integrals:
     a campaign directory and `min_loops = 5`, so that the one- to four-loop requests of the same calls stay with the
     tables instead of being swept inline or packaged (with limit `0` and no floor, an entry's first light call would
     already end in `PSweepCampaign`). The floor changes no value and is not in the route identity.
+  - Per sector node: `node_policy` (`BTreeMap<usize, RustRedPSweepPolicy>`, default empty) gives the keys whose
+    sector belongs to a library node their own policy. The key is the node index of the key's sector: the DAG node
+    (`PClassRecord::node` of the library's census) of the class that owns the key's set of positive lines, NOT a
+    presentation id. Keys reach the sweep on top-frame presentations, and one frame holds keys of many sectors (the
+    top, lower-line sectors, template subsectors), so a per-presentation choice cannot separate them. vakint finds the
+    sector as the reduction does: it mirrors RustRed's `PEngine::sector_owner` on the public census (support = the
+    slots of positive power with `Presentation::forced_axes`; an owner sector of `census.classes` is its own class,
+    any other has the class of its `census.sectors` fate), about one map lookup per key, and only while the map has
+    entries. A key of a listed node takes its policy, every other key (unlisted node, zero sector) takes `policy`.
+    Inside a channel the keys of one presentation are split: the `Always` keys form that channel's right-hand side of
+    the presentation's sweep (where the sweep supports it), the `WhenRefused` keys go to the tables first and join
+    that right-hand side when the tables refuse, the `Off` keys go to the tables; the partial reductions add per
+    channel (every route ends on the masters). A split demand is a demand of its own: its digest differs from the
+    demand of the whole presentation, so packages and stored results made for whole presentations (for example under
+    a global `Always`) are not used for it. Everything else holds per key with its own policy: the loop floor, one
+    unit per swept presentation across the call, the cost limit and the campaign. The stored data are looked up for a
+    batch when `policy` is not `Off` (as without the map) or when the batch has a key whose node the map gives a
+    policy other than `Off`; only then can `require_data` fail. A node index that is not a node of the loaded library
+    is ignored, not an error (a list is made for one library revision, and the route changes no value). Any entry
+    other than `Off`, with a known node or not, puts the call on the sweep's route as a global policy other than `Off`
+    does: the diagnostic folds refuse it, the concurrent request plan is not used, and the reduction line of a capture
+    records the strongest policy in force (` sweep=Always` when `policy` or an entry is `Always`, else
+    ` sweep=WhenRefused`). The statistics count as before: swept keys in `sweeps`, `sweep_sums`, `sweep_keys` and the
+    stored-data counters, table work in `reductions` (one per library reduction; a channel whose keys have different
+    policies makes one per policy with table work); there is no counter per node. A level-1 checkpoint key of a
+    channel adds the listed nodes that change the policy of one of its keys. An empty map is the behaviour without the
+    field; the `Debug` text of the settings adds `, node_policy: {}` after `min_loops: <n>` (with entries
+    `, node_policy: {25: Always, 2420: WhenRefused}`, ascending node indices).
   - Unit: one sweep per top presentation of a call (in stage d, `stages::reduce`, of all contexts of the capture
     together: one package per top presentation across the contexts), one right-hand side per folded channel (and
     context), i.e. per spectator monomial and scale power (`spectator_terms` and the fold separate everything that is
@@ -820,9 +849,10 @@ Five-loop p-integrals:
     the policy, but the reduced fingerprint (`ReducedCapture::fingerprint`, the bucket's `reduced_fingerprint`) leaves
     it out, and `ReducedCapture::absorb` merges captures whose lines differ only in it. The merged line names the
     stronger policy (`WhenRefused` over none, `Always` over both). The line names the settings' route, not what ran: a
-    capture with no swept channel, e.g. below `min_loops`, still carries it. Only `policy` is recorded. `min_loops`,
-    `cost_limit_core_hours`, `campaign_directory`, `data`, `require_data`, `cache` and `accept_uncertified` are not, so
-    with `accept_uncertified` on an uncertified campaign result is used under the same line. Under `WhenRefused`, a
+    capture with no swept channel, e.g. below `min_loops`, still carries it. Only `policy` is recorded (the strongest
+    policy in force with a `node_policy`). `min_loops`, `node_policy`, `cost_limit_core_hours`, `campaign_directory`,
+    `data`, `require_data`, `cache` and `accept_uncertified` are not, so with `accept_uncertified` on an uncertified
+    campaign result is used under the same line. Under `WhenRefused`, a
     bucket that `Off` reduces under the default `rustred_p_uncovered = Reject` gets the same reduced fingerprint and
     series as with `Off`: the sweep runs only where the tables certainly refuse. The reduced fingerprints differ in
     general under `Always`, where a swept channel's nonzero conditions come from the terminals' table rows and parts are
@@ -884,7 +914,8 @@ Five-loop p-integrals:
     `rustred_p_uncovered = Reject` (the default), with the tables' typed refusal (`NodeNotClosed`) naming the terminal,
     as the tables refuse its keys; under `Retain` they stay `PResidual(node, k..)`. Everything else is mapped to masters
     by RustRed, or the sweep is an error.
-  - Stored sweep data (`data`, `RustRedPSweepData`; read only while `policy` is not `Off`): what a finished sweep
+  - Stored sweep data (`data`, `RustRedPSweepData`; read only while `policy` is not `Off`, or for a batch with a key
+    that `node_policy` gives another policy): what a finished sweep
     produced that is worth reusing, in RustRed's format (`rustred.p-sweep-data.v1`, RustRed
     `propagator::sweep_data`): per topology the independent terminals and the exact relations of the other terminals
     of a box through them (a basis), the terminals on the library's masters (rows), and exact results keyed by the
@@ -901,7 +932,8 @@ Five-loop p-integrals:
       then made at the start of each swept batch, before its tables. `Vakint::p_sweep_data_directory(&settings)`
       makes the same lookup at once (a start-up check, on the run's engine after its library is set; it does not
       consult the policy) and returns the directory found. `require_data` has no effect with `Directory` (it fails
-      closed already), with `Disabled` or under the policy `Off`. Data bound to another library by their own
+      closed already), with `Disabled` or under the policy `Off` (unless `node_policy` gives a key of the batch another
+      policy). Data bound to another library by their own
       `INDEX.json` while the manifest entry names the library in use remain a note, not this error. The package
       path is not canonicalised: only the name
       of its literal parent directory counts. A relative `VAKINT_P_LIBRARY=p-library-1-5` run from inside the

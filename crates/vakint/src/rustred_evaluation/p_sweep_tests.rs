@@ -45,6 +45,7 @@ fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -
             cache: RustRedPSweepCache::Disabled,
             min_loops: 0,
             require_data: false,
+            node_policy: Default::default(),
         },
         ..VakintSettings::default()
     }
@@ -1291,5 +1292,573 @@ fn swept_five_loop_input() {
         if let Some(path) = std::env::var_os("VAKINT_SWEEP_OUT") {
             std::fs::write(path, swept.to_canonical_string()).unwrap();
         }
+    }
+}
+
+// The route per key: `node_policy`, keyed by the library node of a key's
+// sector.
+
+/// Two keys of the ladder frame in ONE channel (the spectator `ca`, one scale
+/// power): its corner (the top sector) and a dotted key of a sector with one
+/// line pinched; and the corner of the non-planar top in another channel.
+const TWO_SECTORS: &str = "ca*(topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) \
+                           + topo(P3L_LA(p(1),2,1,1,1,1,1,1,0))) \
+                           + cf*topo(P3L_NO(p(1),1,1,1,1,1,1,1,1))";
+
+/// [`settings`] with the node map `map`.
+fn mapped(
+    policy: RustRedPSweepPolicy,
+    limit: f64,
+    directory: Option<&Path>,
+    map: &[(usize, RustRedPSweepPolicy)],
+) -> VakintSettings {
+    let mut settings = settings(policy, limit, directory);
+    settings.rustred_p_sweep.node_policy = map.iter().copied().collect();
+    settings
+}
+
+/// The family name of the top presentation of `family` in the engine's library.
+fn top_family(engine: &Vakint, family: &str) -> String {
+    let handle = engine.p_library().unwrap();
+    let top = handle.library.top_presentation(family).unwrap();
+    handle.library.presentation(top).family.name().to_owned()
+}
+
+/// The node of the sector of `powers` (the presentation's slots) on the top
+/// presentation of `family`.
+fn node_of(engine: &Vakint, family: &str, powers: &[i64]) -> Option<usize> {
+    let handle = engine.p_library().unwrap();
+    let library = &handle.library;
+    let top = library.top_presentation(family).unwrap();
+    sector_node(library, &owner_sectors(library), top, powers)
+}
+
+/// The demand of every package of a campaign, by family: per right-hand side
+/// its terms (powers on the presentation's slots, coefficient).
+fn package_demands(outcome: &PSweepCampaign) -> BTreeMap<String, Vec<Vec<(Vec<i64>, String)>>> {
+    outcome
+        .units
+        .iter()
+        .map(|unit| {
+            let demand: rustred::propagator::sweep::SweepDemand =
+                serde_json::from_slice(&std::fs::read(unit.directory.join("demand.json")).unwrap())
+                    .unwrap();
+            (
+                unit.family.clone(),
+                demand.sums.into_iter().map(|sum| sum.terms).collect(),
+            )
+        })
+        .collect()
+}
+
+/// The nodes of the keys of [`TWO_SECTORS`] as the sweep sees them (the demand
+/// of the call under `Always`): the ladder's corner, its pinched key, the
+/// non-planar corner. Checked: the two ladder keys are one right-hand side,
+/// and the three nodes differ.
+fn two_sector_nodes(engine: &Vakint) -> (usize, usize, usize) {
+    let directory = tempfile::tempdir().unwrap();
+    let outcome = campaign(
+        engine
+            .evaluate(
+                &settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path())),
+                parse(TWO_SECTORS).as_view(),
+            )
+            .unwrap_err(),
+    );
+    let demands = package_demands(&outcome);
+    let ladder = &demands[&top_family(engine, "P3L_LA")];
+    assert_eq!(ladder.len(), 1, "one channel: {ladder:?}");
+    assert_eq!(ladder[0].len(), 2, "two keys: {ladder:?}");
+    let lines = |powers: &[i64]| powers.iter().filter(|&&power| power > 0).count();
+    let mut keys: Vec<&Vec<i64>> = ladder[0].iter().map(|(powers, _)| powers).collect();
+    keys.sort_by_key(|powers| std::cmp::Reverse(lines(powers)));
+    let corner = node_of(engine, "P3L_LA", keys[0]).expect("the corner's node");
+    let pinched = node_of(engine, "P3L_LA", keys[1]).expect("the pinched key's node");
+    let non_planar = &demands[&top_family(engine, "P3L_NO")];
+    let other = node_of(engine, "P3L_NO", &non_planar[0][0].0).expect("the non-planar node");
+    assert!(
+        corner != pinched && corner != other && pinched != other,
+        "{corner} {pinched} {other}"
+    );
+    (corner, pinched, other)
+}
+
+/// The demand files of a campaign's packages, by family (bytes).
+fn package_bytes(outcome: &PSweepCampaign) -> BTreeMap<String, (String, Vec<u8>, Vec<u8>)> {
+    outcome
+        .units
+        .iter()
+        .map(|unit| {
+            let read = |file: &str| std::fs::read(unit.directory.join(file)).unwrap();
+            (
+                unit.family.clone(),
+                (
+                    unit.digest.clone(),
+                    read("demand.json"),
+                    read("vakint.json"),
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The counters of the last call that do not depend on time.
+fn counters() -> [usize; 5] {
+    let stats = last_stats();
+    [
+        stats.reductions,
+        stats.sweeps,
+        stats.sweep_sums,
+        stats.sweep_keys,
+        stats.sweep_results_read,
+    ]
+}
+
+/// Without entries (the default) the node map changes nothing; entries that
+/// repeat the policy route as the empty map: the same packages byte for byte,
+/// the same counters, values, route line and texts. (The byte comparison
+/// with the build before the field is the lane's A/B record.)
+#[test]
+fn an_empty_node_map_is_the_policy_alone() {
+    assert!(RustRedPSweepSettings::default().node_policy.is_empty());
+    let engine = Vakint::new().unwrap();
+    let (corner, pinched, other) = two_sector_nodes(&engine);
+    let atom = parse(TWO_SECTORS);
+    let repeat = |policy| [(corner, policy), (pinched, policy), (other, policy)];
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let empty = settings(RustRedPSweepPolicy::Always, 0.0, Some(a.path()));
+    let same = mapped(
+        RustRedPSweepPolicy::Always,
+        0.0,
+        Some(b.path()),
+        &repeat(RustRedPSweepPolicy::Always),
+    );
+    let first = campaign(engine.evaluate(&empty, atom.as_view()).unwrap_err());
+    let first_counters = counters();
+    let second = campaign(engine.evaluate(&same, atom.as_view()).unwrap_err());
+    assert_eq!(counters(), first_counters);
+    assert_eq!(package_bytes(&first), package_bytes(&second));
+    assert_eq!(first.units.len(), 2);
+    for policy in [RustRedPSweepPolicy::Off, RustRedPSweepPolicy::WhenRefused] {
+        let alone = engine
+            .evaluate(&settings(policy, 1.0, None), atom.as_view())
+            .unwrap();
+        let alone_counters = counters();
+        let with = engine
+            .evaluate(&mapped(policy, 1.0, None, &repeat(policy)), atom.as_view())
+            .unwrap();
+        assert_eq!(counters(), alone_counters, "{policy:?}");
+        assert_eq!(with, alone, "{policy:?}");
+    }
+    assert_eq!(route_line(&empty), " sweep=Always");
+    assert_eq!(route_line(&same), " sweep=Always");
+    assert_eq!(described(&empty), "Always");
+}
+
+/// A node mapped to `Always` under the policy `Off`: only the keys of that
+/// sector form the sweep's demand, even beside a key of another sector of the
+/// same frame in the same channel; the other keys go to the tables.
+#[test]
+fn a_node_mapped_to_always_under_off_sweeps_only_its_sector() {
+    let engine = Vakint::new().unwrap();
+    let (corner, _, _) = two_sector_nodes(&engine);
+    let directory = tempfile::tempdir().unwrap();
+    let settings = mapped(
+        RustRedPSweepPolicy::Off,
+        0.0,
+        Some(directory.path()),
+        &[(corner, RustRedPSweepPolicy::Always)],
+    );
+    assert!(active(&settings));
+    assert_eq!(route_line(&settings), " sweep=Always");
+    let outcome = campaign(
+        engine
+            .evaluate(&settings, parse(TWO_SECTORS).as_view())
+            .unwrap_err(),
+    );
+    let stats = last_stats();
+    let demands = package_demands(&outcome);
+    assert_eq!(demands.len(), 1, "{outcome}");
+    let ladder = &demands[&top_family(&engine, "P3L_LA")];
+    assert_eq!(ladder.len(), 1, "{ladder:?}");
+    assert_eq!(ladder[0].len(), 1, "only the corner: {ladder:?}");
+    assert_eq!(node_of(&engine, "P3L_LA", &ladder[0][0].0), Some(corner));
+    // the pinched key (its own reduction) and the non-planar channel
+    assert_eq!((stats.reductions, stats.sweeps), (2, 0), "{stats:?}");
+}
+
+/// A node mapped to `Off` under the policy `Always`: its keys go to the
+/// tables, the other keys of the same frame and channel to the sweep.
+#[test]
+fn a_node_mapped_to_off_under_always_stays_with_the_tables() {
+    let engine = Vakint::new().unwrap();
+    let (corner, pinched, other) = two_sector_nodes(&engine);
+    let directory = tempfile::tempdir().unwrap();
+    let outcome = campaign(
+        engine
+            .evaluate(
+                &mapped(
+                    RustRedPSweepPolicy::Always,
+                    0.0,
+                    Some(directory.path()),
+                    &[(corner, RustRedPSweepPolicy::Off)],
+                ),
+                parse(TWO_SECTORS).as_view(),
+            )
+            .unwrap_err(),
+    );
+    assert_eq!(last_stats().reductions, 1, "the corner by the tables");
+    let demands = package_demands(&outcome);
+    assert_eq!(demands.len(), 2, "{outcome}");
+    let ladder = &demands[&top_family(&engine, "P3L_LA")];
+    assert_eq!(ladder.len(), 1);
+    assert_eq!(ladder[0].len(), 1, "only the pinched key: {ladder:?}");
+    assert_eq!(node_of(&engine, "P3L_LA", &ladder[0][0].0), Some(pinched));
+    // the whole non-planar channel to the tables: no package of it
+    let directory = tempfile::tempdir().unwrap();
+    let outcome = campaign(
+        engine
+            .evaluate(
+                &mapped(
+                    RustRedPSweepPolicy::Always,
+                    0.0,
+                    Some(directory.path()),
+                    &[(other, RustRedPSweepPolicy::Off)],
+                ),
+                parse(TWO_SECTORS).as_view(),
+            )
+            .unwrap_err(),
+    );
+    let families: Vec<String> = package_demands(&outcome).into_keys().collect();
+    assert_eq!(families, [top_family(&engine, "P3L_LA")], "{outcome}");
+    assert_eq!(last_stats().reductions, 1);
+}
+
+/// A node mapped to `WhenRefused` takes the tables first: keys the tables
+/// cover stay with them, under the policy `Off` (nothing is swept) and under
+/// `Always` (the other keys of the frame are swept).
+#[test]
+fn a_node_mapped_to_when_refused_takes_the_tables_first() {
+    let engine = Vakint::new().unwrap();
+    let (corner, pinched, _) = two_sector_nodes(&engine);
+    let atom = parse(TWO_SECTORS);
+    let tables = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    let when = mapped(
+        RustRedPSweepPolicy::Off,
+        1.0,
+        None,
+        &[(corner, RustRedPSweepPolicy::WhenRefused)],
+    );
+    assert_eq!(route_line(&when), " sweep=WhenRefused");
+    let value = engine.evaluate(&when, atom.as_view()).unwrap();
+    assert_eq!(last_stats().sweeps, 0);
+    assert_eq!(value, tables);
+    let directory = tempfile::tempdir().unwrap();
+    let outcome = campaign(
+        engine
+            .evaluate(
+                &mapped(
+                    RustRedPSweepPolicy::Always,
+                    0.0,
+                    Some(directory.path()),
+                    &[(pinched, RustRedPSweepPolicy::WhenRefused)],
+                ),
+                atom.as_view(),
+            )
+            .unwrap_err(),
+    );
+    let demands = package_demands(&outcome);
+    let ladder = &demands[&top_family(&engine, "P3L_LA")];
+    assert_eq!(ladder[0].len(), 1, "only the corner: {ladder:?}");
+    assert_eq!(node_of(&engine, "P3L_LA", &ladder[0][0].0), Some(corner));
+}
+
+/// A node index that is not a node of the library is ignored (no error): the
+/// packages and values are those without it. An entry other than `Off` still
+/// puts the call on the sweep's route (the route line records it).
+#[test]
+fn an_unknown_node_is_ignored() {
+    let engine = Vakint::new().unwrap();
+    let unknown = u32::MAX as usize + 1;
+    let atom = parse(TWO_SECTORS);
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let alone = campaign(
+        engine
+            .evaluate(
+                &settings(RustRedPSweepPolicy::Always, 0.0, Some(a.path())),
+                atom.as_view(),
+            )
+            .unwrap_err(),
+    );
+    let with = campaign(
+        engine
+            .evaluate(
+                &mapped(
+                    RustRedPSweepPolicy::Always,
+                    0.0,
+                    Some(b.path()),
+                    &[(unknown, RustRedPSweepPolicy::Off)],
+                ),
+                atom.as_view(),
+            )
+            .unwrap_err(),
+    );
+    assert_eq!(package_bytes(&alone), package_bytes(&with));
+    let tables = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    let on = mapped(
+        RustRedPSweepPolicy::Off,
+        0.0,
+        None,
+        &[(unknown, RustRedPSweepPolicy::Always)],
+    );
+    assert_eq!(route_line(&on), " sweep=Always");
+    let value = engine.evaluate(&on, atom.as_view()).unwrap();
+    assert_eq!(last_stats().sweeps, 0);
+    assert_eq!(value, tables);
+}
+
+/// The `Debug` text of the settings gains `, node_policy: {..}` after
+/// `min_loops` (the text a caller records with its settings), and nothing
+/// else.
+#[test]
+fn the_debug_text_gains_the_node_map() {
+    let default = RustRedPSweepSettings::default();
+    assert_eq!(
+        format!("{default:?}"),
+        "RustRedPSweepSettings { policy: Off, cost_limit_core_hours: 2.0, campaign_directory: None, \
+         accept_uncertified: false, data: FromExternalData, require_data: false, cache: Default, \
+         min_loops: 0, node_policy: {} }"
+    );
+    assert!(format!("{default:#?}").ends_with("    min_loops: 0,\n    node_policy: {},\n}"));
+    let mut listed = default.clone();
+    listed.node_policy = BTreeMap::from([
+        (2420, RustRedPSweepPolicy::WhenRefused),
+        (25, RustRedPSweepPolicy::Always),
+    ]);
+    assert!(
+        format!("{listed:?}")
+            .ends_with(", min_loops: 0, node_policy: {25: Always, 2420: WhenRefused} }")
+    );
+    assert!(format!("{listed:#?}").ends_with(
+        "    min_loops: 0,\n    node_policy: {\n        25: Always,\n        2420: WhenRefused,\n    },\n}"
+    ));
+    let settings = format!("{:?}", VakintSettings::default());
+    assert!(
+        settings.contains("min_loops: 0, node_policy: {} }"),
+        "{settings}"
+    );
+    assert_eq!(
+        described(&VakintSettings {
+            rustred_p_sweep: listed,
+            ..VakintSettings::default()
+        }),
+        "Off (node_policy {25: Always, 2420: WhenRefused})"
+    );
+}
+
+/// The lookup of a key's sector agrees with RustRed's own (`PEngine::
+/// sector_owner`, reached through `sweep_refusal` on a copy of the four-loop
+/// package of `VAKINT_TEST_P_LIBRARY_1_4` whose classes are all declared not
+/// closed: the refusal names the owner class of the key's sector) on every
+/// subset of the lines of the three- and four-loop tops, with a dot and an
+/// ISP power; the class gives the node.
+#[test]
+fn sector_lookup_mirrors_rustreds_sector_owner() {
+    let Some(package) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4") else {
+        eprintln!("VAKINT_TEST_P_LIBRARY_1_4 unset: skipped");
+        return;
+    };
+    use rustred::propagator::presentation::Slot;
+    let scratch = tempfile::tempdir().unwrap();
+    let copy = scratch.path().join("package");
+    copy_package(Path::new(&package), &copy);
+    let labels = owner_labels(&copy);
+    let engine = open_nodes_engine(&copy, &labels);
+    let handle = engine.p_library().unwrap();
+    let library = &handle.library;
+    let owners = owner_sectors(library);
+    let (mut classes, mut none) = (std::collections::BTreeSet::new(), 0);
+    for family in ["P3L_LA", "P3L_BE", "P3L_NO", "P4L_LA4"] {
+        let Some(top) = library.top_presentation(family) else {
+            continue;
+        };
+        let slots = &library.presentation(top).slots;
+        let lines: Vec<usize> = (0..slots.len())
+            .filter(|&slot| matches!(slots[slot], Slot::Line(_)))
+            .collect();
+        let isp = (0..slots.len()).find(|&slot| matches!(slots[slot], Slot::Isp(_)));
+        for subset in 1_u64..1 << lines.len() {
+            let mut powers = vec![0_i64; slots.len()];
+            for (bit, &slot) in lines.iter().enumerate() {
+                if subset >> bit & 1 == 1 {
+                    powers[slot] = 1;
+                }
+            }
+            let mut variants = vec![powers.clone()];
+            let first = lines[subset.trailing_zeros() as usize];
+            let mut dotted = powers.clone();
+            dotted[first] = 2;
+            variants.push(dotted);
+            if let Some(isp) = isp {
+                let mut numerator = powers.clone();
+                numerator[isp] = -2;
+                variants.push(numerator);
+            }
+            for powers in variants {
+                let key = IntegralKey::try_new(powers.iter().copied()).unwrap();
+                let engine_class = match library.sweep_refusal(top, &[key]) {
+                    Ok(Some(PError::NodeNotClosed { class, .. })) => Some(class),
+                    _ => None,
+                };
+                let mirrored = sector_class(library, &owners, top, &powers);
+                assert_eq!(mirrored, engine_class, "{family} {powers:?}");
+                match mirrored {
+                    Some(class) => {
+                        classes.insert(class);
+                        let node = library.census().classes[&class].node;
+                        assert_eq!(
+                            sector_node(library, &owners, top, &powers),
+                            node.map(|node| node.0 as usize)
+                        );
+                    }
+                    None => none += 1,
+                }
+            }
+        }
+    }
+    eprintln!(
+        "sector lookup: {} classes met, {none} keys without a class",
+        classes.len()
+    );
+    assert!(classes.len() >= 20, "{}", classes.len());
+}
+
+/// A node mapped to `WhenRefused` sends the keys the tables refuse to the sweep
+/// (the ladder's corner as a node without rules, on a copy of the four-loop
+/// package of `VAKINT_TEST_P_LIBRARY_1_4`), while a closed node's keys stay
+/// with the tables; mapped `Off`, the refusal is the tables'.
+#[test]
+fn a_mapped_when_refused_node_sends_refused_keys_to_the_sweep() {
+    let Some(package) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4") else {
+        eprintln!("VAKINT_TEST_P_LIBRARY_1_4 unset: skipped");
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let copy = scratch.path().join("package");
+    copy_package(Path::new(&package), &copy);
+    let corner = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let labels = owner_labels(&copy);
+    let off = settings(RustRedPSweepPolicy::Off, 1.0, None);
+    let all = open_nodes_engine(&copy, &labels);
+    let class = match all.evaluate(&off, corner.as_view()).unwrap_err() {
+        VakintError::RustRedEvaluation(error) => match error.p_refusal() {
+            Some(PError::NodeNotClosed { class, .. }) => *class,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other}"),
+    };
+    let hex = format!("{:016x}", class.0);
+    let label: Vec<String> = labels
+        .into_iter()
+        .filter(|label| label.ends_with(&hex))
+        .collect();
+    assert_eq!(label.len(), 1, "class {hex}: {label:?}");
+    let open = open_nodes_engine(&copy, &label);
+    let node = open.p_library().unwrap().library.census().classes[&class]
+        .node
+        .expect("the corner's node")
+        .0 as usize;
+    let input = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) + ca*topo(P3L_NO(p(1),1,1,1,1,1,1,1,1))");
+    let directory = tempfile::tempdir().unwrap();
+    let outcome = campaign(
+        open.evaluate(
+            &mapped(
+                RustRedPSweepPolicy::Off,
+                0.0,
+                Some(directory.path()),
+                &[(node, RustRedPSweepPolicy::WhenRefused)],
+            ),
+            input.as_view(),
+        )
+        .unwrap_err(),
+    );
+    let families: Vec<String> = package_demands(&outcome).into_keys().collect();
+    assert_eq!(families, [top_family(&open, "P3L_LA")], "{outcome}");
+    assert_eq!(last_stats().reductions, 1, "the non-planar channel");
+    for refusing in [
+        off.clone(),
+        mapped(
+            RustRedPSweepPolicy::WhenRefused,
+            0.0,
+            Some(directory.path()),
+            &[(node, RustRedPSweepPolicy::Off)],
+        ),
+    ] {
+        let error = open.evaluate(&refusing, input.as_view()).unwrap_err();
+        assert!(
+            matches!(&error, VakintError::RustRedEvaluation(error)
+                if matches!(error.p_refusal(), Some(PError::NodeNotClosed { .. }))),
+            "{error}"
+        );
+    }
+}
+
+/// The per-channel sum of the two routes equals the tables exactly: two
+/// sectors of one frame in one channel, the corner swept and the pinched key
+/// by the tables (the policy `Off`, the corner's node `Always`), and the
+/// reverse (`Always`, the corner's node `Off`).
+#[test]
+fn swept_two_sectors_of_one_frame_in_one_channel_equal_the_tables() {
+    let engine = Vakint::new().unwrap();
+    let (corner, _, _) = two_sector_nodes(&engine);
+    let atom = parse(TWO_SECTORS);
+    let tables = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    for (policy, mapped_to, expected) in [
+        (
+            RustRedPSweepPolicy::Off,
+            RustRedPSweepPolicy::Always,
+            // one sweep of the corner; the pinched key and the non-planar channel by the tables
+            (2, 1, 1, 1),
+        ),
+        (
+            RustRedPSweepPolicy::Always,
+            RustRedPSweepPolicy::Off,
+            // the corner by the tables; sweeps of the pinched key and of the non-planar corner
+            (1, 2, 2, 2),
+        ),
+    ] {
+        let value = engine
+            .evaluate(
+                &mapped(policy, f64::INFINITY, None, &[(corner, mapped_to)]),
+                atom.as_view(),
+            )
+            .unwrap();
+        let stats = last_stats();
+        assert_eq!(
+            (
+                stats.reductions,
+                stats.sweeps,
+                stats.sweep_sums,
+                stats.sweep_keys
+            ),
+            expected,
+            "{policy:?}: {stats:?}"
+        );
+        assert_equal(&value, &tables, &format!("{policy:?}"));
     }
 }

@@ -114,7 +114,8 @@ fn evaluation(detail: impl Into<String>) -> FactorizedError {
 }
 
 /// Whether `error` is an outcome of the tangent-field sweep (only produced
-/// while `rustred_p_sweep.policy` is not `Off`).
+/// while `rustred_p_sweep.policy` or an entry of its `node_policy` is not
+/// `Off`).
 fn is_sweep_outcome(error: &crate::VakintError) -> bool {
     use crate::rustred_evaluation::RustRedEvaluationError as E;
     matches!(

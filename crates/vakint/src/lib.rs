@@ -2880,7 +2880,8 @@ pub struct RustRedPSweepSettings {
     /// once, for a start-up check. `false`, the default, keeps the silent
     /// fall-back. With `Directory(path)` the existing directory error is raised
     /// at the start of the batch; no effect with `Disabled`, nor under the
-    /// policy `Off` (no lookup is made).
+    /// policy `Off` (no lookup is made) unless [`Self::node_policy`] gives a
+    /// key of the batch a policy that is not `Off`.
     /// It changes no value and is not in the route identity.
     pub require_data: bool,
     /// A lasting directory of what sweeps learn (structures and plans, keyed
@@ -2895,6 +2896,40 @@ pub struct RustRedPSweepSettings {
     /// instead of being swept inline or packaged. It changes no value (not in
     /// the route identity).
     pub min_loops: usize,
+    /// The policy per library node, keyed by the node index of a key's sector
+    /// (RustRed's `NodeIndex`, as `PClassRecord::node` of the library's census
+    /// gives it: the DAG node of the owner class of the key's set of positive
+    /// lines). It is NOT a presentation id: keys reach the sweep on top-frame
+    /// presentations, and one frame holds keys of many sectors. A key whose
+    /// sector's node is listed takes its policy; every other key (its node not
+    /// listed, or a zero sector without a node) takes [`Self::policy`]. Inside
+    /// a channel the keys of one top presentation are split by their policies:
+    /// the `Always` keys form that channel's right-hand side of the sweep of
+    /// the presentation (where the sweep supports it), the `WhenRefused` keys
+    /// take the tables first and join that right-hand side when the tables
+    /// refuse, the `Off` keys go to the tables; the partial reductions add per
+    /// channel (each route ends on the masters). A split demand is a demand of
+    /// its own (its digest differs from the demand of the whole presentation),
+    /// so packages and stored results made for whole presentations are not
+    /// used for it. The sector of a key is found as the reduction finds it
+    /// (RustRed's `PEngine::sector_owner`, mirrored on the public census: the
+    /// owner sectors of `census.classes`, then `census.sectors`, the support
+    /// being the slots of positive power together with
+    /// `Presentation::forced_axes`); only while the map has entries.
+    /// All else holds per key with its own policy: below [`Self::min_loops`]
+    /// the tables alone; one sweep per presentation across the channels of a
+    /// call. The stored data (`data`, `require_data`) are looked up for a
+    /// batch when [`Self::policy`] is not `Off`, as without this map, or when
+    /// the batch has a key whose node is listed with a policy that is not
+    /// `Off`. A node index that is not a node of the loaded library is
+    /// ignored, not an error: a list is made for one library revision, and the
+    /// route changes no value. Any entry that is not `Off` (a known node or
+    /// not) puts the call on the sweep's route as a global policy that is not
+    /// `Off` does: the basis fold refuses it, the concurrent request plan is
+    /// not used, and the route line of a capture records the strongest policy
+    /// in force (`Always` over `WhenRefused`; recorded, not digested). Empty,
+    /// the default, is the behaviour without this field. It changes no value.
+    pub node_policy: BTreeMap<usize, RustRedPSweepPolicy>,
 }
 
 impl Default for RustRedPSweepSettings {
@@ -2908,6 +2943,7 @@ impl Default for RustRedPSweepSettings {
             require_data: false,
             cache: RustRedPSweepCache::default(),
             min_loops: 0,
+            node_policy: BTreeMap::new(),
         }
     }
 }
@@ -11159,6 +11195,7 @@ mod tests {
                 ),
                 min_loops: 5,
                 require_data: true,
+                node_policy: BTreeMap::from([(7, RustRedPSweepPolicy::Off)]),
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,

@@ -4,8 +4,10 @@
 //! [`reduce_channels`] takes the folded channels of a batch with their exact
 //! inputs. A channel holds one spectator monomial, so its inputs are one
 //! weighted sum with coefficients in `Q(d)`; they are grouped by top
-//! presentation. One sweep serves all channels that have keys of one
-//! presentation, a right-hand side per channel. The result is a `PReduction`
+//! presentation. A key takes the policy of the node of its sector
+//! (`node_policy`, else the policy of the settings). One sweep serves all
+//! channels that have swept keys of one presentation, a right-hand side per
+//! channel. The result is a `PReduction`
 //! on the masters, as the tables return it, so the rendering and everything
 //! after it are shared. A sweep above the cost limit is written as a campaign
 //! package; a result found in the campaign directory is used instead of a run.
@@ -16,11 +18,12 @@ use std::path::{Path, PathBuf};
 
 use rustred::algebra::{Coefficient, CoefficientContext, ExactAlgebraLimits};
 use rustred::family::IntegralKey;
-use rustred::propagator::PresentationId;
+use rustred::propagator::census::PSectorFate;
 use rustred::propagator::error::PError;
-use rustred::propagator::library::{PReduction, PTerm, PUncoveredPolicy};
+use rustred::propagator::library::{PLibrary, PReduction, PTerm, PUncoveredPolicy};
 use rustred::propagator::sweep::{PSweepOptions, PSweepRequest};
 use rustred::propagator::sweep_data::PSweepData;
+use rustred::propagator::{OwnerClassId, PresentationId};
 use std::sync::Arc;
 use symbolica::atom::AtomCore;
 
@@ -179,19 +182,163 @@ fn invalid(detail: impl Into<String>) -> RustRedEvaluationError {
     }
 }
 
-/// Whether the sweep is part of the route of these settings.
+/// The owner sector of every class of `library`'s census: `(presentation,
+/// support)` to the class that owns it.
+pub(crate) fn owner_sectors(library: &PLibrary) -> BTreeMap<(PresentationId, u64), OwnerClassId> {
+    library
+        .census()
+        .classes
+        .iter()
+        .map(|(&class, record)| (record.owner, class))
+        .collect()
+}
+
+/// The owner class of the sector of the key `powers` on `presentation`, as the
+/// reduction finds it. This mirrors RustRed's `PEngine::sector_owner` (with
+/// `PEngine::sector`, crate-private in RustRed) on the public census: the
+/// support is the slots of positive power together with
+/// `Presentation::forced_axes`; an owner sector (`owners`, from
+/// [`owner_sectors`]) is its own class, any other sector has the class of its
+/// `census.sectors` fate. `None` for a zero sector, a sector the census does
+/// not hold (where RustRed reports a malformed library), a presentation the
+/// library does not have or a key of another arity.
+pub(crate) fn sector_class(
+    library: &PLibrary,
+    owners: &BTreeMap<(PresentationId, u64), OwnerClassId>,
+    presentation: PresentationId,
+    powers: &[i64],
+) -> Option<OwnerClassId> {
+    let shape = library.presentations().get(presentation.0 as usize)?;
+    if powers.len() != shape.slots.len() {
+        return None;
+    }
+    let support = powers
+        .iter()
+        .enumerate()
+        .filter(|&(_, &power)| power > 0)
+        .fold(shape.forced_axes(), |mask, (slot, _)| mask | 1 << slot);
+    if let Some(&class) = owners.get(&(presentation, support)) {
+        return Some(class);
+    }
+    match library.census().sectors.get(&(presentation, support)) {
+        Some(PSectorFate::Owner { class, .. }) => Some(*class),
+        _ => None,
+    }
+}
+
+/// The library node of the sector of a key ([`sector_class`], then the
+/// class's `node` in the census): the index
+/// [`crate::RustRedPSweepSettings::node_policy`] is keyed by.
+pub(crate) fn sector_node(
+    library: &PLibrary,
+    owners: &BTreeMap<(PresentationId, u64), OwnerClassId>,
+    presentation: PresentationId,
+    powers: &[i64],
+) -> Option<usize> {
+    let class = sector_class(library, owners, presentation, powers)?;
+    let node = library.census().classes.get(&class)?.node?;
+    Some(node.0 as usize)
+}
+
+/// The policy of each key under the settings: the entry of
+/// [`crate::RustRedPSweepSettings::node_policy`] for the node of its sector,
+/// else the policy. Without entries no sector is looked up.
+pub(super) struct KeyPolicies<'a> {
+    settings: &'a crate::RustRedPSweepSettings,
+    library: &'a PLibrary,
+    owners: Option<BTreeMap<(PresentationId, u64), OwnerClassId>>,
+}
+
+impl<'a> KeyPolicies<'a> {
+    pub(super) fn new(settings: &'a VakintSettings, library: &'a PLibrary) -> Self {
+        let sweep = &settings.rustred_p_sweep;
+        Self {
+            settings: sweep,
+            library,
+            owners: (!sweep.node_policy.is_empty()).then(|| owner_sectors(library)),
+        }
+    }
+
+    /// The node of the key's sector when the map lists it.
+    fn listed(&self, presentation: PresentationId, key: &IntegralKey) -> Option<usize> {
+        let owners = self.owners.as_ref()?;
+        let node = sector_node(self.library, owners, presentation, key.powers())?;
+        self.settings
+            .node_policy
+            .contains_key(&node)
+            .then_some(node)
+    }
+
+    fn policy(&self, presentation: PresentationId, key: &IntegralKey) -> RustRedPSweepPolicy {
+        self.listed(presentation, key)
+            .map_or(self.settings.policy, |node| {
+                self.settings.node_policy[&node]
+            })
+    }
+
+    /// The listed nodes of `prepared`'s keys whose policy is not the policy,
+    /// as text for its checkpoint key (` node_policy={node: policy, ..}`);
+    /// empty without any, so that the key is the one without the map.
+    fn overrides(&self, prepared: &SweepChannel) -> String {
+        let changed: BTreeMap<usize, RustRedPSweepPolicy> = prepared
+            .parts
+            .iter()
+            .flat_map(|(&presentation, sum)| {
+                sum.iter()
+                    .filter_map(move |(key, _)| self.listed(presentation, key))
+            })
+            .map(|node| (node, self.settings.node_policy[&node]))
+            .filter(|&(_, policy)| policy != self.settings.policy)
+            .collect();
+        if changed.is_empty() {
+            String::new()
+        } else {
+            format!(" node_policy={changed:?}")
+        }
+    }
+}
+
+/// The strongest policy in force (`Always` over `WhenRefused` over `Off`):
+/// the policy, or an entry of the node map that is stronger.
+fn strongest(settings: &VakintSettings) -> RustRedPSweepPolicy {
+    let sweep = &settings.rustred_p_sweep;
+    let rank = |policy: &RustRedPSweepPolicy| match policy {
+        RustRedPSweepPolicy::Off => 0,
+        RustRedPSweepPolicy::WhenRefused => 1,
+        RustRedPSweepPolicy::Always => 2,
+    };
+    std::iter::once(sweep.policy)
+        .chain(sweep.node_policy.values().copied())
+        .max_by_key(rank)
+        .unwrap_or(sweep.policy)
+}
+
+/// The policy as the texts of errors name it: the policy, with the node map
+/// when it has entries.
+fn described(settings: &VakintSettings) -> String {
+    let sweep = &settings.rustred_p_sweep;
+    if sweep.node_policy.is_empty() {
+        format!("{:?}", sweep.policy)
+    } else {
+        format!("{:?} (node_policy {:?})", sweep.policy, sweep.node_policy)
+    }
+}
+
+/// Whether the sweep is part of the route of these settings: the policy or an
+/// entry of the node map is not `Off`.
 pub(crate) fn active(settings: &VakintSettings) -> bool {
-    settings.rustred_p_sweep.policy != RustRedPSweepPolicy::Off
+    strongest(settings) != RustRedPSweepPolicy::Off
 }
 
 /// What the reduction line of a capture records of the sweep: nothing when
-/// it is off (the keys stay as they were), its policy when it is on. The line
-/// keeps it, but the reduced fingerprint and the merge of reduced captures
-/// leave it out ([`split_route`]: recorded, not digested). The cost limit and
-/// the campaign directory change no value.
+/// it is off (the keys stay as they were), the strongest policy in force when
+/// it is on (the policy without a node map). The line keeps it, but the
+/// reduced fingerprint and the merge of reduced captures leave it out
+/// ([`split_route`]: recorded, not digested). The cost limit, the campaign
+/// directory and the node map change no value.
 pub(crate) fn route_line(settings: &VakintSettings) -> String {
     if active(settings) {
-        format!(" sweep={:?}", settings.rustred_p_sweep.policy)
+        format!(" sweep={:?}", strongest(settings))
     } else {
         String::new()
     }
@@ -225,8 +372,8 @@ pub(super) fn refuse_without_folding(
         return Ok(());
     }
     Err(invalid(format!(
-        "{mode} keeps no folded channels with exact coefficients; rustred_p_sweep = {:?} needs the default fold",
-        settings.rustred_p_sweep.policy
+        "{mode} keeps no folded channels with exact coefficients; rustred_p_sweep = {} needs the default fold",
+        described(settings)
     )))
 }
 
@@ -291,20 +438,6 @@ impl SweepChannel {
                 .map(move |(key, value)| format!("{} {:?} {}", presentation.0, key.powers(), value))
         })
     }
-
-    fn inputs(
-        &self,
-        presentations: &[PresentationId],
-    ) -> Vec<(PresentationId, IntegralKey, Coefficient)> {
-        presentations
-            .iter()
-            .flat_map(|presentation| {
-                self.parts[presentation]
-                    .iter()
-                    .map(|(key, value)| (*presentation, key.clone(), value.clone()))
-            })
-            .collect()
-    }
 }
 
 /// Whether the tables refuse a key that the sweep takes over.
@@ -312,19 +445,84 @@ fn is_refusal(error: &VakintError) -> bool {
     matches!(error, VakintError::RustRedEvaluation(error) if error.p_refusal().is_some())
 }
 
+/// Keys of a channel: per presentation (in the order of its parts) the
+/// indices of the chosen keys in its sum (in their order).
+type Selection = Vec<(PresentationId, Vec<usize>)>;
+
+/// The inputs of `selection`: by presentation, each in the order of its sum.
+fn selected_inputs(
+    prepared: &SweepChannel,
+    selection: &[(PresentationId, Vec<usize>)],
+) -> Vec<(PresentationId, IntegralKey, Coefficient)> {
+    selection
+        .iter()
+        .flat_map(|(presentation, indices)| {
+            let sum = &prepared.parts[presentation];
+            indices.iter().map(move |&index| {
+                let (key, value) = &sum[index];
+                (*presentation, key.clone(), value.clone())
+            })
+        })
+        .collect()
+}
+
 /// The parts of a channel that the tables reduced and those they refused.
 struct Tables {
     reductions: Vec<PReduction>,
-    refused: Vec<PresentationId>,
+    refused: Selection,
 }
 
-/// [`RustRedPSweepPolicy::WhenRefused`] for one channel: the tables reduce the
-/// channel; when they refuse, each presentation apart (the reduction is
-/// linear).
+/// The keys `selection` of `prepared` under `policy`: `Off`, the tables
+/// alone; `WhenRefused`, [`try_tables`]; `Always`, the sweep on the
+/// presentations it supports, the tables on the others. `lenient` is the
+/// caller's reducer.
+fn route(
+    policy: RustRedPSweepPolicy,
+    strict: &ChannelReducer,
+    lenient: &ChannelReducer,
+    prepared: &SweepChannel,
+    selection: Selection,
+) -> Result<Tables, VakintError> {
+    let tables =
+        |selection: &[(PresentationId, Vec<usize>)]| -> Result<Vec<PReduction>, VakintError> {
+            Ok(if selection.is_empty() {
+                Vec::new()
+            } else {
+                vec![reduce_inputs(
+                    lenient,
+                    &prepared.channel,
+                    selected_inputs(prepared, selection),
+                    &prepared.integrals,
+                )?]
+            })
+        };
+    match policy {
+        RustRedPSweepPolicy::Off => Ok(Tables {
+            reductions: tables(&selection)?,
+            refused: Vec::new(),
+        }),
+        RustRedPSweepPolicy::WhenRefused => try_tables(strict, lenient, prepared, selection),
+        RustRedPSweepPolicy::Always => {
+            let library = &lenient.handle.library;
+            let (swept, covered): (Selection, Selection) = selection
+                .into_iter()
+                .partition(|(presentation, _)| library.sweep_supports(*presentation).is_ok());
+            Ok(Tables {
+                reductions: tables(&covered)?,
+                refused: swept,
+            })
+        }
+    }
+}
+
+/// [`RustRedPSweepPolicy::WhenRefused`] for the keys `selection` of one
+/// channel: the tables reduce them; when they refuse, each presentation apart
+/// (the reduction is linear).
 fn try_tables(
     strict: &ChannelReducer,
     lenient: &ChannelReducer,
     prepared: &SweepChannel,
+    selection: Selection,
 ) -> Result<Tables, VakintError> {
     let library = &strict.handle.library;
     let mut tables = Tables {
@@ -333,25 +531,26 @@ fn try_tables(
     };
     let supported = |presentation| library.sweep_supports(presentation).is_ok();
     let mut covered = Vec::new();
-    for (&presentation, sum) in &prepared.parts {
-        let keys: Vec<IntegralKey> = sum.iter().map(|(key, _)| key.clone()).collect();
+    for (presentation, indices) in selection {
+        let sum = &prepared.parts[&presentation];
+        let keys: Vec<IntegralKey> = indices.iter().map(|&index| sum[index].0.clone()).collect();
         let certain = library
             .sweep_refusal(presentation, &keys)
             .map_err(|error| reduction_error(error, &prepared.integrals))?;
         if certain.is_some() && supported(presentation) {
-            tables.refused.push(presentation);
+            tables.refused.push((presentation, indices));
         } else {
-            covered.push(presentation);
+            covered.push((presentation, indices));
         }
     }
     if covered.is_empty() {
         return Ok(tables);
     }
-    let reduce = |reducer: &ChannelReducer, presentations: &[PresentationId]| {
+    let reduce = |reducer: &ChannelReducer, selection: &[(PresentationId, Vec<usize>)]| {
         reduce_inputs(
             reducer,
             &prepared.channel,
-            prepared.inputs(presentations),
+            selected_inputs(prepared, selection),
             &prepared.integrals,
         )
     };
@@ -368,17 +567,18 @@ fn try_tables(
         }
         Err(_) => {}
     }
-    for presentation in covered {
-        match reduce(strict, &[presentation]) {
+    for part in covered {
+        let part = std::slice::from_ref(&part);
+        match reduce(strict, part) {
             Ok(reduction) => tables.reductions.push(reduction),
-            Err(error) if is_refusal(&error) && supported(presentation) => {
-                tables.refused.push(presentation);
+            Err(error) if is_refusal(&error) && supported(part[0].0) => {
+                tables.refused.push(part[0].clone());
             }
             Err(error) => {
                 if lenient.options.uncovered == PUncoveredPolicy::Reject {
                     return Err(error);
                 }
-                tables.reductions.push(reduce(lenient, &[presentation])?);
+                tables.reductions.push(reduce(lenient, part)?);
             }
         }
     }
@@ -420,16 +620,20 @@ pub(super) fn reduce_folded(
     }
     let prepared = prepare(reducer, folded, epsilon_at_d)?;
     // Level-1 checkpoints: a channel whose reduced value is stored is neither
-    // reduced nor part of a sweep. The policy is part of the key.
+    // reduced nor part of a sweep. The policy is part of the key, with the
+    // entries of the node map that change it for keys of the channel.
+    let policies = checkpoints.map(|_| KeyPolicies::new(settings, &reducer.handle.library));
     let keys: Vec<Option<String>> = prepared
         .iter()
         .map(|prepared| {
-            checkpoints.map(|c| {
+            checkpoints.zip(policies.as_ref()).map(|(c, policies)| {
                 c.key(
                     "sweep-channel",
                     &mut std::iter::once(format!(
-                        "{:?} {:?}",
-                        settings.rustred_p_sweep.policy, prepared.channel
+                        "{:?} {:?}{}",
+                        settings.rustred_p_sweep.policy,
+                        prepared.channel,
+                        policies.overrides(prepared)
                     ))
                     .chain(prepared.key_parts()),
                 )
@@ -681,7 +885,7 @@ pub(super) fn reduce_channels(
     progress: Option<&super::monitor::CallerProgress>,
 ) -> Result<Vec<Option<PReduction>>, VakintError> {
     let library = &reducer.handle.library;
-    let policy = settings.rustred_p_sweep.policy;
+    let sweep = &settings.rustred_p_sweep;
     let mut options = request_options(settings);
     options.uncovered = PUncoveredPolicy::Reject;
     let strict = ChannelReducer {
@@ -690,64 +894,91 @@ pub(super) fn reduce_channels(
         step_cache: reducer.step_cache.clone(),
         epsilon: reducer.epsilon,
     };
+    // The policy of every key, per channel and presentation (the policy for
+    // all without a node map: no sector is looked up).
+    let key_policies = KeyPolicies::new(settings, library);
+    let policies: Vec<BTreeMap<PresentationId, Vec<RustRedPSweepPolicy>>> = channels
+        .iter()
+        .map(|prepared| {
+            prepared
+                .parts
+                .iter()
+                .map(|(&presentation, sum)| {
+                    let of_keys = sum
+                        .iter()
+                        .map(|(key, _)| key_policies.policy(presentation, key))
+                        .collect();
+                    (presentation, of_keys)
+                })
+                .collect()
+        })
+        .collect();
+    // The stored data are looked up for this batch when the policy is not
+    // `Off` (whatever the loop floor and the node map leave to the tables), or
+    // when the batch has a key whose node the map gives a policy that is not
+    // `Off`.
+    let consulted = sweep.policy != RustRedPSweepPolicy::Off
+        || policies
+            .iter()
+            .flat_map(BTreeMap::values)
+            .flatten()
+            .any(|&policy| policy != RustRedPSweepPolicy::Off);
     // Stored data expected (`require_data`): looked up before any table work of
     // this batch, so none found is an error at once. Found data are kept for
     // the sweeps below (`p_sweep_data::stored_data` caches them).
-    if settings.rustred_p_sweep.require_data {
+    if sweep.require_data && consulted {
         super::p_sweep_data::stored_data(settings, reducer.handle)?;
     }
     let mut parts: Vec<Vec<PReduction>> = Vec::with_capacity(channels.len());
     let mut units = BTreeMap::<(usize, PresentationId), Unit>::new();
-    for (index, prepared) in channels.iter().enumerate() {
+    for (index, (prepared, policies)) in channels.iter().zip(&policies).enumerate() {
         if let Some(progress) = progress {
             progress.cohorts(index, channels.len());
         }
-        let Tables {
-            reductions,
-            refused,
-        } = match policy {
-            // Below the loop floor: the tables alone, as with the sweep off.
-            _ if prepared.channel.loops < settings.rustred_p_sweep.min_loops => {
-                let all: Vec<PresentationId> = prepared.parts.keys().copied().collect();
-                Tables {
-                    reductions: if all.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![reduce_inputs(
-                            reducer,
-                            &prepared.channel,
-                            prepared.inputs(&all),
-                            &prepared.integrals,
-                        )?]
-                    },
-                    refused: Vec::new(),
-                }
-            }
-            RustRedPSweepPolicy::Always => {
-                let (swept, covered): (Vec<_>, Vec<_>) = prepared
-                    .parts
-                    .keys()
-                    .copied()
-                    .partition(|&presentation| library.sweep_supports(presentation).is_ok());
-                Tables {
-                    reductions: if covered.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![reduce_inputs(
-                            reducer,
-                            &prepared.channel,
-                            prepared.inputs(&covered),
-                            &prepared.integrals,
-                        )?]
-                    },
-                    refused: swept,
-                }
-            }
-            _ => try_tables(&strict, reducer, prepared)?,
+        // The keys of each policy in force, in a fixed order of the policies;
+        // below the loop floor all keys go to the tables, as with the sweep off.
+        // Without a node map one policy takes all keys of the channel.
+        let below_floor = prepared.channel.loops < sweep.min_loops;
+        let mut tables = Tables {
+            reductions: Vec::new(),
+            refused: Vec::new(),
         };
-        parts.push(reductions);
+        for policy in [
+            RustRedPSweepPolicy::Off,
+            RustRedPSweepPolicy::WhenRefused,
+            RustRedPSweepPolicy::Always,
+        ] {
+            let selection: Selection = policies
+                .iter()
+                .filter_map(|(&presentation, of_keys)| {
+                    let indices: Vec<usize> = (0..of_keys.len())
+                        .filter(|&key| {
+                            if below_floor {
+                                policy == RustRedPSweepPolicy::Off
+                            } else {
+                                of_keys[key] == policy
+                            }
+                        })
+                        .collect();
+                    (!indices.is_empty()).then_some((presentation, indices))
+                })
+                .collect();
+            if selection.is_empty() {
+                continue;
+            }
+            let part = route(policy, &strict, reducer, prepared, selection)?;
+            tables.reductions.extend(part.reductions);
+            tables.refused.extend(part.refused);
+        }
+        parts.push(tables.reductions);
+        // The swept keys of a presentation (its `Always` keys and its refused
+        // `WhenRefused` keys) are one right-hand side, in the order of the sum.
+        let mut swept = BTreeMap::<PresentationId, BTreeSet<usize>>::new();
+        for (presentation, indices) in tables.refused {
+            swept.entry(presentation).or_default().extend(indices);
+        }
         let loops = prepared.channel.loops;
-        for presentation in refused {
+        for (presentation, indices) in swept {
             let unit = units.entry((loops, presentation)).or_insert_with(|| Unit {
                 loops,
                 presentation,
@@ -755,8 +986,10 @@ pub(super) fn reduce_channels(
                 sums: Vec::new(),
                 integrals: BTreeSet::new(),
             });
+            let sum = &prepared.parts[&presentation];
             unit.channels.push(index);
-            unit.sums.push(prepared.parts[&presentation].clone());
+            unit.sums
+                .push(indices.into_iter().map(|key| sum[key].clone()).collect());
             unit.integrals.extend(prepared.integrals.iter().cloned());
         }
     }
@@ -764,7 +997,14 @@ pub(super) fn reduce_channels(
     for unit in &mut units {
         canonical_rhs(unit, channels);
     }
-    for (unit, reductions) in units.iter().zip(sweep_units(settings, reducer, &units)?) {
+    // Nothing to sweep and no stored data to consult (every policy in force
+    // on this batch is `Off`): `units` is empty.
+    let swept = if consulted {
+        sweep_units(settings, reducer, &units)?
+    } else {
+        Vec::new()
+    };
+    for (unit, reductions) in units.iter().zip(swept) {
         for (&channel, reduction) in unit.channels.iter().zip(reductions) {
             parts[channel].push(reduction);
         }
