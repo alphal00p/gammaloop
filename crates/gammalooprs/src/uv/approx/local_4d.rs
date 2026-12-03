@@ -1025,9 +1025,13 @@ impl CanonicalUvSector {
             }
             result = normalized;
         }
+        // Sign normalization can regroup a split shell term, e.g. cancel the
+        // projector branches of a completed OS child that an enclosing
+        // degree-zero operation evaluated at a vanishing point. Account for
+        // the child's regrouped internal contractions as a materializer.
         match error {
             Some(error) => Err(error),
-            None => Ok(atom.with_produced_expression(result)?),
+            None => Ok(atom.with_materialized_expression("canonical UV numerator", result)?),
         }
     }
 

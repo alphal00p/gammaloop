@@ -1778,6 +1778,10 @@ impl Display for Forests {
 mod native_mass_inventory_tests;
 
 #[cfg(test)]
+#[path = "os_mixed_wood_tests.rs"]
+mod os_mixed_wood_tests;
+
+#[cfg(test)]
 mod tests {
     use crate::initialisation;
     use crate::utils;

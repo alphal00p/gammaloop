@@ -23,7 +23,8 @@ use crate::{
     processes::GraphGenerationStats,
     settings::global::GenerationSettings,
     uv::{
-        Integrands, RenormalizationPart, UVOrchestrator, UVgenerationSettings, UltravioletGraph,
+        ApproximationType, Integrands, RenormalizationPart, UVOrchestrator, UVgenerationSettings,
+        UltravioletGraph,
         approx::{
             CutStructure, OrientationProjection, local_3d::Localizer,
             projected_4d::Local4dProjectionContext,
@@ -280,10 +281,9 @@ pub(crate) fn validate_local_counterterm_schemes(
                     component.filter().string_label(),
                 ));
             }
-            let related = spinneys.iter().find(|other| {
-                let other = *other;
+            let unsupported = spinneys.iter().find_map(|other| {
                 if other.n_components() != 1 || other.filter() == component.filter() {
-                    return false;
+                    return None;
                 }
                 let nested = component.filter().includes(other.filter())
                     || other.filter().includes(component.filter());
@@ -292,46 +292,58 @@ pub(crate) fn validate_local_counterterm_schemes(
                         candidate.n_components() > 1
                             && candidate.filter() == &component.filter().union(other.filter())
                     });
-                if nested {
+                let reason = if nested {
                     let (parent, child) = if component.filter().includes(other.filter()) {
                         (component, other)
                     } else {
                         (other, component)
                     };
-                    let supported =
-                        match (parent.renormalization_scheme, child.renormalization_scheme) {
-                            (
-                                crate::uv::ApproximationType::OS,
-                                crate::uv::ApproximationType::OS,
-                            )
-                            | (
-                                crate::uv::ApproximationType::OS,
-                                crate::uv::ApproximationType::IR,
-                            ) => true,
-                            (
-                                crate::uv::ApproximationType::IR,
-                                crate::uv::ApproximationType::OS,
-                            ) => {
-                                parent.dod == 2
-                                    && graph.has_qcd_self_energy_insertion_ward_identity(
-                                        &graph.model,
-                                        parent.filter(),
-                                        child.filter(),
-                                    )
-                            }
-                            _ => false,
-                        };
-                    !supported
+                    match (parent.renormalization_scheme, child.renormalization_scheme) {
+                        (ApproximationType::OS, ApproximationType::OS)
+                        | (ApproximationType::OS, ApproximationType::IR) => None,
+                        (ApproximationType::IR, ApproximationType::OS) => (parent.dod != 2
+                            || !graph.has_qcd_self_energy_insertion_ward_identity(
+                                &graph.model,
+                                parent.filter(),
+                                child.filter(),
+                            ))
+                        .then_some(
+                            "IR-over-OS requires a degree-two parent with the canonical-QCD self-energy-insertion Ward certificate",
+                        ),
+                        // The projected route completes the child, including
+                        // its frozen finite addback, before the parent acts.
+                        (ApproximationType::OS, ApproximationType::MUV) => direct_three_d
+                            .then_some("direct 3D OS replay has no MUV child prefix; use the projected-4D route"),
+                        (ApproximationType::MUV, ApproximationType::OS) if parent.dod > 0 => Some(
+                            "a positive-degree MUV parent over OS needs its deferred soft-branch policy",
+                        ),
+                        (ApproximationType::MUV, ApproximationType::OS) => direct_three_d
+                            .then_some("direct 3D OS replay has no MUV parent history; use the projected-4D route"),
+                        _ => Some("no mixed OS policy exists for this nested scheme pair"),
+                    }
+                } else if disjoint {
+                    match other.renormalization_scheme {
+                        ApproximationType::OS => None,
+                        // Each disjoint factor is a complete projected-4D
+                        // counterterm; their product needs no mixed policy.
+                        ApproximationType::MUV | ApproximationType::IR => direct_three_d.then_some(
+                            "direct 3D disjoint replay supports only OS factors; use the projected-4D route",
+                        ),
+                        _ => Some("no mixed OS policy exists for this disconnected scheme pair"),
+                    }
                 } else {
-                    disjoint && other.renormalization_scheme != crate::uv::ApproximationType::OS
-                }
+                    None
+                };
+                reason.map(|reason| (other, reason))
             });
-            if let Some(other) = related {
+            if let Some((other, reason)) = unsupported {
                 return Err(eyre!(
-                    "graph '{}' cut {cut_index}: on-shell/OS component {} and component {} require an unsupported nested or disconnected scheme policy; IR-over-OS requires the canonical-QCD self-energy-insertion Ward certificate",
+                    "graph '{}' cut {cut_index}: on-shell/OS component {} and {} component {} (d={}) require an unsupported nested or disconnected scheme policy: {reason}",
                     graph.name,
                     component.filter().string_label(),
+                    other.renormalization_scheme,
                     other.filter().string_label(),
+                    other.dod,
                 ));
             }
             let loops = graph.n_loops(component.filter());
@@ -1912,3 +1924,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "os_wood_inventory_tests.rs"]
+pub(in crate::uv) mod os_wood_inventory_tests;
