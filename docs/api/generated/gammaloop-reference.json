@@ -18178,13 +18178,14 @@
     {
       "path": "cli.global.generation.uv.lorentz_scheme",
       "value_type": "string",
-      "description": "Dirac scheme of analytically integrated UV subgraphs: `conventional`\nrefuses gamma5 inside them, `ndr` admits gamma5 on open fermion lines of\none- to three-loop subgraphs, and `bmhv` admits one-loop non-singlet\naxial-vector insertions.",
+      "description": "Dirac scheme of analytically integrated UV subgraphs: `conventional`\nrefuses gamma5 inside them, `ndr` admits gamma5 on open fermion lines of\none- to three-loop subgraphs, `ndr_larin` also admits closed-loop\naxial-vector currents of one- and two-loop singlet subgraphs as Larin\ncurrents, and `bmhv` admits one-loop non-singlet axial-vector insertions.",
       "required": false,
       "default": "conventional",
       "possible_values": [
         "bmhv",
         "conventional",
-        "ndr"
+        "ndr",
+        "ndr_larin"
       ]
     },
     {

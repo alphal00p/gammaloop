@@ -5,6 +5,7 @@ use idenso::{
     CookMode, CookSettings,
     color::ColorSimplifySettings,
     dirac::AGS,
+    epsilon::EPSILON_SYMBOL,
     representations::Bispinor,
     tensor::{
         ContractSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor,
@@ -635,6 +636,7 @@ impl Integrated<'_> {
                     let physical = GS.resolve_os_momenta(&physical);
                     let physical = sector.integration_atom().with_algebra_result(physical)?;
                     let physical = lorentz.bar_open_ports(&physical)?;
+                    let physical = lorentz.lower_closed_axial_currents(&physical)?;
                     let simplified = simplify(&physical, &lorentz)?;
                     if !simplified.is_zero() {
                         let coefficient = integrator
@@ -1397,6 +1399,12 @@ impl Integrated<'_> {
                     return false;
                 };
                 if momenta.contains(&leaf.get_symbol()) {
+                    return true;
+                }
+                // The Levi-Civita tensor that a closed Larin trace leaves on an
+                // open line carries no loop momentum after the projection; it is
+                // a spectator read in four dimensions after the Laurent expansion.
+                if leaf.get_symbol() == *EPSILON_SYMBOL {
                     return true;
                 }
                 if leaf.get_symbol() != ETS.delta || leaf.get_nargs() != 2 {
@@ -7048,3 +7056,7 @@ pub(in crate::uv) mod native_mass_tests;
 #[cfg(test)]
 #[path = "integrated_ndr_tests.rs"]
 mod ndr_tests;
+
+#[cfg(test)]
+#[path = "integrated_larin_tests.rs"]
+mod larin_tests;

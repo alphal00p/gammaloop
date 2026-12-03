@@ -1,28 +1,44 @@
-//! Spinor paths of a UV subgraph and the NDR admission of its chiral factors.
+//! Spinor paths of a UV subgraph and the admission of its chiral factors under
+//! NDR and NDR-Larin.
 //!
 //! The NDR scheme anticommutes `gamma5` with every `d`-dimensional gamma
 //! matrix. On an open fermion line this is consistent: the Dirac algebra never
 //! closes a trace, and one `gamma5` is moved to the end of the line. On a closed
 //! fermion loop the anticommuting `gamma5` trace has no consistent
 //! `d`-dimensional continuation, and Idenso could still cancel or annihilate
-//! it. The admission therefore follows the actual spinor paths of the
-//! subgraph before any numerator algebra runs.
+//! it. NDR therefore refuses closed chiral loops, while NDR-Larin lowers their
+//! axial currents to Larin's antisymmetrized form. The admission follows the
+//! actual spinor paths of the subgraph before any numerator algebra runs.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use linnet::half_edge::NodeIndex;
-use linnet::half_edge::involution::{Flow, Hedge, Orientation};
+use linnet::half_edge::involution::{Flow, Hedge, HedgePair, Orientation};
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph};
 use spenso::network::tags::SPENSO_TAG;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
-use super::{LorentzCtx, NdrRefusal};
+use super::{LarinRefusal, LorentzCtx, NdrRefusal};
 use crate::graph::Graph;
 use crate::uv::UltravioletGraph;
 
 /// The largest loop order of one connected chiral component that the NDR
 /// scheme admits.
 const MAX_NDR_LOOPS: usize = 3;
+
+/// The largest loop order of one connected component with a closed chiral
+/// fermion loop that the NDR-Larin scheme admits: the one-loop axial triangle
+/// and the two-loop singlet vertex that encloses it.
+const MAX_LARIN_LOOPS: usize = 2;
+
+/// Where the admitted chiral factors of an NDR-Larin subgraph sit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChiralLines {
+    /// Only on open fermion lines, reduced with the NDR algebra.
+    Open,
+    /// Only on closed fermion loops, as Larin axial currents.
+    Closed,
+}
 
 /// Admit the chiral `vertices` of `subgraph` under NDR.
 ///
@@ -35,23 +51,127 @@ pub(super) fn admit_ndr(
     subgraph: &SuBitGraph,
     vertices: &BTreeSet<NodeIndex>,
 ) -> Result<(), NdrRefusal> {
-    for component in graph.underlying.connected_components(subgraph) {
-        let chiral = graph
-            .underlying
-            .iter_nodes_of(&component)
-            .filter(|(vertex, _, _)| vertices.contains(vertex))
-            .map(|(vertex, _, data)| (vertex, data.num.value.expression()))
-            .collect::<Vec<_>>();
-        if chiral.is_empty() {
-            continue;
-        }
+    for component in chiral_components(graph, subgraph, vertices) {
         let loops = graph.n_loops(&component);
         if loops > MAX_NDR_LOOPS {
             return Err(NdrRefusal::Multiloop(loops));
         }
-        let lines = FermionLines::new(graph, &component)?;
-        let mut insertions = BTreeMap::<Hedge, usize>::new();
-        for (vertex, numerator) in chiral {
+        let insertions = ChiralInsertions::new(graph, &component, vertices)?;
+        if !insertions.closed.is_empty() {
+            return Err(NdrRefusal::ClosedChiralLoop);
+        }
+        insertions.admit_open_lines()?;
+    }
+    Ok(())
+}
+
+/// Admit the chiral `vertices` of `subgraph` under NDR-Larin.
+///
+/// A subgraph whose chiral factors all sit on open lines follows
+/// [`admit_ndr`]. Otherwise every chiral component closes its chiral factors
+/// into fermion loops: at most [`MAX_LARIN_LOOPS`] loops per component, one
+/// chiral factor per closed loop and monomial, each an axial-vector current of
+/// a vector boson leaving the subgraph, and no boson exchanged between two
+/// vertices of the same closed chiral loop, whose correction to the current
+/// would need Larin's finite non-singlet renormalization. Open and closed
+/// chiral factors in one subgraph are refused: one Dirac scheme reduces the
+/// whole analytic numerator.
+pub(super) fn admit_ndr_larin(
+    graph: &Graph,
+    subgraph: &SuBitGraph,
+    vertices: &BTreeSet<NodeIndex>,
+) -> Result<ChiralLines, LarinRefusal> {
+    let (mut open, mut closed) = (false, false);
+    for component in chiral_components(graph, subgraph, vertices) {
+        let loops = graph.n_loops(&component);
+        let insertions =
+            ChiralInsertions::new(graph, &component, vertices).map_err(LarinRefusal::Line)?;
+        if insertions.closed.is_empty() {
+            if loops > MAX_NDR_LOOPS {
+                return Err(LarinRefusal::Line(NdrRefusal::Multiloop(loops)));
+            }
+            insertions.admit_open_lines().map_err(LarinRefusal::Line)?;
+            open = true;
+            continue;
+        }
+        if loops > MAX_LARIN_LOOPS {
+            return Err(LarinRefusal::Multiloop(loops));
+        }
+        if !insertions.open.is_empty() {
+            return Err(LarinRefusal::OpenAndClosedChiral);
+        }
+        for (&line, (count, members)) in &insertions.closed {
+            if *count > 1 {
+                return Err(LarinRefusal::SeveralInsertionsOnLoop(*count));
+            }
+            if members
+                .iter()
+                .any(|&vertex| !LorentzCtx::is_axial_current(graph, subgraph, vertex))
+            {
+                return Err(LarinRefusal::NonAxialCurrent);
+            }
+            if insertions.corrects_loop(graph, &component, line) {
+                return Err(LarinRefusal::CurrentCorrection);
+            }
+        }
+        closed = true;
+    }
+    match (open, closed) {
+        (true, true) => Err(LarinRefusal::OpenAndClosedChiral),
+        (false, true) => Ok(ChiralLines::Closed),
+        _ => Ok(ChiralLines::Open),
+    }
+}
+
+/// The connected components of `subgraph` with a chiral vertex.
+fn chiral_components(
+    graph: &Graph,
+    subgraph: &SuBitGraph,
+    vertices: &BTreeSet<NodeIndex>,
+) -> Vec<SuBitGraph> {
+    graph
+        .underlying
+        .connected_components(subgraph)
+        .into_iter()
+        .filter(|component| {
+            graph
+                .underlying
+                .iter_nodes_of(component)
+                .any(|(vertex, _, _)| vertices.contains(&vertex))
+        })
+        .collect()
+}
+
+/// The chiral factors of one connected component, counted per monomial on the
+/// spinor line through each chiral vertex.
+struct ChiralInsertions {
+    lines: FermionLines,
+    /// The chiral factors on each open line.
+    open: BTreeMap<Hedge, usize>,
+    /// The chiral factors on each closed loop, with the chiral vertices on it.
+    closed: BTreeMap<Hedge, (usize, Vec<NodeIndex>)>,
+}
+
+impl ChiralInsertions {
+    /// # Errors
+    ///
+    /// [`NdrRefusal::UnsupportedFermionFlow`] for an ambiguous spinor path and
+    /// [`NdrRefusal::ExplicitClosedChiralTrace`] for a chiral factor that closes
+    /// its own Dirac trace or sits at a vertex without spinor legs.
+    fn new(
+        graph: &Graph,
+        component: &SuBitGraph,
+        vertices: &BTreeSet<NodeIndex>,
+    ) -> Result<Self, NdrRefusal> {
+        let lines = FermionLines::new(graph, component)?;
+        let mut open = BTreeMap::<Hedge, usize>::new();
+        let mut closed = BTreeMap::<Hedge, (usize, Vec<NodeIndex>)>::new();
+        let chiral = graph
+            .underlying
+            .iter_nodes_of(component)
+            .filter(|(vertex, _, _)| vertices.contains(vertex));
+        for (vertex, _, data) in chiral {
+            let numerator = data.num.value.expression();
             let count = chiral_insertions(numerator)?;
             // A chiral factor at a vertex without spinor legs closes its own
             // Dirac trace inside the vertex.
@@ -59,15 +179,42 @@ pub(super) fn admit_ndr(
                 .line_through(vertex)
                 .ok_or(NdrRefusal::ExplicitClosedChiralTrace)?;
             if lines.is_closed(line) {
-                return Err(NdrRefusal::ClosedChiralLoop);
+                let (total, members) = closed.entry(line).or_default();
+                *total += count;
+                members.push(vertex);
+            } else {
+                *open.entry(line).or_default() += count;
             }
-            *insertions.entry(line).or_default() += count;
         }
-        if let Some(&count) = insertions.values().find(|&&count| count > 1) {
-            return Err(NdrRefusal::MultipleInsertionsOnLine(count));
+        Ok(Self {
+            lines,
+            open,
+            closed,
+        })
+    }
+
+    /// At most one chiral factor per open line and monomial.
+    fn admit_open_lines(&self) -> Result<(), NdrRefusal> {
+        match self.open.values().find(|&&count| count > 1) {
+            Some(&count) => Err(NdrRefusal::MultipleInsertionsOnLine(count)),
+            None => Ok(()),
         }
     }
-    Ok(())
+
+    /// Whether a boson of `component` joins two vertices of the closed `line`.
+    fn corrects_loop(&self, graph: &Graph, component: &SuBitGraph, line: Hedge) -> bool {
+        let model = &graph.model;
+        graph
+            .underlying
+            .iter_edges_of(component)
+            .filter(|(_, _, data)| !data.data.particle.is_fermion(model))
+            .any(|(pair, _, _)| match pair {
+                HedgePair::Paired { source, sink } => [source, sink].into_iter().all(|hedge| {
+                    self.lines.line_through(graph.underlying.node_id(hedge)) == Some(line)
+                }),
+                _ => false,
+            })
+    }
 }
 
 /// The largest number of chiral factors in one monomial of a vertex

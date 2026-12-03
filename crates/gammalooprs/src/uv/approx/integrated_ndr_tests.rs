@@ -209,7 +209,7 @@ impl AxialLine {
 
 /// The Laurent coefficients of `expression` from `epsilon^lowest` through
 /// `epsilon^0`.
-fn laurent(expression: &Atom, lowest: i64) -> Result<Vec<Atom>> {
+pub(super) fn laurent(expression: &Atom, lowest: i64) -> Result<Vec<Atom>> {
     let expanded = series(expression, 1)?;
     Ok((lowest..=0)
         .map(|power| {
@@ -224,7 +224,7 @@ fn laurent(expression: &Atom, lowest: i64) -> Result<Vec<Atom>> {
 /// Whether `difference` vanishes up to floating-point residues below `1e-60`:
 /// Vakint substitutes its transcendental constants with about a hundred digits,
 /// and the products of nested levels associate them differently.
-fn vanishes(difference: &Atom) -> bool {
+pub(super) fn vanishes(difference: &Atom) -> bool {
     let negligible = |term: AtomView<'_>| {
         let number = match term {
             AtomView::Num(number) => Some(number),
@@ -512,7 +512,7 @@ fn nested_axial_vertex() -> Result<Graph> {
     Ok(graph)
 }
 
-fn vertex_named(graph: &Graph, name: &str) -> NodeIndex {
+pub(super) fn vertex_named(graph: &Graph, name: &str) -> NodeIndex {
     graph
         .underlying
         .iter_nodes()
@@ -552,7 +552,11 @@ fn anticommuted_reference(axial: &Graph) -> Result<Graph> {
     Ok(graph)
 }
 
-fn forest_node(graph: &Graph, edges: &[usize], topo_order: usize) -> Result<OwnedForestNode> {
+pub(super) fn forest_node(
+    graph: &Graph,
+    edges: &[usize],
+    topo_order: usize,
+) -> Result<OwnedForestNode> {
     let mut selected = graph.empty_subgraph::<SuBitGraph>();
     for edge in edges {
         selected.add(graph[&EdgeIndex(*edge)].1);
@@ -573,11 +577,18 @@ fn forest_node(graph: &Graph, edges: &[usize], topo_order: usize) -> Result<Owne
 const CHILD: [usize; 3] = [4, 5, 8];
 const PARENT: [usize; 6] = [3, 4, 5, 6, 7, 8];
 
-/// The integrated counterterms of the child and of the parent given the
-/// child, through `uv_limit`, `Integrated::run` and the recursion boundary.
-fn nested_forest(graph: &Graph, scheme: UvLorentzScheme) -> Result<[IntegratedCts; 2]> {
-    let child = forest_node(graph, &CHILD, 1)?;
-    let parent = forest_node(graph, &PARENT, 2)?;
+/// The integrated counterterms of the forest nodes of a child and its parent
+/// in `graph`, through `uv_limit`, `Integrated::run` and the recursion
+/// boundary: the child, the parent given the child, and the parent given the
+/// empty forest, whose sum is the overall counterterm of the parent.
+pub(super) fn nested_forest(
+    graph: &Graph,
+    scheme: UvLorentzScheme,
+    child: &[usize],
+    parent_edges: &[usize],
+) -> Result<[IntegratedCts; 3]> {
+    let child = forest_node(graph, child, 1)?;
+    let parent = forest_node(graph, parent_edges, 2)?;
     let root = OwnedForestNode {
         spinney: Spinney::empty(graph),
         topo_order: 0,
@@ -607,7 +618,11 @@ fn nested_forest(graph: &Graph, scheme: UvLorentzScheme) -> Result<[IntegratedCt
     let parent_local = uv_limit(&completed, &ctx, &parent, &child, &parent, &child)?;
     let parent_integrated =
         integrator.run(&parent_local, &ctx, &parent, &child, &parent, &child)?;
-    Ok([child_integrated, parent_integrated])
+    let overall = forest_node(graph, parent_edges, 1)?;
+    let overall_local = uv_limit(&seed, &ctx, &overall, &root, &overall, &root)?;
+    let overall_integrated =
+        integrator.run(&overall_local, &ctx, &overall, &root, &overall, &root)?;
+    Ok([child_integrated, parent_integrated, overall_integrated])
 }
 
 /// Replace the open current `gamma^mu`, with `gamma5` at the incoming end when
@@ -654,6 +669,7 @@ fn ndr_nested_forest_matches_the_anticommuted_reference() -> Result<()> {
         (UvLorentzScheme::Conventional, true),
         (UvLorentzScheme::Bmhv, true),
         (UvLorentzScheme::Ndr, false),
+        (UvLorentzScheme::NdrLarin, false),
     ] {
         assert_eq!(
             LorentzCtx::resolve(scheme, &graph, parent.subgraph()).is_err(),
@@ -661,12 +677,12 @@ fn ndr_nested_forest_matches_the_anticommuted_reference() -> Result<()> {
             "{scheme}"
         );
     }
-    let ndr = nested_forest(&graph, UvLorentzScheme::Ndr)?;
+    let ndr = nested_forest(&graph, UvLorentzScheme::Ndr, &CHILD, &PARENT)?;
     let reference = anticommuted_reference(&graph)?;
     assert!(
         LorentzCtx::resolve(UvLorentzScheme::Conventional, &reference, parent.subgraph()).is_ok()
     );
-    let reference = nested_forest(&reference, UvLorentzScheme::Conventional)?;
+    let reference = nested_forest(&reference, UvLorentzScheme::Conventional, &CHILD, &PARENT)?;
     let marker = named("open_current");
     let internal_momentum = |expression: &Atom, edges: &[usize]| {
         edges.iter().any(|&edge| {

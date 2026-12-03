@@ -3,6 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+use idenso::epsilon::EPSILON_SYMBOL;
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::shadowing::{ANTISYM, CYCLIC, SYM, symbolica_utils::LogPrint};
@@ -1522,7 +1523,8 @@ impl EnergyPowerAnalyzer {
                 })
             }
             AtomView::Fun(function)
-                if [GS.dot, *CYCLIC, *SYM, *ANTISYM].contains(&function.get_symbol())
+                if [GS.dot, *CYCLIC, *SYM, *ANTISYM, *EPSILON_SYMBOL]
+                    .contains(&function.get_symbol())
                     || (function.get_symbol().is_linear()
                         && function.get_symbol() != GS.emr_mom
                         && function.get_symbol() != GS.loop_mom
@@ -1690,12 +1692,13 @@ impl EnergyPowerAnalyzer {
                 }
 
                 // Dot products are bilinear, and the inert tensor projectors
-                // are normalized sums of products containing each argument once.
+                // are normalized sums of products containing each argument once,
+                // like the Levi-Civita tensor of a closed chiral trace.
                 // Their energy degrees therefore add across slots without
                 // expanding them or changing their global Symbolica attributes.
                 let multilinear = function.get_symbol().is_linear()
                     || (function.get_nargs() == 2 && function.get_symbol() == GS.dot)
-                    || [*CYCLIC, *SYM, *ANTISYM].contains(&function.get_symbol());
+                    || [*CYCLIC, *SYM, *ANTISYM, *EPSILON_SYMBOL].contains(&function.get_symbol());
                 let argument_degrees = function
                     .iter()
                     .map(|argument| self.analyze_view(argument, mode))

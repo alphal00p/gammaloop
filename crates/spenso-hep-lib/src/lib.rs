@@ -4,6 +4,7 @@ use idenso::{
     IndexTooling,
     color::CS,
     dirac::{AGS, spinor_matrix_structure},
+    epsilon::EPSILON_SYMBOL,
     representations::initialize,
 };
 
@@ -20,7 +21,9 @@ use spenso::{
         store::NetworkStore,
     },
     structure::{
-        Canonicalized, TensorDataLayout, TensorStructure, abstract_index::AbstractIndex,
+        Canonicalized, TensorDataLayout, TensorStructure,
+        abstract_index::AbstractIndex,
+        representation::{Minkowski, RepName},
         slot::AbsInd,
     },
     tensors::{
@@ -306,6 +309,51 @@ where
         gamma5.set(&[1, 1], -c1.clone()).unwrap();
         gamma5.set(&[2, 2], c1.clone()).unwrap();
         gamma5.set(&[3, 3], c1.clone()).unwrap();
+    })
+}
+
+/// The structure of the four-dimensional Levi-Civita tensor
+/// [`EPSILON_SYMBOL`] with four Minkowski ports.
+pub fn levi_civita_strct<Aind: AbsInd>() -> Canonicalized<ExplicitKey<Aind>> {
+    ExplicitKey::from_iter([Minkowski {}.new_rep(4).to_lib(); 4], *EPSILON_SYMBOL, None)
+}
+
+/// The components of the four-dimensional Levi-Civita tensor in Idenso's
+/// normalization: `epsilon^{0123} = -i` times the sign of the permutation, so
+/// that `Tr[gamma5 gamma^a gamma^b gamma^c gamma^d] = 4 epsilon^{abcd}` with
+/// the Weyl-basis `gamma5 = i gamma^0 gamma^1 gamma^2 gamma^3` of this library.
+pub fn levi_civita_data<T, N>(
+    structure: Canonicalized<N>,
+    one: T,
+    zero: T,
+) -> Canonicalized<SparseTensor<Complex<T>, N>>
+where
+    T: Clone + Neg<Output = T>,
+    N: TensorStructure,
+{
+    let z = Complex::<T>::new(zero.clone(), zero.clone());
+    sparse_from_logical(structure, z, |epsilon| {
+        let permutations = (0..4usize).flat_map(|a| {
+            (0..4usize).flat_map(move |b| {
+                (0..4usize).flat_map(move |c| (0..4usize).map(move |d| [a, b, c, d]))
+            })
+        });
+        for indices in permutations
+            .filter(|indices| (0..4).all(|i| (i + 1..4).all(|j| indices[i] != indices[j])))
+        {
+            let inversions = (0..4)
+                .flat_map(|i| (i + 1..4).map(move |j| (i, j)))
+                .filter(|&(i, j)| indices[i] > indices[j])
+                .count();
+            let value = if inversions % 2 == 0 {
+                -one.clone()
+            } else {
+                one.clone()
+            };
+            epsilon
+                .set(&indices, Complex::new(zero.clone(), value))
+                .unwrap();
+        }
     })
 }
 
@@ -680,6 +728,10 @@ where
         .map_canonical(Into::into);
     weyl.insert_explicit(projp_key);
 
+    let levi_civita_key = levi_civita_data(levi_civita_strct::<Aind>(), one.clone(), zero.clone())
+        .map_canonical(Into::into);
+    weyl.insert_explicit(levi_civita_key);
+
     let charge_conjugation = sparse_from_logical(
         spinor_matrix_structure::<Aind>(AGS.charge_conjugation, 4),
         Complex::new(zero.clone(), zero.clone()),
@@ -775,6 +827,12 @@ where
             ParamTensor::param(tensor.map_data(|a| a.re + a.im * Atom::i()).into()).into()
         });
     weyl.insert_explicit(projp_key);
+
+    let levi_civita_key = levi_civita_data(levi_civita_strct::<Aind>(), one.clone(), zero.clone())
+        .map_canonical(|tensor| {
+            ParamTensor::param(tensor.map_data(|a| a.re + a.im * Atom::i()).into()).into()
+        });
+    weyl.insert_explicit(levi_civita_key);
 
     let charge_conjugation = sparse_from_logical(
         spinor_matrix_structure::<Aind>(AGS.charge_conjugation, 4),
@@ -972,6 +1030,24 @@ mod tests {
             value,
             parse!("x^2/9-1/25-4/49-9/121", default_namespace = "spenso")
         );
+    }
+
+    /// The Levi-Civita entry follows Idenso's normalization against this
+    /// library's Weyl gamma5: Tr[gamma5 gamma^a gamma^b gamma^c gamma^d]
+    /// epsilon_abcd = 4 epsilon^abcd epsilon_abcd = 4 * 24.
+    #[test]
+    fn levi_civita_matches_the_gamma5_trace_normalization() {
+        initialize();
+        let norm = parse!(
+            "epsilon(mink(4,a),mink(4,b),mink(4,c),mink(4,d))^2",
+            default_namespace = "spenso"
+        );
+        assert_eq!(exact_default_scalar(norm), Atom::num(24));
+        let trace = parse!(
+            "spenso::gamma5(bis(4,i),bis(4,j))*spenso::gamma(bis(4,j),bis(4,k),mink(4,a))*spenso::gamma(bis(4,k),bis(4,l),mink(4,b))*spenso::gamma(bis(4,l),bis(4,m),mink(4,c))*spenso::gamma(bis(4,m),bis(4,i),mink(4,d))*epsilon(mink(4,a),mink(4,b),mink(4,c),mink(4,d))",
+            default_namespace = "spenso"
+        );
+        assert_eq!(exact_default_scalar(trace), Atom::num(96));
     }
 
     #[test]

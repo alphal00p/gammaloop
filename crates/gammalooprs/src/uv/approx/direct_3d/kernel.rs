@@ -29,6 +29,7 @@ use crate::{
 
 #[cfg(test)]
 use crate::uv::approx::local_3d::Local3DLoopRescaling;
+use crate::uv::lorentz::distribute_levi_civita_vectors;
 
 use super::{branches::DirectResidueBranches, forest::Direct3dApproximation};
 
@@ -885,7 +886,9 @@ impl Direct3dApproximation<'_> {
             elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
             "Local 3D T input compaction completed"
         );
-        Ok(compact)
+        // A closed chiral trace leaves Levi-Civita tensors of rescaled momenta,
+        // which the series in t cannot reach until they are distributed.
+        Ok(distribute_levi_civita_vectors(&compact))
     }
 
     #[allow(clippy::too_many_arguments)]

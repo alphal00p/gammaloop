@@ -135,6 +135,21 @@ cograph or an external-state projector is outside this check.
   an open chiral line. In a nested forest the complete current subgraph is
   inspected, so a child's open chiral vertex that its parent closes into a loop
   is refused, while an admitted child's vertex is counted once.
+- `ndr_larin` is the mixed prescription of Bernreuther et al.
+  (hep-ph/0504190, Eqs. 11-15; arXiv:1611.07942, section 3.2). A subgraph
+  whose chiral factors all sit on open lines is admitted and reduced exactly
+  as under `ndr`. A subgraph whose chiral factors all sit on closed fermion
+  loops is admitted when each such connected component has one or two loops,
+  each closed loop carries one chiral factor per monomial, that factor belongs
+  to an axial-vector current `gamma^mu gamma5` of a vector boson leaving the
+  subgraph, and no boson joins two vertices of the same closed chiral loop.
+  This covers the one-loop `Z g g` triangle and the two-loop singlet
+  `Z q q~` vertex that encloses it. A subgraph with chiral factors on both
+  open lines and closed loops, three or more loops around a closed chiral loop,
+  several axial currents on one loop (whose Levi-Civita tensors would need a
+  pairing prescription), a pseudoscalar closed-loop vertex, or a correction
+  across the closed current (which needs Larin's finite non-singlet `Z_5`) is
+  refused with a typed error. `ndr` keeps refusing every closed chiral loop.
 - `bmhv` admits one recognized insertion: a one-loop subgraph whose only
   chiral factor is a single vertex with a current leaving the subgraph, on a
   fermion line with a vector-boson exchange, such as the QCD vertex correction
@@ -154,6 +169,49 @@ mass term keeps its sign, and the anticommuting Ward identity holds without a
 finite renormalization (`Z_5^{ns} = 1`). For the one-loop QCD axial vertex the
 integrated NDR counterterm equals the BMHV one with the restoration below
 through `epsilon^0`.
+
+A closed-loop `ndr_larin` subgraph lowers, in the analytic integrand only, each
+closed-loop axial current to Idenso's typed Larin current
+`J^mu = epsilon(mu, a, b, c) gamma^a gamma^b gamma^c / 6` before its cyclic
+trace is reduced: chiral projectors become `(1 +- gamma5)/2`, `gamma^mu gamma5`
+becomes `J^mu` and `gamma5 gamma^mu` becomes `-J^mu`, with the spinor row and
+column of the vertex. The current equals the original product in four
+dimensions, so the vector part, coupling, normalization, fermion orientation
+and model Levi-Civita phase are unchanged, and the four-dimensional local
+counterterms keep the original vertex. The child triangle and its enclosing
+parent reach this lowering through the same complete-subgraph integrand, so
+the same insertion is continued in both. Idenso's Larin algebra keeps the
+`d`-dimensional Levi-Civita contractions symbolic until the Laurent expansion,
+after every pole has multiplied its evanescent factor. The integrated
+counterterm is the MS-bar subtraction of the Larin-continued numerator without
+a finite singlet renormalization: the two-loop singlet pole
+`3 C_F T_R / (2 epsilon) (alpha_s/(2 pi))^2` and the finite
+`Z_5^s` restoration `3 C_F T_R / 4 (alpha_s/(2 pi))^2` of one closed flavour do
+not depend on its mass, so they cancel in an anomaly-free doublet sum such as
+the third-generation `t + b` contribution to `Z -> b b~`. The scheme is
+qualified for such doublet sums; a single-flavour singlet current, three-loop
+closed chiral components and corrections across the closed current remain open
+extensions.
+
+A closed chiral trace leaves Levi-Civita tensors in the four-dimensional
+local counterterms, with rescaled momenta among their arguments. Before the
+local-4D and direct-3D Taylor series in `t`, the tensor is distributed over the
+sums and scalar factors of its vector arguments, which moves every power of `t`
+outside it; the CFF numerator energy analysis treats it as multilinear, like
+`dot` and the spenso projectors. The analytic Laurent coefficients keep
+Idenso's `d`-dimensional Levi-Civita contractions (on the open line of the
+two-loop vertex as `epsilon^{abc mu} gamma_a gamma_b gamma_c`), and the
+numerical tensor library evaluates the tensor in four dimensions with
+`epsilon^{0123} = -i`, the normalization of the Weyl-basis `gamma5` trace
+`Tr[gamma5 gamma^a gamma^b gamma^c gamma^d] = 4 epsilon^{abcd}`.
+
+Every counterterm of the triangle forest is independent of the triangle mass,
+so in the doublet difference `F(m_t) - F(m_b)` the local and integrated
+counterterms cancel point by point: that difference is independent of the UV
+mass at every phase-space point. The singlet pole lies in the overall node of
+the vertex; the node of the vertex given its triangle vanishes, because the
+integrated triangle counterterm reinserted into the vertex cancels its local
+triangle counterterm exactly.
 
 For an admitted subgraph the analytic addback runs Idenso's BMHV algebra with
 full dimension `d` and hatted dimension `dh`. The open Lorentz ports are barred

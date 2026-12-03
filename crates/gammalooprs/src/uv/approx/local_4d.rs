@@ -37,7 +37,7 @@ use crate::{
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, integrated::IntegratedCts},
-        lorentz::LorentzCtx,
+        lorentz::{LorentzCtx, distribute_levi_civita_vectors},
         marker::{UvMarker, UvOperation},
         uv_graph::UVE,
     },
@@ -2515,6 +2515,10 @@ fn t<S: super::ForestNodeLike>(
         current.lmb(),
         integrand.expression(),
     ))?;
+    // A closed chiral trace leaves Levi-Civita tensors of rescaled momenta,
+    // which the series in t cannot reach until they are distributed.
+    let rescaled =
+        rescaled.with_checked_expression(distribute_levi_civita_vectors(rescaled.expression()))?;
     debug_tags!(#uv,#integrated,#rescaled;log.res = rescaled.expression(), n_loops=%n_loops,"Rescaled expanded");
 
     let series = rescaled
