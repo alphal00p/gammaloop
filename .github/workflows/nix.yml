@@ -4,6 +4,27 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'CONTRIBUTING.typ'
+      - 'README.md'
+      - 'LICENSE*'
+      - 'docs/architecture/**'
+      - 'docs/assets/**'
+      - 'docs/data/**'
+      - 'docs/portal/**'
+      - 'docs/portal.toml'
+      - 'docs/products/**'
+      - 'docs/validation/**'
+      - 'docs/developers.toml'
+      - 'docs/documentation-cell-checks.json'
+      - 'docs/documentation-cells.toml'
+      - 'docs/examples.toml'
+      - 'docs/legacy-prose.toml'
+      - 'docs/README.md'
+      - 'docs/talks.toml'
+      - 'docs/api/generated/**'
+      - 'docs/api/python/README.md'
   workflow_dispatch:
 
 permissions:

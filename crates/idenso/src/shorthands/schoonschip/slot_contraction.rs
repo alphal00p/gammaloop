@@ -1,16 +1,27 @@
 //! Contract a metric or tagged vector by replacing one compatible tensor slot.
 
 mod components;
+use super::SchoonschipWithSettings;
 pub(crate) use components::{FactorizedContraction, ReductionStatus};
 
+use crate::tensor::composition;
+use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
+use crate::tensor::planning::PlanningNetwork;
+use crate::tensor::simplification::observation::DomainObservations;
+use crate::tensor::{SymbolicTensor, TensorProofs};
 use spenso::network::library::function_lib::INBUILTS;
 use spenso::network::library::symbolic::ETS;
-use spenso::network::parsing::ParseState;
+use spenso::network::parsing::{LeafInterfaceCache, ParseState};
 use spenso::network::tags::{SPENSO_TAG, SpensoTags};
 use spenso::shadowing;
 use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, RepName};
-use spenso::structure::slot::{SlotMatch, SlotMatcher};
+use spenso::structure::slot::{IsAbstractSlot, SlotMatch, SlotMatcher};
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use std::mem;
+use std::sync::Arc;
 use symbolica::atom::representation::{FunView, MulView};
 use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol};
 
@@ -65,21 +76,125 @@ struct ContractionRole {
     partner: bool,
 }
 
+#[derive(Clone)]
+struct PlannedScope {
+    graph: Arc<PlanningNetwork<Atom>>,
+    // A selected or unadmitted scope may have no exact root among its graph's facts.
+    fallback_root: Option<Atom>,
+}
+
+impl PlannedScope {
+    fn matches(&self, source: AtomView<'_>) -> bool {
+        match &self.fallback_root {
+            Some(root) => root.as_view() == source,
+            None => self
+                .graph
+                .admission
+                .as_ref()
+                .is_some_and(|facts| facts.owns_expression(source)),
+        }
+    }
+}
+
+/// Construction witnesses emitted during one `SlotContraction` pass.
+///
+/// Per-leaf port witnesses coalesce into `leaves`, while composite rewrites
+/// retain full `TensorProofs` in `subtrees`. Lookup checks `leaves` before
+/// reverse-chronological `subtrees` and the admitted source; publication
+/// projects only entries whose exact expression bytes survive in the output.
+#[derive(Clone, Default)]
+pub(super) struct GeneratedFacts {
+    leaves: TensorProofs,
+    has_leaves: bool,
+    subtrees: Vec<TensorProofs>,
+}
+
+impl GeneratedFacts {
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn retain_leaf_ports(
+        &mut self,
+        expression: AtomView<'_>,
+        ports: Vec<Atom>,
+    ) -> Result<(), TensorInferenceError> {
+        if self.has_leaves
+            && matches!(expression, AtomView::Fun(_))
+            && self
+                .leaves
+                .leaf_interfaces
+                .with_fact(expression, |positive, existing| {
+                    positive && existing.eq(ports.iter().map(Atom::as_view))
+                })
+                == Some(true)
+        {
+            return Ok(());
+        }
+        self.leaves.retain_leaf_ports(expression, ports)?;
+        self.has_leaves = true;
+        Ok(())
+    }
+
+    pub(super) fn push_proofs(&mut self, proofs: TensorProofs) {
+        self.subtrees.push(proofs);
+    }
+
+    fn leaf_fact(
+        &self,
+        expression: AtomView<'_>,
+        source: Option<&TensorProofs>,
+    ) -> Option<(bool, Vec<Atom>)> {
+        if self.has_leaves
+            && let Some(fact) = self.leaves.leaf_interfaces.fact(expression)
+        {
+            return Some(fact);
+        }
+        self.subtrees
+            .iter()
+            .rev()
+            .chain(source)
+            .find_map(|proofs| proofs.leaf_interfaces.fact(expression))
+    }
+
+    fn leaf_caches(&self) -> impl Iterator<Item = LeafInterfaceCache> + '_ {
+        self.leaves
+            .leaf_interfaces
+            .read_cache()
+            .filter(|_| self.has_leaves)
+            .into_iter()
+            .chain(
+                self.subtrees
+                    .iter()
+                    .filter_map(|proofs| proofs.leaf_interfaces.read_cache()),
+            )
+    }
+
+    fn into_sources(mut self) -> Vec<TensorProofs> {
+        if self.has_leaves {
+            self.subtrees.insert(0, self.leaves);
+        }
+        self.subtrees
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct SlotContraction {
     metric: Symbol,
     metrics: bool,
     expand: bool,
+    expand_scalars: bool,
+    dot_notation: bool,
     representations: Option<Vec<LibraryRep>>,
-    observations:
-        Option<std::sync::Arc<crate::tensor::simplification::observation::DomainObservations>>,
-    graph: Option<(
-        Atom,
-        std::sync::Arc<
-            crate::tensor::SymbolicNet<spenso::structure::abstract_index::AbstractIndex>,
-        >,
-    )>,
-    interfaces: Option<spenso::network::parsing::LeafInterfaceCache>,
-    indices: std::cell::OnceCell<ParseState<AbstractIndex>>,
+    observations: Option<Arc<DomainObservations>>,
+    graph: Option<PlannedScope>,
+    interfaces: Option<LeafInterfaceCache>,
+    source_interfaces: OnceCell<Option<LeafInterfaceCache>>,
+    proofs: Option<TensorProofs>,
+    // Per-operation construction witnesses. Publication drains and filters
+    // these records; input proof owners are never mutated with output syntax.
+    generated: RefCell<GeneratedFacts>,
+    indices: OnceCell<ParseState<AbstractIndex>>,
     tags: &'static SpensoTags,
     projectors: [Symbol; 2],
 }
@@ -90,10 +205,15 @@ impl SlotContraction {
             metric: ETS.metric,
             metrics: true,
             expand: true,
+            expand_scalars: false,
+            dot_notation: false,
             representations: None,
             observations: None,
+            proofs: None,
+            generated: RefCell::default(),
             graph: None,
             interfaces: None,
+            source_interfaces: OnceCell::new(),
             indices: Default::default(),
             tags: &SPENSO_TAG,
             projectors: [*shadowing::CYCLIC, *shadowing::SYM],
@@ -108,14 +228,67 @@ impl SlotContraction {
         }
     }
 
-    pub(crate) fn observed(
-        mut self,
-        observations: &std::sync::Arc<
-            crate::tensor::simplification::observation::DomainObservations,
-        >,
-    ) -> Self {
-        self.observations = Some(std::sync::Arc::clone(observations));
+    pub(crate) fn observed(mut self, observations: &Arc<DomainObservations>) -> Self {
+        self.observations = Some(Arc::clone(observations));
         self
+    }
+
+    /// Carry admitted regional boundaries and construction history into every
+    /// local contraction; emitted factors never need another admission pass.
+    pub(crate) fn admitted(mut self, source: &SymbolicTensor<PartialStructure>) -> Self {
+        self.generated.get_mut().clear();
+        self.graph = None;
+        self.interfaces = None;
+        self.source_interfaces = OnceCell::new();
+        self.proofs = Some(source.proofs.clone());
+        self.observed(source.reduction_observations())
+    }
+
+    pub(crate) fn normalization_matcher(&self) -> SlotMatcher {
+        if self.proofs.is_none() && self.interfaces.is_none() {
+            return SlotMatcher::default();
+        }
+        let source = self
+            .source_interfaces
+            .get_or_init(|| {
+                self.interfaces.clone().or_else(|| {
+                    self.proofs
+                        .as_ref()
+                        .and_then(|proofs| proofs.leaf_interfaces.read_cache())
+                })
+            })
+            .clone();
+        let generated = self.generated.borrow();
+        SlotMatcher::with_leaf_interfaces(source.into_iter().chain(generated.leaf_caches()))
+    }
+
+    fn take_generated(
+        &self,
+        expression: AtomView<'_>,
+        interface: PartialStructure,
+    ) -> TensorProofs {
+        let generated = self.generated.take().into_sources();
+        let mut proofs = self.proofs.clone().unwrap_or_default();
+        if generated.is_empty() && proofs.owns_published_interface(expression, &interface) {
+            return proofs;
+        }
+        proofs.publish_interfaces(expression, interface, generated.iter());
+        proofs
+    }
+
+    /// Publish an ordered rewrite using its source boundary and generated leaves.
+    pub(crate) fn finish_tensor(
+        &self,
+        source: &SymbolicTensor<PartialStructure>,
+        expression: Atom,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        let generated = self.generated.take().into_sources();
+        let proofs = self.proofs.as_ref().ok_or_else(|| {
+            TensorInferenceError::invalid("slot contraction requires an admitted source")
+        })?;
+        source
+            .borrowed_with_proofs(proofs)
+            .with_generated_expression("slot contraction", expression, &generated)
     }
 
     pub(crate) fn expanding(mut self, expand: bool) -> Self {
@@ -123,15 +296,35 @@ impl SlotContraction {
         self
     }
 
+    /// Expand small composite scalar spectators over their base variables
+    /// inside factorized frontiers (see `ContractSettings::expand_scalar_spectators`).
+    pub(crate) fn expanding_scalars(mut self, expand: bool) -> Self {
+        self.expand_scalars = expand;
+        self
+    }
+
+    /// Emit closed scalar products of factorized frontiers in dot notation
+    /// (see `ContractSettings::dot_notation`).
+    pub(crate) fn emitting_dots(mut self, dots: bool) -> Self {
+        self.dot_notation = dots;
+        self
+    }
+
     pub(crate) fn planned(
         mut self,
-        source: Atom,
-        graph: std::sync::Arc<
-            crate::tensor::SymbolicNet<spenso::structure::abstract_index::AbstractIndex>,
-        >,
-        interfaces: Option<spenso::network::parsing::LeafInterfaceCache>,
+        source: AtomView<'_>,
+        graph: Arc<PlanningNetwork<Atom>>,
+        interfaces: Option<LeafInterfaceCache>,
     ) -> Self {
-        self.graph = Some((source, graph));
+        let owns_root = graph
+            .admission
+            .as_ref()
+            .is_some_and(|facts| facts.owns_expression(source));
+        self.graph = Some(PlannedScope {
+            graph,
+            fallback_root: (!owns_root).then(|| source.to_owned()),
+        });
+        self.source_interfaces = OnceCell::new();
         self.interfaces = interfaces;
         self
     }
@@ -196,7 +389,7 @@ impl SlotContraction {
             let mut root = true;
             let mut found = false;
             current.visitor(&mut |atom| {
-                let is_root = std::mem::replace(&mut root, false);
+                let is_root = mem::replace(&mut root, false);
                 if found {
                     return false;
                 }
@@ -240,6 +433,112 @@ impl SlotContraction {
             }
             current = next;
         }
+    }
+
+    /// Finish scalar metadata in its original tensor constructor. The written
+    /// port positions survive this local rewrite even when its enclosing leaf
+    /// acquires a new key. User-normalized terms retain their ordered schedule.
+    fn contract_leaf_metadata<'a>(
+        &self,
+        view: AtomView<'a>,
+        rewrite: &SchoonschipWithSettings<'_>,
+    ) -> AtomOrView<'a> {
+        let Some(proofs) = &self.proofs else {
+            return AtomOrView::View(view);
+        };
+        if !self
+            .observations
+            .as_ref()
+            .is_some_and(|facts| facts.candidates.intrinsic)
+        {
+            return AtomOrView::View(view);
+        }
+        let mut matcher = SlotMatcher::default();
+        let mut has_work = false;
+        view.visitor(&mut |node| {
+            if has_work {
+                return false;
+            }
+            let AtomView::Fun(function) = node else {
+                return true;
+            };
+            if !matches!(matcher.classify(node), SlotMatch::Other) {
+                return false;
+            }
+            if function.get_symbol().has_tag(&self.tags.tensor)
+                && !function.get_symbol().has_tag(&self.tags.rank1)
+                && proofs
+                    .leaf_interfaces
+                    .with_fact(node, |tensorial, ports| {
+                        tensorial
+                            && function.iter().any(|argument| {
+                                !matches!(argument, AtomView::Num(_) | AtomView::Var(_))
+                                    && !ports.clone().any(|port| port == argument)
+                                    && InterfaceInference::has_structured_syntax(argument)
+                            })
+                    })
+                    .unwrap_or(false)
+            {
+                has_work = true;
+                return false;
+            }
+            true
+        });
+        if !has_work {
+            return AtomOrView::View(view);
+        }
+        AtomOrView::Atom(view.replace_map(|node, _, out| {
+            let AtomView::Fun(function) = node else {
+                return;
+            };
+            if !matches!(matcher.classify(node), SlotMatch::Other) {
+                out.set_from_view(&node);
+                return;
+            }
+            if !function.get_symbol().has_tag(&self.tags.tensor)
+                || function.get_symbol().has_tag(&self.tags.rank1)
+            {
+                return;
+            }
+            let Some((true, ports)) = proofs.leaf_interfaces.fact(node) else {
+                return;
+            };
+            let mut changed = false;
+            let arguments = function
+                .iter()
+                .map(|argument| {
+                    if !matches!(argument, AtomView::Num(_) | AtomView::Var(_))
+                        && !ports.iter().any(|port| port.as_view() == argument)
+                        && InterfaceInference::has_structured_syntax(argument)
+                    {
+                        let updated = rewrite.run_observed::<0>(argument, None, self);
+                        changed |= updated.as_view() != argument;
+                        updated
+                    } else {
+                        argument.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>();
+            if !changed {
+                return;
+            }
+            let result = FunctionBuilder::new(function.get_symbol())
+                .add_args(&arguments)
+                .finish();
+            let supplied = arguments.iter().map(Atom::as_view).collect::<Vec<_>>();
+            if let Some((target, ports)) = TensorProofs::raw_ports_after_argument_permutation(
+                &supplied,
+                result.as_view(),
+                &ports,
+            ) && target.get_symbol() == function.get_symbol()
+            {
+                let _ = self
+                    .generated
+                    .borrow_mut()
+                    .retain_leaf_ports(target.as_view(), ports);
+            }
+            **out = result;
+        }))
     }
 
     /// A flat product of explicit ports needs only slot substitution. Sums,
@@ -347,13 +646,9 @@ impl SlotContraction {
     /// Reuse the positional interface rewriter: no dummy indices or distribution
     /// are needed, and callbacks retain their normal handling.
     pub(crate) fn contract_inner_products(&self, source: AtomView<'_>) -> Atom {
-        use crate::tensor::{
-            SymbolicTensor, composition::rewrite_interface_ports, inference::InterfaceInference,
-        };
-        use spenso::structure::{
-            partial::{PartialIndex, PartialStructureExt},
-            slot::IsAbstractSlot,
-        };
+        if !source.contains_symbol(self.tags.dot) {
+            return source.to_owned();
+        }
         let mut slots = SlotMatcher::default();
         source.replace_map(|value, _, output| {
             let AtomView::Fun(dot) = value else { return };
@@ -367,16 +662,18 @@ impl SlotContraction {
                 let Some(port) = slots.vector_argument(vector_function) else { continue };
                 let Ok(representation) = slots.parse_representation::<LibraryRep>(port) else { continue };
                 if !self.permits(representation.rep) { continue }
-                let Ok(interface) = InterfaceInference::replacement_interface(operand) else { continue };
+                let Some(proofs) = self.proofs.as_ref() else { continue };
+                let Some(interface) = proofs.admitted_interface(operand) else { continue };
                 let ports = interface.logical_slots();
                 let [target] = ports.as_slice() else { continue };
                 if matches!(target.aind, PartialIndex::Explicit(_)) || !target.rep().matches(&representation) { continue }
-                let Ok(operand) = SymbolicTensor::from_declared_parts(operand.to_owned(), interface) else { continue };
-                if let Ok(result) = rewrite_interface_ports(
+                let Some(operand) = proofs.region_with_interface(operand, interface) else { continue };
+                if let Ok((result, produced)) = composition::rewrite_interface_parts(
                     &operand,
-                    &std::collections::HashMap::from([(0, vector.to_owned())]),
+                    &HashMap::from([(0, vector.to_owned())]),
                     Some(self.dummy_state()),
                 ) {
+                    self.generated.borrow_mut().push_proofs(produced);
                     **output = result;
                     return;
                 }
@@ -856,15 +1153,60 @@ impl SlotContraction {
     }
 
     fn replace_argument(&self, function: FunView<'_>, position: usize, replacement: Atom) -> Atom {
-        let mut result = FunctionBuilder::new(function.get_symbol());
-        for (i, argument) in function.iter().enumerate() {
-            result = result.add_arg(if i == position {
-                replacement.as_view()
-            } else {
-                argument
-            });
+        let arguments = function
+            .iter()
+            .enumerate()
+            .map(|(i, argument)| {
+                if i == position {
+                    replacement.as_view()
+                } else {
+                    argument
+                }
+            })
+            .collect::<Vec<_>>();
+        let result = FunctionBuilder::new(function.get_symbol())
+            .add_args(&arguments)
+            .finish();
+        if !result.is_zero() {
+            let mut generated = self.generated.borrow_mut();
+            let previous = generated.leaf_fact(function.as_view(), self.proofs.as_ref());
+            if let Some((true, mut ports)) = previous {
+                let original = function
+                    .iter()
+                    .nth(position)
+                    .expect("the replaced argument exists");
+                if let Some(port) = ports.iter().position(|port| port.as_view() == original) {
+                    let compact = match replacement.as_view() {
+                        AtomView::Fun(vector) if vector.get_symbol().has_tag(&self.tags.rank1) => {
+                            let mut matcher = SlotMatcher::default();
+                            matcher.vector_argument(vector).filter(|&port| {
+                                matcher.parse_representation::<LibraryRep>(port).is_ok()
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(compact) = compact {
+                        let _ = ports.remove(port);
+                        generated
+                            .retain_leaf_ports(replacement.as_view(), vec![compact.to_owned()])
+                            .expect("a compact vector retains its constructor port");
+                    } else {
+                        ports[port] = replacement.clone();
+                    }
+                    if let Some((target, ports)) =
+                        TensorProofs::raw_ports_after_argument_permutation(
+                            &arguments,
+                            result.as_view(),
+                            &ports,
+                        )
+                        && target.get_symbol() == function.get_symbol()
+                    {
+                        let _ = generated.retain_leaf_ports(target.as_view(), ports);
+                    }
+                }
+            }
         }
-        result.finish()
+        result
     }
 }
 
@@ -872,6 +1214,9 @@ impl SlotContraction {
 mod tests {
     use super::*;
     use crate::shorthands::schoonschip::{Schoonschip, SchoonschipSettings};
+    use spenso::mink;
+    use spenso::structure::representation::Minkowski;
+    use symbolica::{function, symbol};
 
     fn initialize_vectors() {
         crate::representations::initialize();
@@ -1791,5 +2136,92 @@ mod tests {
             )
         );
         assert!(SymbolicTensor::infer_indexed(wrong_dimension).is_err());
+    }
+
+    #[test]
+    fn ordered_contraction_coalesces_generated_leaf_witnesses_across_terms() {
+        initialize_vectors();
+        let denom = symbol!("spenso::slot_contraction_denom"; Scalar);
+        let p = SPENSO_TAG.rank_one_tensor_symbol("spenso::slot_contraction_p");
+        let q = SPENSO_TAG.rank_one_tensor_symbol("spenso::slot_contraction_q");
+        let terms = (0..128)
+            .map(|k| {
+                let a = mink!(4, 980_000 + 2 * k);
+                let b = mink!(4, 980_001 + 2 * k);
+                ETS.metric(&a, &b)
+                    * function!(p, k % 4, &a)
+                    * function!(q, k % 3, &b)
+                    * function!(denom, k).pow(-2)
+            })
+            .collect::<Vec<_>>();
+        let sum = SymbolicTensor::infer(Atom::add_many(terms)).unwrap();
+        let contractor = SlotContraction::new().admitted(&sum);
+        let rewritten = contractor.contract_ordered(
+            sum.expression().as_view(),
+            true,
+            Some(&sum.reduction_observations().candidates),
+        );
+        {
+            let generated = contractor.generated.borrow();
+            assert!(generated.has_leaves);
+            assert!(generated.subtrees.is_empty());
+            assert_eq!(generated.leaf_caches().count(), 1);
+            let cache = generated.leaves.leaf_interfaces.read_cache().unwrap();
+            // Four p owners + three q owners + twelve p.q pairings + 128 intermediate q(b)/p(b)
+            // slots stay bounded by distinct leaves, rather than one table per replacement.
+            assert!(cache.lock().unwrap().len() <= 200);
+        }
+        let finished = contractor.finish_tensor(&sum, rewritten).unwrap();
+        assert!(finished.is_scalar());
+        assert!(finished.to_dots().unwrap().is_scalar());
+    }
+
+    #[test]
+    fn admitted_matcher_without_leaf_cache_keeps_untagged_coefficients_scalar() {
+        initialize_vectors();
+        let p = SPENSO_TAG.rank_one_tensor_symbol("spenso::slot_contraction_p");
+        let q = SPENSO_TAG.rank_one_tensor_symbol("spenso::slot_contraction_q");
+        let untagged = symbol!("spenso::slot_contraction_untagged_coeff");
+        let rep = Minkowski {}.new_rep(4).to_symbolic([]);
+        let coeff = function!(untagged, mink!(4, 981_000));
+        let left_vec = function!(p, &rep);
+        let right_vec = function!(q, &rep);
+        let weighted_dot = function!(SPENSO_TAG.dot, &coeff * &left_vec, &right_vec);
+        let plain_dot = function!(SPENSO_TAG.dot, &left_vec, &right_vec);
+        let plain_metric = ETS.metric(&left_vec, &right_vec);
+        let input = &weighted_dot + function!(p, &right_vec);
+        let admitted = SymbolicTensor::from_validated_parts(
+            input.clone(),
+            PartialStructure::from_logical_slots([]),
+            Arc::default(),
+        );
+        let contractor = SlotContraction::new().admitted(&admitted);
+        assert!(admitted.proofs.leaf_interfaces.read_cache().is_none());
+
+        let factors = [coeff.as_view(), left_vec.as_view()];
+        assert!(
+            contractor
+                .normalization_matcher()
+                .compact_vector_sequence::<AbstractIndex>(factors.into_iter().enumerate(), false)
+                .is_some()
+        );
+        assert!(
+            SlotMatcher::default()
+                .compact_vector_sequence::<AbstractIndex>(factors.into_iter().enumerate(), false)
+                .is_none()
+        );
+        assert_eq!(input.normalize_dots(), &weighted_dot + &plain_metric);
+        assert_eq!(
+            contractor.contract_ordered(
+                admitted.expression().as_view(),
+                true,
+                Some(&admitted.reduction_observations().candidates),
+            ),
+            &coeff * &plain_dot + &plain_metric,
+        );
+        assert!(admitted.proofs.leaf_interfaces.read_cache().is_none());
+        let generated = contractor.generated.borrow();
+        assert!(!generated.has_leaves);
+        assert!(generated.subtrees.is_empty());
     }
 }

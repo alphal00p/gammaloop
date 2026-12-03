@@ -1,0 +1,21 @@
+digraph epem_a_ttx_double_triangle {
+  // NLO e+ e- -> gamma* -> t t~ (g) forward-scattering double triangle. The cuts {3, 6},
+  // {4, 6, 7} or {3, 5, 7}, and {4, 5} are the t t~ (left), t t~ g and t t~ (right) cuts.
+  final_state = "t,t~|t,t~,g";
+
+  exte0 [style=invis];
+  exte0 -> beam_left:0 [id=0 dir=back is_cut="16" particle="e+"];
+  exte1 [style=invis];
+  exte1 -> beam_left:1 [id=1 is_cut="17" particle="e-"];
+  beam_left:2 -> photon_left:3 [id=2 dir=none particle="a"];
+  photon_left:4 -> gluon_upper:5 [id=3 particle="t"];
+  gluon_upper:6 -> photon_right:7 [id=4 particle="t"];
+  photon_right:8 -> gluon_lower:9 [id=5 particle="t"];
+  gluon_lower:10 -> photon_left:11 [id=6 particle="t" lmb_id=1];
+  gluon_lower:12 -> gluon_upper:13 [id=7 dir=none particle="g" lmb_id=0];
+  photon_right:14 -> beam_right:15 [id=8 dir=none particle="a"];
+  exte9 [style=invis];
+  beam_right:16 -> exte9 [id=9 dir=back is_cut="16" particle="e+"];
+  exte10 [style=invis];
+  beam_right:17 -> exte10 [id=10 is_cut="17" particle="e-"];
+}

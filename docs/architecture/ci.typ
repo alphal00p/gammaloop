@@ -40,12 +40,13 @@ for the command, and cleans up afterward. Nix evaluation and
 build subprocesses receive an environment without `SYMBOLICA_LICENSE` or
 `SYMBOLICA_LICENSE_SIGNED`.
 
-Use `just test CRATE [NEXTEST_ARGS...]` for an individual workspace crate,
+Use `just test CRATE[,CRATE...] [NEXTEST_ARGS...]` for one or more workspace crates,
 including libraries outside GammaLoop's core. `just test-all` and `just test-ci`
 retain whole-workspace selection. For example:
 
 ```sh
 just test spenso
+just test idenso,feynkit-graph,feynkit-generator
 just test linnest -E 'test(layout)'
 just test gammaloop-integration-tests --test test_runs
 ```
@@ -97,7 +98,7 @@ directories: a nonempty `SYMBOLICA_LICENSE`, then `SYMBOLICA_LICENSE_SIGNED`,
 then the caller's `${XDG_CONFIG_HOME:-$HOME/.config}/symbolica/license`.
 The staged source is removed on exit, including generated failure state;
 reports copied to the requested destination remain available.
-`just test-nix CRATE` remains an explicit Nix-only command;
+`just test-nix CRATE[,CRATE...]` remains an explicit Nix-only command;
 `just test-nix-all` selects the full CI aggregate.
 
 The same runners are available as
@@ -507,11 +508,11 @@ and browser painting fall outside the cell timer. For the streaming layout
 example, the cell timer ends when it starts the background animation.
 
 The runner alternates baseline and candidate for five pairs. A slowdown must
-exceed *both 20% and 50 ms* and meet the paired gate's noise and agreement
+exceed *both 20% and 150 ms* and meet the paired gate's `v2` directional noise and agreement
 checks. A suspected regression or noisy measurement triggers five independent
 confirmation pairs for that notebook. A regression must reproduce in both
-batches. When one batch passes and the other is noisy, the combined samples
-must also pass. Confirmed regressions and unresolved comparisons block readiness.
+batches. When one batch passes and the other is noisy, the combined ten-pair samples
+must also pass (with `sqrt(5 / n)` margin scaling). Confirmed regressions and unresolved comparisons block readiness.
 Cells without a counterpart are listed as added or removed. A baseline that
 predates the combined native notebook host gets an explicit baseline-unavailable
 result after the candidate examples have executed successfully.
@@ -675,7 +676,9 @@ excludes CLI initialization, import and state saving. Probe cases also gate
 each evaluator's construction duration from the existing structured milestones,
 summed across the graph's complete evaluator stacks. Missing, duplicate or
 unfinished stages invalidate the measurement. Whole-generation peak RAM is
-gated separately; it is not attributed to individual evaluator modes.
+gated separately from Hyperfine's exact kernel `memory_peak_resident` export;
+it is not attributed to individual evaluator modes, while the CLI's polled
+`generation_summary.json` sample is retained only as auxiliary metadata.
 Runtime measures the existing `bench` command at four distinct fixed points
 for the original cases, and two points for each evaluator or thermal probe,
 with caching disabled and evaluator compilation disabled. Each point is

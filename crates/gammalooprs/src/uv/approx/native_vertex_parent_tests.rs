@@ -21,7 +21,9 @@ use idenso::{
     dirac::{AGS, GammaSimplifySettings},
     representations::Bispinor,
 };
-use spenso::network::parsing::{ParseSettings, SchoonschipExpansionMode, ShorthandParsing};
+use spenso::network::parsing::{
+    ParseSettings, ParseState, SchoonschipExpansionMode, ShorthandParsing,
+};
 use spenso::network::{library::symbolic::ETS, tags::SPENSO_TAG};
 use spenso::structure::{
     TensorStructure,
@@ -30,6 +32,8 @@ use spenso::structure::{
     representation::{LibraryRep, Minkowski, RepName},
     slot::{IsAbstractSlot, Slot, SlotMatcher},
 };
+use std::collections::HashSet;
+use symbolica::atom::representation::FunView;
 
 #[test]
 fn native_logarithmic_vertex_prefixes_preserve_parent_mass_projection() -> Result<()> {
@@ -591,11 +595,84 @@ impl QcdMassReference {
         };
         let ordinary_tensor = embedded_tensor.simplify_algebra(&algebra)?.to_dots()?;
         let ordinary = cooking.uncook(ordinary_tensor.expression().as_view());
+        // A common-start or common-end join can traverse an open self-dual
+        // bispinor chain in either direction depending on endpoint symbol
+        // order. Orient whole chains whose non-temporal gamma factors are all
+        // reversed before normalizing the embedded temporal matrix's endpoints.
+        let is_placeholder = |arg: AtomView<'_>, symbol| matches!(arg, AtomView::Var(var) if var.get_symbol() == symbol);
+        let transpose_open_bispinor_chain = |chain: FunView<'_>| {
+            if chain.get_symbol() != SPENSO_TAG.chain || chain.get_nargs() < 3 {
+                return None;
+            }
+            let mut slots = SlotMatcher::default();
+            let start = chain.get(0);
+            let end = chain.get(1);
+            if start == end
+                || slots.parse::<Bispinor, Aind>(start).is_err()
+                || slots.parse::<Bispinor, Aind>(end).is_err()
+            {
+                return None;
+            }
+            let state = ParseState::<Aind>::default();
+            let mut transposed = FunctionBuilder::new(SPENSO_TAG.chain)
+                .add_arg(end)
+                .add_arg(start);
+            for factor in chain.iter().skip(2).collect::<Vec<_>>().into_iter().rev() {
+                transposed = transposed.add_arg(state.transpose_chain_factor(factor));
+            }
+            Some(transposed.finish())
+        };
+        let mut reversed_chains = HashSet::new();
+        let oriented = ordinary.replace_map(|view, _, output| {
+            let AtomView::Fun(chain) = view else {
+                return;
+            };
+            let Some(transposed) = transpose_open_bispinor_chain(chain) else {
+                return;
+            };
+            let mut reversed_non_temporal = 0;
+            for factor in chain.iter().skip(2) {
+                let AtomView::Fun(matrix) = factor else {
+                    return;
+                };
+                if matrix.get_symbol() == AGS.gamma0 && matrix.get_nargs() == 2 {
+                    continue;
+                }
+                if matrix.get_symbol() != AGS.gamma || matrix.get_nargs() != 3 {
+                    return;
+                }
+                if matrix.get(2) == vectors[0].as_view() {
+                    continue;
+                }
+                if is_placeholder(matrix.get(0), SPENSO_TAG.chain_out)
+                    && is_placeholder(matrix.get(1), SPENSO_TAG.chain_in)
+                {
+                    reversed_non_temporal += 1;
+                } else {
+                    return;
+                }
+            }
+            if reversed_non_temporal > 0 {
+                reversed_chains.insert(transposed.clone());
+                **output = transposed;
+            }
+        });
+        if !reversed_chains.is_empty() {
+            let round_trip = oriented.replace_map(|view, _, output| {
+                if let AtomView::Fun(chain) = view
+                    && reversed_chains.contains(view.get_data())
+                    && let Some(original_chain) = transpose_open_bispinor_chain(chain)
+                {
+                    **output = original_chain;
+                }
+            });
+            assert_eq!(round_trip, ordinary);
+        }
         // Chain traversal may transpose the embedded temporal matrix. Only
         // E0 inherits the native gamma0 endpoint symmetry; no generic gamma
         // or internal momentum is made symmetric by this certificate.
         let mut temporal_transposes = 0;
-        let ordered = ordinary.replace_map(|view, _, output| {
+        let ordered = oriented.replace_map(|view, _, output| {
             if let AtomView::Fun(value) = view
                 && value.get_symbol() == AGS.gamma
                 && value.get_nargs() == 3
@@ -613,7 +690,7 @@ impl QcdMassReference {
                 }
             }
         });
-        assert_eq!(reverse(&ordered), reverse(&ordinary));
+        assert_eq!(reverse(&ordered), reverse(&oriented));
         assert_eq!(momentum_leaves(&ordered), momentum_leaves(&ordinary));
         let completed_tensor = ordinary_tensor
             .with_checked_expression(cooking.try_cook(ordered.as_view())?)?

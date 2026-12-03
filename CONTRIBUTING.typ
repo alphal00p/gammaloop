@@ -596,9 +596,13 @@ validation performed and any checks that could not be completed.
   `cargo nextest self update`.
 - Rust integration tests live in `tests/` with shared fixtures in
   `tests/resources/`.
-- Use `just test CRATE [NEXTEST_ARGS...]`, for example `just test spenso` or
-  `just test gammaloop-integration-tests --test test_runs`.
-  Compilation uses the shared build profile (default `ci-optim`);
+- Use `just test CRATE [NEXTEST_ARGS...]` for one crate or a comma-separated
+  crate list, for example `just test spenso`,
+  `just test idenso,feynkit-graph,feynkit-generator`, or
+  `just test gammaloop-integration-tests --test test_runs` (additional
+  `-p CRATE` flags are also accepted). Prefer one multi-crate invocation over
+  back-to-back per-crate runs so Cargo plans and executes the selected suites in
+  one pass. Compilation uses the shared build profile (default `ci-optim`);
   `--cargo-profile` selects a Cargo profile and `--profile` selects a Nextest
   runtime profile.
 - With `backend=nix`, tests reuse per-crate CI archives selected and validated
@@ -1582,6 +1586,20 @@ session in a process, and part of the serialized data model.
   coefficients, rename internal dummy indices, or return zero; they must never
   add, remove, rename or re-represent a free index. Idenso relies on this contract
   to carry admitted metadata without re-reading payloads.
+- Tensor interfaces are authoritative after admission. Built-in identities,
+  scalar algebra, routing and projections must retain or explicitly transform
+  that metadata; they must not call checked admission on their own outputs.
+  Carry subexpression interfaces with their owning tensors through decomposition
+  and recomposition. New tensor constructors derive their interfaces from their
+  typed inputs. Full interface inference belongs at raw-input and unknown user
+  transformation boundaries, including user-supplied replacement expressions.
+  Independent re-inference is permitted in debug assertions, and its results
+  must never supply production metadata. Operations allocating or renaming dummy
+  indices must also update conservative index history; occurrence accounting
+  does not authorize re-inferring the free interface. Without a retained
+  raw-port fact, admitted parsing and regional lookup read direct non-self-loop
+  tensor constructors from their written arguments, while retained facts take
+  precedence for declared orders and self-loops.
 
 ==== Notation and display
 

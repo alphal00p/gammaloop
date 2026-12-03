@@ -1,4 +1,4 @@
-//! Private native overlapping-forest consumers; public admission remains guarded.
+//! Native overlapping OS-over-MUV forests admitted on the projected-4D route.
 use super::*;
 use crate::{
     graph::feynman_graph::FeynmanGraph,
@@ -79,12 +79,23 @@ impl QcdMassReference {
         assert_eq!(cuts.cuts.len(), 1);
         let cut = cuts.cuts[0].clone();
         assert!(cut.union.is_empty());
-        let rejection = validate_local_counterterm_schemes(&graph, &cuts, &settings.uv)
-            .expect_err("public OS-over-MUV admission remains a separate guarded boundary");
+        // The projected route admits an OS parent over its completed MUV
+        // vertex children; direct 3D replay has no MUV prefix and rejects it.
+        assert!(validate_local_counterterm_schemes(
+            &graph,
+            &cuts,
+            &settings.uv
+        )?);
+        let direct = UVgenerationSettings {
+            local_uv_cts_from_expanded_4d_integrands: false,
+            ..settings.uv.clone()
+        };
+        let rejection = validate_local_counterterm_schemes(&graph, &cuts, &direct)
+            .expect_err("direct 3D OS replay has no MUV child prefix");
         assert!(
             rejection
                 .to_string()
-                .contains("unsupported nested or disconnected scheme policy")
+                .contains("direct 3D OS replay has no MUV child prefix")
         );
         let wood = Wood::new(cuts, &graph, &model, &settings)?;
         assert_eq!(wood.vakint_settings.number_of_terms_in_epsilon_expansion, 3);
@@ -145,7 +156,7 @@ impl QcdMassReference {
         debug_tags!(#uv, #local, #four_d, #inspect;
             stage = "native_qg_private_projected_wood_inventory",
             source = source_name, generate_integrated,
-            file.histories = ?histories, public_guard_rejected = true,
+            file.histories = ?histories, projected_guard_admitted = true,
             "The existing classified wood owns all six overlapping-source histories"
         );
 
@@ -375,7 +386,7 @@ impl QcdMassReference {
         debug_tags!(#uv, #local, #four_d, #inspect;
             stage = "native_qg_private_projected_wood_complete",
             source = source_name, operations = 6, generate_integrated,
-            public_admission_changed = false,
+            projected_public_admission = true,
             numerical_evaluation_performed = false,
             file.roots = ?integrands.iter().collect::<Vec<_>>(),
             file.numerator_definitions = ?integrands.numerators(),

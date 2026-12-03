@@ -1417,6 +1417,100 @@ contains the complete $-(U_1+O-U_1 O)[X_("completed")]$. The specialized IR
 parent policy below has a separate certificate; neither policy follows solely
 from the child's prescription.
 
+== Projected mixed OS woods
+<projected-mixed-os-woods>
+
+The projected local-4D route admits the mixed OS histories below; both direct
+3D representations reject them with a typed reason. Admission does not change
+an operator: an OS factor keeps $T_v=U_1+O_v-U_1 O_v$ with its own point owner,
+and every other component keeps its ordinary operation.
+
+- *Disconnected OS/MUV and OS/IR.* Each factor is its complete recursive
+  counterterm, local branch plus frozen finite addback. The union is their
+  product, so it contains local/local, local/frozen, frozen/local and
+  frozen/frozen sectors. Only the OS local branch owns a fixed point; its
+  frozen vacuum addback has none. Terminal output selects each factor's
+  projection before multiplying.
+- *OS parent over MUV child, of any degree.* $O_v$, $U_1$ and $U_1 O_v$ act
+  on the completed child, including its frozen finite addback with retained
+  positive-$epsilon$ orders. The parent integrates only $-(U_1-U_1 O_v)$.
+- *Degree-zero MUV parent over OS child.* The parent integrates its complete
+  local expansion of the physical child branch $O_v X$ and of the child's
+  frozen vacuum addback. The child's point scales with its mass, so at degree
+  zero the two projector branches recombine; the canonical CFF projection
+  regroups that cancellation as a materialized numerator.
+- *Rejected.* A positive-degree MUV parent over OS (its soft branch is not
+  qualified) and every OS/PolePart combination (pole-times-positive-$epsilon$
+  reconstruction is not qualified).
+
+=== NNLO massive-bottom inventory
+
+`nnlo_massive_bottom_mixed_os_woods_match_the_projected_admission` generates
+the photon-current forward graphs of $gamma^* -> b overline(b)$ at three
+forward loops with FeynKit: $m_b=4.89$, massless $u,d,s,c$, gluons and
+ghosts, no top quark, and zero-colour graphs filtered. Its 70 graphs are
+classified per production cut group, where cut-equivalent propagators are
+removed together, under the wildcard rule `external_pdg_set = [-5, 5]` with
+`internal_pdg_set` omitted. Particle sets below are unsigned; "cut groups"
+counts the groups in which the relation occurs.
+
+#table(columns: (2.6fr, 0.6fr, 1.8fr),
+  table.header([OS relation], [Cut groups], [Direct 3D / projected 4D]),
+  [disjoint OS 1L $b$ self-energy | MUV 1L $gamma b overline(b)$ vertex], [4],
+    [rejected / admitted],
+  [disjoint OS | OS one-loop self-energies], [3], [admitted / admitted],
+  [MUV 2L $gamma b overline(b)$ vertex ($d=0$) > OS 1L self-energy], [4],
+    [rejected / admitted],
+  [OS 2L self-energy > MUV 1L gluon self-energy ($d=2$)], [14],
+    [rejected / admitted],
+  [OS 2L self-energy > MUV 1L $g b overline(b)$ vertex ($d=0$)], [4],
+    [rejected / admitted],
+  [OS 2L self-energy > OS 1L self-energy], [2], [admitted / admitted],
+  [single OS 1L self-energy], [16], [admitted / admitted],
+)
+
+With an `IR` rule for the gluon two-point identifiers the
+same fourteen become OS-over-IR, the existing admitted assignment. No
+positive-degree MUV parent over OS, disconnected OS/IR pair or PolePart
+component occurs. A positive-degree MUV parent over OS is expected from N3LO,
+for instance a two-loop bottom-loop gluon self-energy containing a bottom
+self-energy; this inventory does not generate N3LO graphs.
+
+=== Validation of the admitted policies
+
+Each claim below is a separate exact certificate in the named test.
+
+- *Independent component jets* (`on_shell_mixed_forest_tests.rs`). The
+  production local operations equal the independent bounded jets for the OS
+  self-energy disjoint from the MUV photon vertex and from the IR massless-quark
+  gluon self-energy, the OS self-energy over the MUV light-quark and bottom
+  gluon bubbles, the crossed OS self-energy over one MUV vertex, and the
+  degree-zero MUV vertex over the OS self-energy. Both enumeration orders give
+  one disjoint product; live bridges keep their momenta and only the OS
+  incoming edge owns a point. The complete forests have no divergent jet when
+  either loop, both loops or a correlated pair is hard; the crossed case omits
+  the parent-only stratum, whose divergence belongs to the sibling vertex. The
+  IR partner's remainder has no constant or linear soft jet.
+- *Projected woods* (`os_mixed_wood_tests.rs`). Each wood is admitted,
+  integrated with Vakint and projected to CFF, with one exact denominator
+  reconstruction certificate per source preparation. The disjoint unions equal
+  the product of their completed components in both orders and contain all
+  four local/frozen sector classes. For the OS-over-bubble, crossed
+  OS-over-vertex and MUV-over-OS woods, the summed integrated parent poles have
+  an exactly vanishing derivative with respect to the auxiliary vacuum mass;
+  the crossed and MUV-over-OS bare parent poles alone do not. The transverse
+  bubble insertion has no field-like double pole, so its bare parent pole is
+  already scale free. The disconnected product poles are scale free as well.
+- *Typed rejections.* `uv_limit` rejects a degree-two MUV and a PolePart parent
+  above a completed OS child; admission rejects OS/PolePart in nested and
+  disconnected woods and a degree-two MUV gluon parent over an OS top child on
+  both routes.
+
+These are exact algebraic certificates on uncommitted working-copy sources
+based on `05d0e19c`, nextest run `91a81fa4-3348-4d13-887e-35f368671b35`. They
+do not include a numerical integration of a mixed wood or an NNLO
+cross-section result.
+
 == Derived Ward policy for the figure-10 insertion
 
 This derivation applies to the completed one-loop quark counterterm inserted

@@ -1,5 +1,6 @@
 //! Selected algebra on the existing parsed graph and arithmetic tape.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
@@ -10,8 +11,7 @@ use linnet::half_edge::tree::SimpleTraversalTree;
 use linnet::tree::child_vec::ChildVecStore;
 use spenso::network::TensorNetworkError;
 use spenso::network::graph::{NetworkEdge, NetworkLeaf, NetworkNode, NetworkOp};
-use spenso::network::library::DummyLibrary;
-use spenso::network::parsing::{ParseSettings, ParseState, ShorthandParsing};
+use spenso::network::parsing::{ParseSettings, ParseState};
 use spenso::network::store::{TensorScalarStore, TensorScalarStoreMapping};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing::{TensorCollectFilter, TermLeaf, TermTape};
@@ -22,14 +22,16 @@ use spenso::structure::partial::{
 use spenso::structure::representation::{LibraryRep, LibrarySlot, Representation};
 use spenso::structure::slot::{IsAbstractSlot, SlotMatcher};
 use spenso::structure::{OrderedStructure, TensorStructure};
-use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomType, AtomView};
+use symbolica::atom::{AddView, Atom, AtomCore, AtomOrView, AtomView};
 use symbolica::domains::rational::Rational;
 use symbolica::id::ConditionResult;
 
-use super::composition::{self, ExplicitIndexOccurrences};
+use super::composition::{self, CollectionRenaming, ExplicitIndexOccurrences, ScopeRenaming};
 use super::inference::{InterfaceInference, LeafInference, TensorInferenceError};
+use super::network::RenamedLeafPorts;
+use super::planning::{self, EnclosingLeaf, PlanningLeafSources, PlanningNetwork, PlanningSource};
 use super::simplification::observation::DomainObservations;
-use super::{SymbolicNet, SymbolicTensor};
+use super::{SymbolicTensor, TensorProofs};
 
 mod collected;
 pub(crate) use collected::{CollectedOutput, CollectedPolynomial};
@@ -41,6 +43,10 @@ thread_local! {
     pub(crate) static SHALLOW_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static SHALLOW_VIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static SELECTED_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PUBLISHED_TAPE_REGIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static STREAM_THRESHOLD: std::cell::Cell<usize> = const { std::cell::Cell::new(STREAM_SUM_BYTES) };
+    static PEAK_SUMMAND_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PEAK_OPEN_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ANALYZED_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -53,14 +59,30 @@ pub(crate) enum CollectionMode {
     Factored,
 }
 
-type CollectionFinalizer<'a> = dyn FnMut(
-        &mut Vec<(
-            SymbolicTensor<PartialStructure>,
-            SymbolicTensor<PartialStructure>,
-        )>,
-        &[SymbolicTensor<PartialStructure>],
-    ) -> Result<()>
-    + 'a;
+type CollectionStates = Vec<(
+    SymbolicTensor<PartialStructure>,
+    SymbolicTensor<PartialStructure>,
+)>;
+type CollectionFinalizer<'a> =
+    dyn FnMut(&mut CollectionStates, &[SymbolicTensor<PartialStructure>]) -> Result<()> + 'a;
+
+enum Finalizer<'a, 'f> {
+    Rows(&'a mut dyn FnMut(&mut CollectionStates) -> Result<()>),
+    WithSpectators(&'a mut CollectionFinalizer<'f>),
+}
+
+impl Finalizer<'_, '_> {
+    fn finish(
+        &mut self,
+        states: &mut CollectionStates,
+        spectators: &[SymbolicTensor<PartialStructure>],
+    ) -> Result<()> {
+        match self {
+            Self::Rows(finish) => finish(states),
+            Self::WithSpectators(finish) => finish(states, spectators),
+        }
+    }
+}
 
 // Per-call intake state only. Graphs and arithmetic remain owned by Network and
 // TermTape; the call retains its selected leaves and interfaces.
@@ -71,6 +93,21 @@ struct CollectionInput<Select> {
     mode: CollectionMode,
     values: Vec<(SymbolicTensor<PartialStructure>, bool)>,
     positions: HashMap<(Atom, Vec<PartialSlot>, bool), usize>,
+    renamed_origins: HashMap<Atom, Atom>,
+}
+
+// Above this size the full sum graph can dominate the arithmetic tape.
+const STREAM_SUM_BYTES: usize = 1 << 20;
+
+fn stream_sum_bytes() -> usize {
+    #[cfg(test)]
+    {
+        STREAM_THRESHOLD.get()
+    }
+    #[cfg(not(test))]
+    {
+        STREAM_SUM_BYTES
+    }
 }
 
 type CollectionTree = SimpleTraversalTree<ChildVecStore<()>>;
@@ -93,13 +130,14 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             mode,
             values: Vec::new(),
             positions: HashMap::new(),
+            renamed_origins: HashMap::new(),
         }
     }
 
     fn parse(
         &self,
         source: &SymbolicTensor<PartialStructure>,
-    ) -> Result<Arc<SymbolicNet<AbstractIndex>>> {
+    ) -> Result<Arc<PlanningNetwork<Atom>>> {
         #[cfg(test)]
         SHALLOW_VIEWS.with(|count| count.set(count.get() + 1));
         source.shallow_graph()
@@ -108,26 +146,28 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
     fn open<'src>(
         &self,
         source: AtomView<'src>,
-    ) -> Result<SymbolicNet<AbstractIndex, AtomOrView<'src>>> {
+        admission: PlanningSource<'src>,
+    ) -> Result<PlanningNetwork<AtomOrView<'src>>> {
         #[cfg(test)]
         SELECTED_OPENS.with(|count| count.set(count.get() + 1));
-        let settings = ParseSettings {
-            precontract_scalars: false,
-            depth_limit: None,
-            shorthand_parsing: ShorthandParsing::Opaque,
-            parse_composite_scalars_as_tensors: true,
-            ..ParseSettings::default()
-        };
-        type Tensor<'src> = SymbolicTensor<OrderedStructure, AtomOrView<'src>>;
-        SymbolicNet::try_from_view::<OrderedStructure, _>(
+        let opened = planning::parse(
             source,
-            &DummyLibrary::<Tensor<'_>>::new(),
-            &settings,
-        )
-        .map_err(|error| TensorInferenceError::invalid(error.to_string()))
+            None,
+            Some(admission),
+            &ParseSettings::opaque_arithmetic(),
+        )?;
+        #[cfg(test)]
+        PEAK_OPEN_NODES.set(PEAK_OPEN_NODES.get().max(opened.graph.graph.n_nodes()));
+        Ok(opened)
+    }
+
+    fn original_value<'a>(origins: &'a HashMap<Atom, Atom>, value: AtomView<'a>) -> AtomView<'a> {
+        origins.get(value.get_data()).map_or(value, Atom::as_view)
     }
 
     fn selected(&mut self, value: AtomView<'_>) -> bool {
+        let origins = &self.renamed_origins;
+        let value = Self::original_value(origins, value);
         if (self.select)(value) {
             return true;
         }
@@ -148,7 +188,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                     return false;
                 }
                 if matches!(node, AtomView::Fun(_)) {
-                    selected = (self.select)(node);
+                    selected = (self.select)(Self::original_value(origins, node));
                     return false;
                 }
                 true
@@ -160,7 +200,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
 
     fn emit<E: AtomCore>(
         &self,
-        network: &SymbolicNet<AbstractIndex, E>,
+        network: &PlanningNetwork<E>,
         tree: &CollectionTree,
         node: NodeIndex,
     ) -> Result<Atom> {
@@ -214,9 +254,51 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             .map_err(|error| TensorInferenceError::invalid(error.to_string()))
     }
 
+    fn emitted_tensor<E: AtomCore>(
+        &self,
+        network: &PlanningNetwork<E>,
+        tree: &CollectionTree,
+        node: NodeIndex,
+        interface: PartialStructure,
+        history: Arc<ExplicitIndexOccurrences>,
+    ) -> Result<SymbolicTensor<PartialStructure>> {
+        Ok(Self::tensor_for_emission(
+            self.emit(network, tree, node)?,
+            network,
+            tree,
+            node,
+            interface,
+            history,
+        ))
+    }
+
+    fn tensor_for_emission<E: AtomCore>(
+        expression: Atom,
+        network: &PlanningNetwork<E>,
+        tree: &CollectionTree,
+        node: NodeIndex,
+        interface: PartialStructure,
+        history: Arc<ExplicitIndexOccurrences>,
+    ) -> SymbolicTensor<PartialStructure> {
+        #[cfg(test)]
+        PUBLISHED_TAPE_REGIONS.with(|count| count.set(count.get() + 1));
+        let mut tensor = SymbolicTensor::from_validated_parts(expression, interface, history);
+        network.inherit_leaf_interfaces(
+            &mut tensor.proofs,
+            tree.iter_preorder_tree_nodes(&network.graph.graph, node)
+                .filter_map(|node| match &network.graph.graph[node] {
+                    NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => {
+                        Some(&network.store.tensors[*index])
+                    }
+                    _ => None,
+                }),
+        );
+        tensor
+    }
+
     fn analyze<E: AtomCore>(
         &mut self,
-        network: &SymbolicNet<AbstractIndex, E>,
+        network: &PlanningNetwork<E>,
         tree: &CollectionTree,
         root: NodeIndex,
     ) -> Result<CollectionAnalysis> {
@@ -284,16 +366,9 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                 }
             };
             let mut history = match &network.graph.graph[node] {
-                NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => network.store.tensors[*index]
-                    .proofs
-                    .occurrences
-                    .get()
-                    .map(|history| history.as_ref().clone())
-                    .ok_or_else(|| {
-                        TensorInferenceError::invalid(
-                            "parsed tensor is missing construction history",
-                        )
-                    })?,
+                NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => {
+                    network.store.tensors[*index].history.as_ref().clone()
+                }
                 NetworkNode::Leaf(NetworkLeaf::Scalar(_)) => ExplicitIndexOccurrences::default(),
                 NetworkNode::Op(NetworkOp::Product) => {
                     let mut history = ExplicitIndexOccurrences::default();
@@ -356,6 +431,10 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             self.values.push((value, owned));
             position
         };
+        self.tape_leaf(position)
+    }
+
+    fn tape_leaf(&self, position: usize) -> TermLeaf<usize> {
         if let Ok(number) = Rational::try_from(self.values[position].0.expression.as_atom_view()) {
             TermLeaf::Number(position, number)
         } else {
@@ -365,7 +444,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
 
     fn scope_is_intrinsic<E: AtomCore>(
         &self,
-        network: &SymbolicNet<AbstractIndex, E>,
+        network: &PlanningNetwork<E>,
         tree: &CollectionTree,
         node: NodeIndex,
     ) -> bool {
@@ -387,124 +466,12 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             })
     }
 
-    /// Whether distributing this selected product joins a pair which one of its
-    /// selected sum factors closes with another factor using the same name.
-    /// Each sum binds its own dummies, so such a name may legitimately recur.
-    fn distribution_joins_closed_pair<E: AtomCore>(
-        &mut self,
-        network: &SymbolicNet<AbstractIndex, E>,
-        tree: &CollectionTree,
-        product: NodeIndex,
-        analysis: &CollectionAnalysis,
-    ) -> bool {
-        let (owned, interfaces, _) = analysis;
-        let children = tree
-            .iter_children(product, &network.graph.graph)
-            .collect::<Vec<_>>();
-        let names = children
-            .iter()
-            .map(|&child| self.distributed_names(network, tree, child, analysis))
-            .collect::<Vec<_>>();
-        children.iter().enumerate().any(|(position, &child)| {
-            let sum = match &network.graph.graph[child] {
-                NetworkNode::Op(NetworkOp::Sum) => true,
-                NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => matches!(
-                    network.store.tensors[*index].expression.as_atom_view(),
-                    AtomView::Add(_)
-                ),
-                _ => false,
-            };
-            if !owned[&child] || !sum {
-                return false;
-            }
-            let boundary = ExplicitIndexOccurrences::from_interface(&interfaces[&child]);
-            names[position].iter().any(|slot| {
-                boundary.count(*slot) == 0
-                    && names
-                        .iter()
-                        .enumerate()
-                        .any(|(other, written)| other != position && written.contains(slot))
-            })
-        })
-    }
-
-    /// Identities which Monomial distribution of `node` places into its rows,
-    /// keyed by base orientation. Only selected sums and products are opened,
-    /// as compilation opens them; every other node contributes its established
-    /// history, which exports only the boundary ports of a closed sum.
-    fn distributed_names<E: AtomCore>(
-        &mut self,
-        network: &SymbolicNet<AbstractIndex, E>,
-        tree: &CollectionTree,
-        node: NodeIndex,
-        analysis: &CollectionAnalysis,
-    ) -> HashSet<LibrarySlot<AbstractIndex>> {
-        let (owned, _, histories) = analysis;
-        let mut names = HashSet::new();
-        let mut slots = SlotMatcher::default();
-        let mut pending = vec![node];
-        while let Some(node) = pending.pop() {
-            match &network.graph.graph[node] {
-                NetworkNode::Op(NetworkOp::Sum | NetworkOp::Product) if owned[&node] => {
-                    pending.extend(tree.iter_children(node, &network.graph.graph));
-                }
-                NetworkNode::Leaf(NetworkLeaf::LocalTensor(index))
-                    if owned[&node]
-                        && matches!(
-                            network.store.tensors[*index].expression.as_atom_view(),
-                            AtomView::Add(_) | AtomView::Mul(_)
-                        ) =>
-                {
-                    self.selected_arithmetic_names(
-                        network.store.tensors[*index].expression.as_atom_view(),
-                        &mut slots,
-                        &mut names,
-                    );
-                }
-                _ => names.extend(
-                    histories[&node]
-                        .entries()
-                        .map(|(slot, _)| slot.rep().base().slot(slot.aind())),
-                ),
-            }
-        }
-        names
-    }
-
-    /// The same frontier inside a selected composite leaf, which compilation
-    /// opens: a selected sum or product is distributed into its parts, and any
-    /// other part keeps the occurrences its own scope exports.
-    fn selected_arithmetic_names(
-        &mut self,
-        value: AtomView<'_>,
-        slots: &mut SlotMatcher,
-        names: &mut HashSet<LibrarySlot<AbstractIndex>>,
-    ) {
-        match value {
-            AtomView::Add(sum) if self.selected(value) => {
-                for term in sum.iter() {
-                    self.selected_arithmetic_names(term, slots, names);
-                }
-            }
-            AtomView::Mul(product) if self.selected(value) => {
-                for factor in product.iter() {
-                    self.selected_arithmetic_names(factor, slots, names);
-                }
-            }
-            _ => names.extend(
-                ExplicitIndexOccurrences::from_atom(value, slots)
-                    .entries()
-                    .map(|(slot, _)| slot.rep().base().slot(slot.aind())),
-            ),
-        }
-    }
-
     fn expose_scope<E: AtomCore + Clone + From<E::Output>>(
         &mut self,
-        network: &SymbolicNet<AbstractIndex, E>,
+        network: &PlanningNetwork<E>,
         tree: &CollectionTree,
         node: NodeIndex,
-    ) -> Result<Option<SymbolicNet<AbstractIndex, Atom>>> {
+    ) -> Result<Option<PlanningNetwork<Atom>>> {
         // Prove this graph scope intrinsic before emitting a temporary body:
         // function reconstruction can itself invoke a registered normalizer.
         if !self.scope_is_intrinsic(network, tree, node) {
@@ -515,7 +482,10 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             if matches!(expression, AtomView::Add(_) | AtomView::Mul(_)) {
                 // Expose the selected arithmetic before assigning this copy's
                 // internal labels; an opaque leaf has only its public ports.
-                let opened = self.open(expression)?;
+                let opened = self.open(
+                    expression,
+                    network.store.tensors[*index].source(expression, network.admission.as_ref()),
+                )?;
                 let opened_tree = opened.graph.expr_tree().cast::<ChildVecStore<()>>();
                 let opened_root = opened.graph.graph.node_id(opened.graph.head());
                 if !matches!(opened.graph.graph[opened_root], NetworkNode::Leaf(_)) {
@@ -531,10 +501,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             if let NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) = &network.graph.graph[child]
             {
                 let tensor = &network.store.tensors[*index];
-                let history = tensor.proofs.occurrences.get().ok_or_else(|| {
-                    TensorInferenceError::invalid("parsed tensor is missing construction history")
-                })?;
-                for (slot, _) in history.entries() {
+                for (slot, _) in tensor.history.entries() {
                     self.state.reserve_index(slot.aind());
                 }
                 for index in tensor.structure.external_indices_iter() {
@@ -545,7 +512,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                 subset.add(hedge);
             }
         }
-        let mut graph = network.map_ref(Clone::clone, Clone::clone);
+        let mut graph = network.map_ref(|scalar| scalar, |tensor| tensor);
         graph.graph = graph.graph.extract(&subset);
         let mut boundary = Vec::new();
         for index in 0..graph.graph.graph.n_hedges() {
@@ -578,7 +545,8 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             }
         }
         let mut unavailable = false;
-        let mapped = graph.map_occurrences(
+        let mapped = graph.map_occurrences_with_structure(
+            |tensor| &tensor.structure,
             |scalar| Ok(scalar.as_atom_view().to_owned()),
             |tensor, ports, logical_order| {
                 let fail = |message: &str| TensorNetworkError::Other(eyre::eyre!("{message}"));
@@ -605,11 +573,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                     .enumerate()
                     .map(|(logical, &storage)| (logical, targets[storage].to_atom()))
                     .collect::<HashMap<_, _>>();
-                let history = tensor
-                    .proofs
-                    .occurrences
-                    .get()
-                    .ok_or_else(|| fail("parsed tensor is missing construction history"))?;
+                let history = &tensor.history;
                 let stored_keys = source
                     .iter()
                     .map(|slot| slot.rep().base().slot::<AbstractIndex, _>(slot.aind()))
@@ -621,73 +585,60 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                         internal.insert(key, self.state.fresh_index());
                     }
                 }
-                let (expression, history) =
-                    if internal.is_empty() {
-                        (
-                            tensor.expression.as_atom_view().to_owned(),
-                            Arc::clone(history),
-                        )
-                    } else {
-                        // Projectors and other opaque leaves can close pairs before
-                        // their public storage ports are built. Rename these known
-                        // retained identities in the payload and history together,
-                        // including historical uses whose syntax has vanished.
-                        let mut parents = Vec::new();
-                        let mut slots = SlotMatcher::default();
-                        let expression = tensor.expression.as_atom_view().replace_map(
-                            |value, context, output| {
-                                // Only function descent increments function_level;
-                                // arithmetic keeps the same enclosing function stack.
-                                parents.truncate(context.function_level);
-                                if context.parent_type == Some(AtomType::Fun)
-                                    && !InterfaceInference::explicit_index_argument(
-                                        parents[context.function_level - 1],
-                                        value,
-                                        &mut slots,
-                                    )
-                                {
-                                    output.set_from_view(&value);
-                                    return;
-                                }
-                                if let Ok(slot) = LibrarySlot::<AbstractIndex>::try_from(value) {
-                                    let key =
-                                        slot.rep().base().slot::<AbstractIndex, _>(slot.aind());
-                                    if let Some(&index) = internal.get(&key) {
-                                        **output =
-                                            slot.rep().slot::<AbstractIndex, _>(index).to_atom();
-                                    } else {
-                                        output.set_from_view(&value);
-                                    }
-                                } else if Representation::<LibraryRep>::try_from(value).is_ok() {
-                                    // Representations own their dimension metadata.
-                                    output.set_from_view(&value);
-                                } else if let AtomView::Fun(function) = value {
-                                    let symbol = function.get_symbol();
-                                    if SPENSO_TAG.is_scalar_metadata(symbol) {
-                                        output.set_from_view(&value);
-                                    } else {
-                                        parents.push(symbol);
-                                    }
-                                }
-                            },
-                        );
-                        let history = history
-                            .mapped(|slot| {
-                                let key = slot.rep().base().slot::<AbstractIndex, _>(slot.aind());
-                                Ok::<_, TensorInferenceError>(
-                                    slot.rep()
-                                        .slot(internal.get(&key).copied().unwrap_or(slot.aind())),
-                                )
-                            })
-                            .map_err(|error| fail(&error.to_string()))?;
-                        (expression, Arc::new(history))
-                    };
-                let source_tensor = SymbolicTensor::from_validated_parts(
-                    expression,
+                let mut source_tensor = SymbolicTensor::from_validated_parts(
+                    tensor.expression.as_atom_view().to_owned(),
                     source_interface,
-                    Arc::clone(&history),
+                    Arc::clone(history),
                 );
-                let expression = composition::rewrite_interface_ports(
+                network.inherit_leaf_interfaces(&mut source_tensor.proofs, [*tensor]);
+                if !internal.is_empty() {
+                    // Opaque leaves may retain closed pairs absent from storage
+                    // ports. Map those identities and their regional witnesses
+                    // together, including uses erased by normalization.
+                    let map_slot = |slot: LibrarySlot<AbstractIndex>| {
+                        let key = slot.rep().base().slot::<AbstractIndex, _>(slot.aind());
+                        slot.rep()
+                            .slot(internal.get(&key).copied().unwrap_or(slot.aind()))
+                    };
+                    let (expression, mapped) = source_tensor
+                        .map_admitted_indices(
+                            |value| {
+                                if let Ok(slot) = LibrarySlot::<AbstractIndex>::try_from(value) {
+                                    return Ok(Some(map_slot(slot).to_atom()));
+                                }
+                                Ok(Representation::<LibraryRep>::try_from(value)
+                                    .is_ok()
+                                    .then(|| value.to_owned()))
+                            },
+                            |interface| {
+                                Ok(PartialStructure::from_logical_slots(
+                                    interface.logical_slots().into_iter().map(|slot| {
+                                        match slot.aind {
+                                            PartialIndex::Explicit(index) => {
+                                                let mapped = map_slot(slot.rep().slot(index));
+                                                mapped
+                                                    .rep()
+                                                    .slot(PartialIndex::Explicit(mapped.aind()))
+                                            }
+                                            PartialIndex::Open(_) => slot,
+                                        }
+                                    }),
+                                ))
+                            },
+                        )
+                        .map_err(|error| fail(&error.to_string()))?;
+                    let history = history
+                        .mapped(|slot| Ok::<_, TensorInferenceError>(map_slot(slot)))
+                        .map_err(|error| fail(&error.to_string()))?;
+                    let mut renamed = SymbolicTensor::from_validated_parts(
+                        expression,
+                        source_tensor.structure,
+                        Arc::new(history),
+                    );
+                    renamed.proofs.inherit_interfaces([&mapped]);
+                    source_tensor = renamed;
+                }
+                let (expression, rewritten) = composition::rewrite_interface_parts(
                     &source_tensor,
                     &replacements,
                     Some(&self.state),
@@ -698,17 +649,19 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                         let slot = targets[position];
                         slot.rep().slot(PartialIndex::Explicit(slot.aind()))
                     }));
-                if SymbolicTensor::validate_observed_interface(
+                #[cfg(debug_assertions)]
+                TensorProofs::assert_normalization_preserves_interface(
+                    "collection scope exposure",
+                    &[&source_tensor.expression],
                     &expression,
-                    &expected,
-                    LeafInference::ObserveStorage,
-                )
-                .is_err()
-                {
-                    unavailable = true;
-                    return Err(fail("normalized occurrence changed its interface"));
-                }
-                let history = history
+                    Ok(&expected),
+                    None,
+                );
+                let history = source_tensor
+                    .proofs
+                    .occurrences
+                    .get()
+                    .expect("scope source retains mapped construction history")
                     .mapped(|slot| {
                         Ok::<_, TensorInferenceError>(
                             source
@@ -718,19 +671,21 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                         )
                     })
                     .map_err(|error| fail(&error.to_string()))?;
-                let mut proofs = tensor.proofs.algebra_result();
+                let mut proofs = source_tensor.proofs.clone();
                 proofs.occurrences = OnceLock::from(Arc::new(history));
+                proofs.publish_interfaces(expression.as_view(), expected, [&rewritten]);
                 Ok(SymbolicTensor {
                     expression,
                     structure: OrderedStructure::new(targets).into_canonical(),
                     is_metric: tensor.is_metric,
                     is_composite: tensor.is_composite,
+                    work: Default::default(),
                     proofs,
                 })
             },
         );
         match mapped {
-            Ok(mapped) => Ok(Some(mapped)),
+            Ok(mapped) => Ok(Some(PlanningNetwork::from_materialized(mapped))),
             Err(_) if unavailable => Ok(None),
             Err(error) => Err(TensorInferenceError::invalid(error.to_string())),
         }
@@ -740,7 +695,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
     fn compile_lowered_power<E: AtomCore + Clone + From<E::Output>>(
         &mut self,
         tape: &mut TermTape<usize>,
-        network: &SymbolicNet<AbstractIndex, E>,
+        network: &PlanningNetwork<E>,
         tree: &CollectionTree,
         root: NodeIndex,
     ) -> Result<Option<(usize, (usize, usize))>> {
@@ -762,7 +717,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
 
     /// A sum or product node, or a leaf whose payload is one: what Monomial
     /// distribution opens when it is selected.
-    fn is_composite<E: AtomCore>(network: &SymbolicNet<AbstractIndex, E>, node: NodeIndex) -> bool {
+    fn is_composite<E: AtomCore>(network: &PlanningNetwork<E>, node: NodeIndex) -> bool {
         match &network.graph.graph[node] {
             NetworkNode::Op(NetworkOp::Sum | NetworkOp::Product) => true,
             NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => matches!(
@@ -773,31 +728,21 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
         }
     }
 
-    /// Whether `value` writes an explicit index outside scalar metadata,
-    /// including indices of pairs it closes internally.
-    fn writes_explicit_index(value: AtomView<'_>) -> bool {
-        let mut slots = SlotMatcher::default();
-        let mut written = false;
-        value.visitor(&mut |node| {
-            written |= slots.parse::<LibraryRep, AbstractIndex>(node).is_ok();
-            !written && !node.get_symbol().is_some_and(|symbol| symbol.is_scalar())
-        });
-        written
-    }
-
     /// Whether the selector picks a variable or a function head inside
     /// `value`; scalar variables are selectable leaves too.
     fn selects_within(&mut self, value: AtomView<'_>) -> bool {
         if self.selected(value) {
             return true;
         }
+        let origins = &self.renamed_origins;
+        let value = Self::original_value(origins, value);
         let mut selected = false;
         value.visitor(&mut |node| {
             if selected {
                 return false;
             }
             if matches!(node, AtomView::Var(_) | AtomView::Fun(_)) {
-                selected = (self.select)(node);
+                selected = (self.select)(Self::original_value(origins, node));
                 return false;
             }
             true
@@ -832,14 +777,18 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                     self.row_names(argument, slots, names);
                 }
             }
-            AtomView::Fun(function) if function.get_symbol().is_scalar() => {}
-            AtomView::Fun(function) => {
-                for argument in function.iter() {
-                    if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(argument) {
-                        names.insert(key(slot));
-                    }
-                }
+            // Include closed pairs written inside chains and traces conservatively.
+            AtomView::Fun(_) => {
+                ExplicitIndexOccurrences::visit_written_slots(value, slots, &mut |slot| {
+                    names.insert(slot);
+                })
             }
+            AtomView::Add(_) => names.extend(
+                ExplicitIndexOccurrences::from_atom(value, slots)
+                    .entries()
+                    .filter(|&(_, count)| count == 1)
+                    .map(|(slot, _)| key(slot)),
+            ),
             // An open base keeps its free names in the row (an open square
             // uses them twice); a closed scalar power binds its own pairs.
             AtomView::Pow(power) => names.extend(
@@ -849,104 +798,211 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                     .map(|(slot, _)| key(slot)),
             ),
             AtomView::Num(_) | AtomView::Var(_) => {}
-            _ => names.extend(
-                ExplicitIndexOccurrences::from_atom(value, slots)
+        }
+    }
+
+    /// Names visible when this factor enters a row, read without rebuilding
+    /// any graph function or opening an unselected sum.
+    fn factor_row_names<E: AtomCore>(
+        &mut self,
+        network: &PlanningNetwork<E>,
+        tree: &CollectionTree,
+        node: NodeIndex,
+        analysis: &CollectionAnalysis,
+        slots: &mut SlotMatcher,
+        names: &mut HashSet<LibrarySlot<AbstractIndex>>,
+    ) {
+        let (owned, interfaces, histories) = analysis;
+        match &network.graph.graph[node] {
+            NetworkNode::Op(operation @ (NetworkOp::Product | NetworkOp::Sum))
+                if matches!(operation, NetworkOp::Product) || owned[&node] =>
+            {
+                for child in tree.iter_children(node, &network.graph.graph) {
+                    self.factor_row_names(network, tree, child, analysis, slots, names);
+                }
+            }
+            NetworkNode::Leaf(NetworkLeaf::LocalTensor(index))
+                if owned[&node]
+                    || !matches!(
+                        network.store.tensors[*index].expression.as_atom_view(),
+                        AtomView::Add(_)
+                    ) =>
+            {
+                self.row_names(
+                    network.store.tensors[*index].expression.as_atom_view(),
+                    slots,
+                    names,
+                );
+            }
+            NetworkNode::Op(NetworkOp::Sum) => names.extend(
+                ExplicitIndexOccurrences::from_interface(&interfaces[&node])
                     .entries()
-                    .map(|(slot, _)| key(slot)),
+                    .map(|(slot, _)| slot.rep().base().slot(slot.aind())),
+            ),
+            _ => names.extend(
+                histories[&node]
+                    .entries()
+                    .map(|(slot, _)| slot.rep().base().slot(slot.aind())),
             ),
         }
     }
 
-    /// The number of selected factors of this selected product, and whether
-    /// distributing it would join names: a selected sum or composite leaf
-    /// closes a name which another factor also writes. Parser-lowered square
-    /// arms with internal pairs always do. Names are read from the emitted
-    /// factors, so pairs closed by an open square inside a term count too.
-    fn selected_factors_share_closed_names<E: AtomCore + Clone + From<E::Output>>(
+    /// Find only the closed names of selected composites that will meet
+    /// another factor's row. Reserve all sibling row names before relabelling.
+    fn factor_collisions<E: AtomCore>(
         &mut self,
-        network: &SymbolicNet<AbstractIndex, E>,
+        network: &PlanningNetwork<E>,
         tree: &CollectionTree,
-        product: NodeIndex,
+        factors: &[NodeIndex],
         analysis: &CollectionAnalysis,
-    ) -> Result<(usize, bool)> {
+    ) -> HashMap<NodeIndex, HashSet<LibrarySlot<AbstractIndex>>> {
         let (owned, interfaces, _) = analysis;
-        let children = tree
-            .iter_children(product, &network.graph.graph)
-            .collect::<Vec<_>>();
-        let selected = children.iter().filter(|child| owned[child]).count();
-        let distributed = |child: NodeIndex| owned[&child] && Self::is_composite(network, child);
-        if !children.iter().any(|&child| distributed(child)) {
-            return Ok((selected, false));
+        let distributed = |node| owned[&node] && Self::is_composite(network, node);
+        if factors.len() < 2 || !factors.iter().copied().any(distributed) {
+            return HashMap::new();
         }
         let mut slots = SlotMatcher::default();
-        let mut written = Vec::new();
-        for &child in &children {
-            let expression = self.emit(network, tree, child)?;
-            let mut names = HashSet::new();
-            self.row_names(expression.as_view(), &mut slots, &mut names);
-            written.push(names);
-        }
-        let joins = children.iter().enumerate().any(|(position, &child)| {
-            if !distributed(child) {
-                return false;
-            }
-            let boundary = ExplicitIndexOccurrences::from_interface(&interfaces[&child]);
-            written[position].iter().any(|name| {
-                boundary.count(*name) == 0
-                    && written
-                        .iter()
-                        .enumerate()
-                        .any(|(other, names)| other != position && names.contains(name))
+        let written = factors
+            .iter()
+            .map(|&node| {
+                let mut names = HashSet::new();
+                self.factor_row_names(network, tree, node, analysis, &mut slots, &mut names);
+                names
             })
-        });
-        Ok((selected, joins))
+            .collect::<Vec<_>>();
+        let collisions = factors
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(_, node)| distributed(node))
+            .filter_map(|(position, node)| {
+                let boundary = ExplicitIndexOccurrences::from_interface(&interfaces[&node]);
+                let names = written[position]
+                    .iter()
+                    .copied()
+                    .filter(|&name| {
+                        boundary.count(name) == 0
+                            && written
+                                .iter()
+                                .enumerate()
+                                .any(|(other, names)| other != position && names.contains(&name))
+                    })
+                    .collect::<HashSet<_>>();
+                (!names.is_empty()).then_some((node, names))
+            })
+            .collect::<HashMap<_, _>>();
+        if !collisions.is_empty() {
+            let mut callback_index = false;
+            for name in written.iter().flatten() {
+                if name.aind().has_normalization_callback() {
+                    callback_index = true;
+                } else {
+                    self.state.reserve_index(name.aind());
+                }
+            }
+            if callback_index {
+                for &factor in factors {
+                    for member in tree.iter_preorder_tree_nodes(&network.graph.graph, factor) {
+                        if let NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) =
+                            &network.graph.graph[member]
+                        {
+                            self.state.reserve_indices(
+                                network.store.tensors[*index].expression.as_atom_view(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        collisions
     }
 
-    /// Compile a selected product whose selected factors are distributed
-    /// against each other. Each selected composite factor with explicit
-    /// indices receives independent internal labels first; free boundary
-    /// names still join across factors.
-    fn compile_independent_factors<E: AtomCore + Clone + From<E::Output>>(
+    fn compile_renamed_factor<E: AtomCore>(
         &mut self,
         tape: &mut TermTape<usize>,
-        network: &SymbolicNet<AbstractIndex, E>,
+        network: &PlanningNetwork<E>,
         tree: &CollectionTree,
-        product: NodeIndex,
+        node: NodeIndex,
         analysis: &CollectionAnalysis,
+        collisions: &HashSet<LibrarySlot<AbstractIndex>>,
     ) -> Result<Option<(usize, (usize, usize))>> {
-        let (owned, _, _) = analysis;
-        let mut factors = Vec::new();
-        for child in tree.iter_children(product, &network.graph.graph) {
-            let composite = Self::is_composite(network, child);
-            let indexed = tree
-                .iter_preorder_tree_nodes(&network.graph.graph, child)
-                .any(|member| {
-                    network
-                        .graph
-                        .graph
-                        .iter_crown(member)
-                        .any(|hedge| network.graph.graph[[&hedge]].is_slot())
-                        || matches!(&network.graph.graph[member],
-                        NetworkNode::Leaf(NetworkLeaf::LocalTensor(index))
-                            if Self::writes_explicit_index(
-                                network.store.tensors[*index].expression.as_atom_view(),
-                            ))
-                });
-            let compiled = if owned[&child] && composite && indexed {
-                let Some(graph) = self.expose_scope(network, tree, child)? else {
-                    return Ok(None);
-                };
-                let scoped_tree = graph.graph.expr_tree().cast::<ChildVecStore<()>>();
-                let scoped_root = graph.graph.graph.node_id(graph.graph.head());
-                let scoped_analysis = self.analyze(&graph, &scoped_tree, scoped_root)?;
-                self.compile(
-                    tape,
-                    &graph,
-                    &scoped_tree,
-                    scoped_root,
-                    false,
-                    &scoped_analysis,
-                )?
+        // Emission rebuilds graph function nodes, but copies stored leaves.
+        if matches!(network.graph.graph[node], NetworkNode::Op(_))
+            && tree
+                .iter_preorder_tree_nodes(&network.graph.graph, node)
+                .any(|child| {
+                    matches!(&network.graph.graph[child], NetworkNode::Op(NetworkOp::Function(head))
+                    if !InterfaceInference::intrinsic_normalization_head(*head))
+                })
+        {
+            return Ok(None);
+        }
+        let (_, interfaces, histories) = analysis;
+        let factor = self.emitted_tensor(
+            network,
+            tree,
+            node,
+            interfaces[&node].clone(),
+            Arc::clone(&histories[&node]),
+        )?;
+        let renaming = factor.scope_renaming(collisions, &self.state);
+        let mut origins = HashMap::new();
+        let Some(scoped) = factor.with_fresh_dummies(
+            &renaming,
+            &mut CollectionRenaming {
+                boundary: &mut |value, slots| match value {
+                    AtomView::Add(_) if !self.selects_within(value) => {
+                        Some(ExplicitIndexOccurrences::from_atom(value, slots))
+                    }
+                    AtomView::Pow(power) => Some(ExplicitIndexOccurrences::from_atom(
+                        power.get_base_exp().0,
+                        slots,
+                    )),
+                    _ => None,
+                },
+                origins: Some(&mut origins),
+                refused: false,
+            },
+        )?
+        else {
+            return Ok(None);
+        };
+        // Nested freshening can rebuild a factor that already has an origin.
+        // Resolve it against the prior map before publishing this generation.
+        for original in origins.values_mut() {
+            if let Some(source) = self.renamed_origins.get(original.as_view().get_data()) {
+                *original = source.clone();
+            }
+        }
+        self.renamed_origins.extend(origins);
+        let opened = self.open(
+            scoped.expression.as_view(),
+            PlanningSource::root(&scoped.proofs),
+        )?;
+        let tree = opened.graph.expr_tree().cast::<ChildVecStore<()>>();
+        let root = opened.graph.graph.node_id(opened.graph.head());
+        let analysis = self.analyze(&opened, &tree, root)?;
+        self.compile(tape, &opened, &tree, root, false, &analysis)
+    }
+
+    fn compile_colliding_factors<E: AtomCore + Clone + From<E::Output>>(
+        &mut self,
+        tape: &mut TermTape<usize>,
+        network: &PlanningNetwork<E>,
+        tree: &CollectionTree,
+        children: Vec<NodeIndex>,
+        analysis: &CollectionAnalysis,
+        collisions: &HashMap<NodeIndex, HashSet<LibrarySlot<AbstractIndex>>>,
+    ) -> Result<Option<TermLeaf<usize>>> {
+        // A sole selected nested factor still uses the established deferred
+        // frontier when its sum cannot remain factored.
+        if children.iter().filter(|child| analysis.0[child]).count() == 1 {
+            return Ok(None);
+        }
+        let mut factors = Vec::with_capacity(children.len());
+        for child in children {
+            let compiled = if let Some(names) = collisions.get(&child) {
+                self.compile_renamed_factor(tape, network, tree, child, analysis, names)?
             } else {
                 self.compile(tape, network, tree, child, false, analysis)?
             };
@@ -955,13 +1011,106 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             };
             factors.push(compiled);
         }
-        Ok(tape.group(factors.into_iter(), false))
+        Ok(tape
+            .group(factors.into_iter(), false)
+            .map(|(node, size)| TermLeaf::Reference(node, size)))
+    }
+
+    /// Only an opened sum with a selected descendant is distributed. Until
+    /// the first such summand, keep opaque operands off the tape. A predicate
+    /// may have selected just the original sum, in which case the whole
+    /// opened sum must be emitted as one unselected leaf.
+    fn compile_sum(
+        &mut self,
+        tape: &mut TermTape<usize>,
+        sum: AddView<'_>,
+        proof: &TensorProofs,
+    ) -> Result<Option<TermLeaf<usize>>> {
+        let mut children = Vec::with_capacity(sum.get_nargs());
+        let mut pending = Vec::new();
+        let mut refused = false;
+        for network in planning::parse_summands(sum, PlanningSource::root(proof)) {
+            let network = network?;
+            #[cfg(test)]
+            PEAK_SUMMAND_NODES.set(PEAK_SUMMAND_NODES.get().max(network.graph.graph.n_nodes()));
+            let tree = network.graph.expr_tree().cast::<ChildVecStore<()>>();
+            let root = network.graph.graph.node_id(network.graph.head());
+            let analysis = self.analyze(&network, &tree, root)?;
+            if refused {
+                // The whole graph validates every branch before compiling
+                // the tape; a late invalid branch must still report its error.
+                continue;
+            }
+            if children.is_empty() && !analysis.0[&root] {
+                let mut sources = PlanningLeafSources::default();
+                sources.extend(
+                    &network,
+                    tree.iter_preorder_tree_nodes(&network.graph.graph, root)
+                        .filter_map(|node| match network.graph.graph[node] {
+                            NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => {
+                                Some(&network.store.tensors[index])
+                            }
+                            _ => None,
+                        }),
+                );
+                pending.push((
+                    self.emit(&network, &tree, root)?,
+                    analysis.1[&root].clone(),
+                    Arc::clone(&analysis.2[&root]),
+                    sources,
+                ));
+                continue;
+            }
+            for (expression, interface, history, sources) in pending.drain(..) {
+                let mut value =
+                    SymbolicTensor::from_validated_parts(expression, interface, history);
+                sources.publish(&mut value.proofs);
+                let Some(child) = tape.push_leaf(self.leaf(value, false)) else {
+                    refused = true;
+                    break;
+                };
+                children.push(child);
+            }
+            if refused {
+                continue;
+            }
+            let Some(child) = self.compile(tape, &network, &tree, root, false, &analysis)? else {
+                refused = true;
+                continue;
+            };
+            children.push(child);
+        }
+        if refused {
+            return Ok(None);
+        }
+        if let Some((_, interface, _, _)) = pending.first() {
+            let interface = interface.clone();
+            let mut history = ExplicitIndexOccurrences::from_interface(&interface);
+            let mut sources = PlanningLeafSources::default();
+            let mut operands = Vec::with_capacity(pending.len());
+            for (expression, interface, term_history, term_sources) in pending {
+                operands.push(expression);
+                history.branch_max(&term_history.scoped(&interface));
+                sources.append(term_sources);
+            }
+            history.validate()?;
+            let mut value = SymbolicTensor::from_validated_parts(
+                Atom::add_many(&operands),
+                interface,
+                Arc::new(history),
+            );
+            sources.publish(&mut value.proofs);
+            return Ok(Some(self.leaf(value, false)));
+        }
+        Ok(tape
+            .group(children.into_iter(), true)
+            .map(|(node, size)| TermLeaf::Reference(node, size)))
     }
 
     fn compile<E: AtomCore + Clone + From<E::Output>>(
         &mut self,
         tape: &mut TermTape<usize>,
-        network: &SymbolicNet<AbstractIndex, E>,
+        network: &PlanningNetwork<E>,
         tree: &CollectionTree,
         root: NodeIndex,
         split_root_sum: bool,
@@ -998,41 +1147,24 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                     .iter_children(node, &network.graph.graph)
                     .next()
                     .is_some_and(|base| interfaces[&base].canonical().is_scalar());
-            // Selected factors of a nested product are distributed against
-            // each other, as at the collection root, so each composite one
-            // needs its own internal labels when a closed pair would meet a
-            // name of another factor. The parser lowers an open-base square
-            // into two identical product arms: without this, their closed
-            // pairs share names and coalesce on the tape.
-            if self.mode == CollectionMode::Monomials
-                && owned[&node]
-                && matches!(value, NetworkNode::Op(NetworkOp::Product))
-            {
-                // With one selected factor, the nested sum's closed pair would
-                // meet an unselected neighbour: refuse, as documented for
-                // `collect`, before any row or domain callback exists.
-                let compiled =
-                    match self.selected_factors_share_closed_names(network, tree, node, analysis) {
-                        Ok((selected, true)) if selected > 1 => self
-                            .compile_independent_factors(tape, network, tree, node, analysis)
-                            .map(Some),
-                        Ok((_, true)) => Ok(Some(None)),
-                        Ok((_, false)) => Ok(None),
-                        Err(error) => Err(error),
+            if !factored && owned[&node] && matches!(value, NetworkNode::Op(NetworkOp::Product)) {
+                let children = tree.iter_children(node, &network.graph.graph).collect::<Vec<_>>();
+                let collisions = self.factor_collisions(network, tree, &children, analysis);
+                if !collisions.is_empty() {
+                    let result = self.compile_colliding_factors(
+                        tape, network, tree, children, analysis, &collisions,
+                    );
+                    return match result {
+                        Ok(Some(compiled)) => Some(compiled),
+                        Ok(None) => {
+                            refused = true;
+                            None
+                        }
+                        Err(error) => {
+                            failure = Some(error);
+                            None
+                        }
                     };
-                match compiled {
-                    Ok(None) => {}
-                    Ok(Some(Some((compiled, size)))) => {
-                        return Some(TermLeaf::Reference(compiled, size));
-                    }
-                    Ok(Some(None)) => {
-                        refused = true;
-                        return None;
-                    }
-                    Err(error) => {
-                        failure = Some(error);
-                        return None;
-                    }
                 }
             }
             if owned[&node]
@@ -1042,14 +1174,6 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                 && !factored
                 && !scalar_power
             {
-                // Distribution would join a pair which a nested sum closes
-                // with a neighbouring factor of the same name. Refuse before
-                // any row or domain callback exists.
-                if matches!(value, NetworkNode::Op(NetworkOp::Product))
-                    && self.distribution_joins_closed_pair(network, tree, node, analysis)
-                {
-                    refused = true;
-                }
                 return None;
             }
             // A function or closed inverse power owns its complete scope.
@@ -1078,11 +1202,13 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                         if matches!(base_value.as_view(), AtomView::Add(_) | AtomView::Mul(_)) {
                             // Open the selected power before copying: internal
                             // dummy pairs belong to each copy, not its opaque leaf.
-                            let value = self.emit(network, tree, node)?;
-                            let opened = self.open(value.as_view())?;
+                            let value = self.emitted_tensor(
+                                network, tree, node, interfaces[&node].clone(), Arc::clone(&histories[&node]),
+                            )?;
+                            let opened = self.open(value.expression.as_view(), PlanningSource::root(&value.proofs))?;
                             let tree = opened.graph.expr_tree().cast::<ChildVecStore<()>>();
                             let root = opened.graph.graph.node_id(opened.graph.head());
-                            if matches!(value.as_view(), AtomView::Pow(_))
+                            if matches!(value.expression.as_view(), AtomView::Pow(_))
                                 && matches!(opened.graph.graph[root], NetworkNode::Op(NetworkOp::Product))
                             {
                                 let Some((compiled, size)) = self.compile_lowered_power(tape, &opened, &tree, root)? else {
@@ -1122,20 +1248,52 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                     return Ok(None);
                 }
                 let expression = self.emit(network, tree, node)?;
-                if owned[&node] && matches!(value, NetworkNode::Leaf(_))
+                let reopen = owned[&node] && matches!(value, NetworkNode::Leaf(_))
                     && (self.mode == CollectionMode::Monomials
                         || matches!(expression.as_view(), AtomView::Pow(_))
                         || (split_root_sum && node == root && matches!(expression.as_view(), AtomView::Add(_))))
-                    && matches!(expression.as_view(), AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_))
+                    && matches!(expression.as_view(), AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_));
+                // Emission may normalize a graph operation. Once its exact output
+                // is known, repeated opaque occurrences already refer to the same
+                // tape slot; only the first one supplies that slot's history/facts.
+                if !reopen {
+                    let interface = SymbolicTensor::canonical_structure(interfaces[&node].clone());
+                    let key = (expression, interface.logical_slots(), owned[&node]);
+                    let position = match self.positions.entry(key) {
+                        Entry::Occupied(entry) => *entry.get(),
+                        Entry::Vacant(entry) => {
+                            let value = Self::tensor_for_emission(
+                                entry.key().0.clone(), network, tree, node, interface, Arc::clone(&histories[&node]),
+                            );
+                            let position = self.values.len();
+                            entry.insert(position);
+                            self.values.push((value, owned[&node]));
+                            position
+                        }
+                    };
+                    return Ok(Some(self.tape_leaf(position)));
+                }
+                let emitted = Self::tensor_for_emission(
+                    expression, network, tree, node, interfaces[&node].clone(), Arc::clone(&histories[&node]),
+                );
+                let expression = emitted.expression.as_view();
                 {
                     // This leaf was selected from its retained head inventory.
                     // Preserve the established copy-local dummy machinery when
                     // opening its arithmetic; unrelated leaves remain opaque.
-                    let opened = self.open(expression.as_view())?;
+                    if let AtomView::Add(sum) = expression
+                        && expression.get_byte_size() >= stream_sum_bytes()
+                        && emitted.normalization_is_intrinsic()
+                    {
+                        let compiled = self.compile_sum(tape, sum, &emitted.proofs)?;
+                        refused = compiled.is_none();
+                        return Ok(compiled);
+                    }
+                    let opened = self.open(expression, PlanningSource::root(&emitted.proofs))?;
                     let opened_tree = opened.graph.expr_tree().cast::<ChildVecStore<()>>();
                     let opened_root = opened.graph.graph.node_id(opened.graph.head());
                     if !matches!(opened.graph.graph[opened_root], NetworkNode::Leaf(_)) {
-                        if matches!(expression.as_view(), AtomView::Pow(_))
+                        if matches!(expression, AtomView::Pow(_))
                             && matches!(opened.graph.graph[opened_root], NetworkNode::Op(NetworkOp::Product))
                         {
                             let Some((compiled, size)) = self.compile_lowered_power(tape, &opened, &opened_tree, opened_root)? else {
@@ -1145,15 +1303,13 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                             return Ok(Some(TermLeaf::Reference(compiled, size)));
                         }
                         let split_root_sum = split_root_sum && node == root
-                            && matches!(expression.as_view(), AtomView::Add(_));
+                            && matches!(expression, AtomView::Add(_));
                         let analysis = self.analyze(&opened, &opened_tree, opened_root)?;
                         return self.compile(tape, &opened, &opened_tree, opened_root, split_root_sum, &analysis)
                             .map(|compiled| compiled.map(|(node, size)| TermLeaf::Reference(node, size)));
                     }
                 }
-                let value =
-                    SymbolicTensor::from_validated_parts(expression, interfaces[&node].clone(), Arc::clone(&histories[&node]));
-                Ok(Some(self.leaf(value, owned[&node])))
+                Ok(Some(self.leaf(emitted, owned[&node])))
             })();
             match result {
                 Ok(leaf) => leaf,
@@ -1171,31 +1327,48 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
 }
 
 impl SymbolicTensor<PartialStructure> {
+    /// Check whether the factor's normalized expression and logical boundary
+    /// survive singleton multiplication unchanged. Open ports and arbitrary
+    /// normalization use the ordinary checked product path.
+    fn private_collection_factor<'plan, E: AtomCore>(
+        &self,
+        network: &'plan PlanningNetwork<E>,
+        node: NodeIndex,
+        interface: &PartialStructure,
+    ) -> Option<EnclosingLeaf<'plan>> {
+        let leaf = network.enclosing_leaf(node, interface, &self.proofs)?;
+        if leaf.expression.needs_normalization()
+            || !interface.canonical().external_structure_iter().all(|slot| matches!(
+                slot.aind, PartialIndex::Explicit(index)
+                    if InterfaceInference::partial_index(index, LeafInference::Observe) == slot.aind
+            ))
+            || !self.normalization_is_intrinsic()
+        {
+            return None;
+        }
+        Some(leaf)
+    }
+
     /// Retain the existing shallow Network and its discovered leaf interfaces
     /// with this immutable domain. A changed payload rebuilds topology while
     /// intrinsic replacements reuse the exact unchanged boundary interfaces.
-    pub(crate) fn shallow_graph(&self) -> Result<Arc<super::SymbolicNet<AbstractIndex>>> {
-        self.proofs
+    pub(crate) fn shallow_graph(&self) -> Result<Arc<PlanningNetwork<Atom>>> {
+        self.work
+            .get_or_init()
             .shallow_graph
             .get_or_init(|| {
                 #[cfg(test)]
                 SHALLOW_BUILDS.with(|count| count.set(count.get() + 1));
                 let network = crate::shorthands::schoonschip::SlotContraction::shallow_network(
                     self.expression.as_view(),
-                    (self.proofs.validated.get() == Some(&true))
-                        .then(|| self.proofs.leaf_interfaces.get_or_init(Default::default)),
+                    self.proofs
+                        .is_admitted()
+                        .then(|| self.proofs.leaf_interfaces.read_cache().unwrap_or_default())
+                        .as_ref(),
+                    Some(PlanningSource::root(&self.proofs)),
                 )
                 .map_err(|error| error.to_string())?;
-                Ok(Arc::new(network.map_ref(
-                    |scalar| scalar.as_view().to_owned(),
-                    |tensor| SymbolicTensor {
-                        expression: tensor.expression.as_view().to_owned(),
-                        structure: tensor.structure.clone(),
-                        is_metric: tensor.is_metric,
-                        is_composite: tensor.is_composite,
-                        proofs: tensor.proofs.clone(),
-                    },
-                )))
+                Ok(Arc::new(network.into_owned()))
             })
             .as_ref()
             .map(Arc::clone)
@@ -1284,7 +1457,8 @@ impl SymbolicTensor<PartialStructure> {
     /// Collect leaves selected by a predicate, retaining all unselected tensor
     /// blocks in the coefficients with their logical interfaces intact.
     /// The predicate must return the same decision for an unchanged value;
-    /// selection facts can be reused without invoking it again.
+    /// selection facts can be reused without invoking it again. The order
+    /// and number of predicate visits are unspecified.
     pub fn coefficient_list_with(
         &self,
         select: impl FnMut(AtomView<'_>) -> bool,
@@ -1322,8 +1496,8 @@ impl SymbolicTensor<PartialStructure> {
     /// Unselected scalar and tensor subtrees remain factored. A dummy pair
     /// which a sum closes keeps its scope: when a neighbouring factor reuses
     /// its name, the collected payload gives that pair a fresh dummy name.
-    /// Monomial distribution which would join a nested sum's closed pair with
-    /// a neighbouring factor is refused: the input is returned as deferred.
+    /// A nested product with a sole selected factor remains deferred if monomial
+    /// distribution would join its closed pair with a neighbouring factor.
     pub fn collect<const N: usize>(&self, filter: TensorCollectFilter<N>) -> Result<Self> {
         self.collect_with_map(
             CollectionMode::Monomials,
@@ -1346,7 +1520,28 @@ impl SymbolicTensor<PartialStructure> {
     pub(crate) fn collect_with_map(
         &self,
         mode: CollectionMode,
-        mut finalize: Option<&mut CollectionFinalizer<'_>>,
+        finalize: Option<&mut CollectionFinalizer<'_>>,
+        select: impl FnMut(AtomView<'_>) -> bool,
+        step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
+    ) -> Result<Self> {
+        self.collect_rows(mode, finalize.map(Finalizer::WithSpectators), select, step)
+    }
+
+    /// Row kernels never receive the graph's unchanged spectator factors.
+    pub(crate) fn collect_rows_with_map(
+        &self,
+        mode: CollectionMode,
+        finalize: &mut dyn FnMut(&mut CollectionStates) -> Result<()>,
+        select: impl FnMut(AtomView<'_>) -> bool,
+        step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
+    ) -> Result<Self> {
+        self.collect_rows(mode, Some(Finalizer::Rows(finalize)), select, step)
+    }
+
+    fn collect_rows(
+        &self,
+        mode: CollectionMode,
+        mut finalize: Option<Finalizer<'_, '_>>,
         mut select: impl FnMut(AtomView<'_>) -> bool,
         mut step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
     ) -> Result<Self> {
@@ -1364,7 +1559,7 @@ impl SymbolicTensor<PartialStructure> {
                     PartialStructure::from_logical_slots([]),
                     Arc::default(),
                 );
-                finalize(&mut vec![(one, self.clone())], &[])?;
+                finalize.finish(&mut vec![(one, self.clone())], &[])?;
             }
             return Ok(self.clone());
         }
@@ -1381,10 +1576,19 @@ impl SymbolicTensor<PartialStructure> {
             vec![root]
         };
         let mut tape = TermTape::<usize>::default();
+        // A finalizer that receives these tensors can clone and retain them.
+        // Only row-only kernels may leave descendant facts on the plan.
+        let private_spectators = !matches!(finalize, Some(Finalizer::WithSpectators(_)));
         let mut factors = Vec::new();
         let mut spectators = Vec::new();
+        let mut spectator_sources = Vec::new();
         let selected_count = nodes.iter().filter(|node| owned[node]).count();
-        let expose = mode == CollectionMode::Monomials && selected_count > 1;
+        let collisions =
+            if mode == CollectionMode::Monomials && (selected_count > 1 || !private_spectators) {
+                input.factor_collisions(&network, &tree, &nodes, &analysis)
+            } else {
+                HashMap::new()
+            };
         let lowered_power = matches!(self.expression.as_view(), AtomView::Pow(_))
             && matches!(
                 network.graph.graph[root],
@@ -1392,32 +1596,53 @@ impl SymbolicTensor<PartialStructure> {
             );
         for node in nodes {
             if !owned[&node] {
-                let spectator = Self::collection_product(&[Self::from_validated_parts(
-                    input.emit(&network, &tree, node)?,
-                    interfaces[&node].clone(),
-                    Arc::clone(&histories[&node]),
-                )])?;
-                // These unchanged graph leaves retain their admitted boundary.
-                // Use the same publication path as selected factors to decode
-                // graph-local AUTO ports before reusing their regional facts.
-                spectator.observe_replacement(self);
+                let interface = &interfaces[&node];
+                let spectator = if private_spectators
+                    && let Some(leaf) = self.private_collection_factor(&network, node, interface)
+                {
+                    if !leaf.boundary_published {
+                        // Publish a new scalar root. The enclosing tensor
+                        // already supplies all of this factor's descendants.
+                        spectator_sources.push(spectators.len());
+                    }
+                    let value = Self::from_validated_parts(
+                        leaf.expression.to_owned(),
+                        interface.clone(),
+                        Arc::clone(&histories[&node]),
+                    );
+                    let _ = value.work.intrinsic.set(true);
+                    value.observe_replacement_work(self);
+                    value
+                } else {
+                    let value = Self::collection_product(&[input.emitted_tensor(
+                        &network,
+                        &tree,
+                        node,
+                        interface.clone(),
+                        Arc::clone(&histories[&node]),
+                    )?])?;
+                    value.observe_replacement(self);
+                    spectator_sources.push(spectators.len());
+                    value
+                };
                 if spectator.is_scalar()
                     && let Some(facts) = input
                         .observations
                         .certify_scalar_region(spectator.expression.as_view())
                 {
-                    let _ = spectator.proofs.intrinsic.set(true);
-                    let _ = spectator.proofs.observations.set(Arc::new(facts));
+                    let _ = spectator.work.intrinsic.set(true);
+                    let _ = spectator
+                        .work
+                        .get_or_init()
+                        .observations
+                        .set(Arc::new(facts));
                 }
                 spectators.push(spectator);
                 continue;
             }
-            let compiled = if (lowered_power
-                || (expose
-                    && matches!(
-                        network.graph.graph[node],
-                        NetworkNode::Op(NetworkOp::Sum | NetworkOp::Product)
-                    )))
+            let compiled = if let Some(names) = collisions.get(&node) {
+                input.compile_renamed_factor(&mut tape, &network, &tree, node, &analysis, names)?
+            } else if lowered_power
                 && tree
                     .iter_preorder_tree_nodes(&network.graph.graph, node)
                     .any(|member| {
@@ -1426,18 +1651,14 @@ impl SymbolicTensor<PartialStructure> {
                             .graph
                             .iter_crown(member)
                             .any(|hedge| network.graph.graph[[&hedge]].is_slot())
-                    }) {
-                // A single selected subtree retains its existing dummy scope.
-                // Separately expanded factors and parser-lowered power arms
-                // need independent internal labels in either collection mode.
-                // Keep its selected leaves available even when their local
-                // domain step uses a checked normalization callback.
-                // The parser can lower a tensor square into two product arms.
-                // Scope each already parsed factor's internal incidences before
-                // tape coalescence; free boundary names still join across arms.
+                    })
+            {
+                // Parser-lowered square arms need independent internal graph
+                // incidences in either mode. Their free boundary names still join.
                 let Some(graph) = input.expose_scope(&network, &tree, node)? else {
                     let mut deferred = self.clone();
-                    deferred.proofs.frontier = super::simplification::ReductionStatus::Deferred;
+                    deferred.work.get_mut().frontier =
+                        super::simplification::ReductionStatus::Deferred;
                     return Ok(deferred);
                 };
                 let scoped_tree = graph.graph.expr_tree().cast::<ChildVecStore<()>>();
@@ -1467,7 +1688,7 @@ impl SymbolicTensor<PartialStructure> {
             let Some((compiled, _)) = compiled else {
                 // No domain callback has run; discard all refused tape scratch.
                 let mut deferred = self.clone();
-                deferred.proofs.frontier = super::simplification::ReductionStatus::Deferred;
+                deferred.work.get_mut().frontier = super::simplification::ReductionStatus::Deferred;
                 return Ok(deferred);
             };
             factors.push((node, compiled));
@@ -1527,7 +1748,7 @@ impl SymbolicTensor<PartialStructure> {
                             &mut coefficient,
                         )?
                     };
-                    frontier = frontier.max(mapped.proofs.frontier);
+                    frontier = frontier.max(mapped.work.frontier());
                     // Internal domain owners publish certified typed results. Only
                     // unchecked callbacks need to have their payload observed again.
                     let expected = if coefficient.structure == original_coefficient.structure {
@@ -1556,7 +1777,7 @@ impl SymbolicTensor<PartialStructure> {
                             "selected domain changes its established logical interface",
                         ));
                     }
-                    let mapped = if mapped.proofs.validated.get() == Some(&true) {
+                    let mapped = if mapped.proofs.is_admitted() {
                         mapped
                     } else if monomial.structure.open_positions().is_empty() {
                         monomial.with_checked_expression(mapped.expression)?
@@ -1613,7 +1834,7 @@ impl SymbolicTensor<PartialStructure> {
             && frontier != super::simplification::ReductionStatus::Capped
             && let Some(finalize) = finalize.as_mut()
         {
-            finalize(&mut states, &spectators)?;
+            finalize.finish(&mut states, &spectators)?;
         }
         let mut terms = states
             .into_iter()
@@ -1628,15 +1849,37 @@ impl SymbolicTensor<PartialStructure> {
                 .map(Self::explicit_index_occurrences)
                 .collect::<Result<Vec<_>>>()?;
             neighbours.extend(remaining.iter().map(|node| histories[node].as_ref()));
-            let renaming = term.colliding_closed_pairs(&neighbours, &input.state)?;
-            if !renaming.is_empty() {
-                if !term.normalization_is_intrinsic() {
-                    // Rebuilding the payload could replay a registered normalizer.
-                    let mut deferred = self.clone();
-                    deferred.proofs.frontier = super::simplification::ReductionStatus::Deferred;
-                    return Ok(deferred);
+            let collisions = term.colliding_closed_pairs(&neighbours)?;
+            if !collisions.is_empty() {
+                for (slot, _) in neighbours.iter().flat_map(|history| history.entries()) {
+                    input.state.reserve_index(slot.aind());
                 }
-                *term = term.with_fresh_dummies(&renaming)?;
+                let renaming = term.scope_renaming(&collisions, &input.state);
+                let Some(renamed) = term.with_fresh_dummies(
+                    &renaming,
+                    &mut CollectionRenaming {
+                        // Remaining sums and powers keep their own scope.
+                        boundary: &mut |value, slots| match value {
+                            AtomView::Add(_) => {
+                                Some(ExplicitIndexOccurrences::from_atom(value, slots))
+                            }
+                            AtomView::Pow(power) => Some(ExplicitIndexOccurrences::from_atom(
+                                power.get_base_exp().0,
+                                slots,
+                            )),
+                            _ => None,
+                        },
+                        origins: None,
+                        refused: false,
+                    },
+                )?
+                else {
+                    let mut deferred = self.clone();
+                    deferred.work.get_mut().frontier =
+                        super::simplification::ReductionStatus::Deferred;
+                    return Ok(deferred);
+                };
+                *term = renamed;
             }
         }
         let selected_interface = terms.first().map(|term| &term.structure);
@@ -1646,38 +1889,34 @@ impl SymbolicTensor<PartialStructure> {
         let selected_facts = facts.clone();
         let complete = remaining.is_empty();
         let mut output = vec![selected_expression.clone()];
+        let mut remaining_proofs = Vec::with_capacity(remaining.len());
         if !remaining.is_empty() {
             facts = None;
         }
         for node in remaining {
-            let expression = network
-                .graph
-                .to_expression_at(&tree, node, &mut |_, value| match value {
-                    NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => Ok(Some(
-                        network.store.tensors[*index]
-                            .expression
-                            .as_atom_view()
-                            .to_owned(),
-                    )),
-                    NetworkNode::Leaf(NetworkLeaf::Scalar(index)) => Ok(Some(
-                        network
-                            .store
-                            .get_scalar_ref(*index)
-                            .as_atom_view()
-                            .to_owned(),
-                    )),
-                    NetworkNode::Op(_) => Ok(None),
-                    _ => unreachable!("stored symbolic leaves checked at admission"),
-                })
-                .map_err(|error| TensorInferenceError::invalid(error.to_string()))?;
-            // Convert the graph's occurrence-local ports before publishing a
-            // remaining factor with its declared logical layout.
-            let body = Self::collection_product(&[Self::from_validated_parts(
-                expression,
-                interfaces[&node].clone(),
-                Arc::clone(&histories[&node]),
-            )])?;
+            let interface = &interfaces[&node];
+            let body = if let Some(leaf) = self.private_collection_factor(&network, node, interface)
+            {
+                if leaf.boundary_published {
+                    output.push(leaf.expression.to_owned());
+                    continue;
+                }
+                Self::from_validated_parts(
+                    leaf.expression.to_owned(),
+                    interface.clone(),
+                    Arc::clone(&histories[&node]),
+                )
+            } else {
+                Self::collection_product(&[input.emitted_tensor(
+                    &network,
+                    &tree,
+                    node,
+                    interface.clone(),
+                    Arc::clone(&histories[&node]),
+                )?])?
+            };
             output.push(body.expression);
+            remaining_proofs.push(body.proofs);
         }
         facts = facts.and_then(|selected| {
             let mut needs_dots = selected.needs_dot_normalization();
@@ -1712,29 +1951,57 @@ impl SymbolicTensor<PartialStructure> {
                 &spectators,
             );
         }
-        let mut root = self.with_identity_result(expression, facts)?;
+        let structure = Self::canonical_structure(self.structure.clone());
+        let mut proofs = self.proofs.clone();
+        proofs.publish_interfaces(
+            expression.as_view(),
+            structure.clone(),
+            terms
+                .iter()
+                .chain(spectator_sources.iter().map(|&index| &spectators[index]))
+                .map(|value| &value.proofs)
+                .chain(&remaining_proofs),
+        );
+        let mut history = InterfaceInference::produced_occurrences(
+            expression.as_view(),
+            &mut SlotMatcher::default(),
+            &proofs,
+        )?;
+        if lowered_power {
+            // The parser allocated independent dummies inside each copy.
+            // Their local histories were available to the selected kernel;
+            // publishing the power exposes only its established outer scope.
+            history = history.scoped(&self.structure);
+        }
+        history.branch_max(self.explicit_index_occurrences()?);
+        history.branch_max(&ExplicitIndexOccurrences::from_interface(&self.structure));
         if single_term
-            && let Some(pairs) = ExplicitIndexOccurrences::root_product(root.expression.as_view())
-            && let Some(occurrences) = root.proofs.occurrences.get_mut()
+            && let Some(pairs) = ExplicitIndexOccurrences::root_product(expression.as_view())
         {
             // Record the pairs which the collected term contracts in the
             // outermost product, so later compositions cannot reuse them.
-            let occurrences = Arc::make_mut(occurrences);
-            occurrences.branch_max(&pairs);
-            occurrences.validate()?;
+            history.branch_max(&pairs);
         }
-        root.proofs.frontier = frontier;
+        history.validate()?;
+        let mut root = Self::from_published_parts(
+            expression,
+            structure,
+            Arc::new(history),
+            proofs.admitted_interfaces,
+            proofs.leaf_interfaces,
+        );
+        if let Some(facts) = facts {
+            root.work.set_observations(facts);
+        }
+        root.work.get_mut().frontier = frontier;
         Ok(root)
     }
 
-    /// Fresh names for the pairs which this collected term contracts while a
-    /// neighbouring factor also uses their names. A sum closed these pairs
-    /// before its rows joined into this term. Empty when nothing collides.
+    /// Pairs that now meet a neighbour after a sum collapsed to one term.
     fn colliding_closed_pairs(
         &self,
         neighbours: &[&ExplicitIndexOccurrences],
-        state: &ParseState<AbstractIndex>,
-    ) -> Result<HashMap<LibrarySlot<AbstractIndex>, AbstractIndex>> {
+    ) -> Result<HashSet<LibrarySlot<AbstractIndex>>> {
         let boundary = ExplicitIndexOccurrences::from_interface(&self.structure);
         Ok(self
             .explicit_index_occurrences()?
@@ -1745,37 +2012,70 @@ impl SymbolicTensor<PartialStructure> {
                         .iter()
                         .any(|neighbour| neighbour.count(slot) != 0)
             })
-            .map(|(slot, _)| {
-                (
-                    slot.rep().base().slot::<AbstractIndex, _>(slot.aind()),
-                    state.fresh_index(),
-                )
-            })
+            .map(|(slot, _)| slot.rep().base().slot(slot.aind()))
             .collect())
+    }
+
+    /// Reserve even hidden indices in the leaf before allocating replacements.
+    fn scope_renaming(
+        &self,
+        collisions: &HashSet<LibrarySlot<AbstractIndex>>,
+        state: &ParseState<AbstractIndex>,
+    ) -> ScopeRenaming {
+        state.reserve_indices(self.expression.as_view());
+        let mut names = collisions.iter().copied().collect::<Vec<_>>();
+        names.sort_unstable();
+        names
+            .into_iter()
+            .map(|slot| (slot, state.fresh_index()))
+            .collect()
     }
 
     /// Rename closed identities in the payload and its history together.
     /// The renamed pairs are internal, so the logical interface is unchanged.
+    /// Keep this term's unchanged facts and carry raw ports through each
+    /// rebuilt leaf whose syntax cannot reproduce them.
     fn with_fresh_dummies(
         &self,
-        renaming: &HashMap<LibrarySlot<AbstractIndex>, AbstractIndex>,
-    ) -> Result<Self> {
-        let rename = |slot: &LibrarySlot<AbstractIndex>| {
-            renaming
-                .get(&slot.rep().base().slot::<AbstractIndex, _>(slot.aind()))
-                .copied()
+        renaming: &ScopeRenaming,
+        collection: &mut CollectionRenaming<'_>,
+    ) -> Result<Option<Self>> {
+        let mut leaves = RenamedLeafPorts::new(&self.proofs);
+        let expression = ExplicitIndexOccurrences::rename_index_arguments(
+            self.expression.as_view(),
+            renaming,
+            &mut SlotMatcher::default(),
+            &mut leaves,
+            Some(collection),
+        );
+        if collection.refused {
+            return Ok(None);
+        }
+        let Some(expression) = expression else {
+            return Ok(Some(self.clone()));
         };
-        let expression =
-            SlotMatcher::default().map_expression_indices(self.expression.as_view(), rename);
         let history = self.explicit_index_occurrences()?.mapped(|slot| {
+            let key = slot.rep().base().slot(slot.aind());
             Ok::<_, TensorInferenceError>(
-                rename(&slot).map_or(slot, |index| slot.rep().slot(index)),
+                renaming
+                    .get(&key)
+                    .map_or(slot, |&index| slot.rep().slot(index)),
             )
         })?;
-        let value =
-            Self::from_validated_parts(expression, self.structure.clone(), Arc::new(history));
-        let _ = value.proofs.intrinsic.set(true);
-        Ok(value)
+        let mut proofs = TensorProofs::default();
+        proofs.publish_renamed_interfaces(expression.as_view(), self);
+        leaves.retain(expression.as_view(), &proofs)?;
+        let value = Self::from_published_parts(
+            expression,
+            self.structure.clone(),
+            Arc::new(history),
+            proofs.admitted_interfaces,
+            proofs.leaf_interfaces,
+        );
+        if self.normalization_is_intrinsic() {
+            let _ = value.work.intrinsic.set(true);
+        }
+        Ok(Some(value))
     }
 
     // Sums preserve a common terminal boundary; products preserve terminal facts
@@ -1859,10 +2159,14 @@ impl SymbolicTensor<PartialStructure> {
             self.expression.pow(power)
         };
         let intrinsic = self.normalization_is_intrinsic();
-        if !intrinsic {
-            Self::validate_interface(&expression, &interface)?;
-            Self::validate_atom(&expression)?;
-        }
+        #[cfg(debug_assertions)]
+        TensorProofs::assert_normalization_preserves_interface(
+            "collection_power",
+            &[&self.expression],
+            &expression,
+            Ok(&interface),
+            None,
+        );
         let mut history = ExplicitIndexOccurrences::default();
         // A scalar base owns its internal dummy scope. Tape coalescence must
         // not export repeated copies of that history into the outer product.
@@ -1873,9 +2177,10 @@ impl SymbolicTensor<PartialStructure> {
             }
             history.validate()?;
         }
-        let value = Self::from_validated_parts(expression, interface, Arc::new(history));
+        let mut value = Self::from_validated_parts(expression, interface, Arc::new(history));
+        value.proofs.inherit_interfaces([&self.proofs]);
         if intrinsic {
-            let _ = value.proofs.intrinsic.set(true);
+            let _ = value.work.intrinsic.set(true);
         }
         Ok(value)
     }
@@ -1904,7 +2209,7 @@ impl SymbolicTensor<PartialStructure> {
         let occurrences = ExplicitIndexOccurrences::product(&values.iter().collect::<Vec<_>>())?;
         let expression = Atom::mul_many(values.iter().map(|value| &value.expression));
         if let Some(value) = values.iter().find(|value| {
-            value.proofs.validated.get() == Some(&true)
+            value.proofs.is_admitted()
                 && value.expression == expression
                 && value.structure == interface
         }) {
@@ -1914,28 +2219,37 @@ impl SymbolicTensor<PartialStructure> {
             return Ok(value.clone());
         }
         let intrinsic = values.iter().all(Self::normalization_is_intrinsic);
-        if !intrinsic {
-            Self::validate_interface(&expression, &interface)?;
-            Self::validate_atom(&expression)?;
-        }
-        let value = Self::from_validated_parts(expression, interface, Arc::new(occurrences));
+        #[cfg(debug_assertions)]
+        TensorProofs::assert_normalization_preserves_interface(
+            "collection_product",
+            &values
+                .iter()
+                .map(|value| &value.expression)
+                .collect::<Vec<_>>(),
+            &expression,
+            Ok(&interface),
+            None,
+        );
+        let mut value = Self::from_validated_parts(expression, interface, Arc::new(occurrences));
+        value
+            .proofs
+            .inherit_interfaces(values.iter().map(|source| &source.proofs));
         if value.expression.is_zero() {
             // A vanished selected word can leave ports joined to its coefficient.
             // Those nominal connections determine the typed zero's boundary, but
             // there is no surviving syntax to contract or inspect for identities.
-            let _ = value.proofs.intrinsic.set(true);
-            let _ =
-                value
-                    .proofs
-                    .observations
-                    .set(Arc::new(DomainObservations::terminal_polynomial(
-                        &value.structure,
-                        false,
-                    )));
+            let _ = value.work.intrinsic.set(true);
+            let _ = value.work.get_or_init().observations.set(Arc::new(
+                DomainObservations::terminal_polynomial(&value.structure, false),
+            ));
         } else if intrinsic {
-            let _ = value.proofs.intrinsic.set(true);
+            let _ = value.work.intrinsic.set(true);
             if let Some(observed) = Self::collection_observations(values, &value.structure, false) {
-                let _ = value.proofs.observations.set(Arc::new(observed));
+                let _ = value
+                    .work
+                    .get_or_init()
+                    .observations
+                    .set(Arc::new(observed));
             }
         }
         Ok(value)
@@ -1945,23 +2259,361 @@ impl SymbolicTensor<PartialStructure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dirac::AGS;
     use crate::epsilon::EPSILON_SYMBOL;
+    use crate::representations::ColorFundamental;
     use crate::tensor::composition::TensorCompositionError;
+    use crate::tensor::inference::tests::{INFERENCE_CALLS, INFERENCE_VISITS};
     use crate::tensor::simplification::ReductionStatus;
+    use crate::tensor::{SymbolicNet, SymbolicNetParse};
     use crate::test_support;
     use spenso::mink;
+    use spenso::network::library::DummyLibrary;
     use spenso::network::library::symbolic::ETS;
+    use spenso::network::parsing::ShorthandParsing;
     use spenso::network::tags::SPENSO_TAG;
     use spenso::shadowing::SYM;
     use spenso::structure::representation::{Euclidean, Minkowski, RepName};
+    use spenso::structure::slot::DualSlotTo;
     use std::slice;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use symbolica::atom::{FunctionBuilder, Symbol};
     use symbolica::coefficient::CoefficientView;
-    use symbolica::symbol;
+    use symbolica::{function, parse_lit, symbol};
 
     fn tensor(head: Symbol, slots: &[Atom]) -> Atom {
         FunctionBuilder::new(head).add_args(slots).finish()
+    }
+
+    #[test]
+    fn streamed_summands_match_whole_tape_and_admitted_leaves() {
+        test_support::test_initialize();
+        let left = SPENSO_TAG.tensor_symbol("stream_sum_left");
+        let right = SPENSO_TAG.tensor_symbol("stream_sum_right");
+        let free = mink!(4, 97132);
+        let dummy = mink!(4, 97133);
+        let loop_leaf = tensor(left, &[free.clone(), dummy.clone(), dummy]);
+        let spectator = tensor(right, &[free]);
+        let source = SymbolicTensor::infer(
+            &loop_leaf * parse_lit!(stream_a + stream_b) + &spectator * parse_lit!(stream_c),
+        )
+        .unwrap();
+        assert_streamed_sum_matches_whole(&source, &[Some(left), Some(right), None]);
+
+        // AUTO slots are already bound to their admitted owner. Both branches
+        // must preserve those identities as well as their written port order.
+        let gamma = SymbolicTensor::<PartialStructure>::from_signature(
+            &AGS.gamma_strct::<AbstractIndex>(4),
+        )
+        .unwrap();
+        let positional = gamma
+            .try_scalar_mul(&parse_lit!(stream_s))
+            .unwrap()
+            .try_add(&gamma.try_scalar_mul(&parse_lit!(stream_t)).unwrap())
+            .unwrap();
+        assert!(!positional.structure.open_positions().is_empty());
+        assert_streamed_sum_matches_whole(&positional, &[gamma.expression.get_symbol(), None]);
+    }
+
+    #[test]
+    fn streamed_summands_bound_open_graph_size_during_collection() {
+        test_support::test_initialize();
+        let left = SPENSO_TAG.tensor_symbol("stream_nested_left");
+        let right = SPENSO_TAG.tensor_symbol("stream_nested_right");
+        let dummy = mink!(4, 97146);
+        let slot = mink!(4, 97147);
+        // Every term contracts across a product using the same written dummy.
+        // The free slot survives into each collected row.
+        let tail = tensor(right, &[dummy.clone(), slot]);
+        let sum = Atom::add_many(
+            (0..96)
+                .map(|i| tensor(left, &[Atom::num(i), dummy.clone()]) * &tail)
+                .collect::<Vec<_>>(),
+        );
+        let source = SymbolicTensor::infer(parse_lit!(stream_spectator) * sum).unwrap();
+        for mode in [CollectionMode::Monomials, CollectionMode::Factored] {
+            let run = |limit| {
+                let previous = STREAM_THRESHOLD.replace(limit);
+                PEAK_SUMMAND_NODES.set(0);
+                PEAK_OPEN_NODES.set(0);
+                let value = match mode {
+                    CollectionMode::Monomials => {
+                        source.collect(TensorCollectFilter::<0>::TaggedTensors)
+                    }
+                    CollectionMode::Factored => source.collect_with_map(
+                        mode,
+                        None,
+                        |value| TensorCollectFilter::<0>::TaggedTensors.matches(value),
+                        |value, _, _| Ok(value),
+                    ),
+                };
+                STREAM_THRESHOLD.set(previous);
+                (
+                    value.unwrap(),
+                    PEAK_SUMMAND_NODES.get(),
+                    PEAK_OPEN_NODES.get(),
+                )
+            };
+            let (whole, _, whole_nodes) = run(usize::MAX);
+            let (streamed, summand_nodes, other_nodes) = run(0);
+            assert_eq!(streamed, whole);
+            // No nested opens for these flat two-factor products: this is the
+            // peak number of live nodes in the deep planning network itself.
+            assert_eq!(summand_nodes, 3);
+            assert_eq!(other_nodes, 0);
+            assert_eq!(whole_nodes, 1 + 96 * summand_nodes);
+        }
+    }
+
+    #[test]
+    fn streamed_summands_preserve_tape_refusal() {
+        test_support::test_initialize();
+        let selected = SPENSO_TAG.tensor_symbol("stream_overflow_leaf");
+        let term = tensor(selected, &[]);
+        let source = SymbolicTensor::infer((&term + parse_lit!(stream_x)).pow(80) + &term).unwrap();
+        let AtomView::Add(sum) = source.expression.as_view() else {
+            unreachable!()
+        };
+        let mut input = CollectionInput::new(
+            &source,
+            |node| node.get_symbol() == Some(selected),
+            CollectionMode::Monomials,
+        );
+        let whole = input
+            .open(sum.as_view(), PlanningSource::root(&source.proofs))
+            .unwrap();
+        let tree = whole.graph.expr_tree().cast::<ChildVecStore<()>>();
+        let root = whole.graph.graph.node_id(whole.graph.head());
+        let analysis = input.analyze(&whole, &tree, root).unwrap();
+        assert!(
+            input
+                .compile(
+                    &mut TermTape::default(),
+                    &whole,
+                    &tree,
+                    root,
+                    true,
+                    &analysis
+                )
+                .unwrap()
+                .is_none()
+        );
+        let mut input = CollectionInput::new(
+            &source,
+            |node| node.get_symbol() == Some(selected),
+            CollectionMode::Monomials,
+        );
+        assert!(
+            input
+                .compile_sum(&mut TermTape::default(), sum, &source.proofs)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn streamed_summands_validate_later_ports_after_refusal() {
+        test_support::test_initialize();
+        let left = SPENSO_TAG.tensor_symbol("stream_positional_left");
+        let right = SPENSO_TAG.tensor_symbol("stream_positional_right");
+        let selected = SPENSO_TAG.tensor_symbol("stream_refused_scalar");
+        let scalar = tensor(selected, &[]);
+        let source = SymbolicTensor::infer(
+            (&scalar + parse_lit!(stream_x)).pow(80) * tensor(left, &[mink!(4)])
+                + (&scalar + parse_lit!(stream_y)).pow(80) * tensor(right, &[mink!(4)]),
+        )
+        .unwrap();
+        let AtomView::Add(sum) = source.expression.as_view() else {
+            panic!("expected a sum in the positional fixture")
+        };
+        // Both possible first summands overflow the tape. Parsing the whole
+        // sum still fails: its two AUTO occurrences allocate distinct labels.
+        let owner = PlanningSource::root(&source.proofs);
+        let mut input = CollectionInput::new(
+            &source,
+            |node| node.get_symbol() == Some(selected),
+            CollectionMode::Monomials,
+        );
+        let first = planning::parse_summands(sum, owner.clone())
+            .next()
+            .unwrap()
+            .unwrap();
+        let tree = first.graph.expr_tree().cast::<ChildVecStore<()>>();
+        let root = first.graph.graph.node_id(first.graph.head());
+        let analysis = input.analyze(&first, &tree, root).unwrap();
+        assert!(
+            input
+                .compile(
+                    &mut TermTape::default(),
+                    &first,
+                    &tree,
+                    root,
+                    false,
+                    &analysis
+                )
+                .unwrap()
+                .is_none()
+        );
+        let whole = input.open(sum.as_view(), owner).unwrap_err();
+        let streamed = input
+            .compile_sum(&mut TermTape::default(), sum, &source.proofs)
+            .err()
+            .expect("later summand must be validated");
+        for error in [whole, streamed] {
+            assert!(matches!(error, TensorInferenceError::Planning(source)
+                if matches!(*source, TensorNetworkError::IncompatibleSummand(_))));
+        }
+    }
+
+    fn assert_streamed_sum_matches_whole(
+        source: &SymbolicTensor<PartialStructure>,
+        selections: &[Option<Symbol>],
+    ) {
+        let AtomView::Add(sum) = source.expression.as_view() else {
+            panic!("expected a sum in the streaming fixture")
+        };
+        for mode in [CollectionMode::Monomials, CollectionMode::Factored] {
+            // Each individual head selects a different subset of terms.
+            // An absent head leaves the entire opened sum opaque.
+            for &selection in selections {
+                let run = |stream| {
+                    let mut input = CollectionInput::new(
+                        source,
+                        |node| selection.is_some() && node.get_symbol() == selection,
+                        mode,
+                    );
+                    let mut tape = TermTape::default();
+                    let compiled = if stream {
+                        input
+                            .compile_sum(&mut tape, sum, &source.proofs)
+                            .unwrap()
+                            .and_then(|leaf| tape.push_leaf(leaf))
+                    } else {
+                        let graph = input
+                            .open(sum.as_view(), PlanningSource::root(&source.proofs))
+                            .unwrap();
+                        let tree = graph.graph.expr_tree().cast::<ChildVecStore<()>>();
+                        let root = graph.graph.graph.node_id(graph.graph.head());
+                        let analysis = input.analyze(&graph, &tree, root).unwrap();
+                        input
+                            .compile(&mut tape, &graph, &tree, root, true, &analysis)
+                            .unwrap()
+                    };
+                    let (node, size) = compiled.unwrap();
+                    tape.distribute(&mut vec![(node, 1)], &Rational::one())
+                        .unwrap();
+                    let rows = tape.take_terms();
+                    let leaves = input
+                        .values
+                        .into_iter()
+                        .map(|(value, selected)| {
+                            let history = value
+                                .explicit_index_occurrences()
+                                .unwrap()
+                                .entries()
+                                .collect::<HashMap<_, _>>();
+                            let mut regions = Vec::new();
+                            value.expression.visitor(&mut |node| {
+                                regions.push((
+                                    value.proofs.published_interface(node).cloned(),
+                                    value.proofs.leaf_interfaces.fact(node),
+                                ));
+                                true
+                            });
+                            (
+                                value.expression,
+                                value.structure,
+                                selected,
+                                history,
+                                regions,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    (size, rows, leaves)
+                };
+                INFERENCE_CALLS.set(0);
+                assert_eq!(run(true), run(false));
+                assert_eq!(INFERENCE_CALLS.get(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn selected_generic_scalar_powers_keep_admitted_leaf_facts() {
+        test_support::test_initialize();
+        let slot = mink!(4, 71921);
+        let left = SPENSO_TAG.tensor_symbol("collection_admitted_power_left");
+        let right = SPENSO_TAG.tensor_symbol("collection_admitted_power_right");
+        let scalar = Atom::var(symbol!("collection_admitted_power_scalar"));
+        let source = SymbolicTensor::infer(
+            (tensor(left, slice::from_ref(&slot)) * tensor(right, &[slot]) + scalar).pow(2),
+        )
+        .unwrap();
+        INFERENCE_CALLS.with(|count| count.set(0));
+        INFERENCE_VISITS.with(|count| count.set(0));
+        let collected = source
+            .collect(TensorCollectFilter::<0>::TaggedTensors)
+            .unwrap();
+        assert!(collected.is_scalar());
+        collected.expression.visitor(&mut |value| {
+            if value
+                .get_symbol()
+                .is_some_and(|head| head == left || head == right)
+            {
+                assert_eq!(collected.admitted_region(value).unwrap().rank(), 1);
+                assert!(
+                    collected
+                        .proofs
+                        .leaf_interfaces
+                        .get()
+                        .unwrap()
+                        .lock()
+                        .unwrap()
+                        .contains_key(value.get_data())
+                );
+                false
+            } else {
+                true
+            }
+        });
+        let network = collected
+            .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
+            .unwrap();
+        assert!(network.graph.dangling_indices().is_empty());
+        assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
+        assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    }
+
+    #[test]
+    fn materializing_generic_positional_ports_keeps_raw_order() {
+        test_support::test_initialize();
+        let head = SPENSO_TAG.tensor_symbol("collection_admitted_positional_ports");
+        let source = SymbolicTensor::infer(tensor(head, &[mink!(4), mink!(4)])).unwrap();
+        let targets = [AbstractIndex::Normal(71924), AbstractIndex::Normal(71923)];
+        INFERENCE_CALLS.with(|count| count.set(0));
+        INFERENCE_VISITS.with(|count| count.set(0));
+        let materialized = source
+            .reindex_interface_ports(&HashMap::from([(0, targets[0]), (1, targets[1])]))
+            .unwrap();
+        let ports = materialized
+            .proofs
+            .leaf_interfaces
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap();
+        let written = &ports
+            .get(materialized.expression.as_view().get_data())
+            .unwrap()
+            .1;
+        assert_eq!(written, &vec![mink!(4, 71924), mink!(4, 71923)]);
+        drop(ports);
+        let network = materialized
+            .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
+            .unwrap();
+        assert_eq!(network.graph.dangling_indices().len(), 2);
+        assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
+        assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
     }
 
     fn contract_selected(
@@ -1970,7 +2622,7 @@ mod tests {
         _coefficient: &mut SymbolicTensor<PartialStructure>,
     ) -> Result<SymbolicTensor<PartialStructure>> {
         let mut contracted = value.contract_parts(Default::default())?;
-        contracted.root.proofs.frontier = contracted.status;
+        contracted.root.work.get_mut().frontier = contracted.status;
         Ok(contracted.root)
     }
 
@@ -2118,6 +2770,348 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    #[test]
+    fn monomial_collection_renames_colliding_composite_pairs() {
+        let c = Components::new("colliding_composite");
+        let (i, j, k) = (0, 1, 2);
+        let select = |value: AtomView<'_>| value.get_symbol() == Some(c.heads[0]);
+        let leaf = Atom::num(2) + Atom::num(2) * c.dot(0, 4, i);
+        let source = SymbolicTensor::infer(&c.x * &leaf * c.dot(0, 3, i)).unwrap();
+        let factored = source
+            .collect_with_map(CollectionMode::Factored, None, select, keep_selected)
+            .unwrap();
+        assert_eq!(factored.expression, source.expression);
+        let result = source
+            .collect_with_map(CollectionMode::Monomials, None, select, keep_selected)
+            .unwrap();
+        assert_eq!(result.work.frontier(), ReductionStatus::Complete);
+        assert_eq!(
+            canonical_payload(&result.expression),
+            canonical_payload(&source.expression)
+        );
+        let fresh = ExplicitIndexOccurrences::written_slots(
+            result.expression.as_view(),
+            &mut SlotMatcher::default(),
+        );
+        assert_eq!(fresh.len(), 2);
+        assert!(
+            fresh
+                .iter()
+                .any(|slot| matches!(slot.aind(), AbstractIndex::Dummy(_)))
+        );
+
+        let open =
+            (Atom::num(3) * c.dot(0, 3, k) * c.v(1, j) + 2 * c.v(4, j)) * c.v(0, j) * c.v(1, k);
+        let loop_head = SPENSO_TAG.tensor_symbol("colliding_composite_loop");
+        let self_loop = tensor(loop_head, &[c.indices[i].clone(), c.indices[i].clone()]);
+        let loop_coefficient = (Atom::num(2) + &self_loop * c.dot(0, 4, k)) * c.dot(0, 3, k);
+        let colliding_loop =
+            (Atom::num(2) * c.v(2, j) + &self_loop * c.v(0, j)) * c.v(0, j) * c.v(1, i);
+        for expression in [
+            open,
+            loop_coefficient,
+            colliding_loop,
+            &c.x + &c.x * &leaf * c.dot(0, 3, i),
+        ] {
+            let source = SymbolicTensor::infer(expression).unwrap();
+            let result = source
+                .collect_with_map(CollectionMode::Monomials, None, select, keep_selected)
+                .unwrap();
+            assert_eq!(
+                result.work.frontier(),
+                ReductionStatus::Complete,
+                "{}",
+                source.expression
+            );
+            assert_eq!(result.structure, source.structure);
+            INFERENCE_VISITS.with(|count| count.set(0));
+            result
+                .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
+                .unwrap();
+            assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+            assert_eq!(
+                canonical_payload(&result.expression),
+                canonical_payload(&source.expression)
+            );
+        }
+
+        let spectators = SymbolicTensor::infer(leaf * c.dot(2, 3, i)).unwrap();
+        let rows = spectators.coefficient_list_with(select).unwrap();
+        assert_eq!(rows.len(), 2);
+        let expression = Atom::add_many(
+            rows.iter()
+                .map(|(selected, coefficient)| selected.multiply(coefficient).unwrap().expression),
+        );
+        assert_eq!(
+            canonical_payload(&expression),
+            canonical_payload(&spectators.expression)
+        );
+    }
+
+    #[test]
+    fn arithmetic_selection_agrees_with_and_without_observations() {
+        let c = Components::new("collection_cached_selection");
+        let source = SymbolicTensor::infer(Atom::one() + &c.x * c.dot(0, 1, 0)).unwrap();
+        let value = source.expression.as_view();
+        let mut input = CollectionInput::new(
+            &source,
+            |node: AtomView<'_>| node == c.x.as_view(),
+            CollectionMode::Monomials,
+        );
+        let region = input.observations.region(value).unwrap();
+        assert_eq!(region.any_leaf(&mut input.select), Some(false));
+        assert!(!input.selected(value));
+        assert!(input.selects_within(value));
+
+        input.observations = Arc::new(DomainObservations::closed_scalar(false));
+        assert!(input.observations.region(value).is_none());
+        assert!(!input.selected(value));
+        assert!(input.selects_within(value));
+    }
+
+    #[test]
+    fn freshened_rows_preserve_exact_and_index_sensitive_selection() {
+        let c = Components::new("collection_selector_origin");
+        let a = c.v(0, 0);
+        let outer = c.dot(2, 3, 0);
+        let source = SymbolicTensor::infer((Atom::one() + c.dot(0, 1, 0)) * &outer).unwrap();
+        let exact = |value: AtomView<'_>| value == a.as_view();
+        let by_index = |value: AtomView<'_>| {
+            matches!(value, AtomView::Fun(function)
+                if function.iter().any(|index| index == c.indices[0].as_view()))
+        };
+        let by_head_and_index =
+            |value: AtomView<'_>| value.get_symbol() == Some(c.heads[0]) && by_index(value);
+        for (rows, all_selected) in [
+            (source.coefficient_list_with(exact).unwrap(), false),
+            (
+                source.coefficient_list_with(by_head_and_index).unwrap(),
+                false,
+            ),
+            (source.coefficient_list_with(by_index).unwrap(), true),
+        ] {
+            assert_eq!(rows.len(), 2);
+            let (selected, coefficient, index) = rows
+                .iter()
+                .find_map(|(selected, coefficient)| {
+                    let mut fresh = None;
+                    selected.expression.as_view().visitor(&mut |node| {
+                        if let AtomView::Fun(function) = node
+                            && function.get_symbol() == c.heads[0]
+                        {
+                            fresh = function.iter().next().map(|index| index.to_owned());
+                            return false;
+                        }
+                        true
+                    });
+                    fresh.map(|index| (selected, coefficient, index))
+                })
+                .unwrap();
+            let slot = SlotMatcher::default()
+                .parse::<LibraryRep, AbstractIndex>(index.as_view())
+                .unwrap();
+            assert!(matches!(slot.aind(), AbstractIndex::Dummy(_)));
+            let a = tensor(c.heads[0], slice::from_ref(&index));
+            let b = tensor(c.heads[1], slice::from_ref(&index));
+            if all_selected {
+                assert_eq!(selected.expression, a * b * &outer);
+                assert_eq!(coefficient.expression, Atom::one());
+            } else {
+                assert_eq!(selected.expression, a);
+                assert_eq!(coefficient.expression, b * &outer);
+            }
+        }
+    }
+
+    #[test]
+    fn nested_collection_freshens_closed_pair_and_keeps_free_boundary() {
+        let c = Components::new("collection_nested_boundary");
+        let v = c.v(0, 0);
+        let b = c.v(2, 0);
+        let source =
+            SymbolicTensor::infer((&v + &v * (Atom::one() + c.dot(0, 1, 0))) * &b).unwrap();
+        let rows = source
+            .coefficient_list_with(|value| value.get_symbol() == Some(c.heads[0]))
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        let (selected, coefficient) = rows
+            .iter()
+            .find(|(selected, _)| selected.expression != v)
+            .unwrap();
+        let fresh = ExplicitIndexOccurrences::written_slots(
+            selected.expression.as_view(),
+            &mut SlotMatcher::default(),
+        )
+        .into_iter()
+        .find(|slot| matches!(slot.aind(), AbstractIndex::Dummy(_)))
+        .unwrap()
+        .to_atom();
+        assert_eq!(
+            selected.expression,
+            &v * tensor(c.heads[0], slice::from_ref(&fresh))
+        );
+        assert_eq!(
+            coefficient.expression,
+            &b * tensor(c.heads[1], slice::from_ref(&fresh))
+        );
+    }
+
+    #[test]
+    fn monomial_collection_reserves_dummies_inside_composite_leaves() {
+        let c = Components::new("composite_reserved_dummy");
+        let rep = LibraryRep::from(Euclidean {}).new_rep(2);
+        let d0 = rep.slot::<AbstractIndex, _>(AbstractIndex::Dummy(0));
+        let port = d0.to_atom();
+        let dot_d0 =
+            tensor(c.heads[0], slice::from_ref(&port)) * tensor(c.heads[4], slice::from_ref(&port));
+        let expression = (Atom::num(2) + dot_d0 + Atom::num(2) * c.dot(0, 4, 0)) * c.dot(0, 3, 0);
+        let source = SymbolicTensor::infer(expression).unwrap();
+        let result = source
+            .collect_with_map(
+                CollectionMode::Monomials,
+                None,
+                |value| value.get_symbol() == Some(c.heads[0]),
+                keep_selected,
+            )
+            .unwrap();
+        assert_eq!(result.work.frontier(), ReductionStatus::Complete);
+        let names = ExplicitIndexOccurrences::written_slots(
+            result.expression.as_view(),
+            &mut SlotMatcher::default(),
+        );
+        assert!(names.contains(&d0));
+        assert!(
+            names
+                .iter()
+                .any(|&slot| slot != d0 && matches!(slot.aind(), AbstractIndex::Dummy(_)))
+        );
+        assert_eq!(
+            canonical_payload(&result.expression),
+            canonical_payload(&source.expression)
+        );
+    }
+
+    #[test]
+    fn monomial_collection_only_checks_normalizers_on_renamed_paths() {
+        let c = Components::new("colliding_normalizer");
+        let (i, j) = (0, 1);
+        let replays = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&replays);
+        let hook = spenso::tensor_symbol!(
+            "colliding_normalizer_hook",
+            norm = move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+            }
+        );
+        let hook_vec = |index| tensor(hook, slice::from_ref(&c.indices[index]));
+        let select = |value: AtomView<'_>| value.get_symbol() == Some(c.heads[0]);
+        let unselected_sum = Atom::num(2) + c.dot(2, 3, j);
+        let opaque = tensor(symbol!("colliding_opaque_scalar"), &[c.v(2, j)]);
+        // The two unselected coefficients both spell j, but neither writes
+        // that name into the row containing hook_vec(j).
+        let noncolliding = Atom::num(2) + Atom::num(2) * hook_vec(j) * c.v(0, j);
+        let hidden_names = &noncolliding * unselected_sum * opaque;
+        for (leaf, status, names) in [
+            (noncolliding, ReductionStatus::Complete, 2),
+            (hidden_names, ReductionStatus::Complete, 2),
+            (
+                Atom::num(2) * hook_vec(j) * c.v(4, j) + Atom::num(2) * c.dot(0, 4, i),
+                ReductionStatus::Complete,
+                3,
+            ),
+            (
+                Atom::num(2) + Atom::num(2) * hook_vec(i) * c.v(0, i),
+                ReductionStatus::Deferred,
+                1,
+            ),
+        ] {
+            let source = SymbolicTensor::infer(leaf * c.dot(0, 3, i)).unwrap();
+            replays.store(0, Ordering::Relaxed);
+            let mut callbacks = 0;
+            let result = source
+                .collect_with_map(CollectionMode::Monomials, None, select, |value, _, _| {
+                    callbacks += 1;
+                    Ok(value)
+                })
+                .unwrap();
+            assert_eq!(result.work.frontier(), status, "{}", source.expression);
+            assert_eq!(replays.load(Ordering::Relaxed), 0, "{}", source.expression);
+            if status == ReductionStatus::Deferred {
+                assert_eq!(callbacks, 0);
+                assert_eq!(result.expression, source.expression);
+            }
+            assert_eq!(
+                ExplicitIndexOccurrences::written_slots(
+                    result.expression.as_view(),
+                    &mut SlotMatcher::default(),
+                )
+                .len(),
+                names,
+            );
+        }
+        // The opaque coefficients also spell i, but their pairs never enter a row.
+        let protected = hook_vec(i);
+        let pair = &protected * c.v(4, i);
+        for private in [Atom::one() + &pair, spenso::bracket!(&pair).pow(2)] {
+            let source =
+                SymbolicTensor::infer((c.dot(0, 1, i) + &c.x * &private) * c.dot(2, 3, i)).unwrap();
+            replays.store(0, Ordering::Relaxed);
+            let result = source
+                .collect_with_map(
+                    CollectionMode::Monomials,
+                    None,
+                    |value| {
+                        matches!(value.get_symbol(), Some(head)
+                            if head == c.heads[0] || head == c.heads[2])
+                    },
+                    keep_selected,
+                )
+                .unwrap();
+            assert_eq!(replays.load(Ordering::Relaxed), 0, "{private}");
+            assert_eq!(
+                result.work.frontier(),
+                ReductionStatus::Complete,
+                "{private}"
+            );
+            assert!(result.expression.contains(protected.as_view()), "{private}");
+            assert_eq!(
+                canonical_payload(&result.expression),
+                canonical_payload(&source.expression),
+            );
+        }
+
+        // Tagged Named indices with custom normalizers on untouched slots or
+        // sibling factors are reserved from their written atoms without replay.
+        let index_calls = Arc::clone(&replays);
+        let named_index = symbol!(
+            "colliding_normalizer_named_index",
+            tag = SPENSO_TAG.index.as_str(),
+            norm = move |_, _| {
+                index_calls.fetch_add(1, Ordering::Relaxed);
+            }
+        );
+        let sibling_slot = mink!(4, function!(named_index, Atom::num(11)));
+        let composite_slot = mink!(4, function!(named_index, Atom::num(12)));
+        let sibling = tensor(c.heads[1], slice::from_ref(&sibling_slot));
+        let open_leaf = tensor(c.heads[2], slice::from_ref(&composite_slot));
+        let named_source = SymbolicTensor::infer(
+            (&open_leaf * c.dot(0, 1, i) + &c.x * &open_leaf * c.dot(0, 2, i))
+                * c.dot(0, 3, i)
+                * sibling,
+        )
+        .unwrap();
+        replays.store(0, Ordering::Relaxed);
+        let named_result = named_source
+            .collect_with_map(CollectionMode::Monomials, None, select, keep_selected)
+            .unwrap();
+        assert_eq!(replays.load(Ordering::Relaxed), 0);
+        assert_eq!(named_result.work.frontier(), ReductionStatus::Complete);
+        assert_eq!(
+            canonical_payload(&named_result.expression),
+            canonical_payload(&named_source.expression),
+        );
     }
 
     #[test]
@@ -2396,7 +3390,11 @@ mod tests {
         let result = SymbolicTensor::collection_product(&[zero, coefficient]).unwrap();
         let survivor = SymbolicTensor::infer(spenso::q!(&b)).unwrap();
         let survivor_facts = DomainObservations::terminal_polynomial(&survivor.structure, false);
-        let _ = survivor.proofs.observations.set(Arc::new(survivor_facts));
+        let _ = survivor
+            .work
+            .get_or_init()
+            .observations
+            .set(Arc::new(survivor_facts));
 
         assert!(result.expression.is_zero());
         assert_eq!(
@@ -3561,6 +4559,48 @@ mod tests {
     }
 
     #[test]
+    fn row_only_collection_decodes_auto_spectators_before_publication() {
+        test_support::test_initialize();
+        let spectator = SymbolicTensor::<PartialStructure>::from_signature(
+            &crate::dirac::AGS.gamma_strct::<AbstractIndex>(4),
+        )
+        .unwrap()
+        .reindex_interface_ports(&HashMap::from([(2, AbstractIndex::Normal(99514))]))
+        .unwrap();
+        let head = SPENSO_TAG.tensor_symbol("collection_auto_factor");
+        let selected = SymbolicTensor::infer(tensor(head, &[])).unwrap();
+        let source = spectator.multiply(&selected).unwrap();
+        let select = |value: AtomView<'_>| value.get_symbol() == Some(head);
+
+        PUBLISHED_TAPE_REGIONS.set(0);
+        let eager = source
+            .collect_with_map(
+                CollectionMode::Monomials,
+                Some(&mut |_, spectators| {
+                    assert_eq!(spectators.len(), 1);
+                    assert_eq!(spectators[0].structure.open_positions().len(), 2);
+                    Ok(())
+                }),
+                select,
+                |value, _, _| Ok(value),
+            )
+            .unwrap();
+        let published = PUBLISHED_TAPE_REGIONS.replace(0);
+        let private = source
+            .collect_rows_with_map(
+                CollectionMode::Monomials,
+                &mut |_| Ok(()),
+                select,
+                |value, _, _| Ok(value),
+            )
+            .unwrap();
+        assert!(published >= 2);
+        assert_eq!(PUBLISHED_TAPE_REGIONS.get(), published);
+        assert_eq!(private, eager);
+        assert_eq!(private.structure.open_positions().len(), 2);
+    }
+
+    #[test]
     fn encoded_auto_scratch_is_converted_before_certified_publication() {
         crate::test_support::test_initialize();
         let source = SymbolicTensor::<PartialStructure>::from_signature(
@@ -3590,7 +4630,7 @@ mod tests {
                 PartialIndex::Explicit(AbstractIndex::Open { .. })
             )
         }));
-        assert_eq!(scratch.proofs.validated.get(), Some(&true));
+        assert!(scratch.proofs.is_admitted());
         assert!(scratch.proofs.occurrences.get().is_some());
         // Encoded graph incidences are not the public logical AUTO interface.
         assert!(
@@ -3602,7 +4642,7 @@ mod tests {
         assert_eq!(body.expression, source.expression);
         assert_eq!(body.structure, source.structure);
         assert_eq!(body.structure.open_positions(), vec![0, 1]);
-        assert_eq!(body.proofs.validated.get(), Some(&true));
+        assert!(body.proofs.is_admitted());
         SymbolicTensor::validate_interface(&body.expression, &body.structure).unwrap();
         assert_eq!(body, source);
     }
@@ -3703,14 +4743,14 @@ mod tests {
             |value| matches!(value, AtomView::Fun(function) if heads.contains(&function.get_symbol())),
             |mut selected, _, _| {
                 calls += 1;
-                selected.proofs.frontier = super::super::simplification::ReductionStatus::Capped;
+                selected.work.get_mut().frontier = super::super::simplification::ReductionStatus::Capped;
                 Ok(selected)
             },
         ).unwrap();
         assert_eq!(calls, 1);
         assert!(!complete_rows);
         assert_eq!(
-            root.proofs.frontier,
+            root.work.frontier(),
             super::super::simplification::ReductionStatus::Capped
         );
         let result = root;
@@ -4118,6 +5158,162 @@ mod tests {
         );
     }
 
+    /// A collected term freshens a colliding closed pair, also inside a
+    /// self-loop leaf. Its syntax cannot reproduce its ports, so the exact
+    /// renaming carries its raw ports, and the result parses without inference.
+    #[test]
+    fn collected_self_loops_keep_raw_ports_through_fresh_dummies() {
+        let scope = ClosedScope::new();
+        let trace = SPENSO_TAG.tensor_symbol("collect_scope_loop");
+        let colour = ColorFundamental {}
+            .new_rep(3)
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(97411));
+        let euclidean = LibraryRep::from(Euclidean {}).new_rep(3);
+        let open = euclidean
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(97412))
+            .to_atom();
+        let check = |source: &Atom, root: &SymbolicTensor<PartialStructure>, renamed: bool| {
+            let mut loops = Vec::new();
+            root.expression.as_view().visitor(&mut |node| {
+                let found = node.get_symbol() == Some(trace);
+                if found {
+                    loops.push(node.to_owned());
+                }
+                !found
+            });
+            assert!(!loops.is_empty(), "{source}");
+            for leaf in &loops {
+                assert_eq!(
+                    !source.contains(leaf.as_view()),
+                    renamed,
+                    "{source} -> {leaf}"
+                );
+                assert!(root.proofs.leaf_interfaces.fact(leaf.as_view()).is_some());
+            }
+            INFERENCE_CALLS.with(|count| count.set(0));
+            INFERENCE_VISITS.with(|count| count.set(0));
+            root.parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
+                .unwrap();
+            assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
+            assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+            assert_eq!(
+                canonical_payload(&root.expression),
+                canonical_payload(source)
+            );
+        };
+        let selector = |value: AtomView<'_>| value.get_symbol() == Some(trace);
+        for (self_loop, port) in [
+            (
+                tensor(trace, &[scope.mu.clone(), scope.mu.clone()]),
+                &scope.mu,
+            ),
+            (
+                tensor(trace, &[colour.to_atom(), colour.dual().to_atom()]),
+                &colour.to_atom(),
+            ),
+        ] {
+            // The spectator reuses the name which the selected sum closes.
+            let source =
+                (&scope.c * &self_loop + &scope.d * &self_loop) * ClosedScope::one(scope.s, port);
+            let typed = SymbolicTensor::infer(source.clone()).unwrap();
+            for mode in [CollectionMode::Monomials, CollectionMode::Factored] {
+                let root = typed
+                    .collect_with_map(mode, None, selector, keep_selected)
+                    .unwrap();
+                assert_eq!(root.structure, typed.structure);
+                check(&source, &root, mode == CollectionMode::Monomials);
+            }
+        }
+        let replays = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&replays);
+        let normalized = spenso::tensor_symbol!(
+            "collect_scope_loop_private",
+            norm = move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+            }
+        );
+        let self_loop = tensor(trace, &[scope.mu.clone(), scope.mu.clone()]);
+        let pair = ClosedScope::one(normalized, &scope.mu) * ClosedScope::one(scope.b, &scope.mu);
+        for private in [Atom::one() + &pair, spenso::bracket!(&pair).pow(2)] {
+            let source = (&self_loop * &private + &scope.c * &self_loop)
+                * ClosedScope::one(scope.s, &scope.mu);
+            let typed = SymbolicTensor::infer(source.clone()).unwrap();
+            replays.store(0, Ordering::Relaxed);
+            let root = typed
+                .collect_with_map(CollectionMode::Monomials, None, selector, keep_selected)
+                .unwrap();
+            assert_eq!(root.work.frontier(), ReductionStatus::Complete);
+            assert!(root.expression.contains(pair.as_view()));
+            assert_eq!(replays.load(Ordering::Relaxed), 0);
+            check(&source, &root, true);
+        }
+        // Public collection by representation leaves the spectator unselected.
+        let self_loop = tensor(trace, &[scope.mu.clone(), scope.mu.clone(), open]);
+        let source =
+            (&scope.c * &self_loop + &scope.d * &self_loop) * ClosedScope::one(scope.s, &scope.mu);
+        let typed = SymbolicTensor::infer(source.clone()).unwrap();
+        let root = typed
+            .collect(TensorCollectFilter::Reps([LibraryRep::from(Euclidean {})]))
+            .unwrap();
+        assert_eq!(root.structure, typed.structure);
+        check(&source, &root, true);
+    }
+
+    /// A row callback may replace the selected leaf by a newly admitted
+    /// self-loop. Its fact belongs to the collected term rather than to the
+    /// source, and it follows the fresh dummies of that term.
+    #[test]
+    fn replaced_self_loops_keep_raw_ports_through_fresh_dummies() {
+        let scope = ClosedScope::new();
+        let trace = SPENSO_TAG.tensor_symbol("collect_replaced_loop");
+        let replacement = SPENSO_TAG.tensor_symbol("collect_replacement_loop");
+        let self_loop = tensor(trace, &[scope.mu.clone(), scope.mu.clone()]);
+        let replaced = tensor(replacement, &[scope.mu.clone(), scope.mu.clone()]);
+        let admitted = SymbolicTensor::infer(replaced.clone()).unwrap();
+        // The spectator reuses the name which the selected sum closes.
+        let source =
+            (&scope.c * &self_loop + &scope.d * &self_loop) * ClosedScope::one(scope.s, &scope.mu);
+        let typed = SymbolicTensor::infer(source).unwrap();
+        assert!(
+            typed
+                .proofs
+                .leaf_interfaces
+                .fact(replaced.as_view())
+                .is_none()
+        );
+        let root = typed
+            .collect_with_map(
+                CollectionMode::Monomials,
+                None,
+                |value| value.get_symbol() == Some(trace),
+                |_, _, _| Ok(admitted.clone()),
+            )
+            .unwrap();
+        assert_eq!(root.structure, typed.structure);
+        let mut loops = Vec::new();
+        root.expression.as_view().visitor(&mut |node| {
+            let found = node.get_symbol() == Some(replacement);
+            if found {
+                loops.push(node.to_owned());
+            }
+            !found
+        });
+        assert!(!loops.is_empty(), "{}", root.expression);
+        for leaf in &loops {
+            assert_ne!(*leaf, replaced);
+            assert!(
+                root.proofs.leaf_interfaces.fact(leaf.as_view()).is_some(),
+                "{leaf}"
+            );
+        }
+        INFERENCE_CALLS.with(|count| count.set(0));
+        INFERENCE_VISITS.with(|count| count.set(0));
+        root.parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
+            .unwrap();
+        assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
+        assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    }
+
     #[test]
     fn nested_closed_sum_beside_its_neighbour_keeps_its_scope() {
         let scope = ClosedScope::new();
@@ -4146,7 +5342,7 @@ mod tests {
             if mode == CollectionMode::Monomials {
                 // Monomial rows would join the pair with its neighbour; the
                 // collector refuses before any domain callback runs.
-                assert_eq!(root.proofs.frontier, ReductionStatus::Deferred);
+                assert_eq!(root.work.frontier(), ReductionStatus::Deferred);
                 assert_eq!(calls, 0);
             }
         }
@@ -4197,10 +5393,12 @@ mod tests {
                             structure: tensor.structure.clone(),
                             is_metric: tensor.is_metric,
                             is_composite: tensor.is_composite,
+                            work: Default::default(),
                             proofs: tensor.proofs.clone(),
                         },
                     );
-                    source.proofs.shallow_graph = OnceLock::from(Ok(Arc::new(network)));
+                    source.work.get_mut().shallow_graph =
+                        OnceLock::from(Ok(Arc::new(PlanningNetwork::from_materialized(network))));
                     let mut calls = 0;
                     let result = source.collect_with_map(
                         mode,
@@ -4225,13 +5423,14 @@ mod tests {
                         Ok(output) => {
                             if SymbolicTensor::infer(output.expression.clone()).is_err()
                                 || output.structure != source.structure
-                                || output.proofs.frontier != ReductionStatus::Complete
+                                || output.work.frontier() != ReductionStatus::Complete
                                 || calls != if monomials { 3 } else { 2 }
                                 || (output.expression == source.expression) == monomials
                             {
                                 failures.push(format!(
                                     "{row}: frontier={:?} calls={calls} payload={}",
-                                    output.proofs.frontier, output.expression
+                                    output.work.frontier(),
+                                    output.expression
                                 ));
                             }
                         }
@@ -4352,7 +5551,7 @@ mod tests {
                 keep_selected,
             )
             .unwrap();
-        assert_eq!(root.proofs.frontier, ReductionStatus::Deferred);
+        assert_eq!(root.work.frontier(), ReductionStatus::Deferred);
         assert_eq!(root.expression, source.expression);
         assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
@@ -4429,6 +5628,81 @@ mod planning_tests {
     use super::*;
     use spenso::{g, mink};
     use symbolica::atom::FunctionBuilder;
+
+    #[test]
+    fn row_only_collection_keeps_exact_spectators_in_the_plan() {
+        crate::test_support::test_initialize();
+        let a = mink!(4, 98903);
+        let b = mink!(4, 98904);
+        let spectator = FunctionBuilder::new(spenso::tensor_symbol!("planning_spectator"))
+            .add_arg(&a)
+            .finish();
+        let scalar = symbolica::parse_lit!(planning_scalar);
+        let source = SymbolicTensor::infer(&scalar * &spectator * g!(&b, &a)).unwrap();
+        let select = |value: AtomView<'_>| TensorCollectFilter::<0>::Metrics.matches(value);
+
+        PUBLISHED_TAPE_REGIONS.set(0);
+        let independent = source
+            .collect_with_map(
+                CollectionMode::Monomials,
+                Some(&mut |_, spectators| {
+                    assert!(spectators.iter().any(|value| value.expression == spectator));
+                    assert!(spectators.iter().any(|value| value.expression == scalar));
+                    Ok(())
+                }),
+                select,
+                |value, _, _| Ok(value),
+            )
+            .unwrap();
+        let including_spectators = PUBLISHED_TAPE_REGIONS.replace(0);
+        let private = source
+            .collect_rows_with_map(
+                CollectionMode::Monomials,
+                &mut |_| Ok(()),
+                select,
+                |value, _, _| Ok(value),
+            )
+            .unwrap();
+        assert_eq!(including_spectators - PUBLISHED_TAPE_REGIONS.get(), 2);
+        assert_eq!(private, independent);
+        assert_eq!(
+            private.proofs.published_interface(scalar.as_view()),
+            Some(&PartialStructure::from_logical_slots([])),
+        );
+        assert_eq!(
+            private.proofs.leaf_interfaces.fact(spectator.as_view()),
+            Some((true, vec![a])),
+        );
+    }
+
+    #[test]
+    fn repeated_opaque_tape_occurrences_publish_once() {
+        crate::test_support::test_initialize();
+        let a = mink!(4, 98905);
+        let atom = FunctionBuilder::new(spenso::tensor_symbol!("planning_repeated_leaf"))
+            .add_arg(&a)
+            .finish();
+        let source = SymbolicTensor::infer(atom).unwrap();
+        let mut input =
+            CollectionInput::new(&source, |_: AtomView<'_>| true, CollectionMode::Monomials);
+        let network = input.parse(&source).unwrap();
+        let tree = network.graph.expr_tree().cast::<ChildVecStore<()>>();
+        let root = network.graph.graph.node_id(network.graph.head());
+        let analysis = input.analyze(&network, &tree, root).unwrap();
+
+        PUBLISHED_TAPE_REGIONS.set(0);
+        for _ in 0..2 {
+            let mut tape = TermTape::<usize>::default();
+            assert!(
+                input
+                    .compile(&mut tape, &network, &tree, root, false, &analysis)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert_eq!(PUBLISHED_TAPE_REGIONS.get(), 1);
+        assert_eq!(input.values.len(), 1);
+    }
 
     #[test]
     fn unselected_arithmetic_leaves_remain_unopened() {

@@ -93,14 +93,14 @@ serde_json = "1.0"
 [features]
 default = ["native"]
 native = [
-  "linnet/native",
+  "linnet/default",
   "symbolica?/integer-gmp",
   "symbolica?/float-mpfr",
-  "symbolica-utils?/native",
+  "symbolica-utils?/default",
   "symbolica-typst-plugin?/native",
 ]
 native-code-generation = [
-  "native",
+  "default",
   "symbolica",
   "symbolica/native_code_generation",
   "dep:gammaloop-workspace-hack",

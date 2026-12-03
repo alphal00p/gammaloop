@@ -35,10 +35,10 @@ features = ["bincode", "python_export", "serde"]
 [features]
 default = ["native"]
 native = [
-  "linnet-render-py/native",
-  "idenso/native",
+  "linnet-render-py/default",
+  "idenso/default",
   "spenso/native-code-generation",
-  "spenso-hep-lib/native",
+  "spenso-hep-lib/default",
   "symbolica-typst-plugin/native",
 ]
 wasm = [

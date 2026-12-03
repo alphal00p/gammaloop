@@ -32,7 +32,7 @@ rand = { workspace = true, features = ["small_rng"] }
 rayon = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { version = "0.12", default-features = false }
-spenso = { workspace = true, features = ["native", "symbolica"] }
+spenso = { workspace = true, features = ["default", "symbolica"] }
 tabled = { workspace = true, features = ["ansi"] }
 three-dimensional-reps = { workspace = true, features = ["eval", "generation-audit"] }
 tempfile = "3.8"

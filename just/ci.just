@@ -18,11 +18,18 @@ doctest-nix:
 test-nix-all:
     nix run .#nix-ci-check-gammaloop-nextest
 
-# Run one workspace crate through Nix, with optional Nextest filters and flags.
+# Run one or more comma-separated workspace crates through Nix, with optional Nextest filters and flags.
 [positional-arguments]
-test-nix PACKAGE *args:
+test-nix PACKAGES *args:
     #!/usr/bin/env bash
-    exec bash scripts/develop.sh --backend nix test -p "$1" "${@:2}"
+    set -euo pipefail
+    [[ -n $1 && $1 != *, && $1 != ,* && $1 != *,,* ]] || { echo "error: empty crate name in '$1'" >&2; exit 2; }
+    IFS=, read -r -a crates <<< "$1"
+    package_args=()
+    for crate in "${crates[@]}"; do
+        package_args+=(-p "$crate")
+    done
+    exec bash scripts/develop.sh --backend nix test "${package_args[@]}" "${@:2}"
 
 # Check crate selection, filter handling and reuse against real Nix test archives.
 test-nix-runner:

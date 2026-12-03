@@ -12,6 +12,7 @@ use linnet::half_edge::{
     subgraph::{SubSetIter, SubSetLike, subset::SubSet},
     typed_vec::IndexLike,
 };
+use spenso::structure::{OrderedStructure, ScalarStructure};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,8 @@ use spenso::{
         parametric::ParamTensor,
     },
 };
+#[cfg(test)]
+use std::cell::Cell;
 use std::iter;
 use std::mem;
 use std::ops::Neg;
@@ -73,7 +76,7 @@ use symbolica::{
     domains::{dual::HyperDual, float::Complex as SymComplex, rational::Fraction},
     prelude::*,
 };
-use tracing::{debug, instrument};
+use tracing::{debug, info, instrument};
 use typed_index_collections::TiSlice;
 
 use crate::{
@@ -111,6 +114,11 @@ use super::{
 };
 
 const NETWORK_SCALAR_ALIAS_MIN_BYTES: usize = 4096;
+/// Compact factor collection repeatedly traverses and rebuilds its entire input.
+/// Larger bodies keep their exact contracted form instead.
+const COMPACT_FACTOR_COLLECTION_MAX_BYTES: usize = 4 << 20;
+/// Smallest repeated subtree retained as a shared numerator-component alias.
+const SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES: usize = 256;
 static NETWORK_SCALAR_ALIAS_SCOPE: AtomicUsize = AtomicUsize::new(0);
 
 const GUARDED_CPE_PASSES: usize = 2;
@@ -334,6 +342,195 @@ impl<'a> DispatchWork<'a> {
 thread_local! {
     static COMPONENT_COLLECTION_TEST_STATE: std::cell::RefCell<Option<(bool, [usize; 3])>> =
         const { std::cell::RefCell::new(None) };
+    // Lowers the compact-factor budget so small fixtures exercise oversized lowering.
+    static COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES: Cell<Option<usize>> =
+        const { Cell::new(None) };
+}
+
+fn compact_factor_collection_max_bytes() -> usize {
+    #[cfg(test)]
+    if let Some(max_bytes) = COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES.with(Cell::get) {
+        return max_bytes;
+    }
+    COMPACT_FACTOR_COLLECTION_MAX_BYTES
+}
+
+/// Collect compact scalar factors only within the collection budget.
+///
+/// Collection is an optional simplification. An oversized body is returned
+/// unchanged, which is exact and avoids repeated rebuilds of the whole body.
+fn collect_compact_factors_within_budget(body: AtomView<'_>) -> Atom {
+    if body.get_byte_size() > compact_factor_collection_max_bytes() {
+        body.to_owned()
+    } else {
+        body.collect_compact_factors()
+    }
+}
+
+/// Numerator components rewritten over shared caller-scope definitions.
+struct SharedComponentSubexpressions {
+    /// Rewritten component bodies, in input order.
+    bodies: Vec<Atom>,
+    /// Temporary handles and their bodies, which may reference other handles.
+    definitions: Vec<(Atom, Atom)>,
+}
+
+impl SharedComponentSubexpressions {
+    /// Share repeated scalar subtrees of contracted numerator components.
+    ///
+    /// Tensor contraction copies intermediate component expressions into each
+    /// result component that uses them. Nested factorized sums therefore become
+    /// trees whose size grows with every contraction level although they contain
+    /// few distinct subtrees. Each repeated guard-free sum, product or power of
+    /// at least `SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES` becomes one handle
+    /// `handle(n)`, so the result is the same expression stored as a DAG.
+    ///
+    /// Function arguments and parameter keys in `boundaries` stay intact, as
+    /// they define evaluator inputs and tags. Subtrees containing orientation
+    /// selectors, thetas or `if` guards stay visible to guarded collection.
+    fn new(bodies: &[AtomView<'_>], boundaries: &HashSet<AtomView<'_>>, handle: Symbol) -> Self {
+        let max_boundary_bytes = boundaries
+            .iter()
+            .map(|key| key.get_data().len())
+            .max()
+            .unwrap_or(0);
+        let is_boundary = |view: AtomView<'_>| {
+            view.get_data().len() <= max_boundary_bytes && boundaries.contains(&view)
+        };
+        let mut interner = ComponentSubexpressionInterner {
+            is_boundary: &is_boundary,
+            handle,
+            ids: HashMap::new(),
+            definitions: Vec::new(),
+        };
+        let reduced = bodies
+            .iter()
+            .map(|body| interner.reduce(*body))
+            .collect::<Vec<_>>();
+        let definitions = interner.definitions;
+        let handle_index = |view: AtomView<'_>| match view {
+            AtomView::Fun(call) if call.get_symbol() == handle && call.get_nargs() == 1 => {
+                usize::try_from(call.iter().next()?).ok()
+            }
+            _ => None,
+        };
+        // Every distinct candidate was interned. Keep only those referenced
+        // more than once by the rewritten DAG; inline all other definitions.
+        let mut references = vec![0usize; definitions.len()];
+        for body in reduced.iter().chain(&definitions) {
+            body.visitor(&mut |view| match handle_index(view) {
+                Some(index) => {
+                    references[index] += 1;
+                    false
+                }
+                None => true,
+            });
+        }
+        let mut retained = vec![None; definitions.len()];
+        let mut next = 0;
+        for (index, count) in references.iter().enumerate() {
+            if *count > 1 {
+                retained[index] = Some(function!(handle, next));
+                next += 1;
+            }
+        }
+        // Children are interned before their parents, so each substituted body
+        // is already final. Retained handles are numbered in that stable order.
+        let mut resolved: Vec<Atom> = Vec::with_capacity(definitions.len());
+        let resolve = |body: &Atom, resolved: &[Atom]| {
+            body.replace_map(|view, _, out| {
+                if let Some(index) = handle_index(view) {
+                    match &retained[index] {
+                        Some(renamed) => out.set_from_view(&renamed.as_view()),
+                        None => out.set_from_view(&resolved[index].as_view()),
+                    }
+                }
+            })
+        };
+        for definition in &definitions {
+            let body = resolve(definition, &resolved);
+            resolved.push(body);
+        }
+        Self {
+            bodies: reduced
+                .iter()
+                .map(|body| resolve(body, &resolved))
+                .collect(),
+            definitions: retained
+                .iter()
+                .zip(resolved)
+                .filter_map(|(handle, body)| Some((handle.clone()?, body)))
+                .collect(),
+        }
+    }
+}
+
+/// Bottom-up hash-consing state of [`SharedComponentSubexpressions::new`].
+///
+/// Each candidate is keyed by its rewritten form, whose children are already
+/// handles. Hashing therefore never revisits a repeated subtree, keeping the
+/// pass linear in the size of the contracted component tree.
+struct ComponentSubexpressionInterner<'a> {
+    is_boundary: &'a dyn Fn(AtomView<'_>) -> bool,
+    handle: Symbol,
+    ids: HashMap<Atom, usize>,
+    definitions: Vec<Atom>,
+}
+
+impl ComponentSubexpressionInterner<'_> {
+    fn reduce(&mut self, view: AtomView<'_>) -> Atom {
+        // Smaller subtrees contain no candidate, and keys and functions are opaque.
+        if !matches!(view, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_))
+            || view.get_byte_size() < SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES
+            || (self.is_boundary)(view)
+        {
+            return view.to_owned();
+        }
+        let reduced = match view {
+            AtomView::Add(sum) => {
+                let mut terms = Vec::with_capacity(sum.get_nargs());
+                for term in sum.iter() {
+                    terms.push(self.reduce(term));
+                }
+                Atom::add_many(terms)
+            }
+            AtomView::Mul(product) => {
+                let mut factors = Vec::with_capacity(product.get_nargs());
+                for factor in product.iter() {
+                    factors.push(self.reduce(factor));
+                }
+                Atom::mul_many(factors)
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let base = self.reduce(base);
+                base.pow(self.reduce(exponent))
+            }
+            _ => unreachable!("only sums, products and powers are reduced"),
+        };
+        // Guards are never hidden in handles, so the rewritten form shows them.
+        if [
+            OrientationID::symbol(),
+            GS.theta,
+            GS.orientation_delta,
+            Symbol::IF,
+        ]
+        .into_iter()
+        .any(|guard| reduced.contains_symbol(guard))
+        {
+            return reduced;
+        }
+        let index = match self.ids.get(&reduced) {
+            Some(index) => *index,
+            None => {
+                let index = self.definitions.len();
+                self.definitions.push(reduced.clone());
+                self.ids.insert(reduced, index);
+                index
+            }
+        };
+        function!(self.handle, index)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1212,12 +1409,14 @@ impl EvaluatorStack {
                     "scalar evaluator input retains {} tensor ports",
                     layout.order(),
                 );
-                let root = match net.result_scalar()? {
-                    ExecutionResult::One => Atom::num(1),
-                    ExecutionResult::Zero => Atom::Zero,
-                    ExecutionResult::Val(value) => value.into_owned(),
-                }
-                .collect_compact_factors();
+                let root = collect_compact_factors_within_budget(
+                    match net.result_scalar()? {
+                        ExecutionResult::One => Atom::num(1),
+                        ExecutionResult::Zero => Atom::Zero,
+                        ExecutionResult::Val(value) => value.into_owned(),
+                    }
+                    .as_view(),
+                );
                 let started = std::time::Instant::now();
                 let input_bytes = root.as_view().get_byte_size();
                 let (root, aliases) = net
@@ -1262,7 +1461,7 @@ impl EvaluatorStack {
                     let body = if body == alias {
                         body
                     } else {
-                        map(body.collect_compact_factors())
+                        map(collect_compact_factors_within_budget(body.as_view()))
                     };
                     retained.register_alias(renames[&alias].clone(), body);
                 }
@@ -1319,7 +1518,7 @@ impl EvaluatorStack {
         let input = if settings.do_algebra {
             a.clone()
         } else {
-            a.with_checked_expression(a.expression().to_cof_dimension_invariants())?
+            a.with_produced_expression(a.expression().to_cof_dimension_invariants())?
         };
         let network_input = if settings.do_algebra {
             let simplified = input.simplify_algebra(&idenso::tensor::AlgebraSettings {
@@ -1453,7 +1652,8 @@ impl EvaluatorStack {
         // Retain the checked carrier until the component library owns its ports.
         // Energy surfaces are scalar functions; their lowering preserves the interface.
         let network_input = if network_input.expression().contains_symbol(GS.esurface) {
-            network_input.with_checked_expression(GS.lower_esurfaces(network_input.expression()))?
+            network_input
+                .with_produced_expression(GS.lower_esurfaces(network_input.expression()))?
         } else {
             network_input
         };
@@ -1715,7 +1915,12 @@ impl EvaluatorStack {
                 if rhs.validate_chain_like_nesting().is_err() {
                     return None;
                 }
-                let rhs = match SymbolicTensor::infer_indexed(rhs) {
+                // The endpoint plan above established a closed joint body;
+                // its private index allocation cannot create a free port.
+                let rhs = match SymbolicTensor::from_produced_indexed_parts(
+                    rhs,
+                    IndexedStructure::identity(OrderedStructure::scalar_structure()),
+                ) {
                     Ok(tensor) => tensor,
                     Err(error) => {
                         combination_error = Some(error);
@@ -1885,7 +2090,14 @@ impl EvaluatorStack {
             return Ok((atoms, builder));
         }
         let family_preparation_started = std::time::Instant::now();
-        let (shadow_symbol, component_symbol, coefficient_symbol, joint_symbol, argument_symbol) = loop {
+        let (
+            shadow_symbol,
+            component_symbol,
+            coefficient_symbol,
+            joint_symbol,
+            argument_symbol,
+            shared_symbol,
+        ) = loop {
             let scope = NETWORK_SCALAR_ALIAS_SCOPE.fetch_add(1, Ordering::Relaxed);
             let names = [
                 format!("gammalooprs::numerator_tensor_{scope}"),
@@ -1893,6 +2105,7 @@ impl EvaluatorStack {
                 format!("gammalooprs::numerator_coefficient_{scope}"),
                 format!("gammalooprs::numerator_joint_{scope}"),
                 format!("gammalooprs::numerator_joint_argument_{scope}"),
+                format!("gammalooprs::numerator_shared_{scope}"),
             ];
             if names
                 .iter()
@@ -1904,9 +2117,16 @@ impl EvaluatorStack {
                     symbol!(&names[2]),
                     symbol!(&names[3]),
                     symbol!(&names[4]; Scalar),
+                    symbol!(&names[5]),
                 );
             }
         };
+        // Shared component subexpressions never replace an evaluator input key.
+        let parameter_keys = (&param_builder.pairs)
+            .into_iter()
+            .flat_map(|pair| &pair.params)
+            .map(|key| key.as_view())
+            .collect::<HashSet<_>>();
         // Validate the flat physical family catalog before selecting bodies.
         // Unused Taylor coefficients need no tensor contraction, but malformed
         // signatures and conflicting definitions must remain errors.
@@ -2114,9 +2334,66 @@ impl EvaluatorStack {
                         .map(|rep| Ok((usize::try_from(rep.dim)?, !rep.rep.is_base())))
                         .collect::<Result<Vec<_>>>()?;
                     let tags = vec![Atom::num(family_index), Atom::num(term_index)];
-                    let (_, aliases) = net
+                    let (_, mut aliases) = net
                         .aliased_atom(scalar_aliases, Atom::Zero)
                         .into_inner_with_aliases();
+                    let populated_components = tensor
+                        .iter_flat()
+                        .filter(|(_, body)| !body.is_zero())
+                        .collect::<Vec<_>>();
+                    // Contraction of nested factorized sums can copy one shared
+                    // intermediate into a component many times. Store oversized
+                    // families as DAGs; their definitions are caller-scope aliases,
+                    // so the component evaluator expands each one once. Pattern
+                    // replacement cannot substitute those lexically open bodies.
+                    let shared_components = (!settings.do_fn_map_replacements
+                        && populated_components.iter().any(|(_, body)| {
+                            body.get_byte_size() > compact_factor_collection_max_bytes()
+                        }))
+                    .then(|| {
+                        let sharing_started = Instant::now();
+                        let shared = SharedComponentSubexpressions::new(
+                            &populated_components
+                                .iter()
+                                .map(|(_, body)| *body)
+                                .collect::<Vec<_>>(),
+                            &parameter_keys,
+                            shared_symbol,
+                        );
+                        // Release builds keep info events: this rare path explains
+                        // the shape of an oversized numerator family.
+                        info!(
+                            stage = "evaluator_component_subexpressions_shared",
+                            family_index,
+                            input_bytes = populated_components
+                                .iter()
+                                .map(|(_, body)| body.get_byte_size())
+                                .sum::<usize>(),
+                            max_input_bytes = populated_components
+                                .iter()
+                                .map(|(_, body)| body.get_byte_size())
+                                .max()
+                                .unwrap_or(0),
+                            output_bytes = shared
+                                .bodies
+                                .iter()
+                                .chain(shared.definitions.iter().map(|(_, body)| body))
+                                .map(|body| body.as_view().get_byte_size())
+                                .sum::<usize>(),
+                            definitions = shared.definitions.len(),
+                            elapsed_ms = sharing_started.elapsed().as_secs_f64() * 1000.0,
+                            "Shared repeated subexpressions of oversized numerator components"
+                        );
+                        shared
+                    });
+                    let shared_handles = shared_components
+                        .iter()
+                        .flat_map(|shared| &shared.definitions)
+                        .map(|(handle, _)| handle.clone())
+                        .collect::<HashSet<_>>();
+                    if let Some(shared) = &shared_components {
+                        aliases.extend(shared.definitions.iter().cloned());
+                    }
                     let mut handles = aliases.keys().cloned().collect::<Vec<_>>();
                     handles.sort();
                     let handle_positions = handles
@@ -2185,8 +2462,13 @@ impl EvaluatorStack {
                         .enumerate()
                         .map(|(index, handle)| {
                             let alias_tags = [tags.clone(), vec![Atom::num(index)]].concat();
-                            let mut positions =
-                                alias_arguments[index].iter().copied().collect::<Vec<_>>();
+                            // A caller-scope alias binds formals in its caller;
+                            // the dependency pass adds them to that signature.
+                            let mut positions = if shared_handles.contains(&handle) {
+                                Vec::new()
+                            } else {
+                                alias_arguments[index].iter().copied().collect::<Vec<_>>()
+                            };
                             positions.sort_unstable();
                             let call = FunctionBuilder::new(coefficient_symbol)
                                 .add_args(&alias_tags)
@@ -2211,11 +2493,16 @@ impl EvaluatorStack {
                         let body = if body == alias {
                             body
                         } else {
-                            rename(body.collect_compact_factors())
+                            rename(collect_compact_factors_within_budget(body.as_view()))
                         };
+                        let shared = shared_handles.contains(&alias);
                         generated.push(FnMapEntry {
-                            inlining,
-                            is_alias: false,
+                            inlining: if shared {
+                                InliningPolicy::Always
+                            } else {
+                                inlining
+                            },
+                            is_alias: shared,
                             lhs: renames[&alias].1.clone(),
                             rhs: body,
                             tags: renames[&alias].0.clone(),
@@ -2231,10 +2518,11 @@ impl EvaluatorStack {
                     // family tensor is alive. No tensor, support, component index,
                     // formal signature or proof is cached or rewritten here.
                     let mut collected_components = HashMap::<AtomView<'_>, Atom>::new();
-                    for (index, body) in tensor.iter_flat() {
-                        if body.is_zero() {
-                            continue;
-                        }
+                    for (position, (index, body)) in populated_components.iter().enumerate() {
+                        let (index, body) = match &shared_components {
+                            Some(shared) => (*index, shared.bodies[position].as_view()),
+                            None => (*index, *body),
+                        };
                         let logical_index: DualConciousExpandedIndex = layout
                             .canonical_to_logical(&tensor.co_expanded_index(index)?)
                             .into();
@@ -2254,7 +2542,7 @@ impl EvaluatorStack {
                         let body = match cached {
                             Some(collected) => collected.clone(),
                             None => {
-                                let collected = body.collect_compact_factors();
+                                let collected = collect_compact_factors_within_budget(body);
                                 collected_components.insert(raw, collected.clone());
                                 collected
                             }
@@ -3859,9 +4147,13 @@ mod tests {
     use std::sync::Arc;
     use typed_index_collections::TiVec;
 
+    use idenso::color::CS;
+    use idenso::tensor::{AlgebraSettings, ReductionStatus};
     use idenso::{dirac::AGS, representations::Bispinor};
     use linnet::half_edge::involution::EdgeIndex;
-    use spenso::{network::tags::SPENSO_TAG, structure::representation::RepName};
+    use spenso::network::tags::SPENSO_TAG;
+    use spenso::structure::representation::RepName;
+    use spenso::{tensor_symbol, trace};
     use symbolica::{atom::Symbol, parse_lit, state::State};
 
     use crate::{
@@ -3877,6 +4169,288 @@ mod tests {
             panic!("expected one scalar evaluator output")
         };
         *value
+    }
+
+    /// Overrides the compact-factor budget on this thread until dropped.
+    struct CompactFactorBudget(Option<usize>);
+
+    impl CompactFactorBudget {
+        fn set(max_bytes: usize) -> Self {
+            Self(
+                COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES
+                    .with(|budget| budget.replace(Some(max_bytes))),
+            )
+        }
+    }
+
+    impl Drop for CompactFactorBudget {
+        fn drop(&mut self) {
+            COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES.with(|budget| budget.set(self.0));
+        }
+    }
+
+    fn evaluate_at(atom: &Atom, params: &[Atom], values: &[f64]) -> Complex<f64> {
+        let mut evaluator = atom
+            .evaluator(params)
+            .build()
+            .unwrap()
+            .map_coeff(&|c| Complex::new(c.re.to_f64(), c.im.to_f64()));
+        evaluator.evaluate_single(
+            &values
+                .iter()
+                .map(|value| Complex::new(*value, 0.0))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn shared_component_subexpressions_store_exact_components_as_a_dag() {
+        let x = Atom::var(symbol!("evaluator_test::shared_subexpression_x"));
+        let y = Atom::var(symbol!("evaluator_test::shared_subexpression_y"));
+        let z = Atom::var(symbol!("evaluator_test::shared_subexpression_z"));
+        let opaque = symbol!("evaluator_test::shared_subexpression_opaque");
+        let base = Atom::add_many((1..20).map(|i| (&x + i) * (&y + 2 * i)));
+        assert!(base.as_view().get_byte_size() >= SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES);
+        // Each level stores its predecessor twice, as tensor contraction does
+        // for a component used by several products.
+        let mut nested = base.clone();
+        for depth in 0..10 {
+            nested = &nested * (&x + depth) + &nested * (&y - depth);
+        }
+        let key = Atom::add_many((1..40).map(|i| (&z + i).pow(3)));
+        let guarded = function!(GS.theta, &x) * &base;
+        let in_argument = function!(opaque, &base);
+        let components = [
+            nested.clone(),
+            &nested * &z + &guarded * &x + &guarded * &y,
+            &in_argument * &x + &in_argument * &y,
+            &key * &x + &key * &y,
+        ];
+        let views = components
+            .iter()
+            .map(|component| component.as_view())
+            .collect::<Vec<_>>();
+        let keys = [key.as_view()].into_iter().collect::<HashSet<_>>();
+        let handle = symbol!("evaluator_test::shared_subexpression_handle");
+        let shared = SharedComponentSubexpressions::new(&views, &keys, handle);
+
+        let input_bytes = views.iter().map(|view| view.get_byte_size()).sum::<usize>();
+        let output_bytes = shared
+            .bodies
+            .iter()
+            .chain(shared.definitions.iter().map(|(_, body)| body))
+            .map(|body| body.as_view().get_byte_size())
+            .sum::<usize>();
+        assert!(!shared.definitions.is_empty());
+        assert!(
+            output_bytes * 50 < input_bytes,
+            "{output_bytes} bytes shared from {input_bytes}"
+        );
+        // Resolving the definitions reproduces every component atom exactly.
+        for (component, body) in components.iter().zip(&shared.bodies) {
+            let mut aliased = AliasedAtom::from(body.clone());
+            for (handle, definition) in &shared.definitions {
+                aliased.register_alias(handle.clone(), definition.clone());
+            }
+            assert_eq!(&aliased.into_inner(), component);
+        }
+        // Guarded products, function arguments and parameter keys stay intact.
+        for (_, definition) in &shared.definitions {
+            assert!(!definition.contains_symbol(GS.theta));
+            assert_ne!(definition, &key);
+            assert_ne!(definition, &in_argument);
+        }
+        assert!(shared.bodies[1].contains(function!(GS.theta, &x)));
+        assert!(shared.bodies[2].contains(&in_argument));
+        assert!(shared.bodies[3].contains(&key));
+        // Handle numbering is independent of hash-map iteration order.
+        let repeated = SharedComponentSubexpressions::new(&views, &keys, handle);
+        assert_eq!(repeated.bodies, shared.bodies);
+        assert_eq!(repeated.definitions, shared.definitions);
+    }
+
+    #[test]
+    fn compact_factor_collection_keeps_oversized_bodies_exact() {
+        let x = Atom::var(symbol!("evaluator_test::collection_budget_x"));
+        let body = (&x + 1) * (&x + 2) + (&x + 1) * (&x + 3);
+        let collected = body.collect_compact_factors();
+        assert_ne!(collected, body);
+        let size = body.as_view().get_byte_size();
+        {
+            let _budget = CompactFactorBudget::set(size);
+            assert_eq!(
+                collect_compact_factors_within_budget(body.as_view()),
+                collected
+            );
+        }
+        {
+            let _budget = CompactFactorBudget::set(size - 1);
+            assert_eq!(collect_compact_factors_within_budget(body.as_view()), body);
+        }
+        assert_eq!(
+            collect_compact_factors_within_budget(body.as_view()),
+            collected
+        );
+        let params = [x];
+        for value in [-3.25, 0.375, 11.0] {
+            let reference = evaluate_at(&collected, &params, &[value]);
+            let guarded = evaluate_at(&body, &params, &[value]);
+            let difference = reference - guarded;
+            assert!(difference.re.hypot(difference.im) <= 1e-12 * reference.re.hypot(reference.im));
+        }
+    }
+
+    #[test]
+    fn oversized_numerator_components_share_exact_caller_scope_aliases() {
+        test_initialise().unwrap();
+        let q = Atom::var(symbol!("evaluator_test::oversized_component_q"));
+        let x = Atom::var(symbol!("evaluator_test::oversized_component_x"));
+        let family = symbol!("evaluator_test::oversized_component_family");
+        let u = SPENSO_TAG.tensor_symbol("evaluator_test::oversized_component_u");
+        let v = SPENSO_TAG.tensor_symbol("evaluator_test::oversized_component_v");
+        let w = SPENSO_TAG.tensor_symbol("evaluator_test::oversized_component_w");
+        let index = parse_lit!(spenso::mink(4, 1));
+        // Small store scalars stay inline in the network. Their common factor,
+        // which depends on the formal q, is copied into every component term.
+        let common = Atom::add_many((1..16).map(|i| (&x + i) * (&q + 2 * i)));
+        assert!(common.as_view().get_byte_size() >= SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES);
+        assert!(common.as_view().get_byte_size() < NETWORK_SCALAR_ALIAS_MIN_BYTES);
+        let rhs =
+            &common * (&x + 1) * function!(u, &index) + &common * (&q + 3) * function!(v, &index);
+        let definition = Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(family, 0, q.clone()),
+                rhs,
+                tags: vec![Atom::num(0)],
+                args: vec![Indeterminate::try_from(q.clone()).unwrap()],
+            })
+            .unwrap(),
+        );
+        let atom = (function!(family, 0, 2) + function!(family, 0, 5)) * function!(w, &index);
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.residue_map_id = ParamValuePairs::default_from_symbol(GS.residue_map_id);
+        builder.pairs.orientations = [GS.sign(EdgeIndex(0))].into_iter().collect();
+        builder.pairs.additional_params = iter::once(x.clone())
+            .chain([u, v, w].into_iter().flat_map(|tensor| {
+                (0..4).map(move |i| function!(tensor, function!(AIND_SYMBOLS.cind, i)))
+            }))
+            .collect();
+        let parameter_count = builder.pairs.update_ranges();
+        builder.values = vec![vec![Complex::new_re(F(0.0)); parameter_count]];
+        let orientations =
+            TiVec::<OrientationID, _>::from_iter([EdgeVec::from_iter([Orientation::Default])]);
+        let production_ids = [OrientationID(0)];
+        // Small enough that every component of this family is oversized.
+        let budget = 64;
+
+        // The generated catalog keeps formal-dependent shared bodies as
+        // argument-free caller-scope aliases, reached from component bodies.
+        let settings = EvaluatorSettings::default();
+        let prepare = |budget: Option<usize>| {
+            let _budget = budget.map(CompactFactorBudget::set);
+            EvaluatorStack::preprocess_numerator_families(
+                std::slice::from_ref(&atom),
+                &builder,
+                std::slice::from_ref(&definition),
+                &settings,
+                symbol!("evaluator_test::oversized_component_scalar"),
+                InliningPolicy::Always,
+            )
+            .unwrap()
+            .1
+        };
+        let shared_aliases = |prepared: &ParamBuilder| {
+            prepared.reps[builder.reps.len()..]
+                .iter()
+                .filter(|entry| entry.is_alias)
+                .map(|entry| {
+                    assert!(entry.args.is_empty());
+                    assert_eq!(entry.inlining, InliningPolicy::Always);
+                    entry.rhs.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(shared_aliases(&prepare(None)).is_empty());
+        let prepared = prepare(Some(budget));
+        let aliases = shared_aliases(&prepared);
+        assert!(!aliases.is_empty());
+        // An alias body uses a formal bound only by its calling component function.
+        let formals = prepared.reps[builder.reps.len()..]
+            .iter()
+            .filter(|entry| !entry.is_alias)
+            .flat_map(|entry| entry.args.iter().cloned().map(Atom::from))
+            .collect::<Vec<_>>();
+        assert!(
+            aliases
+                .iter()
+                .any(|body| formals.iter().any(|formal| body.contains(formal)))
+        );
+
+        let values = iter::once(1.75)
+            .chain([
+                2.0, -3.0, 5.0, 7.0, 11.0, 13.0, -17.0, 19.0, 0.5, -0.25, 1.5, 4.0,
+            ])
+            .collect::<Vec<_>>();
+        let evaluate = |budget: Option<usize>, method: &EvaluatorMethod| {
+            let _budget = budget.map(CompactFactorBudget::set);
+            let (mut stack, _) = EvaluatorStack::new_with_timings(
+                std::slice::from_ref(&atom),
+                &builder,
+                std::slice::from_ref(&definition),
+                &orientations.raw,
+                &production_ids,
+                None,
+                &EvaluatorSettings {
+                    summed_function_map: true,
+                    summed: true,
+                    store_atom: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut input = vec![Complex::new_re(F(0.0)); parameter_count];
+            for (offset, value) in values.iter().enumerate() {
+                input[builder.pairs.additional_params.value_range.start + offset] =
+                    Complex::new_re(F(*value));
+            }
+            let filter = SubSet::full(orientations.len());
+            let mut runtime = RuntimeSettings::default();
+            runtime.general.evaluator_method = method.clone();
+            scalar_value(
+                stack
+                    .evaluate(
+                        InputParams {
+                            values: SliceMut::Owned(input),
+                            residue_map_id_start: builder.pairs.residue_map_id.value_range.start,
+                            orientations_start: builder.pairs.orientations.value_range.start,
+                            multiplicative_offset: 1,
+                        },
+                        SingleOrAllOrientations::All {
+                            all: &orientations,
+                            filter: &filter,
+                        },
+                        &runtime,
+                        &mut EvaluationMetaData::new_empty(),
+                    )
+                    .unwrap(),
+            )
+        };
+        for method in [
+            EvaluatorMethod::SingleParametric,
+            EvaluatorMethod::SummedFunctionMap,
+            EvaluatorMethod::Summed,
+        ] {
+            let reference = evaluate(None, &method);
+            let shared = evaluate(Some(budget), &method);
+            let modulus = |value: Complex<F<f64>>| value.re.0.hypot(value.im.0);
+            assert!(modulus(reference).is_finite() && modulus(reference) > 0.0);
+            assert!(
+                modulus(reference - shared) <= 1e-12 * modulus(reference),
+                "{method:?}: {reference:?} != {shared:?}"
+            );
+        }
     }
 
     #[test]
@@ -7986,6 +8560,56 @@ mod tests {
             .into_inner()
             .is_zero()
         );
+    }
+
+    #[test]
+    fn evaluator_algebra_certifies_factored_numerator_with_spatial_momentum() {
+        test_initialise().unwrap();
+        let slash = GS.emr_vec(EdgeIndex(7), parse_lit!(spenso::mink(4, 1)))
+            * parse_lit!(spenso::gamma(
+                spenso::bis(4, 2),
+                spenso::bis(4, 3),
+                spenso::mink(4, 1)
+            ));
+        let mass = parse_lit!(test_mass * spenso::g(spenso::bis(4, 2), spenso::bis(4, 3)));
+        let outer = GS.emr_vec(EdgeIndex(8), parse_lit!(spenso::mink(4, 4)))
+            * parse_lit!(spenso::gamma(
+                spenso::bis(4, 3),
+                spenso::bis(4, 2),
+                spenso::mink(4, 4)
+            ));
+        let generator = CS.chain_t(parse_lit!(spenso::coad(8, 5)));
+        let color = trace!(parse_lit!(spenso::cof(3)), &generator, &generator);
+        let replays = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&replays);
+        let counting_tensor = tensor_symbol!(
+            "evaluator_test::counting_tensor",
+            norm = move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+            }
+        );
+        let shared_slot = parse_lit!(spenso::mink(4, 1));
+        let counted = function!(counting_tensor, &shared_slot);
+        let spectator_tensor = tensor_symbol!("evaluator_test::spectator_tensor");
+        let spectator = Atom::one() + counted * function!(spectator_tensor, &shared_slot);
+        assert!(replays.load(Ordering::Relaxed) > 0);
+        let numerator = (mass + slash) * outer * color * spectator;
+        assert!(numerator.contains_symbol(GS.emr_vec));
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let input =
+            SymbolicTensor::infer_indexed(cooking.try_cook(numerator.as_view()).unwrap()).unwrap();
+        replays.store(0, Ordering::Relaxed);
+        let simplified = input
+            .simplify_algebra(&AlgebraSettings {
+                color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                gamma: Some(GammaSimplifySettings::default()),
+                epsilon: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(replays.load(Ordering::Relaxed), 0);
+        assert_eq!(simplified.reduction_status(), ReductionStatus::Complete);
+        assert!(simplified.contraction_complete());
     }
 
     #[test]

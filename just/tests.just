@@ -1,14 +1,31 @@
 # Ordinary local and CI recipes share the strict fast policy in nextest.toml.
+# Select one crate or a comma-separated list (for example `just test idenso,feynkit-graph`),
+# or pass additional `-p CRATE` flags alongside Nextest arguments.
 [positional-arguments]
-test CRATE *args:
+test CRATES *args:
     #!/usr/bin/env bash
-    bash scripts/develop.sh --backend {{ quote(backend) }} test -p "$1" "${@:2}"
+    set -euo pipefail
+    [[ -n $1 && $1 != *, && $1 != ,* && $1 != *,,* ]] || { echo "error: empty crate name in '$1'" >&2; exit 2; }
+    IFS=, read -r -a crates <<< "$1"
+    package_args=()
+    for crate in "${crates[@]}"; do
+        package_args+=(-p "$crate")
+    done
+    exec bash scripts/develop.sh --backend {{ quote(backend) }} test "${package_args[@]}" "${@:2}"
 
 # Explicit Cargo iteration with ordinary defaults and requested features.
+# Accepts one crate or a comma-separated list (for example `just test-cargo idenso,feynkit-graph`).
 [positional-arguments]
-test-cargo CRATE *args:
+test-cargo CRATES *args:
     #!/usr/bin/env bash
-    bash scripts/develop.sh --backend cargo test -p "$1" "${@:2}"
+    set -euo pipefail
+    [[ -n $1 && $1 != *, && $1 != ,* && $1 != *,,* ]] || { echo "error: empty crate name in '$1'" >&2; exit 2; }
+    IFS=, read -r -a crates <<< "$1"
+    package_args=()
+    for crate in "${crates[@]}"; do
+        package_args+=(-p "$crate")
+    done
+    exec bash scripts/develop.sh --backend cargo test "${package_args[@]}" "${@:2}"
 
 # Classes narrow the fast lane; selecting `slow` does not enable ignored tests
 # or the long cases reserved for main. With no class, select the whole fast lane.

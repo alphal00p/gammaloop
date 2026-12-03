@@ -1860,7 +1860,8 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // Version 24 adds the fixed on-shell spatial references, exact subtraction
 // velocities and axis-angle rotations to the shared-model graph layout.
 // States from both version-23 branches require regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 24;
+// Version 25 stores regional tensor interfaces and raw leaf ports in tensor archive v2.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 25;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -4112,10 +4113,19 @@ impl State {
                 model.default_param_card()
             };
 
+            static IMPORT_CONFLICT_COUNTER: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
             let symbolica_state = symbolica::state::State::import(
                 &mut fs::File::open(save_path.join("symbolica_state.bin"))
                     .context("Trying to open symbolica state binary")?,
-                None,
+                Some(Box::new(|name: &str| {
+                    let n =
+                        IMPORT_CONFLICT_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let trailing_underscores = name.chars().rev().take_while(|&c| c == '_').count();
+                    let stem = &name[..name.len() - trailing_underscores];
+                    let suffix = &name[name.len() - trailing_underscores..];
+                    format!("{stem}_dup{n}{suffix}").into()
+                })),
             )?;
 
             // Every decoded graph binds to this one shared model.
@@ -5826,7 +5836,7 @@ commands = ["quit -n"]
 
     #[test]
     fn state_load_rejects_previous_branch_layouts_before_deserialization() {
-        for version in [20, 21, 22, 23] {
+        for version in [20, 21, 22, 23, 24] {
             let temp = tempdir().unwrap();
             fs::write(
                 temp.path().join(STATE_MANIFEST_FILE),
@@ -5868,7 +5878,7 @@ commands = ["quit -n"]
 
     #[test]
     fn state_save_rejects_legacy_target_before_writing() {
-        for version in [1, 20, 21, 22, 23] {
+        for version in [1, 20, 21, 22, 23, 24] {
             let temp = tempdir().unwrap();
             let symbolica_state = temp.path().join("symbolica_state.bin");
             fs::write(

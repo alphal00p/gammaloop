@@ -42,6 +42,7 @@ use crate::{
 
 pub mod amplitude_counterterm;
 pub mod lu_counterterm;
+pub mod observable_sector;
 pub mod overlap;
 pub mod overlap_subspace;
 

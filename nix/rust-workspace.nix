@@ -539,6 +539,9 @@
       "crates/spynso3/tests/installed_tensor_paging.py"
     ];
     idenso = [
+      "crates/idenso/benches/data/fk0032-projected.expr"
+      "crates/idenso/benches/data/massive-fermion-ladder.expr"
+      "crates/idenso/tests/fixtures/aa_aa_2l_gl16_integrated_uv_start_after_simplify_metrics.sym"
       "crates/idenso/tests/fixtures/aa_aa_2l_gl16_odd_trace_term.sym"
       "crates/idenso/tests/fixtures/d11_contracted_temporal_chain.sym"
     ];

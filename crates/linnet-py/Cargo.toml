@@ -29,6 +29,6 @@ serde_json = { workspace = true }
 
 [features]
 default = ["native"]
-native = ["symbolica/integer-gmp", "symbolica/float-mpfr", "linnet-render-py/native"]
+native = ["symbolica/integer-gmp", "symbolica/float-mpfr", "linnet-render-py/default"]
 wasm = ["symbolica/wasm", "linnet-render-py/wasm"]
 python-stubs = ["dep:pyo3-stub-gen", "symbolica/python_stubgen", "linnet-render-py/python-stubs"]

@@ -2,6 +2,31 @@ name: Performance main
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'CONTRIBUTING.typ'
+      - 'README.md'
+      - 'LICENSE*'
+      - 'docs/architecture/**'
+      - 'docs/assets/**'
+      - 'docs/data/**'
+      - 'docs/portal/**'
+      - 'docs/portal.toml'
+      - 'docs/products/**'
+      - 'docs/validation/**'
+      - 'docs/developers.toml'
+      - 'docs/documentation-cell-checks.json'
+      - 'docs/documentation-cells.toml'
+      - 'docs/examples.toml'
+      - 'docs/legacy-prose.toml'
+      - 'docs/README.md'
+      - 'docs/talks.toml'
+      - 'docs/api/generated/**'
+      - 'docs/api/python/README.md'
+      - 'crates/alphal00p-docs-*/**'
+      - '.github/workflows/docs-pages.yml'
+      - '.github/workflows/hestia-gc.yml'
+      - '.github/workflows/mirror-typst-packages.yml'
 permissions:
   contents: read
 # Evaluate each push independently so distinct main captures are preserved.

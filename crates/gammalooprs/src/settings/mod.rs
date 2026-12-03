@@ -743,6 +743,24 @@ mod tests {
     }
 
     #[test]
+    fn test_observable_sector_settings_serialize_deserialize() {
+        use crate::settings::runtime::{ObservableSectorLocalization, ObservableSectorSettings};
+        generic_test_settings::<ObservableSectorSettings>();
+        let settings: ObservableSectorSettings = toml::from_str(
+            "enabled = true\nmultichannel_scale = 91.0\ncounterterm_sector = \"counterterm\"",
+        )
+        .unwrap();
+        assert_eq!(
+            settings,
+            ObservableSectorSettings {
+                enabled: true,
+                multichannel_scale: Some(91.0),
+                counterterm_sector: ObservableSectorLocalization::Counterterm,
+            }
+        );
+    }
+
+    #[test]
     fn test_h_function_settings_serialize_deserialize() {
         use crate::settings::runtime::HFunctionSettings;
         generic_test_settings::<HFunctionSettings>();

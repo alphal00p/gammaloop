@@ -73,7 +73,7 @@ native = [
   "dep:gammaloop-workspace-hack",
   "symbolica?/integer-gmp",
   "symbolica?/float-mpfr",
-  "symbolica-utils?/native",
+  "symbolica-utils?/default",
 ]
 wasm = ["symbolica?/wasm", "symbolica-utils?/wasm"]
 # layout = ["dep:argmin"]
