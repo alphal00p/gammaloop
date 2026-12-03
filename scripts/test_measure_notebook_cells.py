@@ -140,6 +140,125 @@ class CellTimingTests(unittest.TestCase):
         self.assertIn("layout worker failed", error)
         self.assertIn("Layout animation thread failed", error)
 
+    @staticmethod
+    def _four_loop_notebook(
+        *, reverse_order=False, drop_last=False, stop_on_third=False
+    ):
+        return f"""
+            with app.setup:
+                from types import SimpleNamespace
+                import marimo as mo
+                import time
+
+            @app.cell
+            def _():
+                SPECS = [
+                    ({{"g": 11}}, 8, {{"V_36": 8}}, 6),
+                    ({{"g": 10}}, 16, {{"V_36": 6, "V_37": 1}}, 2),
+                    ({{"g": 9}}, 6, {{"V_36": 4, "V_37": 2}}, 4),
+                    ({{"d": 2, "g": 6}}, 4, {{"V_37": 3, "V_74": 2}}, 1),
+                    ({{"d": 2, "g": 5, "ghG": 2}}, 1, {{"V_35": 2, "V_37": 2, "V_74": 2}}, 1),
+                    ({{"g": 5, "ghG": 4}}, 1, {{"V_35": 4, "V_37": 2}}, 1),
+                ]
+                diagrams = []
+                # Include a non-matching decoy diagram at index 0 so default index 0 is never selected.
+                diagrams.append(
+                    SimpleNamespace(
+                        name="DECOY",
+                        symmetry_factor=2,
+                        internal_edges=[SimpleNamespace(particle_name="g")] * 8,
+                        vertices=[SimpleNamespace(interaction="V_36")] * 4,
+                    )
+                )
+                for content, sym, interactions, count in SPECS:
+                    for copy in range(count):
+                        edges = [
+                            SimpleNamespace(particle_name=p)
+                            for p, n in content.items()
+                            for _ in range(n)
+                        ]
+                        verts = [
+                            SimpleNamespace(interaction=v)
+                            for v, n in interactions.items()
+                            for _ in range(n)
+                        ]
+                        diagrams.append(
+                            SimpleNamespace(
+                                name=f"D_{{len(diagrams)}}",
+                                symmetry_factor=sym,
+                                internal_edges=edges,
+                                vertices=verts,
+                            )
+                        )
+                if {reverse_order!r}:
+                    diagrams = list(reversed(diagrams))
+                if {drop_last!r}:
+                    diagrams.pop()
+                generation_result = SimpleNamespace(diagrams=diagrams)
+                upstream_calls = [0]
+                upstream_calls[0] += 1
+                return generation_result, upstream_calls
+
+            @app.cell
+            def _(generation_result):
+                _options = {{
+                    f"{{i + 1}}: {{d.name}}": i
+                    for i, d in enumerate(generation_result.diagrams)
+                }}
+                topology_choice = mo.ui.dropdown(
+                    options=_options,
+                    value=next(iter(_options)),
+                    allow_select_none=False,
+                )
+                seen_names = []
+                return seen_names, topology_choice
+
+            @app.cell
+            def _(generation_result, seen_names, topology_choice):
+                diagram = generation_result.diagrams[topology_choice.value]
+                assert diagram.name != "DECOY"
+                seen_names.append(diagram.name)
+                if {stop_on_third!r} and len(seen_names) == 3:
+                    mo.stop(True, "stopped on third representative")
+                time.sleep(0.002)
+                return (diagram,)
+
+            @app.cell
+            def _(diagram, upstream_calls):
+                assert upstream_calls == [1]
+                reduced = diagram.name
+                return (reduced,)
+            """
+
+    def test_four_loop_scenario_is_order_independent_and_accumulates_downstream(self):
+        path = "examples/notebooks/feynkit/05_four_loop_numerator_marimo.py"
+        forward = self.collect(self._four_loop_notebook(reverse_order=False), path)
+        reversed_run = self.collect(self._four_loop_notebook(reverse_order=True), path)
+        self.assertEqual(forward["scenario"], "four-loop-representatives")
+        self.assertEqual(reversed_run["scenario"], "four-loop-representatives")
+        self.assertEqual(forward["settings"], reversed_run["settings"])
+        self.assertEqual(forward["settings"]["graph_count"], 15)
+        self.assertEqual(len(forward["settings"]["representatives"]), 6)
+        self.assertEqual(forward["labels"], reversed_run["labels"])
+        self.assertEqual(set(forward["cells"]), set(reversed_run["cells"]))
+        # 15 representatives * 2 ms sleep in defines.diagram >= 30 ms accumulated.
+        self.assertGreaterEqual(forward["cells"]["defines.diagram"], 0.025)
+        self.assertGreaterEqual(reversed_run["cells"]["defines.diagram"], 0.025)
+
+    def test_four_loop_scenario_rejects_missing_representative_class(self):
+        path = "examples/notebooks/feynkit/05_four_loop_numerator_marimo.py"
+        error = self.collect(
+            self._four_loop_notebook(drop_last=True), path, expect_error=True
+        )
+        self.assertIn("Expected 1 four-loop diagrams matching", error)
+
+    def test_four_loop_scenario_rejects_stop_on_later_representative(self):
+        path = "examples/notebooks/feynkit/05_four_loop_numerator_marimo.py"
+        error = self.collect(
+            self._four_loop_notebook(stop_on_third=True), path, expect_error=True
+        )
+        self.assertIn("did not finish all representatives", error)
+
 
 if __name__ == "__main__":
     unittest.main()

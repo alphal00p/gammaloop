@@ -16,6 +16,83 @@ from unittest.mock import patch
 from marimo._ast.app import AppScriptRunner
 from marimo._ast.names import SETUP_CELL_NAME, is_internal_cell_name
 
+FOUR_LOOP_NOTEBOOK = "examples/notebooks/feynkit/05_four_loop_numerator_marimo.py"
+# Generator-order-independent four-loop gluon propagator equivalence classes
+# (internal particle content, symmetry factor, vertex interaction counts,
+# exact multiplicity). Summing every graph in these six classes covers pure
+# 3-gluon, mixed 3g/4g, quark-loop, ghost-loop, and mixed quark+ghost+4g
+# topologies without depending on diagram numbering or emission order.
+FOUR_LOOP_REPRESENTATIVES = (
+    ({"g": 11}, 8, {"V_36": 8}, 6),
+    ({"g": 10}, 16, {"V_36": 6, "V_37": 1}, 2),
+    ({"g": 9}, 6, {"V_36": 4, "V_37": 2}, 4),
+    ({"d": 2, "g": 6}, 4, {"V_37": 3, "V_74": 2}, 1),
+    ({"d": 2, "g": 5, "ghG": 2}, 1, {"V_35": 2, "V_37": 2, "V_74": 2}, 1),
+    ({"g": 5, "ghG": 4}, 1, {"V_35": 4, "V_37": 2}, 1),
+)
+
+
+def _diagram_signature(diagram):
+    content = tuple(
+        sorted(Counter(edge.particle_name for edge in diagram.internal_edges).items())
+    )
+    interactions = tuple(
+        sorted(Counter(vertex.interaction for vertex in diagram.vertices).items())
+    )
+    return content, int(diagram.symmetry_factor), interactions
+
+
+def select_four_loop_representatives(diagrams):
+    buckets = {}
+    for index, diagram in enumerate(diagrams):
+        buckets.setdefault(_diagram_signature(diagram), []).append(index)
+    selected = []
+    descriptors = []
+    for (
+        content,
+        symmetry_factor,
+        interactions,
+        expected_count,
+    ) in FOUR_LOOP_REPRESENTATIVES:
+        signature = (
+            tuple(sorted(content.items())),
+            symmetry_factor,
+            tuple(sorted(interactions.items())),
+        )
+        matches = buckets.get(signature, [])
+        if len(matches) != expected_count:
+            raise RuntimeError(
+                f"Expected {expected_count} four-loop diagrams matching "
+                f"content={content}, symmetry_factor={symmetry_factor}, "
+                f"interactions={interactions}; found {len(matches)}"
+            )
+        selected.extend(matches)
+        descriptors.append(
+            {
+                "content": dict(sorted(content.items())),
+                "symmetry_factor": symmetry_factor,
+                "interactions": dict(sorted(interactions.items())),
+                "count": expected_count,
+            }
+        )
+    return selected, descriptors
+
+
+def downstream_cells(enabled, symbol):
+    frontier = {symbol}
+    reached = set()
+    changed = True
+    while changed:
+        changed = False
+        for entry in enabled:
+            if entry.cell_id in reached:
+                continue
+            if entry.cell.refs & frontier:
+                reached.add(entry.cell_id)
+                frontier.update(entry.cell.defs)
+                changed = True
+    return reached
+
 
 def load_notebook(path, setup_seconds):
     # app.run() schedules normal cells, but Python executes the setup cell
@@ -104,6 +181,10 @@ def measure(path):
         raise ValueError(f"No enabled cells in {path}")
     keys, labels = cell_identities(enabled)
     scenario, control = {
+        FOUR_LOOP_NOTEBOOK: (
+            "four-loop-representatives",
+            "topology_choice",
+        ),
         "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py": (
             "submit-integration-defaults",
             "integration_settings",
@@ -126,6 +207,13 @@ def measure(path):
     )
     widgets = []
     thread_errors = []
+    run_counts = {cid: 1 for cid in seconds}
+    selected_indices = []
+    label_by_index = {}
+    replay_cells = None
+    downstream = (
+        downstream_cells(enabled, control) if control == "topology_choice" else set()
+    )
 
     class Timer:
         name = "notebook-cell-timing"
@@ -138,6 +226,29 @@ def measure(path):
                 if control == "integration_settings":
                     widget._update(widget.element._initial_value_frontend)
                     submitted.update(widget.value)
+                elif control == "topology_choice":
+                    if "generation_result" not in glbls:
+                        raise RuntimeError(
+                            "Scenario four-loop-representatives requires generation_result"
+                        )
+                    indices, descriptors = select_four_loop_representatives(
+                        glbls["generation_result"].diagrams
+                    )
+                    mapping = {value: label for label, value in widget.options.items()}
+                    first = indices[0]
+                    if first not in mapping:
+                        raise RuntimeError(
+                            f"Selected four-loop diagram index {first} missing from topology_choice"
+                        )
+                    widget._update([mapping[first]])
+                    if widget.value != first:
+                        raise RuntimeError(
+                            f"topology_choice did not select representative index {first}"
+                        )
+                    selected_indices.extend(indices)
+                    label_by_index.update(mapping)
+                    submitted["representatives"] = descriptors
+                    submitted["graph_count"] = len(indices)
                 else:
                     if control == "snapshot_request":
                         # The real widget receives its font metrics before the
@@ -155,11 +266,22 @@ def measure(path):
                 # workload; even a stopped leaf must fail the coverage check.
                 return
             cid = cell.cell_id
-            if cid in seconds or elapsed <= 0:
+            if elapsed <= 0:
                 raise RuntimeError(
                     f"Invalid execution count or duration for {keys[cid]}"
                 )
-            seconds[cid] = elapsed / 1e9
+            if replay_cells is None:
+                if cid in seconds:
+                    raise RuntimeError(
+                        f"Invalid execution count or duration for {keys[cid]}"
+                    )
+                seconds[cid] = elapsed / 1e9
+                run_counts[cid] = 1
+            else:
+                if cid not in replay_cells or cid not in seconds:
+                    raise RuntimeError(f"Invalid replay execution for {keys[cid]}")
+                seconds[cid] += elapsed / 1e9
+                run_counts[cid] += 1
             if layout_stream and "LayoutView" in cell.refs:
                 # Keep the actual Marimo cell context alive for its worker.
                 # This cell times dispatch; joining/verification is outside
@@ -183,6 +305,10 @@ def measure(path):
     class TimedRunner(AppScriptRunner):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
+            if replay_cells is not None:
+                self._scheduler.requeue(
+                    [cid for cid in self._scheduler.cells_to_run if cid in replay_cells]
+                )
             self._evaluator.lifecycles.append(Timer())
 
     # The pinned evaluator calls its lifecycles around both sync and awaited
@@ -198,6 +324,32 @@ def measure(path):
             Widget.on_widget_constructed(widgets.append)
             stack.callback(Widget.on_widget_constructed, None)
         _, definitions = app.run()
+        if control == "topology_choice" and selected_indices:
+            if not downstream:
+                raise RuntimeError(
+                    "Scenario four-loop-representatives requires cells downstream of topology_choice"
+                )
+            setup_names = set(app._setup._glbls) if app._setup is not None else set()
+            upstream_defs = {
+                name: definitions[name]
+                for entry in enabled
+                if entry.cell_id not in downstream and entry.cell_id != SETUP_CELL_NAME
+                for name in entry.cell.defs
+                if name in definitions and name not in setup_names
+            }
+            widget = definitions[control]
+            replay_cells = downstream
+            for index in selected_indices[1:]:
+                if index not in label_by_index:
+                    raise RuntimeError(
+                        f"Selected four-loop diagram index {index} missing from topology_choice"
+                    )
+                widget._update([label_by_index[index]])
+                if widget.value != index:
+                    raise RuntimeError(
+                        f"topology_choice did not select representative index {index}"
+                    )
+                app.run(defs=upstream_defs)
     missing = keys.keys() - seconds.keys()
     if missing:
         raise RuntimeError(
@@ -211,6 +363,17 @@ def measure(path):
         raise RuntimeError("Native notebook timing requires the OneLOop C0 reference")
     if control and not submitted:
         raise RuntimeError(f"Scenario {scenario} never activated {control}")
+    if control == "topology_choice":
+        incomplete = [
+            keys[cid]
+            for cid in sorted(keys)
+            if run_counts.get(cid)
+            != (len(selected_indices) if cid in downstream else 1)
+        ]
+        if incomplete:
+            raise RuntimeError(
+                f"Enabled cells did not finish all representatives in {path}: {incomplete}"
+            )
     if layout_stream and not submitted:
         raise RuntimeError("Missing layout animation cell")
     return {

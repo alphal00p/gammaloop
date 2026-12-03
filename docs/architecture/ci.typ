@@ -529,6 +529,17 @@ baseline interpreter for the warm comparison. The other cells keep their
 original baseline measurements. Native timing requires the reference to be
 available.
 
+For `examples/notebooks/feynkit/05_four_loop_numerator_marimo.py`, the
+collector runs diagram generation once and replays the cells downstream of
+`topology_choice` across a fixed, generator-order-independent set of 15
+four-loop diagrams covering six exact `(internal particle content, symmetry
+factor, vertex interaction counts)` equivalence classes (pure three-gluon,
+mixed three- and four-gluon, quark-loop, ghost-loop, and mixed quark+ghost+4g
+topologies), accumulating each downstream cell's wall time across all 15
+graphs. Recording the canonical class descriptors in `settings` keeps baseline
+and candidate comparisons invariant to diagram emission order and prevents
+single-graph index-0 shifts from creating spurious regressions.
+
 The job summary names affected cells; its `notebook-cells-` artifact retains
 the individual timings, source identities, interaction settings and verdicts.
 To run one comparison locally, use the same pinned gammabench framework and
@@ -569,13 +580,15 @@ a read-only secondary cache. The temporary credential file has mode 0600 and
 is removed on success or failure. Compiler products are cached; measurements
 always run afresh.
 
-The single manifest in `benchmarks/performance/suite.toml` defines thirteen
-CFF revision comparisons: the physical workload, nine scalar route cases,
-two evaluator-layout cases and one thermal case. A fourteenth fast comparison
-runs LTD and CFF on the same candidate; the slow Arb comparison requires
-explicit selection. Scalar route cases share their point corpus and settings.
-The runner renders `scalar.toml` with each workload's graph and route settings;
-the other cases use fixed cards. The exact rendered card and declared inputs,
+The single manifest in `benchmarks/performance/suite.toml` defines sixteen
+CFF revision comparisons: the physical workload, twelve scalar route cases
+(three single-graph probes and one combined three-graph scalar corpus across
+all three routes), two evaluator-layout cases and one thermal case. A
+seventeenth fast comparison runs LTD and CFF on the same candidate; the slow
+Arb comparison requires explicit selection. Scalar route cases share their
+point corpus and settings. The runner renders `scalar.toml` with each
+workload's graph (or combined multi-graph corpus DOT) and route settings; the
+other cases use fixed cards. The exact rendered card and declared inputs,
 including DOT graphs and shared model and restriction files, are hashed before
 measurement. Both
 revisions receive those same bytes.
@@ -587,6 +600,7 @@ revisions receive those same bytes.
   [Scalar GL04, q₁²], [Quadratic Lorentz numerator], [All three LU routes],
   [Scalar GL16, q₇²], [A different quadratic topology], [All three LU routes],
   [Scalar GL02, (q₁⁰)⁴], [Quartic energy numerator], [All three LU routes],
+  [Scalar 3-loop corpus (GL04, GL16, GL02)], [Combined three-graph integrand generation and summed evaluation], [All three LU routes],
   [Scalar GL16 evaluator probe], [Reachable aliases and selected function maps], [All four evaluator methods],
   [Two-loop gluon self-energy GL1], [Weighted local-UV guards and runtime arithmetic], [All four evaluator methods],
   [Thermal gluon self-energy GL1], [QCD numerators with thermal weights and nested local UV forests], [SingleParametric and SummedFunctionMap],
@@ -630,7 +644,7 @@ LTD measurement on a baseline that does not support LTD. Its two rendered-card
 hashes differ, while the shared physical settings, corpus, binary and commit
 identities must agree. Both generation and warmed runtime use a 50% relative
 ceiling, retaining the 0.5-second and one-microsecond absolute floors and the
-same paired-noise and independent-confirmation rules. The thirteen CFF revision
+same paired-noise and independent-confirmation rules. The sixteen CFF revision
 comparisons keep their original policies.
 
 Only this frozen GL04 q1² comparison has an imaginary-zero certificate. The
@@ -668,7 +682,7 @@ separate local topology-generation comparison. It enumerates the complete
 ungrouped gg → hhh process with the same explicit projector. Compare fresh CLI
 processes in five alternating baseline/candidate pairs, and verify the exported
 particle/vertex topology multiset with fixed external labels and overall factors
-outside the timed process. This diagnostic is separate from the thirteen-case
+outside the timed process. This diagnostic is separate from the sixteen-case
 CI gate and does not certify symbolic numerator equivalence by topology alone.
 Numeric metadata retains the native per-graph total and the Spenso, Symbolica
 and compilation durations from `generation_summary.json`. The native total
@@ -754,7 +768,7 @@ one stable Arb attempt with the original two probes. The gate checks both native
 `evaluator_evaluation_time` and the complete warmed physical call, so moving work
 outside the evaluator timer cannot hide a regression. State loading and model
 warmup are recorded separately. Generation is a single preparation observation,
-not a paired generation verdict. The thirteen CFF revision cases' generation policy is
+not a paired generation verdict. The sixteen CFF revision cases' generation policy is
 unchanged. A declared two-hour budget includes preparation and any independent
 timing confirmation. The same 15% plus one-microsecond runtime policy applies.
 
@@ -815,7 +829,7 @@ Both producers receive identical source and fixture bytes. The manifest hashes
 the physical certificate, graph, model, prescriptions and producer source;
 measurement metadata also records the actual executable hashes. Run with the
 usual licensed environment and memory watchdog. `--lane all` includes this
-slow case together with the fourteen fast comparisons.
+slow case together with the seventeen fast comparisons.
 
 The comparator exits zero for a clean comparison, one for a confirmed
 regression or changed result, and two for invalid, incomplete or inconclusive
@@ -847,7 +861,7 @@ do not trigger this workflow. Manual benchmark dispatch remains available.
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
 cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
-the benchmark measures fresh states. All fourteen fast cases run sequentially on
+the benchmark measures fresh states. All seventeen fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
 interference and reuse the two CLI packages built once before measurement.
 The runner gives each case separate work and output subdirectories. Every case

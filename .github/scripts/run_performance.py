@@ -161,6 +161,7 @@ class Fixture:
                 or comparison["comparison"] != "ltd_vs_cff"
                 or workload["family"] != "scalar"
                 or route != "projected-4d"
+                or "graph_name" not in workload
             ):
                 raise ValueError("Invalid representation comparison")
             cases[name] = (workload | {"comparison": "ltd_vs_cff"}, route)
@@ -190,10 +191,18 @@ class Fixture:
             key: value for key, value in family.items() if key not in ("card", "corpus")
         }
         config["family"] = workload["family"]
-        corpus = family["corpus"] | {
-            "process": workload["process"],
-            "graph_name": workload["graph_name"],
-        }
+        has_single = "graph_name" in workload
+        has_multi = "graph_names" in workload
+        if has_single == has_multi:
+            raise ValueError(
+                "Workload must declare exactly one of graph_name or graph_names"
+            )
+        graph_field = (
+            {"graph_name": workload["graph_name"]}
+            if has_single
+            else {"graph_names": list(workload["graph_names"])}
+        )
+        corpus = family["corpus"] | {"process": workload["process"], **graph_field}
         directory = Path("benchmarks/performance")
         card = cls.source(input_root, str(directory / family["card"])).read_text()
         if route:
@@ -201,11 +210,31 @@ class Fixture:
                 key: suite["routes"][route][key]
                 for key in ("evaluator_methods", "reference_method")
             }
-            graph = str(directory / workload["graph"])
-            corpus["inputs"] = [graph, *corpus["inputs"]]
+            has_single_file = "graph" in workload
+            has_multi_files = "graphs" in workload
+            if has_single_file == has_multi_files:
+                raise ValueError(
+                    "Route workload must declare exactly one of graph or graphs"
+                )
+            if has_single_file:
+                graph_paths = [str(directory / workload["graph"])]
+                card_graph_arg = graph_paths[0]
+            else:
+                graphs = workload["graphs"]
+                if (
+                    not isinstance(graphs, list)
+                    or not graphs
+                    or any(not isinstance(path, str) for path in graphs)
+                ):
+                    raise ValueError("Route workload graphs must be a non-empty list")
+                graph_paths = [str(directory / path) for path in graphs]
+                card_graph_arg = (
+                    "corpus-graphs.dot" if len(graph_paths) > 1 else graph_paths[0]
+                )
+            corpus["inputs"] = [*graph_paths, *corpus["inputs"]]
             values = suite["routes"][route] | {
                 "process": corpus["process"],
-                "graph": graph,
+                "graph": card_graph_arg,
             }
             card = Template(card).substitute(
                 {
@@ -267,6 +296,7 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         self.representation = None
         self.certified_imaginary_zero = None
         self.shared_card = None
+        self.combined_dot = None
         fixture_hash = hashlib.sha256(card.encode())
         inputs = self.corpus["inputs"]
         if not isinstance(inputs, list) or any(not isinstance(p, str) for p in inputs):
@@ -335,9 +365,42 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         )
         if self.timeout > (7200 if self.precise else 240):
             raise ValueError("The fixture timeout exceeds its family's budget")
-        for label in ("process", "integrand", "graph_name"):
+        for label in ("process", "integrand"):
             if not re.fullmatch(r"[A-Za-z0-9_]+", self.corpus[label]):
                 raise ValueError(f"Invalid corpus {label}")
+        has_single = "graph_name" in self.corpus
+        has_multi = "graph_names" in self.corpus
+        if has_single == has_multi:
+            raise ValueError(
+                "Corpus must declare exactly one of graph_name or graph_names"
+            )
+        if has_single:
+            if not isinstance(self.corpus["graph_name"], str) or not re.fullmatch(
+                r"[A-Za-z0-9_]+", self.corpus["graph_name"]
+            ):
+                raise ValueError("Invalid corpus graph_name")
+        else:
+            names = self.corpus["graph_names"]
+            if (
+                not isinstance(names, list)
+                or not names
+                or any(
+                    not isinstance(graph_name, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_]+", graph_name)
+                    for graph_name in names
+                )
+                or len(set(names)) != len(names)
+            ):
+                raise ValueError("Invalid corpus graph_names")
+        dot_inputs = [path for path in inputs if path.endswith(".dot")]
+        if len(self.expected_graph_names()) > 1 and len(dot_inputs) > 1:
+            self.combined_dot = (
+                "\n\n".join(
+                    self.source(self.input_root, path).read_text().strip()
+                    for path in dot_inputs
+                )
+                + "\n"
+            )
         if type(self.corpus["process_id"]) is not int or self.corpus["process_id"] < 0:
             raise ValueError("Invalid process id")
         if self.precise:
@@ -388,6 +451,11 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
                 raise ValueError("Invalid x-space point")
         if len({tuple(p) for p in points}) != len(points):
             raise ValueError("The fixed-point corpus must contain distinct points")
+
+    def expected_graph_names(self):
+        if "graph_name" in self.corpus:
+            return [self.corpus["graph_name"]]
+        return list(self.corpus["graph_names"])
 
     def benchmark_card(self, directory):
         commands = []
@@ -827,6 +895,8 @@ def read_hyperfine_peak_ram_bytes(path):
 def generate(binary, repository, directory, fixture, deadline):
     directory.mkdir(parents=True, exist_ok=False)
     state = directory / "state"
+    if fixture.combined_dot is not None:
+        (directory / "corpus-graphs.dot").write_text(fixture.combined_dot)
     generation_card = directory / "generation.toml"
     generation_card.write_text(fixture.card)
     from gammabench import hyperfine
@@ -958,12 +1028,44 @@ def generate(binary, repository, directory, fixture, deadline):
         raise ValueError("Fresh generation must save one integrand summary")
     summary = json.loads(summaries[0].read_text())
     reports = summary["reports"]
-    if len(reports) != 1 or reports[0]["graph_name"] != fixture.corpus["graph_name"]:
-        raise ValueError("Fresh generation must build the requested graph")
-    stats = reports[0]["stats"]
-    count = stats["evaluator_count"]
-    if type(count) is not int or count <= 0:
-        raise ValueError("Fresh generation did not build any evaluators")
+    expected_graphs = fixture.expected_graph_names()
+    reported_names = [report["graph_name"] for report in reports]
+    if (
+        len(reports) != len(expected_graphs)
+        or len(set(reported_names)) != len(reported_names)
+        or set(reported_names) != set(expected_graphs)
+    ):
+        raise ValueError("Fresh generation must build the requested graph(s)")
+    count = 0
+    stage_names = (
+        "total_time",
+        "evaluator_spenso_time",
+        "evaluator_symbolica_time",
+        "evaluator_compile_time",
+    )
+    generation_timings = {
+        f"generation_{stage.removesuffix('_time')}_seconds": 0.0
+        for stage in stage_names
+    }
+    for report in reports:
+        stats = report["stats"]
+        graph_count = stats["evaluator_count"]
+        if type(graph_count) is not int or graph_count <= 0:
+            raise ValueError("Fresh generation did not build any evaluators")
+        count += graph_count
+        for stage in stage_names:
+            duration = stats[stage]
+            seconds, nanos = duration["secs"], duration["nanos"]
+            if (
+                type(seconds) is not int
+                or not 0 <= seconds < 2**64
+                or type(nanos) is not int
+                or not 0 <= nanos < 10**9
+            ):
+                raise ValueError(f"Invalid native generation duration: {stage}")
+            generation_timings[f"generation_{stage.removesuffix('_time')}_seconds"] += (
+                seconds + nanos / 10**9
+            )
     sampled_peak_ram = summary["peak_ram_bytes"]
     if type(sampled_peak_ram) is not int or not 0 < sampled_peak_ram < 2**64:
         raise ValueError("Invalid whole-generation peak RAM")
@@ -975,25 +1077,6 @@ def generate(binary, repository, directory, fixture, deadline):
     if "evaluator_build_seconds" in fixture.config["required_metrics"]:
         build_metrics, construction = fixture.construction_metrics(state, deadline)
         metrics.update(build_metrics)
-    generation_timings = {}
-    for stage in (
-        "total_time",
-        "evaluator_spenso_time",
-        "evaluator_symbolica_time",
-        "evaluator_compile_time",
-    ):
-        duration = stats[stage]
-        seconds, nanos = duration["secs"], duration["nanos"]
-        if (
-            type(seconds) is not int
-            or not 0 <= seconds < 2**64
-            or type(nanos) is not int
-            or not 0 <= nanos < 10**9
-        ):
-            raise ValueError(f"Invalid native generation duration: {stage}")
-        generation_timings[f"generation_{stage.removesuffix('_time')}_seconds"] = (
-            seconds + nanos / 10**9
-        )
     return (
         state,
         generation_seconds,
@@ -1555,7 +1638,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: thirteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: sixteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",
