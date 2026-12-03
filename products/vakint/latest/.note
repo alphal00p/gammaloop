@@ -2,5 +2,5 @@ alphal00p documentation
 product=vakint
 channel=latest
 tag=
-commit=05d0e19cbd4273d31d54e154eb78476c733e90a6
+commit=14c1399ace9442ba8d1c1773ebcc317fceba9bda
 route=/products/vakint/latest/
