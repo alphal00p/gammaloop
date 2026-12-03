@@ -2553,6 +2553,11 @@ mod tests {
 
     use crate::{initialisation::test_initialise, utils::symbolica_ext::Q_I};
     use idenso::dirac::BMHV;
+    use vakint::VakintSettings as BackendSettings;
+    use vakint::{VakintTerm, vakint_parse};
+
+    use crate::numerator::AppliedFeynmanRule;
+    use crate::utils;
 
     #[test]
     fn integrated_projections_preserve_open_ports_when_a_laurent_part_vanishes() -> Result<()> {
@@ -6680,32 +6685,86 @@ mod tests {
         Ok(())
     }
 
-    /// Run a one-loop tadpole numerator through the analytic bridge of the
-    /// BMHV scheme exactly as `Integrated::integrate` does: bar the open
-    /// Lorentz ports, reduce with the subgraph algebra, embed the split loop
-    /// momenta, project in Vakint's full `d` dimensions and close the
-    /// embeddings with the BMHV algebra. Returns the regularized Vakint
-    /// numerator of `topo(I1L(mUVsq, power))`.
-    fn bmhv_bridge(numerator: &Atom, lorentz: LorentzCtx) -> Result<Atom> {
-        let vakint = crate::utils::vakint()?;
-        let settings = VakintSettings::default().true_settings();
-        let integrated = Integrated::new(vakint, &settings).with_lorentz(lorentz);
-        let source = crate::numerator::AppliedFeynmanRule::new(numerator.clone())?.expr;
+    /// Open the spinor chains and traces that the Dirac algebra leaves as
+    /// shorthands, as `to_vakint_integrand` does before Vakint sees the loop
+    /// momenta inside them.
+    pub(super) fn open_shorthands(
+        tensor: &SymbolicTensor<IndexedStructure>,
+    ) -> Result<SymbolicTensor<IndexedStructure>> {
+        let opened = tensor
+            .expression()
+            .parse_to_symbolic_net::<Aind>(&ParseSettings {
+                shorthand_parsing: ShorthandParsing::Expand {
+                    schoonschip: SchoonschipExpansionMode {
+                        inner_products: false,
+                        expand_inside_chains: true,
+                        expand_schoonship: true,
+                    },
+                    trace: true,
+                    chain: true,
+                },
+                ..Default::default()
+            })?
+            .simple_execute::<()>()?;
+        Ok(AppliedFeynmanRule::new(opened)?.expr)
+    }
+
+    /// Run a one-loop tadpole numerator through the analytic bridge exactly as
+    /// `Integrated::integrate` does: bar the open Lorentz ports, reduce with
+    /// the subgraph algebra, embed the split loop momenta, open the remaining
+    /// shorthands, project in Vakint's full `d` dimensions with the tensor
+    /// reduction of `settings`, and close the algebra (and the BMHV
+    /// embeddings). Returns the regularized Vakint numerator of
+    /// `topo(I1L(mUVsq, power))`.
+    pub(super) fn tadpole_bridge(
+        numerator: &Atom,
+        lorentz: LorentzCtx,
+        settings: &BackendSettings,
+        power: i64,
+    ) -> Result<Atom> {
+        let vakint = utils::vakint()?;
+        let integrated = Integrated::new(vakint, settings).with_lorentz(lorentz);
+        let source = AppliedFeynmanRule::new(numerator.clone())?.expr;
         let barred = lorentz.bar_open_ports(&source)?;
         let simplified = super::simplify(&barred, &lorentz)?;
-        let embedded = lorentz.embed_loop_momenta(&simplified)?;
-        let mut term = vakint::VakintTerm {
-            integral: vakint::vakint_parse!("topo(I1L(mUVsq,3))").unwrap(),
-            numerator: Integrated::to_vakint_numerator(&embedded)?,
+        let embedded = open_shorthands(&lorentz.embed_loop_momenta(&simplified)?)?;
+        let mut term = VakintTerm {
+            integral: vakint_parse!(format!("topo(I1L(mUVsq,{power}))")).unwrap(),
+            numerator: Integrated::to_vakint_numerator(&embedded)?.expand(),
             vectors: vec![("k".into(), 1)],
         };
-        term.tensor_reduce(vakint, &settings)?;
+        term.tensor_reduce(vakint, settings)?;
         let resolved = integrated.simplify_projected_numerator(&term.numerator, 0)?;
         assert!(
             !resolved.contains_symbol(GS.dim_hat) && !resolved.contains_symbol(BMHV.bar),
             "the bridge must close every embedding and regularize dh: {resolved}"
         );
         Ok(resolved)
+    }
+
+    /// Evaluate a resolved numerator of `topo(I1L(mUVsq, power))`.
+    pub(super) fn evaluate_tadpole(
+        numerator: Atom,
+        settings: &BackendSettings,
+        power: i64,
+    ) -> Result<Atom> {
+        let mut term = VakintTerm {
+            integral: vakint_parse!(format!("topo(I1L(mUVsq,{power}))")).unwrap(),
+            numerator,
+            vectors: vec![("k".into(), 1)],
+        };
+        term.evaluate_integral(utils::vakint()?, settings)?;
+        Ok(term.numerator)
+    }
+
+    /// [`tadpole_bridge`] of the cubic tadpole with the default settings.
+    fn bmhv_bridge(numerator: &Atom, lorentz: LorentzCtx) -> Result<Atom> {
+        tadpole_bridge(
+            numerator,
+            lorentz,
+            &VakintSettings::default().true_settings(),
+            3,
+        )
     }
 
     /// The scalar BMHV facts the bridge relies on, in GammaLoop's symbols:
@@ -6817,6 +6876,9 @@ mod tests {
     /// `(2 - dh)^2/d k^2 gamma^mu gamma5` for `Gamma = gamma5`. The vector part
     /// agrees with the anticommuting result; the axial part differs by the
     /// evanescent `-8 dh / d k^2`, which the finite non-singlet `Z_5` restores.
+    /// The production NDR context anticommutes `gamma5` through both slashes
+    /// and the closing gamma, so it reduces either current to the
+    /// anticommuting factor: NDR equals `BMHV - 4 R_A` through `epsilon^0`.
     #[test]
     fn bmhv_bridge_reduces_the_axial_and_vector_qcd_vertex_exactly() -> Result<()> {
         test_initialise()?;
@@ -6893,6 +6955,14 @@ mod tests {
                 difference.together().is_zero(),
                 "{label}: resolved {resolved}, expected {expected}, difference {difference}"
             );
+            let ndr = bmhv_bridge(&vertex(axial), LorentzCtx::Ndr)?;
+            let anticommuting_resolved =
+                &expected / &coefficient * (Atom::num(2) + &dh).pow(2) / &d;
+            let difference = (canonical(&ndr) - canonical(&anticommuting_resolved)).expand();
+            assert!(
+                difference.together().is_zero(),
+                "{label}: NDR resolved {ndr}, anticommuting {anticommuting_resolved}, difference {difference}"
+            );
             if !axial {
                 continue;
             }
@@ -6930,13 +7000,40 @@ mod tests {
                 "BMHV and the anticommuting vertex differ at epsilon^0 before restoration"
             );
             let restored = series(
-                &(canonical(&(bmhv + restoration)) - canonical(&anticommuting)),
+                &(canonical(&(&bmhv + &restoration)) - canonical(&anticommuting)),
                 1,
             )?;
             for (power, coefficient) in restored.terms() {
                 assert!(
                     power > 0 || coefficient.expand().together().is_zero(),
                     "restored BMHV differs from the anticommuting vertex at epsilon^{power}: {coefficient}"
+                );
+            }
+            // The actual NDR context: identical poles, a nonzero finite
+            // difference to the raw BMHV vertex, and none after `-4 R_A`.
+            let ndr = evaluate(ndr)?;
+            assert!(
+                LorentzCtx::Ndr
+                    .restore_axial_ward_identity(&residue)
+                    .is_zero()
+            );
+            let raw = series(&(canonical(&ndr) - canonical(&bmhv)), 1)?;
+            for (power, coefficient) in raw.terms() {
+                let vanishes = coefficient.expand().together().is_zero();
+                assert!(
+                    power != -1 || vanishes,
+                    "NDR and BMHV differ at the 1/epsilon pole: {coefficient}"
+                );
+                assert!(
+                    power != 0 || !vanishes,
+                    "NDR and the raw BMHV vertex must differ at epsilon^0"
+                );
+            }
+            let restored = series(&(canonical(&(&bmhv + &restoration)) - canonical(&ndr)), 1)?;
+            for (power, coefficient) in restored.terms() {
+                assert!(
+                    power > 0 || coefficient.expand().together().is_zero(),
+                    "NDR differs from BMHV - 4 R_A at epsilon^{power}: {coefficient}"
                 );
             }
         }
@@ -6947,3 +7044,7 @@ mod tests {
 #[cfg(test)]
 #[path = "integrated_native_mass_tests.rs"]
 pub(in crate::uv) mod native_mass_tests;
+
+#[cfg(test)]
+#[path = "integrated_ndr_tests.rs"]
+mod ndr_tests;

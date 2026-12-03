@@ -121,13 +121,39 @@ cograph or an external-state projector is outside this check.
 - `conventional` (the default) rejects gamma5 and chiral projectors with
   graph, subgraph and source context, including gamma5 pairs that could
   subsequently cancel.
+- `ndr` anticommutes gamma5 with every `d`-dimensional gamma matrix. It
+  follows the actual spinor paths of the subgraph: the two ends of every
+  internal fermion propagator and the incoming and outgoing spinor ports of
+  every Dirac-bilinear vertex are joined, and fermion half-edges the subgraph
+  omits are the ends of open lines. Each connected component with a chiral
+  factor may have one to three loops; each chiral factor must sit on an open
+  line, at most one per line and monomial. A chiral factor on a closed fermion
+  loop, including an even number of gamma5 that could cancel, is refused
+  before Idenso or Vakint runs, as are chiral propagators, explicit closed
+  chiral traces inside a vertex and ambiguous (multi-fermion, Majorana or
+  clashing-arrow) fermion flow. Vector-only closed fermion loops may accompany
+  an open chiral line. In a nested forest the complete current subgraph is
+  inspected, so a child's open chiral vertex that its parent closes into a loop
+  is refused, while an admitted child's vertex is counted once.
 - `bmhv` admits one recognized insertion: a one-loop subgraph whose only
   chiral factor is a single vertex with a current leaving the subgraph, on a
   fermion line with a vector-boson exchange, such as the QCD vertex correction
-  of a `Z f f~` coupling. Multiloop, chiral-propagator, several-insertion,
-  singlet (closed fermion loop) and non-vector-exchange subgraphs are refused
-  with typed errors. Subgraphs without chiral factors keep the conventional
-  algebra.
+  of a `Z f f~` coupling. Every chiral monomial of that vertex must be an
+  axial-vector current, with a gamma matrix carrying the Lorentz port of a
+  vector boson leaving the subgraph; a pseudoscalar insertion such as the
+  `G0 t t~` coupling `FFS2` is refused, because the restoration below is the
+  axial-vector Ward identity. Multiloop, chiral-propagator, several-insertion,
+  singlet (closed fermion loop), non-vector-exchange and non-axial-current
+  subgraphs are refused with typed errors. Subgraphs without chiral factors
+  keep the conventional algebra.
+
+An `ndr` subgraph runs Idenso's NDR algebra on both sides of the Vakint
+projection, with no subspace splitting: on each open line gamma5 moves to the
+end, the slash of every massive propagator it passes changes sign while the
+mass term keeps its sign, and the anticommuting Ward identity holds without a
+finite renormalization (`Z_5^{ns} = 1`). For the one-loop QCD axial vertex the
+integrated NDR counterterm equals the BMHV one with the restoration below
+through `epsilon^0`.
 
 For an admitted subgraph the analytic addback runs Idenso's BMHV algebra with
 full dimension `d` and hatted dimension `dh`. The open Lorentz ports are barred

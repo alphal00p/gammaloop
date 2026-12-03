@@ -19,35 +19,43 @@
 //!   expansion. The finite non-singlet renormalization
 //!   `Z_5^{ns} = 1 - 4 C_F alpha_s / (4 pi)` restores the anticommuting Ward
 //!   identity of the renormalized current.
+//! - [`UvLorentzScheme::Ndr`] (naive dimensional regularization) anticommutes
+//!   `gamma5` with every `d`-dimensional gamma matrix. It admits subgraphs of
+//!   one to three loops per connected chiral component whose chiral factors sit
+//!   on open fermion lines, at most one per line and monomial; vector-only
+//!   closed fermion loops may accompany them. A chiral factor on a closed
+//!   fermion loop, where the anticommuting trace is inconsistent, is refused
+//!   before any numerator algebra. The anticommuting Ward identity holds
+//!   without a finite axial renormalization.
 
+mod fermion_lines;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeSet;
 use std::fmt;
 
 use bincode_trait_derive::{Decode, Encode};
-use idenso::{
-    dirac::{AGS, BMHV, BmhvSpaces, GammaScheme, GammaSimplifySettings},
-    tensor::SymbolicTensor,
-};
+use idenso::dirac::{AGS, BMHV, BmhvSpaces, GammaScheme, GammaSimplifySettings};
+use idenso::tensor::SymbolicTensor;
+use linnet::half_edge::NodeIndex;
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use spenso::structure::{
-    IndexedStructure,
-    partial::PartialStructure,
-    representation::{LibraryRep, Minkowski, RepName},
-    slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher},
-};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol},
-    function,
-};
+use spenso::structure::IndexedStructure;
+use spenso::structure::partial::PartialStructure;
+use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
+use spenso::structure::slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher};
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
+use symbolica::function;
 use thiserror::Error;
 
-use crate::{
-    graph::Graph,
-    numerator::ufo::UFO,
-    utils::{GS, W_},
-    uv::UltravioletGraph,
-};
+use crate::graph::{Edge, Graph};
+use crate::model::Model;
+use crate::numerator::aind::Aind;
+use crate::numerator::ufo::UFO;
+use crate::utils::{GS, W_};
+use crate::uv::UltravioletGraph;
 
 /// Lorentz and Dirac scheme of analytically integrated UV subgraphs.
 ///
@@ -57,6 +65,8 @@ use crate::{
 /// assert_eq!(UVgenerationSettings::default().lorentz_scheme, UvLorentzScheme::Conventional);
 /// let bmhv: UvLorentzScheme = serde_json::from_str(r#""bmhv""#)?;
 /// assert_eq!(bmhv, UvLorentzScheme::Bmhv);
+/// let ndr: UvLorentzScheme = serde_json::from_str(r#""ndr""#)?;
+/// assert_eq!(ndr, UvLorentzScheme::Ndr);
 /// # Ok::<(), serde_json::Error>(())
 /// ```
 #[derive(
@@ -82,6 +92,10 @@ pub enum UvLorentzScheme {
     /// refused inside an integrated UV subgraph.
     #[default]
     Conventional,
+    /// Anticommuting `gamma5` for chiral factors on open fermion lines of
+    /// one- to three-loop subgraphs; closed chiral fermion loops are refused.
+    #[serde(rename = "ndr")]
+    Ndr,
     /// BMHV for one-loop non-singlet axial insertions, with the finite
     /// non-singlet axial renormalization; other chiral subgraphs are refused.
     Bmhv,
@@ -91,6 +105,7 @@ impl fmt::Display for UvLorentzScheme {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Conventional => write!(f, "conventional"),
+            Self::Ndr => write!(f, "ndr"),
             Self::Bmhv => write!(f, "bmhv"),
         }
     }
@@ -129,6 +144,10 @@ pub enum BmhvRefusal {
     SingletLoop,
     /// The loop exchanges a boson other than a vector, or has no fermion line.
     NonVectorExchange,
+    /// A chiral monomial of the insertion is not an axial-vector current: it
+    /// has no gamma matrix carrying the Lorentz port of a vector boson leaving
+    /// the subgraph, as for a pseudoscalar or scalar Yukawa insertion.
+    NonAxialCurrent,
 }
 
 impl fmt::Display for BmhvRefusal {
@@ -151,6 +170,64 @@ impl fmt::Display for BmhvRefusal {
                 f,
                 "the loop is not a fermion line with a vector-boson exchange, whose finite axial renormalization is qualified"
             ),
+            Self::NonAxialCurrent => write!(
+                f,
+                "the chiral vertex is not an axial-vector current gamma^mu gamma5 of a vector boson leaving the subgraph, whose finite axial renormalization is qualified"
+            ),
+        }
+    }
+}
+
+/// Why the NDR scheme refuses a chiral UV subgraph.
+///
+/// ```
+/// use gammalooprs::uv::lorentz::NdrRefusal;
+///
+/// assert!(NdrRefusal::ClosedChiralLoop.to_string().contains("closed fermion loop"));
+/// assert!(NdrRefusal::Multiloop(4).to_string().contains("4 loops"));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NdrRefusal {
+    /// A connected chiral component has more than three loops.
+    Multiloop(usize),
+    /// A chiral factor, or an even number of them, lies on a closed fermion
+    /// loop, whose anticommuting trace is inconsistent in `d` dimensions.
+    ClosedChiralLoop,
+    /// One monomial puts this many chiral factors on one open fermion line.
+    MultipleInsertionsOnLine(usize),
+    /// A chiral propagator numerator, rather than a vertex insertion.
+    ChiralPropagator,
+    /// The fermion legs of this vertex are not one incoming and one outgoing
+    /// Dirac fermion, so its spinor path is ambiguous.
+    UnsupportedFermionFlow(usize),
+    /// A chiral factor closes a Dirac trace inside a single vertex, or sits at
+    /// a vertex without fermion legs.
+    ExplicitClosedChiralTrace,
+}
+
+impl fmt::Display for NdrRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Multiloop(loops) => write!(
+                f,
+                "a connected chiral component has {loops} loops; only one to three loops are qualified"
+            ),
+            Self::ClosedChiralLoop => write!(
+                f,
+                "a chiral factor lies on a closed fermion loop, whose anticommuting gamma5 trace is inconsistent"
+            ),
+            Self::MultipleInsertionsOnLine(count) => write!(
+                f,
+                "one monomial has {count} chiral factors on one open fermion line; one is qualified"
+            ),
+            Self::ChiralPropagator => write!(f, "a propagator numerator is chiral"),
+            Self::UnsupportedFermionFlow(vertex) => write!(
+                f,
+                "vertex {vertex} is not a Dirac bilinear with one incoming and one outgoing fermion"
+            ),
+            Self::ExplicitClosedChiralTrace => {
+                write!(f, "a chiral factor closes a Dirac trace inside one vertex")
+            }
         }
     }
 }
@@ -171,7 +248,7 @@ impl fmt::Display for BmhvRefusal {
 pub enum LorentzError {
     /// The conventional scheme has no `gamma5` prescription.
     #[error(
-        "Cannot analytically integrate UV subgraph {subgraph} of graph '{graph}': {source_location} contains {symbol}. Gamma5 and chiral projectors are unsupported in d-dimensional analytic UV numerator algebra under the conventional Lorentz scheme; uv.lorentz_scheme = \"bmhv\" admits one-loop non-singlet axial insertions."
+        "Cannot analytically integrate UV subgraph {subgraph} of graph '{graph}': {source_location} contains {symbol}. Gamma5 and chiral projectors are unsupported in d-dimensional analytic UV numerator algebra under the conventional Lorentz scheme; uv.lorentz_scheme = \"ndr\" admits chiral factors on open fermion lines of one- to three-loop subgraphs, and uv.lorentz_scheme = \"bmhv\" admits one-loop non-singlet axial insertions."
     )]
     ConventionalChiral {
         subgraph: String,
@@ -188,6 +265,15 @@ pub enum LorentzError {
         graph: String,
         reason: BmhvRefusal,
     },
+    /// The NDR scheme does not qualify this chiral subgraph.
+    #[error(
+        "The NDR Lorentz scheme cannot analytically integrate UV subgraph {subgraph} of graph '{graph}': {reason}"
+    )]
+    UnsupportedNdrInsertion {
+        subgraph: String,
+        graph: String,
+        reason: NdrRefusal,
+    },
 }
 
 /// The algebra of one analytically integrated UV subgraph, resolved from
@@ -196,6 +282,8 @@ pub enum LorentzError {
 pub(crate) enum LorentzCtx {
     /// One `d`-dimensional space and Idenso's default Dirac algebra.
     Conventional,
+    /// Chiral factors on open fermion lines, with anticommuting `gamma5`.
+    Ndr,
     /// A qualified one-loop non-singlet axial insertion in the BMHV scheme.
     BmhvAxial(BmhvSpaces),
 }
@@ -216,13 +304,17 @@ impl LorentzCtx {
     /// Resolve the algebra of `subgraph`, inspecting its original propagator
     /// and vertex factors before multiplication, zero-sector pruning or Dirac
     /// simplification can hide a `gamma5` pair. Cograph factors and
-    /// external-state projectors are outside the integral.
+    /// external-state projectors are outside the integral. In a nested forest
+    /// `subgraph` is the complete current subgraph, so a child's chiral vertex
+    /// is inspected once, in its enclosing fermion paths, rather than through
+    /// its reinserted counterterm.
     ///
     /// # Errors
     ///
     /// [`LorentzError::ConventionalChiral`] for a chiral factor under the
-    /// conventional scheme, [`LorentzError::UnsupportedBmhvInsertion`] for a
-    /// chiral subgraph that BMHV does not qualify.
+    /// conventional scheme, [`LorentzError::UnsupportedNdrInsertion`] and
+    /// [`LorentzError::UnsupportedBmhvInsertion`] for a chiral subgraph that
+    /// NDR or BMHV does not qualify.
     pub(crate) fn resolve(
         scheme: UvLorentzScheme,
         graph: &Graph,
@@ -252,11 +344,9 @@ impl LorentzCtx {
         let Some(&(first, symbol)) = sources.first() else {
             return Ok(Self::Conventional);
         };
-        let refuse = |reason| LorentzError::UnsupportedBmhvInsertion {
-            subgraph: subgraph.string_label(),
-            graph: graph.name.clone(),
-            reason,
-        };
+        let chiral_propagator = sources
+            .iter()
+            .any(|(source, _)| matches!(source, ChiralSource::Edge(_)));
         match scheme {
             UvLorentzScheme::Conventional => Err(LorentzError::ConventionalChiral {
                 subgraph: subgraph.string_label(),
@@ -264,52 +354,130 @@ impl LorentzCtx {
                 source_location: first,
                 symbol: symbol.get_name().to_owned(),
             }),
-            UvLorentzScheme::Bmhv => {
-                let loops = graph.n_loops(subgraph);
-                if loops != 1 {
-                    return Err(refuse(BmhvRefusal::Multiloop(loops)));
-                }
-                if sources
+            UvLorentzScheme::Ndr => {
+                let vertices = sources
                     .iter()
-                    .any(|(source, _)| matches!(source, ChiralSource::Edge(_)))
-                {
-                    return Err(refuse(BmhvRefusal::ChiralPropagator));
+                    .filter_map(|(source, _)| match source {
+                        ChiralSource::Vertex(vertex) => Some(NodeIndex(*vertex)),
+                        ChiralSource::Edge(_) => None,
+                    })
+                    .collect::<BTreeSet<_>>();
+                if chiral_propagator {
+                    Err(NdrRefusal::ChiralPropagator)
+                } else {
+                    fermion_lines::admit_ndr(graph, subgraph, &vertices)
                 }
-                if sources.len() != 1 {
-                    return Err(refuse(BmhvRefusal::SeveralInsertions(sources.len())));
-                }
-                let (_, hedges, _) = graph
-                    .underlying
-                    .iter_nodes_of(subgraph)
-                    .find(|(vertex, _, _)| ChiralSource::Vertex(vertex.0) == first)
-                    .expect("the chiral vertex belongs to the subgraph");
-                if hedges.clone().all(|hedge| subgraph.includes(&hedge)) {
-                    return Err(refuse(BmhvRefusal::InternalCurrent));
-                }
-                let model = &graph.model;
-                let (fermions, bosons): (Vec<_>, Vec<_>) = graph
-                    .underlying
-                    .iter_edges_of(subgraph)
-                    .filter(|(pair, _, _)| pair.is_paired())
-                    .map(|(_, _, data)| data.data)
-                    .partition(|edge| edge.particle.is_fermion(model));
-                if bosons.is_empty() {
-                    return Err(refuse(BmhvRefusal::SingletLoop));
-                }
-                // The finite restoration assumes a vectorially coupled
-                // vector-boson exchange in Feynman gauge.
-                let vector = |edge: &&crate::graph::Edge| {
-                    edge.particle
-                        .particle()
-                        .and_then(|id| model.particle_by_id(id).ok())
-                        .is_some_and(|particle| particle.is_vector())
-                };
-                if fermions.is_empty() || !bosons.iter().all(vector) {
-                    return Err(refuse(BmhvRefusal::NonVectorExchange));
-                }
-                Ok(Self::BmhvAxial(Self::bmhv_spaces()))
+                .map(|()| Self::Ndr)
+                .map_err(|reason| LorentzError::UnsupportedNdrInsertion {
+                    subgraph: subgraph.string_label(),
+                    graph: graph.name.clone(),
+                    reason,
+                })
+            }
+            UvLorentzScheme::Bmhv => {
+                Self::admit_bmhv(graph, subgraph, first, sources.len(), chiral_propagator)
+                    .map(|()| Self::BmhvAxial(Self::bmhv_spaces()))
+                    .map_err(|reason| LorentzError::UnsupportedBmhvInsertion {
+                        subgraph: subgraph.string_label(),
+                        graph: graph.name.clone(),
+                        reason,
+                    })
             }
         }
+    }
+
+    /// Qualify a BMHV subgraph with chiral factors at `first` and `count - 1`
+    /// further sources: one loop, one chiral vertex that is an axial-vector
+    /// current leaving the subgraph, on a fermion line with a vector exchange.
+    fn admit_bmhv(
+        graph: &Graph,
+        subgraph: &SuBitGraph,
+        first: ChiralSource,
+        count: usize,
+        chiral_propagator: bool,
+    ) -> Result<(), BmhvRefusal> {
+        let loops = graph.n_loops(subgraph);
+        if loops != 1 {
+            return Err(BmhvRefusal::Multiloop(loops));
+        }
+        if chiral_propagator {
+            return Err(BmhvRefusal::ChiralPropagator);
+        }
+        if count != 1 {
+            return Err(BmhvRefusal::SeveralInsertions(count));
+        }
+        let (_, hedges, vertex) = graph
+            .underlying
+            .iter_nodes_of(subgraph)
+            .find(|(vertex, _, _)| ChiralSource::Vertex(vertex.0) == first)
+            .expect("the chiral vertex belongs to the subgraph");
+        if hedges.clone().all(|hedge| subgraph.includes(&hedge)) {
+            return Err(BmhvRefusal::InternalCurrent);
+        }
+        let model = &graph.model;
+        let (fermions, bosons): (Vec<_>, Vec<_>) = graph
+            .underlying
+            .iter_edges_of(subgraph)
+            .filter(|(pair, _, _)| pair.is_paired())
+            .map(|(_, _, data)| data.data)
+            .partition(|edge| edge.particle.is_fermion(model));
+        if bosons.is_empty() {
+            return Err(BmhvRefusal::SingletLoop);
+        }
+        // The finite restoration assumes a vectorially coupled vector-boson
+        // exchange in Feynman gauge.
+        if fermions.is_empty() || !bosons.iter().all(|edge| Self::is_vector(edge, model)) {
+            return Err(BmhvRefusal::NonVectorExchange);
+        }
+        // The restoration -4 R_A is the Ward identity of an axial-vector
+        // current. Read the current from the vertex's Dirac structure: every
+        // chiral monomial needs a gamma matrix whose Lorentz index is the port
+        // of a vector boson leaving the subgraph.
+        let ports = hedges
+            .filter(|hedge| !subgraph.includes(hedge))
+            .filter(|hedge| Self::is_vector(&graph[graph.underlying[hedge]], model))
+            .filter_map(|hedge| u16::try_from(hedge.0).ok())
+            .collect::<BTreeSet<_>>();
+        let minkowski = LibraryRep::from(Minkowski {}).symbol();
+        let carries_current = |term: AtomView<'_>| {
+            let mut current = false;
+            term.visitor(&mut |node| {
+                if let AtomView::Fun(gamma) = node
+                    && gamma.get_symbol() == AGS.gamma
+                    && gamma.get_nargs() == 3
+                    && let AtomView::Fun(lorentz) = gamma.get(2)
+                    && lorentz.get_symbol() == minkowski
+                    && let Some(index) = lorentz.iter().last()
+                    && let Ok(Aind::Hedge(hedge, _)) = Aind::try_from(index)
+                {
+                    current |= ports.contains(&hedge);
+                }
+                !current
+            });
+            current
+        };
+        let is_chiral = |term: &AtomView<'_>| {
+            Self::chiral_symbols()
+                .into_iter()
+                .any(|symbol| term.contains_symbol(symbol))
+        };
+        let numerator = vertex.num.value.expression().expand();
+        let axial = match numerator.as_view() {
+            AtomView::Add(sum) => sum.iter().filter(is_chiral).all(carries_current),
+            term => carries_current(term),
+        };
+        if !axial {
+            return Err(BmhvRefusal::NonAxialCurrent);
+        }
+        Ok(())
+    }
+
+    /// Whether `edge` carries a vector boson of `model`.
+    fn is_vector(edge: &Edge, model: &Model) -> bool {
+        edge.particle
+            .particle()
+            .and_then(|id| model.particle_by_id(id).ok())
+            .is_some_and(|particle| particle.is_vector())
     }
 
     /// The finite non-singlet axial renormalization of a BMHV subgraph, as an
@@ -327,7 +495,9 @@ impl LorentzCtx {
     ///
     /// The axial part keeps the `gamma5` of each term and the `+-gamma5/2` of a
     /// chiral projector `P+-` (the BMHV canonical form has at most one per
-    /// term). The conventional scheme returns zero.
+    /// term). The conventional scheme returns zero, and so does NDR: its
+    /// anticommuting `gamma5` already satisfies the Ward identity, so
+    /// `Z_5^{ns} = 1` at every admitted loop order.
     pub(crate) fn restore_axial_ward_identity(&self, residue: &Atom) -> Atom {
         let Self::BmhvAxial(_) = self else {
             return Atom::Zero;
@@ -357,6 +527,7 @@ impl LorentzCtx {
     pub(crate) fn gamma_settings(&self) -> GammaSimplifySettings {
         match self {
             Self::Conventional => GammaSimplifySettings::canonical(),
+            Self::Ndr => GammaSimplifySettings::canonical().with_scheme(GammaScheme::Ndr),
             Self::BmhvAxial(spaces) => {
                 GammaSimplifySettings::canonical().with_scheme(GammaScheme::Bmhv(*spaces))
             }

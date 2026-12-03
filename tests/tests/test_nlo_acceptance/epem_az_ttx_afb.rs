@@ -596,14 +596,21 @@ fn generate_nlo(cli: &mut CLIState, process: &str) -> Result<()> {
 
 /// The QCD vertex correction of the `Z t t~` coupling puts `gamma5` inside an
 /// integrated UV subgraph. The conventional scheme refuses it with a typed
-/// error naming the setting; BMHV generates every supergraph. The subtracted
-/// integrand is finite. A single-`gamma5` trace contributes the T-odd
-/// `i epsilon(p_e+, p_e-, p_t, p_g)` pointwise, so under the mirror `y -> -y`,
-/// which fixes the beams, the real part is even and the imaginary part odd.
+/// error naming the setting; BMHV and NDR generate every supergraph. The
+/// subtracted integrand is finite. A single-`gamma5` trace contributes the
+/// T-odd `i epsilon(p_e+, p_e-, p_t, p_g)` pointwise, so under the mirror
+/// `y -> -y`, which fixes the beams, the real part is even and the imaginary
+/// part odd. NDR's anticommuting `gamma5` on the open top line equals BMHV
+/// with its finite non-singlet `Z_5` restoration, so both schemes give the same
+/// finite integrand.
 #[test]
-fn epem_az_ttx_nlo_axial_vertex_needs_the_bmhv_scheme() -> Result<()> {
+fn epem_az_ttx_nlo_axial_vertex_needs_a_chiral_scheme() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     const E_CM: f64 = 400.0;
+    const POINTS: [[f64; 6]; 2] = [
+        [17.0, -31.0, 43.0, -29.0, 53.0, 71.0],
+        [40.0, 25.0, -60.0, 10.0, -35.0, 20.0],
+    ];
     let test_root = get_tests_workspace_path().join("epem_az_ttx_nlo_axial_vertex_needs_bmhv");
     clean_test(&test_root);
 
@@ -620,47 +627,58 @@ fn epem_az_ttx_nlo_axial_vertex_needs_the_bmhv_scheme() -> Result<()> {
     );
     drop(conventional);
 
-    const PROCESS: &str = "epem_az_ttx_nlo_bmhv";
-    let mut cli = nlo_cli(&test_root.join("bmhv"), UvLorentzScheme::Bmhv)?;
-    generate_nlo(&mut cli, PROCESS)?;
-    set_lo_runtime(&mut cli, PROCESS, E_CM, true)?;
-    let mut inspect = |point: Vec<f64>| {
-        Inspect {
-            process: Some(ProcessRef::Unqualified(PROCESS.to_string())),
-            integrand_name: Some("NLO".to_string()),
-            point,
-            momentum_space: true,
-            ..Default::default()
+    let mut probes = Vec::new();
+    for scheme in [UvLorentzScheme::Bmhv, UvLorentzScheme::Ndr] {
+        let process = format!("epem_az_ttx_nlo_{scheme}");
+        let mut cli = nlo_cli(&test_root.join(scheme.to_string()), scheme)?;
+        generate_nlo(&mut cli, &process)?;
+        set_lo_runtime(&mut cli, &process, E_CM, true)?;
+        let mut inspect = |point: Vec<f64>| {
+            Inspect {
+                process: Some(ProcessRef::Unqualified(process.clone())),
+                integrand_name: Some("NLO".to_string()),
+                point,
+                momentum_space: true,
+                ..Default::default()
+            }
+            .run(&mut cli.state)
+            .map(|(_, value)| value)
+        };
+        let mut values = Vec::new();
+        for point in POINTS {
+            let mirrored = point
+                .iter()
+                .enumerate()
+                .map(|(index, component)| {
+                    if index % 3 == 1 {
+                        -component
+                    } else {
+                        *component
+                    }
+                })
+                .collect::<Vec<_>>();
+            let (value, mirror) = (inspect(point.to_vec())?, inspect(mirrored)?);
+            println!("{scheme} NLO probe {point:?}: {value:e}, mirrored: {mirror:e}");
+            let scale = value.re.abs().max(value.im.abs());
+            assert!(
+                value.re.is_finite() && value.im.is_finite() && value.re.abs() > 0.0,
+                "{scheme}: the subtracted NLO integrand must be finite and nonzero, got {value:e}",
+            );
+            assert!(
+                (value.re - mirror.re).abs() <= 1.0e-9 * scale
+                    && (value.im + mirror.im).abs() <= 1.0e-9 * scale,
+                "{scheme}: the mirror y -> -y must keep Re and flip Im: {value:e} vs {mirror:e}",
+            );
+            values.push(value);
         }
-        .run(&mut cli.state)
-        .map(|(_, value)| value)
-    };
-    for point in [
-        [17.0, -31.0, 43.0, -29.0, 53.0, 71.0],
-        [40.0, 25.0, -60.0, 10.0, -35.0, 20.0],
-    ] {
-        let mirrored = point
-            .iter()
-            .enumerate()
-            .map(|(index, component)| {
-                if index % 3 == 1 {
-                    -component
-                } else {
-                    *component
-                }
-            })
-            .collect::<Vec<_>>();
-        let (value, mirror) = (inspect(point.to_vec())?, inspect(mirrored)?);
-        println!("NLO probe {point:?}: {value:e}, mirrored: {mirror:e}");
-        let scale = value.re.abs().max(value.im.abs());
+        probes.push(values);
+    }
+    for (point, (bmhv, ndr)) in POINTS.iter().zip(probes[0].iter().zip(&probes[1])) {
+        let scale = bmhv.re.abs().max(bmhv.im.abs());
         assert!(
-            value.re.is_finite() && value.im.is_finite() && value.re.abs() > 0.0,
-            "the subtracted NLO integrand must be finite and nonzero, got {value:e}",
-        );
-        assert!(
-            (value.re - mirror.re).abs() <= 1.0e-9 * scale
-                && (value.im + mirror.im).abs() <= 1.0e-9 * scale,
-            "the mirror y -> -y must keep Re and flip Im: {value:e} vs {mirror:e}",
+            (bmhv.re - ndr.re).abs() <= 1.0e-9 * scale
+                && (bmhv.im - ndr.im).abs() <= 1.0e-9 * scale,
+            "NDR and BMHV must agree at {point:?}: {ndr:e} vs {bmhv:e}",
         );
     }
     clean_test(&test_root);
