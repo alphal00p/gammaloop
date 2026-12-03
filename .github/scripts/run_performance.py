@@ -1363,6 +1363,7 @@ def run_case(args, suite, name):
     policy = {
         "schema_version": 1,
         "pairs": 5,
+        "screening_policy": "v2",
         "budget_seconds": fixture.timeout,
         "thresholds": {
             metric: [
