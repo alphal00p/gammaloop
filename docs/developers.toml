@@ -925,7 +925,11 @@ anchor = "impl Graph {"
 # No-impact attestation 2026-12-06 (pending owner confirmation): rebased onto main (#366);
 # only import formatting and test fixtures changed relative to main; UV orchestrator runtime
 # behavior is unchanged.
-digest = "f817989654b6577f8ed5250f637ef5d7f997bd27"
+# Reviewed 2026-12-15: admission classifies mixed OS relations by scheme pair and
+# route. The projected-4D route admits OS over MUV, degree-zero MUV over OS and
+# disconnected OS/MUV and OS/IR products; direct 3D rejects them with a typed
+# reason. The UV and on-shell notes record the admitted histories.
+digest = "0be5417a99c9f8daa3f62bbb4a4feab2dfd2b520"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
