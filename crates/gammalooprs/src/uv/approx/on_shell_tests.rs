@@ -179,6 +179,23 @@ pub(crate) fn assert_rational_zero(
     atom: &Atom,
     spin_reduction: SpinReduction,
 ) -> Result<()> {
+    let nonzero = rational_nonzero_class(label, graph, current, atom, spin_reduction)?;
+    assert!(
+        nonzero.is_none(),
+        "{label}: nonzero tensor coefficient in denominator class {nonzero:?}"
+    );
+    Ok(())
+}
+
+/// The first denominator class with a nonzero exact tensor coefficient.
+/// Negative controls use it to prove that a certificate is not vacuous.
+pub(crate) fn rational_nonzero_class(
+    label: &str,
+    graph: &Graph,
+    current: &OwnedForestNode,
+    atom: &Atom,
+    spin_reduction: SpinReduction,
+) -> Result<Option<usize>> {
     let mut numerators = NumeratorJetCache::default();
     for (class, (denominators, numerator)) in rational_coefficients(graph, current, atom)?
         .into_iter()
@@ -219,13 +236,10 @@ pub(crate) fn assert_rational_zero(
                 file.rational_expression = %atom.to_plain_string(),
                 "Nonzero factorized OS oracle tensor coefficient"
             );
+            return Ok(Some(class));
         }
-        assert!(
-            is_zero,
-            "{label}: nonzero tensor coefficient in denominator class {class}"
-        );
     }
-    Ok(())
+    Ok(None)
 }
 
 fn gamma_zero_at_port(graph: &Graph, numerator: &Atom, hedge: usize) -> Atom {

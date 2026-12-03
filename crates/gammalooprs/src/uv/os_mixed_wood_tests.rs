@@ -82,7 +82,24 @@ impl ProjectedWood {
     /// Admit, integrate and project one mixed wood. The direct-3D rejection
     /// message is returned for the caller's typed boundary check.
     fn certify(source: &str, ir_gluon: bool) -> Result<(Self, String)> {
-        let mut graph = import(source)?;
+        let (wood, direct) = Self::certify_projected(source, ir_gluon)?;
+        let rejection = direct
+            .expect_err("direct 3D replay has no mixed OS history")
+            .to_string();
+        Ok((wood, rejection))
+    }
+
+    /// Admit, integrate and project one wood on the projected route; the
+    /// direct-3D admission outcome is returned unchanged.
+    fn certify_projected(source: &str, ir_gluon: bool) -> Result<(Self, Result<bool>)> {
+        let (mut wood, direct) = Self::integrate_admitted(source, ir_gluon)?;
+        wood.project_to_cff()?;
+        Ok((wood, direct))
+    }
+
+    /// Admit one wood on the projected route and integrate it with Vakint.
+    fn integrate_admitted(source: &str, ir_gluon: bool) -> Result<(Self, Result<bool>)> {
+        let graph = import(source)?;
         let settings = bottom_os_settings(true, ir_gluon);
         let cuts = CutStructure::empty(&graph);
         assert!(
@@ -90,12 +107,28 @@ impl ProjectedWood {
             "the projected route admits the wood and its massive OS frame"
         );
         let direct = bottom_os_settings(false, ir_gluon);
-        let rejection = validate_local_counterterm_schemes(&graph, &cuts, &direct.uv)
-            .expect_err("direct 3D replay has no mixed OS history")
-            .to_string();
+        let rejection = validate_local_counterterm_schemes(&graph, &cuts, &direct.uv);
         let model = graph.model.clone();
         let mut forests = Wood::new(cuts, &graph, &model, &settings)?.unfold();
         forests.integrate(&graph, &model, utils::vakint()?, &settings.uv)?;
+        Ok((
+            Self {
+                graph,
+                forests,
+                settings,
+            },
+            rejection,
+        ))
+    }
+
+    /// Project every node to CFF as production does, each source preparation
+    /// with its exact denominator-reconstruction certificate.
+    fn project_to_cff(&mut self) -> Result<()> {
+        let Self {
+            graph,
+            forests,
+            settings,
+        } = self;
         // Production CFF source, as in full_forest_evaluator; every projected
         // source preparation carries its exact denominator certificate.
         let numerator = graph
@@ -126,14 +159,9 @@ impl ProjectedWood {
             let localizer = Localizer::new(&cutset, orientation);
             for node in forests.compatible_topological_order(&compatible_subset)? {
                 let operation = forests.graph[node].clone();
-                let computed = forests.local_3d_for_node(
-                    node,
-                    &mut graph,
-                    &cutset,
-                    localizer,
-                    &settings.uv,
-                    &mut context,
-                )?;
+                let computed = forests
+                    .local_3d_for_node(node, graph, &cutset, localizer, &settings.uv, &mut context)
+                    .wrap_err_with(|| format!("projecting {operation} to CFF"))?;
                 forests
                     .compute_store
                     .entry(operation)
@@ -147,7 +175,7 @@ impl ProjectedWood {
             context.denominator_reconstruction_certificates,
             context.source_preparation_builds
         );
-        let generated = forests.orientation_parametric_exprs(&graph, &settings.uv)?;
+        let generated = forests.orientation_parametric_exprs(graph, &settings.uv)?;
         assert_eq!(generated.len(), 1);
         assert!(
             generated[0]
@@ -155,14 +183,7 @@ impl ProjectedWood {
                 .iter()
                 .any(|(_, root)| !root.is_zero())
         );
-        Ok((
-            Self {
-                graph,
-                forests,
-                settings,
-            },
-            rejection,
-        ))
+        Ok(())
     }
 
     /// Operation histories as source-edge lists, one per forest node.
@@ -209,14 +230,24 @@ impl ProjectedWood {
             .require(&self.forests.graph[node])
     }
 
-    /// The summed integrated poles of every history ending in one connected
-    /// parent are independent of the auxiliary vacuum mass. With
-    /// `bare_has_scale_log`, the bare parent history alone must not be.
-    fn assert_parent_poles_are_auxiliary_scale_free(
-        &self,
-        parent: &[usize],
-        bare_has_scale_log: bool,
-    ) -> Result<()> {
+    /// The physical pole of one node at the completed physical boundary,
+    /// where the expansion bookkeeping mass is the auxiliary vacuum mass.
+    /// A positive-degree MUV parent produces both in separate mUV² terms.
+    fn identified_pole(&self, node: NodeIndex) -> Result<SymbolicTensor<IndexedStructure>> {
+        let pole = self
+            .computed(node)?
+            .integrated(&self.forests.graph[node])?
+            .physical_pole()?;
+        Ok(pole.with_checked_expression(
+            pole.expression()
+                .replace(GS.m_uv_expansion)
+                .with(GS.m_uv_vacuum),
+        )?)
+    }
+
+    /// The summed integrated physical poles of every nonzero history ending
+    /// in one connected parent.
+    fn summed_parent_pole(&self, parent: &[usize]) -> Result<SymbolicTensor<IndexedStructure>> {
         let mut sum: Option<SymbolicTensor<IndexedStructure>> = None;
         let mut histories = 0;
         for (node, _, operation) in self.forests.graph.iter_nodes() {
@@ -226,11 +257,10 @@ impl ProjectedWood {
             {
                 continue;
             }
-            let pole = self
-                .computed(node)?
-                .integrated(operation)?
-                .physical_pole()?;
-            assert!(!pole.is_zero(), "{operation}: the parent pole is nonzero");
+            let pole = self.identified_pole(node)?;
+            if pole.is_zero() {
+                continue;
+            }
             histories += 1;
             sum = Some(match sum {
                 Some(sum) => sum.try_add(&pole)?,
@@ -238,7 +268,18 @@ impl ProjectedWood {
             });
         }
         assert!(histories > 1, "the parent has completed-child histories");
-        let sum = sum.expect("at least one parent history");
+        Ok(sum.expect("at least one parent history"))
+    }
+
+    /// The summed integrated poles of every history ending in one connected
+    /// parent are independent of the auxiliary vacuum mass. With
+    /// `bare_has_scale_log`, the bare parent history alone must not be.
+    fn assert_parent_poles_are_auxiliary_scale_free(
+        &self,
+        parent: &[usize],
+        bare_has_scale_log: bool,
+    ) -> Result<()> {
+        let sum = self.summed_parent_pole(parent)?;
         assert!(
             sum.expression().contains_symbol(GS.dim_epsilon),
             "the summed parent pole is a nonzero Laurent series"
@@ -268,11 +309,7 @@ impl ProjectedWood {
             })
             .map(|(node, _, _)| node)
             .expect("the bare parent history");
-        let operation = &self.forests.graph[single];
-        let alone = self
-            .computed(single)?
-            .integrated(operation)?
-            .physical_pole()?;
+        let alone = self.identified_pole(single)?;
         let alone = alone
             .with_checked_expression(alone.expression().derivative(GS.m_uv_vacuum))?
             .simplify_algebra(&AlgebraSettings {
@@ -595,27 +632,200 @@ fn mixed_os_admission_keeps_unqualified_policies_rejected() -> Result<()> {
         }
     }
 
-    // A degree-two MUV gluon parent over an OS top child stays deferred on
-    // both routes: its local soft branch is not qualified.
-    let graph = import(include_str!(
+    // A degree-two MUV gluon parent over an OS top child is admitted on the
+    // projected route by its Ward certificate; direct 3D still rejects it.
+    // Exchanging a photon in the child removes the certificate.
+    let top = include_str!(
         "../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
-    ))?;
-    let cuts = CutStructure::empty(&graph);
-    for projected in [false, true] {
-        let mut settings = bottom_os_settings(projected, false).uv;
-        settings.renormalization_prescription.overrides = vec![CTRenormalizationRule::new(
-            CTIdentifier::new(BTreeSet::from([-6, 6]), None),
-            ApproximationType::OS,
-        )];
-        let error = validate_local_counterterm_schemes(&graph, &cuts, &settings)
-            .expect_err("positive-degree MUV over OS is deferred")
-            .to_string();
-        assert!(
-            error.contains(
-                "a positive-degree MUV parent over OS needs its deferred soft-branch policy"
+    );
+    for (source, projected_reason) in [
+        (top.to_owned(), None),
+        (
+            top.replace("id=4 particle=g", "id=4 particle=a"),
+            Some(
+                "a positive-degree MUV parent over OS requires a degree-two parent with the canonical-QCD self-energy-insertion Ward certificate",
             ),
+        ),
+    ] {
+        let graph = import(&source)?;
+        let cuts = CutStructure::empty(&graph);
+        for projected in [false, true] {
+            let mut settings = bottom_os_settings(projected, false).uv;
+            settings.renormalization_prescription.overrides = vec![CTRenormalizationRule::new(
+                CTIdentifier::new(BTreeSet::from([-6, 6]), None),
+                ApproximationType::OS,
+            )];
+            let outcome = validate_local_counterterm_schemes(&graph, &cuts, &settings);
+            let expected = if projected {
+                projected_reason
+            } else {
+                Some("direct 3D OS replay has no MUV parent history")
+            };
+            match (outcome, expected) {
+                (Ok(admitted), None) => assert!(admitted),
+                (Err(error), Some(reason)) => {
+                    assert!(error.to_string().contains(reason), "{error}")
+                }
+                (outcome, expected) => {
+                    panic!("unexpected admission {outcome:?}, expected rejection {expected:?}")
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+const GLUON_BUBBLE_OVER_OS_SELF_ENERGY: &str = include_str!(
+    "../../../../tests/resources/graphs/local_muv_gluon_self_energy_with_os_bottom_self_energy.dot"
+);
+
+#[test]
+fn projected_degree_two_muv_gluon_parent_over_os_has_the_poles_of_its_ir_partner() -> Result<()> {
+    test_initialise()?;
+    let child = [3, 4];
+    let parent = [2, 3, 4, 5, 6];
+    // Admission and Vakint integration of the wood and of its Ward-certified
+    // IR partner; their CFF projection is a separate boundary checked below.
+    let (mut ir, _) = ProjectedWood::integrate_admitted(GLUON_BUBBLE_OVER_OS_SELF_ENERGY, true)?;
+    let (mut muv, direct) =
+        ProjectedWood::integrate_admitted(GLUON_BUBBLE_OVER_OS_SELF_ENERGY, false)?;
+    assert!(
+        direct
+            .expect_err("direct 3D has no MUV parent history")
+            .to_string()
+            .contains("direct 3D OS replay has no MUV parent history")
+    );
+    let nested = muv.node_with_history(&[&child, &parent]);
+    let source = muv.forests.source_spinney(nested);
+    assert_eq!(source.renormalization_scheme, ApproximationType::MUV);
+    assert_eq!(source.dod, 2);
+    let operation = &muv.forests.graph[nested];
+    let local = muv.computed(nested)?.local_4d(operation)?;
+    // The local child keeps its soft rearrangement of W outside the analytic
+    // input; the frozen vacuum addback carries the ordinary MUV operation.
+    let child_lmb = &muv
+        .forests
+        .source_spinney(muv.node_with_history(&[&child]))
+        .lmb;
+    for sector in local.active_sectors() {
+        let frozen = sector.frozen_lmbs() == slice::from_ref(child_lmb);
+        assert_eq!(
+            sector.integration_atom() == &sector.atom,
+            frozen,
+            "only the local OS child sector has a separate analytic input"
+        );
+    }
+    assert_eq!(
+        local
+            .active_sectors()
+            .iter()
+            .filter(|sector| sector.frozen_lmbs().is_empty())
+            .count(),
+        1
+    );
+    // The overlapping bottom box owns the correlated hard stratum that the
+    // four-family oracle omits; it is an ordinary logarithmic MUV component.
+    let bottom_box = muv.node_with_history(&[&[2, 3, 5, 6]]);
+    let bottom_box = muv.forests.source_spinney(bottom_box);
+    assert_eq!(bottom_box.renormalization_scheme, ApproximationType::MUV);
+    assert_eq!(bottom_box.dod, 0);
+    muv.assert_parent_poles_are_auxiliary_scale_free(&parent, true)?;
+
+    // The IR partner has the same summed parent poles: the two schemes
+    // differ by a finite local rearrangement.
+    let ir_nested = ir.node_with_history(&[&child, &parent]);
+    assert_eq!(
+        ir.forests.source_spinney(ir_nested).renormalization_scheme,
+        ApproximationType::IR
+    );
+    let difference = muv
+        .summed_parent_pole(&parent)?
+        .try_sub(&ir.summed_parent_pole(&parent)?)?;
+    QcdMassReference::certify_finite_tagged_rows_zero(
+        "MUV and IR over OS have equal summed parent poles",
+        difference.simplify_algebra(&AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            ..Default::default()
+        })?,
+    )?;
+
+    // Remaining boundary, shared with the pre-existing IR partner: the exact
+    // CFF denominator reconstruction does not yet cover the parent soft branch
+    // acting on a completed local OS child.
+    for wood in [&mut ir, &mut muv] {
+        let error = format!(
+            "{:?}",
+            wood.project_to_cff()
+                .expect_err("the soft branch over a local OS child has no CFF certificate yet")
+        );
+        assert!(
+            error.contains("denominator certificate does not reproduce"),
             "{error}"
         );
     }
     Ok(())
+}
+
+const THREE_LOOP_CHAIN_OVER_OS: &str = include_str!(
+    "../../../../tests/resources/graphs/local_os_bottom_self_energy_with_muv_bubble_over_os.dot"
+);
+
+/// The epsilon^power coefficient of a node's physical finite counterterm.
+fn finite_epsilon_coefficient(wood: &ProjectedWood, node: NodeIndex, power: u32) -> Result<Atom> {
+    let finite = wood
+        .computed(node)?
+        .integrated(&wood.forests.graph[node])?
+        .physical_finite_counterterm()?;
+    let mut coefficient = finite.expression().clone();
+    for _ in 0..power {
+        coefficient = coefficient.derivative(GS.dim_epsilon);
+    }
+    Ok(coefficient
+        .replace(GS.dim_epsilon)
+        .with(Atom::Zero)
+        .expand())
+}
+
+#[test]
+fn projected_three_loop_os_chain_over_muv_bubble_over_os_keeps_child_laurent_depth() -> Result<()> {
+    test_initialise()?;
+    let (wood, direct) = ProjectedWood::integrate_admitted(THREE_LOOP_CHAIN_OVER_OS, false)?;
+    assert!(
+        direct
+            .expect_err("direct 3D has no MUV parent history")
+            .to_string()
+            .contains("direct 3D OS replay has no MUV parent history")
+    );
+    // wood.max_loops + 1: a three-loop master keeps epsilon^-3..epsilon^0, a
+    // one-loop child epsilon^-1..epsilon^2.
+    assert_eq!(
+        wood.forests
+            .wood
+            .vakint_settings
+            .number_of_terms_in_epsilon_expansion,
+        4
+    );
+    let one = [4, 5];
+    let two = [3, 4, 5, 6, 7];
+    let three = [2, 3, 4, 5, 6, 7, 8, 9];
+    // The full chain OS[3L] > MUV[2L] > OS[1L] and its skipped middle.
+    for history in [&[&one[..], &two, &three][..], &[&one, &three]] {
+        let node = wood.node_with_history(history);
+        assert_eq!(
+            wood.forests.source_spinney(node).renormalization_scheme,
+            ApproximationType::OS
+        );
+    }
+    let middle = wood.node_with_history(&[&one, &two]);
+    assert_eq!(
+        wood.forests.source_spinney(middle).renormalization_scheme,
+        ApproximationType::MUV
+    );
+    assert_eq!(wood.forests.source_spinney(middle).dod, 2);
+    // A one-loop child under two enclosing poles needs its epsilon^2 finite
+    // coefficient; the two-loop child under one pole its epsilon^1 one.
+    let primitive = wood.node_with_history(&[&one]);
+    assert!(!finite_epsilon_coefficient(&wood, primitive, 2)?.is_zero());
+    assert!(!finite_epsilon_coefficient(&wood, middle, 1)?.is_zero());
+    wood.assert_parent_poles_are_auxiliary_scale_free(&three, false)
 }

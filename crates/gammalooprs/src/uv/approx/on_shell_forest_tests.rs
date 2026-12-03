@@ -2,7 +2,9 @@
 //! Source numerators remain factorized; only scalar denominator polynomials
 //! and the Taylor coefficients demanded by a component are materialized.
 
-use super::on_shell_tests::{SpinReduction, assert_rational_zero, scalar_component};
+use super::on_shell_tests::{
+    SpinReduction, assert_rational_zero, rational_nonzero_class, scalar_component,
+};
 use super::*;
 use crate::uv::approx::integrated;
 use crate::{
@@ -743,7 +745,7 @@ impl ForestOracle {
         child_spec: Component,
         parent_spec: Component,
         hard_carriers: [usize; 2],
-        sibling_divergence: bool,
+        sibling_strata: &[&str],
     ) -> Result<Atom> {
         let child = child_spec.node(&self.graph)?;
         let parent = parent_spec.node(&self.graph)?;
@@ -769,7 +771,13 @@ impl ForestOracle {
             SpinReduction::SymbolicFirst,
         )?;
         let completed_child = Full4dCts::from_factorized_local(&child_local);
-        if child_spec.scheme == ApproximationType::OS && parent_spec.scheme == ApproximationType::IR
+        // A degree-two MUV parent rearranges the child's on-shell remainder
+        // with the same parent soft jet as the Ward-certified IR parent.
+        let muv_over_os = child_spec.scheme == ApproximationType::OS
+            && parent_spec.scheme == ApproximationType::MUV
+            && parent_spec.degree > 0;
+        if child_spec.scheme == ApproximationType::OS
+            && (parent_spec.scheme == ApproximationType::IR || muv_over_os)
         {
             // The completed child depends on the parent's loop p and on its
             // own fixed rest-frame points, but not on the parent's external q.
@@ -795,8 +803,24 @@ impl ForestOracle {
 
         let bare_parent = self.source(&parent, &root);
         let cograph = self.source(&parent, &child);
-        let nested_reference =
-            -self.operation(&(&child_reference * &cograph), &parent, parent_spec)?;
+        // Independent signed on-shell remainder W = -(O - U O) of the child.
+        let remainder_source = match child_spec.on_shell {
+            Some(boundary) if muv_over_os => {
+                let on_shell = self.on_shell(&bare_child, &child, boundary);
+                let overlap = self.jet(&on_shell, &child, true)?;
+                Some(-(on_shell - overlap) * &cograph)
+            }
+            _ => None,
+        };
+        let nested_reference = match &remainder_source {
+            // U[XY] + S[WY] - U S[WY], with the parent's independent jets.
+            Some(remainder) => {
+                let soft = self.jet(remainder, &parent, false)?;
+                -(self.jet(&(&child_reference * &cograph), &parent, true)? + &soft
+                    - self.jet(&soft, &parent, true)?)
+            }
+            None => -self.operation(&(&child_reference * &cograph), &parent, parent_spec)?,
+        };
         let parent_local = uv_limit(&seed, &ctx, &parent, &root, &parent, &root)?;
         let certified_parent =
             self.assert_operator_branches("parent", &parent, parent_spec, &ctx, (&root, &seed))?;
@@ -859,6 +883,33 @@ impl ForestOracle {
                 SpinReduction::SymbolicFirst,
             )?;
         }
+        if let Some(remainder) = &remainder_source {
+            // The soft rearrangement of W stays local; the analytic input is
+            // the vacuum U[XY] - U S[WY], and U S[WY] = U[WY] keeps the pure
+            // MUV operation on the child's vacuum part U_1.
+            let ordinary = self.jet(&(&child_reference * &cograph), &parent, true)?;
+            let overlap = self.jet(&self.jet(remainder, &parent, false)?, &parent, true)?;
+            let analytic = nested_local
+                .active_sectors()
+                .iter()
+                .fold(Atom::Zero, |sum, sector| {
+                    sum + NumeratorInterface::export(sector.integration_atom()).0
+                });
+            assert_rational_zero(
+                "signed MUV-over-OS analytic input is minus U plus US of the remainder",
+                &self.graph,
+                &parent,
+                &(analytic + &ordinary - &overlap),
+                SpinReduction::SymbolicFirst,
+            )?;
+            assert_rational_zero(
+                "U S[WY] = U[WY]: the remainder starts at second order",
+                &self.graph,
+                &parent,
+                &(&overlap - self.jet(remainder, &parent, true)?),
+                SpinReduction::SymbolicFirst,
+            )?;
+        }
         let production_source = grow(&seed, &ctx, &parent, &root)?;
         // Export only the independently certified families used by the physical
         // finite-component oracle; the native forest retains its tensor carriers.
@@ -906,13 +957,14 @@ impl ForestOracle {
             ),
         ]
         .into_iter()
-        // A sibling child outside this four-family forest can own the
-        // parent-loop-only divergence, as in the crossed self-energy.
-        .filter(|(label, _, _)| !sibling_divergence || *label != "hard parent loop")
+        // A sibling component outside this four-family forest can own a
+        // stratum: the parent-loop-only divergence of the crossed self-energy,
+        // or the overlapping bottom box of the MUV gluon bubble.
+        .filter(|(label, _, _)| !sibling_strata.contains(label))
         {
             // The scalar nonzero sampler is a control for one isolated child
             // shell; a sibling vertex shell is outside its exact scope.
-            let divergent_control = !sibling_divergence
+            let divergent_control = !sibling_strata.contains(&"hard parent loop")
                 && (label == "hard child loop"
                     || label == "both generic hard loops"
                     || (label == "correlated hard k=p+r"
@@ -924,6 +976,35 @@ impl ForestOracle {
                 &momenta,
                 loops,
             )?;
+        }
+        if muv_over_os {
+            // Negative control: U alone on the completed child leaves the
+            // hard-cograph limit with the child loop fixed divergent.
+            let ordinary_only = &signed_families[0] + &signed_families[1] + &signed_families[2]
+                - self.jet(&(&child_reference * &cograph), &parent, true)?;
+            let label = "U-only MUV over OS, hard parent loop";
+            let coefficients = self.hard_coefficients(
+                label,
+                &ordinary_only,
+                &parent,
+                &[(parent_carrier, &p / &parameter)],
+                1,
+            )?;
+            let mut divergent = false;
+            for coefficient in coefficients.values() {
+                divergent |= rational_nonzero_class(
+                    label,
+                    &self.graph,
+                    &parent,
+                    coefficient,
+                    SpinReduction::SymbolicFirst,
+                )?
+                .is_some();
+            }
+            assert!(
+                divergent,
+                "{label}: the U-only forest must keep a divergent jet"
+            );
         }
         // Raw U/O/S identities above retain independent bookkeeping masses;
         // the completed physical limit uses the common finalization boundary.
@@ -1355,7 +1436,7 @@ fn os_quark_in_ir_gluon_forest_matches_independent_component_jets() -> Result<()
     ForestOracle::new(include_str!(
         "../../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
     ))?
-    .nested_families(QUARK_CHILD, GLUON_PARENT, [2, 3], false)
+    .nested_families(QUARK_CHILD, GLUON_PARENT, [2, 3], &[])
     .map(|_| ())
 }
 
@@ -1365,7 +1446,7 @@ fn os_quark_in_os_quark_forest_matches_independent_component_jets() -> Result<()
     ForestOracle::new(include_str!(
         "../../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
     ))?
-    .nested_families(QUARK_CHILD, QUARK_PARENT, [2, 3], false)
+    .nested_families(QUARK_CHILD, QUARK_PARENT, [2, 3], &[])
     .map(|_| ())
 }
 
@@ -1375,7 +1456,7 @@ fn ir_gluon_in_os_quark_forest_matches_independent_component_jets() -> Result<()
     ForestOracle::new(include_str!(
         "../../../../../tests/resources/graphs/local_soft_gluon_in_top_self_energy.dot"
     ))?
-    .nested_families(GLUON_CHILD, QUARK_PARENT, [2, 3], false)
+    .nested_families(GLUON_CHILD, QUARK_PARENT, [2, 3], &[])
     .map(|_| ())
 }
 
@@ -1397,7 +1478,7 @@ fn proper_two_loop_os_forest_in_three_loop_graph_keeps_owned_points_and_uv_limit
 
     // The same bounded four-family certificate now acts on a proper component:
     // k/l become hard while the surrounding p loop remains formal and live.
-    let complete = oracle.nested_families(THREE_LOOP_CHILD, THREE_LOOP_PARENT, [3, 4], false)?;
+    let complete = oracle.nested_families(THREE_LOOP_CHILD, THREE_LOOP_PARENT, [3, 4], &[])?;
     let mut point_owners = BTreeSet::new();
     complete.visitor(&mut |view| {
         if let AtomView::Fun(point) = view

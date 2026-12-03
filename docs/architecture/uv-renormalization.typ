@@ -608,11 +608,19 @@ For accepted tails, tables label the sparse terminal-zero evidence as `zero tail
   recursive counterterm, so the union contains local/local, local/frozen,
   frozen/local and frozen/frozen products, and its terminal projections are
   selected per component. Both direct 3D representations reject these
-  histories with a typed error. A positive-degree MUV parent over OS remains
-  rejected until its soft branch is qualified, as does every OS/PolePart
-  combination, which would need pole-times-positive-epsilon reconstruction.
-  The physical NNLO massive-bottom forward graphs generate only admitted mixed
-  relations; see the
+  histories with a typed error. A degree-two MUV parent over a one-loop OS
+  child is admitted on the projected route only for the two-loop insertion
+  with the canonical-QCD Ward certificate above. It applies $U$ to the
+  vacuum child and the frozen addback, and the zero-integral soft jet
+  $S-U S$ to the child's on-shell remainder; its analytic input is the vacuum
+  child alone. Other positive-degree MUV parents over OS, and every
+  OS/PolePart combination (which would need pole-times-positive-epsilon
+  reconstruction), remain rejected. The CFF projection of this soft branch,
+  like that of the IR parent over OS, does not yet pass the exact denominator
+  reconstruction certificate. The physical NNLO massive-bottom forward graphs
+  generate only admitted mixed relations. The N3LO building-block census
+  admits every history except the degree-one $gamma g g$ bottom triangle over
+  OS, which has no Ward certificate; see the
   #link("on-shell-counterterms.typ")[OS design and validation note].
 - Direct OS source replay admits a primitive one-loop component, the complete
   paired graph domain, or a proper two-loop component with exactly one

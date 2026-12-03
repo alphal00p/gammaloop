@@ -1,6 +1,6 @@
-//! Physical NNLO massive-bottom forward-scattering wood inventory.
+//! Physical NNLO and N3LO massive-bottom OS wood inventories.
 //!
-//! The forward graphs and their Cutkosky cuts come from canonical FeynKit
+//! The NNLO forward graphs and their Cutkosky cuts come from canonical FeynKit
 //! generation. Cuts sharing one energy surface are grouped as in production,
 //! so a self-energy between two cut-equivalent propagators is its own
 //! uncut component.
@@ -17,6 +17,7 @@ use feynkit_generator::{
     GenerationFilter, GenerationOptions, Process, SnailFilterOptions, TadpoleFilterOptions,
 };
 use linnet::half_edge::subgraph::SuBitGraph;
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use std::collections::BTreeSet;
 
 fn bottom_model() -> Result<Model> {
@@ -150,12 +151,9 @@ fn cut_class(graph: &Graph, uncut: &SuBitGraph) -> Vec<usize> {
     loops
 }
 
-fn validation_outcome(
-    graph: &Graph,
-    union: &SuBitGraph,
-    settings: &UVgenerationSettings,
-) -> String {
-    let cuts = CutStructure {
+/// The production cut structure of one cut group.
+fn group_cuts(union: &SuBitGraph) -> CutStructure {
+    CutStructure {
         cuts: vec![CutSet {
             residue_selector: ResidueSelector {
                 lu: None,
@@ -165,8 +163,15 @@ fn validation_outcome(
             union: union.clone(),
             canonicalize_external_shifts: false,
         }],
-    };
-    match validate_local_counterterm_schemes(graph, &cuts, settings) {
+    }
+}
+
+fn validation_outcome(
+    graph: &Graph,
+    union: &SuBitGraph,
+    settings: &UVgenerationSettings,
+) -> String {
+    match validate_local_counterterm_schemes(graph, &group_cuts(union), settings) {
         Ok(_) => "admitted".to_owned(),
         Err(error) => {
             let message = error.to_string();
@@ -351,5 +356,364 @@ fn nnlo_massive_bottom_mixed_os_woods_match_the_projected_admission() -> Result<
     // No positive-degree MUV parent over OS, disjoint OS/IR pair or PolePart
     // component occurs; every actual mixed relation is projected-admitted.
     assert_eq!(summary, expected);
+    Ok(())
+}
+
+/// One production forest history: its members, their nesting and quotient
+/// ranks. `>` is an immediate nesting, `>>` skips a classified component
+/// between parent and child, and `+` joins disjoint factors.
+struct ForestHistory<'a> {
+    graph: &'a Graph,
+    members: Vec<&'a Spinney>,
+    classified: &'a [&'a Spinney],
+}
+
+impl ForestHistory<'_> {
+    fn parent(&self, child: &Spinney) -> Option<&Spinney> {
+        self.members
+            .iter()
+            .copied()
+            .filter(|parent| {
+                parent.filter() != child.filter() && parent.filter().includes(child.filter())
+            })
+            .min_by_key(|parent| self.graph.n_loops(parent.filter()))
+    }
+
+    fn children(&self, parent: Option<&Spinney>) -> Vec<&Spinney> {
+        self.members
+            .iter()
+            .copied()
+            .filter(|member| {
+                self.parent(member).map(Spinney::filter) == parent.map(Spinney::filter)
+            })
+            .collect()
+    }
+
+    /// Scheme, degree, loops over surviving quotient loops and the unsigned
+    /// boundary particles, e.g. `MUV[d2 L2/1 {21}]`.
+    fn describe(&self, member: &Spinney) -> String {
+        let children = self.children(Some(member));
+        let contracted = children
+            .iter()
+            .map(|child| self.graph.n_loops(child.filter()))
+            .sum::<usize>();
+        let loops = self.graph.n_loops(member.filter());
+        let label = label(self.graph, member).replacen(
+            &format!(" L{loops} "),
+            &format!(" L{loops}/{} ", loops - contracted),
+            1,
+        );
+        if children.is_empty() {
+            return label;
+        }
+        let mut parts = children
+            .iter()
+            .map(|child| {
+                let skipped = self.classified.iter().any(|middle| {
+                    middle.filter() != member.filter()
+                        && middle.filter() != child.filter()
+                        && member.filter().includes(middle.filter())
+                        && middle.filter().includes(child.filter())
+                });
+                (skipped, self.describe(child))
+            })
+            .collect::<Vec<_>>();
+        parts.sort();
+        let arrow = |skipped: bool| if skipped { ">>" } else { ">" };
+        match parts.as_slice() {
+            [(skipped, child)] => format!("{label} {} {child}", arrow(*skipped)),
+            _ => format!(
+                "{label} > ({})",
+                parts
+                    .iter()
+                    .map(|(skipped, child)| format!("{}{child}", if *skipped { ">>" } else { "" }))
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            ),
+        }
+    }
+
+    fn describe_forest(&self) -> String {
+        let mut roots = self
+            .children(None)
+            .into_iter()
+            .map(|root| self.describe(root))
+            .collect::<Vec<_>>();
+        roots.sort();
+        roots.join(" + ")
+    }
+}
+
+#[derive(Default)]
+struct CensusRow {
+    cut_groups: usize,
+    live_ranks: BTreeSet<usize>,
+    direct: BTreeSet<String>,
+    projected: BTreeSet<String>,
+}
+
+/// Every production forest history containing an OS member, from the
+/// hedge-poset unfolding of each cut group, with that group's admission.
+fn forest_census(graphs: &[Graph], ir_gluon: bool) -> Result<BTreeMap<String, CensusRow>> {
+    let direct = bottom_os_settings(false, ir_gluon);
+    let projected = bottom_os_settings(true, ir_gluon);
+    let generation = GenerationSettings {
+        uv: projected.clone(),
+        ..Default::default()
+    };
+    // Graphs are independent; each yields its (history, live rank, direct,
+    // projected) entries per cut group.
+    let entries = graphs
+        .par_iter()
+        .map(|graph| -> Result<Vec<CensusEntry>> {
+            let mut entries = Vec::new();
+            let mut uncut = graph.full_filter();
+            uncut.subtract_with(&graph.initial_state_cut.left);
+            for union in census_groups(graph) {
+                let subgraph = uncut.subtract(&union);
+                let spinneys = graph.classified_spinneys(
+                    &subgraph,
+                    &graph.model,
+                    &projected,
+                    &graph.loop_momentum_basis,
+                )?;
+                let classified = spinneys
+                    .iter()
+                    .filter(|spinney| spinney.n_components() == 1)
+                    .collect::<Vec<_>>();
+                if !classified
+                    .iter()
+                    .any(|spinney| spinney.renormalization_scheme == ApproximationType::OS)
+                {
+                    continue;
+                }
+                let forests =
+                    HedgePosetWood::new(group_cuts(&union), graph, &graph.model, &generation)?
+                        .unfold();
+                let mut histories = BTreeMap::<String, usize>::new();
+                for (_, _, operation) in forests.graph.iter_nodes() {
+                    let mut members = Vec::new();
+                    for op in operation
+                        .key
+                        .iter_levels_top_down()
+                        .flat_map(|level| level.iter_leaf_ops())
+                    {
+                        for component in graph.underlying.connected_components(&op.order) {
+                            let component = InternalSubGraph::cleaned_filter_optimist(
+                                component,
+                                graph.as_ref(),
+                            )
+                            .filter;
+                            let member = classified
+                                .iter()
+                                .copied()
+                                .find(|spinney| spinney.filter() == &component)
+                                .ok_or_else(|| {
+                                    eyre!(
+                                        "forest operation is not a classified connected component"
+                                    )
+                                })?;
+                            if !members
+                                .iter()
+                                .any(|known: &&Spinney| known.filter() == member.filter())
+                            {
+                                members.push(member);
+                            }
+                        }
+                    }
+                    if !members
+                        .iter()
+                        .any(|member| member.renormalization_scheme == ApproximationType::OS)
+                    {
+                        continue;
+                    }
+                    let history = ForestHistory {
+                        graph,
+                        members,
+                        classified: &classified,
+                    };
+                    let live = graph.n_loops(&subgraph)
+                        - history
+                            .children(None)
+                            .iter()
+                            .map(|root| graph.n_loops(root.filter()))
+                            .sum::<usize>();
+                    histories.insert(history.describe_forest(), live);
+                }
+                // Several direct-3D reasons can apply; which is reported first depends
+                // on the classification order, so only its admission is recorded.
+                let direct_outcome = match validation_outcome(graph, &union, &direct).as_str() {
+                    "admitted" => "admitted",
+                    _ => "rejected",
+                }
+                .to_owned();
+                let projected_outcome = validation_outcome(graph, &union, &projected);
+                for (history, live) in histories {
+                    entries.push(CensusEntry {
+                        history,
+                        live,
+                        direct: direct_outcome.clone(),
+                        projected: projected_outcome.clone(),
+                    });
+                }
+            }
+            Ok(entries)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut rows: BTreeMap<String, CensusRow> = BTreeMap::new();
+    for entry in entries.into_iter().flatten() {
+        let row = rows.entry(entry.history).or_default();
+        row.cut_groups += 1;
+        row.live_ranks.insert(entry.live);
+        row.direct.insert(entry.direct);
+        row.projected.insert(entry.projected);
+    }
+    Ok(rows)
+}
+
+struct CensusEntry {
+    history: String,
+    live: usize,
+    direct: String,
+    projected: String,
+}
+
+/// QCD building blocks at fixed loop order, generated by FeynKit with the
+/// census particle set: massive b, the representative massless d, gluons
+/// and ghosts. `irreducible` keeps only one-particle-irreducible graphs.
+fn building_blocks(
+    model: &Model,
+    process: Process,
+    loops: usize,
+    qed: usize,
+    irreducible: bool,
+) -> Result<Vec<Graph>> {
+    let mut options = GenerationOptions::default()
+        .with_loop_count(loops, loops)?
+        .with_graph_filter(GenerationFilter::CouplingOrders(BTreeMap::from([
+            ("QCD".to_owned(), (2 * loops, Some(2 * loops))),
+            ("QED".to_owned(), (qed, Some(qed))),
+        ])))
+        .with_graph_filter(GenerationFilter::ParticleVeto(
+            ["t", "u", "s", "c"].into_iter().map(Into::into).collect(),
+        ))
+        .with_graph_filter(GenerationFilter::Tadpoles(TadpoleFilterOptions {
+            veto_attached_to_massive: true,
+            veto_attached_to_massless: true,
+            only_scaleless: false,
+        }))
+        .with_graph_filter(GenerationFilter::ZeroSnails(SnailFilterOptions::default()))
+        .filter_zero_color(true);
+    if irreducible {
+        options = options.with_graph_filter(GenerationFilter::LoopOneParticleIrreducible);
+    }
+    process
+        .generate_diagrams(model.clone(), &options)?
+        .diagrams
+        .iter()
+        .map(|diagram| Graph::from_feynkit(diagram, None, true))
+        .collect()
+}
+
+/// The production cut groups of a forward graph; an amplitude building
+/// block has none and is classified as one uncut domain.
+fn census_groups(graph: &Graph) -> Vec<SuBitGraph> {
+    if graph.finalized_cuts.is_empty() {
+        vec![graph.empty_subgraph()]
+    } else {
+        cut_groups(graph)
+    }
+}
+
+/// The N3LO massive-bottom OS forest census on its building blocks.
+///
+/// Every uncut component of an alpha_s^3 forward graph of gamma* -> b b~
+/// lies on one side of a cut with at most three virtual loops; a gluon
+/// self-energy there has at most two. The census therefore unfolds the
+/// production forests of the b two-point function at three loops (with
+/// one-particle-reducible self-energy chains), the gluon two-point function
+/// at two loops and the 1PI gamma* b b~ vertex at three loops. Direct
+/// four-forward-loop generation does not complete within the test budget.
+#[test]
+fn n3lo_massive_bottom_os_forest_census_matches_the_projected_admission() -> Result<()> {
+    test_initialise()?;
+    let model = bottom_model()?;
+    let blocks = [
+        ("b two-point L3", Process::new(["b"], ["b"]), 3, 0, false),
+        ("g two-point L2", Process::new(["g"], ["g"]), 2, 0, true),
+        (
+            "gamma b b~ vertex L3",
+            Process::new(["a"], ["b", "b~"]),
+            3,
+            1,
+            true,
+        ),
+    ];
+    let mut summary = Vec::new();
+    let mut graph_counts = Vec::new();
+    for (block, process, loops, qed, irreducible) in blocks {
+        let graphs = building_blocks(&model, process, loops, qed, irreducible)?;
+        graph_counts.push((block, graphs.len()));
+        for ir_gluon in [false, true] {
+            for (history, row) in forest_census(&graphs, ir_gluon)? {
+                summary.push(format!(
+                    "{block} | ir_gluon={ir_gluon} | {history} | groups {} | live {:?} | direct {:?} | projected {:?}",
+                    row.cut_groups, row.live_ranks, row.direct, row.projected,
+                ));
+            }
+        }
+    }
+    crate::debug_tags!(#uv, #inspect;
+        stage = "n3lo_massive_bottom_os_forest_census",
+        file.graph_counts = ?graph_counts, file.summary = ?summary,
+        "Production OS forest histories of the N3LO massive-bottom building blocks"
+    );
+    let table = format!("{graph_counts:?}\n{}", summary.join("\n"));
+    insta::assert_snapshot!("n3lo_massive_bottom_os_forest_census", table);
+    let rows = |pattern: &str| {
+        summary
+            .iter()
+            .filter(|row| row.contains(pattern))
+            .collect::<Vec<_>>()
+    };
+    // The new positive-degree witness is admitted under the default gluon
+    // prescription; its IR partner is the existing Ward-certified history.
+    for (ir_gluon, scheme) in [(false, "MUV"), (true, "IR")] {
+        let witness = rows(&format!(
+            "ir_gluon={ir_gluon} | {scheme}[d2 L2/1 {{21}}] > OS[d1 L1/1 {{5}}] |"
+        ));
+        assert!(
+            !witness.is_empty(),
+            "the two-loop gluon bubble over OS occurs"
+        );
+        assert!(
+            witness
+                .iter()
+                .all(|row| row.ends_with("projected {\"admitted\"}"))
+        );
+    }
+    // Full three-member chains, skipped-middle histories and 1+1+1 unions.
+    assert!(!rows("OS[d1 L3/1 {5}] > MUV[d2 L2/1 {21}] > OS[d1 L1/1 {5}]").is_empty());
+    assert!(!rows(">> OS[d1 L1/1 {5}]").is_empty());
+    assert!(!rows("OS[d1 L1/1 {5}] + OS[d1 L1/1 {5}] + OS[d1 L1/1 {5}]").is_empty());
+    // The only projected rejection is a second positive-degree class: the
+    // degree-one gamma g g bottom triangle over OS (a singlet insertion that
+    // cancels only between fermion-flow orientations). It has no Ward
+    // certificate; a cut group containing it is rejected as a whole.
+    let ward = "\"a positive-degree MUV parent over OS requires a degree-two parent with the canonical-QCD self-energy-insertion Ward certificate\"";
+    for row in &summary {
+        let (_, projected) = row
+            .rsplit_once("projected ")
+            .expect("every census row has a projected outcome");
+        if row.contains("MUV[d1 L2/1 {21, 22}] > OS[d1 L1/1 {5}]") {
+            assert_eq!(projected, format!("{{{ward}}}"), "{row}");
+        } else if projected != "{\"admitted\"}" {
+            assert!(
+                row.starts_with("gamma b b~ vertex L3")
+                    && projected == format!("{{{ward}, \"admitted\"}}"),
+                "unexpected projected rejection: {row}"
+            );
+        }
+    }
     Ok(())
 }

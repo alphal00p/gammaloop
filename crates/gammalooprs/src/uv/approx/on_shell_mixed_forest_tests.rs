@@ -294,7 +294,7 @@ fn disjoint_os_self_energy_and_ir_gluon_self_energy_keep_the_live_bridges() -> R
 fn muv_light_quark_bubble_in_os_bottom_forest_matches_independent_component_jets() -> Result<()> {
     test_initialise()?;
     ForestOracle::new(GLUON_BUBBLE_SOURCE)?
-        .nested_families(MUV_GLUON_BUBBLE, QUARK_PARENT, [2, 3], false)
+        .nested_families(MUV_GLUON_BUBBLE, QUARK_PARENT, [2, 3], &[])
         .map(|_| ())
 }
 
@@ -302,7 +302,7 @@ fn muv_light_quark_bubble_in_os_bottom_forest_matches_independent_component_jets
 fn muv_heavy_bottom_bubble_in_os_bottom_forest_matches_independent_component_jets() -> Result<()> {
     test_initialise()?;
     ForestOracle::new(&GLUON_BUBBLE_SOURCE.replace("particle=d", "particle=b"))?
-        .nested_families(MUV_GLUON_BUBBLE, QUARK_PARENT, [2, 3], false)
+        .nested_families(MUV_GLUON_BUBBLE, QUARK_PARENT, [2, 3], &[])
         .map(|_| ())
 }
 
@@ -313,7 +313,7 @@ fn muv_vertex_in_crossed_os_bottom_forest_matches_independent_component_jets() -
     ForestOracle::new(include_str!(
         "../../../../../tests/resources/graphs/local_os_bottom_crossed_self_energy.dot"
     ))?
-    .nested_families(CROSSED_VERTEX, QUARK_PARENT, [6, 5], true)
+    .nested_families(CROSSED_VERTEX, QUARK_PARENT, [6, 5], &["hard parent loop"])
     .map(|_| ())
 }
 
@@ -324,22 +324,26 @@ fn os_self_energy_in_logarithmic_muv_vertex_forest_matches_independent_component
     ForestOracle::new(include_str!(
         "../../../../../tests/resources/graphs/local_muv_vertex_with_os_bottom_self_energy.dot"
     ))?
-    .nested_families(VERTEX_SELF_ENERGY_CHILD, VERTEX_PARENT, [8, 4], false)
+    .nested_families(VERTEX_SELF_ENERGY_CHILD, VERTEX_PARENT, [8, 4], &[])
     .map(|_| ())
 }
 
 #[test]
-fn local_limit_rejects_positive_degree_muv_and_pole_part_over_completed_os() -> Result<()> {
+fn local_limit_rejects_uncertified_muv_and_pole_part_over_completed_os() -> Result<()> {
     test_initialise()?;
     let settings = UVgenerationSettings {
         generate_integrated: false,
         ..Default::default()
     };
+    // A photon in the child removes the QCD insertion Ward certificate that
+    // admits the degree-two MUV gluon parent.
+    let photon_exchange = include_str!(
+        "../../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
+    )
+    .replace("id=4 particle=g", "id=4 particle=a");
     for (source, child_spec, parent_spec) in [
         (
-            include_str!(
-                "../../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
-            ),
+            photon_exchange.as_str(),
             QUARK_CHILD,
             Component {
                 scheme: ApproximationType::MUV,
@@ -382,4 +386,77 @@ fn local_limit_rejects_positive_degree_muv_and_pole_part_over_completed_os() -> 
         );
     }
     Ok(())
+}
+
+const BOTTOM_GLUON_BUBBLE_OVER_OS_SOURCE: &str = include_str!(
+    "../../../../../tests/resources/graphs/local_muv_gluon_self_energy_with_os_bottom_self_energy.dot"
+);
+const MUV_GLUON_PARENT: Component = Component {
+    scheme: ApproximationType::MUV,
+    ..GLUON_PARENT
+};
+
+#[test]
+fn degree_two_muv_gluon_parent_over_os_bottom_matches_independent_component_jets() -> Result<()> {
+    test_initialise()?;
+    // Every owned hard stratum vanishes, and U alone leaves the hard parent
+    // loop divergent. The overlapping bottom box {e2,e3,e5,e6} owns the
+    // correlated stratum, in which the child gluon stays soft.
+    ForestOracle::new(BOTTOM_GLUON_BUBBLE_OVER_OS_SOURCE)?
+        .nested_families(
+            QUARK_CHILD,
+            MUV_GLUON_PARENT,
+            [2, 3],
+            &["correlated hard k=p+r"],
+        )
+        .map(|_| ())
+}
+
+#[test]
+fn ir_and_muv_gluon_parents_over_os_differ_by_a_soft_vacuum_rearrangement() -> Result<()> {
+    test_initialise()?;
+    let oracle = ForestOracle::new(BOTTOM_GLUON_BUBBLE_OVER_OS_SOURCE)?;
+    let settings = UVgenerationSettings {
+        generate_integrated: false,
+        ..Default::default()
+    };
+    let ctx = UVCtx::new(&oracle.graph, &oracle.graph.model, &settings);
+    let root = oracle.root();
+    let seed = Full4dCts::root();
+    let child = QUARK_CHILD.node(&oracle.graph)?;
+    let completed =
+        Full4dCts::from_factorized_local(&uv_limit(&seed, &ctx, &child, &root, &child, &root)?);
+    // Production parent families of the Ward-certified IR partner minus
+    // those of the degree-two MUV parent.
+    let mut difference = Atom::Zero;
+    for (spec, sign) in [(GLUON_PARENT, 1), (MUV_GLUON_PARENT, -1)] {
+        let parent = spec.node(&oracle.graph)?;
+        let bare = uv_limit(&seed, &ctx, &parent, &root, &parent, &root)?;
+        let nested = uv_limit(&completed, &ctx, &parent, &child, &parent, &child)?;
+        difference += Atom::num(sign)
+            * (NumeratorInterface::export(bare.atom()).0
+                + NumeratorInterface::export(nested.atom()).0);
+    }
+    // The schemes differ only by S - US on the bare parent and on the signed
+    // vacuum child X - W = -U_1; the OS remainder W carries the same soft
+    // rearrangement in both.
+    let parent = MUV_GLUON_PARENT.node(&oracle.graph)?;
+    let bare_child = oracle.source(&child, &root);
+    let cograph = oracle.source(&parent, &child);
+    let boundary = QUARK_CHILD
+        .on_shell
+        .expect("the OS child has a known boundary");
+    let child_reference = -oracle.operation(&bare_child, &child, QUARK_CHILD)?;
+    let on_shell = oracle.on_shell(&bare_child, &child, boundary);
+    let remainder = -(&on_shell - oracle.jet(&on_shell, &child, true)?);
+    let scheme_change = oracle.source(&parent, &root) + (child_reference - remainder) * &cograph;
+    let soft = oracle.jet(&scheme_change, &parent, false)?;
+    let expected = -(&soft - oracle.jet(&soft, &parent, true)?);
+    assert_rational_zero(
+        "IR minus MUV over OS is S - US of the bare parent and the vacuum child",
+        &oracle.graph,
+        &parent,
+        &(difference - expected),
+        SpinReduction::SymbolicFirst,
+    )
 }

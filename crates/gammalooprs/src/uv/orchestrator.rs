@@ -314,9 +314,26 @@ pub(crate) fn validate_local_counterterm_schemes(
                         // its frozen finite addback, before the parent acts.
                         (ApproximationType::OS, ApproximationType::MUV) => direct_three_d
                             .then_some("direct 3D OS replay has no MUV child prefix; use the projected-4D route"),
-                        (ApproximationType::MUV, ApproximationType::OS) if parent.dod > 0 => Some(
-                            "a positive-degree MUV parent over OS needs its deferred soft-branch policy",
-                        ),
+                        // Its soft cograph rearrangement of the child's
+                        // on-shell remainder integrates to zero only in the
+                        // Ward-certified two-loop QCD insertion.
+                        (ApproximationType::MUV, ApproximationType::OS) if parent.dod > 0 => {
+                            if direct_three_d {
+                                Some(
+                                    "direct 3D OS replay has no MUV parent history; use the projected-4D route",
+                                )
+                            } else {
+                                (parent.dod != 2
+                                    || !graph.has_qcd_self_energy_insertion_ward_identity(
+                                        &graph.model,
+                                        parent.filter(),
+                                        child.filter(),
+                                    ))
+                                .then_some(
+                                    "a positive-degree MUV parent over OS requires a degree-two parent with the canonical-QCD self-energy-insertion Ward certificate",
+                                )
+                            }
+                        }
                         (ApproximationType::MUV, ApproximationType::OS) => direct_three_d
                             .then_some("direct 3D OS replay has no MUV parent history; use the projected-4D route"),
                         _ => Some("no mixed OS policy exists for this nested scheme pair"),

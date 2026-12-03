@@ -1439,9 +1439,13 @@ and every other component keeps its ordinary operation.
   frozen vacuum addback. The child's point scales with its mass, so at degree
   zero the two projector branches recombine; the canonical CFF projection
   regroups that cancellation as a materialized numerator.
-- *Rejected.* A positive-degree MUV parent over OS (its soft branch is not
-  qualified) and every OS/PolePart combination (pole-times-positive-$epsilon$
-  reconstruction is not qualified).
+- *Degree-two MUV parent over OS child, Ward-certified insertion.* The parent
+  acts as $U[X Y]+S[W Y]-U S[W Y]$ on the completed local child $X$ with its
+  on-shell remainder $W=O_v-U_1 O_v$, and as $U$ on the frozen addback; see
+  @positive-degree-muv-over-os. The analytic input is $U[(X-W)Y]$.
+- *Rejected.* Every other positive-degree MUV parent over OS, including the
+  same bubble with a photon in the child, and every OS/PolePart combination
+  (pole-times-positive-$epsilon$ reconstruction is not qualified).
 
 === NNLO massive-bottom inventory
 
@@ -1472,9 +1476,90 @@ counts the groups in which the relation occurs.
 With an `IR` rule for the gluon two-point identifiers the
 same fourteen become OS-over-IR, the existing admitted assignment. No
 positive-degree MUV parent over OS, disconnected OS/IR pair or PolePart
-component occurs. A positive-degree MUV parent over OS is expected from N3LO,
-for instance a two-loop bottom-loop gluon self-energy containing a bottom
-self-energy; this inventory does not generate N3LO graphs.
+component occurs. The positive-degree MUV parent over OS first occurs at N3LO,
+as the two-loop bottom-loop gluon self-energy containing a bottom
+self-energy; see @n3lo-massive-bottom-census.
+
+=== N3LO massive-bottom census
+<n3lo-massive-bottom-census>
+
+`n3lo_massive_bottom_os_forest_census_matches_the_projected_admission`
+unfolds the production hedge-poset forests and records full histories:
+three-member chains `A > B > C`, skipped-middle histories `A >> C` (a
+classified component lies between them), disjoint `+` unions, each member's
+loops over its surviving quotient loops, for example `MUV[d2 L2/1 {21}]`, the
+live loops outside the forest, and the production admission of the
+containing group on both routes.
+
+Direct four-forward-loop generation of $gamma^* -> b overline(b)$ at
+$alpha_s^3$ did not complete: with only $b$, $d$, gluons and ghosts FeynKit
+ran single-threaded for 15 minutes and held 23 GB. The census therefore
+covers the N3LO building blocks. Every uncut component of such a forward
+graph lies on one side of a cut, with at most three virtual loops; a gluon
+self-energy there has at most two. FeynKit generates, with $m_b=4.89$, one
+representative massless quark $d$, gluons and ghosts, no other flavour and
+zero-colour graphs filtered:
+
+- the $b$ two-point function at three loops, including one-particle-reducible
+  self-energy chains: 114 graphs;
+- the gluon two-point function at two loops, 1PI: 24 graphs;
+- the 1PI $gamma^* b overline(b)$ vertex at three loops: 337 graphs.
+
+Each block is one uncut domain. The 84 distinct OS histories per gluon
+prescription are pinned in the insta snapshot
+`gammalooprs__uv__orchestrator__os_wood_inventory_tests__n3lo_massive_bottom_os_forest_census.snap`.
+Representative classes under the default prescription, all admitted on the
+projected route unless stated:
+
+#table(columns: (2.8fr, 1.4fr),
+  table.header([History], [Occurs in]),
+  [`MUV[d2 L2/1 {21}] > OS[d1 L1/1 {5}]`], [gluon two-point, vertex, $b$ two-point],
+  [`OS[d1 L3/1 {5}] > MUV[d2 L2/1 {21}] > OS[d1 L1/1 {5}]`], [$b$ two-point],
+  [`OS[d1 L3/1 {5}] > OS[d1 L2/1 {5}] > OS[d1 L1/1 {5}]`], [$b$ two-point],
+  [`OS[d1 L3/2 {5}] >> OS[d1 L1/1 {5}]`], [$b$ two-point],
+  [`OS[d1 L3/1 {5}] > (MUV[d2 L1/1 {21}] + OS[d1 L1/1 {5}])`], [$b$ two-point],
+  [`OS[d1 L1/1 {5}] + OS[d1 L2/1 {5}] > OS[d1 L1/1 {5}]`], [$b$ two-point],
+  [`OS[d1 L1/1 {5}] + OS[d1 L1/1 {5}] + OS[d1 L1/1 {5}]`], [$b$ two-point],
+  [`MUV[d0 L3/1 {5, 22}] > MUV[d2 L2/1 {21}] > OS[d1 L1/1 {5}]`], [vertex],
+  [`MUV[d0 L3/1 {5, 22}] > OS[d1 L2/1 {5}] > OS[d1 L1/1 {5}]`], [vertex],
+  [`MUV[d0 L3/2 {5, 22}] >> OS[d1 L1/1 {5}]`], [vertex, partly rejected],
+  [`MUV[d1 L2/1 {21, 22}] > OS[d1 L1/1 {5}]`], [vertex, rejected],
+)
+
+Direct 3D replay rejects every history with an MUV parent over OS or a
+disjoint non-OS factor, as at NNLO. With the `IR` rule for the gluon
+identifiers, the gluon two-point parents become the Ward-certified
+`IR[d2 L2/1 {21}] > OS[d1 L1/1 {5}]` and remain admitted. The rule is a
+particle set, so it also assigns IR to pure-gluon three- and four-point
+components (`IR[d1 L1/1 {21}]`, `IR[d0 L1/1 {21}]`); these histories are
+admitted too.
+
+The census finds a second positive-degree MUV parent over OS that was not
+anticipated: the degree-one $gamma g g$ bottom triangle with a bottom
+self-energy, `MUV[d1 L2/1 {21, 22}] > OS[d1 L1/1 {5}]`, a singlet insertion
+that cancels only between the two fermion-flow orientations (Furry). It has no
+Ward certificate, so the projected route rejects it with the typed reason, and
+it rejects the whole containing group, including that group's
+`MUV[d0 L3/2 {5, 22}] >> OS` and single-OS histories. Qualifying it requires
+either a Furry-paired policy or a separately derived soft rearrangement for a
+degree-one three-point parent.
+
+=== Three-loop projected OS chain and Laurent depth
+
+`projected_three_loop_os_chain_over_muv_bubble_over_os_keeps_child_laurent_depth`
+(slow lane, about ten minutes) admits and integrates the N3LO three-loop bottom
+self-energy `local_os_bottom_self_energy_with_muv_bubble_over_os.dot`,
+`OS[3L] > MUV[d2, 2L] > OS[1L]`. Direct 3D replay rejects it. The wood holds
+the full chain and the skipped-middle history `OS[3L] >> OS[1L]`. Vakint
+receives `wood.max_loops + 1 = 4` terms. The one-loop OS child keeps a
+nonzero $epsilon^2$ finite coefficient and the two-loop MUV-over-OS child a
+nonzero $epsilon^1$ coefficient, which the enclosing poles need. The summed
+three-loop OS parent poles are independent of `mUV`. The exact one-loop value
+$pi^2/12+zeta(3)/3$ at $mu=M$, and the truncated-child negative control,
+remain the certificate of
+`physical_on_shell_finite_prefix_keeps_epsilon_squared_for_two_enclosing_poles`.
+The CFF projection of this wood is limited by the same soft-branch boundary as
+the two-loop witness.
 
 === Validation of the admitted policies
 
@@ -1501,15 +1586,103 @@ Each claim below is a separate exact certificate in the named test.
   the crossed and MUV-over-OS bare parent poles alone do not. The transverse
   bubble insertion has no field-like double pole, so its bare parent pole is
   already scale free. The disconnected product poles are scale free as well.
-- *Typed rejections.* `uv_limit` rejects a degree-two MUV and a PolePart parent
-  above a completed OS child; admission rejects OS/PolePart in nested and
-  disconnected woods and a degree-two MUV gluon parent over an OS top child on
-  both routes.
+- *Typed rejections.* `uv_limit` rejects a PolePart parent above a completed
+  OS child and a degree-two MUV parent without the Ward certificate (a photon
+  exchanged in the child); admission rejects OS/PolePart in nested and
+  disconnected woods, the uncertified photon-exchange gluon parent on the
+  projected route and every MUV parent over OS on the direct 3D route.
 
 These are exact algebraic certificates on uncommitted working-copy sources
 based on `05d0e19c`, nextest run `91a81fa4-3348-4d13-887e-35f368671b35`. They
 do not include a numerical integration of a mixed wood or an NNLO
 cross-section result.
+
+== Positive-degree MUV parent over OS
+<positive-degree-muv-over-os>
+
+Let $X=U_1+W$ be the completed local one-loop OS child, with on-shell
+remainder $W=O_v-U_1 O_v$, $Y$ the reduced cograph and $U$ the parent's MUV
+operation of degree $d$, acting with full component grading. The forest sign
+is applied separately, as for every other parent.
+
+*Why $U$ alone is not local for $d>0$.* Make the cograph loop hard while the
+child loop stays fixed. $U_1$ is polynomial in the child's boundary momentum
+and homogeneous in its loop and the vacuum mass, so $U[U_1 Y]$ reproduces $U_1$
+times the hard cograph jet. $W$ does not depend on the parent loop (its point
+is $m v$), but $U$ expands it in the physical mass as if the child loop were
+hard. At fixed child loop $W Y$ has cograph degree $d-1$, linear for the gluon
+bubble. At $d=0$ the cograph converges, which is why the degree-zero parent
+needs no additional branch.
+
+*Operation.* Let $S$ be the parent's soft jet in its external momentum through
+order $d-1$, with physical masses, which leaves the completed child, its loop
+and its fixed point unchanged. The degree-two MUV parent acts on the local
+child sector as
+$ K[X Y]=U[X Y]+S[W Y]-U S[W Y] $
+and as $U$ on the child's frozen vacuum addback. Three identities fix it.
+
++ $U S[W Y]=U[W Y]$. $W$ starts at second order in the masses, and $S$ keeps
+  the external orders zero and one. Both sides retain only $W$'s
+  second-order term times the leading cograph term. Thus $K=U$ on $U_1$ and on
+  the frozen addback, the pure MUV scheme, and $K=S$ on $W$. MUV is not
+  silently replaced by IR: an IR parent also applies $S-U S$ to $U_1$ and to
+  the bare two-loop family.
++ Locality. $W(Y-S Y)$ decays in the hard-cograph stratum. The child-hard
+  stratum belongs to the child. In the correlated stratum the child quark is
+  hard and its gluon soft; that divergence belongs to the overlapping bottom
+  box, a logarithmic MUV sibling component.
++ $integral S[W Y]=0$. Integrated over the child loop, $W$ is $c(epsilon) m$
+  times the identity: after covariant integration the two projector branches
+  recombine, and $U_1 O_v$ is a vacuum integral of the same form. A constant
+  mass-like insertion between equal-momentum lines is a mass derivative of the
+  massive bubble on that line. At external order zero the two lines are
+  equivalent and $Pi(0)=0$ for every mass, and no rank-two tensor is linear in
+  $q$. This is the identity certified by
+  `has_qcd_self_energy_insertion_ward_identity` (equal masses, gluon crown,
+  three quark cograph lines, actual source tensors), so admission requires it.
+
+$S[W Y]$ therefore stays local, and the analytic input is
+$U[X Y]-U S[W Y]=U[(X-W)Y]$, the vacuum child without fixed points. The IR
+parent over OS uses the same identity: its input $U-U S$ acts only on $X-W$.
+Its earlier form kept fixed-velocity tensors that the d-dimensional
+integrand preparation cannot reduce, so the projected route could not
+integrate it. The completed OS sector records $W$ as its signed on-shell
+remainder; only the immediately enclosing parent reads it.
+
+*Scheme.* The net parent subtraction is the pole of the analytic input. The
+IR partner differs by $S-U S$ on the bare two-loop family and on $-U_1 Y$, a
+finite local rearrangement. The summed parent poles agree exactly, so both
+schemes give the same renormalized gluon self-energy; the MUV-versus-IR
+difference is confined to the split between local subtraction and finite
+addback. A degree-two parent produces $m_"UV"^2/epsilon$ terms in individual
+histories. They cancel in the sum after the physical identification of the
+expansion mass `mUVexp` with the vacuum mass `mUV`.
+
+*Validation.* All are exact certificates on
+`local_muv_gluon_self_energy_with_os_bottom_self_energy.dot`:
+
+- `degree_two_muv_gluon_parent_over_os_bottom_matches_independent_component_jets`:
+  the production child, cograph and nested parent equal independent bounded
+  jets of $U$, $S$ and $U S$. The analytic input equals $-(U[X Y]-U S[W Y])$,
+  and $U S[W Y]=U[W Y]$. The complete forest has no divergent jet when the
+  child loop, the parent loop or both are hard. The $U$-only forest keeps a
+  divergent hard-parent-loop jet.
+- `ir_and_muv_gluon_parents_over_os_differ_by_a_soft_vacuum_rearrangement`:
+  IR minus MUV parent families equal $-(S-U S)$ of the bare parent plus the
+  vacuum child.
+- `projected_degree_two_muv_gluon_parent_over_os_has_the_poles_of_its_ir_partner`:
+  both woods are admitted and integrated with Vakint. Only the local child
+  sector has a separate analytic input. The summed MUV parent poles are
+  independent of `mUV`, while the bare parent pole alone is not. The MUV and IR
+  summed parent poles are equal.
+
+*Remaining boundary.* The exact CFF denominator reconstruction does not cover
+a parent soft branch acting on a completed local OS child. It fails with the
+typed certificate error for this MUV wood and for the pre-existing IR partner,
+so projected generation of either stops before producing an integrand. Direct
+3D replay rejects MUV parents over OS. Positive-degree MUV parents over OS
+without the certificate, for example with a photon in the child or with more
+than two loops, remain rejected.
 
 == Derived Ward policy for the figure-10 insertion
 

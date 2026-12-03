@@ -1,0 +1,19 @@
+digraph local_muv_gluon_self_energy_with_os_bottom_self_energy {
+  // The N3LO witness of a positive-degree MUV parent over OS: a two-loop
+  // bottom-loop gluon self-energy (d=2) containing the one-loop OS bottom
+  // self-energy {e3,e4}. The routing and edge IDs follow
+  // paper_appendix_b1_nested_gluon_self_energy.dot with the top replaced by
+  // the bottom; an IR rule for the gluon two-point identifiers turns the
+  // same graph into the Ward-certified IR-over-OS partner.
+  projector = "1/8*spenso::g(spenso::coad(8,gammalooprs::hedge(0)),spenso::coad(8,gammalooprs::hedge(1)))*spenso::g(spenso::mink(4,gammalooprs::hedge(0)),spenso::mink(4,gammalooprs::hedge(1)))"
+  ext [style=invis]
+
+  ext -> v_mu:0 [id=0 particle=g]
+  v_nu:1 -> ext [id=1 particle=g]
+
+  v_mu:2 -> self_energy_in:3 [id=2 particle=b lmb_id=0]
+  self_energy_in:4 -> self_energy_out:5 [id=3 particle=b lmb_id=1]
+  self_energy_in:6 -> self_energy_out:7 [id=4 particle=g]
+  self_energy_out:8 -> v_nu:9 [id=5 particle=b]
+  v_nu:10 -> v_mu:11 [id=6 particle=b]
+}
