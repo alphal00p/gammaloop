@@ -3,6 +3,7 @@ use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::debug_instrument;
 use idenso::color::ColorSimplifySettings;
 use idenso::dirac::{AGS, GammaChainOrdering, GammaSimplifySettings};
+use idenso::epsilon::EPSILON_SYMBOL;
 use idenso::representations::Bispinor;
 use idenso::tensor::inference::InterfaceInference;
 use idenso::tensor::{ContractSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor};
@@ -1148,6 +1149,7 @@ impl Integrated<'_> {
                             GS.resolve_os_momentum(node)
                         })?;
                     let physical = lorentz.bar_open_ports(&physical)?;
+                    let physical = lorentz.lower_closed_axial_currents(&physical)?;
                     let physical = physical.with_checked_expression(
                         aliases.regroup(physical.expression().as_view()),
                     )?;
@@ -2029,6 +2031,12 @@ impl Integrated<'_> {
                     return false;
                 };
                 if momenta.contains(&leaf.get_symbol()) {
+                    return true;
+                }
+                // The Levi-Civita tensor that a closed Larin trace leaves on an
+                // open line carries no loop momentum after the projection; it is
+                // a spectator read in four dimensions after the Laurent expansion.
+                if leaf.get_symbol() == *EPSILON_SYMBOL {
                     return true;
                 }
                 if leaf.get_symbol() != ETS.delta || leaf.get_nargs() != 2 {
@@ -7992,3 +8000,7 @@ pub(in crate::uv) mod native_mass_tests;
 #[cfg(test)]
 #[path = "integrated_ndr_tests.rs"]
 mod ndr_tests;
+
+#[cfg(test)]
+#[path = "integrated_larin_tests.rs"]
+mod larin_tests;

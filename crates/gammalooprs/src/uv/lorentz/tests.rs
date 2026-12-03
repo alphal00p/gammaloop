@@ -289,3 +289,179 @@ fn ndr_caps_each_connected_chiral_component_at_three_loops() {
     assert_eq!(graph.n_loops(&subgraph(&graph, &disconnected)), 4);
     assert_eq!(ndr_refusal(&graph, &disconnected), None);
 }
+
+fn larin_refusal(graph: &Graph, edges: &[usize]) -> Result<LorentzCtx, LarinRefusal> {
+    match LorentzCtx::resolve(UvLorentzScheme::NdrLarin, graph, &subgraph(graph, edges)) {
+        Ok(context) => Ok(context),
+        Err(LorentzError::UnsupportedNdrLarinInsertion { reason, .. }) => Err(reason),
+        Err(error) => panic!("unexpected NDR-Larin error: {error}"),
+    }
+}
+
+/// The two-loop singlet `Z b b~` vertex: the `Z` couples to a closed `flavour`
+/// triangle `z -> ta -> tb -> z` (reversed when `reversed`), whose two gluons
+/// attach to the open `b` line `b1 -> b2`.
+///
+/// Internal edges: `3` (`b1 -> b2`), `4`, `5`, `6` (triangle), `7`, `8`
+/// (gluons `ta -> b1`, `tb -> b2`).
+pub(in crate::uv) fn singlet_vertex(flavour: &str, reversed: bool) -> Graph {
+    let [first, second, third] = if reversed {
+        ["ta:5 -> z:4", "tb:7 -> ta:6", "z:9 -> tb:8"]
+    } else {
+        ["z:4 -> ta:5", "ta:6 -> tb:7", "tb:8 -> z:9"]
+    };
+    import(&format!(
+        r#"digraph larin_singlet_{flavour}_{reversed} {{
+            num = "1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(1))),spenso::cof(3,gammalooprs::hedge(2)))"
+            ext [style=invis]
+            ext -> z:0 [id=0 particle=Z]
+            ext -> b1:1 [id=1 particle=b]
+            b2:2 -> ext [id=2 particle=b]
+            b1:3 -> b2:10 [id=3 particle=b lmb_id=0]
+            {first} [id=4 particle={flavour}]
+            {second} [id=5 particle={flavour} lmb_id=1]
+            {third} [id=6 particle={flavour}]
+            ta:11 -> b1:12 [id=7 particle=g]
+            tb:13 -> b2:14 [id=8 particle=g]
+        }}"#
+    ))
+}
+
+pub(in crate::uv) const SINGLET_TRIANGLE: [usize; 3] = [4, 5, 6];
+pub(in crate::uv) const SINGLET_VERTEX: [usize; 6] = [3, 4, 5, 6, 7, 8];
+
+#[test]
+fn ndr_larin_admits_closed_axial_triangles_that_ndr_refuses() {
+    test_initialise().unwrap();
+    for (flavour, reversed) in [("t", false), ("t", true), ("b", false)] {
+        let graph = singlet_vertex(flavour, reversed);
+        assert_eq!(graph.n_loops(&subgraph(&graph, &SINGLET_TRIANGLE)), 1);
+        assert_eq!(graph.n_loops(&subgraph(&graph, &SINGLET_VERTEX)), 2);
+        for edges in [&SINGLET_TRIANGLE[..], &SINGLET_VERTEX[..]] {
+            assert_eq!(
+                ndr_refusal(&graph, edges),
+                Some(NdrRefusal::ClosedChiralLoop),
+                "NDR keeps refusing the closed chiral loop"
+            );
+            assert_eq!(larin_refusal(&graph, edges), Ok(LorentzCtx::ClosedLarin));
+        }
+    }
+    assert_eq!(
+        LorentzCtx::ClosedLarin.gamma_settings(),
+        GammaSimplifySettings::canonical().with_scheme(GammaScheme::Larin)
+    );
+    assert!(
+        LorentzCtx::ClosedLarin
+            .restore_axial_ward_identity(&open_gamma5())
+            .is_zero()
+    );
+}
+
+#[test]
+fn ndr_larin_keeps_ndr_on_open_lines_and_refuses_unqualified_closed_loops() {
+    test_initialise().unwrap();
+    // Open lines follow NDR, with its refusals.
+    let axial = one_loop_vertex("Z");
+    assert_eq!(larin_refusal(&axial, &[3, 4, 5]), Ok(LorentzCtx::Ndr));
+    let alongside = triangle_on_open_line("Z", "a");
+    assert_eq!(
+        larin_refusal(&alongside, &TRIANGLE_PARENT),
+        Ok(LorentzCtx::Ndr)
+    );
+    let mut doubled = triangle_on_open_line("Z", "a");
+    set_vertex(&mut doubled, "q1", open_gamma5());
+    assert_eq!(
+        larin_refusal(&doubled, &TRIANGLE_PARENT),
+        Err(LarinRefusal::Line(NdrRefusal::MultipleInsertionsOnLine(2)))
+    );
+    // A vector-only subgraph keeps the conventional algebra.
+    let vector = triangle_on_open_line("a", "a");
+    assert_eq!(
+        larin_refusal(&vector, &TRIANGLE_PARENT),
+        Ok(LorentzCtx::Conventional)
+    );
+
+    // The singlet triangle of `triangle_on_open_line` closes a Larin loop.
+    let singlet = triangle_on_open_line("a", "Z");
+    assert_eq!(
+        larin_refusal(&singlet, &TRIANGLE_PARENT),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+    // An axial open line and a closed axial loop share one Dirac scheme.
+    let mixed = triangle_on_open_line("Z", "Z");
+    assert_eq!(
+        larin_refusal(&mixed, &TRIANGLE_PARENT),
+        Err(LarinRefusal::OpenAndClosedChiral)
+    );
+    // Two axial currents on one closed loop carry two Levi-Civita tensors.
+    let mut doubled_loop = triangle_on_open_line("a", "Z");
+    set_vertex(&mut doubled_loop, "ta", open_gamma5());
+    assert_eq!(
+        larin_refusal(&doubled_loop, &TRIANGLE_PARENT),
+        Err(LarinRefusal::SeveralInsertionsOnLoop(2))
+    );
+    // A pseudoscalar closed-loop vertex is not an axial-vector current.
+    let pseudoscalar = triangle_on_open_line("a", "G0");
+    assert_eq!(
+        larin_refusal(&pseudoscalar, &TRIANGLE_PARENT),
+        Err(LarinRefusal::NonAxialCurrent)
+    );
+    // A chiral propagator is refused as under NDR.
+    let mut propagator = triangle_on_open_line("a", "Z");
+    propagator.underlying[EdgeIndex(9)].num.value =
+        AppliedFeynmanRule::new(open_gamma5()).unwrap().expr;
+    assert_eq!(
+        larin_refusal(&propagator, &TRIANGLE_PARENT),
+        Err(LarinRefusal::Line(NdrRefusal::ChiralPropagator))
+    );
+}
+
+/// A closed axial top loop `ta -> tb -> tc -> tz -> td -> ta` whose gluon
+/// `tc -> td` is exchanged across its `Z` vertex `tz`, the two-loop correction
+/// of the closed current, and whose gluons from `ta` and `tb` attach to an
+/// open `d` line.
+///
+/// Internal edges: `3..=7` (top loop), `8` (gluon across `tz`), `9`, `10`
+/// (gluons to the open line), `11` (`q1 -> q2`).
+fn corrected_triangle() -> Graph {
+    import(
+        "digraph larin_corrected_triangle {
+            ext [style=invis]
+            ext -> tz [id=0 particle=Z]
+            ext -> q1 [id=1 particle=d]
+            q2 -> ext [id=2 particle=d]
+            ta -> tb [id=3 particle=t]
+            tb -> tc [id=4 particle=t]
+            tc -> tz [id=5 particle=t]
+            tz -> td [id=6 particle=t]
+            td -> ta [id=7 particle=t]
+            tc -> td [id=8 particle=g]
+            ta -> q1 [id=9 particle=g]
+            tb -> q2 [id=10 particle=g]
+            q1 -> q2 [id=11 particle=d]
+        }",
+    )
+}
+
+#[test]
+fn ndr_larin_refuses_closed_current_corrections_and_three_loops() {
+    test_initialise().unwrap();
+    let graph = corrected_triangle();
+    let corrected = [3, 4, 5, 6, 7, 8];
+    assert_eq!(graph.n_loops(&subgraph(&graph, &corrected)), 2);
+    assert_eq!(
+        larin_refusal(&graph, &corrected),
+        Err(LarinRefusal::CurrentCorrection)
+    );
+    // Without the gluon across `tz`, the one-loop pentagon is admitted.
+    assert_eq!(
+        larin_refusal(&graph, &[3, 4, 5, 6, 7]),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+    let three = [3, 4, 5, 6, 7, 8, 9, 10, 11];
+    assert_eq!(graph.n_loops(&subgraph(&graph, &three)), 3);
+    assert_eq!(
+        larin_refusal(&graph, &three),
+        Err(LarinRefusal::Multiloop(3))
+    );
+}
