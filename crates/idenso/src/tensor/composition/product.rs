@@ -1,8 +1,8 @@
 //! Sorted metadata products, with expression assembly independent of index history.
 
 use super::{ExplicitIndexOccurrences, PortPair, ProductPlan, TensorCompositionError};
-use crate::tensor::SymbolicTensor;
 use crate::tensor::composition;
+use crate::tensor::{SymbolicTensor, TensorProofs};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::{PartialIndex, PartialSlot, PartialStructure};
@@ -311,6 +311,7 @@ impl SymbolicTensor<PartialStructure> {
     fn named_product_expression(
         sources: &[&Self],
         steps: &[NamedStep],
+        generated: &TensorProofs,
     ) -> Result<Atom, TensorCompositionError> {
         let mut expression = Atom::one();
         let mut pending = 0;
@@ -337,12 +338,26 @@ impl SymbolicTensor<PartialStructure> {
                         &expression,
                         step.left_slot
                             .expect("a selected contraction has a left port"),
+                        sources[..factor]
+                            .iter()
+                            .rev()
+                            .find(|source| source.expression == expression)
+                            .map(|source| &source.proofs),
                         source,
+                        generated,
                     )?;
                     pending += 1;
                 }
             }
             rank = rank + source.rank() - 2 * step.contractions;
+        }
+        if pending == 0 {
+            if sources.len() == 1 {
+                return Ok(sources[0].expression.clone());
+            }
+            return Ok(Atom::mul_many(
+                sources.iter().map(|source| &source.expression),
+            ));
         }
         Ok(Atom::mul_many(iter::once(&expression).chain(
             sources[pending..].iter().map(|source| &source.expression),
@@ -382,7 +397,20 @@ impl SymbolicTensor<PartialStructure> {
     pub fn multiply_many<'a>(
         factors: impl IntoIterator<Item = &'a Self>,
     ) -> Result<Self, TensorCompositionError> {
-        let factors = factors.into_iter().fuse().collect::<Vec<_>>();
+        let factors = factors
+            .into_iter()
+            .fuse()
+            .filter(|factor| {
+                !(factor.is_scalar()
+                    && factor.expression == Atom::one()
+                    && factor
+                        .proofs
+                        .occurrences
+                        .get()
+                        .is_some_and(|occurrences| occurrences.is_empty())
+                    && !factor.proofs.leaf_interfaces.is_present())
+            })
+            .collect::<Vec<_>>();
         let mut product = Self::from_validated_parts(
             Atom::one(),
             Canonicalized::identity(OrderedStructure::default()),
@@ -400,16 +428,34 @@ impl SymbolicTensor<PartialStructure> {
                 {
                     position += 1;
                 }
-                let sources = iter::once(&product)
-                    .chain(factors[start..position].iter().copied())
-                    .collect::<Vec<_>>();
+                let product_is_unit = product.is_scalar()
+                    && product.expression == Atom::one()
+                    && product
+                        .proofs
+                        .occurrences
+                        .get()
+                        .is_some_and(|occurrences| occurrences.is_empty())
+                    && !product.proofs.leaf_interfaces.is_present();
+                let sources = if product_is_unit {
+                    factors[start..position].to_vec()
+                } else {
+                    iter::once(&product)
+                        .chain(factors[start..position].iter().copied())
+                        .collect::<Vec<_>>()
+                };
                 let NamedProduct {
                     interface,
                     occurrences,
                     steps,
                 } = ProductPlan::merge_named(&sources)?;
-                let expression = Self::named_product_expression(&sources, &steps)?;
-                product = Self::from_validated_parts(expression, interface, Arc::new(occurrences));
+                let generated = TensorProofs::default();
+                let expression = Self::named_product_expression(&sources, &steps, &generated)?;
+                let mut result =
+                    Self::from_validated_parts(expression, interface, Arc::new(occurrences));
+                result.proofs.inherit_interfaces(
+                    iter::once(&generated).chain(sources.iter().map(|source| &source.proofs)),
+                );
+                product = result;
             } else {
                 product = product.multiply(factors[position])?;
                 position += 1;
@@ -424,10 +470,11 @@ mod tests {
     use super::*;
     use crate::representations::ColorFundamental;
     use crate::test_support;
+    use spenso::mink;
     use spenso::structure::dimension::Dimension;
     use spenso::structure::partial::PartialStructureExt;
     use spenso::structure::representation::{ExtendibleReps, Representation};
-    use symbolica::symbol;
+    use symbolica::{function, symbol};
 
     fn rep() -> Representation<LibraryRep> {
         ExtendibleReps::EUCLIDEAN.new_rep(4).cast()
@@ -631,5 +678,31 @@ mod tests {
             .map(|slot| slot.rep().base().slot::<AbstractIndex, _>(slot.aind()))
             .collect::<Vec<_>>();
         assert!(history_keys.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn multiply_many_skips_trivial_unit_factors_but_keeps_history() {
+        test_support::test_initialize();
+        let unit = SymbolicTensor::infer(Atom::one()).unwrap();
+        let vector = SymbolicTensor::infer(function!(
+            SPENSO_TAG.rank_one_tensor_symbol("product_unit_skip_p"),
+            mink!(4, 71810)
+        ))
+        .unwrap();
+        let product = SymbolicTensor::multiply_many([&unit, &vector, &unit]).unwrap();
+        assert_eq!(product.expression(), vector.expression());
+        assert_eq!(product.structure(), vector.structure());
+        let left_head = SPENSO_TAG.rank_one_tensor_symbol("product_unit_skip_q");
+        let right_head = SPENSO_TAG.rank_one_tensor_symbol("product_unit_skip_r");
+        let with_hidden = SymbolicTensor::infer(
+            function!(left_head, mink!(4, 71811)) * function!(right_head, mink!(4, 71811)),
+        )
+        .unwrap()
+        .with_rewritten_expression(Atom::one())
+        .unwrap();
+        assert_eq!(with_hidden.expression(), &Atom::one());
+        assert_eq!(with_hidden.explicit_indices().unwrap().count(), 1);
+        let kept = SymbolicTensor::multiply_many([&with_hidden, &vector]).unwrap();
+        assert_eq!(kept.explicit_indices().unwrap().count(), 2);
     }
 }

@@ -15,13 +15,13 @@ feynkit-graph.workspace = true
 feynkit-generator.workspace = true
 feynkit-cff.workspace = true
 feynkit-tensor.workspace = true
-gammaloop-api = { path = "../gammaloop-api", default-features = false, features = ["cli"] }
-gammalooprs = { path = "../gammalooprs", default-features = false }
+gammaloop-api.workspace = true
+gammalooprs.workspace = true
 idenso = { workspace = true, features = ["bincode", "reference-cases"] }
 linnet = { path = "../linnet", default-features = false, features = ["bincode", "drawing", "serde", "symbolica"] }
 ndarray.workspace = true
 spenso = { workspace = true, features = ["symbolica"] }
-spenso-hep-lib = { workspace = true, features = ["native"] }
+spenso-hep-lib = { workspace = true, features = ["default"] }
 spenso-macros.workspace = true
 symbolica.workspace = true
 vakint = { path = "../vakint", default-features = false }

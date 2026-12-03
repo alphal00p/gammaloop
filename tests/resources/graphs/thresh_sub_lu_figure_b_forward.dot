@@ -1,0 +1,31 @@
+digraph thresh_sub_lu_figure_b_forward {
+  // Figures (b) and 5 of the observable-sectored LU threshold-subtraction note: a
+  // five-loop gamma* -> d dbar forward graph whose cross-free family has the
+  // nine cuts 0..8 obtained by moving the vertices pl, a, b, c, e, d, g, f, h
+  // one at a time to the initial-state side.  The upper line is the quark,
+  // written along its fermion flow pl -> a -> e -> h -> pr; the lower line is
+  // the antiquark, whose fermion flow runs pr -> g -> d -> c -> pl.  Edge ids
+  // follow the figure from left to right.
+  projector = "spenso::g(spenso::mink(4,gammalooprs::hedge(0)),spenso::mink(4,gammalooprs::hedge(1)))"
+  ext [style=invis]
+
+  ext -> pl:0 [id=0 particle=a]
+  pr:1 -> ext [id=1 particle=a]
+
+  pl:2 -> a:3 [id=2 particle=d]
+  a:4 -> e:5 [id=3 particle=d]
+  e:6 -> h:7 [id=4 particle=d]
+  h:8 -> pr:9 [id=5 particle=d]
+
+  pr:10 -> g:11 [id=6 particle=d]
+  g:12 -> d:13 [id=7 particle=d]
+  d:14 -> c:15 [id=8 particle=d]
+  c:16 -> pl:17 [id=9 particle=d]
+
+  a:18 -> b:19 [id=10 particle=g]
+  b:20 -> c:21 [id=11 particle=g]
+  b:22 -> d:23 [id=12 particle=g]
+  e:24 -> f:25 [id=13 particle=g]
+  g:26 -> f:27 [id=14 particle=g]
+  f:28 -> h:29 [id=15 particle=g]
+}

@@ -1,0 +1,20 @@
+digraph local_disjoint_os_bottom_se_ir_gluon_se {
+  // Close the external colour with T^a; spinor and Lorentz ports stay open.
+  // A one-loop bottom self-energy (OS) and a massless-quark gluon
+  // self-energy (IR) joined at one vertex by the live bridges e5 and e6.
+  num = "spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0))),spenso::cof(3,gammalooprs::hedge(100)))*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(101))),spenso::cof(3,gammalooprs::hedge(1)))*spenso::t(spenso::coad(8,gammalooprs::hedge(2)),spenso::cof(3,gammalooprs::hedge(101)),spenso::dind(spenso::cof(3,gammalooprs::hedge(100))))"
+  ext [style=invis]
+
+  ext -> s1:0 [id=0 particle=b]
+  v:1 -> ext [id=1 particle=b]
+  g2:2 -> ext [id=2 particle=g]
+  s1:3 -> s2:4 [id=3 particle=b lmb_id=0]
+  s1:5 -> s2:6 [id=4 particle=g]
+  s2:7 -> v:8 [id=5 particle=b]
+  v:9 -> g1:10 [id=6 particle=g]
+  g1:11 -> g2:12 [id=7 particle=d lmb_id=1]
+  g2:13 -> g1:14 [id=8 particle=d]
+
+  // OS self-energy {e3,e4}: incoming e0 and outgoing spinor hedge 7.
+  // IR gluon self-energy {e7,e8}: homogeneous carrier e7.
+}

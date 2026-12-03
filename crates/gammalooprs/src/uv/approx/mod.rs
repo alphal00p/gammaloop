@@ -498,7 +498,7 @@ impl Approximation {
             Integrated::new(vakint.0, vakint.1)
                 .run(&local, &ctx, self, dependent, self, dependent)?
         } else {
-            IntegratedCts::root()
+            IntegratedCts::zero_like(local.atom())?
         };
 
         self.local = Some(local);

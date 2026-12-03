@@ -1,6 +1,27 @@
 import unittest
+from pathlib import Path
 
-from performance_changes import NOTEBOOK_INPUTS, requires_measurement
+from performance_changes import NOTEBOOK_INPUTS, matches_path, requires_measurement
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+
+def _extract_yaml_list(path, key):
+    patterns = []
+    indent = None
+    for raw in path.read_text().splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        current = len(raw) - len(raw.lstrip(" "))
+        if indent is not None:
+            if current <= indent:
+                break
+            if stripped.startswith("- "):
+                patterns.append(stripped[2:].strip().strip("'\""))
+        elif stripped == f"{key}:":
+            indent = current
+    return patterns
 
 
 class PerformanceChangesTests(unittest.TestCase):
@@ -99,6 +120,83 @@ class PerformanceChangesTests(unittest.TestCase):
     def test_mixed_changes_and_empty_diff(self):
         self.assertTrue(requires_measurement(["README.md", "crates/idenso/src/lib.rs"]))
         self.assertFalse(requires_measurement([]))
+
+    def test_main_workflow_paths_ignore_skip_docs_without_hiding_measured_inputs(self):
+        workflows = REPOSITORY / ".github/workflows"
+        perf_ignore = _extract_yaml_list(
+            workflows / "performance-main.yml", "paths-ignore"
+        )
+        wasm_ignore = _extract_yaml_list(
+            workflows / "linnet-py-wasm.yml", "paths-ignore"
+        )
+        nix_ignore = _extract_yaml_list(workflows / "nix.yml", "paths-ignore")
+        ci_rust = _extract_yaml_list(workflows / "continuous-integration.yml", "rust")
+        self.assertTrue(perf_ignore)
+        self.assertTrue(wasm_ignore)
+        self.assertTrue(nix_ignore)
+        self.assertTrue(ci_rust)
+
+        docs_only = [
+            "AGENTS.md",
+            "CONTRIBUTING.typ",
+            "README.md",
+            "docs/architecture/ci.typ",
+            "docs/assets/spensologo.svg",
+            "docs/portal/index.typ",
+            "docs/portal.toml",
+            "docs/products/gammaloop/content/index.typ",
+            "docs/developers.toml",
+            "docs/examples.toml",
+            "docs/README.md",
+            "docs/api/generated/gammaloop-reference.json",
+            "docs/api/python/README.md",
+        ]
+        for path in docs_only:
+            with self.subTest(docs_only=path):
+                self.assertTrue(
+                    any(matches_path(path, pattern) for pattern in perf_ignore),
+                    f"performance-main.yml should ignore {path}",
+                )
+                self.assertTrue(
+                    any(matches_path(path, pattern) for pattern in wasm_ignore),
+                    f"linnet-py-wasm.yml should ignore {path}",
+                )
+                self.assertTrue(
+                    any(matches_path(path, pattern) for pattern in nix_ignore),
+                    f"nix.yml should ignore {path}",
+                )
+                self.assertFalse(
+                    any(matches_path(path, pattern) for pattern in ci_rust),
+                    f"continuous-integration.yml rust filter should not match {path}",
+                )
+
+        must_run = [
+            "Cargo.toml",
+            "crates/idenso/src/lib.rs",
+            "docs/api/python/spynso3.pyi",
+            "examples/notebooks/symbolica-host/src/lib.rs",
+        ]
+        for path in must_run:
+            with self.subTest(must_run=path):
+                self.assertFalse(
+                    any(matches_path(path, pattern) for pattern in perf_ignore),
+                    f"performance-main.yml must not ignore {path}",
+                )
+                self.assertFalse(
+                    any(matches_path(path, pattern) for pattern in nix_ignore),
+                    f"nix.yml must not ignore {path}",
+                )
+                self.assertTrue(
+                    any(matches_path(path, pattern) for pattern in ci_rust),
+                    f"continuous-integration.yml rust filter must match {path}",
+                )
+
+        # Every path ignored by performance-main.yml must also be skipped by performance_changes.py.
+        for pattern in perf_ignore:
+            sample = pattern.replace("/**", "/sample.txt").replace("*", "sample")
+            with self.subTest(perf_ignore=pattern):
+                self.assertFalse(requires_measurement([sample]))
+                self.assertFalse(requires_measurement([sample], NOTEBOOK_INPUTS))
 
 
 if __name__ == "__main__":

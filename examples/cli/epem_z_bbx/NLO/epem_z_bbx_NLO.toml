@@ -1,0 +1,208 @@
+# Massive b b~ forward-backward asymmetry at the Z pole (LO & NLO QCD, pure Z).
+# Benchmark parameters follow Bernreuther et al., arXiv:1611.07942:
+#   M_Z = 91.1876 GeV, M_W = 80.385 GeV (sin^2 theta_W = 0.22290),
+#   m_b = 4.89 GeV, m_{u,d,s,c} = 0, alpha_s^{(5)}(M_Z) = 0.118, mu_R = M_Z.
+# Reference quark-axis values:
+#   A_FB^{(0)} = 0.1512,  A_1 = -0.0290  =>  A_FB^{NLO} = 0.1468.
+#
+# Local Unitarity requires real propagator masses (WZ = 0). Because pure Z
+# exchange with massless electrons carries a single overall scalar factor
+# 1 / (s - M_Z^2)^2 across all QCD orders, evaluating at sqrt(s) = 91.19 GeV
+# avoids the s = M_Z^2 pole while changing A_FB^{(0)} by only -2e-10 relative
+# and leaving A_1 unchanged to < 1e-5.
+
+[cli_settings]
+[cli_settings.state]
+folder = "./examples/cli/epem_z_bbx/NLO/gammaloop_state"
+name = "epem_z_bbx_NLO"
+
+[[command_blocks]]
+name = "set_model_parameters"
+commands = [
+  "set model MZ=91.1876",
+  "set model WZ=0.0",
+  "set model MB=4.89",
+  "set model ymb=4.89",
+  "set model MT=173.34",
+  "set model WT=0.0",
+  "set model ymt=173.34",
+  "set model aS=0.118",
+  "set model aEWM1=132.195",
+  "set model Gf=1.1663787e-05",
+]
+
+[[command_blocks]]
+name = "generate_lo"
+commands = [
+  "import model sm-default.json",
+  "run set_model_parameters",
+  """generate xs e+ e- > b b~ | e+ e- b b~ z QCD^2==0 QED^2==4 [{{1}} QCD=0]
+      --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
+      --symmetrize-left-right-states true
+      -p epem_z_bbx_lo -i LO
+      --only-diagrams""",
+  "generate existing -p epem_z_bbx_lo -i LO",
+  "save state -o",
+]
+
+[[command_blocks]]
+name = "generate_nlo"
+commands = [
+  "import model sm-default.json",
+  "run set_model_parameters",
+  """generate xs e+ e- > b b~ | e+ e- b b~ g ghG ghG~ z QCD^2==2 QED^2==4 [{{2}} QCD=1]
+      --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
+      --symmetrize-left-right-states true
+      -p epem_z_bbx_nlo -i NLO
+      --only-diagrams""",
+  "save dot",
+  "generate existing -p epem_z_bbx_nlo -i NLO",
+  "save state -o",
+]
+
+[[command_blocks]]
+name = "integrate_lo"
+commands = [
+  """set process -p epem_z_bbx_lo -i LO kv
+    integrator.n_start=$(lo_n_start:200000)
+    integrator.n_increase=$(lo_n_increase:200000)
+    integrator.n_max=$(lo_n_max:2000000)
+    integrator.seed=$(seed:1337)""",
+  "integrate -p epem_z_bbx_lo -i LO -c $(lo_cores:16) -w ./examples/cli/epem_z_bbx/NLO/ws_lo -r --renderer tabled --no-stream-updates",
+]
+
+[[command_blocks]]
+name = "integrate_nlo"
+commands = [
+  """set process -p epem_z_bbx_nlo -i NLO kv
+    integrator.n_start=$(nlo_n_start:400000)
+    integrator.n_increase=$(nlo_n_increase:400000)
+    integrator.n_max=$(nlo_n_max:4000000)
+    integrator.seed=$(seed:1337)""",
+  "integrate -p epem_z_bbx_nlo -i NLO -c $(nlo_cores:32) -w ./examples/cli/epem_z_bbx/NLO/ws_nlo -r --renderer tabled --no-stream-updates",
+]
+
+[default_runtime_settings.kinematics]
+e_cm = 91.19
+
+[default_runtime_settings.kinematics.externals]
+type = "constant"
+
+[default_runtime_settings.kinematics.externals.data]
+# e+ moves along +z, e- moves along -z; beam_pdg = 11 measures theta_b from e-.
+momenta = [
+  [45.595, 0.0, 0.0, 45.595],
+  [45.595, 0.0, 0.0, -45.595],
+]
+helicities = ["summed_averaged", "summed_averaged"]
+
+[default_runtime_settings.general]
+evaluator_method = "SingleParametric"
+enable_cache = false
+debug_cache = false
+generate_events = false
+store_additional_weights_in_event = false
+integral_unit = "picobarn"
+mu_r = 91.1876
+m_uv = 91.1876
+renormalization_localization_scale = 91.1876
+
+[default_runtime_settings.sampling]
+graphs = "summed"
+orientations = "summed"
+sampling_multichanneling = true
+sampling_channels = "summed"
+sampling_channel_weight = "ose"
+
+[default_runtime_settings.subtraction]
+esurface_existence_threshold = 1.0e-7
+disable_threshold_subtraction = false
+
+[default_runtime_settings.subtraction.local_ct_settings.soft_pinch_damping]
+enabled = true
+
+[default_runtime_settings.integrator.observables_output]
+format = ["hwu", "json"]
+
+[default_runtime_settings.quantities.afb_electron]
+type = "afb"
+pdgs = [5]
+beam_pdg = 11
+
+[default_runtime_settings.quantities.b_cos_theta]
+type = "particle"
+pdgs = [5]
+computation = "scalar"
+quantity = "CosTheta"
+
+[default_runtime_settings.observables.afb_electron]
+quantity = "afb_electron"
+kind = "discrete"
+domain = { type = "explicit_range", min = -1, max = 1 }
+labels = { type = "custom", labels = ["backward", "signed", "forward"] }
+
+[default_runtime_settings.observables.b_hemispheres]
+quantity = "b_cos_theta"
+x_min = -1.0
+x_max = 1.0
+n_bins = 2
+
+[cli_settings.global.n_cores]
+feyngen = 16
+generate = 16
+compile = 16
+integrate = 32
+
+[cli_settings.global.generation]
+explicit_orientation_sum_only = true
+vector_polarization_sum_gauge = "Feynman"
+
+[cli_settings.global.generation.evaluator]
+do_algebra = false
+iterative_orientation_optimization = false
+store_atom = true
+compile = true
+summed = false
+summed_function_map = false
+
+[cli_settings.global.generation.compile]
+compilation_mode = "assembly"
+optimization_level = "O3"
+fast_math = true
+unsafe_math = true
+custom = []
+
+[cli_settings.global.generation.threshold_subtraction]
+enable_thresholds = true
+check_esurface_at_generation = false
+esurface_existence_threshold = 1.0e-7
+skip_thresholds_that_are_cuts = false
+disable_integrated_ct = false
+
+[cli_settings.global.generation.tropical_subgraph_table]
+panic_on_fail = true
+disable_tropical_generation = true
+
+[cli_settings.global.generation.uv]
+softct = false
+inner_products = true
+generate_integrated = true
+subtract_uv = true
+final_integrand = "ThreeD"
+local_uv_cts_from_expanded_4d_integrands = true
+lorentz_scheme = "ndr"
+
+[cli_settings.global.generation.uv.vakint]
+normalization = "MSbar"
+additional_normalization = "1"
+form_exe_path = "form"
+
+[cli_settings.global.generation.uv.renormalization_prescription]
+log_divergent = "MUV"
+massive_power_divergent = "MUV"
+massless_power_divergent = "MUV"
+
+[[cli_settings.global.generation.uv.renormalization_prescription.overrides]]
+prescription = "OS"
+[cli_settings.global.generation.uv.renormalization_prescription.overrides.ct_identifier]
+external_pdg_set = [-5, 5]

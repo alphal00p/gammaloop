@@ -158,7 +158,7 @@ class NotebookGateTests(unittest.TestCase):
                         return self.sample({gate.C0_UNSPLIT: 0.8})
                     control = python.parent.name == "baseline"
                     data = self.sample(
-                        {gate.C0_SETUP: 0.75, gate.C0_WARM: 0.01 if control else 0.1}
+                        {gate.C0_SETUP: 0.75, gate.C0_WARM: 0.01 if control else 0.25}
                     )
                     if control and mismatch:
                         data["settings"]["samples"] = 42
@@ -259,6 +259,34 @@ class NotebookGateTests(unittest.TestCase):
                 self.assertEqual(cell["confirmation"]["pair_count"], 5)
                 if expected == "passed":
                     self.assertEqual(cell["combined"]["pair_count"], 10)
+
+    def test_short_formatting_cell_jitter_and_faster_combined_pass(self):
+        # Sub-300 ms formatting cell jitter stays below the 150 ms absolute floor.
+        samples = iter([0.28, 0.31, 0.26, 0.30, 0.27])
+
+        def capture_short(root, *_):
+            elapsed = next(samples) if root.name == "candidate" else 0.28
+            return self.sample({"table": elapsed})
+
+        code, report = self.invoke(capture_short)
+        self.assertEqual((code, report["status"]), (0, "passed"))
+
+        # Multi-second cell that is noisy in discovery but faster overall passes
+        # under screening_policy="v2" once confirmation + scaled combined pass.
+        discovery = [0.90, 1.08, 0.98, 1.09, 0.91]
+        confirmation = [0.96, 0.98, 0.97, 0.99, 0.95]
+        values = iter(discovery + confirmation)
+
+        def capture_combined(root, *_):
+            elapsed = next(values) if root.name == "candidate" else 1.0
+            return self.sample({"work": elapsed})
+
+        code, report = self.invoke(capture_combined)
+        cell = report["notebooks"][str(NOTEBOOK)]["cells"]["work"]
+        self.assertEqual((code, cell["status"]), (0, "passed"))
+        self.assertEqual(cell["discovery"]["status"], 2)
+        self.assertEqual(cell["confirmation"]["status"], 0)
+        self.assertEqual(cell["combined"]["status"], 0)
 
     def test_mismatched_form_settings_do_not_produce_comparisons(self):
         def capture(root, *_):

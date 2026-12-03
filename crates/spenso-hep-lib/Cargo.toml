@@ -11,7 +11,7 @@ symbolica = { workspace = true }
 
 [features]
 default = ["native"]
-native = ["idenso/native", "spenso/native"]
+native = ["idenso/default", "spenso/default"]
 wasm = ["idenso/wasm", "spenso/wasm"]
 
 [dev-dependencies]

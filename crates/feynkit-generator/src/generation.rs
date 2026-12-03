@@ -9,7 +9,8 @@ use feynkit_graph::symbols;
 use feynkit_graph::{
     DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
     DiagramId, DiagramSpectatorCut, DiagramThresholdCandidate, DiagramVertex, EdgeId,
-    ExternalState, FeynmanDiagram, ForwardGraph, LegSeededCut, NumeratorInterface, VertexSlot,
+    ExternalState, FeynmanDiagram, ForwardGraph, LegSeededCut, NumeratorInterface,
+    NumeratorSourceLabels, VertexSlot,
 };
 use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRule, VertexRuleId};
 use idenso::color::CS;
@@ -18,7 +19,7 @@ use idenso::epsilon::EPSILON_SYMBOL;
 use idenso::representations::Bispinor;
 use idenso::tensor::SymbolicTensor;
 use idenso::tensor::composition;
-use idenso::tensor::inference::InterfaceInference;
+use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
 use idenso::{CookMode, CookSettings};
 use linnet::half_edge::involution::Flow;
 use linnet::half_edge::subgraph::{InternalSubGraph, SuBitGraph, SubSetLike};
@@ -207,6 +208,12 @@ pub enum GenerationError {
         interaction: String,
         candidates: Vec<String>,
     },
+}
+
+impl From<TensorInferenceError> for GenerationError {
+    fn from(error: TensorInferenceError) -> Self {
+        Self::Diagram(DiagramError::Tensor(error))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -404,46 +411,84 @@ impl NumeratorInstantiation<'_> {
     fn bind_template(&self, expression: &Atom) -> Result<Atom, GenerationError> {
         let mut error = None;
         let expression = expression.replace_map_bottom_up(|term, _, out| {
-            let AtomView::Fun(function) = term else {
+            if error.is_some() {
                 return;
-            };
-            let head = function.get_symbol();
-            let mut arguments = function.iter();
-            let owner = if head == symbols::hedge_index() || head == symbols::momentum() {
-                let leg = usize::try_from(
-                    arguments
-                        .next()
-                        .expect("localized template momentum and half-edge heads carry a leg ID"),
-                )
-                .expect("localized template leg IDs are nonnegative integers");
-                if head == symbols::momentum() {
-                    self.legs[leg].edge
-                } else {
-                    self.legs[leg].hedge
-                }
-            } else if head == symbols::vertex_index() || head == symbols::edge_index() {
-                arguments.next();
-                match self.owner {
-                    NumeratorOwner::Vertex(owner) | NumeratorOwner::Edge(owner) => owner,
-                }
-            } else {
-                return;
-            };
-            match i64::try_from(owner) {
-                Ok(owner) => {
-                    **out = FunctionBuilder::new(head)
-                        .add_arg(owner)
-                        .add_args(arguments)
-                        .finish();
-                }
-                Err(_) => {
-                    error = Some(GenerationError::ArithmeticOverflow(
-                        "a symbolic numerator owner",
-                    ));
-                }
+            }
+            match self.bind_template_node(term) {
+                Ok(Some(replacement)) => **out = replacement,
+                Ok(None) => {}
+                Err(failure) => error = Some(failure),
             }
         });
         error.map_or(Ok(expression), Err)
+    }
+
+    fn bind_template_node(&self, term: AtomView<'_>) -> Result<Option<Atom>, GenerationError> {
+        let AtomView::Fun(function) = term else {
+            return Ok(None);
+        };
+        let head = function.get_symbol();
+        let mut arguments = function.iter();
+        let owner = if head == symbols::hedge_index() || head == symbols::momentum() {
+            let leg = usize::try_from(
+                arguments
+                    .next()
+                    .expect("localized template momentum and half-edge heads carry a leg ID"),
+            )
+            .expect("localized template leg IDs are nonnegative integers");
+            if head == symbols::momentum() {
+                self.legs[leg].edge
+            } else {
+                self.legs[leg].hedge
+            }
+        } else if head == symbols::vertex_index() || head == symbols::edge_index() {
+            arguments.next();
+            match self.owner {
+                NumeratorOwner::Vertex(owner) | NumeratorOwner::Edge(owner) => owner,
+            }
+        } else {
+            return Ok(None);
+        };
+        let owner = i64::try_from(owner)
+            .map_err(|_| GenerationError::ArithmeticOverflow("a symbolic numerator owner"))?;
+        Ok(Some(
+            FunctionBuilder::new(head)
+                .add_arg(owner)
+                .add_args(arguments)
+                .finish(),
+        ))
+    }
+
+    fn bind_template_index(&self, expression: &Atom) -> Result<Atom, GenerationError> {
+        match expression.as_view() {
+            AtomView::Num(_) | AtomView::Var(_) => Ok(expression.clone()),
+            AtomView::Fun(function)
+                if function
+                    .iter()
+                    .skip(1)
+                    .all(|arg| matches!(arg, AtomView::Num(_) | AtomView::Var(_))) =>
+            {
+                if let Some(mapped) = self.bind_template_node(expression.as_view())? {
+                    Ok(mapped)
+                } else {
+                    self.bind_template(expression)
+                }
+            }
+            _ => self.bind_template(expression),
+        }
+    }
+
+    fn bind_tensor_with_labels(
+        &self,
+        tensor: &SymbolicTensor<PartialStructure>,
+        labels: &NumeratorSourceLabels,
+    ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
+        NumeratorInterface::translate_produced_with_labels(
+            tensor,
+            labels,
+            |atom| self.bind_template_index(atom),
+            |node| self.bind_template_node(node),
+        )
     }
 
     // UFO `idx(shift, leg)` and `dummy(index)` values are local to one
@@ -1438,6 +1483,7 @@ pub(crate) struct Generator {
 struct NumeratorCache {
     interactions: RwLock<HashMap<InteractionNumeratorKey, SymbolicTensor<PartialStructure>>>,
     propagators: RwLock<HashMap<PropagatorNumeratorKey, SymbolicTensor<PartialStructure>>>,
+    projectors: RwLock<HashMap<ProjectorNumeratorKey, SymbolicTensor<PartialStructure>>>,
     interaction_templates: RwLock<HashMap<InteractionNumeratorKey, Arc<NumeratorTemplate>>>,
     propagator_templates: RwLock<HashMap<ParticleId, Arc<NumeratorTemplate>>>,
 }
@@ -1448,7 +1494,7 @@ enum NumeratorTemplate {
     Dynamic,
     Admitted {
         tensor: Box<SymbolicTensor<PartialStructure>>,
-        labels: Vec<(AbstractIndex, Atom)>,
+        labels: NumeratorSourceLabels,
     },
 }
 
@@ -1605,11 +1651,12 @@ impl NumeratorTemplate {
         // Complete the source metadata before the retained template is cloned.
         // The identity map keeps its established interface and collision history.
         let tensor = tensor
-            .with_renamed_indices(tensor.expression().clone(), &HashMap::new())
+            .renamed_indices(&HashMap::new())
             .map_err(DiagramError::from)?;
+        let source_labels = NumeratorInterface::source_labels(&tensor)?;
         Ok(Self::Admitted {
             tensor: Box::new(tensor),
-            labels,
+            labels: source_labels,
         })
     }
 
@@ -1617,11 +1664,17 @@ impl NumeratorTemplate {
         &self,
         instantiation: &NumeratorInstantiation<'_>,
     ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
-        let Self::Admitted { tensor, .. } = self else {
+        let Self::Admitted { tensor, labels } = self else {
             unreachable!("dynamic rules are constructed at their actual owner")
         };
-        NumeratorInterface::translate(tensor, |atom| instantiation.bind_template(atom))
+        instantiation.bind_tensor_with_labels(tensor, labels)
     }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct ProjectorNumeratorKey {
+    cross_section: bool,
+    legs: Vec<(ExternalState, ParticleId, usize, usize, usize)>,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -3586,7 +3639,90 @@ impl Generator {
         generation_type: GenerationType,
         supplied: Option<&Atom>,
     ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
-        let mut projector = Atom::one();
+        if supplied.is_none() {
+            let mut legs = Vec::new();
+            for (vertex, node) in graph.nodes().iter().enumerate() {
+                let ColoredNode::External(external) = &node.data else {
+                    continue;
+                };
+                let edge_id = *node
+                    .edges
+                    .first()
+                    .ok_or(GenerationError::MissingExternalEdge { node: vertex })?;
+                let edge = &graph.edges()[edge_id];
+                let flow = if edge.vertices.0 == vertex {
+                    Flow::Sink
+                } else {
+                    Flow::Source
+                };
+                let hedge = edge_id
+                    .checked_mul(2)
+                    .and_then(|index| index.checked_add(usize::from(flow == Flow::Sink)))
+                    .ok_or(GenerationError::ArithmeticOverflow(
+                        "an external half-edge identifier",
+                    ))?;
+                legs.push((
+                    external.state,
+                    external.particle,
+                    edge_id,
+                    hedge,
+                    external.index,
+                ));
+            }
+            let key = ProjectorNumeratorKey {
+                cross_section: generation_type == GenerationType::CrossSection,
+                legs,
+            };
+            if let Some(projector) = self
+                .numerators
+                .projectors
+                .read()
+                .expect("numerator cache was poisoned; its retained tensors cannot be reused")
+                .get(&key)
+            {
+                return Ok(projector.clone());
+            }
+            let mut projector = Atom::one();
+            let mut external_indices = BTreeMap::new();
+            for &(state, particle, edge_id, hedge, external_index) in &key.legs {
+                if key.cross_section {
+                    external_indices.insert(external_index, hedge);
+                }
+                projector *= self.external_wavefunction(state, particle, edge_id, hedge)?;
+            }
+            if key.cross_section {
+                let incoming_count = key
+                    .legs
+                    .iter()
+                    .filter(|(state, ..)| *state == ExternalState::Incoming)
+                    .count();
+                for &(state, particle, _, hedge, external_index) in &key.legs {
+                    if state != ExternalState::Incoming {
+                        continue;
+                    }
+                    let outgoing_index = external_index.checked_add(incoming_count).ok_or(
+                        GenerationError::ArithmeticOverflow("a paired external index"),
+                    )?;
+                    let &outgoing_hedge = external_indices.get(&outgoing_index).ok_or(
+                        GenerationError::MissingExternalParticle {
+                            index: outgoing_index,
+                        },
+                    )?;
+                    // Sewing maps outgoing/source and incoming/target ends to
+                    // one carrier. Its color identity belongs to the projector,
+                    // while external edge numerator fragments remain unit.
+                    projector *= self.external_color_sum(particle, [outgoing_hedge, hedge])?;
+                }
+            }
+            let admitted = NumeratorInterface::admit(projector, None)?;
+            self.numerators
+                .projectors
+                .write()
+                .expect("numerator cache was poisoned; its retained tensors cannot be reused")
+                .insert(key, admitted.clone());
+            return Ok(admitted);
+        }
+        let supplied = supplied.expect("handled missing supplied projector above");
         let mut external_indices = BTreeMap::new();
         for (vertex, node) in graph.nodes().iter().enumerate() {
             let ColoredNode::External(external) = &node.data else {
@@ -3614,48 +3750,8 @@ impl Generator {
             // Finalization negates the momentum of a provisional edge oriented
             // the other way, so that edge's carriers are negated here first.
             let reversed = (flow == Flow::Sink) != (external.state == ExternalState::Incoming);
-            if supplied.is_some() || generation_type == GenerationType::CrossSection {
-                external_indices.insert(external.index, (edge_id, hedge, reversed));
-            }
-            if supplied.is_none() {
-                projector *=
-                    self.external_wavefunction(external.state, external.particle, edge_id, hedge)?;
-            }
+            external_indices.insert(external.index, (edge_id, hedge, reversed));
         }
-        let Some(supplied) = supplied else {
-            if generation_type == GenerationType::CrossSection {
-                let incoming = graph
-                    .nodes()
-                    .iter()
-                    .filter_map(|node| match &node.data {
-                        ColoredNode::External(external)
-                            if external.state == ExternalState::Incoming =>
-                        {
-                            Some(external)
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                for external in &incoming {
-                    let outgoing_index = external.index.checked_add(incoming.len()).ok_or(
-                        GenerationError::ArithmeticOverflow("a paired external index"),
-                    )?;
-                    let outgoing = external_indices.get(&outgoing_index).ok_or(
-                        GenerationError::MissingExternalParticle {
-                            index: outgoing_index,
-                        },
-                    )?;
-                    // Sewing maps outgoing/source and incoming/target ends to
-                    // one carrier. Its color identity belongs to the projector,
-                    // while external edge numerator fragments remain unit.
-                    projector *= self.external_color_sum(
-                        external.particle,
-                        [outgoing.1, external_indices[&external.index].1],
-                    )?;
-                }
-            }
-            return Ok(NumeratorInterface::admit(projector, None)?);
-        };
         // Process-level expressions cannot know a topology's provisional IDs.
         // Resolve their external-leg owners before the finalizer transports the
         // resulting edge/half-edge chart. Native local UFO slots are unchanged.
@@ -3672,7 +3768,7 @@ impl Generator {
             symbols::epsilon(),
             symbols::epsilonbar(),
         ];
-        projector = supplied.clone();
+        let mut projector = supplied.clone();
         for carrier_pass in [false, true] {
             let mut unknown = None;
             projector = projector.replace_map(|part, _, output| {
@@ -3897,10 +3993,7 @@ impl Generator {
             match &*base {
                 NumeratorTemplate::Dynamic => NumeratorTemplate::Dynamic,
                 NumeratorTemplate::Admitted { tensor, labels } => {
-                    let expression = instantiation.bind_template(tensor.expression())?;
-                    let specialized = tensor
-                        .with_renamed_indices(expression, &HashMap::new())
-                        .map_err(DiagramError::from)?;
+                    let specialized = instantiation.bind_tensor_with_labels(tensor, labels)?;
                     // Momentum aliases can erase the payload. Keep the admitted
                     // rule's complete label universe for its retained metadata.
                     NumeratorTemplate::Admitted {

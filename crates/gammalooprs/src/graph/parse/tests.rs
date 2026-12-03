@@ -205,7 +205,7 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         super::NumeratorInterface::export(&edge.data.num)
             .1
             .map(|ports| ports.0),
-        None
+        Some(vec![port.clone()])
     );
 
     let exported = graph.dot_serialize(&DotExportSettings::default());
@@ -354,16 +354,16 @@ fn runtime_and_canonical_dot_preserve_ranked_zero_fragments() {
         (parse_triangle_fixture(3, None), EdgeIndex(3)),
         (canonical, EdgeIndex(2)),
     ] {
-        assert!(
-            !graph
-                .dot_serialize(&DotExportSettings::default())
-                .contains("num_interface")
-        );
+        let initial = graph.dot_serialize(&DotExportSettings::default());
+        assert!(initial.contains("num_interface=\"[]\""));
+        assert!(!initial.contains("37"));
         let vertex = graph.underlying.iter_nodes().next().unwrap().0;
         graph.underlying[vertex].num.value = zero.clone();
+        let vertex_only = graph.dot_serialize(&DotExportSettings::default());
+        assert!(vertex_only.contains("37"));
+        assert!(vertex_only.contains("41"));
         graph.underlying[edge].num.value = metric.clone();
         let serialized = graph.dot_serialize(&DotExportSettings::default());
-        assert!(serialized.contains("num_interface"));
         let restored = Graph::import_dot(&serialized, &model).unwrap().remove(0);
         assert!(restored.underlying[vertex].num.value.same_value(&zero));
         assert!(restored.underlying[edge].num.value.same_value(&metric));

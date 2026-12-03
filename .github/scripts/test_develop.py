@@ -410,6 +410,89 @@ class BootstrapTests(unittest.TestCase):
                 record["args"][record["args"].index("--profile") + 1], profile
             )
 
+    def test_just_test_accepts_comma_separated_crates_and_preserves_filters(self):
+        (self.bin / "bash").symlink_to(self.bash)
+        (self.bin / "sh").symlink_to(shutil.which("sh"))
+        just_root = self.root / "recipes-multi"
+        for name in (
+            "justfile",
+            "just/ci.just",
+            "just/tests.just",
+            "just/drawing.just",
+            "crates/linnet/Justfile",
+            "tydenso/Justfile",
+        ):
+            target = just_root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                (REPOSITORY / name)
+                .read_text()
+                .replace("#!/usr/bin/env bash", f"#!{self.bash}")
+            )
+        for name in (
+            ".config/build-profile",
+            "scripts/develop.sh",
+            "scripts/develop_nix.sh",
+        ):
+            target = just_root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPOSITORY / name, target)
+
+        for recipe in ("test", "test-cargo"):
+            with self.subTest(recipe=recipe):
+                self.log.unlink(missing_ok=True)
+                result = subprocess.run(
+                    [
+                        shutil.which("just"),
+                        "--justfile",
+                        str(just_root / "justfile"),
+                        "--working-directory",
+                        str(self.root),
+                        recipe,
+                        "idenso,feynkit-graph,feynkit-generator",
+                        "--lib",
+                        "gamma_five",
+                    ],
+                    env=self.env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                    timeout=20,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = self.records()[-1]["args"]
+                packages = [
+                    args[i + 1] for i, token in enumerate(args[:-1]) if token == "-p"
+                ]
+                self.assertEqual(
+                    packages, ["idenso", "feynkit-graph", "feynkit-generator"]
+                )
+                self.assertIn("--lib", args)
+                self.assertEqual(args[-1], "gamma_five")
+
+        for bad in ("idenso,", ",idenso", "idenso,,feynkit-graph"):
+            with self.subTest(bad=bad):
+                self.log.unlink(missing_ok=True)
+                result = subprocess.run(
+                    [
+                        shutil.which("just"),
+                        "--justfile",
+                        str(just_root / "justfile"),
+                        "--working-directory",
+                        str(self.root),
+                        "test",
+                        bad,
+                    ],
+                    env=self.env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                    timeout=20,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("empty crate name", result.stderr)
+                self.assertEqual(self.records(), [])
+
     def test_nix_requests_use_the_shared_profile(self):
         self.enable_nix()
         for profile in ("dev", "release"):

@@ -320,6 +320,9 @@ impl ForestOracle {
 
     fn operation(&self, atom: &Atom, node: &OwnedForestNode, component: Component) -> Result<Atom> {
         let ordinary = self.jet(atom, node, true)?;
+        if component.scheme == ApproximationType::MUV {
+            return Ok(ordinary);
+        }
         let refinement = match component.on_shell {
             Some(boundary) => self.on_shell(atom, node, boundary),
             None => self.jet(atom, node, false)?,
@@ -367,6 +370,9 @@ impl ForestOracle {
             &(NumeratorInterface::export(&actual_u).0 - reference_u),
             SpinReduction::SymbolicFirst,
         )?;
+        if component.scheme == ApproximationType::MUV {
+            return Ok(NumeratorInterface::export(&finalize(actual_u)?).0);
+        }
         let (actual_refinement, reference_refinement) = match component.on_shell {
             Some(boundary) => {
                 let [positive, negative] = self.graph.on_shell_branches(
@@ -737,6 +743,7 @@ impl ForestOracle {
         child_spec: Component,
         parent_spec: Component,
         hard_carriers: [usize; 2],
+        sibling_divergence: bool,
     ) -> Result<Atom> {
         let child = child_spec.node(&self.graph)?;
         let parent = parent_spec.node(&self.graph)?;
@@ -897,11 +904,19 @@ impl ForestOracle {
                 ],
                 1,
             ),
-        ] {
-            let divergent_control = label == "hard child loop"
-                || label == "both generic hard loops"
-                || (label == "correlated hard k=p+r"
-                    && parent_spec.scheme == ApproximationType::IR);
+        ]
+        .into_iter()
+        // A sibling child outside this four-family forest can own the
+        // parent-loop-only divergence, as in the crossed self-energy.
+        .filter(|(label, _, _)| !sibling_divergence || *label != "hard parent loop")
+        {
+            // The scalar nonzero sampler is a control for one isolated child
+            // shell; a sibling vertex shell is outside its exact scope.
+            let divergent_control = !sibling_divergence
+                && (label == "hard child loop"
+                    || label == "both generic hard loops"
+                    || (label == "correlated hard k=p+r"
+                        && parent_spec.scheme == ApproximationType::IR));
             self.assert_hard_limit(
                 label,
                 (&complete, divergent_control.then_some(&bare_parent)),
@@ -1340,7 +1355,7 @@ fn os_quark_in_ir_gluon_forest_matches_independent_component_jets() -> Result<()
     ForestOracle::new(include_str!(
         "../../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
     ))?
-    .nested_families(QUARK_CHILD, GLUON_PARENT, [2, 3])
+    .nested_families(QUARK_CHILD, GLUON_PARENT, [2, 3], false)
     .map(|_| ())
 }
 
@@ -1350,7 +1365,7 @@ fn os_quark_in_os_quark_forest_matches_independent_component_jets() -> Result<()
     ForestOracle::new(include_str!(
         "../../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
     ))?
-    .nested_families(QUARK_CHILD, QUARK_PARENT, [2, 3])
+    .nested_families(QUARK_CHILD, QUARK_PARENT, [2, 3], false)
     .map(|_| ())
 }
 
@@ -1360,7 +1375,7 @@ fn ir_gluon_in_os_quark_forest_matches_independent_component_jets() -> Result<()
     ForestOracle::new(include_str!(
         "../../../../../tests/resources/graphs/local_soft_gluon_in_top_self_energy.dot"
     ))?
-    .nested_families(GLUON_CHILD, QUARK_PARENT, [2, 3])
+    .nested_families(GLUON_CHILD, QUARK_PARENT, [2, 3], false)
     .map(|_| ())
 }
 
@@ -1382,7 +1397,7 @@ fn proper_two_loop_os_forest_in_three_loop_graph_keeps_owned_points_and_uv_limit
 
     // The same bounded four-family certificate now acts on a proper component:
     // k/l become hard while the surrounding p loop remains formal and live.
-    let complete = oracle.nested_families(THREE_LOOP_CHILD, THREE_LOOP_PARENT, [3, 4])?;
+    let complete = oracle.nested_families(THREE_LOOP_CHILD, THREE_LOOP_PARENT, [3, 4], false)?;
     let mut point_owners = BTreeSet::new();
     complete.visitor(&mut |view| {
         if let AtomView::Fun(point) = view
@@ -2728,3 +2743,6 @@ fn disjoint_finite_field_vertices_pinch_the_live_bridge_before_energy_projection
     }
     Ok(())
 }
+
+#[path = "on_shell_mixed_forest_tests.rs"]
+mod mixed;

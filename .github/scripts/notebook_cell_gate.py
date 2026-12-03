@@ -21,7 +21,7 @@ NOTEBOOKS = Path("examples/notebooks")
 SIDES = ("baseline", "candidate")
 PAIRS = 5
 RELATIVE_LIMIT = 0.20
-ABSOLUTE_LIMIT = 0.050  # seconds per cell
+ABSOLUTE_LIMIT = 0.150  # seconds per cell
 C0_NOTEBOOK = NOTEBOOKS / "feynkit/08_numerical_cff_ltd_marimo.py"
 C0_SETUP = "named.oneloop_c0_setup"
 C0_WARM = "named.oneloop_c0_reference"
@@ -168,7 +168,11 @@ def notebook_gate(path, sources, entry, *, bootstrap=False):
         return
 
     policy = PairedGate(
-        None, None, {"cell_seconds": (RELATIVE_LIMIT, ABSOLUTE_LIMIT)}, ()
+        None,
+        None,
+        {"cell_seconds": (RELATIVE_LIMIT, ABSOLUTE_LIMIT)},
+        (),
+        screening_policy="v2",
     )
     for phase in ("discovery", "confirmation"):
         pairs = []

@@ -87,7 +87,10 @@ workspace-members = [
 # Keep traversing their dependencies, but do not emit duplicate declarations.
 third-party = [
     { name = "arrayvec", version = "0.7" },
+    { name = "derive_more", version = "2" },
+    { name = "derive_more-impl", version = "2" },
     { name = "indenter", version = "0.3" },
+    { name = "syn", version = "2" },
     # Symbolica and Numerica feature anchors are maintained below.
     # Match the workspace's upstream community kernel pin.
     { name = "symbolica", git = "https://github.com/symbolica-dev/symbolica", branch = "community" },

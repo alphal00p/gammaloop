@@ -80,6 +80,9 @@ pub struct SubtractionSettings {
     /// Disable local threshold subtraction while leaving the original integrand unchanged.
     #[serde(skip_serializing_if = "is_false")]
     pub disable_threshold_subtraction: bool,
+    /// Observable-sectored threshold subtraction of Local Unitarity cross sections.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub observable_sectors: ObservableSectorSettings,
 }
 
 impl Default for SubtractionSettings {
@@ -91,8 +94,51 @@ impl Default for SubtractionSettings {
             esurface_existence_threshold: DEFAULT_ESURFACE_EXISTENCE_THRESHOLD,
             radial_root_residual_tolerance: 64.0,
             disable_threshold_subtraction: false,
+            observable_sectors: ObservableSectorSettings::default(),
         }
     }
+}
+
+/// Observable-sectored threshold subtraction of Local Unitarity (LU) cross sections.
+///
+/// When enabled, the binary observable `O_i` of every LU cut is its selector decision: the
+/// selected cuts compatible with each CFF orientation form a cross-free family, the cuts passing
+/// the selectors form its sector `I`, and only the threshold counterterms that the sector plan
+/// leaves unsubtracted are applied, each weighted by the multi-channel factors of Eq. (5).
+/// Thresholds that are cuts must have been generated (`skip_thresholds_that_are_cuts = false`).
+/// Without active selectors every cut is in the sector, so all thresholds that are cuts cancel
+/// between residues and none is subtracted.
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default, Encode, Decode, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ObservableSectorSettings {
+    /// Select and weight threshold counterterms by observable sector.
+    #[serde(skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    /// Scale `Q` of the multi-channel factors of Eq. (5), in GeV. Defaults to `E_cm`.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(range(min = 0.0))]
+    pub multichannel_scale: Option<f64>,
+    /// Point at which the sector of a threshold counterterm is classified.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub counterterm_sector: ObservableSectorLocalization,
+}
+
+/// Point at which the observable sector of a threshold counterterm is classified.
+///
+/// `Sample` uses the sector of the integration sample, shared by residues and counterterms.
+/// `Counterterm` uses the sector at each counterterm's projected point, which is constant along
+/// its radial map, so that the local counterterm and its integrated counterpart cancel exactly
+/// in the integral.
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, eq, eq_int))]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default, Encode, Decode, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservableSectorLocalization {
+    #[default]
+    Sample,
+    Counterterm,
 }
 
 #[derive(Copy, Clone)]
