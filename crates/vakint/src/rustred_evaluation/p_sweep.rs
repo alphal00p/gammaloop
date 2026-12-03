@@ -929,6 +929,53 @@ pub(super) fn reduce_channels(
     if sweep.require_data && consulted {
         super::p_sweep_data::stored_data(settings, reducer.handle)?;
     }
+    // Package-first rounds (`package_first`): the keys whose route is known
+    // without table work (the `Always` keys on presentations the sweep
+    // supports, the `WhenRefused` keys of a channel and presentation that
+    // `sweep_refusal` certainly refuses) form their units first, handled
+    // BEFORE any table work. A package among them ends the batch here (the
+    // campaign); the table work of the other keys is not done in this round.
+    let mut early = vec![BTreeMap::<PresentationId, BTreeSet<usize>>::new(); channels.len()];
+    let mut early_units = BTreeMap::<(usize, PresentationId), Unit>::new();
+    if sweep.package_first && consulted {
+        for (index, (prepared, policies)) in channels.iter().zip(&policies).enumerate() {
+            if prepared.channel.loops < sweep.min_loops {
+                continue;
+            }
+            for (&presentation, of_keys) in policies {
+                if library.sweep_supports(presentation).is_err() {
+                    continue;
+                }
+                let of = |policy| (0..of_keys.len()).filter(move |&key| of_keys[key] == policy);
+                let mut chosen: BTreeSet<usize> = of(RustRedPSweepPolicy::Always).collect();
+                let when: Vec<usize> = of(RustRedPSweepPolicy::WhenRefused).collect();
+                if !when.is_empty() {
+                    let sum = &prepared.parts[&presentation];
+                    let keys: Vec<IntegralKey> =
+                        when.iter().map(|&key| sum[key].0.clone()).collect();
+                    let certain = library
+                        .sweep_refusal(presentation, &keys)
+                        .map_err(|error| reduction_error(error, &prepared.integrals))?;
+                    if certain.is_some() {
+                        chosen.extend(when);
+                    }
+                }
+                if !chosen.is_empty() {
+                    add_rhs(&mut early_units, index, prepared, presentation, &chosen);
+                    early[index].insert(presentation, chosen);
+                }
+            }
+        }
+    }
+    let mut early_units: Vec<Unit> = early_units.into_values().collect();
+    for unit in &mut early_units {
+        canonical_rhs(unit, channels);
+    }
+    let early_swept = if early_units.is_empty() {
+        Vec::new()
+    } else {
+        sweep_units(settings, reducer, &early_units)?
+    };
     let mut parts: Vec<Vec<PReduction>> = Vec::with_capacity(channels.len());
     let mut units = BTreeMap::<(usize, PresentationId), Unit>::new();
     for (index, (prepared, policies)) in channels.iter().zip(&policies).enumerate() {
@@ -937,7 +984,8 @@ pub(super) fn reduce_channels(
         }
         // The keys of each policy in force, in a fixed order of the policies;
         // below the loop floor all keys go to the tables, as with the sweep off.
-        // Without a node map one policy takes all keys of the channel.
+        // Without a node map one policy takes all keys of the channel. Keys
+        // already swept in the package-first pass are left out.
         let below_floor = prepared.channel.loops < sweep.min_loops;
         let mut tables = Tables {
             reductions: Vec::new(),
@@ -951,12 +999,14 @@ pub(super) fn reduce_channels(
             let selection: Selection = policies
                 .iter()
                 .filter_map(|(&presentation, of_keys)| {
+                    let taken = early[index].get(&presentation);
                     let indices: Vec<usize> = (0..of_keys.len())
                         .filter(|&key| {
                             if below_floor {
                                 policy == RustRedPSweepPolicy::Off
                             } else {
                                 of_keys[key] == policy
+                                    && !taken.is_some_and(|taken| taken.contains(&key))
                             }
                         })
                         .collect();
@@ -977,20 +1027,8 @@ pub(super) fn reduce_channels(
         for (presentation, indices) in tables.refused {
             swept.entry(presentation).or_default().extend(indices);
         }
-        let loops = prepared.channel.loops;
         for (presentation, indices) in swept {
-            let unit = units.entry((loops, presentation)).or_insert_with(|| Unit {
-                loops,
-                presentation,
-                channels: Vec::new(),
-                sums: Vec::new(),
-                integrals: BTreeSet::new(),
-            });
-            let sum = &prepared.parts[&presentation];
-            unit.channels.push(index);
-            unit.sums
-                .push(indices.into_iter().map(|key| sum[key].clone()).collect());
-            unit.integrals.extend(prepared.integrals.iter().cloned());
+            add_rhs(&mut units, index, prepared, presentation, &indices);
         }
     }
     let mut units: Vec<Unit> = units.into_values().collect();
@@ -999,12 +1037,17 @@ pub(super) fn reduce_channels(
     }
     // Nothing to sweep and no stored data to consult (every policy in force
     // on this batch is `Off`): `units` is empty.
+    debug_assert!(consulted || (units.is_empty() && early_units.is_empty()));
     let swept = if consulted {
         sweep_units(settings, reducer, &units)?
     } else {
         Vec::new()
     };
-    for (unit, reductions) in units.iter().zip(swept) {
+    for (unit, reductions) in early_units
+        .iter()
+        .zip(early_swept)
+        .chain(units.iter().zip(swept))
+    {
         for (&channel, reduction) in unit.channels.iter().zip(reductions) {
             parts[channel].push(reduction);
         }
@@ -1015,6 +1058,31 @@ pub(super) fn reduce_channels(
         .into_iter()
         .map(|reductions| Ok(merge(context, reductions, limits)?))
         .collect()
+}
+
+/// The keys `indices` of channel `index` on `presentation` (in the order of
+/// its sum) as that channel's right-hand side of the unit `(loops,
+/// presentation)` of `units`.
+fn add_rhs(
+    units: &mut BTreeMap<(usize, PresentationId), Unit>,
+    index: usize,
+    prepared: &SweepChannel,
+    presentation: PresentationId,
+    indices: &BTreeSet<usize>,
+) {
+    let loops = prepared.channel.loops;
+    let unit = units.entry((loops, presentation)).or_insert_with(|| Unit {
+        loops,
+        presentation,
+        channels: Vec::new(),
+        sums: Vec::new(),
+        integrals: BTreeSet::new(),
+    });
+    let sum = &prepared.parts[&presentation];
+    unit.channels.push(index);
+    unit.sums
+        .push(indices.iter().map(|&key| sum[key].clone()).collect());
+    unit.integrals.extend(prepared.integrals.iter().cloned());
 }
 
 /// The right-hand sides of a unit in the canonical order of their channels

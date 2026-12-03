@@ -46,6 +46,7 @@ fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -
             min_loops: 0,
             require_data: false,
             node_policy: Default::default(),
+            package_first: false,
         },
         ..VakintSettings::default()
     }
@@ -1356,6 +1357,20 @@ fn package_demands(outcome: &PSweepCampaign) -> BTreeMap<String, Vec<Vec<(Vec<i6
 /// non-planar corner. Checked: the two ladder keys are one right-hand side,
 /// and the three nodes differ.
 fn two_sector_nodes(engine: &Vakint) -> (usize, usize, usize) {
+    let [corner, pinched, other] = two_sector_keys(engine);
+    let corner = node_of(engine, "P3L_LA", &corner).expect("the corner's node");
+    let pinched = node_of(engine, "P3L_LA", &pinched).expect("the pinched key's node");
+    let other = node_of(engine, "P3L_NO", &other).expect("the non-planar node");
+    assert!(
+        corner != pinched && corner != other && pinched != other,
+        "{corner} {pinched} {other}"
+    );
+    (corner, pinched, other)
+}
+
+/// The keys of [`TWO_SECTORS`] on their presentations' slots, as the sweep
+/// sees them: the ladder's corner, its pinched key, the non-planar corner.
+fn two_sector_keys(engine: &Vakint) -> [Vec<i64>; 3] {
     let directory = tempfile::tempdir().unwrap();
     let outcome = campaign(
         engine
@@ -1370,17 +1385,10 @@ fn two_sector_nodes(engine: &Vakint) -> (usize, usize, usize) {
     assert_eq!(ladder.len(), 1, "one channel: {ladder:?}");
     assert_eq!(ladder[0].len(), 2, "two keys: {ladder:?}");
     let lines = |powers: &[i64]| powers.iter().filter(|&&power| power > 0).count();
-    let mut keys: Vec<&Vec<i64>> = ladder[0].iter().map(|(powers, _)| powers).collect();
+    let mut keys: Vec<Vec<i64>> = ladder[0].iter().map(|(powers, _)| powers.clone()).collect();
     keys.sort_by_key(|powers| std::cmp::Reverse(lines(powers)));
-    let corner = node_of(engine, "P3L_LA", keys[0]).expect("the corner's node");
-    let pinched = node_of(engine, "P3L_LA", keys[1]).expect("the pinched key's node");
-    let non_planar = &demands[&top_family(engine, "P3L_NO")];
-    let other = node_of(engine, "P3L_NO", &non_planar[0][0].0).expect("the non-planar node");
-    assert!(
-        corner != pinched && corner != other && pinched != other,
-        "{corner} {pinched} {other}"
-    );
-    (corner, pinched, other)
+    let non_planar = demands[&top_family(engine, "P3L_NO")][0][0].0.clone();
+    [keys[0].clone(), keys[1].clone(), non_planar]
 }
 
 /// The demand files of a campaign's packages, by family (bytes).
@@ -1637,24 +1645,28 @@ fn the_debug_text_gains_the_node_map() {
         format!("{default:?}"),
         "RustRedPSweepSettings { policy: Off, cost_limit_core_hours: 2.0, campaign_directory: None, \
          accept_uncertified: false, data: FromExternalData, require_data: false, cache: Default, \
-         min_loops: 0, node_policy: {} }"
+         min_loops: 0, node_policy: {}, package_first: false }"
     );
-    assert!(format!("{default:#?}").ends_with("    min_loops: 0,\n    node_policy: {},\n}"));
+    assert!(
+        format!("{default:#?}")
+            .ends_with("    min_loops: 0,\n    node_policy: {},\n    package_first: false,\n}")
+    );
     let mut listed = default.clone();
     listed.node_policy = BTreeMap::from([
         (2420, RustRedPSweepPolicy::WhenRefused),
         (25, RustRedPSweepPolicy::Always),
     ]);
-    assert!(
-        format!("{listed:?}")
-            .ends_with(", min_loops: 0, node_policy: {25: Always, 2420: WhenRefused} }")
-    );
+    listed.package_first = true;
+    assert!(format!("{listed:?}").ends_with(
+        ", min_loops: 0, node_policy: {25: Always, 2420: WhenRefused}, package_first: true }"
+    ));
     assert!(format!("{listed:#?}").ends_with(
-        "    min_loops: 0,\n    node_policy: {\n        25: Always,\n        2420: WhenRefused,\n    },\n}"
+        "    min_loops: 0,\n    node_policy: {\n        25: Always,\n        2420: WhenRefused,\n    },\n    \
+         package_first: true,\n}"
     ));
     let settings = format!("{:?}", VakintSettings::default());
     assert!(
-        settings.contains("min_loops: 0, node_policy: {} }"),
+        settings.contains("min_loops: 0, node_policy: {}, package_first: false }"),
         "{settings}"
     );
     assert_eq!(
@@ -1861,4 +1873,315 @@ fn swept_two_sectors_of_one_frame_in_one_channel_equal_the_tables() {
         );
         assert_equal(&value, &tables, &format!("{policy:?}"));
     }
+}
+
+// Package-first rounds (`package_first`): the keys whose route is known
+// without table work are packaged before any table work, and a round that
+// writes a package does no table work.
+
+/// [`mapped`] with `package_first` set.
+fn package_first(
+    policy: RustRedPSweepPolicy,
+    limit: f64,
+    directory: Option<&Path>,
+    map: &[(usize, RustRedPSweepPolicy)],
+) -> VakintSettings {
+    let mut settings = mapped(policy, limit, directory, map);
+    settings.rustred_p_sweep.package_first = true;
+    settings
+}
+
+/// The package directories of `directory`.
+fn package_directories(directory: &Path) -> Vec<std::path::PathBuf> {
+    let mut found: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
+}
+
+/// A round that writes a package does no table work, and writes the same
+/// package as without the setting (no `WhenRefused` key: the same demand); the
+/// same with the empty map and a loop floor. A round that writes no package
+/// is the round without the setting.
+#[test]
+fn a_package_first_round_does_no_table_work() {
+    assert!(!RustRedPSweepSettings::default().package_first);
+    let engine = Vakint::new().unwrap();
+    let (corner, _, _) = two_sector_nodes(&engine);
+    let atom = parse(TWO_SECTORS);
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let map = [(corner, RustRedPSweepPolicy::Always)];
+    let plain = campaign(
+        engine
+            .evaluate(
+                &mapped(RustRedPSweepPolicy::Off, 0.0, Some(a.path()), &map),
+                atom.as_view(),
+            )
+            .unwrap_err(),
+    );
+    assert_eq!(last_stats().reductions, 2);
+    let first = campaign(
+        engine
+            .evaluate(
+                &package_first(RustRedPSweepPolicy::Off, 0.0, Some(b.path()), &map),
+                atom.as_view(),
+            )
+            .unwrap_err(),
+    );
+    assert_eq!((last_stats().reductions, last_stats().sweeps), (0, 0));
+    assert_eq!(package_bytes(&first), package_bytes(&plain));
+    // The empty map under Always: the same packages. (Each loop count of an
+    // evaluation is a batch of its own, with its own statistics.)
+    let (c, d) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let plain = settings(RustRedPSweepPolicy::Always, 0.0, Some(c.path()));
+    let mut first = settings(RustRedPSweepPolicy::Always, 0.0, Some(d.path()));
+    first.rustred_p_sweep.package_first = true;
+    let plain = campaign(engine.evaluate(&plain, atom.as_view()).unwrap_err());
+    let plain_counters = counters();
+    let first = campaign(engine.evaluate(&first, atom.as_view()).unwrap_err());
+    assert_eq!(counters(), plain_counters);
+    assert_eq!(first.units.len(), 2);
+    assert_eq!(package_bytes(&first), package_bytes(&plain));
+    // No package to write (covered WhenRefused keys): the round without it.
+    let when = [(corner, RustRedPSweepPolicy::WhenRefused)];
+    let value = engine
+        .evaluate(
+            &mapped(RustRedPSweepPolicy::Off, 1.0, None, &when),
+            atom.as_view(),
+        )
+        .unwrap();
+    let counted = counters();
+    let with = engine
+        .evaluate(
+            &package_first(RustRedPSweepPolicy::Off, 1.0, None, &when),
+            atom.as_view(),
+        )
+        .unwrap();
+    assert_eq!(counters(), counted);
+    assert_eq!(with, value);
+}
+
+/// The packages of the keys whose route is known without table work are
+/// written BEFORE any table work: with the ladder's corner a node without
+/// rules (a copy of the four-loop package of `VAKINT_TEST_P_LIBRARY_1_4`) and
+/// the policy `Off`, its key makes the tables refuse; the non-planar corner is
+/// mapped `Always`. Without the setting the refusal comes first and no package
+/// is written; with it the package is written and the round ends with it.
+#[test]
+fn package_first_writes_its_packages_before_the_table_work() {
+    let Some(package) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4") else {
+        eprintln!("VAKINT_TEST_P_LIBRARY_1_4 unset: skipped");
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let copy = scratch.path().join("package");
+    copy_package(Path::new(&package), &copy);
+    let complete = four_loop_engine().unwrap();
+    let [corner, _, other] = two_sector_keys(&complete);
+    let handle = complete.p_library().unwrap();
+    let library = &handle.library;
+    let owners = owner_sectors(library);
+    let ladder = library.top_presentation("P3L_LA").unwrap();
+    let class = sector_class(library, &owners, ladder, &corner).unwrap();
+    let hex = format!("{:016x}", class.0);
+    let label: Vec<String> = owner_labels(&copy)
+        .into_iter()
+        .filter(|label| label.ends_with(&hex))
+        .collect();
+    assert_eq!(label.len(), 1, "class {hex}: {label:?}");
+    let open = open_nodes_engine(&copy, &label);
+    let non_planar = node_of(&open, "P3L_NO", &other).unwrap();
+    let input = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) + cf*topo(P3L_NO(p(1),1,1,1,1,1,1,1,1))");
+    let map = [(non_planar, RustRedPSweepPolicy::Always)];
+    let a = tempfile::tempdir().unwrap();
+    let error = open
+        .evaluate(
+            &mapped(RustRedPSweepPolicy::Off, 0.0, Some(a.path()), &map),
+            input.as_view(),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&error, VakintError::RustRedEvaluation(error)
+            if matches!(error.p_refusal(), Some(PError::NodeNotClosed { .. }))),
+        "{error}"
+    );
+    assert!(package_directories(a.path()).is_empty());
+    let b = tempfile::tempdir().unwrap();
+    let outcome = campaign(
+        open.evaluate(
+            &package_first(RustRedPSweepPolicy::Off, 0.0, Some(b.path()), &map),
+            input.as_view(),
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(last_stats().reductions, 0);
+    let families: Vec<String> = package_demands(&outcome).into_keys().collect();
+    assert_eq!(families, [top_family(&open, "P3L_NO")], "{outcome}");
+    assert_eq!(package_directories(b.path()).len(), 1);
+}
+
+/// The round trip of a package-first round: the package of the corner's node
+/// (mapped `Always` under `Off`) is written with no table work, run by the
+/// command's own function, and the next round reads it, reduces the other
+/// keys by the tables and equals the tables' value exactly.
+#[test]
+fn swept_a_package_first_round_trip_equals_the_tables() {
+    let engine = Vakint::new().unwrap();
+    let (corner, _, _) = two_sector_nodes(&engine);
+    let atom = parse(TWO_SECTORS);
+    let tables = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let settings = package_first(
+        RustRedPSweepPolicy::Off,
+        0.0,
+        Some(directory.path()),
+        &[(corner, RustRedPSweepPolicy::Always)],
+    );
+    let outcome = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    assert_eq!(last_stats().reductions, 0);
+    assert_eq!(outcome.units.len(), 1);
+    let report = rustred_app::tangent_sweep(
+        &outcome.units[0].directory.join("spec.json"),
+        &rustred_app::TangentSweepMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(report.report.status, "ok");
+    let value = engine.evaluate(&settings, atom.as_view()).unwrap();
+    let stats = last_stats();
+    assert_eq!(
+        (stats.sweep_results_read, stats.sweeps, stats.reductions),
+        (1, 0, 2),
+        "{stats:?}"
+    );
+    assert_equal(&value, &tables, "the package-first round trip");
+}
+
+/// A `WhenRefused` key that the tables refuse only on the attempt (its own
+/// node is closed, its reduction reaches a node without rules) beside an
+/// `Always` key of the same frame and channel, in package-first rounds: the
+/// first round packages the `Always` key alone; after its run, the second
+/// round reads that result, makes the table attempt, and writes a SECOND
+/// package for the refused key; the first package's demand is unchanged.
+/// Without the setting both keys are one right-hand side of one package. (A
+/// copy of the four-loop package of `VAKINT_TEST_P_LIBRARY_1_4`.)
+#[test]
+fn swept_a_key_refused_on_the_attempt_gets_a_second_package() {
+    let Some(package) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4") else {
+        eprintln!("VAKINT_TEST_P_LIBRARY_1_4 unset: skipped");
+        return;
+    };
+    use rustred::propagator::presentation::Slot;
+    let scratch = tempfile::tempdir().unwrap();
+    let copy = scratch.path().join("package");
+    copy_package(Path::new(&package), &copy);
+    let complete = four_loop_engine().unwrap();
+    let [corner, pinched, _] = two_sector_keys(&complete);
+    let handle = complete.p_library().unwrap();
+    let library = &handle.library;
+    let owners = owner_sectors(library);
+    let ladder = library.top_presentation("P3L_LA").unwrap();
+    let pinched_class = sector_class(library, &owners, ladder, &pinched).unwrap();
+    let labels = owner_labels(&copy);
+    let corner_alone = parse("ca*topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let off = settings(RustRedPSweepPolicy::Off, 1.0, None);
+    // A node without rules among the corner's one-line pinches, other than the
+    // pinched key's, that the corner's reduction reaches (its own node stays
+    // closed, so the refusal is not certain).
+    let slots = &library.presentation(ladder).slots;
+    let lines: Vec<usize> = (0..slots.len())
+        .filter(|&slot| matches!(slots[slot], Slot::Line(_)))
+        .collect();
+    let open = lines
+        .iter()
+        .filter_map(|&slot| {
+            let mut powers = corner.clone();
+            powers[slot] = 0;
+            let class = sector_class(library, &owners, ladder, &powers)?;
+            (class != pinched_class).then_some(class)
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .find_map(|class| {
+            let hex = format!("{:016x}", class.0);
+            let label: Vec<String> = labels
+                .iter()
+                .filter(|label| label.ends_with(&hex))
+                .cloned()
+                .collect();
+            let engine = open_nodes_engine(&copy, &label);
+            let refused = matches!(engine.evaluate(&off, corner_alone.as_view()),
+                Err(VakintError::RustRedEvaluation(error))
+                    if matches!(error.p_refusal(), Some(PError::NodeNotClosed { .. })));
+            refused.then_some(engine)
+        })
+        .expect("a pinch of the corner whose node, without rules, its reduction reaches");
+    let map = [
+        (
+            node_of(&open, "P3L_LA", &pinched).unwrap(),
+            RustRedPSweepPolicy::Always,
+        ),
+        (
+            node_of(&open, "P3L_LA", &corner).unwrap(),
+            RustRedPSweepPolicy::WhenRefused,
+        ),
+    ];
+    let input =
+        parse("ca*(topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) + topo(P3L_LA(p(1),2,1,1,1,1,1,1,0)))");
+    let terms = |outcome: &PSweepCampaign| {
+        let demands = package_demands(outcome);
+        demands[&top_family(&open, "P3L_LA")]
+            .iter()
+            .map(|sum| {
+                let mut keys: Vec<Vec<i64>> =
+                    sum.iter().map(|(powers, _)| powers.clone()).collect();
+                keys.sort();
+                keys
+            })
+            .collect::<Vec<_>>()
+    };
+    // Without the setting: one package, both keys in one right-hand side.
+    let plain = tempfile::tempdir().unwrap();
+    let whole = campaign(
+        open.evaluate(
+            &mapped(RustRedPSweepPolicy::Off, 0.0, Some(plain.path()), &map),
+            input.as_view(),
+        )
+        .unwrap_err(),
+    );
+    let mut both = vec![corner.clone(), pinched.clone()];
+    both.sort();
+    assert_eq!(terms(&whole), [both]);
+    // Package-first: the first round packages the `Always` key alone.
+    let directory = tempfile::tempdir().unwrap();
+    let settings = package_first(RustRedPSweepPolicy::Off, 0.0, Some(directory.path()), &map);
+    let first = campaign(open.evaluate(&settings, input.as_view()).unwrap_err());
+    assert_eq!(last_stats().reductions, 0);
+    assert_eq!(terms(&first), [vec![pinched.clone()]]);
+    let first_demand = std::fs::read(first.units[0].directory.join("demand.json")).unwrap();
+    let report = rustred_app::tangent_sweep(
+        &first.units[0].directory.join("spec.json"),
+        &rustred_app::TangentSweepMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(report.report.status, "ok");
+    // The second round: the first result read, the corner refused on the
+    // attempt, a second package for it alone.
+    let second = campaign(open.evaluate(&settings, input.as_view()).unwrap_err());
+    assert_eq!(last_stats().sweep_results_read, 1);
+    assert_eq!(terms(&second), [vec![corner.clone()]]);
+    assert_ne!(second.units[0].digest, first.units[0].digest);
+    assert_ne!(second.units[0].digest, whole.units[0].digest);
+    assert_eq!(package_directories(directory.path()).len(), 2);
+    assert_eq!(
+        std::fs::read(first.units[0].directory.join("demand.json")).unwrap(),
+        first_demand
+    );
 }

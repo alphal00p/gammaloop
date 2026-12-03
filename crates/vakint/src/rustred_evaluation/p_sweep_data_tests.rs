@@ -56,6 +56,7 @@ fn sweep(policy: RustRedPSweepPolicy, limit: f64) -> RustRedPSweepSettings {
         min_loops: 0,
         require_data: false,
         node_policy: BTreeMap::new(),
+        package_first: false,
     }
 }
 

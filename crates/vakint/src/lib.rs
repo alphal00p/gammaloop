@@ -2930,6 +2930,24 @@ pub struct RustRedPSweepSettings {
     /// in force (`Always` over `WhenRefused`; recorded, not digested). Empty,
     /// the default, is the behaviour without this field. It changes no value.
     pub node_policy: BTreeMap<usize, RustRedPSweepPolicy>,
+    /// Package-first rounds (`false` by default: the order below is not
+    /// used). With it, a batch first takes the keys whose route is known
+    /// without table work: the `Always` keys on presentations the sweep
+    /// supports, and the `WhenRefused` keys of a channel and presentation that
+    /// `sweep_refusal` certainly refuses. Their units are formed and handled
+    /// as any unit (results read, stored results used, packages written above
+    /// the cost limit, sweeps run below it) BEFORE any table work. If one of
+    /// them is a package without a result, the batch ends there with the
+    /// campaign: no table work is done in that round (it would be thrown
+    /// away). Otherwise the batch goes on with the table work of its other
+    /// keys, and the `WhenRefused` keys that the tables refuse on the attempt
+    /// form units of their own: a second unit, and so a second package, of a
+    /// presentation whose first package was written, never a change of the
+    /// first one's demand. It changes no value: every key keeps its policy and
+    /// its route; only the grouping of swept keys into units (and so the
+    /// packages and digests where `WhenRefused` keys are refused on the
+    /// attempt) differs. Not in the route identity.
+    pub package_first: bool,
 }
 
 impl Default for RustRedPSweepSettings {
@@ -2944,6 +2962,7 @@ impl Default for RustRedPSweepSettings {
             cache: RustRedPSweepCache::default(),
             min_loops: 0,
             node_policy: BTreeMap::new(),
+            package_first: false,
         }
     }
 }
@@ -11196,6 +11215,7 @@ mod tests {
                 min_loops: 5,
                 require_data: true,
                 node_policy: BTreeMap::from([(7, RustRedPSweepPolicy::Off)]),
+                package_first: true,
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,

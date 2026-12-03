@@ -797,7 +797,7 @@ Five-loop p-integrals:
   `$VAKINT_CACHE_DIR`, else `$XDG_CACHE_HOME/vakint`, else `$HOME/.cache/vakint` (see `cache`). The
   struct is `non_exhaustive`: start from `RustRedPSweepSettings::default()` and set its fields (`policy`,
   `cost_limit_core_hours`, `campaign_directory`, `accept_uncertified`, `data`, `require_data`, `cache`, `min_loops`,
-  `node_policy`).
+  `node_policy`, `package_first`).
   - `policy`: `Off` (default: the tables only, results unchanged); `WhenRefused`: the tables first; a topology with a
     key refused as `NodeNotClosed`, `OutsideBox` or `OutsideCertifiedSet` goes to the sweep with all keys of that
     folded channel (RustRed's `sweep_refusal` finds the certain refusals without table work, the others are found by
@@ -837,6 +837,22 @@ Five-loop p-integrals:
     channel adds the listed nodes that change the policy of one of its keys. An empty map is the behaviour without the
     field; the `Debug` text of the settings adds `, node_policy: {}` after `min_loops: <n>` (with entries
     `, node_policy: {25: Always, 2420: WhenRefused}`, ascending node indices).
+  - Package-first rounds: `package_first` (default `false`: not used). Without it a batch does all its table work and
+    only then forms its units and writes its packages, so a batch whose table work runs out of memory writes no package,
+    and the table work of a round that ends in `PSweepCampaign` is thrown away. With it a batch first takes the keys
+    whose route is known without table work: the `Always` keys on presentations the sweep supports and the
+    `WhenRefused` keys of a channel and presentation that `sweep_refusal` certainly refuses. Their units are handled as
+    any unit (campaign results and stored results read, packages written above the cost limit, sweeps run below it)
+    BEFORE any table work. If one of them is a package without a result, the batch ends there with `PSweepCampaign`
+    and does no table work in that round. Otherwise it goes on with the table work of its other keys; `WhenRefused`
+    keys that the tables refuse only on the attempt then form units of their own: a second unit, and so a second
+    package with its own digest, of a presentation whose first package was already written. The first package's demand
+    never changes. Values are those without the setting (every key keeps its policy and route); the grouping of swept
+    keys into units, and so packages and digests, differ only where `WhenRefused` keys are refused on the attempt beside
+    keys swept first. A production loop sets it with a cost limit of `0` and a campaign directory: round 1 writes the
+    packages of the swept keys and stops; after the runs, round 2 reads them, does the table work, and writes the
+    packages of keys refused on the attempt, if any. Not in the route identity. The `Debug` text of the settings adds
+    `, package_first: false` after `node_policy: {..}`.
   - Unit: one sweep per top presentation of a call (in stage d, `stages::reduce`, of all contexts of the capture
     together: one package per top presentation across the contexts), one right-hand side per folded channel (and
     context), i.e. per spectator monomial and scale power (`spectator_terms` and the fold separate everything that is

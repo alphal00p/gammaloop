@@ -4077,6 +4077,7 @@ fn a_closure_call_names_the_packages_of_all_its_records() {
             min_loops: 0,
             require_data: false,
             node_policy: Default::default(),
+            package_first: false,
         };
         settings
     };
