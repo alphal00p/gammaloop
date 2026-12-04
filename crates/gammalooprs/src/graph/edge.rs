@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use eyre::Context;
+use feynkit_graph::symbols;
 use idenso::tensor::SymbolicTensor;
 use linnet::{
     half_edge::{
@@ -324,6 +325,15 @@ impl UVE for Edge {
 }
 
 impl Edge {
+    /// The numerator of the edge `edge`, owning its private indices; see
+    /// [`Vertex::scoped_num`](super::vertex::Vertex::scoped_num).
+    pub(crate) fn scoped_num(&self, edge: EdgeIndex) -> Result<SymbolicTensor<IndexedStructure>> {
+        Ok(self
+            .num
+            .value
+            .wrap_indices(symbols::edge_numerator_scope(edge), true)?)
+    }
+
     pub fn random_helicity(&self, model: &Model, seed: u64) -> Helicity {
         if let PossibleParticle::Particle(particle) = self.particle {
             particle.resolve(model).random_helicity(seed)

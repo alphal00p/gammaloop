@@ -3,6 +3,7 @@ use super::ExplicitIndexOccurrences;
 use crate::tensor::SymbolicTensor;
 use crate::tensor::inference::InterfaceInference;
 use crate::tensor::network::RenamedLeafPorts;
+use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::LibraryRep;
@@ -390,13 +391,17 @@ impl ExplicitIndexOccurrences {
         written
     }
 
-    /// Visit written slots, including those bound in a nested scope.
+    /// Visit written slots, including those bound in a nested scope. Scalar
+    /// metadata is opaque, but the operands of `spenso::dot` are written tensors.
     pub(in crate::tensor) fn visit_written_slots(
         value: AtomView<'_>,
         slots: &mut SlotMatcher,
         visit: &mut impl FnMut(Slot<LibraryRep, AbstractIndex>),
     ) {
-        if value.get_symbol().is_some_and(|symbol| symbol.is_scalar()) {
+        if value
+            .get_symbol()
+            .is_some_and(|symbol| SPENSO_TAG.is_scalar_metadata(symbol))
+        {
             return;
         }
         if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(value) {
@@ -460,6 +465,8 @@ impl ExplicitIndexOccurrences {
     }
 
     /// Rename explicit indices and carry proofs when rebuilding a leaf.
+    /// Only arguments which inference reads as indices are renamed, including
+    /// the tensor operands of `spenso::dot`; scalar metadata stays opaque.
     /// Collection additionally restricts the rewrite at unopened boundaries.
     pub(in crate::tensor) fn rename_index_arguments(
         value: AtomView<'_>,
@@ -472,13 +479,19 @@ impl ExplicitIndexOccurrences {
             || collection
                 .as_ref()
                 .is_some_and(|collection| collection.refused)
-            || value.get_symbol().is_some_and(|symbol| symbol.is_scalar())
+            || value
+                .get_symbol()
+                .is_some_and(|symbol| SPENSO_TAG.is_scalar_metadata(symbol))
         {
             return None;
         }
         if let Ok(mut slot) = slots.parse::<LibraryRep, AbstractIndex>(value) {
             slot.aind = *renaming.get(&slot.rep().base().slot(slot.aind()))?;
             return Some(slot.to_atom());
+        }
+        if slots.parse_representation::<LibraryRep>(value).is_ok() {
+            // A compact representation owns its dimension metadata, not indices.
+            return None;
         }
         let mut renaming = Cow::Borrowed(renaming);
         if let Some(collection) = &mut collection

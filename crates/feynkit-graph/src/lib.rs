@@ -63,6 +63,7 @@ pub fn momentum_symbol() -> symbolica::atom::Symbol {
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fmt::Write;
+use std::ptr;
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
@@ -72,7 +73,7 @@ use feynkit_model::{Model, ModelError, ModelFingerprint, Particle, ParticleId, V
 use idenso::cook::CookingError;
 use idenso::tensor::SymbolicTensor;
 use idenso::tensor::composition::TensorCompositionError;
-use idenso::tensor::inference::TensorInferenceError;
+use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
 use linnet::half_edge::builder::HedgeGraphBuilder;
 use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair, Orientation};
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike, SubSetOps};
@@ -81,14 +82,16 @@ use linnet::half_edge::{HedgeGraph, NodeIndex};
 use linnet::parser::DotGraph;
 use linnet::parser::set::DotGraphSet;
 use serde::{Deserialize, Serialize};
+use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::abstract_index::AbstractIndexError;
 use spenso::structure::partial::PartialStructure;
 #[cfg(test)]
 use spenso::structure::partial::PartialStructureExt;
 use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::SlotError;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::{Atom, AtomCore, AtomView, ZeroTestSettings};
 use symbolica::graph::Graph as CanonicalGraph;
+use symbolica::id::ConditionResult;
 use thiserror::Error;
 
 /// Stable vertex identifier in a [`FeynmanDiagram`].
@@ -184,6 +187,31 @@ impl DiagramVertex {
             numerator: SymbolicTensor::infer(Atom::one()).expect("literal one is scalar"),
         }
     }
+
+    /// The numerator of this vertex at `node`, with the contractions it closes
+    /// owned by [`symbols::vertex_numerator_scope`]. Every product of graph
+    /// numerator pieces multiplies these scoped fragments; the external
+    /// interface and the retained [`Self::numerator`] are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DiagramError::Tensor`] if the index occurrences of the
+    /// numerator are invalid.
+    pub fn scoped_numerator(
+        &self,
+        node: NodeIndex,
+    ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
+        if matches!(
+            self.numerator.expression().as_view(),
+            AtomView::Num(_) | AtomView::Var(_)
+        ) && self.numerator.explicit_indices()?.next().is_none()
+        {
+            return Ok(self.numerator.clone().finish_parts()?);
+        }
+        Ok(self
+            .numerator
+            .wrap_indices(symbols::vertex_numerator_scope(node), true)?)
+    }
 }
 
 /// Structural and symbolic information associated with an edge.
@@ -223,6 +251,30 @@ impl DiagramEdge {
         self.source_slot = source;
         self.target_slot = target;
         self
+    }
+
+    /// The numerator of this edge at `edge`, with the contractions it closes
+    /// owned by [`symbols::edge_numerator_scope`]; see
+    /// [`DiagramVertex::scoped_numerator`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DiagramError::Tensor`] if the index occurrences of the
+    /// numerator are invalid.
+    pub fn scoped_numerator(
+        &self,
+        edge: EdgeIndex,
+    ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
+        if matches!(
+            self.numerator.expression().as_view(),
+            AtomView::Num(_) | AtomView::Var(_)
+        ) && self.numerator.explicit_indices()?.next().is_none()
+        {
+            return Ok(self.numerator.clone().finish_parts()?);
+        }
+        Ok(self
+            .numerator
+            .wrap_indices(symbols::edge_numerator_scope(edge), true)?)
     }
 }
 
@@ -746,11 +798,31 @@ impl FeynmanDiagram {
         &self.overall_factor
     }
 
+    /// The product of the local vertex and edge numerator fragments, each
+    /// owning the contractions it closes; see [`DiagramVertex::scoped_numerator`].
     pub fn numerator(&self) -> &SymbolicTensor<PartialStructure> {
         &self.numerator
     }
 
     fn fragment_numerator(
+        graph: &HedgeGraph<DiagramEdge, DiagramVertex>,
+    ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
+        let fragments = graph
+            .iter_edges()
+            .map(|(_, edge, data)| data.data.scoped_numerator(edge))
+            .chain(
+                graph
+                    .iter_nodes()
+                    .map(|(node, _, vertex)| vertex.scoped_numerator(node)),
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(SymbolicTensor::multiply_many(&fragments)?)
+    }
+
+    /// The product of the fragments as retained, in their shared source frame.
+    /// Aggregates written before fragments owned their contractions use this
+    /// frame. Fragments closing the same private label have no such product.
+    fn unscoped_fragment_numerator(
         graph: &HedgeGraph<DiagramEdge, DiagramVertex>,
     ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
         Ok(SymbolicTensor::multiply_many(
@@ -761,15 +833,118 @@ impl FeynmanDiagram {
         )?)
     }
 
+    /// Whether `numerator` has the value of the fragment product `fragments`:
+    /// identically, or with matching interfaces and exactly cancelling scalar
+    /// coefficients of every tensor factor. Differently named private
+    /// contractions are distinct factors, and incompatible interfaces return
+    /// `Ok(false)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the tensor error if the operand occurrences are invalid or their
+    /// difference cannot be collected by tensor factor.
+    fn numerators_agree(
+        fragments: &SymbolicTensor<PartialStructure>,
+        numerator: &SymbolicTensor<PartialStructure>,
+    ) -> Result<bool, DiagramError> {
+        if ptr::eq(fragments, numerator) || fragments.same_value(numerator) {
+            return Ok(true);
+        }
+        if !InterfaceInference::additive_interfaces_match(
+            fragments.structure(),
+            numerator.structure(),
+        ) {
+            return Ok(false);
+        }
+        // Artifact validation must also accept exact polynomial identities
+        // in scalar coefficients. The conservative grouping proof leaves
+        // those inconclusive; collect tensor factors first, then use the
+        // existing exact-only scalar owner without expanding the numerator.
+        let difference = fragments.try_sub(numerator)?;
+        if difference.is_zero() {
+            return Ok(true);
+        }
+        let coefficients = difference.coefficient_list(TensorCollectFilter::<0>::Tensors)?;
+        let zero_settings = ZeroTestSettings::default()
+            .finite_field_samples(0)
+            .numerical_samples(0)
+            .exact_fallback(true);
+        Ok(coefficients.into_iter().all(|(tensor, coefficient)| {
+            tensor.is_zero()
+                || coefficient.is_zero()
+                || coefficient.is_scalar()
+                    && coefficient.expression().check_zero_with(&zero_settings)
+                        == ConditionResult::True
+        }))
+    }
+
     /// Replace local numerator fragments in the finalized index frame and
     /// rebuild their product. Fragment edits preserve topology and routing.
     pub fn with_numerator_fragments(
-        mut self,
+        self,
         vertices: impl IntoIterator<Item = (VertexId, SymbolicTensor<PartialStructure>)>,
         edges: impl IntoIterator<Item = (EdgeId, SymbolicTensor<PartialStructure>)>,
     ) -> Result<Self, DiagramError> {
+        self.replace_numerator_fragments(
+            vertices
+                .into_iter()
+                .map(|(vertex, numerator)| (vertex, numerator, None)),
+            edges
+                .into_iter()
+                .map(|(edge, numerator)| (edge, numerator, None)),
+        )
+    }
+
+    /// Replace local numerator fragments when the caller has already cached each
+    /// fragment's owner-scoped counterpart (see [`DiagramVertex::scoped_numerator`]
+    /// and [`DiagramEdge::scoped_numerator`]).
+    pub fn with_prescoped_numerator_fragments(
+        self,
+        vertices: impl IntoIterator<
+            Item = (
+                VertexId,
+                SymbolicTensor<PartialStructure>,
+                SymbolicTensor<PartialStructure>,
+            ),
+        >,
+        edges: impl IntoIterator<
+            Item = (
+                EdgeId,
+                SymbolicTensor<PartialStructure>,
+                SymbolicTensor<PartialStructure>,
+            ),
+        >,
+    ) -> Result<Self, DiagramError> {
+        self.replace_numerator_fragments(
+            vertices
+                .into_iter()
+                .map(|(vertex, numerator, scoped)| (vertex, numerator, Some(scoped))),
+            edges
+                .into_iter()
+                .map(|(edge, numerator, scoped)| (edge, numerator, Some(scoped))),
+        )
+    }
+
+    fn replace_numerator_fragments(
+        mut self,
+        vertices: impl IntoIterator<
+            Item = (
+                VertexId,
+                SymbolicTensor<PartialStructure>,
+                Option<SymbolicTensor<PartialStructure>>,
+            ),
+        >,
+        edges: impl IntoIterator<
+            Item = (
+                EdgeId,
+                SymbolicTensor<PartialStructure>,
+                Option<SymbolicTensor<PartialStructure>>,
+            ),
+        >,
+    ) -> Result<Self, DiagramError> {
         self.validation.take();
-        for (vertex, numerator) in vertices {
+        let mut scoped_vertices = vec![None; self.graph.n_nodes()];
+        for (vertex, numerator, scoped) in vertices {
             if vertex.0 >= self.graph.n_nodes() {
                 return Err(DiagramError::UnknownVertex {
                     vertex: vertex.0,
@@ -777,8 +952,10 @@ impl FeynmanDiagram {
                 });
             }
             self.graph[NodeIndex(vertex.0)].numerator = numerator;
+            scoped_vertices[vertex.0] = scoped;
         }
-        for (edge, numerator) in edges {
+        let mut scoped_edges = vec![None; self.graph.n_edges()];
+        for (edge, numerator, scoped) in edges {
             if edge.0 >= self.graph.n_edges() {
                 return Err(DiagramError::UnknownEdge {
                     edge: edge.0,
@@ -786,8 +963,24 @@ impl FeynmanDiagram {
                 });
             }
             self.graph[EdgeIndex(edge.0)].numerator = numerator;
+            scoped_edges[edge.0] = scoped;
         }
-        self.numerator = Self::fragment_numerator(&self.graph)?;
+        for (_, edge, data) in self.graph.iter_edges() {
+            if scoped_edges[edge.0].is_none() {
+                scoped_edges[edge.0] = Some(data.data.scoped_numerator(edge)?);
+            }
+        }
+        for (node, _, vertex) in self.graph.iter_nodes() {
+            if scoped_vertices[node.0].is_none() {
+                scoped_vertices[node.0] = Some(vertex.scoped_numerator(node)?);
+            }
+        }
+        self.numerator = SymbolicTensor::multiply_many(
+            scoped_edges
+                .iter()
+                .chain(&scoped_vertices)
+                .map(|entry| entry.as_ref().expect("every fragment slot is populated")),
+        )?;
         self.validate_with_fragment_numerator(Some(&self.numerator))?;
         Ok(self)
     }
@@ -2307,26 +2500,8 @@ impl FeynmanDiagram {
                 &reconstructed
             }
         };
-        if !fragment_numerator.same_value(&self.numerator) {
-            // Artifact validation must also accept exact polynomial identities
-            // in scalar coefficients. The conservative grouping proof leaves
-            // those inconclusive; collect tensor factors first, then use the
-            // existing exact-only scalar owner without expanding the numerator.
-            let difference = fragment_numerator.try_sub(&self.numerator)?;
-            let coefficients = difference
-                .coefficient_list(spenso::shadowing::TensorCollectFilter::<0>::Tensors)?;
-            let zero_settings = symbolica::atom::ZeroTestSettings::default()
-                .finite_field_samples(0)
-                .numerical_samples(0)
-                .exact_fallback(true);
-            if !coefficients.into_iter().all(|(tensor, coefficient)| {
-                tensor.is_zero()
-                    || coefficient.is_scalar()
-                        && coefficient.expression().check_zero_with(&zero_settings)
-                            == symbolica::id::ConditionResult::True
-            }) {
-                return Err(DiagramError::NumeratorFragmentMismatch);
-            }
+        if !Self::numerators_agree(fragment_numerator, &self.numerator)? {
+            return Err(DiagramError::NumeratorFragmentMismatch);
         }
         if self.routing_validation.get().is_none() {
             self.loop_momentum_basis.validate(self)?;
@@ -3253,7 +3428,15 @@ impl FeynmanDiagramBuilder {
     }
 
     /// Supply an explicit aggregate numerator. By default, the builder multiplies
-    /// the local vertex and edge fragments after finalizing their indices.
+    /// the local vertex and edge fragments after finalizing their indices, each
+    /// owning the contractions it closes; see [`DiagramVertex::scoped_numerator`].
+    ///
+    /// An explicit aggregate that agrees with that product is kept as supplied.
+    /// One that instead agrees with the product of the fragments as retained,
+    /// whose private contractions share one source frame as in artifacts
+    /// serialized before fragments owned them, is replaced by the scoped product
+    /// in its declared logical port order. Any other aggregate is kept as
+    /// supplied for [`FeynmanDiagram::validate`] to reject.
     pub fn numerator(mut self, numerator: SymbolicTensor<PartialStructure>) -> Self {
         self.numerator = Some(numerator);
         self
@@ -3430,6 +3613,7 @@ impl DiagramSourceMap {
 mod tests {
     use super::*;
     use feynkit_model::{ComplexValue, ParameterCard};
+    use idenso::representations::ColorFundamental;
     use idenso::tensor::SymbolicNetParse;
     use linnet::half_edge::subgraph::{InternalSubGraph, ModifySubSet};
     use spenso::network::parsing::ParseSettings as TensorParseSettings;
@@ -4294,11 +4478,32 @@ mod tests {
                 ParseSettings::default(),
             )
             .unwrap();
+            // The fragment, and an explicit aggregate, are each transported
+            // once. Either way, the aggregate is the fragment owning its
+            // contractions, as selected, validated and serialized.
+            let (vertex, fragment) = diagram.vertices().next().unwrap();
             assert_eq!(
-                NumeratorInterface::export(diagram.numerator()).0,
+                NumeratorInterface::export(&fragment.numerator).0,
                 expected,
                 "coefficient {coefficient}"
             );
+            assert!(
+                diagram
+                    .numerator()
+                    .same_value(&fragment.scoped_numerator(NodeIndex(vertex.0)).unwrap()),
+                "coefficient {coefficient}, explicit {explicit}"
+            );
+            diagram.validate().unwrap();
+            let graph = diagram.underlying();
+            assert!(
+                diagram
+                    .numerator_of(&graph.full_filter(), &graph.empty_subgraph())
+                    .unwrap()
+                    .same_value(diagram.numerator())
+            );
+            let restored =
+                FeynmanDiagram::from_dot(diagram.model_arc(), &diagram.to_dot().unwrap()).unwrap();
+            assert!(restored.numerator().same_value(diagram.numerator()));
         }
     }
 
@@ -5038,6 +5243,183 @@ mod tests {
             diagram.validate(),
             Err(DiagramError::NumeratorFragmentMismatch)
         ));
+    }
+
+    #[test]
+    fn imports_upgrade_unscoped_aggregates_and_reject_mismatches() {
+        let [x, y, mu] =
+            ["x", "y", "mu"].map(|name| Atom::var(symbol!(&format!("legacy_aggregate::{name}"))));
+        let slot = Minkowski {}.new_rep(4).to_symbolic([mu]);
+        // The vertex closes a private contraction of its incident momenta.
+        let contraction =
+            function!(symbols::momentum(), 1, &slot) * function!(symbols::momentum(), 2, &slot);
+        let factored = (&x + &y) * (&x - &y);
+        let diagram = one_loop()
+            .with_numerator(NumeratorInterface::admit(&factored * &contraction, None).unwrap())
+            .unwrap();
+        let scoped = diagram.serde_view();
+        let dot = diagram.to_dot().unwrap();
+        // Every export declares the aggregate's ports alongside its expression.
+        let source = |aggregate: Atom| {
+            let (expression, interface) =
+                NumeratorInterface::export(&NumeratorInterface::admit(aggregate, None).unwrap());
+            (
+                expression.to_canonical_string(),
+                interface.map(|interface| interface.canonical_ports()),
+            )
+        };
+        let declared = |interface: &Option<Vec<String>>| {
+            let ports = serde_json::to_string(interface.as_ref().unwrap()).unwrap();
+            format!(
+                "num_interface={}",
+                FeynmanDiagram::dot_string(&ports).unwrap()
+            )
+        };
+        // Serialize the diagram with a replacement graph-level aggregate. The
+        // graph attributes precede every fragment's own declaration.
+        let import = |(aggregate, interface): &(String, Option<Vec<String>>)| {
+            let mut data = diagram.serde_view();
+            data.numerator = aggregate.clone();
+            data.num_interface = interface.clone();
+            let replaced = dot
+                .replacen(
+                    &format!(
+                        "numerator={}",
+                        FeynmanDiagram::dot_string(&scoped.numerator).unwrap()
+                    ),
+                    &format!(
+                        "numerator={}",
+                        FeynmanDiagram::dot_string(aggregate).unwrap()
+                    ),
+                    1,
+                )
+                .replacen(&declared(&scoped.num_interface), &declared(interface), 1);
+            assert_ne!(replaced, dot);
+            [
+                FeynmanDiagram::from_json(
+                    diagram.model_arc(),
+                    &serde_json::to_string(&data).unwrap(),
+                ),
+                FeynmanDiagram::from_dot(diagram.model_arc(), &replaced),
+            ]
+        };
+        // An aggregate written with the fragment's own contraction label is the
+        // unscoped product, whether its scalar coefficient is factored or not.
+        for legacy in [&factored * &contraction, factored.expand() * &contraction] {
+            let legacy = source(legacy);
+            assert_ne!(legacy.0, scoped.numerator);
+            // A scalar aggregate declares its empty port list explicitly.
+            assert_eq!(legacy.1, Some(Vec::new()));
+            assert_eq!(legacy.1, scoped.num_interface);
+            for restored in import(&legacy) {
+                let restored = restored.unwrap();
+                restored.validate().unwrap();
+                assert!(restored.numerator().same_value(diagram.numerator()));
+                let graph = restored.underlying();
+                assert!(
+                    restored
+                        .numerator_of(&graph.full_filter(), &graph.empty_subgraph())
+                        .unwrap()
+                        .same_value(restored.numerator())
+                );
+            }
+        }
+        for mismatched in [
+            source((factored.expand() + Atom::one()) * &contraction),
+            source(function!(symbols::momentum(), 1, &slot)),
+        ] {
+            for restored in import(&mismatched) {
+                assert!(matches!(
+                    restored,
+                    Err(DiagramError::NumeratorFragmentMismatch)
+                ));
+            }
+        }
+
+        // Upgrading a legacy unscoped aggregate also permutes repeated
+        // same-oriented public ports in a non-self-dual representation without
+        // reusing the first matched source axis.
+        let fundamental = ColorFundamental {}.new_rep(3);
+        let port_a = fundamental.to_symbolic([Atom::num(11)]);
+        let port_b = fundamental.to_symbolic([Atom::num(12)]);
+        let [carrier_0, carrier_1, carrier_2] =
+            [0, 1, 2].map(|index| tensor_symbol!(&format!("legacy_aggregate::carrier_{index}")));
+        let base = one_loop();
+        let vertices = base.vertices().map(|(id, _)| id).collect::<Vec<_>>();
+        let fragment_0 = NumeratorInterface::admit(
+            &factored * function!(carrier_0, &port_a) * &contraction,
+            None,
+        )
+        .unwrap();
+        let fragment_1 = NumeratorInterface::admit(
+            function!(carrier_1, &port_a) * function!(carrier_2, &port_b),
+            None,
+        )
+        .unwrap();
+        let repeated = base
+            .with_numerator_fragments([(vertices[0], fragment_0), (vertices[1], fragment_1)], [])
+            .unwrap();
+        let repeated_scoped = repeated.serde_view();
+        let repeated_dot = repeated.to_dot().unwrap();
+        let reordered_ports = vec![
+            port_b.to_canonical_string(),
+            port_a.to_canonical_string(),
+            port_a.to_canonical_string(),
+        ];
+        assert_ne!(
+            repeated_scoped.num_interface.as_ref(),
+            Some(&reordered_ports)
+        );
+        for scalar in [factored.clone(), factored.expand()] {
+            let legacy_repeated = (scalar
+                * function!(carrier_0, &port_a)
+                * function!(carrier_1, &port_a)
+                * function!(carrier_2, &port_b)
+                * &contraction)
+                .to_canonical_string();
+            let mut repeated_json = repeated.serde_view();
+            repeated_json.numerator = legacy_repeated.clone();
+            repeated_json.num_interface = Some(reordered_ports.clone());
+            let repeated_dot_replaced = repeated_dot
+                .replacen(
+                    &format!(
+                        "numerator={}",
+                        FeynmanDiagram::dot_string(&repeated_scoped.numerator).unwrap()
+                    ),
+                    &format!(
+                        "numerator={}",
+                        FeynmanDiagram::dot_string(&legacy_repeated).unwrap()
+                    ),
+                    1,
+                )
+                .replacen(
+                    &declared(&repeated_scoped.num_interface),
+                    &declared(&Some(reordered_ports.clone())),
+                    1,
+                );
+            assert_ne!(repeated_dot_replaced, repeated_dot);
+            for restored in [
+                FeynmanDiagram::from_json(
+                    repeated.model_arc(),
+                    &serde_json::to_string(&repeated_json).unwrap(),
+                ),
+                FeynmanDiagram::from_dot(repeated.model_arc(), &repeated_dot_replaced),
+            ] {
+                let restored = restored.unwrap();
+                restored.validate().unwrap();
+                assert_eq!(
+                    NumeratorInterface::export(restored.numerator())
+                        .1
+                        .map(|interface| interface.canonical_ports()),
+                    Some(reordered_ports.clone())
+                );
+                assert!(
+                    restored
+                        .numerator()
+                        .same_value(&repeated.numerator().permuted(&[2, 0, 1]).unwrap())
+                );
+            }
+        }
     }
 
     #[test]

@@ -20,6 +20,8 @@ mod input;
 
 pub use input::{ExpressionParseError, parse_expression, parse_expression_in_scope};
 
+use linnet::half_edge::NodeIndex;
+use linnet::half_edge::involution::EdgeIndex;
 use spenso::network::tags;
 use spenso::network::tags::{COMPONENT_LABELS_SUBSCRIPT_TAG, SPENSO_TAG};
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
@@ -29,6 +31,7 @@ use symbolica_notation::{DisplayText, IndexDisplay, Notation, TextOverrides};
 
 use spenso::symbolica_init::SymbolicaInitLazy;
 use spenso::utils;
+use std::array;
 use std::sync::LazyLock;
 use symbolica::atom::{Atom, AtomView, Symbol};
 use symbolica::printer::PrintUserData;
@@ -202,6 +205,71 @@ pub fn hedge_index() -> Symbol {
         .expect("the canonical graph symbol has one notation");
         symbol
     });
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+/// Scope owning the private indices of the numerator of vertex `node`.
+///
+/// Vertex and edge numerators, the numerator prefactor and the projector are
+/// written independently, so equal names of the contractions they close are
+/// unrelated. Every product of these pieces first scopes the indices each
+/// piece closes to its owner; its external interface is unchanged:
+///
+/// ```
+/// use feynkit_graph::symbols;
+/// use idenso::tensor::SymbolicTensor;
+/// use linnet::half_edge::NodeIndex;
+/// use linnet::half_edge::involution::EdgeIndex;
+/// use spenso::structure::representation::{Minkowski, RepName};
+/// use symbolica::atom::Atom;
+/// use symbolica::function;
+///
+/// // Both pieces close a contraction on the same private name.
+/// let slot = Minkowski {}.new_rep(4).to_symbolic([Atom::num(7)]);
+/// let closed = SymbolicTensor::infer(
+///     function!(symbols::momentum(), 1, &slot) * function!(symbols::momentum(), 2, &slot),
+/// )?;
+/// assert!(closed.multiply(&closed).is_err());
+/// let vertex = closed.wrap_indices(symbols::vertex_numerator_scope(NodeIndex(3)), true)?;
+/// let edge = closed.wrap_indices(symbols::edge_numerator_scope(EdgeIndex(3)), true)?;
+/// assert!(vertex.multiply(&edge)?.is_scalar());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+const CACHED_FRAGMENT_SCOPES: usize = 64;
+
+pub fn vertex_numerator_scope(node: NodeIndex) -> Symbol {
+    static SYMBOLS: LazyLock<[Symbol; CACHED_FRAGMENT_SCOPES]> =
+        LazyLock::new(|| array::from_fn(|id| symbol!(&format!("gammalooprs::vertex_{id}"))));
+    SymbolicaInitLazy::new(&SYMBOLS)
+        .get(node.0)
+        .copied()
+        .unwrap_or_else(|| symbol!(&format!("gammalooprs::vertex_{}", node.0)))
+}
+
+/// Scope owning the private indices of the numerator of edge `edge`.
+/// See the example on [`vertex_numerator_scope`].
+pub fn edge_numerator_scope(edge: EdgeIndex) -> Symbol {
+    static SYMBOLS: LazyLock<[Symbol; CACHED_FRAGMENT_SCOPES]> =
+        LazyLock::new(|| array::from_fn(|id| symbol!(&format!("gammalooprs::edge_{id}"))));
+    SymbolicaInitLazy::new(&SYMBOLS)
+        .get(edge.0)
+        .copied()
+        .unwrap_or_else(|| symbol!(&format!("gammalooprs::edge_{}", edge.0)))
+}
+
+/// Scope owning the private indices of the diagram-wide numerator prefactor.
+/// See the example on [`vertex_numerator_scope`].
+pub fn numerator_prefactor_scope() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> =
+        LazyLock::new(|| symbol!("gammalooprs::global_prefactor_num"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+/// Scope owning the private indices of the external-state projector.
+/// See the example on [`vertex_numerator_scope`].
+pub fn projector_scope() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> =
+        LazyLock::new(|| symbol!("gammalooprs::global_prefactor_projector"));
     *SymbolicaInitLazy::new(&SYMBOL)
 }
 

@@ -9,7 +9,7 @@ use crate::{
     numerator::symbolica_ext::NumeratorAtomExt,
     utils::{GS, W_},
     uv::{
-        Integrands, UVgenerationSettings, UltravioletGraph,
+        Integrands, PrivateIndexOwner, UVgenerationSettings, UltravioletGraph,
         approx::{
             ForestNodeLike,
             direct_3d::{Direct3dCts, DirectResidueBranches},
@@ -230,7 +230,13 @@ impl<'a> FinalIntegrandBuilder<'a> {
             contract: AlgebraContraction::None,
             ..Default::default()
         })?;
-        let resnum = resnum.multiply(global_num)?;
+        // Its color dummies are private to the cograph numerator.
+        let resnum = PrivateIndexOwner::Numerator {
+            reduced: &reduced,
+            without: current.subgraph(),
+        }
+        .own(&resnum)?
+        .multiply(global_num)?;
         debug_tags!(#generation, #profile, #uv, #numerator, #dump;
             stage = "final_cograph_numerator_ready",
             graph = %graph.name,
@@ -322,7 +328,13 @@ impl<'a> FinalIntegrandBuilder<'a> {
             contract: AlgebraContraction::None,
             ..Default::default()
         })?;
-        let resnum = resnum.multiply(global_num)?;
+        // Its color dummies are private to the cograph numerator.
+        let resnum = PrivateIndexOwner::Numerator {
+            reduced: &reduced,
+            without: current.subgraph(),
+        }
+        .own(&resnum)?
+        .multiply(global_num)?;
         let localizer = self.localizer.with_independent_source_sum();
         debug_tags!(#generation, #profile, #uv, #numerator, #dump;
             stage = "final_cograph_numerator_ready",

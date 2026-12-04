@@ -72,7 +72,13 @@ anchor = "load_state_manifest(&save_path)?"
 # Reviewed 2026-11-30. Full state version 25 persists authoritative tensor
 # leaf and regional port metadata across saved payloads and requires
 # regeneration of version-24 and earlier states; standalone formats stay unchanged.
-digest = "335a0218f8733b5da0d850627b62031cb18dcbcc"
+# Reviewed 2026-12-02: version 26 keeps version 25's regional interfaces and raw
+# leaf ports and moves to tensor archive v3, which adds native composite tensor
+# dimensions and producer-scoped private indices in place of the retired
+# topology-local UV index; the architecture records regeneration of versions 20
+# to 25. The exact-version check still precedes model parsing, symbolic import
+# and process decoding, and the load and no-write save tests cover version 25.
+digest = "46fa6d74af8402be64c0242a96c64595f3e2f1a4"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -268,7 +274,13 @@ anchor = "pub fn generate("
 # Reviewed 2026-12-02: admitted numerator templates retain decoded source labels
 # for reuse during transport, and automatic external-state projectors are cached
 # in NumeratorCache; generation ownership and numerator semantics are unchanged.
-digest = "bc246aad8a692124b9dd95057981bd26a928885d"
+# Reviewed 2026-12-03: NumeratorCache retains each localized interaction and
+# propagator factor's owner-scoped counterpart alongside its unscoped carrier,
+# and NumeratorTemplate certifies rules without private contractions once at
+# template admission so batch diagram generation reuses or clones scoped
+# fragments without recomputing wrap_indices per diagram; generation ownership
+# and numerator semantics are unchanged.
+digest = "cb918d2216ba0bd4fe9e9cc8da7157167c6be3e6"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -355,7 +367,33 @@ anchor = "pub struct FeynmanDiagram {"
 # canonical port strings directly and graph ownership is unchanged.
 # No-impact attestation 2026-12-02: re-exported NumeratorSourceLabels alongside
 # NumeratorInterface for reusable template transport; graph ownership is unchanged.
-digest = "b8c0353a70862dd8c98a9ed971f7084268677e78"
+# Reviewed 2026-11-29: fragment products scope each vertex and edge fragment to
+# its owner through the shared feynkit_graph::symbols scopes before multiplying,
+# as GammaLoop's runtime graph does; the architecture records the scoped
+# aggregate, subgraph selections and serialized aggregates. Retained fragments,
+# validation and topology/routing ownership are unchanged.
+# Reviewed 2026-11-29: an explicit aggregate that agrees only with the unscoped
+# product of its retained fragments, as in earlier DOT/JSON artifacts, is built
+# as the scoped fragment product in its declared port order. Validation shares
+# the fragment-equivalence check and still rejects any other aggregate; the
+# architecture records this import upgrade.
+# No-impact attestation 2026-11-30: combining model-aware short-name parsing
+# with scoped fragment products only merges imports. Composite port dimensions
+# parse to native slots, and a compact regression keeps overlapping private
+# contractions of fragments, prefactor and projector apart through DOT and JSON.
+# Reviewed 2026-12-02: rebased onto always-declared admitted ports. Scoped
+# fragments, numerator_of and validation are unchanged; numerators_agree also
+# accepts zero-valued ranked differences when logical port orders are permuted,
+# and an upgraded aggregate permutes the scoped product's admitted axes into its
+# declared port order, consuming each matched source axis once when repeated
+# public ports are permuted, instead of re-admitting the payload. The upgrade
+# regression serializes each replacement aggregate with its own port declaration,
+# `[]` for scalars.
+# Reviewed 2026-12-03: with_prescoped_numerator_fragments shares fragment
+# replacement with with_numerator_fragments for batch producers that cache
+# owner-scoped fragments, and numerators_agree short-circuits identical
+# references; retained fragments, validation and graph ownership are unchanged.
+digest = "83a77986cc08e34d0c43e50accd859befb6b6c1b"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -526,7 +564,13 @@ anchor = "impl Graph {"
 # checks described in the UV note.
 # Reviewed 2026-11-28. Both UV entry points validate that the graph is bound
 # to the supplied model before constructing the same OS forest operators.
-digest = "68750df6334bbf81fdd23fe6bdbeb596c8106663"
+# Reviewed 2026-11-29: comparison fixtures use producer-scoped dummies in place of
+# the retired topology-local UV index; canonical comparison, OS dispatch and
+# forest ownership are unchanged.
+# No-impact attestation 2026-12-02: the merged test module imports both the
+# evaluator inlining policy and `function` for the producer-scoped fixtures;
+# production dispatch is unchanged.
+digest = "37a878694ef0b82d9bb786f493e5ec329e106fa8"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -541,12 +585,19 @@ end_anchor = "                coefficient = Atom::from(integrand_vakint).replace
 # before scalar-master evaluation, restoring their reversible native ports only
 # in a checked copy. Projection, dimensional algebra, Laurent depth and settings
 # remain owned by the same production sequence; no coefficient is replaced.
-digest = "3238983d67995d7d6aa6362ce24d527e4a8acabf"
+# Reviewed 2026-11-29: projected-numerator cleanup no longer takes a topology
+# order, and the cfg(test) angular observer uses the same fallible restoration;
+# tensor projection, native dimensional algebra and scalar evaluation keep their
+# order.
+# Reviewed 2026-12-02: each projected term is cleaned by
+# simplify_projected_tensor_numerator against the integrand as its retained
+# source, without a topology order; the phase ordering is unchanged.
+digest = "91545917258f5bc2d63fba4c22addf4eb7ea350c"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
 symbol = "gammalooprs::uv::approx::Integrated projected numerator interface"
-anchor = "    fn simplify_projected_numerator("
+anchor = "    fn simplify_projected_tensor_numerator("
 end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # Reviewed 2026-10-15: Typed projected-numerator restoration, branch-local residual
 # guards and dimension metadata own the bridge. Actual native ports and factorization
@@ -568,7 +619,20 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # owned dot operands restores the documented native-index export contract.
 # Scalar-private metadata, factorization, retained ports and UV phase ordering
 # are unchanged.
-digest = "f1687b3f2b4cbb12525aeab566799677f69c4674"
+# Reviewed 2026-11-29: restoration validates every Vakint dummy number before
+# renaming or allocating, then names backend dummies above every dummy in the
+# result, with projector indices following. The topology-local chart and its
+# local-zero spelling are retired; the UV note records the restoration and the
+# per-integration scoping of the completed coefficient.
+# Reviewed 2026-11-29: only literal integers are Vakint dummy numbers, so a
+# symbolic source index keeps its label in momenta and metrics even under an
+# integer assumption; the UV note's restoration contract is unchanged.
+# Reviewed 2026-12-02: the anchor follows the production
+# simplify_projected_tensor_numerator again, which now precedes a cfg(test)
+# raw-backend wrapper of the former name. Both restore backend dummies with the
+# fallible, topology-free numbering before the retained source tensor
+# materializes the projected numerator.
+digest = "321310e204f29b759044a2ac528b28d4d72aecd3"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -1042,7 +1106,13 @@ anchor = "pub struct CookSettings {"
 # The Idenso and syntax notes retain the broader AnyFunction behavior and the
 # existing checked component handoff. Callback and reversible-roundtrip controls
 # cover the new guards; source-filter semantics, not only tests, changed.
-digest = "befefdaafac25d8a8af319233a1a824a7e82212b"
+# Reviewed 2026-11-29: composite representation dimensions parse natively, so the
+# dimension test asserts the native Expr slot of uncooked input. Explicit reversible
+# dimension cooking, its portable subset and dimension_payload are unchanged.
+# No-impact attestation 2026-12-02: merging tag-aware portable dimension names
+# leaves native composite slot dimensions uncooked under index cooking; only
+# explicit dimension cooking encodes them.
+digest = "656126e8d390fd4f097c20862045b3f2096a2ca5"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/mod.rs"
@@ -1103,7 +1173,18 @@ end_anchor = "    /// Scope explicit indices"
 # publication precondition and result-history transport; its anchors are retained.
 # The note now requires published input before mapping and distinguishes unchanged
 # payload, interface and oriented history when retaining completed reductions.
-digest = "589829c820dabcb08db960d7ef8bffd90754f63c"
+# Reviewed 2026-11-29: one private mapper transports dimensions through payload,
+# ports and history. Native composite sources are presented and read natively, so
+# identity maps keep them, and with_lorentz_dimension applies its Dimension itself.
+# Encoded and atomic sources keep their portable re-encoding; the Idenso note
+# records native composite dimensions.
+# Reviewed 2026-12-03: the private mapper preserves nominal zero ports, keeps
+# admitted-expression transport, branch-aware oriented-history validation and
+# unchanged-carrier reuse, and rebuilds regional boundaries from retained leaf
+# and oriented-square facts when an asymmetric dual or bispinor dimension change
+# invalidates prior pairings; native composite sources stay native and
+# with_lorentz_dimension applies its Dimension directly.
+digest = "0e797a77529907a3e9c7124e25dc4a4413900f4f"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"

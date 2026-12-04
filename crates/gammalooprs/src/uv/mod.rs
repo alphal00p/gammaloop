@@ -34,6 +34,7 @@ use symbolica::{
 };
 
 use linnet::half_edge::involution::HedgePair;
+use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 
 // use vakint::{EvaluationOrder, LoopNormalizationFactor, Vakint, VakintSettings};
 
@@ -50,6 +51,50 @@ pub(crate) fn spenso_lor(
 #[cfg(test)]
 pub(crate) fn spenso_lor_atom(tag: i32, ind: impl Into<Aind>, dim: impl Into<Dimension>) -> Atom {
     spenso_lor(tag, ind, dim).to_symbolic(None).unwrap()
+}
+
+/// A UV producer whose output is multiplied with other pieces of the graph.
+///
+/// Each factor of a forest term derives from a disjoint piece of the graph and
+/// is reduced on its own, so dummies allocated by separate reductions coincide.
+/// Naming the producer of each factor keeps its private contractions apart.
+/// The scope is fixed by the subgraphs, so equal inputs give equal outputs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PrivateIndexOwner<'a> {
+    /// The numerator of `reduced`, without the numerator of `without`.
+    Numerator {
+        reduced: &'a SuBitGraph,
+        without: &'a SuBitGraph,
+    },
+    /// The analytic integration of `current`, with `given` contracted.
+    Integration {
+        current: &'a SuBitGraph,
+        given: &'a SuBitGraph,
+    },
+}
+
+impl PrivateIndexOwner<'_> {
+    /// The scope symbol naming this producer.
+    fn scope(self) -> Symbol {
+        let (producer, first, second) = match self {
+            Self::Numerator { reduced, without } => ("numerator", reduced, without),
+            Self::Integration { current, given } => ("integration", current, given),
+        };
+        symbol!(&format!(
+            "gammalooprs::uv_{producer}_{}_{}",
+            first.string_label(),
+            second.string_label()
+        ))
+    }
+
+    /// `tensor` with the contractions it closes owned by this producer. Its
+    /// external interface is unchanged.
+    pub(crate) fn own(
+        self,
+        tensor: &SymbolicTensor<IndexedStructure>,
+    ) -> Result<SymbolicTensor<IndexedStructure>> {
+        Ok(tensor.wrap_indices(self.scope(), true)?)
+    }
 }
 
 /// Cut-indexed factorized integrands. UV markers and final tensor replacements

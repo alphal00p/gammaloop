@@ -576,7 +576,52 @@ impl FeynmanDiagramBuilder {
             |(_, data)| Ok(*data),
         )?;
         let numerator = match &self.numerator {
-            Some(numerator) => translate_tensor(numerator)?,
+            Some(numerator) => {
+                let translated = translate_tensor(numerator)?;
+                let scoped = FeynmanDiagram::fragment_numerator(&graph)?;
+                // Aggregates that cannot be compared, or that differ, are kept
+                // as supplied for validation to reject.
+                let agrees = |fragments: &SymbolicTensor<PartialStructure>| {
+                    matches!(
+                        FeynmanDiagram::numerators_agree(fragments, &translated),
+                        Ok(true)
+                    )
+                };
+                if !agrees(&scoped)
+                    && FeynmanDiagram::unscoped_fragment_numerator(&graph)
+                        .is_ok_and(|unscoped| agrees(&unscoped))
+                {
+                    // The aggregate shares the source frame of the fragments, as
+                    // serialized before fragments owned their contractions.
+                    // Publish their scoped product in its declared port order,
+                    // permuting its admitted axes instead of re-admitting it.
+                    let slots = translated.structure().logical_slots();
+                    let order = scoped.structure().logical_slots();
+                    if order == slots {
+                        scoped
+                    } else {
+                        let mut used = vec![false; order.len()];
+                        let axes = slots
+                            .iter()
+                            .map(|slot| {
+                                order
+                                    .iter()
+                                    .enumerate()
+                                    .find(|(index, candidate)| !used[*index] && *candidate == slot)
+                                    .map(|(index, _)| {
+                                        used[index] = true;
+                                        index
+                                    })
+                            })
+                            .collect::<Option<Vec<_>>>()
+                            .filter(|axes| axes.len() == order.len())
+                            .ok_or(DiagramError::NumeratorFragmentMismatch)?;
+                        scoped.permuted(&axes)?
+                    }
+                } else {
+                    translated
+                }
+            }
             None => FeynmanDiagram::fragment_numerator(&graph)?,
         };
         let mut diagram = FeynmanDiagram {

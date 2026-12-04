@@ -111,7 +111,7 @@ impl Kinematics {
         })
     }
 
-    /// Start with no assumptions in a symbolic or nonnegative integer dimension.
+    /// Start with no assumptions in a symbolic, composite or nonnegative integer dimension.
     ///
     /// Use a symbol such as `D` during dimensional regularization, then
     /// substitute `D = 4 - 2 eps` in the contracted result with Symbolica.
@@ -790,6 +790,14 @@ mod tests {
         assert_eq!(kin.scalar_product(&p, &p).unwrap(), Atom::num(7));
         let four_dimensional = Kinematics::new().scalar_product(&p, &p).unwrap();
         assert_eq!(kin.apply(&four_dimensional), four_dimensional);
-        assert!(Kinematics::in_dimension(&parse!("4-2*eps")).is_err());
+        // A composite algebraic dimension is a dimension of its own, which does
+        // not mix with four dimensions either; a function is no dimension.
+        let regulated = Kinematics::in_dimension(&parse!("4-2*eps"))
+            .unwrap()
+            .with_mass_squared(&p, Atom::num(7))
+            .unwrap();
+        assert_eq!(regulated.scalar_product(&p, &p).unwrap(), Atom::num(7));
+        assert_eq!(regulated.apply(&four_dimensional), four_dimensional);
+        assert!(Kinematics::in_dimension(&parse!("dimension_function(D)")).is_err());
     }
 }

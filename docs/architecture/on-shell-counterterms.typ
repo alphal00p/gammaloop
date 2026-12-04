@@ -192,7 +192,13 @@ vacuum mass prescription. First complete both on-shell branches, including the
 projectors. Then apply $U_1$ to those complete expressions. Matrix products are
 ordered: the left projector contracts the outgoing open spinor index with a
 fresh internal spinor index. A commuting scalar product of gamma symbols is
-not an implementation of this operation.
+not an implementation of this operation. Each insertion allocates that spinor
+index and the Lorentz index of $slash(v)$ afresh, and the producer of the
+component's numerator owns the dummies of its own color simplification, so the
+branches of disjoint components never share a private contraction when their
+product forms. The local-4D operation leaves the names it receives unchanged
+in both its U and O branches; the direct 3D preparation also owns its branches
+with its numerator.
 
 For a completed child expression $X$, the recursive operation creates
 $C_gamma[X]=-T_("OS"),gamma[X]$. This is the existing single subtraction sign.

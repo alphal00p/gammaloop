@@ -104,8 +104,18 @@ impl ForestOracle {
             .expect("physical source dimension conversion preserves its interface")
             .color_simplify()
             .expect("the physical source color algebra is supported")
-            .get_single_atom()
-            .expect("the physical source is one factorized graph numerator");
+            .state
+            .expr;
+        // Name the private contractions as `grow_factor` does. Open spinor
+        // certificates do not rename closed indices, so a reference spelled
+        // differently could not cancel its production counterpart exactly.
+        let numerator = PrivateIndexOwner::Numerator {
+            reduced: &reduced,
+            without: given.subgraph(),
+        }
+        .own(&numerator)
+        .expect("an admitted source numerator owns its private contractions");
+        let numerator = NumeratorInterface::export(&numerator).0;
         self.route(
             &(numerator / self.graph.denominator(&reduced, &self.graph.model, |_| 1)),
             node,

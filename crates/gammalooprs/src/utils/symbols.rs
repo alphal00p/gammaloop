@@ -168,7 +168,6 @@ pub struct GammaloopSymbols {
     pub linearize: Symbol,
     pub loop_mom: Symbol,
     pub edgeid: Symbol,
-    pub uvaind: Symbol,
     pub edgeaind: Symbol,
     pub dummyaind: Symbol,
     pub hedgeaind: Symbol,
@@ -581,15 +580,6 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     ),
 
     localizing_integrand: symbol!("int_loc"),
-    uvaind: { let symbol = symbol!(
-        "uvind",
-        print = spenso::network::tags::tensor_print,
-        tags = [SPENSO_TAG.index.clone()]
-    );
-        Notation { index_label: Some(IndexDisplay::symbol("u").expect("the canonical index label is valid")), ..Notation::default() }
-            .register(symbol).expect("the canonical index symbol has one notation");
-        symbol
-    },
     edgeaind: feynkit_graph::symbols::edge_index(),
     vertexaind: feynkit_graph::symbols::vertex_index(),
     dummyaind: { let symbol = symbol!(

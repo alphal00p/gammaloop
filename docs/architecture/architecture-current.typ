@@ -412,7 +412,17 @@ retain `SymbolicTensor<PartialStructure>`, as do the generator's localized
 factor caches and prepared grouping values. Diagram fragment products use
 `SymbolicTensor::multiply_many`: consecutive named interfaces share a metadata
 merge with canonical free-axis order, while positional factors use the existing
-tensor multiplication operation. Live typed reconstruction retains logical ports,
+tensor multiplication operation. Fragments are written independently, so each
+vertex and edge fragment first scopes the contractions it closes to its owner,
+and the numerator prefactor and projector do the same wherever they multiply a
+graph numerator. `feynkit_graph::symbols` owns these scopes, which GammaLoop's
+runtime fragments and `GlobalPrefactor` reuse; aggregate numerators, subgraph
+selections in Rust and Python, serialized aggregates and runtime numerators
+therefore name the same private contractions. Retained fragments keep their
+contractions as written. An explicit aggregate that agrees only with the
+product of the fragments as written, as in artifacts serialized before this
+scoping, is replaced by the scoped product when the diagram is built; any
+other disagreement still fails validation. Live typed reconstruction retains logical ports,
 including those of ranked zero, and scoped index history. JSON/DOT serialization
 retains the expression and logical ports. Grouping samples which still carry
 color ports retain tensors; only completed scalar components and ratios are
@@ -1651,7 +1661,8 @@ performance-heavy data.
 
 Runtime graph fragments and retained numerator definitions encode the symbolic
 expression, its logical indexed interface, and its index history. This preserves
-axis order and the rank of a zero tensor. The same format covers the global
+axis order and the rank of a zero tensor, native composite slot dimensions and
+the producer scopes of private contractions. The same format covers the global
 numerator and projector. Runtime numerators require fully resolved ports.
 On load, the tensor decoder remaps symbols, checks the stored metadata for
 consistency, and restores the saved regional interfaces and raw leaf ports
@@ -1667,11 +1678,16 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 25` currently).
-- Version 25 stores authoritative regional interfaces and raw leaf ports in
-  Idenso tensor archive v2. The manifest check rejects full states through
-  version 24 before model parsing, Symbolica import or process decoding.
-  Regenerate those states from their source recipes.
+- State format is versioned with `state_manifest.toml` (`version = 26` currently).
+- Version 26 keeps the version-25 tensor proofs and stores native composite
+  tensor dimensions, such as `Nc^2-1`, and producer-scoped private indices in
+  place of the retired topology-local UV index family, in Idenso tensor archive
+  v3. The manifest check rejects full states through version 25 before model
+  parsing, Symbolica import or process decoding. Regenerate those states from
+  their source recipes.
+- Version 25 stored authoritative regional interfaces and raw leaf ports in
+  Idenso tensor archive v2, with encoded composite dimensions and unscoped
+  private indices.
 - Version 24 stores the full physical cut inventory, ordered CFF/LTD
   representation payloads and generated fixed OS frames together. Graphs carry
   a structural fingerprint and rebind to the state’s `model.json` on load. Cross sections select cuts from the full inventory on each

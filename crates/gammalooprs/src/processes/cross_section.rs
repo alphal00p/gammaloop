@@ -1653,7 +1653,7 @@ impl CrossSectionGraph {
             }
         }
 
-        self.graph.polarizations = self.graph.global_prefactor.polarizations();
+        self.graph.polarizations = self.graph.global_prefactor.polarizations()?;
         self.graph.param_builder = ParamBuilder::new(
             &self.graph,
             model,

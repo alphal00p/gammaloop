@@ -726,7 +726,7 @@ impl Graph {
             .to_routing(diagram.underlying())
             .into();
         let global_prefactor = initial_data.global_prefactor;
-        let polarizations = global_prefactor.polarizations();
+        let polarizations = global_prefactor.polarizations()?;
         let param_builder = ParamBuilder::new(
             &(&polarizations, &graph),
             model,
@@ -797,6 +797,9 @@ impl Graph {
         )?;
         let runtime = result.numerator(&result.full_filter(), &result.empty_subgraph())?;
         let runtime = runtime.state.expr;
+        // Diagram validation already certified the stored numerator against its
+        // fragments, which FeynKit scopes under the same private-index owners as
+        // the runtime numerator.
         let source = diagram.numerator().clone().try_into_indexed()?;
         if !runtime.same_value(&source) {
             // Keep graph numerators factorized, including at this validation
@@ -880,7 +883,7 @@ impl Graph {
         debug!("Initial state cut: {}", graph.dot(&initial_state_cut.left));
         debug_assert!(!initial_data.add_polarizations);
         let global_prefactor = initial_data.global_prefactor;
-        let polarizations = global_prefactor.polarizations();
+        let polarizations = global_prefactor.polarizations()?;
         let loop_momentum_basis = Self::materialize_explicit_loop_momentum_basis(
             &graph,
             &cut_result.full_cut,
@@ -929,7 +932,7 @@ impl Graph {
         let mut g = Graph {
             model: Arc::clone(model),
             overall_factor: initial_data.overall_factor,
-            polarizations: global_prefactor.polarizations(),
+            polarizations,
             global_prefactor,
             tree_edges,
             name: initial_data.name,
@@ -990,8 +993,7 @@ impl Graph {
             .numerator(&self.full_filter(), &self.empty_subgraph())?
             .state
             .expr
-            .multiply(self.global_prefactor.num.clone())?
-            .multiply(self.global_prefactor.projector.clone())?;
+            .multiply(self.global_prefactor.scoped_product()?)?;
         if full_num.is_zero() {
             return Ok(());
         }

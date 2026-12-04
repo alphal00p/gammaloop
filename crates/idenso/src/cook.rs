@@ -1075,7 +1075,8 @@ mod tests {
     use crate::{Cookable, coad, test_support};
     use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
-    use spenso::structure::partial::PartialStructure;
+    use spenso::structure::dimension::Dimension;
+    use spenso::structure::partial::{PartialStructure, PartialStructureExt};
     use spenso::structure::representation::{Minkowski, RepName};
     use spenso::structure::slot::{IsAbstractSlot, ParseableAind};
     use spenso::tensor_symbol;
@@ -1511,7 +1512,21 @@ mod tests {
         let indices = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let dimensions = indices.clone().with_representation_payloads(true, true);
         let cooked = dimensions.try_cook(source.as_view()).unwrap();
-        assert!(SymbolicTensor::infer(indices.cook(source.as_view())).is_err());
+        // Composite dimensions are native slot dimensions; only dimension
+        // cooking replaces them with portable atomic symbols.
+        let native = SymbolicTensor::infer(indices.cook(source.as_view()))
+            .expect("composite dimensions parse natively");
+        let adjoint = Dimension::try_from(parse!("spenso::Nc^2-1").as_view()).unwrap();
+        assert!(matches!(adjoint, Dimension::Expr(_)));
+        assert_eq!(
+            native
+                .structure()
+                .logical_slots()
+                .iter()
+                .map(|slot| slot.rep().dim)
+                .collect::<Vec<_>>(),
+            [adjoint]
+        );
         SymbolicTensor::infer(cooked.clone())
             .expect("cooked dimensions with declared scalar metadata");
         assert_eq!(dimensions.uncook(cooked.as_view()), source);

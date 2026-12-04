@@ -392,9 +392,13 @@ impl Amplitude {
         if !diagram.cuts().is_empty() {
             return Err(AmplitudeError::SewnDiagram(diagram.name().to_owned()));
         }
+        // The prefactor is written independently of the numerator fragments.
+        let prefactor = diagram
+            .numerator_prefactor()
+            .wrap_indices(symbols::numerator_prefactor_scope(), true)?;
         let numerator = diagram
             .numerator()
-            .multiply(diagram.numerator_prefactor())?
+            .multiply(&prefactor)?
             .with_lorentz_dimension(options.dimension)?;
         let ports = numerator
             .structure()
