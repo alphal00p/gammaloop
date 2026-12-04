@@ -69,7 +69,8 @@ use symbolica::atom::representation::FunView;
 use symbolica::coefficient::CoefficientView;
 use symbolica::evaluate::Slot::{Const, Out, Param, Temp};
 use symbolica::evaluate::{
-    ExportedInstructions, InliningPolicy, Instruction, JITCompiledEvaluator,
+    ComplexEvaluatorSettings, ExportedInstructions, InliningPolicy, Instruction,
+    JITCompiledEvaluator,
 };
 use symbolica::get_symbol;
 use symbolica::{
@@ -2921,8 +2922,7 @@ impl EvaluatorStack {
             numerator_definitions,
             settings,
             alias_symbol,
-            // Symbolica's hyperdual vectorizer requires inlined function bodies.
-            if dual_shape.is_some() || settings.inline_numerator_functions {
+            if settings.inline_numerator_functions {
                 InliningPolicy::Always
             } else {
                 InliningPolicy::Never
@@ -3501,13 +3501,27 @@ impl GenericEvaluator {
             .flat_map(|p| p.params.clone())
             .collect();
 
-        Self::new_from_raw_params(
+        let dual_dim = dual_shape.as_ref().map_or(1, Vec::len);
+        let real_params = builder.pairs.real_param_indices(
+            dual_dim,
+            params.len(),
+            builder.values.first().map(Vec::as_slice),
+        );
+        let dual_config = dual_shape.map(|shape| {
+            let zero_components = builder
+                .pairs
+                .constant_dual_zero_components(shape.len(), params.len());
+            (shape, zero_components)
+        });
+
+        Self::new_from_raw_params_impl(
             atoms,
             &params,
             &builder.fn_map,
             builder.reps.clone(),
             optimization_settings,
-            dual_shape.map(|shape| (shape, Vec::new())),
+            dual_config,
+            &real_params,
             settings,
         )
     }
@@ -3516,9 +3530,32 @@ impl GenericEvaluator {
         atoms: I,
         params: &[Atom],
         fn_map: &FunctionMap,
+        fn_map_entries: Vec<FnMapEntry>,
+        optimization_settings: OptimizationSettings,
+        dual_config: Option<EvaluatorDualConfig>,
+        settings: &EvaluatorSettings,
+    ) -> Result<Self> {
+        Self::new_from_raw_params_impl(
+            atoms,
+            params,
+            fn_map,
+            fn_map_entries,
+            optimization_settings,
+            dual_config,
+            &[],
+            settings,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_from_raw_params_impl<I: IntoIterator<Item: Into<AliasedAtom>>>(
+        atoms: I,
+        params: &[Atom],
+        fn_map: &FunctionMap,
         mut fn_map_entries: Vec<FnMapEntry>,
         optimization_settings: OptimizationSettings,
         dual_config: Option<EvaluatorDualConfig>,
+        real_params: &[usize],
         settings: &EvaluatorSettings,
     ) -> Result<Self> {
         // Known-zero seed components belong to the compiled program. Supplying
@@ -3780,6 +3817,16 @@ impl GenericEvaluator {
             tree = tree
                 .vectorize(&dualizer)
                 .map_err(|error| eyre!("Failed to vectorize evaluator: {error}"))?;
+        }
+        if !real_params.is_empty() {
+            // Physical integrands only take sqrt of non-negative real invariants
+            // (on-shell energies sqrt(k^2 + m^2) and positive constants), while
+            // log/powf/custom functions stay conservative.
+            tree.set_real_params(
+                real_params,
+                ComplexEvaluatorSettings::new(true, false, false, false),
+            )
+            .map_err(|error| eyre!("Failed to set real parameters on evaluator: {error}"))?;
         }
 
         let rational = tree.clone();
@@ -4887,8 +4934,8 @@ mod tests {
             );
             assert_eq!(inline_arbitrary.im, zero);
         }
-        // The same production entry point keeps function bodies inlined for the
-        // hyperdual backend, which cannot vectorize retained sub-evaluators.
+        // The same production entry point retains shared sub-evaluators for the
+        // hyperdual backend when `inline_numerator_functions = false`.
         let (mut dual, _) = EvaluatorStack::new_explicit_sum_with_timings(
             &[source],
             &builder,
@@ -4905,10 +4952,11 @@ mod tests {
             dual.single_parametric
                 .fn_map_entries
                 .iter()
-                .all(|entry| entry.inlining == InliningPolicy::Always)
+                .any(|entry| entry.inlining == InliningPolicy::Never)
         );
         assert!(
-            dual.single_parametric
+            !dual
+                .single_parametric
                 .f64_eager
                 .export_instructions()
                 .sub_evaluators
@@ -4925,6 +4973,114 @@ mod tests {
             .sum();
         assert!((actual.values[0].re.0 - expected).abs() < 1e-12);
         assert!((actual.values[1].re.0 - derivative).abs() < 1e-12);
+    }
+
+    #[test]
+    fn builder_marks_real_params_and_constant_dual_zeros_without_touching_complex_groups() {
+        let mut builder = ParamBuilder::<f64>::new_empty();
+        let m_real = symbol!("builder_real_test::m_real").to_atom();
+        let g_complex = symbol!("builder_real_test::g_complex").to_atom();
+        let k_loop = symbol!("builder_real_test::k_loop").to_atom();
+        let pol = symbol!("builder_real_test::pol").to_atom();
+        let extra = symbol!("builder_real_test::extra").to_atom();
+
+        builder.pairs.model_parameters = [m_real.clone(), g_complex.clone()].into_iter().collect();
+        builder.pairs.polarizations = [pol.clone()].into_iter().collect();
+        builder.pairs.loop_moms_spatial = [k_loop.clone()].into_iter().collect();
+        builder.pairs.additional_params = [extra.clone()].into_iter().collect();
+        let param_count = builder.pairs.update_ranges();
+        builder.values = vec![vec![
+            Complex::new(F(4.7), F(0.0)),
+            Complex::new(F(0.0), F(1.2)),
+            Complex::new(F(0.5), F(-0.5)),
+            Complex::new(F(1.3), F(0.0)),
+            Complex::new(F(0.2), F(0.8)),
+        ]];
+
+        let m_idx = builder.pairs.model_parameters.value_range.start;
+        let g_idx = m_idx + 1;
+        let pol_idx = builder.pairs.polarizations.value_range.start;
+        let k_idx = builder.pairs.loop_moms_spatial.value_range.start;
+        let extra_idx = builder.pairs.additional_params.value_range.start;
+
+        let zeros = builder.pairs.constant_dual_zero_components(2, param_count);
+        assert!(zeros.contains(&(m_idx, 1)));
+        assert!(zeros.contains(&(g_idx, 1)));
+        assert!(zeros.contains(&(pol_idx, 1)));
+        assert!(!zeros.contains(&(k_idx, 1)));
+        assert!(!zeros.contains(&(extra_idx, 1)));
+
+        let reals_scalar = builder.pairs.real_param_indices(
+            1,
+            param_count,
+            builder.values.first().map(Vec::as_slice),
+        );
+        assert!(reals_scalar.contains(&m_idx));
+        assert!(reals_scalar.contains(&k_idx));
+        assert!(!reals_scalar.contains(&g_idx));
+        assert!(!reals_scalar.contains(&pol_idx));
+        assert!(!reals_scalar.contains(&extra_idx));
+
+        let reals_dual = builder.pairs.real_param_indices(
+            2,
+            param_count,
+            builder.values.first().map(Vec::as_slice),
+        );
+        assert!(reals_dual.contains(&(m_idx * 2)));
+        assert!(reals_dual.contains(&(m_idx * 2 + 1)));
+        assert!(reals_dual.contains(&(k_idx * 2)));
+        assert!(reals_dual.contains(&(k_idx * 2 + 1)));
+        assert!(!reals_dual.contains(&(g_idx * 2)));
+        assert!(reals_dual.contains(&(g_idx * 2 + 1)));
+        assert!(!reals_dual.contains(&(pol_idx * 2)));
+        assert!(!reals_dual.contains(&(extra_idx * 2)));
+
+        let expr = (m_real.pow(2) + k_loop.pow(2)).pow((1, 2)) * &g_complex * &pol + &extra;
+        let mut ev = GenericEvaluator::new_from_builder(
+            [expr],
+            &builder,
+            Some(crate::utils::hyperdual_utils::simple_n_deriv_shape(1)),
+            OptimizationSettings::default(),
+            &EvaluatorSettings::default(),
+        )
+        .unwrap();
+
+        let exported = ev.f64_eager.export_instructions();
+        assert!(
+            exported.instructions.iter().any(|instr| matches!(
+                instr,
+                Instruction::Fun(_, call, true) if call.0 == Symbol::SQRT
+            )),
+            "expected sqrt(m_real^2 + k_loop^2) to be marked real"
+        );
+
+        let m = 4.7_f64;
+        let k = 1.3_f64;
+        let g = Complex::new(F(0.0), F(1.2));
+        let p = Complex::new(F(0.5), F(-0.5));
+        let e = Complex::new(F(0.2), F(0.8));
+        let de = Complex::new(F(0.3), F(-0.4));
+        let mut inputs = vec![Complex::new(F(0.0), F(0.0)); param_count * 2];
+        inputs[m_idx * 2] = Complex::new_re(F(m));
+        inputs[g_idx * 2] = g;
+        inputs[pol_idx * 2] = p;
+        inputs[k_idx * 2] = Complex::new_re(F(k));
+        inputs[k_idx * 2 + 1] = Complex::new_re(F(1.0));
+        inputs[extra_idx * 2] = e;
+        inputs[extra_idx * 2 + 1] = de;
+
+        let out = <f64 as GenericEvaluatorFloat>::get_evaluator(&mut ev)(&inputs);
+        let [DualOrNot::Dual(out)] = out.as_slice() else {
+            panic!("expected dual output");
+        };
+        let energy = (m * m + k * k).sqrt();
+        let d_energy = k / energy;
+        let expected_val = Complex::new_re(F(energy)) * g * p + e;
+        let expected_deriv = Complex::new_re(F(d_energy)) * g * p + de;
+        assert!((out.values[0].re.0 - expected_val.re.0).abs() < 1e-12);
+        assert!((out.values[0].im.0 - expected_val.im.0).abs() < 1e-12);
+        assert!((out.values[1].re.0 - expected_deriv.re.0).abs() < 1e-12);
+        assert!((out.values[1].im.0 - expected_deriv.im.0).abs() < 1e-12);
     }
 
     #[test]
