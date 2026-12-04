@@ -7,6 +7,21 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+=== Fixed
+
+- The default Dirac scheme no longer moves `gamma5` through gammas of symbolic or
+  unknown Lorentz dimension to cancel a pair of `gamma5` in a trace, which applied
+  the naive anticommuting prescription without being asked. The pair is reduced
+  only when one of the two arcs between the `gamma5` holds four-dimensional gammas
+  alone; otherwise the trace stays unevaluated.
+
+=== Added
+
+- `GammaScheme` selects the dimensional scheme of `gamma5` through
+  `GammaSimplifySettings::scheme` or `with_scheme`. The default is
+  `GammaScheme::FourDimensional`; `GammaScheme::AnticommutingGamma5Pairs` restores
+  the previous result for traces with an even number of `gamma5`.
+
 == #link("https://github.com/alphal00p/spenso/compare/idenso-v0.2.4...idenso-v0.2.5")[0.2.5] - 2026-01-08
 
 === Fixed
