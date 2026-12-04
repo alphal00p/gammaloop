@@ -50,6 +50,7 @@ use vakint::{
 };
 
 use crate::utils::GS;
+use crate::uv::delta_store::VALUE_NEUTRAL_RUSTRED_CONTROLS;
 use crate::uv::{UVgenerationSettings, approx::integrated::Integrated};
 
 use super::RootClosure;
@@ -690,9 +691,16 @@ pub fn is_diagnostic_value(name: &str, value: &str) -> bool {
 /// The environment part of [`validate_environment`] (design §2.6): every
 /// variable of the table at an accepted value, and no diagnostic switch
 /// ([`is_diagnostic_switch`]) outside the table set; else an error naming it.
+/// RustRed's value-neutral resource and progress controls
+/// ([`VALUE_NEUTRAL_RUSTRED_CONTROLS`]: `RUSTRED_REPLAY_*` names contain the
+/// word `REPLAY`) are not refused by name; their values (numbers, `on`) are
+/// checked like every other value.
 pub fn validate_env_snapshot(env: &EnvSnapshot) -> Result<()> {
     for (name, value) in &env.0 {
-        if is_diagnostic_switch(name) && !ENVIRONMENT.iter().any(|(listed, _)| listed == name) {
+        if is_diagnostic_switch(name)
+            && !ENVIRONMENT.iter().any(|(listed, _)| listed == name)
+            && !VALUE_NEUTRAL_RUSTRED_CONTROLS.contains(&name.as_str())
+        {
             refuse!(
                 "start-up: {name}=`{}` is refused under the sink (a check, dump, legacy, comparison or recording switch: unset it)",
                 value.trim()

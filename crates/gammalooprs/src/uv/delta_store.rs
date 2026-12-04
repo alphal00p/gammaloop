@@ -265,6 +265,21 @@ pub fn set_context_part(name: &str, value: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+/// RustRed resource and progress controls that change no value: they are
+/// admitted under the R* sink (`rstar::sink::validate_env_snapshot`) and are
+/// not part of the Δ store context ([`context_env`]). An explicit list: a
+/// name is added only with its reason, never by a pattern.
+pub const VALUE_NEUTRAL_RUSTRED_CONTROLS: [&str; 4] = [
+    // memory budget of the modular replay: the batch schedule only, same results
+    "RUSTRED_REPLAY_MEMORY_GB",
+    // sample points per replay batch: the batch schedule only, same results
+    "RUSTRED_REPLAY_POINTS",
+    // drop each phase's compiled p programs after the phase (rebuilt if used again): memory only
+    "RUSTRED_P_RELEASE_PROGRAMS_BY_PHASE",
+    // replay progress interval (0 = silent, also the per-batch line): log output only
+    "RUSTRED_REPLAY_PROGRESS",
+];
+
 /// The value-path environment (design §1.5 `env`). vakint's RustRed p route
 /// switches are not part of it (INBOX 311: they change no value, and vakint
 /// sets `RUSTRED_P_ROUTE_STAGED` in its own process when it is unset, so a
@@ -285,6 +300,7 @@ fn context_env_of(vars: impl Iterator<Item = (String, String)>) -> Vec<String> {
                 .any(|prefix| name.starts_with(prefix))
                 && !vakint::rustred_evaluation::p_route::P_ROUTE_SWITCHES.contains(&name.as_str())
                 && name != "SYMBOLICA_LICENSE"
+                && !VALUE_NEUTRAL_RUSTRED_CONTROLS.contains(&name.as_str())
                 && !name.starts_with("GAMMALOOP_DELTA_")
                 && !name.ends_with("_LOG")
                 && !name.ends_with("_GIB")
@@ -719,6 +735,38 @@ mod context_env_tests {
             vec![
                 "BETA_P_BACKEND=rustred",
                 "GAMMALOOP_UV_CHILDREN=rstar",
+                "VAKINT_P_FOLD=coefficient"
+            ]
+        );
+    }
+
+    /// RustRed's value-neutral resource and progress controls leave the
+    /// context's env unchanged; other `RUSTRED_*` names stay in it.
+    #[test]
+    fn value_neutral_rustred_controls_are_not_in_the_context() {
+        let base = [
+            ("GAMMALOOP_UV_CHILDREN", "rstar"),
+            ("RUSTRED_SOME_VALUE_SWITCH", "1"),
+            ("VAKINT_P_FOLD", "coefficient"),
+        ];
+        let mut with_controls = base.to_vec();
+        with_controls.extend([
+            ("RUSTRED_REPLAY_MEMORY_GB", "48"),
+            ("RUSTRED_REPLAY_POINTS", "4096"),
+            ("RUSTRED_P_RELEASE_PROGRAMS_BY_PHASE", "1"),
+            ("RUSTRED_REPLAY_PROGRESS", "0"),
+        ]);
+        assert_eq!(of(&with_controls), of(&base));
+        for (name, value) in &with_controls[base.len()..] {
+            let mut one = base.to_vec();
+            one.push((name, value));
+            assert_eq!(of(&one), of(&base), "{name}");
+        }
+        assert_eq!(
+            of(&base),
+            vec![
+                "GAMMALOOP_UV_CHILDREN=rstar",
+                "RUSTRED_SOME_VALUE_SWITCH=1",
                 "VAKINT_P_FOLD=coefficient"
             ]
         );

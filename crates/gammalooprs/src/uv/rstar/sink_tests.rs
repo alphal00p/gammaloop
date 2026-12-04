@@ -925,6 +925,44 @@ fn f3_mode_valued_and_beta_controls_are_refused() -> Result<()> {
     sink::validate_env_snapshot(&env)
 }
 
+/// RustRed's value-neutral resource and progress controls
+/// (`delta_store::VALUE_NEUTRAL_RUSTRED_CONTROLS`) pass the start-up check,
+/// each alone and all together, at the values their users set; a diagnostic
+/// name next to them, also one with their `REPLAY` word, is still refused.
+#[test]
+fn value_neutral_rustred_controls_are_admitted() -> Result<()> {
+    let controls = [
+        ("RUSTRED_REPLAY_MEMORY_GB", "48"),
+        ("RUSTRED_REPLAY_POINTS", "4096"),
+        ("RUSTRED_P_RELEASE_PROGRAMS_BY_PHASE", "1"),
+        ("RUSTRED_REPLAY_PROGRESS", "0"),
+    ];
+    ensure!(
+        controls.map(|(name, _)| name) == crate::uv::delta_store::VALUE_NEUTRAL_RUSTRED_CONTROLS,
+        "the test covers exactly the admitted list"
+    );
+    let mut all = strict_env();
+    for (name, value) in controls {
+        let mut env = strict_env();
+        env.0.insert(name.into(), value.into());
+        sink::validate_env_snapshot(&env)?;
+        all.0.insert(name.into(), value.into());
+    }
+    sink::validate_env_snapshot(&all)?;
+    for name in [
+        "RUSTRED_REPLAY_DUMP",
+        "RUSTRED_REPLAY_CHECK",
+        "RUSTRED_REPLAY_MEMORY_GB_CHECK",
+        "VAKINT_ALGEBRA_CHECK",
+        "BETA_RUSTRED_DUMP_DIR",
+    ] {
+        let mut env = all.clone();
+        env.0.insert(name.into(), "1".into());
+        expect_refusal(sink::validate_env_snapshot(&env), &[name])?;
+    }
+    Ok(())
+}
+
 /// Review 7 finding 6 (GammaLoop part): the capture check is structural for
 /// every momentum representation: a GammaLoop edge momentum `Q(0)`, loop
 /// momentum or external momentum, a vakint `k`, a foreign `p(7)`, and a
