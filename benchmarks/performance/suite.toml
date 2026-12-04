@@ -136,6 +136,16 @@ process = "scalar_gl02"
 graph_name = "GL02"
 graph = "scalar-3l-gl02-energy-quartic.dot"
 
+[workloads.scalar-3l-corpus]
+family = "scalar"
+process = "scalar_3l_corpus"
+graph_names = ["GL04", "GL16", "GL02"]
+graphs = [
+  "scalar-3l-gl04-q1-squared.dot",
+  "scalar-3l-gl16-q7-squared.dot",
+  "scalar-3l-gl02-energy-quartic.dot",
+]
+
 [workloads.gl16-evaluator-aliases]
 family = "evaluator-aliases"
 process = "scalar_gl16"
