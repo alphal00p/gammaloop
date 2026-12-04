@@ -11367,6 +11367,7 @@ mod tests {
                     verification_primes: 2,
                     max_primes: 40,
                     cross_check_exact: true,
+                    ..RustRedModularCommon::default()
                 },
                 RustRedSampledOptions {
                     batch_points: 32,
