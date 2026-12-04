@@ -13,6 +13,8 @@ use crate::utils::vakint_macros::vk_symbol;
 use crate::{MATADOptions, VakintSettings};
 
 use super::RustRedEvaluationError;
+#[cfg(not(test))]
+use super::combine_per_master;
 use super::experimental::timing::MathSpan;
 use super::matching::MatchedScalarFamily;
 use super::request_dump::{self, DumpChannel, DumpProgram, DumpRequest, RequestDump};
@@ -101,8 +103,11 @@ pub(super) fn evaluate_ordered_batch(
     let mut channels =
         BTreeMap::<(Atom, Atom, i64), Vec<(IntegralKey, rustred::algebra::Coefficient)>>::new();
     let mut anchors = BTreeMap::<Atom, i64>::new();
-    // Contributions per mass, summed once at the end (see four_loop).
-    let mut raw = BTreeMap::<Atom, Vec<Atom>>::new();
+    // Contributions per mass and master symbol, combined master by master
+    // at the end (see four_loop and `combine_per_master`).
+    let mut raw = BTreeMap::<Atom, BTreeMap<Atom, Vec<Atom>>>::new();
+    #[cfg(test)]
+    legacy_combine::begin();
     drop(setup);
     for contribution in contributions {
         let _stage = StageSpan::new("rustred.lower.admission_and_channels");
@@ -228,17 +233,26 @@ pub(super) fn evaluate_ordered_batch(
                     matched.loop_count,
                     term.integral().powers()
                 );
-                raw.entry(matched.mass_squared.clone()).or_default().push(
-                    term.coefficient()
-                        .to_expression()
-                        .replace(rustred_dimension.to_pattern())
-                        .with(dimension.to_pattern())
-                        * term.scalar_spectator()
-                        * matched.mass_squared.clone().pow(exponent)
-                        * data
-                            .masters
-                            .symbol(artifact.family_fingerprint(), term.integral().powers()),
-                );
+                let contribution = term
+                    .coefficient()
+                    .to_expression()
+                    .replace(rustred_dimension.to_pattern())
+                    .with(dimension.to_pattern())
+                    * term.scalar_spectator()
+                    * matched.mass_squared.clone().pow(exponent);
+                let master = data
+                    .masters
+                    .symbol(artifact.family_fingerprint(), term.integral().powers());
+                #[cfg(test)]
+                if legacy_combine::take(&matched.mass_squared, || &contribution * &master) {
+                    raw.entry(matched.mass_squared.clone()).or_default();
+                    continue;
+                }
+                raw.entry(matched.mass_squared.clone())
+                    .or_default()
+                    .entry(master)
+                    .or_default()
+                    .push(contribution);
                 continue;
             }
             let anchor = *anchors
@@ -298,8 +312,10 @@ pub(super) fn evaluate_ordered_batch(
     // differ only by their spectator and mass power: the reduction
     // (deterministic) and its rendering are done once per batch and reused.
     // Not with a request dump or an observer, which see every channel.
-    let mut reductions =
-        std::collections::HashMap::<Vec<(IntegralKey, rustred::algebra::Coefficient)>, Atom>::new();
+    let mut reductions = std::collections::HashMap::<
+        Vec<(IntegralKey, rustred::algebra::Coefficient)>,
+        std::rc::Rc<Vec<(Atom, Atom)>>,
+    >::new();
     let mut reused_channels = 0usize;
     for (cohort_index, ((mass, spectator, exponent), terms)) in channels.into_iter().enumerate() {
         let setup = StageSpan::new("rustred.lower.cohort_setup");
@@ -339,9 +355,20 @@ pub(super) fn evaluate_ordered_batch(
             let spectator = spectator
                 .replace(rustred_dimension.to_pattern())
                 .with(dimension.to_pattern());
-            raw.entry(mass.clone())
-                .or_default()
-                .push(masters * spectator * mass.pow(exponent));
+            #[cfg(test)]
+            if legacy_combine::take(&mass, || {
+                legacy_combine::masters_sum(masters) * &spectator * mass.pow(exponent)
+            }) {
+                raw.entry(mass.clone()).or_default();
+                continue;
+            }
+            accumulate_per_master(
+                raw.entry(mass.clone()).or_default(),
+                masters,
+                &spectator,
+                &mass,
+                exponent,
+            );
             continue;
         }
         let reuse_key = reusable.then(|| terms.clone());
@@ -399,32 +426,47 @@ pub(super) fn evaluate_ordered_batch(
                 Some(reduction.progress),
             )?;
         }
+        // Each master's coefficient, rendered in the physical dimension.
         let masters = {
             let _stage = StageSpan::new("rustred.lower.materialize_coefficients");
-            reduction
-                .terms
-                .into_iter()
-                .map(|(master, coefficient)| {
-                    coefficient
-                        .to_expression()
-                        .replace(rustred_dimension.to_pattern())
-                        .with(dimension.to_pattern())
-                        * data
-                            .masters
-                            .symbol(artifact.family_fingerprint(), master.powers())
-                })
-                .sum::<Atom>()
+            std::rc::Rc::new(
+                reduction
+                    .terms
+                    .into_iter()
+                    .map(|(master, coefficient)| {
+                        (
+                            data.masters
+                                .symbol(artifact.family_fingerprint(), master.powers()),
+                            coefficient
+                                .to_expression()
+                                .replace(rustred_dimension.to_pattern())
+                                .with(dimension.to_pattern()),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
         };
         if let Some(key) = reuse_key {
-            reductions.insert(key, masters.clone());
+            reductions.insert(key, std::rc::Rc::clone(&masters));
         }
         let _accumulation = StageSpan::new("rustred.lower.accumulate_channel");
         let spectator = spectator
             .replace(rustred_dimension.to_pattern())
             .with(dimension.to_pattern());
-        raw.entry(mass.clone())
-            .or_default()
-            .push(masters * spectator * mass.pow(exponent));
+        #[cfg(test)]
+        if legacy_combine::take(&mass, || {
+            legacy_combine::masters_sum(&masters) * &spectator * mass.pow(exponent)
+        }) {
+            raw.entry(mass.clone()).or_default();
+            continue;
+        }
+        accumulate_per_master(
+            raw.entry(mass.clone()).or_default(),
+            &masters,
+            &spectator,
+            &mass,
+            exponent,
+        );
     }
     if let Some(progress) = progress {
         progress.cohorts(cohort_total, cohort_total);
@@ -443,7 +485,7 @@ pub(super) fn evaluate_ordered_batch(
         let raw = {
             let _stage = StageSpan::new("rustred.lower.combine_before_normalization");
             let _math = MathSpan::new();
-            super::combine_exact(Atom::add_many(raw))
+            combine_per_master(raw)
         };
         let normalized = {
             let _stage = StageSpan::new("rustred.lower.matad_normalization");
@@ -471,6 +513,119 @@ pub(super) fn evaluate_ordered_batch(
     Ok(value)
 }
 
+/// Add one channel, `Σ_master coefficient · master` times its spectator and
+/// mass power, to the contributions of each master symbol.
+fn accumulate_per_master(
+    per_master: &mut BTreeMap<Atom, Vec<Atom>>,
+    masters: &[(Atom, Atom)],
+    spectator: &Atom,
+    mass: &Atom,
+    exponent: i64,
+) {
+    let factor = spectator * mass.pow(exponent);
+    for (master, coefficient) in masters {
+        per_master
+            .entry(master.clone())
+            .or_default()
+            .push(coefficient * &factor);
+    }
+}
+
+/// Test-only: the combine that this path used before the per-master one,
+/// `combine_exact` of the whole sum per mass, with the contributions built
+/// exactly as before. Off by default; the comparison tests turn it on for the
+/// current thread and read the stage's own wall time and outputs.
+#[cfg(test)]
+pub(crate) mod legacy_combine {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::time::Duration;
+
+    thread_local! {
+        static WHOLE_SUM: Cell<bool> = const { Cell::new(false) };
+        /// The old-form contributions per mass of the running batch.
+        static RAW: RefCell<BTreeMap<Atom, Vec<Atom>>> = const { RefCell::new(BTreeMap::new()) };
+        static STAGE: Cell<(usize, Duration)> = const { Cell::new((0, Duration::ZERO)) };
+        static CAPTURE: RefCell<Option<Vec<Atom>>> = const { RefCell::new(None) };
+    }
+
+    /// Select the old (`true`) or the new (`false`) combine on this thread.
+    pub(crate) fn set_whole_sum(on: bool) {
+        WHOLE_SUM.with(|flag| flag.set(on));
+    }
+
+    /// The number of combine stages run on this thread and their wall time
+    /// since the last call, then reset.
+    pub(crate) fn take_stage() -> (usize, Duration) {
+        STAGE.with(|stage| stage.replace((0, Duration::ZERO)))
+    }
+
+    /// Keep a copy of every combined stage output on this thread (`true`), or
+    /// stop and return what was kept.
+    pub(crate) fn capture(on: bool) -> Vec<Atom> {
+        CAPTURE.with(|capture| capture.replace(on.then(Vec::new)).unwrap_or_default())
+    }
+
+    pub(super) fn begin() {
+        RAW.with(|raw| raw.borrow_mut().clear());
+    }
+
+    pub(super) fn masters_sum(masters: &[(Atom, Atom)]) -> Atom {
+        masters
+            .iter()
+            .map(|(master, coefficient)| coefficient * master)
+            .sum::<Atom>()
+    }
+
+    /// In the old mode, keep the contribution in the old form and return
+    /// `true`: the caller then only registers the mass (same key order).
+    pub(super) fn take(mass: &Atom, contribution: impl FnOnce() -> Atom) -> bool {
+        let whole_sum = WHOLE_SUM.with(Cell::get);
+        if whole_sum {
+            let contribution = contribution();
+            RAW.with(|raw| {
+                raw.borrow_mut()
+                    .entry(mass.clone())
+                    .or_default()
+                    .push(contribution)
+            });
+        }
+        whole_sum
+    }
+
+    /// The stage: per master (new), or the whole sum of the next mass (old).
+    /// Masses are visited in the same `BTreeMap` order in both forms.
+    pub(super) fn combine_per_master(per_master: BTreeMap<Atom, Vec<Atom>>) -> Atom {
+        let started = std::time::Instant::now();
+        let combined = if WHOLE_SUM.with(Cell::get) {
+            debug_assert!(per_master.is_empty());
+            let (_, raw) = RAW
+                .with(|raw| raw.borrow_mut().pop_first())
+                .expect("old-form contributions of this mass");
+            super::super::combine_exact(Atom::add_many(raw))
+        } else {
+            super::super::combine_per_master(per_master)
+        };
+        let elapsed = started.elapsed();
+        CAPTURE.with(|capture| {
+            if let Some(kept) = capture.borrow_mut().as_mut() {
+                kept.push(combined.clone());
+            }
+        });
+        STAGE.with(|stage| {
+            let (count, total) = stage.get();
+            stage.set((count + 1, total + elapsed));
+        });
+        combined
+    }
+}
+#[cfg(test)]
+use legacy_combine::combine_per_master;
+
 #[cfg(test)]
 #[path = "materialize_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "materialize_combine_tests.rs"]
+mod combine_tests;
