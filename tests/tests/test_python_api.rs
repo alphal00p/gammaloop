@@ -1,12 +1,11 @@
-use std::{
-    collections::BTreeSet,
-    env,
-    ffi::OsString,
-    path::Path,
-    process::{Command, Output},
-};
+use std::collections::BTreeSet;
+use std::env;
+use std::ffi::OsString;
+use std::path::Path;
+use std::process::{Command, Output};
 
-use color_eyre::{Result, eyre::eyre};
+use color_eyre::Result;
+use color_eyre::eyre::eyre;
 use gammaloop_integration_tests::{new_test_artifact_dir, workspace_root};
 use serde_json::Value as JsonValue;
 
@@ -177,7 +176,7 @@ fn base_setup_commands() -> Vec<String> {
         r#"set default-runtime kv kinematics.externals='{"type":"constant","data":{"momenta":[[32.0,0.0,0.0,32.0],[32.0,0.0,0.0,-32.0]],"helicities":[1,1]}}'"#
             .to_string(),
         "set default-runtime kv subtraction.disable_threshold_subtraction=true".to_string(),
-        "generate xs e+ e- > d d~ g | e- a d g QED^2==4 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_sign --clear-existing-processes --only-diagrams".to_string(),
+        "generate xs e+ e- > d d~ g | e- a d g QED^2==4 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_sign --clear-existing-processes --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0".to_string(),
         "generate".to_string(),
     ]
 }

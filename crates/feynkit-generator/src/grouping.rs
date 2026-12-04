@@ -1,18 +1,25 @@
+#[cfg(test)]
+use crate::generation::cp_merge_diagnostic;
+use feynkit_kinematics::symbols as kinematics_symbols;
+#[cfg(test)]
+use serde_json::json;
+use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::mem::swap;
-use std::sync::Mutex;
+use std::ops::Neg;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use feynkit_graph::expressions;
+#[cfg(test)]
+use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
-
-use crate::momentum_symbol;
 use feynkit_graph::{
-    DiagramEndpoint, DiagramError, DiagramHalfEdge, DiagramSpectatorCut, EdgeId, ExternalLeg,
-    ExternalState, FeynmanDiagram, VertexId,
+    DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeEndpoints, EdgeId,
+    ExternalLeg, ExternalState, FeynmanDiagram, VertexId,
 };
-use feynkit_model::{Model, ModelError, ParameterId, ParticleId};
+use feynkit_model::{Model, ModelError, ParameterId, ParameterNature, Particle, ParticleId};
 use idenso::color::{CS, ColorSimplifySettings};
 use idenso::dirac;
 use idenso::dirac::AGS;
@@ -21,13 +28,18 @@ use idenso::representations::{Bispinor, ColorAdjoint, ColorFundamental, ColorSex
 use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
 use idenso::tensor::{AlgebraContraction, AlgebraSettings, ContractSettings, SymbolicTensor};
 use idenso::{CookMode, CookSettings, cof, color_idx};
+use linnet::half_edge::builder::HedgeGraphBuilder;
+use linnet::half_edge::canon::{CanonicalForm, ignore};
+use linnet::half_edge::involution::{Flow, Orientation};
+use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
 use spenso::network::library::LibraryTensor;
-use spenso::network::library::function_lib::{INBUILTS, Panic};
-use spenso::network::library::symbolic::{ETS, ExplicitKey, TensorLibrary};
+use spenso::network::library::function_lib::{INBUILTS, Panic, SymbolLib};
+use spenso::network::library::symbolic::{ExplicitKey, TensorLibrary};
 use spenso::network::parsing::{
     ParseSettings as TensorParseSettings, ShadowedStructure, ShorthandParsing,
 };
 use spenso::network::store::NetworkStore;
+use spenso::network::tags::SPENSO_TAG;
 use spenso::network::{MinResultRank, Network, Sequential};
 use spenso::shadowing::{Collectable, TensorCollectFilter};
 use spenso::structure::Canonicalized;
@@ -35,6 +47,7 @@ use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::slot::{AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotError};
+use spenso::symbolica_init::SymbolicaInitLazy;
 use spenso::tensors::data::{DataTensor, StorageTensor};
 use spenso::tensors::parametric::ParamTensor;
 use spenso_hep_lib::{
@@ -42,24 +55,22 @@ use spenso_hep_lib::{
     proj_p_data_weyl,
 };
 use symbolica::atom::representation::FunView;
-use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol};
-use symbolica::coefficient::CoefficientView;
-use symbolica::domains::algebraic::AlgebraicExtension;
-use symbolica::domains::rational::Q;
-use symbolica::graph::Graph;
-use symbolica::id::{AliasedAtom, Replacement};
+use symbolica::atom::{
+    Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol, ZeroTestSettings,
+};
+use symbolica::id::Replacement;
 #[cfg(test)]
 use symbolica::parser::ParseSettings;
 use symbolica::{function, symbol};
 use thiserror::Error;
 
-#[cfg(not(target_arch = "wasm32"))]
-use rayon::prelude::*;
-
-use crate::generation::FACTOR_HEADS;
+use crate::generation::{DiagramPair, FACTOR_HEADS};
 use crate::{
-    DiagramGroup, GenerationOptions, GraphGroupingOptions, GroupMember, NumeratorGrouping,
+    DiagramGroup, GenerationError, GraphGroupingOptions, GroupMember, Grouping, Run, Stage,
 };
+use canonical_scalar::{canonical_scalar, is_canonical_scalar};
+
+mod canonical_scalar;
 
 #[derive(Debug, Error)]
 pub enum GroupingError {
@@ -70,54 +81,30 @@ pub enum GroupingError {
     #[error("source diagram index {0} does not fit in a symbolic integer")]
     SourceDiagramIndexOverflow(usize),
     #[error(
-        "failed to merge physical cuts from group members {members:?} into master diagram '{master}': {source}"
-    )]
-    CutMerge {
-        master: String,
-        members: Vec<String>,
-        #[source]
-        source: Box<DiagramError>,
-    },
-    #[error(
-        "failed to merge spectator cuts from group members {members:?} into selection-only master diagram '{master}': {source}"
-    )]
-    SpectatorCutMerge {
-        master: String,
-        members: Vec<String>,
-        #[source]
-        source: Box<DiagramError>,
-    },
-    #[error(
-        "failed to merge topology threshold candidates from group members {members:?} into master diagram '{master}': {source}"
-    )]
-    ThresholdCandidateMerge {
-        master: String,
-        members: Vec<String>,
-        #[source]
-        source: Box<DiagramError>,
-    },
-    #[error(
-        "failed to transport grouped partition from member diagram '{member}' to master diagram '{master}': {message}"
+        "failed to transport grouped partition from member diagram {member:?} to master diagram {master:?}: {message}"
     )]
     PartitionTransport {
-        member: String,
-        master: String,
+        member: Option<String>,
+        master: Option<String>,
         message: String,
     },
-    #[error("failed to compare numerators of diagrams '{candidate}' and '{master}': {source}")]
+    #[error("failed to compare numerators of diagrams {candidate:?} and {master:?}: {source}")]
     NumeratorComparison {
-        candidate: String,
-        master: String,
+        candidate: Option<String>,
+        master: Option<String>,
         #[source]
         source: Box<TensorInferenceError>,
     },
-    #[error("failed to simplify numerator color for diagram '{diagram}': {message}")]
-    ColorSimplification { diagram: String, message: String },
+    #[error("failed to simplify numerator color for diagram {diagram:?}: {message}")]
+    ColorSimplification {
+        diagram: Option<String>,
+        message: String,
+    },
     #[error(
-        "failed to evaluate numerator tensors for diagram '{diagram}', sample {sample}: {message}"
+        "failed to evaluate numerator tensors for diagram {diagram:?}, sample {sample}: {message}"
     )]
     TensorEvaluation {
-        diagram: String,
+        diagram: Option<String>,
         sample: usize,
         message: String,
     },
@@ -287,19 +274,120 @@ pub(crate) struct GroupingOutcome {
     pub zero_numerator_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum TopologyVertex {
-    Internal,
-    External(ExternalLeg),
+impl GroupingOutcome {
+    /// Singleton groups that move each physical owner to the output.
+    fn ungrouped(
+        diagrams: Vec<DiagramPair>,
+        source_diagrams: &[usize],
+        zero_numerator_count: usize,
+    ) -> Result<Self, GenerationError> {
+        let mut masters = Vec::with_capacity(diagrams.len());
+        let mut groups = Vec::with_capacity(diagrams.len());
+        for (index, (pair, &source_diagram)) in
+            diagrams.into_iter().zip(source_diagrams).enumerate()
+        {
+            groups.push(DiagramGroup::singleton(
+                index,
+                source_diagram,
+                None,
+                pair.comparison().overall_factor().clone(),
+            ));
+            masters.push(pair.into_representative()?);
+        }
+        Ok(Self {
+            diagrams: masters,
+            groups,
+            zero_numerator_count,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum InternalParticleColor {
-    MassAndSpin { mass: ParameterId, spin: i64 },
+    MassAndSpin {
+        mass: ParameterId,
+        spin: i64,
+    },
+    /// Propagator class, spin (statistics), and canonical expanded chemical
+    /// potential, used when `identify_equal_denominators` is disabled while
+    /// `differentiate_particle_masses_only` remains enabled (e.g. non-vacuum
+    /// media).
+    MediumLine {
+        propagator: PropagatorClass,
+        spin: i64,
+        chemical_potential: Option<String>,
+    },
     Exact(ParticleId),
+    /// The denominator class alone, for diagrams without cut partitions (see
+    /// [`topology_key_variant`]).
+    Denominator(PropagatorClass),
+}
+
+/// Canonical expanded chemical potential of `data`, or `None` when absent or
+/// identically zero after expanding internal parameters and substituting `ZERO`.
+fn canonical_chemical_potential(
+    model: &Model,
+    data: &Particle,
+) -> Result<Option<String>, ModelError> {
+    let Some(mu) = data.chemical_potential else {
+        return Ok(None);
+    };
+    let parameter = model.parameter_by_id(mu)?;
+    if parameter.name == "ZERO"
+        || (parameter.nature == ParameterNature::Internal
+            && parameter.expression.as_ref().is_some_and(Atom::is_zero))
+    {
+        return Ok(None);
+    }
+    let atom = Atom::var(symbol!(&format!("UFO::{}", parameter.name)));
+    let expanded = model
+        .expand_parameters(&atom)?
+        .replace(Atom::var(symbol!("UFO::ZERO")))
+        .with(Atom::Zero)
+        .expand();
+    Ok((!expanded.is_zero()).then(|| expanded.to_canonical_string()))
+}
+
+/// Whether `edge` must preserve its physical direction in topology canonicalization
+/// and loop-momentum relabelling.
+///
+/// When `identify_equal_denominators` is disabled (as in non-vacuum media), a
+/// directed line carrying a non-zero chemical potential has shifted on-shell energy
+/// `E - sigma * mu`, so reversing the line changes `mu` to `-mu`.
+fn preserves_line_orientation(
+    model: &Model,
+    edge: &DiagramEdge,
+    options: &GraphGroupingOptions,
+) -> Result<bool, ModelError> {
+    if options.identify_equal_denominators || !edge.directed {
+        return Ok(false);
+    }
+    let data = model.particle_by_id(edge.particle)?;
+    Ok(canonical_chemical_potential(model, data)?.is_some())
 }
 
 impl InternalParticleColor {
+    /// The colour of an internal line of `diagram` carrying `particle` in its topology key:
+    /// the denominator class when lines of equal denominators are identified (see
+    /// [`topology_key_variant`] and [`GraphGroupingOptions::identify_equal_denominators`]),
+    /// the particle colour of [`Self::of`] otherwise.
+    fn of_line(
+        model: &Model,
+        particle: ParticleId,
+        options: &GraphGroupingOptions,
+        diagram: &FeynmanDiagram,
+    ) -> Result<Self, ModelError> {
+        if options.identify_equal_denominators
+            && options.differentiate_particle_masses_only
+            && diagram.cuts().is_empty()
+            && !is_sewn(diagram)
+        {
+            Ok(Self::Denominator(PropagatorClass::of(model, particle)?))
+        } else {
+            Self::of(model, particle, options)
+        }
+    }
+
     /// The propagator class of an internal edge carrying `particle`.
     fn of(
         model: &Model,
@@ -308,16 +396,148 @@ impl InternalParticleColor {
     ) -> Result<Self, ModelError> {
         // Spin remains part of the reduced internal color so massless
         // fermions and vectors cannot be interchanged by canonicalization.
-        let data = model.particle_by_id(particle)?;
         Ok(if options.differentiate_particle_masses_only {
-            Self::MassAndSpin {
-                mass: data.mass,
-                spin: data.spin,
+            let data = model.particle_by_id(particle)?;
+            if options.identify_equal_denominators {
+                Self::MassAndSpin {
+                    mass: data.mass,
+                    spin: data.spin,
+                }
+            } else {
+                Self::MediumLine {
+                    propagator: PropagatorClass::of(model, particle)?,
+                    spin: data.spin,
+                    chemical_potential: canonical_chemical_potential(model, data)?,
+                }
             }
         } else {
             Self::Exact(particle)
         })
     }
+}
+
+/// The denominator class of an internal propagator, independent of its spin and numerator.
+///
+/// Lines with equal model denominators, such as a W boson and its Goldstone boson in
+/// Feynman gauge or massless gluons, ghosts and quarks, are routed alike; only the
+/// numerator comparison tells them apart. A standard pole `P^2 - m^2`, like the line of a
+/// particle without a model propagator, is keyed by its mass (`None` when massless). Any
+/// other denominator is keyed by its canonical form.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum PropagatorClass {
+    Pole(Option<ParameterId>),
+    /// Any other model denominator, by its canonical form, and whether it is even in its
+    /// momentum.
+    Denominator(String, bool),
+}
+
+impl PropagatorClass {
+    fn of(model: &Model, particle: ParticleId) -> Result<Self, ModelError> {
+        let data = model.particle_by_id(particle)?;
+        let pole = Self::Pole((!data.is_massless(model)).then_some(data.mass));
+        let Some((propagator, _)) = model.particle_propagator(data)? else {
+            return Ok(pole);
+        };
+        let denominator = &model.propagator_by_id(propagator)?.denominator;
+        let momentum = Atom::var(symbol!("UFO::P"));
+        let difference = denominator
+            .replace(function!(
+                symbol!("UFO::P"),
+                function!(symbol!("UFO::idx"), 1, 1)
+            ))
+            .with(momentum.clone())
+            - (momentum.pow(2) - data.symbolic_mass(model).pow(2));
+        Ok(
+            if difference
+                .expand()
+                .replace(Atom::var(symbol!("UFO::ZERO")))
+                .with(Atom::Zero)
+                .expand()
+                .is_zero()
+            {
+                pole
+            } else {
+                // A denominator that is odd somewhere in its momentum, such as an eikonal or a
+                // linear term, is a different propagator for the opposite momentum.
+                let args = symbol!("feynkit_generator::propagator_args___");
+                let reversed = denominator
+                    .replace(function!(symbol!("UFO::P"), args))
+                    .with(-function!(symbol!("UFO::P"), args));
+                let even = (denominator - &reversed).expand().is_zero();
+                Self::Denominator(denominator.to_canonical_string(), even)
+            },
+        )
+    }
+
+    /// Whether a denominator of this class is invariant under reversing its momentum.
+    fn is_even(&self) -> bool {
+        !matches!(self, Self::Denominator(_, false))
+    }
+}
+
+/// The matching key of one routed internal propagator: its grouping line colour,
+/// propagator denominator class, and whether reversing its momentum leaves the
+/// line weight unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct PropagatorKey {
+    color: InternalParticleColor,
+    propagator: PropagatorClass,
+    even: bool,
+}
+
+impl PropagatorKey {
+    fn of_edge(
+        model: &Model,
+        edge: &DiagramEdge,
+        options: &GraphGroupingOptions,
+        diagram: &FeynmanDiagram,
+    ) -> Result<Self, ModelError> {
+        let propagator = PropagatorClass::of(model, edge.particle)?;
+        let color = InternalParticleColor::of_line(model, edge.particle, options, diagram)?;
+        let even = propagator.is_even() && !preserves_line_orientation(model, edge, options)?;
+        Ok(Self {
+            color,
+            propagator,
+            even,
+        })
+    }
+
+    /// The coefficients by which a propagator of this key is matched: up to their overall
+    /// sign when the line weight is even in its momentum, as they are otherwise.
+    fn matched(&self, loops: Vec<isize>, external: Vec<isize>) -> (Vec<isize>, Vec<isize>) {
+        if self.even {
+            sign_fixed(loops, external)
+        } else {
+            (loops, external)
+        }
+    }
+}
+
+/// One propagator of a comparison diagram: its matching key with the loop and external
+/// coefficients of its momentum, external momenta in connection order.
+type RoutedPropagator = (PropagatorKey, Vec<isize>, Vec<isize>);
+
+/// The propagators of a comparison diagram with the overall sign of each momentum
+/// fixed, sorted.
+type RoutedDenominators = Vec<RoutedPropagator>;
+
+/// The propagators of a comparison diagram, routed through its own loop basis.
+struct RoutedPropagators {
+    edges: Vec<RoutedPropagator>,
+    /// The position in `edges` of the edge carrying each loop momentum.
+    loop_edges: Vec<usize>,
+    /// The physical connection of each external column, as labelled in the numerator.
+    connections: Vec<Option<usize>>,
+}
+
+/// A propagator-preserving change of loop momenta,
+/// `k_candidate[i] = sum_j loops[i][j] k_master[j] + sum_c shifts[i][c] p[c]`, with
+/// `|det loops| = 1` and every external momentum `p` fixed.
+#[derive(Debug, Clone, PartialEq)]
+struct LoopRelabelling {
+    loops: Vec<Vec<isize>>,
+    /// External coefficients in the external columns of [`RoutedPropagators`].
+    shifts: Vec<Vec<isize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -330,377 +550,127 @@ enum TopologyEdge {
     },
 }
 
-type TopologyKey = Graph<TopologyVertex, TopologyEdge>;
-
-/// One internal propagator as [`normalize_momentum_routing`] routes it, with
-/// the overall sign of its momentum fixed.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct RoutedDenominator {
-    class: InternalParticleColor,
-    momentum: RoutedMomentum,
-}
-
-impl RoutedDenominator {
-    /// The propagator of class `class` with momentum `momentum`, up to the overall
-    /// sign of that momentum: its first nonzero coefficient is made positive.
-    fn new(class: InternalParticleColor, mut momentum: RoutedMomentum) -> Self {
-        momentum.fix_overall_sign();
-        Self { class, momentum }
-    }
-}
-
-/// The sorted propagators of a comparison diagram.
-type RoutedDenominators = Vec<RoutedDenominator>;
-
-/// A routed momentum: loop-basis coefficients and nonzero external coefficients by the
-/// numerator's external label.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct RoutedMomentum {
-    loops: Vec<isize>,
-    external: Vec<(usize, isize)>,
-}
-
-impl RoutedMomentum {
-    fn negate(&mut self) {
-        self.loops
-            .iter_mut()
-            .for_each(|coefficient| *coefficient = -*coefficient);
-        self.external
-            .iter_mut()
-            .for_each(|(_, coefficient)| *coefficient = -*coefficient);
-    }
-
-    /// Make the first nonzero coefficient positive.
-    fn fix_overall_sign(&mut self) {
-        let negative = self
-            .loops
-            .iter()
-            .chain(self.external.iter().map(|(_, coefficient)| coefficient))
-            .find(|coefficient| **coefficient != 0)
-            .is_some_and(|coefficient| *coefficient < 0);
-        if negative {
-            self.negate();
-        }
-    }
-}
-
-/// An internal non-dummy edge with its endpoints, particle, propagator class and
-/// routed momentum in the stored edge orientation.
-#[derive(Debug, Clone)]
-struct RoutedEdge {
-    id: EdgeId,
-    source: Option<VertexId>,
-    target: Option<VertexId>,
-    particle: ParticleId,
-    class: InternalParticleColor,
-    momentum: RoutedMomentum,
-}
-
-/// A propagator between two vertices, with its momentum flowing from the first to the
-/// second; the momentum of a self-loop is fixed up to its overall sign.
-type OrientedPropagator = (VertexId, VertexId, InternalParticleColor, RoutedMomentum);
-
-impl RoutedEdge {
-    /// This edge between the images of its endpoints, or `None` if an endpoint is
-    /// missing or has no image.
-    fn oriented(&self, image: impl Fn(VertexId) -> Option<VertexId>) -> Option<OrientedPropagator> {
-        let (mut source, mut target) = (image(self.source?)?, image(self.target?)?);
-        let mut momentum = self.momentum.clone();
-        if source == target {
-            momentum.fix_overall_sign();
-        } else if source > target {
-            momentum.negate();
-            swap(&mut source, &mut target);
-        }
-        Some((source, target, self.class.clone(), momentum))
-    }
-}
-
-/// A particle crossing a physical cut from the left to the right side, with the
-/// momentum it carries in that direction.
-type CutParticle = (ParticleId, RoutedMomentum);
-
-/// A physical cut transported onto a master.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct TransportedCut {
-    /// The master's half-edges on the left side.
-    left: Vec<DiagramHalfEdge>,
-    /// The master's half-edges on the right side.
-    right: Vec<DiagramHalfEdge>,
-    /// The particles crossing the cut, sorted.
-    final_state: Vec<CutParticle>,
-}
-
-/// The correspondence of cut kernels that admits a numerator match into a group.
-///
-/// [`collapse_groups`] gives the master the cuts, spectator cuts and threshold
-/// partitions of every member, transported through the canonical vertex map V, and
-/// weights the master's kernel by the sum of the member weights. That sum is the
-/// members' contribution only if:
-///
-/// 1. V keeps the left and right sides: the two canonical frames agree in their global
-///    swap. Exchanging the sides moves every uncut line to the opposite pole
-///    prescription and changes the marking of the vertices; even a tree line can go on
-///    shell on the physical support of a cut.
-/// 2. V carries every propagator of the member onto a propagator of the master of the
-///    same class, between the images of its endpoints, with the same momentum in the
-///    same direction. Each virtual line then keeps its momentum and its side; equal
-///    propagator lists and equal cuts do not ensure this when the loop basis orders
-///    the virtual loops differently.
-/// 3. The member's physical cuts, threshold partitions and spectator cuts, transported
-///    through V, are exactly the master's. Cut filtering runs before grouping, so
-///    isomorphic diagrams can own different cuts.
-/// 4. At every physical cut, the final states agree as [`Self::final_states_agree`]
-///    requires: each crossing line contributes its particle, or its antiparticle if
-///    the line points from the right to the left side, with the momentum flowing from
-///    left to right. With the default mass/spin grouping class the topology key does
-///    not tell mass-degenerate species apart (with exact internal particles it does),
-///    while observables and selectors see the particle.
-///
-/// Diagrams without any cut record are not transported, and they are admitted as
-/// before.
-struct CutKernels<'a> {
-    diagrams: &'a [FeynmanDiagram],
-    frames: &'a [CanonicalTopology],
-    /// The routed propagators of every diagram with cut records, in its own loop
-    /// frame; empty for the others.
-    routed: &'a [Vec<RoutedEdge>],
-    model: &'a Model,
-}
-
-impl CutKernels<'_> {
-    /// Whether `diagram` has physical cuts, spectator cuts or threshold partitions.
-    fn has_records(diagram: &FeynmanDiagram) -> bool {
-        !diagram.cuts().is_empty()
-            || !diagram.spectator_cuts().is_empty()
-            || !diagram.topology_threshold_candidates().is_empty()
-    }
-
-    /// Whether `candidate` may join the group of `master`, whose numerators match in
-    /// their common loop frame.
-    fn correspond(&self, candidate: usize, master: usize) -> Result<bool, GroupingError> {
-        let (member, master_diagram) = (&self.diagrams[candidate], &self.diagrams[master]);
-        match (Self::has_records(member), Self::has_records(master_diagram)) {
-            (false, false) => return Ok(true),
-            (true, true) => {}
-            _ => return Ok(false),
-        }
-        let (member_frame, master_frame) = (&self.frames[candidate], &self.frames[master]);
-        if member_frame.left_right_swapped != master_frame.left_right_swapped {
-            return Ok(false);
-        }
-        let vertex_map =
-            member_to_master_vertices(member, member_frame, master_diagram, master_frame)?;
-        if !self.propagators_correspond(candidate, master, &vertex_map) {
-            return Ok(false);
-        }
-
-        let identity = (0..master_diagram.vertices().count())
-            .map(|vertex| (VertexId(vertex), VertexId(vertex)))
-            .collect::<BTreeMap<_, _>>();
-        let (Some(member_cuts), Some(master_cuts)) = (
-            self.transported_cuts(candidate, master, &vertex_map)?,
-            self.transported_cuts(master, master, &identity)?,
-        ) else {
-            return Ok(false);
-        };
-        if member_cuts.len() != master_cuts.len() {
-            return Ok(false);
-        }
-        for (member_cut, master_cut) in member_cuts.iter().zip(&master_cuts) {
-            if (&member_cut.left, &member_cut.right) != (&master_cut.left, &master_cut.right)
-                || !self.final_states_agree(&member_cut.final_state, &master_cut.final_state)?
-            {
-                return Ok(false);
-            }
-        }
-
-        let thresholds = |source: usize, vertex_map: &BTreeMap<VertexId, VertexId>| {
-            let mut partitions = self.diagrams[source]
-                .topology_threshold_candidates()
-                .iter()
-                .map(|candidate| {
-                    remap_partitions_with(
-                        &self.diagrams[source],
-                        master_diagram,
-                        vertex_map,
-                        false,
-                        &candidate.left,
-                        &candidate.right,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            partitions.sort();
-            Ok::<_, GroupingError>(partitions)
-        };
-        if thresholds(candidate, &vertex_map)? != thresholds(master, &identity)? {
-            return Ok(false);
-        }
-
-        let spectators = |source: usize| {
-            let mut spectator_cuts = self.diagrams[source]
-                .spectator_cuts()
-                .iter()
-                .map(|spectator_cut| {
-                    remap_spectator_cut(
-                        &self.diagrams[source],
-                        &self.frames[source],
-                        master_diagram,
-                        master_frame,
-                        spectator_cut,
-                    )
-                    .map(|mut transported| {
-                        transported.cut.sort();
-                        transported.left_spectators.sort();
-                        transported.right_spectators.sort();
-                        transported
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            spectator_cuts.sort();
-            Ok::<_, GroupingError>(spectator_cuts)
-        };
-        Ok(spectators(candidate)? == spectators(master)?)
-    }
-
-    /// Condition 2: `vertex_map` carries every propagator of `candidate` onto a
-    /// propagator of `master`.
-    fn propagators_correspond(
-        &self,
-        candidate: usize,
-        master: usize,
-        vertex_map: &BTreeMap<VertexId, VertexId>,
-    ) -> bool {
-        let member_propagators = self.routed[candidate]
-            .iter()
-            .map(|edge| edge.oriented(|vertex| vertex_map.get(&vertex).copied()))
-            .collect::<Option<Vec<_>>>();
-        let master_propagators = self.routed[master]
-            .iter()
-            .map(|edge| edge.oriented(Some))
-            .collect::<Option<Vec<_>>>();
-        let (Some(mut member_propagators), Some(mut master_propagators)) =
-            (member_propagators, master_propagators)
-        else {
-            return false;
-        };
-        member_propagators.sort();
-        master_propagators.sort();
-        member_propagators == master_propagators
-    }
-
-    /// Condition 4 for one cut.
-    ///
-    /// The final states agree if they are equal, or, as on main (#351), if they have
-    /// the same multiset of particles and the same multiset of (charge family,
-    /// momentum) pairs, where a charge family is a particle together with its
-    /// antiparticle: they then differ only by exchanging particles and antiparticles
-    /// at some momenta. The two flows of a closed fermion loop crossed by a cut, such
-    /// as the top loop of e+e- -> ttH at NLO, differ in this way, and each closed loop
-    /// of a diagram can be reversed on its own.
-    ///
-    /// The exception is charge-blind. It is no witness of a global charge conjugation
-    /// or of the reversal of one loop: the exchanges at different momenta are
-    /// independent. The group evaluates the representative's event `F` with the summed
-    /// weight, so a member whose event is the relabeling `F'` and whose weight is the
-    /// same `a` contributes `2 a O(F)` instead of `a (O(F) + O(F'))`, and one with the
-    /// opposite weight cancels `a (O(F) - O(F'))`. Such a group is equivalent to its
-    /// members for every observable and selector that the admitted relabeling
-    /// `F -> F'` leaves unchanged, among them the inclusive rate and every charge-blind
-    /// quantity. Other observables, even ones invariant under a global charge
-    /// conjugation, can differ.
-    fn final_states_agree(
-        &self,
-        member: &[CutParticle],
-        master: &[CutParticle],
-    ) -> Result<bool, ModelError> {
-        if member == master {
-            return Ok(true);
-        }
-        let charge_blind = |final_state: &[CutParticle]| {
-            let mut particles = Vec::with_capacity(final_state.len());
-            let mut classes = Vec::with_capacity(final_state.len());
-            for (particle, momentum) in final_state {
-                particles.push(*particle);
-                classes.push((
-                    (*particle).min(self.model.particle_by_id(*particle)?.antiparticle),
-                    momentum.clone(),
-                ));
-            }
-            particles.sort();
-            classes.sort();
-            Ok::<_, ModelError>((particles, classes))
-        };
-        Ok(charge_blind(member)? == charge_blind(master)?)
-    }
-
-    /// The physical cuts of `source` transported onto `master` through `vertex_map`,
-    /// sorted, with their final states; `None` if a cut crosses a line that has no
-    /// routed momentum.
-    fn transported_cuts(
-        &self,
-        source: usize,
-        master: usize,
-        vertex_map: &BTreeMap<VertexId, VertexId>,
-    ) -> Result<Option<Vec<TransportedCut>>, GroupingError> {
-        let diagram = &self.diagrams[source];
-        let carriers = diagram
-            .edges()
-            .filter(|(_, _, edge)| edge.external.is_some())
-            .map(|(edge, _, _)| edge)
-            .collect::<BTreeSet<_>>();
-        let edges = self.routed[source]
-            .iter()
-            .map(|edge| (edge.id, edge))
-            .collect::<BTreeMap<_, _>>();
-        let mut cuts = Vec::with_capacity(diagram.cuts().len());
-        for cut in diagram.cuts() {
-            let mut final_state = Vec::with_capacity(cut.cut.len());
-            for half_edge in &cut.cut {
-                if carriers.contains(&half_edge.edge) {
-                    continue;
-                }
-                let Some(edge) = edges.get(&half_edge.edge) else {
-                    return Ok(None);
-                };
-                let mut momentum = edge.momentum.clone();
-                let particle = match half_edge.endpoint {
-                    DiagramEndpoint::Source => edge.particle,
-                    DiagramEndpoint::Target => {
-                        momentum.negate();
-                        self.model.particle_by_id(edge.particle)?.antiparticle
-                    }
-                };
-                final_state.push((particle, momentum));
-            }
-            final_state.sort();
-            let (left, right) = remap_partitions_with(
-                diagram,
-                &self.diagrams[master],
-                vertex_map,
-                false,
-                &cut.left.half_edges,
-                &cut.right.half_edges,
-            )?;
-            cuts.push(TransportedCut {
-                left,
-                right,
-                final_state,
-            });
-        }
-        cuts.sort();
-        Ok(Some(cuts))
-    }
-}
+type TopologyKey = CanonicalForm<NoData, TopologyEdge, NoData>;
 
 /// An edge's color, direction and canonical endpoints; undirected endpoints are sorted.
-type CanonicalEdgeKey = (TopologyEdge, bool, [usize; 2]);
+type CanonicalEdgeKey = (TopologyEdge, bool, [Option<usize>; 2]);
+
+#[derive(Debug)]
+struct SamplingProgress {
+    state: Mutex<SamplingProgressState>,
+}
+
+#[derive(Debug)]
+struct SamplingProgressState {
+    completed: usize,
+    zero_count: usize,
+    ready: Vec<Option<bool>>,
+    publishing: bool,
+}
+
+impl SamplingProgress {
+    fn new(total: usize, zero_count: usize) -> Self {
+        Self {
+            state: Mutex::new(SamplingProgressState {
+                completed: 0,
+                zero_count,
+                ready: vec![None; total],
+                publishing: false,
+            }),
+        }
+    }
+
+    fn complete(&self, index: usize, zero: bool, run: &Run) {
+        let total = {
+            let mut state = self.state.lock().expect("sampling progress lock poisoned");
+            state.ready[index] = Some(zero);
+            if state.publishing {
+                return;
+            }
+            state.publishing = true;
+            state.ready.len()
+        };
+        loop {
+            let update = {
+                let mut state = self.state.lock().expect("sampling progress lock poisoned");
+                if let Some(Some(zero)) = state.ready.get(state.completed).copied() {
+                    state.zero_count += usize::from(zero);
+                    state.completed += 1;
+                    Some((state.completed, state.zero_count))
+                } else {
+                    state.publishing = false;
+                    None
+                }
+            };
+            let Some((completed, zero_count)) = update else {
+                break;
+            };
+            // Reentrant Rayon work may finish another sample during this callback.
+            // It records readiness without waiting for the sole publisher to return.
+            run.report_progress_with_zero_count(
+                Stage::GroupingSamples,
+                completed,
+                Some(total),
+                zero_count,
+            );
+        }
+    }
+}
 
 struct PreparedNumerator {
     exact: SymbolicTensor<PartialStructure>,
     sample_source: SymbolicTensor<PartialStructure>,
+    // The leading samples that zero detection evaluated ([`NativeSamples`] extends them).
     // Lorentz components have been evaluated, but color ports can remain open.
     samples: Vec<SymbolicTensor<PartialStructure>>,
+}
+
+/// The native samples of a prepared numerator: those that zero detection evaluated, extended
+/// in order when a comparison reads more. Every decision reads the same samples in the same
+/// order as when all are evaluated beforehand, and only as many as decide it.
+struct NativeSamples<'a> {
+    numerator: &'a PreparedNumerator,
+    diagram: &'a FeynmanDiagram,
+    options: &'a GraphGroupingOptions,
+    evaluated: RefCell<Vec<SymbolicTensor<PartialStructure>>>,
+}
+
+impl<'a> NativeSamples<'a> {
+    fn new(
+        numerator: &'a PreparedNumerator,
+        diagram: &'a FeynmanDiagram,
+        options: &'a GraphGroupingOptions,
+        evaluated: Vec<SymbolicTensor<PartialStructure>>,
+    ) -> Self {
+        Self {
+            numerator,
+            diagram,
+            options,
+            evaluated: RefCell::new(evaluated),
+        }
+    }
+
+    /// The first `count` samples, or all of them if there are fewer.
+    fn first(
+        &self,
+        count: usize,
+    ) -> Result<Ref<'_, [SymbolicTensor<PartialStructure>]>, GroupingError> {
+        let count = count.min(self.options.number_of_numerical_samples);
+        {
+            let mut evaluated = self.evaluated.borrow_mut();
+            for sample in evaluated.len()..count {
+                evaluated.push(evaluate_tensor_sample(
+                    &self.numerator.sample_source,
+                    self.diagram,
+                    self.options,
+                    sample,
+                )?);
+            }
+        }
+        Ok(Ref::map(self.evaluated.borrow(), |evaluated| {
+            &evaluated[..count]
+        }))
+    }
 }
 
 impl PreparedNumerator {
@@ -817,75 +787,110 @@ enum ComparisonMode {
     Identical,
     UpToSign,
     UpToScalar,
-    /// Scalar rescaling with the certificates it had before the exact negation
-    /// and the sector-wise ratio were added: equality and a reduced quotient.
-    ///
-    /// Cut diagrams use it. The cut-kernel gate decides whether two cut
-    /// contributions correspond, but it lets particle and antiparticle trade
-    /// places at individual cut momenta (#351), so an exact -1 could cancel a
-    /// C-odd part; the new certificates are not extended to cut diagrams, which
-    /// keep the legacy certificates in front of the gate.
-    ///
-    /// Sampled comparisons involving a non-exact number use it too: the common
-    /// ratio of the samples is then compared with rounded arithmetic.
-    UpToScalarLegacy,
+}
+
+/// What the caller knows about each input diagram of [`group_diagrams`]: its interference
+/// class (groups never mix classes) and its index in the caller's diagram list. Without them,
+/// all diagrams share one class and keep their input positions.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DiagramLabels<'a> {
+    pub(crate) classes: Option<&'a [usize]>,
+    pub(crate) source_indices: Option<&'a [usize]>,
 }
 
 pub(crate) fn group_diagrams(
-    diagrams: Vec<FeynmanDiagram>,
+    diagrams: Vec<DiagramPair>,
     model: &Model,
-    grouping: &NumeratorGrouping,
+    grouping: &Grouping,
     symmetrize_left_right: bool,
-    generation_options: &GenerationOptions,
-) -> Result<GroupingOutcome, GroupingError> {
+    generation_options: &Run,
+    filter_zero_color: bool,
+    labels: DiagramLabels<'_>,
+) -> Result<GroupingOutcome, GenerationError> {
+    group_diagrams_with_beam_images(
+        diagrams.into_iter().map(|pair| (pair, None)).collect(),
+        model,
+        grouping,
+        symmetrize_left_right,
+        generation_options,
+        filter_zero_color,
+        labels,
+    )
+}
+
+/// The prepared bucket of a comparison diagram: its interference class, canonical topology
+/// and routed propagators. Only diagrams of one bucket are compared.
+type BucketKey = (Option<usize>, TopologyKey, RoutedDenominators);
+
+/// [`group_diagrams`] where each input diagram of a cross section with two identical beams can
+/// carry its beam-exchanged image: the same source prepared in the other frame of its beam
+/// orbit.
+///
+/// Exchanging the beams is a rotation of a `2 -> X` cross section, which already lets
+/// preparation merge each beam orbit into one source. A diagram that matches no group in its
+/// own frame is therefore compared through its image with the masters of the image's bucket,
+/// and joins a matching group with the ratio of its image. Its cut partitions are then
+/// transported through the image frame. Without images the grouping is unchanged.
+pub(crate) fn group_diagrams_with_beam_images(
+    diagrams: Vec<(DiagramPair, Option<DiagramPair>)>,
+    model: &Model,
+    grouping: &Grouping,
+    symmetrize_left_right: bool,
+    generation_options: &Run,
+    filter_zero_color: bool,
+    labels: DiagramLabels<'_>,
+) -> Result<GroupingOutcome, GenerationError> {
+    let (diagrams, mut beam_images): (Vec<_>, Vec<_>) = diagrams.into_iter().unzip();
+    let DiagramLabels {
+        classes,
+        source_indices,
+    } = labels;
+    let source_index = |index: usize| source_indices.map_or(index, |indices| indices[index]);
     if generation_options.cancellation_requested()
-        || (matches!(grouping, NumeratorGrouping::None) && !generation_options.filter_zero_color)
+        || (matches!(grouping, Grouping::None) && !filter_zero_color)
     {
-        let groups = singleton_groups(&diagrams, &(0..diagrams.len()).collect::<Vec<_>>());
-        return Ok(GroupingOutcome {
-            diagrams,
-            groups,
-            zero_numerator_count: 0,
-        });
+        let source_diagrams = (0..diagrams.len()).map(source_index).collect::<Vec<_>>();
+        return GroupingOutcome::ungrouped(diagrams, &source_diagrams, 0);
     }
 
     let total = diagrams.len();
     // Numerator comparisons reuse the same color reduction; enabling the
     // standalone filter never adds a second color-algebra pass.
-    let preparation_stage = if generation_options.filter_zero_color {
-        "filter_zero_color"
+    let preparation_stage = if filter_zero_color {
+        crate::Stage::ZeroColor
     } else {
-        "grouping_preparation"
+        crate::Stage::GroupingPreparation
     };
-    generation_options.report_progress(preparation_stage, 0, Some(total));
-    let compares_numerators = matches!(
-        grouping,
-        NumeratorGrouping::Identical(_)
-            | NumeratorGrouping::UpToSign(_)
-            | NumeratorGrouping::UpToScalar(_)
-    );
+    generation_options.report_progress(preparation_stage, 0usize, Some(total));
+    let grouping_options = match grouping {
+        Grouping::Identical(options)
+        | Grouping::UpToSign(options)
+        | Grouping::UpToScalar(options) => Some(options),
+        Grouping::None => None,
+    };
+    let compares_numerators = grouping_options.is_some();
     let (compares_canonical_numerators, concrete_canonical_color) = match grouping {
-        NumeratorGrouping::Identical(options)
-        | NumeratorGrouping::UpToSign(options)
-        | NumeratorGrouping::UpToScalar(options) => (
+        Grouping::Identical(options)
+        | Grouping::UpToSign(options)
+        | Grouping::UpToScalar(options) => (
             options.check_canonical_numerator,
             options.fully_numerical_substitution,
         ),
-        NumeratorGrouping::None => (false, false),
+        Grouping::None => (false, false),
     };
     let symmetric_polarizations = match grouping {
-        NumeratorGrouping::Identical(options)
-        | NumeratorGrouping::UpToSign(options)
-        | NumeratorGrouping::UpToScalar(options) => options.symmetric_polarizations,
-        NumeratorGrouping::None => false,
+        Grouping::Identical(options)
+        | Grouping::UpToSign(options)
+        | Grouping::UpToScalar(options) => options.symmetric_polarizations,
+        Grouping::None => false,
     };
-    let progress = Mutex::new((0, 0));
-    let prepare = |(source_diagram, diagram): (usize, FeynmanDiagram)| {
+    let progress = Mutex::new((0usize, 0usize));
+    let prepare = |(source_diagram, pair): (usize, DiagramPair)| {
         if generation_options.cancellation_requested() {
             // Keep unchecked inputs on cancellation. Their preparation is
             // unused: the incomplete result below contains singleton groups.
             return Ok(Some((
-                diagram,
+                pair,
                 source_diagram,
                 PreparedNumerator {
                     exact: SymbolicTensor::from_produced_parts(
@@ -902,12 +907,24 @@ pub(crate) fn group_diagrams(
                 },
             )));
         }
+        let diagram = pair.comparison();
+        #[cfg(test)]
+        cp_merge_diagnostic::record(|| {
+            json!({
+                "stage": "comparison_source", "source": source_index(source_diagram),
+                "diagram": cp_merge_diagnostic::operator(diagram),
+            })
+        });
         let color_error = |error: TensorInferenceError| GroupingError::ColorSimplification {
-            diagram: diagram.name().to_owned(),
+            diagram: diagram.name().map(str::to_owned),
             message: error.to_string(),
         };
         let complete = diagram
             .numerator()
+            .map_err(|error| GroupingError::ColorSimplification {
+                diagram: diagram.name().map(str::to_owned),
+                message: error.to_string(),
+            })?
             .multiply(diagram.numerator_prefactor())
             .map_err(|error| color_error(error.into()))?
             .multiply(diagram.projector())
@@ -935,20 +952,19 @@ pub(crate) fn group_diagrams(
         } else {
             complete
         };
-        let simplified = complete
-            .simplify_algebra(&AlgebraSettings {
-                color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
-                contract: if compares_canonical_numerators {
-                    AlgebraContraction::Fully
-                } else if compares_numerators {
-                    // Numerical Lorentz contraction belongs after momentum sampling.
-                    AlgebraContraction::Selected(color_reps.to_vec())
-                } else {
-                    AlgebraContraction::None
-                },
-                ..Default::default()
-            })
-            .map_err(&color_error)?;
+        let algebra = AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            contract: if compares_canonical_numerators {
+                AlgebraContraction::Fully
+            } else if compares_numerators {
+                // Numerical Lorentz contraction belongs after momentum sampling.
+                AlgebraContraction::Selected(color_reps.to_vec())
+            } else {
+                AlgebraContraction::None
+            },
+            ..Default::default()
+        };
+        let simplified = complete.simplify_algebra(&algebra).map_err(&color_error)?;
         let is_zero = if compares_numerators {
             simplified
                 .coefficients_are_zero(TensorCollectFilter::Reps(color_reps))
@@ -961,18 +977,33 @@ pub(crate) fn group_diagrams(
                 .expression()
                 .collect_factors()
                 .check_zero_with(
-                    &symbolica::atom::ZeroTestSettings::default()
+                    &ZeroTestSettings::default()
                         .finite_field_samples(0)
                         .numerical_samples(0)
                         .exact_fallback(false),
                 )
                 .is_true()
         };
+        #[cfg(test)]
+        cp_merge_diagnostic::record(|| {
+            json!({
+                "stage": "numerator_admission", "source": source_index(source_diagram), "zero": is_zero,
+            })
+        });
         if is_zero {
             return Ok(None);
         }
-        let sample_source = if compares_numerators {
-            normalize_momentum_routing(&diagram, &simplified).map_err(&color_error)?
+        let sample_source = if let Some(options) = grouping_options {
+            let routed = normalize_momentum_routing(diagram, &simplified).map_err(&color_error)?;
+            // A sewn diagram keyed by its loop inversion is compared at -k, in the frame of
+            // that key; exact and sampled comparisons both start from here.
+            if routed_denominator_frame(diagram, model, options, symmetrize_left_right)?.1 {
+                LoopRelabelling::inversion(diagram.loop_momentum_basis().loop_edges.len())
+                    .apply(&routed, &[])
+                    .map_err(&color_error)?
+            } else {
+                routed
+            }
         } else {
             SymbolicTensor::from_produced_parts(
                 Atom::one(),
@@ -1016,7 +1047,7 @@ pub(crate) fn group_diagrams(
                     Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
                 })
                 .map_err(&color_error)?;
-            let exact_source = if matches!(grouping, NumeratorGrouping::UpToScalar(_)) {
+            let exact_source = if matches!(grouping, Grouping::UpToScalar(_)) {
                 exact_source
                     .map_produced_expression(&HashMap::new(), |node| {
                         if !matches!(node, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_)) {
@@ -1025,12 +1056,12 @@ pub(crate) fn group_diagrams(
                         let mapped = node.collect_factors();
                         Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
                     })
-                    .map_err(|error| tensor_evaluation_error(&diagram, 0, error))?
+                    .map_err(|error| tensor_evaluation_error(diagram, 0, error))?
             } else {
                 exact_source
             };
             exact_source.canonize().map_err(|error| {
-                tensor_evaluation_error(&diagram, 0, format!("exact canonicalization: {error}"))
+                tensor_evaluation_error(diagram, 0, format!("exact canonicalization: {error}"))
             })?
         } else {
             SymbolicTensor::from_produced_parts(
@@ -1039,8 +1070,15 @@ pub(crate) fn group_diagrams(
             )
             .expect("literal scalar one")
         };
+        #[cfg(test)]
+        cp_merge_diagnostic::record(|| {
+            json!({
+                "stage": "canonical_numerator", "source": source_index(source_diagram),
+                "exact": exact.expression().to_canonical_string(),
+            })
+        });
         Ok(Some((
-            diagram,
+            pair,
             source_diagram,
             PreparedNumerator {
                 exact,
@@ -1049,8 +1087,9 @@ pub(crate) fn group_diagrams(
             },
         )))
     };
-    let report =
-        |result: &Result<Option<(FeynmanDiagram, usize, PreparedNumerator)>, GroupingError>| {
+    let preparations = generation_options
+        .map_ordered(diagrams.into_iter().enumerate().collect(), |input| {
+            let result = prepare(input);
             // Serialize progress callbacks while preserving input order in the
             // indexed collection, independently of worker completion order.
             let mut progress = progress.lock().unwrap();
@@ -1062,31 +1101,10 @@ pub(crate) fn group_diagrams(
                 Some(total),
                 progress.1,
             );
-        };
-    #[cfg(target_arch = "wasm32")]
-    let preparations = diagrams
+            result
+        })
         .into_iter()
-        .enumerate()
-        .map(prepare)
-        .inspect(report)
-        .collect::<Result<Vec<_>, _>>()?;
-    // An explicit single-thread request runs on the caller, matching generation.
-    #[cfg(not(target_arch = "wasm32"))]
-    let preparations = if generation_options.threads == Some(1) {
-        diagrams
-            .into_iter()
-            .enumerate()
-            .map(prepare)
-            .inspect(report)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        diagrams
-            .into_par_iter()
-            .enumerate()
-            .map(prepare)
-            .inspect(report)
-            .collect::<Result<Vec<_>, _>>()?
-    };
+        .collect::<Result<Vec<_>, GroupingError>>()?;
     let mut retained = Vec::with_capacity(total);
     let mut source_diagrams = Vec::with_capacity(total);
     let mut prepared = Vec::with_capacity(total);
@@ -1098,149 +1116,636 @@ pub(crate) fn group_diagrams(
     let mut zero_numerator_count = total - retained.len();
 
     let grouping = if generation_options.cancellation_requested() {
-        &NumeratorGrouping::None
+        &Grouping::None
     } else {
         grouping
     };
     let (options, mode) = match grouping {
-        NumeratorGrouping::Identical(options) => (options, ComparisonMode::Identical),
-        NumeratorGrouping::UpToSign(options) => (options, ComparisonMode::UpToSign),
-        NumeratorGrouping::UpToScalar(options)
-            if retained
-                .iter()
-                .any(|diagram| !diagram.cuts().is_empty() || diagram.is_selection_only()) =>
-        {
-            (options, ComparisonMode::UpToScalarLegacy)
-        }
-        NumeratorGrouping::UpToScalar(options) => (options, ComparisonMode::UpToScalar),
-        NumeratorGrouping::None => {
-            return Ok(GroupingOutcome {
-                groups: singleton_groups(&retained, &source_diagrams),
-                diagrams: retained,
+        Grouping::Identical(options) => (options, ComparisonMode::Identical),
+        Grouping::UpToSign(options) => (options, ComparisonMode::UpToSign),
+        Grouping::UpToScalar(options) => (options, ComparisonMode::UpToScalar),
+        Grouping::None => {
+            return GroupingOutcome::ungrouped(
+                retained,
+                &source_diagrams
+                    .iter()
+                    .copied()
+                    .map(source_index)
+                    .collect::<Vec<_>>(),
                 zero_numerator_count,
-            });
+            );
         }
     };
     let scalar_names = scalar_names(model);
-    let total = retained.len();
-    generation_options.report_progress_with_zero_count(
-        "grouping_samples",
-        0,
-        Some(total),
-        zero_numerator_count,
-    );
-    let mut buckets = BTreeMap::<(TopologyKey, RoutedDenominators), Vec<usize>>::new();
-    let mut canonical_frames = Vec::with_capacity(retained.len());
-    let mut routed = Vec::with_capacity(retained.len());
-    for (index, (diagram, numerator)) in retained.iter().zip(&mut prepared).enumerate() {
-        let canonical = canonical_topology(diagram, model, options, symmetrize_left_right)?;
-        let edges = routed_edges(diagram, model, options)?;
-        let key = (canonical.key.clone(), denominators_of(&edges));
-        canonical_frames.push(canonical);
-        // Only the cut-kernel check reads the signed propagators.
-        routed.push(if CutKernels::has_records(diagram) {
-            edges
-        } else {
-            Vec::new()
-        });
-        numerator.samples = numerical_tensor_samples(&numerator.sample_source, diagram, options)?;
-        let mut zero_samples = !numerator.samples.is_empty();
-        for (sample, value) in numerator.samples.iter().enumerate() {
-            if !PreparedNumerator::finite_samples_equal(value.expression(), &Atom::Zero)
-                && !value
-                    .coefficients_are_zero(TensorCollectFilter::Reps([
-                        ColorAdjoint {}.into(),
-                        ColorFundamental {}.into(),
-                        ColorSextet {}.into(),
-                    ]))
-                    .map(|proof| proof.is_true())
-                    .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
-            {
-                zero_samples = false;
-                break;
-            }
-        }
-        if zero_samples {
-            zero_numerator_count += 1;
-        } else {
-            buckets.entry(key).or_default().push(index);
-        }
-        generation_options.report_progress_with_zero_count(
-            "grouping_samples",
-            index + 1,
-            Some(total),
+    // Beam images of the retained diagrams, prepared exactly like their sources.
+    let mut images = generation_options
+        .map_ordered(
+            source_diagrams
+                .iter()
+                .map(|&input| (input, beam_images.get_mut(input).and_then(Option::take)))
+                .collect(),
+            |(input, image)| {
+                image
+                    .map(|pair| prepare((input, pair)))
+                    .transpose()
+                    .map(Option::flatten)
+            },
+        )
+        .into_iter()
+        .map(|image| image.map(|image| image.map(|(pair, _, numerator)| (pair, numerator))))
+        .collect::<Result<Vec<_>, GroupingError>>()?;
+    // An image prepared after cancellation holds the placeholder numerator of `prepare` and
+    // could match, and then cancel, a real group. Cancellation is never withdrawn, so no
+    // placeholder exists unless it is still requested; the interrupted result then keeps
+    // the retained sources ungrouped, as above.
+    if images.iter().any(Option::is_some) && generation_options.cancellation_requested() {
+        return GroupingOutcome::ungrouped(
+            retained,
+            &source_diagrams
+                .iter()
+                .copied()
+                .map(source_index)
+                .collect::<Vec<_>>(),
             zero_numerator_count,
         );
     }
-    let total = buckets.values().map(Vec::len).sum();
-    let mut completed = 0;
+    let total = retained.len();
     generation_options.report_progress_with_zero_count(
-        "grouping_comparison",
+        crate::Stage::GroupingSamples,
+        0usize,
+        Some(total),
+        zero_numerator_count,
+    );
+    // Publish only the completed input prefix, including its zero count. Workers
+    // may finish out of order, but callbacks and the first error retain serial
+    // input order. An error leaves its slot empty, stopping further progress.
+    let sampling_progress = SamplingProgress::new(total, zero_numerator_count);
+    let samples = generation_options.map_ordered(
+        retained.iter().zip(&mut prepared).enumerate().collect(),
+        |(index, (pair, numerator))| {
+            let diagram = pair.comparison();
+            let (canonical, denominators, zero_samples) =
+                comparison_frame(diagram, numerator, model, options, symmetrize_left_right)?;
+            #[cfg(test)]
+            cp_merge_diagnostic::record(|| {
+                json!({
+                    "stage": "group_frame", "source": source_index(source_diagrams[index]),
+                    "vertices": canonical.vertex_map,
+                    "swapped": canonical.left_right_swapped,
+                })
+            });
+            sampling_progress.complete(index, zero_samples, generation_options);
+            Ok::<_, GroupingError>((canonical, denominators, zero_samples))
+        },
+    );
+    let image_samples = generation_options.map_ordered(images.iter_mut().collect(), |image| {
+        image
+            .as_mut()
+            .map(|(pair, numerator)| {
+                comparison_frame(
+                    pair.comparison(),
+                    numerator,
+                    model,
+                    options,
+                    symmetrize_left_right,
+                )
+            })
+            .transpose()
+    });
+    let mut buckets = BTreeMap::<BucketKey, Vec<usize>>::new();
+    let mut canonical_frames = Vec::with_capacity(retained.len());
+    for (index, sample) in samples.into_iter().enumerate() {
+        let (canonical, denominators, zero_samples) = sample?;
+        if zero_samples {
+            zero_numerator_count += 1;
+        } else {
+            buckets
+                .entry((
+                    classes.map(|classes| classes[source_diagrams[index]]),
+                    canonical.key.clone(),
+                    denominators,
+                ))
+                .or_default()
+                .push(index);
+        }
+        canonical_frames.push(canonical);
+    }
+    // An image with vanishing samples cannot join a group of nonzero numerators.
+    let mut image_frames = Vec::with_capacity(images.len());
+    for (index, sample) in image_samples.into_iter().enumerate() {
+        image_frames.push(match sample? {
+            Some((canonical, denominators, false)) => {
+                let key = (
+                    classes.map(|classes| classes[source_diagrams[index]]),
+                    canonical.key.clone(),
+                    denominators,
+                );
+                Some((key, canonical))
+            }
+            Some((_, _, true)) | None => None,
+        });
+    }
+    // The native samples of every compared numerator and beam image, from those zero
+    // detection evaluated.
+    let evaluated = prepared
+        .iter_mut()
+        .map(|numerator| std::mem::take(&mut numerator.samples))
+        .collect::<Vec<_>>();
+    let native = prepared
+        .iter()
+        .zip(&retained)
+        .zip(evaluated)
+        .map(|((numerator, pair), evaluated)| {
+            NativeSamples::new(numerator, pair.comparison(), options, evaluated)
+        })
+        .collect::<Vec<_>>();
+    let image_evaluated = images
+        .iter_mut()
+        .map(|image| {
+            image
+                .as_mut()
+                .map(|(_, numerator)| std::mem::take(&mut numerator.samples))
+        })
+        .collect::<Vec<_>>();
+    let image_native = images
+        .iter()
+        .zip(image_evaluated)
+        .map(|(image, evaluated)| {
+            image
+                .as_ref()
+                .zip(evaluated)
+                .map(|((pair, numerator), evaluated)| {
+                    NativeSamples::new(numerator, pair.comparison(), options, evaluated)
+                })
+        })
+        .collect::<Vec<_>>();
+    let total = buckets.values().map(Vec::len).sum();
+    let mut completed = 0usize;
+    generation_options.report_progress_with_zero_count(
+        crate::Stage::GroupingComparison,
         completed,
         Some(total),
         zero_numerator_count,
     );
-    let mut groups = Vec::new();
-    let kernels = CutKernels {
-        diagrams: &retained,
-        frames: &canonical_frames,
-        routed: &routed,
-        model,
-    };
-    for indices in buckets.into_values() {
-        let mut bucket_groups: Vec<DiagramGroup> = Vec::new();
-        for diagram in indices {
-            let mut matching_group = None;
-            for (group_index, group) in bucket_groups.iter().enumerate() {
-                if let Some(ratio) = compare(
-                    &prepared[diagram],
-                    &prepared[group.master],
-                    mode,
-                    options,
-                    &scalar_names,
-                )
-                .map_err(|source| GroupingError::NumeratorComparison {
-                    candidate: retained[diagram].name().to_owned(),
-                    master: retained[group.master].name().to_owned(),
+    // The first group in `groups` whose master `numerator` matches, with its ratio, and
+    // whose cut records the candidate, compared through `candidate`, also carries.
+    let find = |groups: &[DiagramGroup],
+                numerator: &NativeSamples<'_>,
+                diagram: usize,
+                candidate: (&FeynmanDiagram, &CanonicalTopology)| {
+        for (group_index, group) in groups.iter().enumerate() {
+            if let Some(ratio) = compare(
+                numerator,
+                &native[group.master],
+                mode,
+                options,
+                &scalar_names,
+                |source| GroupingError::NumeratorComparison {
+                    candidate: retained[diagram].comparison().name().map(str::to_owned),
+                    master: retained[group.master]
+                        .comparison()
+                        .name()
+                        .map(str::to_owned),
                     source: Box::new(source),
-                })? && kernels.correspond(diagram, group.master)?
-                {
-                    matching_group = Some((group_index, ratio));
-                    break;
+                },
+            )? && records_agree(
+                candidate,
+                (
+                    retained[group.master].comparison(),
+                    &canonical_frames[group.master],
+                ),
+                model,
+            )? {
+                return Ok::<_, GroupingError>(Some((group_index, ratio)));
+            }
+        }
+        Ok(None)
+    };
+    // A vacuum or amplitude diagram can also join a group of the same topology whose master
+    // routes the same propagators only after a change of loop momenta, which may shift them
+    // by external momenta; every external leg keeps its momentum and wavefunction. The
+    // candidate's routed numerator is then relabelled exactly and sampled again in the
+    // master's frame. Cross sections keep the frame-aligned comparison (with the left/right
+    // inversion and the beam images above): their cut partitions move through vertex frames,
+    // which need not follow the relabelling.
+    let propagators = retained
+        .iter()
+        .map(|pair| {
+            let diagram = pair.comparison();
+            (options.number_of_numerical_samples > 0
+                && diagram.cuts().is_empty()
+                && !is_sewn(diagram))
+            .then(|| RoutedPropagators::of(diagram, model, options))
+            .transpose()
+        })
+        .collect::<Result<Vec<_>, GroupingError>>()?;
+    let find_relabelled =
+        |formed: &BTreeMap<BucketKey, Vec<DiagramGroup>>, key: &BucketKey, diagram: usize| {
+            let Some(candidate) = &propagators[diagram] else {
+                return Ok(None);
+            };
+            let comparison_error = |master: usize, source| GroupingError::NumeratorComparison {
+                candidate: retained[diagram].comparison().name().map(str::to_owned),
+                master: retained[master].comparison().name().map(str::to_owned),
+                source: Box::new(source),
+            };
+            let topology = (key.0, key.1.clone(), RoutedDenominators::new());
+            let evaluator = Rc::new(OnceCell::new());
+            for (group_key, groups) in formed
+                .range(topology..)
+                .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
+            {
+                // All masters of a bucket route the same propagators, so the relabellings onto
+                // its first master, and the samples they give, serve every group in it.
+                let Some(target) = groups
+                    .first()
+                    .and_then(|group| propagators[group.master].as_ref())
+                else {
+                    continue;
+                };
+                for relabelling in candidate.relabellings_onto(target) {
+                    // The frame-aligned comparison has already been made.
+                    if group_key == key && relabelling.is_identity() {
+                        continue;
+                    }
+                    let mut samples = LazySamples::new(
+                        &prepared[diagram].sample_source,
+                        retained[diagram].comparison(),
+                        options,
+                    )
+                    .relabelled(relabelling, candidate.connections.clone())
+                    .sharing(&evaluator);
+                    for (group_index, group) in groups.iter().enumerate() {
+                        if propagators[group.master].is_none() {
+                            continue;
+                        }
+                        if let Some(ratio) = samples.compare_native(
+                            &native[group.master],
+                            mode,
+                            None,
+                            &scalar_names,
+                            |error| comparison_error(group.master, error),
+                        )? {
+                            return Ok::<_, GroupingError>(Some((
+                                group_key.clone(),
+                                group_index,
+                                ratio,
+                            )));
+                        }
+                    }
                 }
             }
-            if let Some((group_index, ratio)) = matching_group {
-                bucket_groups[group_index].members.push(GroupMember {
-                    source_diagram: source_diagrams[diagram],
-                    source_id: retained[diagram].id(),
-                    source_name: retained[diagram].name().to_owned(),
+            Ok(None)
+        };
+    // The diagrams that `find_relabelled` compares across routings are compared instead in the
+    // canonical frame of their topology: each master at the shared canonical sample points,
+    // and the candidate at the points moved by every self-map g of the canonical routing,
+    // `C o g`. The maps tried between a candidate C and a master M are then `F_C g F_M^-1` for
+    // g in the self-maps, the maps the per-pair search enumerates; the candidate's samples are
+    // evaluated once for all masters, and each master's once for all candidates, so only
+    // the candidate is evaluated at moved points, as in that search. A new master's odd test
+    // reads the same relabelled samples. Like the per-pair search, a comparison needs equal external
+    // charts (the connections of the external basis columns). A topology keeps the per-pair
+    // search when one of its compared diagrams has no canonical frame, or when two diagrams
+    // of one chart route their canonical frames differently, so the frames cover every map
+    // that search would try. A diagram whose samples keep momentum components as symbols has
+    // no frame: its samples are expressions, compared as they are written, and the per-pair
+    // search keeps writing them as it did. Zero detection and admission and the comparison
+    // within a routing (with its exact path) stay at the diagrams' own sample points. In a
+    // topology with frames, a new master's odd test is read at the canonical points, from the
+    // relabelled samples of its own search; a topology that keeps the per-pair search tests at
+    // the own points.
+    let frames = propagators
+        .iter()
+        .zip(&canonical_frames)
+        .zip(retained.iter().zip(&prepared))
+        .map(|((own, topology), (pair, prepared))| {
+            own.as_ref()
+                .filter(|_| !has_momentum_components(&prepared.sample_source, true))
+                .map(|own| CanonicalFrame::of(pair.comparison(), model, options, topology, own))
+                .transpose()
+                .map(Option::flatten)
+        })
+        .collect::<Result<Vec<_>, GroupingError>>()?;
+    let canonical_keys = frames
+        .iter()
+        .map(|frame| {
+            frame.as_ref().map(|frame| {
+                (
+                    frame.propagators.denominators(),
+                    frame.propagators.connections.clone(),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    #[cfg(test)]
+    let per_pair_search = search_trace::per_pair_search();
+    #[cfg(not(test))]
+    let per_pair_search = false;
+    let mut chart_routings = BTreeMap::<
+        (Option<usize>, TopologyKey),
+        Option<BTreeMap<&Vec<Option<usize>>, &RoutedDenominators>>,
+    >::new();
+    for (key, indices) in &buckets {
+        for &index in indices {
+            if propagators[index].is_none() {
+                continue;
+            }
+            let routings = chart_routings
+                .entry((key.0, key.1.clone()))
+                .or_insert_with(|| (!per_pair_search).then(BTreeMap::new));
+            let aligned = match (&canonical_keys[index], routings.as_mut()) {
+                (Some((denominators, connections)), Some(routings)) => {
+                    *routings.entry(connections).or_insert(denominators) == denominators
+                }
+                _ => false,
+            };
+            if !aligned {
+                *routings = None;
+            }
+        }
+    }
+    let framed_topologies = chart_routings
+        .into_iter()
+        .map(|(topology, routings)| (topology, routings.is_some()))
+        .collect::<BTreeMap<_, _>>();
+    #[cfg(test)]
+    search_trace::record(|trace| {
+        trace.per_pair_topologies += framed_topologies
+            .values()
+            .filter(|&&framed| !framed)
+            .count();
+    });
+    // The self-maps and the masters' canonical samples serve the candidates of one topology;
+    // buckets are formed in key order, so they are dropped when the next topology starts. A
+    // master's verdict of the odd test, read from its own relabelled samples, is kept.
+    let mut self_maps =
+        BTreeMap::<(RoutedDenominators, Vec<Option<usize>>), Vec<LoopRelabelling>>::new();
+    let mut canonical_samples = BTreeMap::<usize, LazySamples<'_>>::new();
+    let mut odd_masters = BTreeMap::<usize, bool>::new();
+    let mut current_topology = None;
+    let mut formed = BTreeMap::<BucketKey, Vec<DiagramGroup>>::new();
+    for (key, indices) in buckets {
+        if current_topology
+            .as_ref()
+            .is_none_or(|(class, topology)| *class != key.0 || *topology != key.1)
+        {
+            self_maps.clear();
+            canonical_samples.clear();
+            current_topology = Some((key.0, key.1.clone()));
+        }
+        let framed = framed_topologies
+            .get(&(key.0, key.1.clone()))
+            .copied()
+            .unwrap_or(false);
+        formed.entry(key.clone()).or_default();
+        for diagram in indices {
+            let own = (retained[diagram].comparison(), &canonical_frames[diagram]);
+            let mut matching_group = find(&formed[&key], &native[diagram], diagram, own)?
+                .map(|(group_index, ratio)| (key.clone(), group_index, ratio));
+            if matching_group.is_none()
+                && let (Some(image), Some((image_key, image_frame)), Some((image_pair, _))) = (
+                    &image_native[diagram],
+                    &image_frames[diagram],
+                    &images[diagram],
+                )
+                && let Some(groups) = formed.get(image_key)
+                && let Some((group_index, ratio)) = find(
+                    groups,
+                    image,
                     diagram,
-                    ratio,
-                    overall_factor: retained[diagram].overall_factor().clone(),
+                    (image_pair.comparison(), image_frame),
+                )?
+            {
+                matching_group = Some((image_key.clone(), group_index, ratio));
+            }
+            if matching_group.is_none()
+                && framed
+                && let (Some(frame), Some(canonical_key)) =
+                    (&frames[diagram], &canonical_keys[diagram])
+            {
+                let maps = self_maps.entry(canonical_key.clone()).or_insert_with(|| {
+                    let mut maps = frame.propagators.relabellings_onto(&frame.propagators);
+                    if let Some(identity) = maps.iter().position(LoopRelabelling::is_identity) {
+                        let identity = maps.remove(identity);
+                        maps.insert(0, identity);
+                    }
+                    maps
                 });
+                let connections = &frame.propagators.connections;
+                let externals = connections.len();
+                let comparison_error = |master: usize, source| GroupingError::NumeratorComparison {
+                    candidate: retained[diagram].comparison().name().map(str::to_owned),
+                    master: retained[master].comparison().name().map(str::to_owned),
+                    source: Box::new(source),
+                };
+                // The candidate's samples at the canonical points moved by each self-map g,
+                // `C o F_C o g`, shared by every master it is compared with; a master is
+                // compared at its canonical points, `M o F_M`. The maps between their own
+                // routings are `F_C g F_M^-1`, the maps of the per-pair search.
+                let evaluator = Rc::new(OnceCell::new());
+                let relabelled = |to_candidate: LoopRelabelling| {
+                    LazySamples::new(
+                        &prepared[diagram].sample_source,
+                        retained[diagram].comparison(),
+                        options,
+                    )
+                    .relabelled(to_candidate, connections.clone())
+                    .sharing(&evaluator)
+                };
+                let mut orbit = maps
+                    .iter()
+                    .map(|_| None)
+                    .collect::<Vec<Option<LazySamples>>>();
+                let topology = (key.0, key.1.clone(), RoutedDenominators::new());
+                'search: for (group_key, groups) in formed
+                    .range(topology..)
+                    .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
+                {
+                    for (map_index, map) in maps.iter().enumerate() {
+                        for (group_index, group) in groups.iter().enumerate() {
+                            let (Some(master), Some(master_key)) =
+                                (&frames[group.master], &canonical_keys[group.master])
+                            else {
+                                continue;
+                            };
+                            if master_key != canonical_key {
+                                continue;
+                            }
+                            let to_candidate = frame.to_own.compose(map, externals);
+                            // Within its own routing the candidate was compared directly.
+                            if group_key == &key && to_candidate.same_map(&master.to_own, externals)
+                            {
+                                continue;
+                            }
+                            let candidate = orbit[map_index].get_or_insert_with(|| {
+                                #[cfg(test)]
+                                search_trace::record(|trace| trace.orbits += 1);
+                                relabelled(to_candidate)
+                            });
+                            #[cfg(test)]
+                            let held = canonical_samples.len();
+                            let master_samples =
+                                canonical_samples.entry(group.master).or_insert_with(|| {
+                                    #[cfg(test)]
+                                    search_trace::record(|trace| {
+                                        trace.largest_cache = trace.largest_cache.max(held + 1);
+                                    });
+                                    LazySamples::new(
+                                        &prepared[group.master].sample_source,
+                                        retained[group.master].comparison(),
+                                        options,
+                                    )
+                                    .relabelled(master.to_own.clone(), connections.clone())
+                                });
+                            #[cfg(test)]
+                            search_trace::record(|trace| trace.comparisons += 1);
+                            if let Some(ratio) = compare_lazily(
+                                candidate,
+                                master_samples,
+                                mode,
+                                None,
+                                &scalar_names,
+                                |source| comparison_error(group.master, source),
+                            )? {
+                                matching_group = Some((group_key.clone(), group_index, ratio));
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+                if matching_group.is_none() {
+                    // A new master. Its canonical samples are its own relabelling by the
+                    // identity, and it is odd when `M o F_M o g = -M o F_M` for a self-map
+                    // g other than the identity: the odd test of its own routing, whose
+                    // self-maps are `F_M g F_M^-1`, read at the canonical points from the
+                    // relabelled samples its search already evaluated.
+                    let identity = maps
+                        .iter()
+                        .position(LoopRelabelling::is_identity)
+                        .expect("the identity is a self-map");
+                    let mut own = orbit[identity]
+                        .take()
+                        .unwrap_or_else(|| relabelled(frame.to_own.clone()));
+                    let odd = -Atom::one();
+                    let mut is_odd = false;
+                    for (map_index, map) in maps.iter().enumerate() {
+                        if map_index == identity {
+                            continue;
+                        }
+                        let image = orbit[map_index].get_or_insert_with(|| {
+                            relabelled(frame.to_own.compose(map, externals))
+                        });
+                        if compare_lazily(
+                            image,
+                            &mut own,
+                            ComparisonMode::UpToSign,
+                            Some(&odd),
+                            &scalar_names,
+                            |source| comparison_error(diagram, source),
+                        )?
+                        .is_some_and(|ratio| ratio == odd)
+                        {
+                            is_odd = true;
+                            break;
+                        }
+                    }
+                    odd_masters.insert(diagram, is_odd);
+                    canonical_samples.insert(diagram, own);
+                    #[cfg(test)]
+                    search_trace::record(|trace| {
+                        trace.odd_tests += 1;
+                        trace.largest_cache = trace.largest_cache.max(canonical_samples.len());
+                    });
+                }
+            } else if matching_group.is_none() {
+                matching_group = find_relabelled(&formed, &key, diagram)?;
+            }
+            let member = |ratio| GroupMember {
+                source_diagram: source_index(source_diagrams[diagram]),
+                source_identity: None,
+                diagram,
+                ratio,
+                overall_factor: retained[diagram].comparison().overall_factor().clone(),
+            };
+            if let Some((group_key, group_index, ratio)) = matching_group {
+                formed
+                    .get_mut(&group_key)
+                    .expect("a matched bucket is formed")[group_index]
+                    .members
+                    .push(member(ratio));
             } else {
-                bucket_groups.push(DiagramGroup {
-                    master: diagram,
-                    members: vec![GroupMember {
-                        source_diagram: source_diagrams[diagram],
-                        source_id: retained[diagram].id(),
-                        source_name: retained[diagram].name().to_owned(),
-                        diagram,
-                        ratio: Atom::one(),
-                        overall_factor: retained[diagram].overall_factor().clone(),
-                    }],
-                });
+                formed
+                    .get_mut(&key)
+                    .expect("the current bucket is formed")
+                    .push(DiagramGroup {
+                        master: diagram,
+                        members: vec![member(Atom::one())],
+                    });
             }
             completed += 1;
             generation_options.report_progress_with_zero_count(
-                "grouping_comparison",
+                crate::Stage::GroupingComparison,
                 completed,
                 Some(total),
                 zero_numerator_count,
             );
         }
-        groups.extend(bucket_groups);
     }
+    let mut groups = formed.into_values().flatten().collect::<Vec<_>>();
+    // A group integrates to zero when its master's integrand is odd under a propagator-
+    // preserving relabelling of its own loop momenta: the members are proportional to the
+    // master, so the group vanishes after integration, as a cancelling group does.
+    let vanishing = groups
+        .iter()
+        .map(|group| {
+            if let Some(&odd) = odd_masters.get(&group.master) {
+                return Ok(odd);
+            }
+            let Some(own) = &propagators[group.master] else {
+                return Ok(false);
+            };
+            let evaluator = Rc::new(OnceCell::new());
+            for relabelling in own.relabellings_onto(own) {
+                if relabelling.is_identity() {
+                    continue;
+                }
+                let comparison_error = |source| GroupingError::NumeratorComparison {
+                    candidate: retained[group.master]
+                        .comparison()
+                        .name()
+                        .map(str::to_owned),
+                    master: retained[group.master]
+                        .comparison()
+                        .name()
+                        .map(str::to_owned),
+                    source: Box::new(source),
+                };
+                let odd = -Atom::one();
+                if LazySamples::new(
+                    &prepared[group.master].sample_source,
+                    retained[group.master].comparison(),
+                    options,
+                )
+                .relabelled(relabelling, own.connections.clone())
+                .sharing(&evaluator)
+                .compare_native(
+                    &native[group.master],
+                    ComparisonMode::UpToSign,
+                    Some(&odd),
+                    &scalar_names,
+                    comparison_error,
+                )?
+                .is_some_and(|ratio| ratio == odd)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok::<_, GroupingError>(false)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut vanishing = vanishing.into_iter();
+    groups.retain(|_| !vanishing.next().expect("one flag per group"));
     // Compare complete scalar weights after numerator ratios have been proved.
     // Opposite members can cancel even though neither numerator is zero. Keep
     // the graph numerators and retained provenance of surviving groups intact.
@@ -1251,24 +1756,308 @@ pub(crate) fn group_diagrams(
         // These are scalar normalization weights, not graph numerators.
         // Exact rescaling can leave distinct denominators or algebraic
         // constants such as sqrt(1/2)*sqrt(2). No sampled zero is accepted.
-        !weight
+        let keep = !weight
             .check_zero_with(
                 &symbolica::atom::ZeroTestSettings::default()
                     .finite_field_samples(0)
                     .numerical_samples(0)
                     .exact_fallback(true),
             )
-            .is_true()
+            .is_true();
+        #[cfg(test)]
+        cp_merge_diagnostic::record(|| {
+            json!({
+                "stage": "group_component", "keep": keep,
+                "master_source": source_index(source_diagrams[group.master]),
+                "weight": weight.to_canonical_string(),
+                "members": group.members.iter().map(|member| json!({
+                    "source": member.source_diagram, "ratio": member.ratio.to_canonical_string(),
+                    "factor": member.overall_factor.to_canonical_string(),
+                })).collect::<Vec<_>>(),
+            })
+        });
+        keep
     });
     groups.sort_by_key(|group| group.master);
 
-    generation_options.report_progress_with_zero_count("grouping", 0, None, zero_numerator_count);
-    let (diagrams, groups) = collapse_groups(retained, &canonical_frames, groups)?;
+    generation_options.report_progress_with_zero_count(
+        crate::Stage::Grouping,
+        0usize,
+        None,
+        zero_numerator_count,
+    );
+    let (diagrams, groups) = collapse_groups(retained, groups)?;
     Ok(GroupingOutcome {
         diagrams,
         groups,
         zero_numerator_count,
     })
+}
+
+/// The bucketing frame of one prepared comparison diagram: its canonical topology, whether
+/// every numerical sample vanishes, and its routed propagators. The samples are stored in
+/// `numerator`.
+fn comparison_frame(
+    diagram: &FeynmanDiagram,
+    numerator: &mut PreparedNumerator,
+    model: &Model,
+    options: &GraphGroupingOptions,
+    symmetrize_left_right: bool,
+) -> Result<(CanonicalTopology, RoutedDenominators, bool), GroupingError> {
+    let canonical = canonical_topology(diagram, model, options, symmetrize_left_right)?;
+    // The samples are read in order up to the first that does not vanish; comparisons
+    // evaluate the others when they read them ([`NativeSamples`]).
+    numerator.samples.clear();
+    let mut zero_samples = options.number_of_numerical_samples > 0;
+    for sample in 0..options.number_of_numerical_samples {
+        numerator.samples.push(evaluate_tensor_sample(
+            &numerator.sample_source,
+            diagram,
+            options,
+            sample,
+        )?);
+        if !sample_vanishes(&numerator.samples[sample])
+            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
+        {
+            zero_samples = false;
+            break;
+        }
+    }
+    let denominators = routed_denominators(diagram, model, options, symmetrize_left_right)?;
+    Ok((canonical, denominators, zero_samples))
+}
+
+/// Test hooks of the cross-routing search on the calling thread: force the per-pair search,
+/// and count what the canonical frames evaluate.
+#[cfg(test)]
+mod search_trace {
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Debug, Default, Clone, PartialEq)]
+    pub(super) struct Trace {
+        /// Topologies that kept the per-pair search.
+        pub(super) per_pair_topologies: usize,
+        /// Relabelled candidate samples `C o g` created.
+        pub(super) orbits: usize,
+        /// Comparisons of relabelled candidate samples with a master's canonical samples.
+        pub(super) comparisons: usize,
+        /// The largest number of masters' canonical samples held at once.
+        pub(super) largest_cache: usize,
+        /// Odd tests of new masters read in the canonical frame.
+        pub(super) odd_tests: usize,
+    }
+
+    thread_local! {
+        static PER_PAIR: Cell<bool> = const { Cell::new(false) };
+        static TRACE: RefCell<Trace> = RefCell::new(Trace::default());
+    }
+
+    pub(super) fn per_pair_search() -> bool {
+        PER_PAIR.with(Cell::get)
+    }
+
+    pub(super) fn record(update: impl FnOnce(&mut Trace)) {
+        TRACE.with(|trace| update(&mut trace.borrow_mut()));
+    }
+
+    /// Run `body` with or without the per-pair search and return what it traced.
+    pub(super) fn traced<T>(per_pair: bool, body: impl FnOnce() -> T) -> (T, Trace) {
+        PER_PAIR.with(|flag| flag.set(per_pair));
+        TRACE.with(|trace| trace.take());
+        let result = body();
+        PER_PAIR.with(|flag| flag.set(false));
+        (result, TRACE.with(|trace| trace.take()))
+    }
+}
+
+/// Test hook of [`SampleEvaluator`] on the calling thread: lower the Lorentz parts as
+/// written, without collecting their common factors first.
+#[cfg(test)]
+mod sample_lowering {
+    use std::cell::Cell;
+
+    thread_local! {
+        static AS_WRITTEN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn as_written() -> bool {
+        AS_WRITTEN.with(Cell::get)
+    }
+
+    /// Run `body` with the Lorentz parts lowered as written.
+    pub(super) fn written<T>(body: impl FnOnce() -> T) -> T {
+        AS_WRITTEN.with(|flag| flag.set(true));
+        let result = body();
+        AS_WRITTEN.with(|flag| flag.set(false));
+        result
+    }
+}
+
+/// The canonical routed frame of a diagram's topology, which compares diagrams routed
+/// differently through shared sample points.
+///
+/// Every internal line is ordered by the canonical labels of its endpoints and its colour, as in
+/// the topology key; lines equal in both are parallel lines of one colour and are
+/// interchangeable. A spanning forest grown in that order fixes the loop lines, whose momenta
+/// flow from the lower to the higher canonical label; the external momenta keep the diagram's
+/// own chart. All diagrams of one topology then route their propagators alike, up to a
+/// self-map of that routing, which comparisons try explicitly.
+struct CanonicalFrame {
+    /// The propagators in the canonical loop momenta.
+    propagators: RoutedPropagators,
+    /// The diagram's own loop momenta in the canonical ones, `k_own = M k + B p`.
+    to_own: LoopRelabelling,
+}
+
+impl CanonicalFrame {
+    /// The canonical frame of `diagram`, whose own routing is `own`; `None` for a line that
+    /// cannot be ordered by its canonical endpoints (a dummy or dangling line) or a frame
+    /// whose external chart is not the diagram's own, so that the own routing is not the
+    /// canonical one under a change of loop momenta alone.
+    fn of(
+        diagram: &FeynmanDiagram,
+        model: &Model,
+        options: &GraphGroupingOptions,
+        topology: &CanonicalTopology,
+        own: &RoutedPropagators,
+    ) -> Result<Option<Self>, GroupingError> {
+        let mut lines = Vec::new();
+        for (id, endpoints, edge) in diagram.edges() {
+            if edge.external.is_some() {
+                continue;
+            }
+            let label =
+                |vertex: Option<VertexId>| vertex.map(|vertex| topology.vertex_map[vertex.0]);
+            let (Some(source), Some(target), false) = (
+                label(endpoints.source),
+                label(endpoints.target),
+                edge.is_dummy,
+            ) else {
+                return Ok(None);
+            };
+            let color = InternalParticleColor::of_line(model, edge.particle, options, diagram)?;
+            let reversed_directed =
+                preserves_line_orientation(model, edge, options)? && source > target;
+            lines.push((
+                (
+                    source.min(target),
+                    source.max(target),
+                    reversed_directed,
+                    color,
+                ),
+                id,
+                source,
+                target,
+            ));
+        }
+        lines.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
+        let mut parent = (0..topology.vertex_map.len()).collect::<Vec<_>>();
+        let root = |parent: &mut Vec<usize>, mut node: usize| {
+            while parent[node] != node {
+                parent[node] = parent[parent[node]];
+                node = parent[node];
+            }
+            node
+        };
+        let (mut loop_lines, mut directions) = (Vec::new(), Vec::new());
+        for (_, id, source, target) in lines {
+            let (a, b) = (root(&mut parent, source), root(&mut parent, target));
+            if a == b {
+                loop_lines.push(id);
+                directions.push(if source > target { -1 } else { 1 });
+            } else {
+                parent[a] = b;
+            }
+        }
+        let framed = diagram
+            .clone()
+            .with_loop_momentum_edges(&loop_lines)
+            .map_err(|error| GroupingError::TopologyConstruction(error.to_string()))?;
+        let routed = RoutedPropagators::of(&framed, model, options)?;
+        // Each canonical momentum flows along its line, from the lower canonical label.
+        let signs = routed
+            .loop_edges
+            .iter()
+            .zip(directions)
+            .enumerate()
+            .map(|(position, (&line, direction))| direction * routed.edges[line].1[position])
+            .collect::<Vec<_>>();
+        let propagators = routed.with_loop_signs(&signs);
+        if propagators.connections != own.connections || propagators.edges.len() != own.edges.len()
+        {
+            return Ok(None);
+        }
+        let externals = propagators.connections.len();
+        // The own loop momentum i is its loop line's momentum up to that line's sign, and the
+        // canonical routing gives the line's momentum in the canonical loop momenta.
+        let (loops, shifts) = own
+            .loop_edges
+            .iter()
+            .enumerate()
+            .map(|(position, &line)| {
+                let sign = own.edges[line].1[position];
+                let (_, loops, external) = &propagators.edges[line];
+                (
+                    loops.iter().map(|c| sign * c).collect::<Vec<_>>(),
+                    external.iter().map(|c| sign * c).collect::<Vec<_>>(),
+                )
+            })
+            .unzip();
+        let to_own = LoopRelabelling { loops, shifts };
+        // The frame is exact: every propagator momentum of the own routing, written through
+        // `to_own`, is its canonical one. This fails when the own basis takes another external
+        // momentum as dependent than the canonical basis does (an explicit basis).
+        let line = |loops: &[isize], external: &[isize]| LoopRelabelling {
+            loops: vec![loops.to_vec()],
+            shifts: vec![external.to_vec()],
+        };
+        let exact = own.edges.iter().zip(&propagators.edges).all(
+            |((_, own_loops, own_external), (_, loops, external))| {
+                line(own_loops, own_external)
+                    .compose(&to_own, externals)
+                    .same_map(&line(loops, external), externals)
+            },
+        );
+        Ok(exact.then_some(Self {
+            propagators,
+            to_own,
+        }))
+    }
+}
+
+/// Whether `numerator` holds a concrete loop-momentum component `K(i, cind(..))`, or, with
+/// `external`, an external one `P(c, cind(..))`. A sample does not evaluate components: they
+/// stay symbols, and the samples of such a numerator are expressions in them (polynomials, or
+/// rational functions for a projector that divides by one).
+fn has_momentum_components(numerator: &SymbolicTensor<PartialStructure>, external: bool) -> bool {
+    let mut found = false;
+    numerator.expression().visitor(&mut |part| {
+        if let AtomView::Fun(function) = part
+            && (function.get_symbol() == kinematics_symbols::loop_momentum()
+                || external && function.get_symbol() == kinematics_symbols::external_momentum())
+            && function.iter().nth(1).is_some_and(|slot| {
+                matches!(slot, AtomView::Fun(index) if index.get_symbol() == AIND_SYMBOLS.cind)
+            })
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+/// GammaLoop's spatial edge momentum `Q3(e, x)`, the spatial part of `Q(e, x)`.
+const SPATIAL_MOMENTUM: &str = "gammalooprs::Q3";
+
+/// The time direction `n(0, x) = (1, 0, 0, 0)` in the sampled components of a four-vector.
+fn time_direction() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| {
+        symbol!(
+            "feynkit_generator::time_direction",
+            tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+        )
+    });
+    *SymbolicaInitLazy::new(&SYMBOL)
 }
 
 /// Express every edge momentum in a diagram-independent loop/external basis.
@@ -1288,41 +2077,52 @@ fn normalize_momentum_routing(
         .edges()
         .filter_map(|(id, _, edge)| edge.external.as_ref().map(|leg| (id, leg.connection)))
         .collect::<BTreeMap<_, _>>();
-    // `Q3(e, mu)` is the spatial part (0, q_e) of the edge momentum `Q(e, mu)`. Write it
-    // through `Q` so that routing and sampling transport it like every other edge momentum.
-    let edge = symbol!("feynkit_generator::spatial_edge_");
-    let index = symbol!("feynkit_generator::spatial_index_");
-    let time = function!(AIND_SYMBOLS.cind, 0);
-    let spatial = [Replacement::new(
-        function!(symbols::spatial_momentum(), edge, index).to_pattern(),
-        (function!(momentum_symbol(), edge, index)
-            - function!(momentum_symbol(), edge, &time) * function!(ETS.delta, &time, index))
-        .to_pattern(),
-    )];
-    let source = source.map_produced_expression(&HashMap::new(), |node| {
-        if !matches!(node, AtomView::Fun(function) if function.get_symbol() == symbols::spatial_momentum())
-        {
+    // The spatial part Q3(e, x) = (0, q_e) of an edge momentum is routed and relabelled with
+    // it: Q3(e, x) = Q(e, x) - Q(e, cind(0)) n(x), with n the time direction of the sampled
+    // components. GammaLoop owns the Q3 symbol, so it is recognised by name.
+    let source = source.map_produced_expression(&HashMap::new(), |term| {
+        let AtomView::Fun(function) = term else {
+            return Ok(None);
+        };
+        if function.get_symbol().get_name() != SPATIAL_MOMENTUM || function.get_nargs() != 2 {
             return Ok(None);
         }
-        let mapped = node.replace_multiple(&spatial);
-        Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
+        let mut arguments = function.iter();
+        let (edge, slot) = (arguments.next(), arguments.next());
+        let (Some(edge), Some(slot)) = (edge, slot) else {
+            return Ok(None);
+        };
+        let momentum = |slot: AtomView<'_>| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge)
+                .add_arg(slot)
+                .finish()
+        };
+        let time = AIND_SYMBOLS.cind.call_args([0_i64]);
+        let direction = FunctionBuilder::new(time_direction())
+            .add_arg(Atom::Zero)
+            .add_arg(slot)
+            .finish();
+        Ok::<_, TensorInferenceError>(Some(momentum(slot) - momentum(time.as_view()) * direction))
     })?;
     let numerator = basis.route_tensor(&source)?;
     let args = symbol!("feynkit_generator::routing_args___");
-    let replacements = external_slot_connections(diagram)
-        .into_iter()
+    let replacements = basis
+        .external_edges
+        .iter()
         .enumerate()
-        .filter_map(|(slot, connection)| {
-            connection.map(|connection| {
+        .filter_map(|(slot, edge)| {
+            external_connections.get(edge).map(|connection| {
                 Replacement::new(
-                    function!(symbols::external_momentum(), slot, args).to_pattern(),
-                    function!(symbols::external_momentum(), connection, args).to_pattern(),
+                    function!(kinematics_symbols::external_momentum(), slot, args).to_pattern(),
+                    function!(kinematics_symbols::external_momentum(), *connection, args)
+                        .to_pattern(),
                 )
             })
         })
         .collect::<Vec<_>>();
     let numerator = numerator.map_produced_expression(&HashMap::new(), |node| {
-        if !matches!(node, AtomView::Fun(function) if function.get_symbol() == symbols::external_momentum()) {
+        if !matches!(node, AtomView::Fun(function) if function.get_symbol() == kinematics_symbols::external_momentum()) {
             return Ok(None);
         }
         let mapped = node.replace_multiple(&replacements);
@@ -1360,91 +2160,509 @@ fn normalize_momentum_routing(
         Ok(None)
     })
 }
-
-/// The physical connection of each external slot of the diagram's loop
-/// basis, if it has one. Numerator routing relabels momentum arguments while
-/// retaining the admitted tensor ports. [`routed_edges`] uses the same labels.
-fn external_slot_connections(diagram: &FeynmanDiagram) -> Vec<Option<usize>> {
-    let external_connections = diagram
-        .edges()
-        .filter_map(|(id, _, edge)| edge.external.as_ref().map(|leg| (id, leg.connection)))
-        .collect::<BTreeMap<_, _>>();
-    diagram
-        .loop_momentum_basis()
-        .external_edges
-        .iter()
-        .map(|edge| external_connections.get(edge).copied())
-        .collect()
-}
-
-/// The sorted propagators of [`routed_edges`], which [`normalize_momentum_routing`]
-/// pairs with the routed numerator, in the same loop-basis and external labels.
+/// The propagators that [`normalize_momentum_routing`] pairs with the routed
+/// numerator, in the same loop-basis and external-connection labels.
 ///
 /// Numerator samples identify loop momenta by basis position. Equal samples
 /// imply equal integrands only if the same routed momenta also flow through
-/// propagators of the same class. Equal topology keys do not ensure this:
-/// each diagram's loop basis follows its own numerator canonicalization, so
-/// distinct propagator classes can sit at the same basis position. The key
-/// is literal: only the sign of a whole propagator momentum is fixed, since a
-/// denominator is even in it. No relabelling of loop or external momenta is
-/// applied, because the numerator would have to be transported with it.
-fn denominators_of(edges: &[RoutedEdge]) -> RoutedDenominators {
-    let mut denominators = edges
-        .iter()
-        .map(|edge| RoutedDenominator::new(edge.class.clone(), edge.momentum.clone()))
-        .collect::<Vec<_>>();
-    denominators.sort();
-    denominators
-}
-
-/// The internal propagators of `diagram` with their endpoints and particles, in the
-/// stored edge orientation and without sign normalization.
-fn routed_edges(
+/// propagators of the same class. Equal topology keys do not ensure this: the
+/// loop basis and edge directions follow each diagram's own comparison frame.
+/// The global left/right exchange of a sewn diagram reverses every external
+/// flow, so its partners are compared up to that common sign.
+fn routed_denominators(
     diagram: &FeynmanDiagram,
     model: &Model,
     options: &GraphGroupingOptions,
-) -> Result<Vec<RoutedEdge>, GroupingError> {
-    let basis = diagram.loop_momentum_basis();
-    // As in the numerator, a slot with a physical connection is labelled by
-    // it; any other slot keeps its position.
-    let labels = external_slot_connections(diagram)
-        .into_iter()
-        .enumerate()
-        .map(|(slot, connection)| connection.unwrap_or(slot))
-        .collect::<Vec<_>>();
-    let mut edges = Vec::new();
-    for (id, endpoints, edge) in diagram.edges() {
-        if edge.external.is_some() || edge.is_dummy {
-            continue;
-        }
-        let signature = basis.edge_signatures.get(&id).ok_or_else(|| {
-            GroupingError::TopologyConstruction(format!(
-                "edge {id:?} of diagram {} has no routed momentum",
-                diagram.name()
-            ))
-        })?;
-        let (loops, external) = signature.integer_coefficients();
-        let mut by_label = BTreeMap::<usize, isize>::new();
-        for (slot, coefficient) in external.into_iter().enumerate() {
-            let label = labels.get(slot).copied().unwrap_or(slot);
-            *by_label.entry(label).or_default() += coefficient;
-        }
-        let external = by_label
-            .into_iter()
-            .filter(|(_, coefficient)| *coefficient != 0)
-            .collect::<Vec<_>>();
-        edges.push(RoutedEdge {
-            id,
-            source: endpoints.source,
-            target: endpoints.target,
-            particle: edge.particle,
-            class: InternalParticleColor::of(model, edge.particle, options)?,
-            momentum: RoutedMomentum { loops, external },
-        });
-    }
-    Ok(edges)
+    symmetrize_left_right: bool,
+) -> Result<RoutedDenominators, GroupingError> {
+    Ok(routed_denominator_frame(diagram, model, options, symmetrize_left_right)?.0)
 }
 
+/// The [`routed_denominators`] key of a diagram, and whether it is the loop inversion of the
+/// diagram's own routing.
+///
+/// The global left/right exchange of a sewn diagram reverses every external flow. Up to the
+/// sign of each propagator momentum, which an even denominator ignores, that reversal is the
+/// loop inversion k -> -k. A diagram keyed by its inversion is compared through its routed
+/// numerator at -k, so the key is the inversion itself: every loop coefficient negated, then
+/// the sign rule of each propagator class applied. Even classes are keyed alike either way;
+/// an oriented class keeps the sign that the inversion gives it. Equal samples then imply
+/// equal integrands, and the ratio is unchanged by the unit-Jacobian inversion of the
+/// diagram's own integral.
+fn routed_denominator_frame(
+    diagram: &FeynmanDiagram,
+    model: &Model,
+    options: &GraphGroupingOptions,
+    symmetrize_left_right: bool,
+) -> Result<(RoutedDenominators, bool), GroupingError> {
+    let propagators = RoutedPropagators::of(diagram, model, options)?;
+    // Each momentum under the sign rule of its propagator class.
+    let keyed = |edges: Vec<RoutedPropagator>| {
+        let mut keyed = edges
+            .into_iter()
+            .map(|(color, loops, external)| {
+                let (loops, external) = color.matched(loops, external);
+                (color, loops, external)
+            })
+            .collect::<RoutedDenominators>();
+        keyed.sort();
+        keyed
+    };
+    let routed = keyed(propagators.edges.clone());
+    if !(symmetrize_left_right && is_sewn(diagram)) {
+        return Ok((routed, false));
+    }
+    let reversed = keyed(
+        propagators
+            .edges
+            .into_iter()
+            .map(|(color, loops, external)| {
+                (color, loops.into_iter().map(Neg::neg).collect(), external)
+            })
+            .collect(),
+    );
+    Ok(if reversed < routed {
+        (reversed, true)
+    } else {
+        (routed, false)
+    })
+}
+
+/// A momentum's coefficients up to their overall sign: the first nonzero one is positive.
+fn sign_fixed(loops: Vec<isize>, external: Vec<isize>) -> (Vec<isize>, Vec<isize>) {
+    if loops
+        .iter()
+        .chain(&external)
+        .find(|&&c| c != 0)
+        .is_some_and(|&c| c < 0)
+    {
+        (
+            loops.into_iter().map(Neg::neg).collect(),
+            external.into_iter().map(Neg::neg).collect(),
+        )
+    } else {
+        (loops, external)
+    }
+}
+
+impl RoutedPropagators {
+    fn of(
+        diagram: &FeynmanDiagram,
+        model: &Model,
+        options: &GraphGroupingOptions,
+    ) -> Result<Self, GroupingError> {
+        let basis = diagram.loop_momentum_basis();
+        let external_connections = diagram
+            .edges()
+            .filter_map(|(id, _, edge)| edge.external.as_ref().map(|leg| (id, leg.connection)))
+            .collect::<BTreeMap<_, _>>();
+        // External basis slots in physical-connection order, as in the numerator.
+        let mut external_order = (0..basis.external_edges.len()).collect::<Vec<_>>();
+        external_order.sort_by_key(|&slot| {
+            (
+                external_connections
+                    .get(&basis.external_edges[slot])
+                    .copied(),
+                slot,
+            )
+        });
+        let connections = external_order
+            .iter()
+            .map(|&slot| {
+                external_connections
+                    .get(&basis.external_edges[slot])
+                    .copied()
+            })
+            .collect();
+        let mut edges = Vec::new();
+        let mut positions = BTreeMap::new();
+        for (id, _, edge) in diagram.edges() {
+            if edge.external.is_some() || edge.is_dummy {
+                continue;
+            }
+            let signature = basis.edge_signatures.get(&id).ok_or_else(|| {
+                GroupingError::TopologyConstruction(format!("edge {id:?} has no routed momentum"))
+            })?;
+            let (loops, slots) = signature.integer_coefficients();
+            let external = external_order
+                .iter()
+                .map(|&slot| slots.get(slot).copied().unwrap_or(0))
+                .collect();
+            positions.insert(id, edges.len());
+            edges.push((
+                PropagatorKey::of_edge(model, edge, options, diagram)?,
+                loops,
+                external,
+            ));
+        }
+        let loop_edges = basis
+            .loop_edges
+            .iter()
+            .map(|edge| {
+                positions.get(edge).copied().ok_or_else(|| {
+                    GroupingError::TopologyConstruction(format!(
+                        "loop momentum edge {edge:?} is not an internal propagator"
+                    ))
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            edges,
+            loop_edges,
+            connections,
+        })
+    }
+
+    /// The propagators in the loop momenta `signs[i] k_i`.
+    fn with_loop_signs(mut self, signs: &[isize]) -> Self {
+        for (_, loops, _) in &mut self.edges {
+            for (coefficient, sign) in loops.iter_mut().zip(signs) {
+                *coefficient *= sign;
+            }
+        }
+        self
+    }
+
+    /// The propagators as a bucket key: sorted, each momentum as its class matches it.
+    fn denominators(&self) -> RoutedDenominators {
+        let mut denominators = self
+            .edges
+            .iter()
+            .map(|(color, loops, external)| {
+                let (loops, external) = color.matched(loops.clone(), external.clone());
+                (color.clone(), loops, external)
+            })
+            .collect::<RoutedDenominators>();
+        denominators.sort();
+        denominators
+    }
+
+    /// Every change of loop momenta that maps the propagators of this diagram one to one onto
+    /// the `master`'s, preserving each propagator class and its momentum up to sign, with
+    /// every external momentum fixed.
+    ///
+    /// Each loop-basis propagator is assigned a master propagator of its class; this fixes
+    /// the change of variables, an affine map of the loop momenta whose linear part must be
+    /// unimodular and which must map every other propagator too. A shift by an external
+    /// momentum without a physical connection could not be transported into the numerator.
+    fn relabellings_onto(&self, master: &Self) -> Vec<LoopRelabelling> {
+        let mut found = Vec::new();
+        if self.loop_edges.len() == master.loop_edges.len()
+            && self.edges.len() == master.edges.len()
+            && self.connections == master.connections
+        {
+            let images = master
+                .edges
+                .iter()
+                .map(|(color, loops, external)| {
+                    let (loops, external) = color.matched(loops.clone(), external.clone());
+                    (color.clone(), loops, external)
+                })
+                .collect::<BTreeSet<_>>();
+            let mut targets = Vec::with_capacity(self.loop_edges.len());
+            self.assign_loop_edges(master, &images, &mut targets, &mut found);
+        }
+        // Parallel master propagators with equal momenta yield the same map more than once.
+        let mut distinct = Vec::with_capacity(found.len());
+        for relabelling in found {
+            if !distinct.contains(&relabelling)
+                && relabelling.shifts.iter().all(|row| {
+                    row.iter()
+                        .zip(&self.connections)
+                        .all(|(&c, connection)| c == 0 || connection.is_some())
+                })
+            {
+                distinct.push(relabelling);
+            }
+        }
+        distinct
+    }
+
+    fn assign_loop_edges(
+        &self,
+        master: &Self,
+        images: &BTreeSet<RoutedPropagator>,
+        targets: &mut Vec<(usize, isize)>,
+        found: &mut Vec<LoopRelabelling>,
+    ) {
+        let position = targets.len();
+        if position == self.loop_edges.len() {
+            let signed = |coefficients: &[isize], sign: isize| {
+                coefficients.iter().map(|c| sign * c).collect::<Vec<_>>()
+            };
+            let relabelling = LoopRelabelling {
+                loops: targets
+                    .iter()
+                    .map(|&(edge, sign)| signed(&master.edges[edge].1, sign))
+                    .collect(),
+                shifts: targets
+                    .iter()
+                    .map(|&(edge, sign)| signed(&master.edges[edge].2, sign))
+                    .collect(),
+            };
+            if relabelling.is_unimodular() && self.maps_onto(master, &relabelling) {
+                found.push(relabelling);
+            }
+            return;
+        }
+        let color = &self.edges[self.loop_edges[position]].0;
+        for (edge, (target_color, _, _)) in master.edges.iter().enumerate() {
+            if target_color != color || targets.iter().any(|&(used, _)| used == edge) {
+                continue;
+            }
+            for sign in [1, -1] {
+                targets.push((edge, sign));
+                if self.partially_maps_onto(master, images, targets) {
+                    self.assign_loop_edges(master, images, targets, found);
+                }
+                targets.pop();
+            }
+        }
+    }
+
+    /// Whether every propagator whose momentum involves only the loop momenta assigned in
+    /// `targets` has an image among the master's sign-fixed `images` of its class. This is
+    /// necessary for [`Self::maps_onto`], so pruning by it keeps every relabelling and its order.
+    fn partially_maps_onto(
+        &self,
+        master: &Self,
+        images: &BTreeSet<RoutedPropagator>,
+        targets: &[(usize, isize)],
+    ) -> bool {
+        let assigned = targets.len();
+        let signed = |coefficients: &[isize], sign: isize| {
+            coefficients.iter().map(|c| sign * c).collect::<Vec<_>>()
+        };
+        let partial = LoopRelabelling {
+            loops: targets
+                .iter()
+                .map(|&(edge, sign)| signed(&master.edges[edge].1, sign))
+                .collect(),
+            shifts: targets
+                .iter()
+                .map(|&(edge, sign)| signed(&master.edges[edge].2, sign))
+                .collect(),
+        };
+        self.edges.iter().all(|(color, loops, external)| {
+            if loops[assigned..].iter().any(|&c| c != 0) {
+                return true;
+            }
+            let (loops, external) = partial.image(&loops[..assigned], external);
+            let (loops, external) = color.matched(loops, external);
+            images.contains(&(color.clone(), loops, external))
+        })
+    }
+
+    /// Whether `relabelling` maps every propagator onto a distinct master propagator.
+    fn maps_onto(&self, master: &Self, relabelling: &LoopRelabelling) -> bool {
+        let mut used = vec![false; master.edges.len()];
+        self.edges.iter().all(|(color, loops, external)| {
+            let (loops, external) = relabelling.image(loops, external);
+            let image = color.matched(loops, external);
+            let target = master
+                .edges
+                .iter()
+                .enumerate()
+                .position(|(edge, (c, l, e))| {
+                    !used[edge] && c == color && c.matched(l.clone(), e.clone()) == image
+                });
+            target.inspect(|&edge| used[edge] = true).is_some()
+        })
+    }
+}
+
+impl LoopRelabelling {
+    /// The master-frame loop and external coefficients of a candidate momentum.
+    fn image(&self, loops: &[isize], external: &[isize]) -> (Vec<isize>, Vec<isize>) {
+        let mut loop_image = vec![0; self.loops.first().map_or(0, Vec::len)];
+        let mut external_image = external.to_vec();
+        for ((&coefficient, row), shift) in loops.iter().zip(&self.loops).zip(&self.shifts) {
+            for (target, value) in loop_image.iter_mut().zip(row) {
+                *target += coefficient * value;
+            }
+            for (target, value) in external_image.iter_mut().zip(shift) {
+                *target += coefficient * value;
+            }
+        }
+        (loop_image, external_image)
+    }
+
+    /// Whether the loop part is an integer matrix of determinant +-1 (unit Jacobian).
+    fn is_unimodular(&self) -> bool {
+        // Fraction-free Gaussian elimination (Bareiss) is exact on integer matrices.
+        let mut matrix = self.loops.clone();
+        let size = matrix.len();
+        let mut previous = 1;
+        let mut sign = 1;
+        for pivot in 0..size {
+            let Some(row) = (pivot..size).find(|&row| matrix[row][pivot] != 0) else {
+                return false;
+            };
+            if row != pivot {
+                matrix.swap(row, pivot);
+                sign = -sign;
+            }
+            for row in pivot + 1..size {
+                for column in pivot + 1..size {
+                    matrix[row][column] = (matrix[row][column] * matrix[pivot][pivot]
+                        - matrix[row][pivot] * matrix[pivot][column])
+                        / previous;
+                }
+            }
+            previous = matrix[pivot][pivot];
+        }
+        size == 0 || (sign * matrix[size - 1][size - 1]).abs() == 1
+    }
+
+    /// The loop inversion k -> -k of `loops` loop momenta.
+    fn inversion(loops: usize) -> Self {
+        Self::signs(&vec![-1; loops])
+    }
+
+    /// The change of sign `k_i -> signs[i] k_i` of each loop momentum.
+    fn signs(signs: &[isize]) -> Self {
+        Self {
+            loops: (0..signs.len())
+                .map(|row| {
+                    (0..signs.len())
+                        .map(|column| if row == column { signs[row] } else { 0 })
+                        .collect()
+                })
+                .collect(),
+            shifts: vec![Vec::new(); signs.len()],
+        }
+    }
+
+    /// The relabelling `self o inner`: the loop momenta of `self` written through `inner`,
+    /// `k = M (M' k'' + B' p) + B p`, with `externals` external columns.
+    fn compose(&self, inner: &Self, externals: usize) -> Self {
+        let shift = |row: &[isize], column: usize| row.get(column).copied().unwrap_or(0);
+        let loops = self
+            .loops
+            .iter()
+            .map(|row| {
+                (0..inner.loops.first().map_or(0, Vec::len))
+                    .map(|column| {
+                        row.iter()
+                            .zip(&inner.loops)
+                            .map(|(&c, inner_row)| c * inner_row[column])
+                            .sum()
+                    })
+                    .collect()
+            })
+            .collect();
+        let shifts = self
+            .loops
+            .iter()
+            .zip(&self.shifts)
+            .map(|(row, own)| {
+                (0..externals)
+                    .map(|column| {
+                        shift(own, column)
+                            + row
+                                .iter()
+                                .zip(&inner.shifts)
+                                .map(|(&c, inner_row)| c * shift(inner_row, column))
+                                .sum::<isize>()
+                    })
+                    .collect()
+            })
+            .collect();
+        Self { loops, shifts }
+    }
+
+    /// Whether `self` and `other` are the same affine map on `externals` external columns.
+    fn same_map(&self, other: &Self, externals: usize) -> bool {
+        let shift = |row: &[isize], column: usize| row.get(column).copied().unwrap_or(0);
+        self.loops == other.loops
+            && self.shifts.iter().zip(&other.shifts).all(|(left, right)| {
+                (0..externals).all(|column| shift(left, column) == shift(right, column))
+            })
+    }
+
+    fn is_identity(&self) -> bool {
+        self.shifts.iter().flatten().all(|&c| c == 0)
+            && self.loops.iter().enumerate().all(|(i, row)| {
+                row.iter()
+                    .enumerate()
+                    .all(|(j, &c)| c == isize::from(i == j))
+            })
+    }
+
+    /// The routed numerator of a candidate in the master's loop momenta. External momenta are
+    /// labelled by `connections`, the physical connection of each external column, exactly as
+    /// [`normalize_momentum_routing`] labels them.
+    fn apply(
+        &self,
+        numerator: &SymbolicTensor<PartialStructure>,
+        connections: &[Option<usize>],
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        let args = Atom::var(symbol!("feynkit_generator::routing_args___"));
+        self.substitute(numerator, connections, &args)
+    }
+
+    /// [`Self::apply`] to the concrete components `K(i, cind(..))` only. A sample does not
+    /// evaluate components (they stay symbols): with this, a sample at a moved point relabels
+    /// a numerator's components in the expression and its vectors through the moved loop
+    /// momenta, which the tests compare with the full substitution. Grouping relabels such a
+    /// numerator in the expression only ([`LazySamples::relabelled`]).
+    #[cfg(test)]
+    fn apply_to_components(
+        &self,
+        numerator: &SymbolicTensor<PartialStructure>,
+        connections: &[Option<usize>],
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        if !has_momentum_components(numerator, false) {
+            return Ok(numerator.clone());
+        }
+        let component = AIND_SYMBOLS
+            .cind
+            .call_args([Atom::var(symbol!("feynkit_generator::component_"))]);
+        self.substitute(numerator, connections, &component)
+    }
+
+    /// Replace each loop momentum `K(i, slot)` by its image, for the slot pattern `slot`.
+    fn substitute(
+        &self,
+        numerator: &SymbolicTensor<PartialStructure>,
+        connections: &[Option<usize>],
+        args: &Atom,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        let momentum =
+            |index: usize| function!(kinematics_symbols::loop_momentum(), index as i64, args);
+        let replacements = self
+            .loops
+            .iter()
+            .zip(&self.shifts)
+            .enumerate()
+            .map(|(index, (row, shift))| {
+                let image = row.iter().enumerate().fold(Atom::Zero, |sum, (j, &c)| {
+                    sum + Atom::num(c as i64) * momentum(j)
+                });
+                let image = shift
+                    .iter()
+                    .zip(connections)
+                    .filter(|(c, _)| **c != 0)
+                    .fold(image, |sum, (&c, connection)| {
+                        let connection = connection.expect("shifted columns have a connection");
+                        sum + Atom::num(c as i64)
+                            * function!(
+                                kinematics_symbols::external_momentum(),
+                                connection as i64,
+                                args
+                            )
+                    });
+                Replacement::new(momentum(index).to_pattern(), image.to_pattern())
+            })
+            .collect::<Vec<_>>();
+        numerator.with_checked_expression(
+            numerator
+                .expression()
+                .replace_multiple(&replacements)
+                .expand_num(),
+        )
+    }
+}
 /// Give left/right partners the same symbolic polarization tensor for exact
 /// numerator comparisons, matching the shared numerical samples selected by
 /// `symmetric_polarizations`.
@@ -1497,8 +2715,8 @@ fn partition_vertices(
         .map(|half_edge| {
             let endpoints = endpoints.get(&half_edge.edge).ok_or_else(|| {
                 GroupingError::PartitionTransport {
-                    member: diagram.name().to_owned(),
-                    master: master.name().to_owned(),
+                    member: diagram.name().map(str::to_owned),
+                    master: master.name().map(str::to_owned),
                     message: format!("unknown source edge {}", half_edge.edge.0),
                 }
             })?;
@@ -1507,8 +2725,8 @@ fn partition_vertices(
                 DiagramEndpoint::Target => endpoints.target,
             }
             .ok_or_else(|| GroupingError::PartitionTransport {
-                member: diagram.name().to_owned(),
-                master: master.name().to_owned(),
+                member: diagram.name().map(str::to_owned),
+                master: master.name().map(str::to_owned),
                 message: format!("half-edge {:?} is absent", half_edge),
             })
         })
@@ -1523,8 +2741,8 @@ fn member_to_master_vertices(
     master_frame: &CanonicalTopology,
 ) -> Result<BTreeMap<VertexId, VertexId>, GroupingError> {
     let error = |message: String| GroupingError::PartitionTransport {
-        member: member.name().to_owned(),
-        master: master.name().to_owned(),
+        member: member.name().map(str::to_owned),
+        master: master.name().map(str::to_owned),
         message,
     };
     if member_frame.vertex_map.len() != member.vertices().count()
@@ -1563,14 +2781,17 @@ fn member_to_master_vertices(
         .collect()
 }
 
-/// The half-edges of `master` at the images under `vertex_map` of the vertices of
-/// `half_edges` in `member`.
-fn remap_partition_with(
+/// Grouping compares denominator topologies, but half-edge IDs belong to each input graph.
+/// Transport the member's vertex partition through the canonical topology frame before
+/// rebuilding its half-edges on the master.
+fn remap_partition(
     member: &FeynmanDiagram,
+    member_frame: &CanonicalTopology,
     master: &FeynmanDiagram,
-    vertex_map: &BTreeMap<VertexId, VertexId>,
+    master_frame: &CanonicalTopology,
     half_edges: &[DiagramHalfEdge],
 ) -> Result<Vec<DiagramHalfEdge>, GroupingError> {
+    let vertex_map = member_to_master_vertices(member, member_frame, master, master_frame)?;
     let mapped_vertices = partition_vertices(member, half_edges, master)?
         .into_iter()
         .map(|vertex| vertex_map[&vertex])
@@ -1600,11 +2821,11 @@ fn remap_partition_with(
         .collect())
 }
 
-/// Map every member edge to the master edge with the same canonical key: its
-/// grouping color, direction and canonical endpoints, which for a sewn
-/// initial-state edge include its external leg and hence its connection.
-/// Edges sharing a key are interchangeable under the canonical labeling and
-/// pair in ascending edge order, so the map is deterministic and one-to-one.
+/// Map every member edge to the master edge with the same canonical key: its grouping
+/// color, direction and canonical endpoints, which for a sewn initial-state edge include its
+/// external leg and hence its connection. Edges sharing a key are interchangeable under the
+/// canonical labeling and pair in ascending edge order, so the map is deterministic and
+/// one-to-one.
 fn member_to_master_edges(
     member: &FeynmanDiagram,
     member_frame: &CanonicalTopology,
@@ -1629,103 +2850,320 @@ fn member_to_master_edges(
             image
                 .map(|image| (*edge, image))
                 .ok_or_else(|| GroupingError::PartitionTransport {
-                    member: member.name().to_owned(),
-                    master: master.name().to_owned(),
+                    member: member.name().map(str::to_owned),
+                    master: master.name().map(str::to_owned),
                     message: format!("edge {} has no master edge with its canonical key", edge.0),
                 })
         })
         .collect()
 }
 
-/// Transport a member's spectator cut onto the master. One edge map, built
-/// once, serves every crossed edge and every spectator of the record, so a
-/// member edge always has the same image and a connection named on both sides
-/// maps to the same master connection. A global left/right swap exchanges the
-/// spectator sides and moves each crossed half-edge to its opposite endpoint.
-fn remap_spectator_cut(
-    member: &FeynmanDiagram,
-    member_frame: &CanonicalTopology,
-    master: &FeynmanDiagram,
-    master_frame: &CanonicalTopology,
-    spectator_cut: &DiagramSpectatorCut,
-) -> Result<DiagramSpectatorCut, GroupingError> {
-    let error = |message: String| GroupingError::PartitionTransport {
-        member: member.name().to_owned(),
-        master: master.name().to_owned(),
-        message,
-    };
-    let vertex_map = member_to_master_vertices(member, member_frame, master, master_frame)?;
-    let edge_map = member_to_master_edges(member, member_frame, master, master_frame)?;
-    let swapped = member_frame.left_right_swapped != master_frame.left_right_swapped;
-    let edge_data = |diagram: &FeynmanDiagram| {
-        diagram
-            .edges()
-            .map(|(edge, endpoints, data)| {
-                (
-                    edge,
-                    (endpoints, data.external.as_ref().map(|leg| leg.connection)),
-                )
-            })
-            .collect::<BTreeMap<_, _>>()
-    };
-    let member_edges = edge_data(member);
-    let master_edges = edge_data(master);
-    let image = |edge: EdgeId| {
-        edge_map
-            .get(&edge)
-            .and_then(|image| master_edges.get(image).map(|data| (*image, *data)))
-            .ok_or_else(|| error(format!("edge {} has no master image", edge.0)))
-    };
+/// One edge as cut records see it: its endpoints, the external connection of a carrier, and
+/// its particle.
+#[derive(Clone, Copy)]
+struct RecordEdge {
+    endpoints: EdgeEndpoints,
+    connection: Option<usize>,
+    particle: ParticleId,
+}
 
-    let mut cut = Vec::with_capacity(spectator_cut.cut.len());
-    for half_edge in &spectator_cut.cut {
-        let (endpoints, _) = member_edges
-            .get(&half_edge.edge)
-            .ok_or_else(|| error(format!("unknown source edge {}", half_edge.edge.0)))?;
-        let (near, far) = match half_edge.endpoint {
-            DiagramEndpoint::Source => (endpoints.source, endpoints.target),
-            DiagramEndpoint::Target => (endpoints.target, endpoints.source),
-        };
-        let anchor = (if swapped { far } else { near }).map(|vertex| vertex_map[&vertex]);
-        let (edge, (master_endpoints, _)) = image(half_edge.edge)?;
-        cut.push(DiagramHalfEdge {
-            edge,
-            endpoint: if master_endpoints.source == anchor {
-                DiagramEndpoint::Source
-            } else {
-                DiagramEndpoint::Target
-            },
-        });
+fn record_edges(diagram: &FeynmanDiagram) -> BTreeMap<EdgeId, RecordEdge> {
+    diagram
+        .edges()
+        .map(|(edge, endpoints, data)| {
+            (
+                edge,
+                RecordEdge {
+                    endpoints,
+                    connection: data.external.as_ref().map(|leg| leg.connection),
+                    particle: data.particle,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The maps that carry a member's cut records onto its group master. One vertex map and one
+/// edge map, built once, serve every record of the member, so a member edge always has the
+/// same image and a connection named on both sides maps to the same master connection. A
+/// global left/right swap exchanges the spectator sides and moves each crossed half-edge to
+/// its opposite endpoint.
+struct RecordTransport<'a> {
+    member: &'a FeynmanDiagram,
+    master: &'a FeynmanDiagram,
+    vertex_map: BTreeMap<VertexId, VertexId>,
+    edge_map: BTreeMap<EdgeId, EdgeId>,
+    member_edges: BTreeMap<EdgeId, RecordEdge>,
+    master_edges: BTreeMap<EdgeId, RecordEdge>,
+    swapped: bool,
+}
+
+impl<'a> RecordTransport<'a> {
+    fn new(
+        member: &'a FeynmanDiagram,
+        member_frame: &CanonicalTopology,
+        master: &'a FeynmanDiagram,
+        master_frame: &CanonicalTopology,
+    ) -> Result<Self, GroupingError> {
+        Ok(Self {
+            member,
+            master,
+            vertex_map: member_to_master_vertices(member, member_frame, master, master_frame)?,
+            edge_map: member_to_master_edges(member, member_frame, master, master_frame)?,
+            member_edges: record_edges(member),
+            master_edges: record_edges(master),
+            swapped: member_frame.left_right_swapped != master_frame.left_right_swapped,
+        })
     }
-    let carriers = member_edges
-        .iter()
-        .filter_map(|(edge, (_, connection))| connection.map(|connection| (connection, *edge)))
-        .collect::<BTreeMap<_, _>>();
-    let transport_side = |connections: &[usize]| {
-        connections
+
+    fn error(&self, message: String) -> GroupingError {
+        GroupingError::PartitionTransport {
+            member: self.member.name().map(str::to_owned),
+            master: self.master.name().map(str::to_owned),
+            message,
+        }
+    }
+
+    /// The master image of a member edge, with its master data.
+    fn image(&self, edge: EdgeId) -> Result<(EdgeId, RecordEdge), GroupingError> {
+        self.edge_map
+            .get(&edge)
+            .and_then(|image| self.master_edges.get(image).map(|data| (*image, *data)))
+            .ok_or_else(|| self.error(format!("edge {} has no master image", edge.0)))
+    }
+
+    /// The left half-edges of crossed member edges carried to the master, each with the
+    /// particle of its member edge.
+    fn crossings(
+        &self,
+        half_edges: &[DiagramHalfEdge],
+    ) -> Result<Vec<(DiagramHalfEdge, ParticleId)>, GroupingError> {
+        half_edges
             .iter()
-            .map(|connection| {
-                let carrier = carriers
-                    .get(connection)
-                    .ok_or_else(|| error(format!("unknown source connection {connection}")))?;
-                let (_, (_, master_connection)) = image(*carrier)?;
-                master_connection
-                    .ok_or_else(|| error(format!("connection {connection} has no master image")))
+            .map(|half_edge| {
+                let member = self.member_edges.get(&half_edge.edge).ok_or_else(|| {
+                    self.error(format!("unknown source edge {}", half_edge.edge.0))
+                })?;
+                let (near, far) = match half_edge.endpoint {
+                    DiagramEndpoint::Source => (member.endpoints.source, member.endpoints.target),
+                    DiagramEndpoint::Target => (member.endpoints.target, member.endpoints.source),
+                };
+                let anchor =
+                    (if self.swapped { far } else { near }).map(|vertex| self.vertex_map[&vertex]);
+                let (edge, master) = self.image(half_edge.edge)?;
+                let endpoint = if master.endpoints.source == anchor {
+                    DiagramEndpoint::Source
+                } else {
+                    DiagramEndpoint::Target
+                };
+                Ok((DiagramHalfEdge { edge, endpoint }, member.particle))
             })
-            .collect::<Result<Vec<_>, _>>()
+            .collect()
+    }
+
+    fn spectator_cut(
+        &self,
+        spectator_cut: &DiagramSpectatorCut,
+    ) -> Result<DiagramSpectatorCut, GroupingError> {
+        let cut = self
+            .crossings(&spectator_cut.cut)?
+            .into_iter()
+            .map(|(half_edge, _)| half_edge)
+            .collect();
+        let carriers = self
+            .member_edges
+            .iter()
+            .filter_map(|(edge, data)| data.connection.map(|connection| (connection, *edge)))
+            .collect::<BTreeMap<_, _>>();
+        let transport_side = |connections: &[usize]| {
+            connections
+                .iter()
+                .map(|connection| {
+                    let carrier = carriers.get(connection).ok_or_else(|| {
+                        self.error(format!("unknown source connection {connection}"))
+                    })?;
+                    let (_, master) = self.image(*carrier)?;
+                    master.connection.ok_or_else(|| {
+                        self.error(format!("connection {connection} has no master image"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let left = transport_side(&spectator_cut.left_spectators)?;
+        let right = transport_side(&spectator_cut.right_spectators)?;
+        let (left_spectators, right_spectators) = if self.swapped {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        Ok(DiagramSpectatorCut {
+            cut,
+            left_spectators,
+            right_spectators,
+        })
+    }
+}
+
+/// A physical cut carried to the group master: its partition, and the particles it crosses,
+/// each on its master edge and oriented from the left to the right side.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct TransportedCut {
+    left: Vec<DiagramHalfEdge>,
+    right: Vec<DiagramHalfEdge>,
+    final_state: Vec<(EdgeId, ParticleId)>,
+}
+
+/// The cut records of a diagram carried to its group master, each kind sorted.
+#[derive(Debug, PartialEq, Eq)]
+struct TransportedRecords {
+    cuts: Vec<TransportedCut>,
+    thresholds: Vec<(Vec<DiagramHalfEdge>, Vec<DiagramHalfEdge>)>,
+    spectators: Vec<DiagramSpectatorCut>,
+}
+
+impl TransportedRecords {
+    fn of(
+        source: &FeynmanDiagram,
+        source_frame: &CanonicalTopology,
+        master: &FeynmanDiagram,
+        master_frame: &CanonicalTopology,
+        model: &Model,
+    ) -> Result<Self, GroupingError> {
+        let transport = RecordTransport::new(source, source_frame, master, master_frame)?;
+        let partition = |left: &[DiagramHalfEdge], right: &[DiagramHalfEdge]| {
+            let (mut left, mut right) =
+                remap_partitions(source, source_frame, master, master_frame, left, right)?;
+            left.sort();
+            right.sort();
+            Ok::<_, GroupingError>((left, right))
+        };
+        let mut cuts = source
+            .cuts()
+            .iter()
+            .map(|cut| {
+                let (left, right) = partition(&cut.left.half_edges, &cut.right.half_edges)?;
+                let mut final_state = transport
+                    .crossings(&cut.cut)?
+                    .into_iter()
+                    .map(|(half_edge, particle)| {
+                        let particle = match half_edge.endpoint {
+                            DiagramEndpoint::Source => particle,
+                            DiagramEndpoint::Target => model.particle_by_id(particle)?.antiparticle,
+                        };
+                        Ok::<_, GroupingError>((half_edge.edge, particle))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                final_state.sort();
+                Ok(TransportedCut {
+                    left,
+                    right,
+                    final_state,
+                })
+            })
+            .collect::<Result<Vec<_>, GroupingError>>()?;
+        cuts.sort();
+        let mut thresholds = source
+            .topology_threshold_candidates()
+            .iter()
+            .map(|candidate| partition(&candidate.left, &candidate.right))
+            .collect::<Result<Vec<_>, _>>()?;
+        thresholds.sort();
+        let mut spectators = source
+            .spectator_cuts()
+            .iter()
+            .map(|spectator_cut| {
+                transport
+                    .spectator_cut(spectator_cut)
+                    .map(|mut transported| {
+                        transported.cut.sort();
+                        transported.left_spectators.sort();
+                        transported.right_spectators.sort();
+                        transported
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        spectators.sort();
+        Ok(Self {
+            cuts,
+            thresholds,
+            spectators,
+        })
+    }
+}
+
+/// Whether a candidate whose numerator matches a group master also carries the master's cut
+/// records: physical cuts with the same partitions and final states, the same threshold
+/// partitions and the same spectator cuts, each carried to the master frame through the frame
+/// in which the numerators matched. The group weight multiplies every record of the master,
+/// so a member with other records would change the sum the group stands for. Left/right
+/// images and loop inversions take part through those frames; only the records must agree.
+fn records_agree(
+    candidate: (&FeynmanDiagram, &CanonicalTopology),
+    master: (&FeynmanDiagram, &CanonicalTopology),
+    model: &Model,
+) -> Result<bool, GroupingError> {
+    let has_records = |diagram: &FeynmanDiagram| {
+        !diagram.cuts().is_empty()
+            || !diagram.spectator_cuts().is_empty()
+            || !diagram.topology_threshold_candidates().is_empty()
     };
-    let left = transport_side(&spectator_cut.left_spectators)?;
-    let right = transport_side(&spectator_cut.right_spectators)?;
-    let (left_spectators, right_spectators) = if swapped {
-        (right, left)
-    } else {
-        (left, right)
+    match (has_records(candidate.0), has_records(master.0)) {
+        (false, false) => return Ok(true),
+        (true, true) => {}
+        _ => return Ok(false),
+    }
+    let member = TransportedRecords::of(candidate.0, candidate.1, master.0, master.1, model)?;
+    let own = TransportedRecords::of(master.0, master.1, master.0, master.1, model)?;
+    if member.thresholds != own.thresholds
+        || member.spectators != own.spectators
+        || member.cuts.len() != own.cuts.len()
+    {
+        return Ok(false);
+    }
+    for (member_cut, own_cut) in member.cuts.iter().zip(&own.cuts) {
+        if (&member_cut.left, &member_cut.right) != (&own_cut.left, &own_cut.right)
+            || !final_states_agree(model, &member_cut.final_state, &own_cut.final_state)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether two cuts with one partition cross the same particles, as main decides (#351):
+/// line by line, or with the same particle multiset and the same charge family on every
+/// line, so that they differ only by exchanging particles and antiparticles. The two flows of
+/// a closed fermion loop crossed by a cut differ in this way.
+///
+/// The exception is charge-blind: the exchanges on different lines are independent. The group
+/// evaluates the representative's event `F` with the summed weight, so a member whose event
+/// is the relabeling `F'` and whose weight is the same `a` contributes `2 a O(F)` instead of
+/// `a (O(F) + O(F'))`, and one with the opposite weight cancels `a (O(F) - O(F'))`. Such a
+/// group equals its members for every observable and selector that the relabeling leaves
+/// unchanged, the inclusive rate and every charge-blind quantity among them.
+fn final_states_agree(
+    model: &Model,
+    member: &[(EdgeId, ParticleId)],
+    master: &[(EdgeId, ParticleId)],
+) -> Result<bool, ModelError> {
+    if member == master {
+        return Ok(true);
+    }
+    let charge_blind = |final_state: &[(EdgeId, ParticleId)]| {
+        let mut particles = Vec::with_capacity(final_state.len());
+        let mut families = Vec::with_capacity(final_state.len());
+        for &(edge, particle) in final_state {
+            particles.push(particle);
+            families.push((
+                edge,
+                particle.min(model.particle_by_id(particle)?.antiparticle),
+            ));
+        }
+        particles.sort();
+        families.sort();
+        Ok::<_, ModelError>((particles, families))
     };
-    Ok(DiagramSpectatorCut {
-        cut,
-        left_spectators,
-        right_spectators,
-    })
+    Ok(charge_blind(member)? == charge_blind(master)?)
 }
 
 fn remap_partitions(
@@ -1736,176 +3174,68 @@ fn remap_partitions(
     left: &[DiagramHalfEdge],
     right: &[DiagramHalfEdge],
 ) -> Result<(Vec<DiagramHalfEdge>, Vec<DiagramHalfEdge>), GroupingError> {
-    let vertex_map = member_to_master_vertices(member, member_frame, master, master_frame)?;
-    remap_partitions_with(
-        member,
-        master,
-        &vertex_map,
-        member_frame.left_right_swapped != master_frame.left_right_swapped,
-        left,
-        right,
-    )
-}
-
-/// [`remap_partitions`] through `vertex_map`, exchanging the sides if `swapped`.
-fn remap_partitions_with(
-    member: &FeynmanDiagram,
-    master: &FeynmanDiagram,
-    vertex_map: &BTreeMap<VertexId, VertexId>,
-    swapped: bool,
-    left: &[DiagramHalfEdge],
-    right: &[DiagramHalfEdge],
-) -> Result<(Vec<DiagramHalfEdge>, Vec<DiagramHalfEdge>), GroupingError> {
-    let mut left = remap_partition_with(member, master, vertex_map, left)?;
-    let mut right = remap_partition_with(member, master, vertex_map, right)?;
-    if swapped {
-        swap(&mut left, &mut right);
+    let mut left = remap_partition(member, member_frame, master, master_frame, left)?;
+    let mut right = remap_partition(member, member_frame, master, master_frame, right)?;
+    if member_frame.left_right_swapped != master_frame.left_right_swapped {
+        std::mem::swap(&mut left, &mut right);
     }
     Ok((left, right))
 }
 
+/// Collapse every group onto its master with the summed weight of its members. Each member
+/// carries its master's cut records, as [`records_agree`] requires, so the master keeps its
+/// own records.
 fn collapse_groups(
-    diagrams: Vec<FeynmanDiagram>,
-    canonical_frames: &[CanonicalTopology],
+    diagrams: Vec<DiagramPair>,
     groups: Vec<DiagramGroup>,
-) -> Result<(Vec<FeynmanDiagram>, Vec<DiagramGroup>), GroupingError> {
-    let mut masters = Vec::with_capacity(groups.len());
-    let mut collapsed_groups = Vec::with_capacity(groups.len());
-    for group in groups {
-        let output_index = masters.len();
-        let topology_master = &diagrams[group.master];
-        let master_frame = &canonical_frames[group.master];
-        let master = topology_master.clone();
-        // Numerator grouping is intentionally based on the denominator
-        // topology. Stable half-edge IDs are local to each input diagram, so
-        // transport the member's vertex partition through the canonical
-        // topology frame before rebuilding cut endpoints on the master.
-        let mut cut_partitions = Vec::new();
-        for member in &group.members {
-            let source = &diagrams[member.diagram];
-            let source_frame = &canonical_frames[member.diagram];
-            for cut in source.cuts() {
-                cut_partitions.push(remap_partitions(
-                    source,
-                    source_frame,
-                    topology_master,
-                    master_frame,
-                    &cut.left.half_edges,
-                    &cut.right.half_edges,
-                )?);
-            }
-        }
-        cut_partitions.sort();
-        cut_partitions.dedup();
-        let master = if !cut_partitions.is_empty() || !master.cuts().is_empty() {
-            let members = group
-                .members
-                .iter()
-                .map(|member| diagrams[member.diagram].name().to_owned())
-                .collect::<Vec<_>>();
-            let master_name = master.name().to_owned();
-            master
-                .with_cut_partitions(cut_partitions)
-                .map_err(|source| GroupingError::CutMerge {
-                    master: master_name,
-                    members,
-                    source: Box::new(source),
-                })?
-        } else {
-            master
-        };
-        // A master without physical cuts is selection-only: it carries the
-        // union of its members' spectator cuts, transported like the physical
-        // partitions above. Physical cuts from any member supersede them.
-        let master = if master.cuts().is_empty() {
-            let mut spectator_cuts = Vec::new();
-            for member in &group.members {
-                let source = &diagrams[member.diagram];
-                let source_frame = &canonical_frames[member.diagram];
-                for spectator_cut in source.spectator_cuts() {
-                    spectator_cuts.push(remap_spectator_cut(
-                        source,
-                        source_frame,
-                        topology_master,
-                        master_frame,
-                        spectator_cut,
-                    )?);
-                }
-            }
-            if spectator_cuts.is_empty() {
-                master
+) -> Result<(Vec<FeynmanDiagram>, Vec<DiagramGroup>), GenerationError> {
+    // Compute the weights while all inputs are borrowed. Afterwards each sorted master has
+    // one consumer; nonmasters can be dropped.
+    let plans = groups
+        .into_iter()
+        .map(|group| {
+            let factor = if group.members.len() == 1 {
+                diagrams[group.master].comparison().overall_factor().clone()
             } else {
-                let members = group
-                    .members
-                    .iter()
-                    .map(|member| diagrams[member.diagram].name().to_owned())
-                    .collect::<Vec<_>>();
-                let master_name = master.name().to_owned();
-                master
-                    .with_spectator_cuts(spectator_cuts)
-                    .map_err(|source| GroupingError::SpectatorCutMerge {
-                        master: master_name,
-                        members,
-                        source: Box::new(source),
-                    })?
-            }
-        } else {
-            master
+                let mut factor = Atom::Zero;
+                for member in &group.members {
+                    let source_diagram = i64::try_from(member.source_diagram).map_err(|_| {
+                        GroupingError::SourceDiagramIndexOverflow(member.source_diagram)
+                    })?;
+                    factor += function!(
+                        FACTOR_HEADS.numerator_dependent_grouping,
+                        Atom::num(source_diagram),
+                        member.ratio.clone(),
+                        member.overall_factor.clone()
+                    );
+                }
+                factor
+            };
+            Ok::<_, GenerationError>((group, factor))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut masters = Vec::with_capacity(plans.len());
+    let mut collapsed_groups = Vec::with_capacity(plans.len());
+    let mut inputs = diagrams.into_iter().enumerate();
+    for (group, factor) in plans {
+        let (_, pair) = inputs
+            .find(|(index, _)| *index == group.master)
+            .expect("group masters are unique and sorted by input index");
+        let pair = match pair {
+            DiagramPair::Shared(master) => DiagramPair::Shared(master.with_overall_factor(factor)),
+            DiagramPair::Distinct {
+                comparison,
+                representative,
+                reversed_edges,
+            } => DiagramPair::Distinct {
+                comparison: comparison.with_overall_factor(factor),
+                representative,
+                reversed_edges,
+            },
         };
-        let mut threshold_partitions = Vec::new();
-        for member in &group.members {
-            let source = &diagrams[member.diagram];
-            let source_frame = &canonical_frames[member.diagram];
-            for candidate in source.topology_threshold_candidates() {
-                threshold_partitions.push(remap_partitions(
-                    source,
-                    source_frame,
-                    topology_master,
-                    master_frame,
-                    &candidate.left,
-                    &candidate.right,
-                )?);
-            }
-        }
-        threshold_partitions.sort();
-        threshold_partitions.dedup();
-        let master = if !threshold_partitions.is_empty()
-            || !master.topology_threshold_candidates().is_empty()
-        {
-            let members = group
-                .members
-                .iter()
-                .map(|member| diagrams[member.diagram].name().to_owned())
-                .collect::<Vec<_>>();
-            let master_name = master.name().to_owned();
-            master
-                .with_topology_threshold_partitions(threshold_partitions)
-                .map_err(|source| GroupingError::ThresholdCandidateMerge {
-                    master: master_name,
-                    members,
-                    source: Box::new(source),
-                })?
-        } else {
-            master
-        };
-        let factor = if group.members.len() == 1 {
-            master.overall_factor().clone()
-        } else {
-            let mut factor = Atom::Zero;
-            for member in &group.members {
-                let source_diagram = i64::try_from(member.source_diagram).map_err(|_| {
-                    GroupingError::SourceDiagramIndexOverflow(member.source_diagram)
-                })?;
-                factor += function!(
-                    FACTOR_HEADS.numerator_dependent_grouping,
-                    Atom::num(source_diagram),
-                    member.ratio.clone(),
-                    member.overall_factor.clone()
-                );
-            }
-            factor
-        };
-        masters.push(master.with_overall_factor(factor));
+        let output_index = masters.len();
+        masters.push(pair.into_representative()?);
         collapsed_groups.push(DiagramGroup {
             master: output_index,
             members: group
@@ -1919,25 +3249,6 @@ fn collapse_groups(
         });
     }
     Ok((masters, collapsed_groups))
-}
-
-fn singleton_groups(diagrams: &[FeynmanDiagram], source_diagrams: &[usize]) -> Vec<DiagramGroup> {
-    diagrams
-        .iter()
-        .zip(source_diagrams.iter().copied())
-        .enumerate()
-        .map(|(diagram, (source, source_diagram))| DiagramGroup {
-            master: diagram,
-            members: vec![GroupMember {
-                source_diagram,
-                source_id: source.id(),
-                source_name: source.name().to_owned(),
-                diagram,
-                ratio: Atom::one(),
-                overall_factor: source.overall_factor().clone(),
-            }],
-        })
-        .collect()
 }
 
 fn scalar_names(model: &Model) -> BTreeSet<String> {
@@ -1966,6 +3277,7 @@ fn scalar_names(model: &Model) -> BTreeSet<String> {
         .collect()
 }
 
+#[cfg(test)]
 fn numerical_tensor_samples(
     numerator: &SymbolicTensor<PartialStructure>,
     diagram: &FeynmanDiagram,
@@ -1976,11 +3288,250 @@ fn numerical_tensor_samples(
         .collect()
 }
 
+/// The samples of a relabelled numerator, evaluated in order and only as far as a
+/// comparison reads them. [`compare_samples`] reads the samples in order and rejects at the
+/// first one that disagrees, so a master rejected by the leading samples is rejected by all
+/// of them; most candidates of a relabelling search are rejected this way.
+struct LazySamples<'a> {
+    numerator: &'a SymbolicTensor<PartialStructure>,
+    diagram: &'a FeynmanDiagram,
+    options: &'a GraphGroupingOptions,
+    /// Where the samples are taken: the sample points, or the points moved by a relabelling
+    /// with the physical connections of its external columns.
+    moved: Option<(LoopRelabelling, Vec<Option<usize>>)>,
+    /// Whether the numerator's samples keep momentum components as symbols
+    /// ([`has_momentum_components`]), and its relabelling once substituted for them.
+    symbolic: bool,
+    substituted: Option<SymbolicTensor<PartialStructure>>,
+    /// The evaluator of the numerator, shared by the relabelled samples of one numerator.
+    evaluator: Option<Rc<OnceCell<SampleEvaluator>>>,
+    evaluated: Vec<SymbolicTensor<PartialStructure>>,
+}
+
+impl<'a> LazySamples<'a> {
+    fn new(
+        numerator: &'a SymbolicTensor<PartialStructure>,
+        diagram: &'a FeynmanDiagram,
+        options: &'a GraphGroupingOptions,
+    ) -> Self {
+        Self {
+            numerator,
+            diagram,
+            options,
+            moved: None,
+            symbolic: false,
+            substituted: None,
+            evaluator: None,
+            evaluated: Vec::new(),
+        }
+    }
+
+    /// The samples evaluated through `evaluator`, shared with the other relabellings of the
+    /// same numerator: the same operations on the same data as [`evaluate_tensor_sample_at`],
+    /// with the point-independent part done once.
+    fn sharing(mut self, evaluator: &Rc<OnceCell<SampleEvaluator>>) -> Self {
+        self.evaluator = Some(Rc::clone(evaluator));
+        self
+    }
+
+    /// The samples of `numerator` relabelled by `relabelling`, taken at the moved points. A
+    /// numerator whose samples keep momentum components as symbols is relabelled in the
+    /// expression instead and sampled at the sample points: its samples are expressions, and
+    /// their comparison depends on how they are written, which this keeps as it was.
+    fn relabelled(mut self, relabelling: LoopRelabelling, connections: Vec<Option<usize>>) -> Self {
+        self.symbolic = has_momentum_components(self.numerator, true);
+        self.moved = Some((relabelling, connections));
+        self
+    }
+
+    /// The first `count` samples, or all of them if there are fewer.
+    fn first(
+        &mut self,
+        count: usize,
+    ) -> Result<&[SymbolicTensor<PartialStructure>], GroupingError> {
+        let count = count.min(self.options.number_of_numerical_samples);
+        for sample in self.evaluated.len()..count {
+            let value = match &self.moved {
+                Some((relabelling, connections)) if self.symbolic => {
+                    if self.substituted.is_none() {
+                        self.substituted =
+                            Some(relabelling.apply(self.numerator, connections).map_err(
+                                |error| tensor_evaluation_error(self.diagram, sample, error),
+                            )?);
+                    }
+                    let substituted = self.substituted.as_ref().expect("substituted above");
+                    evaluate_tensor_sample(substituted, self.diagram, self.options, sample)?
+                }
+                moved => {
+                    let moved = moved.as_ref().map(|(relabelling, connections)| MovedPoint {
+                        relabelling,
+                        connections,
+                    });
+                    // Without components the expression is not relabelled, so one evaluator
+                    // serves every point.
+                    match &self.evaluator {
+                        Some(shared) if !self.symbolic && !self.numerator.is_zero() => {
+                            if shared.get().is_none() {
+                                let evaluator = SampleEvaluator::new(
+                                    self.numerator,
+                                    self.diagram,
+                                    self.options,
+                                    sample,
+                                )?;
+                                let _ = shared.set(evaluator);
+                            }
+                            shared.get().expect("the evaluator is set above").evaluate(
+                                self.diagram,
+                                self.options,
+                                sample,
+                                moved,
+                            )?
+                        }
+                        _ => evaluate_tensor_sample_at(
+                            self.numerator,
+                            self.diagram,
+                            self.options,
+                            sample,
+                            moved,
+                        )?,
+                    }
+                }
+            };
+            self.evaluated.push(value);
+        }
+        Ok(&self.evaluated[..count])
+    }
+
+    /// [`Self::compare`] against native samples, reading only as many of them as decide it.
+    fn compare_native(
+        &mut self,
+        master: &NativeSamples<'_>,
+        mode: ComparisonMode,
+        fixed: Option<&Atom>,
+        scalar_names: &BTreeSet<String>,
+        comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
+    ) -> Result<Option<Atom>, GroupingError> {
+        if compare_samples(
+            self.first(deciding_samples(mode))?,
+            &master.first(deciding_samples(mode))?,
+            mode,
+            scalar_names,
+        )
+        .map_err(&comparison_error)?
+        .refuses(fixed)
+        {
+            return Ok(None);
+        }
+        compare_samples(
+            self.first(usize::MAX)?,
+            &master.first(usize::MAX)?,
+            mode,
+            scalar_names,
+        )
+        .map(SampleEvidence::into_ratio)
+        .map_err(comparison_error)
+    }
+
+    /// [`compare_samples`] against `master`, reading only the samples that decide it: the
+    /// first sample fixes the ratio, and a scalar ratio needs a second one to confirm it.
+    /// `fixed` is the ratio the caller accepts, if only one: a different first ratio is not
+    /// confirmed further. The searches compare against [`NativeSamples`]
+    /// ([`Self::compare_native`]); this is the reference of the tests.
+    #[cfg(test)]
+    fn compare(
+        &mut self,
+        master: &[SymbolicTensor<PartialStructure>],
+        mode: ComparisonMode,
+        fixed: Option<&Atom>,
+        scalar_names: &BTreeSet<String>,
+        comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
+    ) -> Result<Option<Atom>, GroupingError> {
+        if compare_samples(
+            self.first(deciding_samples(mode))?,
+            master,
+            mode,
+            scalar_names,
+        )
+        .map_err(&comparison_error)?
+        .refuses(fixed)
+        {
+            return Ok(None);
+        }
+        compare_samples(self.first(usize::MAX)?, master, mode, scalar_names)
+            .map(SampleEvidence::into_ratio)
+            .map_err(comparison_error)
+    }
+}
+
 fn evaluate_tensor_sample(
     numerator: &SymbolicTensor<PartialStructure>,
     diagram: &FeynmanDiagram,
     options: &GraphGroupingOptions,
     sample: usize,
+) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
+    evaluate_tensor_sample_at(numerator, diagram, options, sample, None)
+}
+
+/// A sample point moved by a change of loop momenta. The numerator relabelled by
+/// `relabelling` (`k_i -> sum_j loops[i][j] k_j + sum_c shifts[i][c] p[connections[c]]`) takes
+/// at a sample exactly the value of the numerator itself at the point whose loop momenta are
+/// those combinations of the sample's vectors: both make the same linear substitution, in the
+/// expression or in its arguments. Evaluating at the moved point keeps the numerator as it
+/// is, so a relabelled sample costs what an ordinary one does.
+#[derive(Clone, Copy)]
+struct MovedPoint<'a> {
+    relabelling: &'a LoopRelabelling,
+    /// The physical connection of each external column of `relabelling`.
+    connections: &'a [Option<usize>],
+}
+
+impl MovedPoint<'_> {
+    /// The components of moved loop momentum `index`, from those of the sample's loop and
+    /// external momenta.
+    fn loop_momentum(
+        &self,
+        index: usize,
+        loop_vector: &dyn Fn(usize) -> Vec<Atom>,
+        external_vector: impl Fn(usize) -> Vec<Atom>,
+    ) -> Result<Vec<Atom>, GroupingError> {
+        let mut components = vec![Atom::Zero; 4];
+        let mut add = |coefficient: isize, vector: Vec<Atom>| {
+            for (component, value) in components.iter_mut().zip(vector) {
+                *component = &*component + Atom::num(coefficient as i64) * value;
+            }
+        };
+        for (column, &coefficient) in self.relabelling.loops[index].iter().enumerate() {
+            if coefficient != 0 {
+                add(coefficient, loop_vector(column));
+            }
+        }
+        for (column, &coefficient) in self.relabelling.shifts[index].iter().enumerate() {
+            if coefficient == 0 {
+                continue;
+            }
+            let connection = self
+                .connections
+                .get(column)
+                .copied()
+                .flatten()
+                .ok_or_else(|| {
+                    GroupingError::TopologyConstruction(format!(
+                        "relabelling shifts by the unconnected external column {column}"
+                    ))
+                })?;
+            add(coefficient, external_vector(connection));
+        }
+        Ok(components)
+    }
+}
+
+/// [`evaluate_tensor_sample`] at the sample point moved by `moved`.
+fn evaluate_tensor_sample_at(
+    numerator: &SymbolicTensor<PartialStructure>,
+    diagram: &FeynmanDiagram,
+    options: &GraphGroupingOptions,
+    sample: usize,
+    moved: Option<MovedPoint<'_>>,
 ) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
     if numerator.is_zero() {
         let color_reps = [
@@ -2004,77 +3555,197 @@ fn evaluate_tensor_sample(
             .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
             .map_err(|error| tensor_evaluation_error(diagram, sample, error));
     }
-    let library = tensor_sample_library(diagram, options, sample)?;
-    let settings = TensorParseSettings {
-        shorthand_parsing: ShorthandParsing::expand_schoonschip_only(),
-        ..TensorParseSettings::default()
-    };
-    let scalar_replacements = if options.fully_numerical_substitution {
-        diagram
-            .model()
-            .parameters()
-            .iter()
-            .filter(|parameter| parameter.value.is_some())
-            .map(|parameter| {
-                Replacement::new(
-                    Atom::var(symbol!(&format!("UFO::{}", parameter.name))),
-                    complex_sample_value(
-                        &format!("model:UFO::{}", parameter.name),
-                        options.numerical_sample_seed,
-                        sample,
-                    ),
-                )
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    // A moved point moves the loop vectors of the sample library. Components are not
+    // sampled, so a numerator with components is relabelled in its expression instead
+    // ([`LazySamples::relabelled`]) and never reaches a moved point.
+    if moved.is_some() && has_momentum_components(numerator, true) {
+        return Err(tensor_evaluation_error(
+            diagram,
+            sample,
+            "a numerator with momentum components reached a moved sample point",
+        ));
+    }
+    SampleEvaluator::new(numerator, diagram, options, sample)?
+        .evaluate(diagram, options, sample, moved)
+}
 
-    let mut functions = Panic::new_lib();
-    functions.insert(
-        INBUILTS.conj,
-        |tensor: ParamTensor<ShadowedStructure<GroupingIndex>>| {
-            tensor.map_data_self(|value| value.conj())
-        },
-    );
-    let color_replacements = [
-        Replacement::new(Atom::var(CS.nc), Atom::num(3)),
-        Replacement::new(color_idx!(2, cof!(RS.d_)), Atom::num(1) / Atom::num(2)),
-    ];
-    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
-    let sectors = numerator
-        .coefficient_list(TensorCollectFilter::Reps([
-            ColorAdjoint {}.into(),
-            ColorFundamental {}.into(),
-            ColorSextet {}.into(),
-        ]))
-        .map_err(|error| {
-            tensor_evaluation_error(diagram, sample, format!("color-sector separation: {error}"))
-        })?;
-    let contributions = sectors
-        .into_iter()
-        .map(|(color, lorentz)| {
-            // Separating a color coefficient can expose a closed metric loop
-            // that the mixed tensor expression retained. Complete that isolated
-            // contraction before comparing it with a colorless scalar sample.
-            let color = color
-                .contract(ContractSettings::default())
-                .map_err(|error| {
-                    tensor_evaluation_error(diagram, sample, format!("color contraction: {error}"))
-                })?;
-            let lowered: Canonicalized<GroupingTensorNetwork> = lorentz
-                .into_network(&library, &functions, &settings, Some(&cooking))
-                .map_err(|error| {
-                    tensor_evaluation_error(diagram, sample, format!("Lorentz parsing: {error}"))
-                })?;
-            let (mut network, layout) = lowered.into_parts();
-            if layout.order() != 0 {
-                return Err(tensor_evaluation_error(
+/// The parts of the samples of one numerator that do not depend on the sample point: its
+/// color sectors, each with its contracted, canonical color factor and its Lorentz part
+/// lowered to a tensor network. A network refers to the momenta of the sample library by
+/// key, so it is executed at any point by cloning it and supplying that point's library.
+/// [`evaluate_tensor_sample_at`] builds one and evaluates it once; the relabelled samples of
+/// one numerator share one across their points.
+struct SampleEvaluator {
+    sectors: Vec<(SymbolicTensor<PartialStructure>, GroupingTensorNetwork)>,
+    /// The sample of a numerator without color sectors.
+    empty: Option<SymbolicTensor<PartialStructure>>,
+}
+
+impl SampleEvaluator {
+    fn functions() -> SymbolLib<ParamTensor<ShadowedStructure<GroupingIndex>>, Panic> {
+        let mut functions = Panic::new_lib();
+        functions.insert(
+            INBUILTS.conj,
+            |tensor: ParamTensor<ShadowedStructure<GroupingIndex>>| {
+                tensor.map_data_self(|value| value.conj())
+            },
+        );
+        functions
+    }
+
+    /// The evaluator of `numerator`, a numerator of `diagram`, whose errors are reported for
+    /// `sample`.
+    fn new(
+        numerator: &SymbolicTensor<PartialStructure>,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+    ) -> Result<Self, GroupingError> {
+        // Lowering reads only the keys and structures of the library's tensors.
+        let library = tensor_sample_library_at(diagram, options, sample, None)?;
+        let settings = TensorParseSettings {
+            shorthand_parsing: ShorthandParsing::expand_schoonschip_only(),
+            ..TensorParseSettings::default()
+        };
+        let functions = Self::functions();
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let sectors = numerator
+            .coefficient_list(TensorCollectFilter::Reps([
+                ColorAdjoint {}.into(),
+                ColorFundamental {}.into(),
+                ColorSextet {}.into(),
+            ]))
+            .map_err(|error| {
+                tensor_evaluation_error(
                     diagram,
                     sample,
-                    "Lorentz sampling retained open tensor ports",
-                ));
-            }
+                    format!("color-sector separation: {error}"),
+                )
+            })?;
+        let sectors = sectors
+            .into_iter()
+            .map(|(color, lorentz)| {
+                // Separating a color coefficient can expose a closed metric loop
+                // that the mixed tensor expression retained. Complete that isolated
+                // contraction before comparing it with a colorless scalar sample.
+                let color = color
+                    .contract(ContractSettings::default())
+                    .map_err(|error| {
+                        tensor_evaluation_error(
+                            diagram,
+                            sample,
+                            format!("color contraction: {error}"),
+                        )
+                    })?;
+                // Admission leaves the Lorentz part distributed over its couplings, so the
+                // same vertex factors recur in many terms of nested sums whose tensors share
+                // no index. Lowered as written, the contraction must form exterior products
+                // inside every such sum. Collecting the common factors first restores the
+                // product of vertex sums and propagators, which contracts pairwise; the
+                // value is unchanged.
+                #[cfg(test)]
+                let collect = !sample_lowering::as_written();
+                #[cfg(not(test))]
+                let collect = true;
+                let lorentz = if collect {
+                    lorentz
+                        .map_produced_expression(&HashMap::new(), |node| {
+                            if !matches!(
+                                node,
+                                AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_)
+                            ) {
+                                return Ok(None);
+                            }
+                            let mapped = node.collect_factors();
+                            Ok::<_, TensorInferenceError>(
+                                (mapped.as_view() != node).then_some(mapped),
+                            )
+                        })
+                        .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
+                } else {
+                    lorentz
+                };
+                let lowered: Canonicalized<GroupingTensorNetwork> = lorentz
+                    .into_network(&library, &functions, &settings, Some(&cooking))
+                    .map_err(|error| {
+                        tensor_evaluation_error(
+                            diagram,
+                            sample,
+                            format!("Lorentz parsing: {error}"),
+                        )
+                    })?;
+                let (network, layout) = lowered.into_parts();
+                if layout.order() != 0 {
+                    return Err(tensor_evaluation_error(
+                        diagram,
+                        sample,
+                        "Lorentz sampling retained open tensor ports",
+                    ));
+                }
+                let color = color.canonize().map_err(|error| {
+                    tensor_evaluation_error(
+                        diagram,
+                        sample,
+                        format!("color canonicalization: {error}"),
+                    )
+                })?;
+                let color = color
+                    .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
+                    .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+                Ok((color, network))
+            })
+            .collect::<Result<Vec<_>, GroupingError>>()?;
+        let empty = sectors
+            .is_empty()
+            .then(|| numerator.with_checked_expression(Atom::Zero))
+            .transpose()
+            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+        Ok(Self { sectors, empty })
+    }
+
+    /// The sample `sample` of the numerator at the point moved by `moved`.
+    fn evaluate(
+        &self,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+        moved: Option<MovedPoint<'_>>,
+    ) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
+        if let Some(empty) = &self.empty {
+            return Ok(empty.clone());
+        }
+        let library = tensor_sample_library_at(diagram, options, sample, moved)?;
+        let scalar_replacements = if options.fully_numerical_substitution {
+            diagram
+                .model()
+                .parameters()
+                .iter()
+                .filter(|parameter| parameter.value.is_some())
+                .map(|parameter| {
+                    Replacement::new(
+                        Atom::var(symbol!(&format!("UFO::{}", parameter.name))),
+                        complex_sample_value(
+                            &format!("model:UFO::{}", parameter.name),
+                            options.numerical_sample_seed,
+                            sample,
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let functions = Self::functions();
+        let color_replacements = [
+            Replacement::new(Atom::var(CS.nc), Atom::num(3)),
+            Replacement::new(color_idx!(2, cof!(RS.d_)), Atom::num(1) / Atom::num(2)),
+        ];
+        // The scalar of every color structure: sectors whose contracted color factors differ
+        // by a number contribute to one scalar, which is written canonically once, so the
+        // sample is a function of its value whatever the sectors and their contractions.
+        let mut structures = Vec::<(&SymbolicTensor<PartialStructure>, Atom, Atom)>::new();
+        for (color, network) in &self.sectors {
+            let mut network = network.clone();
             for scalar in &mut network.store.scalar {
                 *scalar = scalar.replace_multiple(&scalar_replacements);
             }
@@ -2083,175 +3754,110 @@ fn evaluate_tensor_sample(
                 .map_err(|error| {
                     tensor_evaluation_error(diagram, sample, format!("Lorentz execution: {error}"))
                 })?;
-            let mut scalar: Atom = network
+            let scalar: Atom = network
                 .result_scalar()
                 .map_err(|error| {
                     tensor_evaluation_error(diagram, sample, format!("scalar extraction: {error}"))
                 })?
                 .into();
-            // Contraction leaves exact finite component coefficients in different
-            // nested Horner forms. Collect those coefficients before comparing
-            // samples; retain every function and composite power as an opaque
-            // factor, so this cannot distribute a graph numerator or denominator.
-            let mut exact = true;
-            scalar.visitor(&mut |part| {
-                if let AtomView::Num(number) = part {
-                    exact &= matches!(
-                        number.get_coeff_view(),
-                        symbolica::coefficient::CoefficientView::Natural(..)
-                            | symbolica::coefficient::CoefficientView::Large(..)
-                    );
-                }
-                exact
-            });
-            if exact {
-                let mut used = scalar.get_all_symbols(true);
-                let mut aliases = BTreeMap::<Atom, Atom>::new();
-                let mut serial = 0usize;
-                let mut collected = scalar.replace_map(|part, _, output| {
-                    let opaque = match part {
-                        AtomView::Fun(_) => true,
-                        AtomView::Pow(power) => {
-                            !matches!(power.get_base(), AtomView::Var(_))
-                                || !i64::try_from(power.get_exp())
-                                    .is_ok_and(|exponent| exponent > 0)
-                        }
-                        _ => false,
-                    };
-                    if opaque {
-                        let alias = aliases.entry(part.to_owned()).or_insert_with(|| {
-                            loop {
-                                let symbol = symbol!(&format!(
-                                    "feynkit_generator::sample_coefficient_{serial}"
-                                ));
-                                serial += 1;
-                                if used.insert(symbol) {
-                                    break Atom::var(symbol);
-                                }
-                            }
-                        });
-                        **output = alias.clone();
-                    }
-                });
-                let normalize_content = |value: &Atom| {
-                    value.replace_map_bottom_up(|part, _, output| {
-                        if matches!(part, AtomView::Add(_)) {
-                            **output = part.collect_numeric_content();
-                        }
-                    })
-                };
-                collected = normalize_content(&collected);
-                loop {
-                    let next =
-                        normalize_content(&collected.expand_num().collect_horner::<Symbol>(None))
-                            .collect_factors();
-                    if next.as_view().get_byte_size() >= collected.as_view().get_byte_size() {
-                        break;
-                    }
-                    collected = next;
-                }
-                let mut collected = AliasedAtom::from(collected);
-                for (original, alias) in aliases {
-                    collected.register_alias(alias, original);
-                }
-                scalar = collected.into_inner();
+            let (number, structure) =
+                numerical_factor(&color.expression().replace_multiple(&color_replacements));
+            let scalar = scalar.replace_multiple(&color_replacements) * number;
+            match structures
+                .iter_mut()
+                .find(|(_, known, _)| *known == structure)
+            {
+                Some((_, _, sum)) => *sum += scalar,
+                None => structures.push((color, structure, scalar)),
             }
-            let color = color.canonize().map_err(|error| {
-                tensor_evaluation_error(diagram, sample, format!("color canonicalization: {error}"))
-            })?;
-            let color = color
-                .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
+        }
+        let mut sum: Option<SymbolicTensor<PartialStructure>> = None;
+        for (color, structure, scalar) in structures {
+            // Outside the canonical domain (a decimal coupling) the scalar is expanded, which
+            // its ratios cancel as cheaply as those of distributed samples.
+            let scalar = canonical_scalar(&scalar).unwrap_or_else(|| scalar.expand());
+            let contribution = color
+                .with_checked_expression(structure * scalar)
                 .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
-            color
-                .with_algebra_result(color.expression() * scalar)
-                .and_then(|weighted| {
-                    weighted.map_produced_expression(&HashMap::new(), |node| {
-                        let mapped = node.replace_multiple(&color_replacements);
-                        Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
-                    })
-                })
-                .map_err(|error| tensor_evaluation_error(diagram, sample, error))
-        })
-        .collect::<Result<Vec<_>, GroupingError>>()?;
-    let mut contributions = contributions.into_iter();
-    let Some(mut sum) = contributions.next() else {
-        return numerator
-            .with_produced_expression(Atom::Zero)
-            .map_err(|error| tensor_evaluation_error(diagram, sample, error));
-    };
-    for contribution in contributions {
-        sum = sum
-            .try_add(&contribution)
-            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+            sum = Some(match sum {
+                Some(sum) => sum
+                    .try_add(&contribution)
+                    .map_err(|error| tensor_evaluation_error(diagram, sample, error))?,
+                None => contribution,
+            });
+        }
+        Ok(sum.expect("an evaluator without sectors returns its empty sample"))
     }
-    // Explicit components such as `P(c, cind(0))` survive contraction as symbols. Give them the
-    // components of the same sampled vectors, so that every sample is a number.
-    let components = sampled_components(diagram, options, sample);
-    let expression = sum.expression().replace_multiple(&components);
-    sum.with_checked_expression(expression)
-        .map_err(|error| tensor_evaluation_error(diagram, sample, error))
 }
 
-/// Replacements of the explicit components `K(l, cind(i))` and `P(c, cind(i))` by component i
-/// of the sampled loop-momentum and external-momentum vectors (`insert_sample_vector`).
-fn sampled_components(
-    diagram: &FeynmanDiagram,
-    options: &GraphGroupingOptions,
-    sample: usize,
-) -> Vec<Replacement> {
-    let loops = (0..diagram.loop_momentum_basis().loop_edges.len()).map(|index| {
-        (
-            symbols::loop_momentum(),
-            index,
-            format!("loop-momentum:{index}"),
-        )
-    });
-    let connections = diagram
-        .edges()
-        .filter_map(|(_, _, edge)| edge.external.as_ref().map(|leg| leg.connection))
-        .collect::<BTreeSet<_>>();
-    let externals = connections.into_iter().map(|connection| {
-        (
-            symbols::external_momentum(),
-            connection,
-            format!("external-momentum:{connection}"),
-        )
-    });
-    loops
-        .chain(externals)
-        .flat_map(|(head, argument, label)| {
-            (0..4).map(move |component| {
-                Replacement::new(
-                    function!(head, argument, function!(AIND_SYMBOLS.cind, component)).to_pattern(),
-                    Atom::num(sample_value(
-                        &format!("{label}:{component}"),
-                        options.numerical_sample_seed,
-                        sample,
-                    ))
-                    .to_pattern(),
-                )
-            })
-        })
-        .collect()
+/// The numerical factor of `expression` and the rest of it.
+fn numerical_factor(expression: &Atom) -> (Atom, Atom) {
+    match expression.as_view() {
+        AtomView::Num(_) => (expression.clone(), Atom::one()),
+        AtomView::Mul(product) => {
+            product
+                .iter()
+                .fold((Atom::one(), Atom::one()), |(number, rest), factor| {
+                    if matches!(factor, AtomView::Num(_)) {
+                        (number * factor.to_owned(), rest)
+                    } else {
+                        (number, rest * factor.to_owned())
+                    }
+                })
+        }
+        _ => (Atom::one(), expression.clone()),
+    }
 }
 
+#[cfg(test)]
 fn tensor_sample_library(
     diagram: &FeynmanDiagram,
     options: &GraphGroupingOptions,
     sample: usize,
 ) -> Result<GroupingTensorLibrary, GroupingError> {
+    tensor_sample_library_at(diagram, options, sample, None)
+}
+
+/// The tensor library of a sample, at the sample point moved by `moved`: the loop momenta of
+/// the library are the moved ones, every other vector (external momenta, wavefunctions, the
+/// time direction of `Q3`) is the sample's.
+fn tensor_sample_library_at(
+    diagram: &FeynmanDiagram,
+    options: &GraphGroupingOptions,
+    sample: usize,
+    moved: Option<MovedPoint<'_>>,
+) -> Result<GroupingTensorLibrary, GroupingError> {
     let mut library = GroupingTensorLibrary::new();
     library.update_ids();
     insert_dirac_tensors(&mut library);
+    // The time direction that separates a spatial momentum from its edge momentum.
+    insert_vector(
+        &mut library,
+        time_direction(),
+        Atom::Zero,
+        [1, 0, 0, 0].map(Atom::num).to_vec(),
+        sample,
+    )?;
 
+    let loop_vector =
+        |index: usize| sample_vector(&format!("loop-momentum:{index}"), false, options, sample);
     for loop_index in 0..diagram.loop_momentum_basis().loop_edges.len() {
-        insert_sample_vector(
+        let data = match moved {
+            None => loop_vector(loop_index),
+            Some(moved) => moved.loop_momentum(loop_index, &loop_vector, |connection| {
+                sample_vector(
+                    &format!("external-momentum:{connection}"),
+                    false,
+                    options,
+                    sample,
+                )
+            })?,
+        };
+        insert_vector(
             &mut library,
-            symbols::loop_momentum(),
+            kinematics_symbols::loop_momentum(),
             Atom::num(loop_index),
-            &format!("loop-momentum:{loop_index}"),
-            false,
-            options,
+            data,
             sample,
         )?;
     }
@@ -2273,7 +3879,7 @@ fn tensor_sample_library(
         if inserted_momenta.insert(external.connection) {
             insert_sample_vector(
                 &mut library,
-                symbols::external_momentum(),
+                kinematics_symbols::external_momentum(),
                 Atom::num(external.connection),
                 &format!("external-momentum:{}", external.connection),
                 false,
@@ -2390,8 +3996,18 @@ fn insert_sample_vector(
     options: &GraphGroupingOptions,
     sample: usize,
 ) -> Result<(), GroupingError> {
-    let key = ExplicitKey::from_iter([Minkowski {}.new_rep(4)], head, Some(vec![argument]));
-    let data = (0..4)
+    let data = sample_vector(label, complex, options, sample);
+    insert_vector(library, head, argument, data, sample)
+}
+
+/// The four components of the sampled vector `label`.
+fn sample_vector(
+    label: &str,
+    complex: bool,
+    options: &GraphGroupingOptions,
+    sample: usize,
+) -> Vec<Atom> {
+    (0..4)
         .map(|component| {
             let component_label = format!("{label}:{component}");
             if complex {
@@ -2404,10 +4020,21 @@ fn insert_sample_vector(
                 ))
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Insert the four-vector `head(argument, mink(4, ·))` with the components `data`.
+fn insert_vector(
+    library: &mut GroupingTensorLibrary,
+    head: Symbol,
+    argument: Atom,
+    data: Vec<Atom>,
+    sample: usize,
+) -> Result<(), GroupingError> {
+    let key = ExplicitKey::from_iter([Minkowski {}.new_rep(4)], head, Some(vec![argument]));
     let tensor = ParamTensor::from_dense(key.into_canonical(), data).map_err(|error| {
         GroupingError::TensorEvaluation {
-            diagram: "sample library".to_owned(),
+            diagram: Some("sample library".to_owned()),
             sample,
             message: error.to_string(),
         }
@@ -2443,7 +4070,7 @@ fn insert_sample_wavefunction(
         .collect();
     let tensor = ParamTensor::from_dense(key.into_canonical(), data).map_err(|error| {
         GroupingError::TensorEvaluation {
-            diagram: "sample library".to_owned(),
+            diagram: Some("sample library".to_owned()),
             sample,
             message: error.to_string(),
         }
@@ -2468,7 +4095,7 @@ fn tensor_evaluation_error(
     error: impl fmt::Display,
 ) -> GroupingError {
     GroupingError::TensorEvaluation {
-        diagram: diagram.name().to_owned(),
+        diagram: diagram.name().map(str::to_owned),
         sample,
         message: error.to_string(),
     }
@@ -2490,107 +4117,242 @@ fn sample_value(expression: &str, seed: u16, sample: usize) -> i64 {
     }
 }
 
-/// Whether every number in `expression` is an exact Gaussian rational.
-fn has_only_exact_numbers(expression: &Atom) -> bool {
-    let mut exact = true;
-    expression.visitor(&mut |part| {
-        if let AtomView::Num(number) = part {
-            exact &= matches!(
-                number.get_coeff_view(),
-                CoefficientView::Natural(..) | CoefficientView::Large(..)
-            );
-        }
-        exact
-    });
-    exact
-}
-
+/// The ratio of two compared numerators within one routing: the exact canonical quotient
+/// when requested, otherwise their native samples, the leading ones first.
 fn compare(
-    candidate: &PreparedNumerator,
-    master: &PreparedNumerator,
+    candidate: &NativeSamples<'_>,
+    master: &NativeSamples<'_>,
     mode: ComparisonMode,
     options: &GraphGroupingOptions,
     scalar_names: &BTreeSet<String>,
-) -> Result<Option<Atom>, TensorInferenceError> {
+    comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
+) -> Result<Option<Atom>, GroupingError> {
+    let all = options.number_of_numerical_samples;
     if options.check_canonical_numerator
-        && let Some(ratio) = compare_atoms(&candidate.exact, &master.exact, mode, scalar_names)?
+        && let Some(ratio) = compare_atoms(
+            &candidate.numerator.exact,
+            &master.numerator.exact,
+            mode,
+            scalar_names,
+        )
+        .map_err(&comparison_error)?
     {
-        // A contracted representation dimension can survive as a scalar
-        // coefficient. Its decoded Nc becomes visible only at this quotient
-        // boundary, so apply the requested concrete-color choice here too.
-        return Ok(Some(if options.fully_numerical_substitution {
-            ratio.replace(CS.nc).with(3)
-        } else {
-            ratio
-        }));
-    }
-    // The common ratio of the samples is checked below after `together`,
-    // which is exact only on exact numbers. With any other number, keep the
-    // legacy certificates, so that no new certificate meets a rounded ratio.
-    let mode = if matches!(mode, ComparisonMode::UpToScalar)
-        && !candidate
-            .samples
+        // All completed samples belong to the certificate, including when canonical
+        // equality would otherwise return before inspecting them.
+        if candidate
+            .first(all)?
             .iter()
-            .chain(&master.samples)
-            .all(|sample| has_only_exact_numbers(sample.expression()))
-    {
-        ComparisonMode::UpToScalarLegacy
-    } else {
-        mode
-    };
-    let mut first: Option<Atom> = None;
-    for (candidate, master) in candidate.samples.iter().zip(&master.samples) {
-        if !InterfaceInference::additive_interfaces_match(candidate.structure(), master.structure())
+            .chain(master.first(all)?.iter())
+            .any(|value| !value.expression().is_finite())
         {
             return Ok(None);
         }
+        // A contracted representation dimension can survive as a scalar
+        // coefficient. Its decoded Nc becomes visible only at this quotient
+        // boundary, so apply the requested concrete-color choice here too. The concrete
+        // ratio is a ratio only if it does not vanish, as (Nc^2 - 9)/3 does at Nc = 3.
+        return Ok(if options.fully_numerical_substitution {
+            written_ratio(ratio.replace(CS.nc).with(3))
+        } else {
+            Some(ratio)
+        });
+    }
+    // The leading samples reject most pairs. A pair they accept, or leave undecided, is
+    // decided on all samples, where any sample that is not finite rejects it, as when all are
+    // compared at once.
+    if compare_samples(
+        &candidate.first(deciding_samples(mode))?,
+        &master.first(deciding_samples(mode))?,
+        mode,
+        scalar_names,
+    )
+    .map_err(&comparison_error)?
+    .refuses(None)
+    {
+        return Ok(None);
+    }
+    compare_samples(
+        &candidate.first(all)?,
+        &master.first(all)?,
+        mode,
+        scalar_names,
+    )
+    .map(SampleEvidence::into_ratio)
+    .map_err(comparison_error)
+}
+
+/// [`compare_samples`] of two lazily evaluated sample sets, reading only the samples that
+/// decide it: the first informative pair fixes the ratio, and a scalar ratio needs a second one.
+/// `fixed` is the ratio the caller accepts, if only one: a different first ratio is not
+/// confirmed further, as in [`LazySamples::compare`].
+fn compare_lazily(
+    candidate: &mut LazySamples<'_>,
+    master: &mut LazySamples<'_>,
+    mode: ComparisonMode,
+    fixed: Option<&Atom>,
+    scalar_names: &BTreeSet<String>,
+    comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
+) -> Result<Option<Atom>, GroupingError> {
+    if compare_samples(
+        candidate.first(deciding_samples(mode))?,
+        master.first(deciding_samples(mode))?,
+        mode,
+        scalar_names,
+    )
+    .map_err(&comparison_error)?
+    .refuses(fixed)
+    {
+        return Ok(None);
+    }
+    compare_samples(
+        candidate.first(usize::MAX)?,
+        master.first(usize::MAX)?,
+        mode,
+        scalar_names,
+    )
+    .map(SampleEvidence::into_ratio)
+    .map_err(comparison_error)
+}
+
+/// The number of leading samples that decide most comparisons in `mode`: one fixes a ratio of
+/// +-1, and a scalar ratio needs a second one to confirm it.
+fn deciding_samples(mode: ComparisonMode) -> usize {
+    if matches!(mode, ComparisonMode::UpToScalar) {
+        2
+    } else {
+        1
+    }
+}
+
+/// What the samples of two numerators, taken at the same points, show about their ratio.
+#[derive(Clone, Debug, PartialEq)]
+enum SampleEvidence {
+    /// A ratio that every informative pair agrees on, confirmed by as many pairs as the
+    /// comparison mode requires.
+    Ratio(Atom),
+    /// The samples are not proportional, have different interfaces, or one is not finite.
+    Rejected,
+    /// Too few informative pairs to decide: a pair at which both numerators vanish is
+    /// consistent with every ratio and says nothing.
+    Undecided,
+}
+
+impl SampleEvidence {
+    /// The ratio that the evidence proves; undecided evidence proves none.
+    fn into_ratio(self) -> Option<Atom> {
+        match self {
+            Self::Ratio(ratio) => Some(ratio),
+            Self::Rejected | Self::Undecided => None,
+        }
+    }
+
+    /// Whether leading samples already refuse a comparison: they reject it, or give a ratio
+    /// other than `fixed`, the only one the caller accepts. Undecided leading samples leave the
+    /// decision to the others.
+    fn refuses(&self, fixed: Option<&Atom>) -> bool {
+        match self {
+            Self::Ratio(ratio) => fixed.is_some_and(|fixed| ratio != fixed),
+            Self::Rejected => true,
+            Self::Undecided => false,
+        }
+    }
+}
+
+/// Whether a completed sample vanishes: zero as a scalar, or in every color coefficient.
+fn sample_vanishes(
+    sample: &SymbolicTensor<PartialStructure>,
+) -> Result<bool, TensorInferenceError> {
+    if PreparedNumerator::finite_samples_equal(sample.expression(), &Atom::Zero) {
+        return Ok(true);
+    }
+    sample
+        .coefficients_are_zero(TensorCollectFilter::Reps([
+            ColorAdjoint {}.into(),
+            ColorFundamental {}.into(),
+            ColorSextet {}.into(),
+        ]))
+        .map(|proof| proof.is_true())
+}
+
+/// The common ratio of completed finite numerator samples, taken at the same points.
+///
+/// A pair at which both numerators vanish is consistent with every ratio, so it is skipped; a
+/// pair at which only the candidate vanishes has no ratio (see [`written_ratio`]) and rejects the
+/// comparison. The first informative pair fixes the ratio, and every later one must agree. A
+/// scalar ratio read off one informative pair proves nothing (any two nonzero sampled numerators
+/// have one), so it needs a second; identical and sign comparisons fix the ratio to +-1 and need
+/// one. Fewer informative pairs leave the comparison undecided.
+fn compare_samples(
+    candidate: &[SymbolicTensor<PartialStructure>],
+    master: &[SymbolicTensor<PartialStructure>],
+    mode: ComparisonMode,
+    scalar_names: &BTreeSet<String>,
+) -> Result<SampleEvidence, TensorInferenceError> {
+    if candidate
+        .iter()
+        .chain(master)
+        .any(|value| !value.expression().is_finite())
+    {
+        return Ok(SampleEvidence::Rejected);
+    }
+    let mut first: Option<Atom> = None;
+    let mut informative = 0;
+    for (candidate, master) in candidate.iter().zip(master) {
+        if !InterfaceInference::additive_interfaces_match(candidate.structure(), master.structure())
+        {
+            return Ok(SampleEvidence::Rejected);
+        }
         // This certificate is restricted to completed finite component samples.
         // The optional raw tensor comparison above keeps its existing policy.
-        // Every certificate below proves `candidate = ratio * master` exactly
-        // for this pair of completed samples, not as functions of the momenta;
-        // agreement as functions rests on the common ratio at every sample.
-        // Scalar rescaling of cut-free diagrams certifies an exact negation as
-        // sign grouping does, and different samples may be decided by different
-        // certificates, for instance a negation and a reduced quotient.
         let ratio =
             if PreparedNumerator::finite_samples_equal(candidate.expression(), master.expression())
             {
                 Some(Atom::one())
-            } else if matches!(mode, ComparisonMode::UpToSign | ComparisonMode::UpToScalar)
+            } else if matches!(mode, ComparisonMode::UpToSign)
                 && PreparedNumerator::finite_samples_equal(
                     candidate.expression(),
                     &(-master.expression()),
                 )
             {
                 Some(-Atom::one())
-            } else if let Some(ratio) = compare_atoms(candidate, master, mode, scalar_names)? {
-                Some(ratio)
-            } else if matches!(mode, ComparisonMode::UpToScalar) {
-                sector_ratio(candidate, master, scalar_names)?
             } else {
-                None
+                compare_atoms(candidate, master, mode, scalar_names)?
             };
         let Some(ratio) = ratio else {
-            return Ok(None);
+            return Ok(SampleEvidence::Rejected);
         };
+        // Two vanishing samples compare at +-1; such a pair is no evidence.
+        if (ratio == Atom::one() || ratio == -Atom::one())
+            && sample_vanishes(master)?
+            && sample_vanishes(candidate)?
+        {
+            continue;
+        }
         if let Some(first) = &first {
             // These ratios contain only model/color scalars: all tensor heads
-            // have already been excluded. Compare their rational normalizations
-            // without distributing either source numerator.
+            // have already been excluded. Two ratios written canonically are unequal
+            // values when they are unequal atoms, so their difference is not put over a
+            // common denominator, which factors it; that normalization decides only for
+            // a ratio kept as written (a decimal coupling).
             if ratio != *first
-                && !(&ratio - first).together().is_zero()
+                && ((is_canonical_scalar(&ratio) && is_canonical_scalar(first))
+                    || !(&ratio - first).together().is_zero())
                 && !PreparedNumerator::finite_samples_equal(
                     candidate.expression(),
                     &(first * master.expression()),
                 )
             {
-                return Ok(None);
+                return Ok(SampleEvidence::Rejected);
             }
         } else {
             first = Some(ratio);
         }
+        informative += 1;
     }
-    Ok(first)
+    Ok(match first {
+        Some(ratio) if informative >= deciding_samples(mode) => SampleEvidence::Ratio(ratio),
+        _ => SampleEvidence::Undecided,
+    })
 }
 
 fn compare_atoms(
@@ -2602,24 +4364,25 @@ fn compare_atoms(
     if !InterfaceInference::additive_interfaces_match(candidate.structure(), master.structure()) {
         return Ok(None);
     }
+    // Reject both operands before equality or division can conceal undefined
+    // values (equal infinities or a finite value divided by infinity).
+    if !candidate.expression().is_finite() || !master.expression().is_finite() {
+        return Ok(None);
+    }
     if expressions_equal(candidate, master)? {
         return Ok(Some(Atom::num(1)));
     }
-    // Rescaling by -1 is a scalar rescaling. The quotient below cancels only
-    // syntactic common factors, so it need not reduce an exact negation to -1.
-    if matches!(mode, ComparisonMode::UpToSign | ComparisonMode::UpToScalar)
-        && expressions_equal(candidate, &(-master.clone()))?
+    if matches!(mode, ComparisonMode::UpToSign) && expressions_equal(candidate, &(-master.clone()))?
     {
         return Ok(Some(Atom::num(-1)));
     }
-    if !matches!(
-        mode,
-        ComparisonMode::UpToScalar | ComparisonMode::UpToScalarLegacy
-    ) || master.is_zero()
-    {
+    if !matches!(mode, ComparisonMode::UpToScalar) || master.is_zero() {
         return Ok(None);
     }
-    let ratio = (candidate.expression() / master.expression()).collect_factors();
+    // Couplings write the same radical with different bases, such as (1/2)^(1/2) and
+    // 2^(-1/2); combine them so an exact rational quotient is stored as a rational.
+    let ratio = combine_rational_radicals(&(candidate.expression() / master.expression()))
+        .collect_factors();
     // Closed color contractions can emit an encoded representation dimension
     // as a scalar weight. Decode only that metadata in the cancelled quotient;
     // keep both tensor bodies and encoded index identities untouched.
@@ -2632,86 +4395,209 @@ fn compare_atoms(
             }
         })
         .collect_factors();
-    // Cancel only existing common factors. Polynomial conversion would expand
-    // graph numerators, including copies used solely for this comparison.
+    let ratio = if expression_is_scalar(&ratio, scalar_names) {
+        ratio
+    } else {
+        // Completed component samples can place exact numerical content differently
+        // in equivalent colour-sector sums. Pull content only from existing sums
+        // in the quotient, as canonical preparation already does. This neither
+        // distributes a numerator nor changes either admitted operand or its history.
+        ratio
+            .replace_map_bottom_up(|part, _, out| {
+                if matches!(part, AtomView::Add(_)) {
+                    **out = part.collect_numeric_content();
+                }
+            })
+            .collect_factors()
+    };
+    // Polynomial conversion of a graph numerator is deliberately excluded.
     // Dummy indices can be alpha-equivalent across separately prepared graphs;
     // accept an exact quotient only after every tensor head has disappeared.
-    // A sampled quotient of parameter polynomials can still be a constant:
-    // store its rational normalization, so that a constant ratio is a literal
-    // and a parameter-dependent one is a reduced rational function.
-    Ok(expression_is_scalar(&ratio, scalar_names).then(|| ratio.together()))
+    if !expression_is_scalar(&ratio, scalar_names) || !ratio.is_finite() {
+        return Ok(None);
+    }
+    // The quotient now depends on model scalars only. A sampled quotient still
+    // carries the sample-dependent polynomial factors that its numerator and
+    // denominator share; the canonical form cancels them, so the recorded ratio is
+    // the exact scalar, independent of the sampled coordinates, the seed and how
+    // either sample was computed, and written alike in every process. A quotient
+    // outside the canonical domain, such as one with a decimal model coupling, is
+    // kept as it is.
+    Ok(written_ratio(ratio))
 }
 
-/// The scalar `r` with `candidate = r * master` for two completed samples,
-/// proved color sector by color sector.
+/// The ratio that a scalar quotient of two numerators records, or `None` if the quotient is no
+/// ratio. A group member is a finite nonzero multiple of its master, so a quotient whose value is
+/// zero, or one over a master sample worth zero, only shows that one of the two numerators
+/// vanishes where the other does not. Admission removes the numerators proven zero and those
+/// whose own samples are all proven to vanish; a candidate can still vanish at its master's
+/// points.
 ///
-/// A completed sample is a sum of open color sectors with scalar coefficients.
-/// The quotient in `compare_atoms` cancels only common factors, and a scalar
-/// shared by every sector of a sum is not a factor of it, so proportional
-/// multi-sector samples keep their tensor heads there. Instead propose `r` from
-/// one sector, then prove `a_s - r b_s = 0` for the coefficients `a_s` and
-/// `b_s` of every sector `s` of either sample, as stored. A sector absent from
-/// one sample has coefficient zero there. Then `candidate = r * master` holds
-/// exactly for these two samples; it is no functional identity of the
-/// numerators.
-///
-/// The proof is exact arithmetic over the Gaussian rationals. Normalization
-/// with floating-point numbers is not exact, so a sample containing one is not
-/// compared here, and a coefficient that does not convert proves nothing.
-fn sector_ratio(
-    candidate: &SymbolicTensor<PartialStructure>,
-    master: &SymbolicTensor<PartialStructure>,
-    scalar_names: &BTreeSet<String>,
-) -> Result<Option<Atom>, TensorInferenceError> {
-    let field = AlgebraicExtension::complex(Q);
-    let is_zero = |value: &Atom| {
-        value
-            .try_to_rational_polynomial::<_, _, u32>(&field, &field, None)
-            .ok()
-            .map(|value| value.is_zero())
-    };
-    let sectors = |sample: &SymbolicTensor<PartialStructure>| {
-        if !has_only_exact_numbers(sample.expression()) {
-            return Ok(None);
-        }
-        let mut sectors = BTreeMap::<Atom, Atom>::new();
-        for (color, coefficient) in sample.coefficient_list(TensorCollectFilter::Reps([
-            ColorAdjoint {}.into(),
-            ColorFundamental {}.into(),
-            ColorSextet {}.into(),
-        ]))? {
-            if !expression_is_scalar(coefficient.expression(), scalar_names) {
-                return Ok(None);
+/// In the canonical domain the quotient is written canonically, and a zero value is written `0`.
+/// Outside it, such as with a decimal coefficient, the quotient is kept as written and its value
+/// decides ([`has_finite_nonzero_value`]).
+fn written_ratio(quotient: Atom) -> Option<Atom> {
+    match canonical_scalar(&quotient) {
+        Some(ratio) => (ratio.is_finite() && !ratio.is_zero()).then_some(ratio),
+        None => has_finite_nonzero_value(&quotient).then_some(quotient),
+    }
+}
+
+/// Whether a scalar is shown to have a finite nonzero value: its reciprocal is proven nonzero.
+/// The reciprocal of a scalar over a denominator worth zero is zero, and that of a scalar worth
+/// zero is undefined, which no sound test proves nonzero. Floating coefficients are taken at
+/// their stored values, and only finite-field samples and the exact test decide: Symbolica's
+/// numerical samples are heuristic witnesses, not certificates. A scalar that neither decides
+/// is not shown to have such a value.
+fn has_finite_nonzero_value(scalar: &Atom) -> bool {
+    scalar.is_finite()
+        && !scalar.is_zero()
+        && (Atom::one() / scalar)
+            .check_zero_with(
+                &ZeroTestSettings::default()
+                    .numerical_samples(0)
+                    .treat_floats_as_exact(true),
+            )
+            .is_false()
+}
+
+/// Writes every power of a positive rational with a fractional exponent as powers of primes
+/// and adds the exponents of each prime within a product, so that equal radicals of
+/// different bases combine, as in `sqrt(1/2)*sqrt(2) = 1`. A base whose factorization needs
+/// trial division beyond `10^6` is left as it is.
+fn combine_rational_radicals(expression: &Atom) -> Atom {
+    fn prime_powers(mut n: i64) -> Option<Vec<(i64, i64)>> {
+        let mut factors = Vec::new();
+        let mut prime = 2;
+        while prime * prime <= n {
+            if prime > 1_000_000 {
+                return None;
             }
-            *sectors.entry(color.into_expression()).or_default() += coefficient.into_expression();
+            let mut power = 0;
+            while n % prime == 0 {
+                n /= prime;
+                power += 1;
+            }
+            if power > 0 {
+                factors.push((prime, power));
+            }
+            prime += 1;
         }
-        Ok::<_, TensorInferenceError>(Some(sectors))
+        if n > 1 {
+            factors.push((n, 1));
+        }
+        Some(factors)
+    }
+    /// The prime exponents of a radical `(n/d)^(top/bottom)`, `n/d > 0`, `bottom > 1`.
+    fn radical(view: AtomView<'_>) -> Option<Vec<(i64, Atom)>> {
+        let AtomView::Pow(power) = view else {
+            return None;
+        };
+        let (AtomView::Num(base), AtomView::Num(exponent)) = power.get_base_exp() else {
+            return None;
+        };
+        let (
+            symbolica::coefficient::CoefficientView::Natural(numerator, denominator, 0, _),
+            symbolica::coefficient::CoefficientView::Natural(top, bottom, 0, _),
+        ) = (base.get_coeff_view(), exponent.get_coeff_view())
+        else {
+            return None;
+        };
+        if bottom == 1 || numerator <= 0 {
+            return None;
+        }
+        let exponent = |power: i64| Atom::num((power * top, bottom));
+        Some(
+            prime_powers(numerator)?
+                .into_iter()
+                .map(|(prime, power)| (prime, exponent(power)))
+                .chain(
+                    prime_powers(denominator)?
+                        .into_iter()
+                        .map(|(prime, power)| (prime, exponent(-power))),
+                )
+                .collect(),
+        )
+    }
+    let combine = |factors: &mut dyn Iterator<Item = AtomView<'_>>| -> Option<Atom> {
+        let mut exponents = BTreeMap::<i64, Atom>::new();
+        let mut rest = Atom::one();
+        let mut combined = false;
+        for factor in factors {
+            if let Some(primes) = radical(factor) {
+                combined = true;
+                for (prime, power) in primes {
+                    let entry = exponents.entry(prime).or_default();
+                    *entry += &power;
+                }
+            } else {
+                rest *= factor.to_owned();
+            }
+        }
+        combined.then(|| {
+            exponents.into_iter().fold(rest, |product, (prime, power)| {
+                product * Atom::num(prime).pow(power)
+            })
+        })
     };
-    let (Some(candidate), Some(master)) = (sectors(candidate)?, sectors(master)?) else {
-        return Ok(None);
-    };
-    let zero = Atom::Zero;
-    let Some(ratio) = master.iter().find_map(|(color, master)| {
-        (is_zero(master) == Some(false))
-            .then(|| (candidate.get(color).unwrap_or(&zero) / master).together())
-    }) else {
-        return Ok(None);
-    };
-    // A zero sample is no rescaling of a nonzero one; zero detection owns it.
-    let proportional = is_zero(&ratio) == Some(false)
-        && master
-            .keys()
-            .chain(candidate.keys())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .all(|color| {
-                let candidate = candidate.get(color).unwrap_or(&zero);
-                let master = master.get(color).unwrap_or(&zero);
-                is_zero(&(candidate - &ratio * master)) == Some(true)
-            });
-    Ok(proportional.then_some(ratio))
+    expression.replace_map(|view, _, out| {
+        let combined = match view {
+            AtomView::Mul(product) => combine(&mut product.iter()),
+            AtomView::Pow(_) => combine(&mut std::iter::once(view)),
+            _ => None,
+        };
+        if let Some(combined) = combined {
+            **out = combined;
+        }
+    })
 }
 
+/// Whether Symbolica can convert `expression` to (rational) polynomials over the
+/// complex rationals: every numerical coefficient is a complex rational and a bound
+/// on the degree fits its 16-bit exponents.
+fn cancels_polynomially(expression: AtomView<'_>) -> bool {
+    /// An upper bound on the total degree of any polynomial built from `atom`,
+    /// or `None` for an unsupported coefficient or an overflowing bound.
+    fn degree(atom: AtomView<'_>) -> Option<u64> {
+        match atom {
+            AtomView::Num(number) => matches!(
+                number.get_coeff_view(),
+                symbolica::coefficient::CoefficientView::Natural(..)
+                    | symbolica::coefficient::CoefficientView::Large(..)
+            )
+            .then_some(0),
+            // A function becomes one variable; a decimal argument is still rejected.
+            AtomView::Var(_) => Some(1),
+            AtomView::Fun(function) => {
+                for argument in function.iter() {
+                    degree(argument)?;
+                }
+                Some(1)
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let base = degree(base)?;
+                degree(exponent)?;
+                match i64::try_from(exponent) {
+                    Ok(exponent) => base.checked_mul(exponent.unsigned_abs()),
+                    // A non-integer power is converted to one variable.
+                    Err(_) => Some(base.max(1)),
+                }
+            }
+            AtomView::Mul(product) => product
+                .iter()
+                .try_fold(0u64, |sum, factor| sum.checked_add(degree(factor)?)),
+            AtomView::Add(sum) => sum
+                .iter()
+                .try_fold(0u64, |bound, term| Some(bound.max(degree(term)?))),
+        }
+    }
+    degree(expression).is_some_and(|bound| bound <= u64::from(u16::MAX))
+}
+
+/// Whether every color coefficient of `left` equals that of `right`. Samples write each
+/// coefficient canonically ([`canonical_scalar`]), so equal values are equal atoms and a
+/// difference cancels exactly; zero detection of a sample reads the same coefficients.
 fn expressions_equal(
     left: &SymbolicTensor<PartialStructure>,
     right: &SymbolicTensor<PartialStructure>,
@@ -2788,103 +4674,102 @@ fn canonical_topologies(
     options: &GraphGroupingOptions,
     symmetrize_left_right: bool,
 ) -> Result<Vec<CanonicalTopology>, GroupingError> {
-    let mut topologies = vec![topology_key_variant(diagram, model, options, None)?];
-    if symmetrize_left_right && let Some(partners) = left_right_partners(diagram) {
-        topologies.push(topology_key_variant(
-            diagram,
-            model,
-            options,
-            Some(&partners),
-        )?);
+    let mut topologies = vec![topology_key_variant(diagram, model, options, false)?];
+    if symmetrize_left_right && is_sewn(diagram) {
+        topologies.push(topology_key_variant(diagram, model, options, true)?);
     }
     Ok(topologies)
 }
 
-fn left_right_partners(diagram: &FeynmanDiagram) -> Option<BTreeMap<ExternalLeg, ExternalLeg>> {
-    let external = diagram
+/// Whether every external edge of `diagram` is a sewn initial-state edge.
+fn is_sewn(diagram: &FeynmanDiagram) -> bool {
+    let mut external = diagram
         .edges()
         .filter(|(_, _, edge)| edge.external.is_some())
-        .collect::<Vec<_>>();
-    if external.is_empty()
-        || external
-            .iter()
-            .any(|(_, endpoints, _)| endpoints.source.is_none() || endpoints.target.is_none())
-    {
-        return None;
-    }
-    Some(
-        external
-            .into_iter()
-            .map(|(_, _, edge)| {
-                let leg = edge.external.as_ref().expect("external edge").clone();
-                (leg.clone(), leg)
-            })
-            .collect(),
-    )
+        .peekable();
+    external.peek().is_some()
+        && external
+            .all(|(_, endpoints, _)| endpoints.source.is_some() && endpoints.target.is_some())
 }
 
+/// The canonical topology of `diagram`, with the sewn initial-state edges reversed for the
+/// global left/right exchange when `left_right_swapped`.
 fn topology_key_variant(
     diagram: &FeynmanDiagram,
     model: &Model,
     options: &GraphGroupingOptions,
-    left_right_partners: Option<&BTreeMap<ExternalLeg, ExternalLeg>>,
+    left_right_swapped: bool,
 ) -> Result<CanonicalTopology, GroupingError> {
-    let mut graph = Graph::new();
-    for _ in diagram.vertices() {
-        graph.add_node(TopologyVertex::Internal);
-    }
+    // Without cut partitions, lines of equal denominators share a colour whatever their spin
+    // (a W and its Goldstone boson, massless gluons, ghosts and quarks): numerators are compared
+    // separately, and only threshold partitions move through the vertex frame, which maps
+    // lines of equal denominators onto each other. A cut partition of a cross section keeps the
+    // spin, so the frame never exchanges a cut line for one of another spin
+    // (`InternalParticleColor::of_line`).
+    let mut graph = HedgeGraphBuilder::new();
+    let nodes: Vec<NodeIndex> = diagram.vertices().map(|_| graph.add_node(())).collect();
     let mut edges = Vec::new();
     for (edge_id, endpoints, edge) in diagram.edges() {
-        let external = edge.external.is_some();
-        let (directed, color) = if external {
+        let (orientation, color) = if let Some(external) = &edge.external {
             // External edges retain both their exact particle species and
             // direction: exchanging different mass-degenerate external states
             // would change the process rather than merely its topology.
             (
-                true,
+                Orientation::Default,
                 TopologyEdge::External {
                     particle: edge.particle,
                     directed: edge.directed,
-                    external: edge.external.clone().expect("external edge"),
+                    external: external.clone(),
                 },
             )
         } else {
-            let color = InternalParticleColor::of(model, edge.particle, options)?;
-            (false, TopologyEdge::Internal(color))
-        };
-        let mut source = endpoints.source.map(|vertex| vertex.0);
-        let mut target = endpoints.target.map(|vertex| vertex.0);
-        if source.is_none() || target.is_none() {
-            let node = graph.add_node(TopologyVertex::External(edge.external.clone().ok_or_else(
-                || {
-                    GroupingError::TopologyConstruction(
-                        "dangling edge has no external metadata".into(),
-                    )
-                },
-            )?));
-            if source.is_none() {
-                source = Some(node);
+            let color = InternalParticleColor::of_line(model, edge.particle, options, diagram)?;
+            let orientation = if preserves_line_orientation(model, edge, options)? {
+                Orientation::Default
             } else {
-                target = Some(node);
+                Orientation::Undirected
+            };
+            (orientation, TopologyEdge::Internal(color))
+        };
+        let (mut source, mut target) = (endpoints.source, endpoints.target);
+        if left_right_swapped && edge.external.is_some() {
+            std::mem::swap(&mut source, &mut target);
+        }
+        edges.push((
+            edge_id,
+            color.clone(),
+            !matches!(orientation, Orientation::Undirected),
+            [source, target],
+        ));
+        match (source, target) {
+            (Some(source), Some(target)) => {
+                graph.add_edge(nodes[source.0], nodes[target.0], color, orientation)
+            }
+            (Some(_), None) | (None, Some(_)) if edge.external.is_none() => {
+                return Err(GroupingError::TopologyConstruction(
+                    "dangling edge has no external metadata".into(),
+                ));
+            }
+            (Some(vertex), None) => {
+                graph.add_external_edge(nodes[vertex.0], color, orientation, Flow::Source)
+            }
+            (None, Some(vertex)) => {
+                graph.add_external_edge(nodes[vertex.0], color, orientation, Flow::Sink)
+            }
+            (None, None) => {
+                return Err(GroupingError::TopologyConstruction(
+                    "edge has no attached vertex".into(),
+                ));
             }
         }
-        let (mut source, mut target) = (
-            source.expect("completed endpoint"),
-            target.expect("completed endpoint"),
-        );
-        if left_right_partners.is_some() && external {
-            swap(&mut source, &mut target);
-        }
-        edges.push((edge_id, color.clone(), directed, [source, target]));
-        graph
-            .add_edge(source, target, directed, color)
-            .map_err(|error| GroupingError::TopologyConstruction(error.to_string()))?;
     }
-    let canonical = graph.canonize();
+    let graph: HedgeGraph<TopologyEdge, ()> = graph.build();
+    let canonical = graph.canonize_by(ignore, Clone::clone, ignore);
     let edge_keys = edges
         .into_iter()
         .map(|(edge, color, directed, ends)| {
-            let mut ends = ends.map(|node| canonical.vertex_map[node]);
+            let mut ends =
+                ends.map(|vertex| vertex.map(|vertex| canonical.canonical_node(nodes[vertex.0]).0));
             if !directed {
                 ends.sort();
             }
@@ -2892,29 +4777,86 @@ fn topology_key_variant(
         })
         .collect();
     Ok(CanonicalTopology {
-        key: canonical.graph,
-        vertex_map: canonical.vertex_map[..diagram.vertices().count()].to_vec(),
+        vertex_map: nodes
+            .into_iter()
+            .map(|node| canonical.canonical_node(node).0)
+            .collect(),
         edge_keys,
-        left_right_swapped: left_right_partners.is_some(),
+        key: canonical.into_canonical_form(),
+        left_right_swapped,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use feynkit_amplitude::ColorSum;
+    use crate::FeynmanDiagramRulesExt;
+    use crate::Process;
+    use crate::{GenerationControl, Stage};
+    use feynkit_graph as graph_api;
+    use feynkit_graph::NumeratorInterface;
+    use feynkit_model::ParameterCard;
+    use idenso::CookSourceFilter;
+    use idenso::IndexTooling;
     use idenso::tensor::SymbolicNetParse;
+    use serde::Deserialize;
+    use serde_json::Value;
+    use spenso::iterators::IteratableTensor;
+    use spenso::network::library::symbolic::ETS;
+    use spenso::structure::TensorDataLayout;
+    use spenso::structure::TensorStructure;
+    use spenso_hep_lib as hep_lib;
+    use std::env;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::Command;
     use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+    use symbolica::atom::SymbolBuilder;
+    use symbolica::atom::ZeroTestSettings;
+    use symbolica::wrap_symbol;
 
     use feynkit_graph::{
-        DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramVertex,
-        ExternalState, FeynmanDiagramBuilder, NumeratorInterface, VertexId,
+        DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
+        DiagramVertex, ExternalState, VertexId, VertexSlot,
     };
     use spenso::structure::representation::{Minkowski, RepName};
     use spenso::tensor_symbol;
 
-    use crate::momentum_symbol;
-
     use super::*;
+
+    /// The comparison within one routing with every sample evaluated beforehand, as before
+    /// [`NativeSamples`]; the reference of the frozen-sample tests.
+    fn compare(
+        candidate: &PreparedNumerator,
+        master: &PreparedNumerator,
+        mode: ComparisonMode,
+        options: &GraphGroupingOptions,
+        scalar_names: &BTreeSet<String>,
+    ) -> Result<Option<Atom>, TensorInferenceError> {
+        if candidate
+            .samples
+            .iter()
+            .chain(&master.samples)
+            .any(|value| !value.expression().is_finite())
+        {
+            return Ok(None);
+        }
+        if options.check_canonical_numerator
+            && let Some(ratio) =
+                super::compare_atoms(&candidate.exact, &master.exact, mode, scalar_names)?
+        {
+            return Ok(if options.fully_numerical_substitution {
+                written_ratio(ratio.replace(CS.nc).with(3))
+            } else {
+                Some(ratio)
+            });
+        }
+        super::compare_samples(&candidate.samples, &master.samples, mode, scalar_names)
+            .map(SampleEvidence::into_ratio)
+    }
 
     fn test_atom(expression: &str) -> Atom {
         Atom::parse(
@@ -2940,6 +4882,160 @@ mod tests {
         assert_eq!(network.graph.dangling_indices().len(), 1);
     }
 
+    // C gamma^T C^-1 = -gamma. In a closed spinor circuit the inserted
+    // C matrices cancel; the spinor metric is unchanged. Keep each matrix
+    // product and propagator sum factorized, as in the sewn self-energy proof.
+    fn conjugate_spinor_circuits(input: &Atom) -> Atom {
+        input.replace_map(|atom, _, output| {
+            if let AtomView::Fun(function) = atom
+                && function.get_symbol() == AGS.gamma
+            {
+                assert_eq!(function.get_nargs(), 3);
+                **output = -FunctionBuilder::new(AGS.gamma)
+                    .add_args([function.get(1), function.get(0), function.get(2)])
+                    .finish();
+            }
+        })
+    }
+
+    #[test]
+    #[ignore = "bounded proof over frozen scalar observations; requires FEYNKIT_ORACLE_DUMP"]
+    fn scalar_changed_factorized_components() {
+        let directory = PathBuf::from(env::var("FEYNKIT_ORACLE_DUMP").unwrap());
+        let observations = ["baseline", "candidate"].map(|label| {
+            let data = fs::read(directory.join(format!("{label}.json"))).unwrap();
+            serde_json::from_slice::<Value>(&data).unwrap()
+        });
+        let data = fs::read(directory.join("components.json")).unwrap();
+        let components: Value = serde_json::from_slice(&data).unwrap();
+        let model = Model::qcd_qed();
+        let options = GraphGroupingOptions {
+            number_of_numerical_samples: 0,
+            fully_numerical_substitution: true,
+            check_canonical_numerator: true,
+            symmetric_polarizations: true,
+            ..GraphGroupingOptions::default()
+        };
+        let scalars = scalar_names(&model);
+        let mut results = Vec::new();
+        for component in components.as_array().unwrap() {
+            let anchor = component["candidate_groups"][0]["master_source"]
+                .as_u64()
+                .unwrap();
+            let exact = |side: usize, source: u64| {
+                let event = observations[side]["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|event| {
+                        event["stage"] == "canonical_numerator" && event["source"] == source
+                    })
+                    .unwrap();
+                let expression = test_atom(event["exact"].as_str().unwrap());
+                SymbolicTensor::infer(expression).unwrap()
+            };
+            let master = exact(1, anchor);
+            let master = PreparedNumerator {
+                sample_source: master.clone(),
+                exact: master,
+                samples: Vec::new(),
+            };
+            let mut totals = Vec::new();
+            let mut certificates = Vec::new();
+            let mut complete = true;
+            for (side, label) in ["baseline", "candidate"].into_iter().enumerate() {
+                let mut total = Atom::Zero;
+                for group in component[format!("{label}_groups")].as_array().unwrap() {
+                    for member in group["members"].as_array().unwrap() {
+                        let source = member["source"].as_u64().unwrap();
+                        let numerator = exact(side, source);
+                        let prepared = PreparedNumerator {
+                            sample_source: numerator.clone(),
+                            exact: numerator,
+                            samples: Vec::new(),
+                        };
+                        let mut ratio = compare(
+                            &prepared,
+                            &master,
+                            ComparisonMode::UpToScalar,
+                            &options,
+                            &scalars,
+                        )
+                        .unwrap();
+                        let mut charge_conjugated = false;
+                        if ratio.is_none() {
+                            assert_eq!(
+                                prepared
+                                    .exact
+                                    .structure()
+                                    .canonical()
+                                    .external_structure_iter()
+                                    .count(),
+                                0,
+                                "charge conjugation requires closed spinor circuits"
+                            );
+                            let conjugated = conjugate_spinor_circuits(prepared.exact.expression());
+                            assert_eq!(
+                                conjugate_spinor_circuits(&conjugated),
+                                *prepared.exact.expression()
+                            );
+                            let exact = prepared
+                                .exact
+                                .with_checked_expression(conjugated)
+                                .unwrap()
+                                .canonize()
+                                .unwrap();
+                            let conjugated = PreparedNumerator {
+                                sample_source: exact.clone(),
+                                exact,
+                                samples: Vec::new(),
+                            };
+                            ratio = compare(
+                                &conjugated,
+                                &master,
+                                ComparisonMode::UpToScalar,
+                                &options,
+                                &scalars,
+                            )
+                            .unwrap();
+                            charge_conjugated = true;
+                        }
+                        if let Some(ratio) = &ratio {
+                            let factor = test_atom(member["factor"].as_str().unwrap());
+                            total += ratio * evaluate_overall_factor(factor.as_view());
+                        } else {
+                            complete = false;
+                        }
+                        certificates.push(json!({
+                            "side": label, "source": source,
+                            "charge_conjugated_closed_spinor_circuits": charge_conjugated,
+                            "ratio_to_anchor": ratio.map(|ratio| ratio.to_canonical_string()),
+                        }));
+                    }
+                }
+                totals.push(total);
+            }
+            let difference = (&totals[0] - &totals[1]).collect_factors();
+            let equal = complete
+                && difference
+                    .check_zero_with(
+                        &ZeroTestSettings::default()
+                            .finite_field_samples(0)
+                            .numerical_samples(0)
+                            .exact_fallback(true),
+                    )
+                    .is_true();
+            results.push(json!({
+                "component": component["component"], "anchor_candidate_source": anchor,
+                "certificates": certificates, "complete": complete, "equal": equal,
+                "difference": difference.to_canonical_string(),
+            }));
+        }
+        let output = directory.join("proof-result.json");
+        assert!(!output.exists(), "proof output must be new");
+        fs::write(&output, serde_json::to_vec(&results).unwrap()).unwrap();
+        assert!(results.iter().all(|result| result["equal"] == true));
+    }
     // Authored fixture expressions enter at the source boundary. These exact
     // oracles intentionally compare decoded expressions after the production
     // path has retained its carrier through all intermediate operations.
@@ -2982,18 +5078,8 @@ mod tests {
         feynkit_graph::NumeratorInterface::export(&result).0
     }
 
-    /// The routed propagator key of `diagram`.
-    fn routed_denominators(
-        diagram: &FeynmanDiagram,
-        model: &Model,
-        options: &GraphGroupingOptions,
-    ) -> Result<RoutedDenominators, GroupingError> {
-        Ok(denominators_of(&routed_edges(diagram, model, options)?))
-    }
-
-    fn model() -> Model {
-        Model::from_json(
-            r#"{
+    /// The grouping test model, without propagator entries: every propagator is a pole.
+    const GROUPING_MODEL: &str = r#"{
                 "name":"grouping",
                 "restriction":null,
                 "orders":[],
@@ -3024,8 +5110,18 @@ mod tests {
                 ],
                 "functions":[],
                 "form_factors":[]
-            }"#,
-        )
+            }"#;
+
+    fn model() -> Model {
+        model_with_propagators("")
+    }
+
+    /// The grouping test model with the propagator entries `propagators` (JSON objects).
+    fn model_with_propagators(propagators: &str) -> Model {
+        Model::from_json(&GROUPING_MODEL.replace(
+            "\"propagators\":[]",
+            &format!("\"propagators\":[{propagators}]"),
+        ))
         .unwrap()
     }
 
@@ -3065,6 +5161,61 @@ mod tests {
         )
     }
 
+    fn leg(name: &str, index: usize, state: ExternalState, connection: usize) -> ExternalLeg {
+        ExternalLeg {
+            name: name.to_owned(),
+            index,
+            state,
+            connection,
+        }
+    }
+
+    /// Builds fixtures with the endpoint slots in edge insertion order, as `add_edge` assigns
+    /// them, for internal edges and generated legs alike.
+    struct FixtureBuilder {
+        builder: feynkit_graph::FeynmanDiagramBuilder,
+        degrees: BTreeMap<VertexId, usize>,
+    }
+
+    impl FixtureBuilder {
+        fn new(builder: feynkit_graph::FeynmanDiagramBuilder) -> Self {
+            Self {
+                builder,
+                degrees: BTreeMap::new(),
+            }
+        }
+
+        fn slot(&mut self, vertex: VertexId) -> VertexSlot {
+            let degree = self.degrees.entry(vertex).or_default();
+            *degree += 1;
+            VertexSlot(*degree - 1)
+        }
+
+        fn add_vertex(&mut self, vertex: DiagramVertex) -> VertexId {
+            self.builder.add_vertex(vertex)
+        }
+
+        fn add_edge(&mut self, source: VertexId, target: VertexId, edge: DiagramEdge) -> EdgeId {
+            let (source_slot, target_slot) = (self.slot(source), self.slot(target));
+            self.builder
+                .add_edge_with_slots(source, target, edge, source_slot, target_slot)
+                .unwrap()
+        }
+
+        fn add_leg(
+            &mut self,
+            vertex: VertexId,
+            flow: Flow,
+            edge: DiagramEdge,
+            leg: ExternalLeg,
+        ) -> EdgeId {
+            let slot = self.slot(vertex);
+            self.builder
+                .add_generation_external(vertex, flow, edge, slot, leg)
+                .unwrap()
+        }
+    }
+
     fn diagram_with_atoms(
         model: &Arc<Model>,
         name: &str,
@@ -3073,36 +5224,32 @@ mod tests {
         internal_pdg: i64,
         external_pdg: i64,
     ) -> FeynmanDiagram {
-        let mut builder = FeynmanDiagram::builder(Arc::clone(model), name)
-            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
-            .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap());
-        builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
+        let mut builder = FixtureBuilder::new(
+            FeynmanDiagram::builder(Arc::clone(model), name)
+                .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
+                .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap()),
+        );
         let interaction = model.vertex_rule_id("V").unwrap();
-        builder.add_vertex(DiagramVertex::interaction("left", interaction));
-        builder.add_vertex(DiagramVertex::interaction("right", interaction));
-        builder.add_generation_external("out", 1, ExternalState::Outgoing, 1);
-        builder
-            .add_edge(
-                VertexId(0),
-                VertexId(1),
-                DiagramEdge::new(particle(model, external_pdg), false),
-            )
-            .unwrap();
-        builder
-            .add_edge(
-                VertexId(1),
-                VertexId(2),
-                DiagramEdge::new(particle(model, internal_pdg), false),
-            )
-            .unwrap();
-        builder
-            .add_edge(
-                VertexId(2),
-                VertexId(3),
-                DiagramEdge::new(particle(model, external_pdg), false),
-            )
-            .unwrap();
-        builder.build().unwrap()
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        builder.add_leg(
+            left,
+            Flow::Sink,
+            DiagramEdge::new(particle(model, external_pdg), false),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        builder.add_edge(
+            left,
+            right,
+            DiagramEdge::new(particle(model, internal_pdg), false),
+        );
+        builder.add_leg(
+            right,
+            Flow::Source,
+            DiagramEdge::new(particle(model, external_pdg), false),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        builder.builder.build().unwrap()
     }
 
     fn routed_projector_diagram(
@@ -3110,59 +5257,58 @@ mod tests {
         name: &str,
         internal_edges_first: bool,
     ) -> FeynmanDiagram {
-        routed_head_diagram(model, name, internal_edges_first, momentum_symbol())
-    }
-
-    /// `routed_projector_diagram` with `head(loop edge, index)` as its numerator.
-    fn routed_head_diagram(
-        model: &Arc<Model>,
-        name: &str,
-        internal_edges_first: bool,
-        head: Symbol,
-    ) -> FeynmanDiagram {
-        let mut builder = FeynmanDiagram::builder(Arc::clone(model), name);
-        let incoming = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
         let interaction = model.vertex_rule_id("V").unwrap();
         let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
         let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
-        let outgoing = builder.add_generation_external("out", 1, ExternalState::Outgoing, 1);
         let scalar = || DiagramEdge::new(particle(model, 25), false);
         let vector = || DiagramEdge::new(particle(model, 21), false);
-        let add_internals = |builder: &mut feynkit_graph::FeynmanDiagramBuilder| {
-            let first = builder.add_edge(left, right, scalar()).unwrap();
-            let second = builder.add_edge(left, right, scalar()).unwrap();
+        let add_internals = |builder: &mut FixtureBuilder| {
+            let first = builder.add_edge(left, right, scalar());
+            let second = builder.add_edge(left, right, scalar());
             if internal_edges_first { first } else { second }
+        };
+        let add_incoming = |builder: &mut FixtureBuilder| {
+            builder.add_leg(
+                left,
+                Flow::Sink,
+                vector(),
+                leg("in", 0, ExternalState::Incoming, 0),
+            )
         };
         let (incoming_edge, loop_edge) = if internal_edges_first {
             let loop_edge = add_internals(&mut builder);
-            let incoming_edge = builder.add_edge(incoming, left, vector()).unwrap();
-            builder.add_edge(right, outgoing, vector()).unwrap();
-            (incoming_edge, loop_edge)
+            (add_incoming(&mut builder), loop_edge)
         } else {
-            let incoming_edge = builder.add_edge(incoming, left, vector()).unwrap();
-            let loop_edge = add_internals(&mut builder);
-            builder.add_edge(right, outgoing, vector()).unwrap();
-            (incoming_edge, loop_edge)
+            let incoming_edge = add_incoming(&mut builder);
+            (incoming_edge, add_internals(&mut builder))
         };
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let builder = builder.builder;
         let endpoint = symbols::hedge_index().call((
             (2 * incoming_edge.0 + 1) as i64,
             if internal_edges_first { 2_i64 } else { 1_i64 },
         ));
         let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
-        let numerator = FunctionBuilder::new(head)
+        let numerator = FunctionBuilder::new(kinematics_symbols::momentum())
             .add_arg(loop_edge.0 as i64)
             .add_arg(index.clone())
             .finish();
-        let projector = FunctionBuilder::new(symbols::epsilon())
+        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
             .add_arg(incoming_edge.0 as i64)
             .add_arg(index)
             .finish();
         let diagram = builder
-            .numerator(NumeratorInterface::admit(numerator, None).unwrap())
-            .projector(NumeratorInterface::admit(projector, None).unwrap())
+            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
+            .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap())
             .build()
             .unwrap();
-        let AtomView::Fun(momentum) = diagram.numerator().expression().as_view() else {
+        let AtomView::Fun(momentum) = diagram.numerator().unwrap().expression().as_view() else {
             panic!("the fixture numerator is one edge momentum");
         };
         let loop_edge = EdgeId(usize::try_from(momentum.iter().next().unwrap()).unwrap());
@@ -3179,95 +5325,757 @@ mod tests {
         loop_pdg: i64,
         tree_pdg: i64,
     ) -> FeynmanDiagram {
-        let mut builder = FeynmanDiagram::builder(Arc::clone(model), name);
-        let incoming = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
         let interaction = model.vertex_rule_id("V").unwrap();
         let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
         let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
-        let outgoing = builder.add_generation_external("out", 1, ExternalState::Outgoing, 1);
         let vector = || DiagramEdge::new(particle(model, 21), false);
-        let incoming_edge = builder.add_edge(incoming, left, vector()).unwrap();
-        let loop_edge = builder
-            .add_edge(
-                left,
-                right,
-                DiagramEdge::new(particle(model, loop_pdg), false),
-            )
-            .unwrap();
-        builder
-            .add_edge(
-                left,
-                right,
-                DiagramEdge::new(particle(model, tree_pdg), false),
-            )
-            .unwrap();
-        builder.add_edge(right, outgoing, vector()).unwrap();
-        let endpoint = symbols::hedge_index().call(((2 * incoming_edge.0 + 1) as i64, 1_i64));
+        let incoming = builder.add_leg(
+            left,
+            Flow::Sink,
+            vector(),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        let loop_edge = builder.add_edge(
+            left,
+            right,
+            DiagramEdge::new(particle(model, loop_pdg), false),
+        );
+        builder.add_edge(
+            left,
+            right,
+            DiagramEdge::new(particle(model, tree_pdg), false),
+        );
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
         let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
-        let numerator = FunctionBuilder::new(momentum_symbol())
+        let numerator = FunctionBuilder::new(kinematics_symbols::momentum())
             .add_arg(loop_edge.0 as i64)
             .add_arg(index.clone())
             .finish();
-        let projector = FunctionBuilder::new(symbols::epsilon())
-            .add_arg(incoming_edge.0 as i64)
+        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+            .add_arg(incoming.0 as i64)
             .add_arg(index)
             .finish();
         let diagram = builder
-            .numerator(NumeratorInterface::admit(numerator, None).unwrap())
-            .projector(NumeratorInterface::admit(projector, None).unwrap())
+            .builder
+            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
+            .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap())
             .build()
             .unwrap();
-        let AtomView::Fun(momentum) = diagram.numerator().expression().as_view() else {
+        let AtomView::Fun(momentum) = diagram.numerator().unwrap().expression().as_view() else {
             panic!("the fixture numerator is one edge momentum");
         };
         let loop_edge = EdgeId(usize::try_from(momentum.iter().next().unwrap()).unwrap());
-        let diagram = diagram.with_loop_momentum_edges(&[loop_edge]).unwrap();
-        assert_eq!(diagram.loop_momentum_basis().loop_edges, vec![loop_edge]);
-        diagram
+        diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
     }
 
-    /// The edge momentum `edge` with the fixture's Lorentz index.
-    fn indexed_momentum(edge: EdgeId) -> Atom {
+    /// A vacuum sunset of one M and two N propagators whose numerator is the square of
+    /// the M momentum. The loop momenta run through the M and one N propagator, or through
+    /// both N propagators, so the two frames route different propagators through k_0.
+    fn mass_routed_sunset(model: &Arc<Model>, name: &str, loop_through_m: bool) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let m_edge = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
+        builder.add_edge(left, right, DiagramEdge::new(particle(model, 45), false));
+        builder.add_edge(left, right, DiagramEdge::new(particle(model, 45), false));
         let index = Minkowski {}
             .new_rep(4)
-            .to_symbolic([symbols::vertex_index().call((0, 9))]);
-        FunctionBuilder::new(momentum_symbol())
-            .add_arg(edge.0 as i64)
+            .to_symbolic([feynkit_graph::symbols::hedge_index().call((0_i64, 1_i64))]);
+        let momentum = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(m_edge.0 as i64)
             .add_arg(index)
-            .finish()
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(
+                feynkit_graph::NumeratorInterface::admit(&momentum * &momentum, None).unwrap(),
+            )
+            .build()
+            .unwrap();
+        let m_particle = particle(model, 25);
+        let (m, n): (Vec<_>, Vec<_>) = diagram
+            .edges()
+            .map(|(id, _, edge)| (id, edge.particle))
+            .partition(|&(_, particle)| particle == m_particle);
+        let loop_edges = if loop_through_m {
+            [m[0].0, n[0].0]
+        } else {
+            [n[0].0, n[1].0]
+        };
+        diagram.with_loop_momentum_edges(&loop_edges).unwrap()
     }
 
-    /// The completed grouping samples of `source` in the routed frame of
-    /// `diagram`.
-    fn routed_samples(
-        diagram: &FeynmanDiagram,
-        source: &Atom,
-        options: &GraphGroupingOptions,
-    ) -> Vec<Atom> {
-        let routed = normalize_momentum_routing(diagram, source.clone());
-        (0..options.number_of_numerical_samples)
-            .map(|sample| evaluate_tensor_sample(&routed, diagram, options, sample).unwrap())
-            .collect()
+    /// A vacuum bubble of an M line of species `m_pdg` and an N line, with numerator `Q_M^2`
+    /// and the loop momentum through the M line.
+    fn species_bubble(model: &Arc<Model>, name: &str, m_pdg: i64) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let m_edge = builder.add_edge(left, right, DiagramEdge::new(particle(model, m_pdg), false));
+        builder.add_edge(left, right, DiagramEdge::new(particle(model, 45), false));
+        let index = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([feynkit_graph::symbols::hedge_index().call((0_i64, 1_i64))]);
+        let momentum = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(m_edge.0 as i64)
+            .add_arg(index)
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(
+                feynkit_graph::NumeratorInterface::admit(&momentum * &momentum, None).unwrap(),
+            )
+            .build()
+            .unwrap();
+        let m_edge = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.particle == particle(model, m_pdg))
+            .unwrap()
+            .0;
+        diagram.with_loop_momentum_edges(&[m_edge]).unwrap()
     }
 
-    /// `1 + prod_s (x - x_s)`: a nonconstant polynomial in `x` that equals one
-    /// at every sampled value of `x` in the routed frame of `diagram`.
-    fn one_at_samples(diagram: &FeynmanDiagram, x: &Atom, options: &GraphGroupingOptions) -> Atom {
-        Atom::one()
-            + routed_samples(diagram, x, options)
+    /// An amplitude bubble of two lines of mass M between two vector legs, with numerator
+    /// `(Q_phi - Q_chi) . e`: with the loop momentum on the phi line it is `(2k - p) . e`.
+    fn odd_bubble(model: &Arc<Model>, name: &str) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let vector = || DiagramEdge::new(particle(model, 21), false);
+        let incoming = builder.add_leg(
+            left,
+            Flow::Sink,
+            vector(),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        let phi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
+        let chi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 35), false));
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
+        let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
+        let momentum = |edge: EdgeId| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge.0 as i64)
+                .add_arg(index.clone())
+                .finish()
+        };
+        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+            .add_arg(incoming.0 as i64)
+            .add_arg(index.clone())
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(
+                feynkit_graph::NumeratorInterface::admit(momentum(phi) - momentum(chi), None)
+                    .unwrap(),
+            )
+            .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap())
+            .build()
+            .unwrap();
+        let loop_edge = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.external.is_none() && edge.particle == particle(model, 25))
+            .unwrap()
+            .0;
+        diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
+    }
+
+    #[test]
+    fn groups_odd_under_a_self_relabelling_integrate_to_zero() {
+        let model = Arc::new(model());
+        // Exchanging the two lines of mass M, k -> p - k, maps the propagators onto themselves
+        // and the numerator (2k - p) . e onto its negative, so the integral vanishes although
+        // the numerator does not: the equal-mass scalar loop with one vector coupling.
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        for grouping in [
+            Grouping::Identical(options.clone()),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let grouped = group_diagrams(
+                vec![DiagramPair::Shared(odd_bubble(&model, "g0"))],
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert!(grouped.groups.is_empty());
+        }
+        // The numerator k.e of the same bubble is not odd under the exchange and is kept.
+        let grouped = group_diagrams(
+            vec![DiagramPair::Shared(mass_routed_bubble(
+                &model, "g1", 25, 35,
+            ))],
+            &model,
+            &Grouping::UpToScalar(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 1);
+    }
+
+    /// A vacuum bubble of a phi line and a chi line in opposite directions, so both carry the
+    /// loop momentum k, with the numerator `Q(phi, cind(0)) = k^0`.
+    fn reversed_vacuum_bubble(model: &Arc<Model>, name: &str) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let phi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
+        builder.add_edge(right, left, DiagramEdge::new(particle(model, 35), false));
+        let numerator = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(phi.0 as i64)
+            .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
+            .build()
+            .unwrap();
+        let loop_edge = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.particle == particle(model, 25))
+            .unwrap()
+            .0;
+        diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
+    }
+
+    #[test]
+    fn oriented_denominators_keep_the_sign_of_their_momentum() {
+        // The same lines with a custom denominator: even in the momentum (a constant term), or
+        // with a term linear in it, D(q) = q^2 - M^2 + M q, so that D(-q) != D(q).
+        let propagators = |extra: &str| {
+            ["phi", "chi"]
+                .map(|particle| {
+                    format!(
+                        r#"{{"name":"{particle}_prop","particle":"{particle}","numerator":"1","denominator":"(UFO::{{}}::P(UFO::{{}}::idx(1,1)))^2+-1*UFO::{{}}::M^2+{extra}"}}"#
+                    )
+                })
+                .join(",")
+        };
+        let even = Arc::new(model_with_propagators(&propagators(
+            "UFO::{}::M*UFO::{}::N",
+        )));
+        let oriented = Arc::new(model_with_propagators(&propagators(
+            "UFO::{}::M*UFO::{}::P(UFO::{}::idx(1,1))",
+        )));
+        let class = |model: &Model| PropagatorClass::of(model, particle(model, 25)).unwrap();
+        assert!(matches!(
+            class(&even),
+            PropagatorClass::Denominator(_, true)
+        ));
+        assert!(matches!(
+            class(&oriented),
+            PropagatorClass::Denominator(_, false)
+        ));
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        // The inversion k -> -k reverses both momenta. Even propagators are mapped onto
+        // themselves, the numerator k^0 is odd under it and the group integrates to zero; an
+        // oriented propagator is not its own reversal, so the group is kept.
+        for (model, kept) in [(even, 0), (oriented, 1)] {
+            let bubble = reversed_vacuum_bubble(&model, "g0");
+            let own = RoutedPropagators::of(&bubble, &model, &options).unwrap();
+            assert_eq!(own.relabellings_onto(&own).len(), 2 - kept);
+            let grouped = group_diagrams(
+                vec![DiagramPair::Shared(bubble)],
+                &model,
+                &Grouping::UpToSign(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), kept);
+        }
+    }
+
+    #[test]
+    fn vanishing_sample_pairs_are_no_evidence() {
+        // A pair at which both numerators vanish
+        // is consistent with every ratio, so it neither fixes nor confirms one.
+        let names = BTreeSet::new();
+        let samples = |values: &[&str]| {
+            values
                 .iter()
-                .fold(Atom::one(), |product, value| product * (x - value))
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let evidence = |candidate: &[&str], master: &[&str], mode| {
+            compare_samples(&samples(candidate), &samples(master), mode, &names).unwrap()
+        };
+        // The ratio 2 of the informative pairs, after a leading zero pair.
+        assert_eq!(
+            evidence(
+                &["0", "2*x", "2*y"],
+                &["0", "x", "y"],
+                ComparisonMode::UpToScalar
+            ),
+            SampleEvidence::Ratio(Atom::num(2))
+        );
+        // One informative pair does not confirm a scalar ratio; it fixes a ratio of +-1.
+        assert_eq!(
+            evidence(&["0", "2*x"], &["0", "x"], ComparisonMode::UpToScalar),
+            SampleEvidence::Undecided
+        );
+        assert_eq!(
+            evidence(&["0", "-x"], &["0", "x"], ComparisonMode::UpToSign),
+            SampleEvidence::Ratio(-Atom::one())
+        );
+        // Only zero pairs decide nothing, in every mode, and a leading zero pair does not refuse
+        // a fixed ratio of -1.
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            let zeros = evidence(&["0", "0"], &["0", "0"], mode);
+            assert_eq!(zeros, SampleEvidence::Undecided);
+            assert!(!zeros.refuses(Some(&-Atom::one())));
+            assert_eq!(zeros.into_ratio(), None);
+        }
+        // A one-sided zero is evidence against the pair.
+        assert_eq!(
+            evidence(&["0", "x"], &["x", "x"], ComparisonMode::UpToScalar),
+            SampleEvidence::Rejected
+        );
     }
 
-    /// with edges `[initial, v0-v1, v1-v2]`, before any cut is installed.
-    fn cut_line(model: &Arc<Model>) -> (FeynmanDiagramBuilder, Vec<VertexId>) {
+    #[test]
+    fn candidates_that_vanish_where_their_master_does_not_have_no_ratio() {
+        // After the zero pair is skipped, the informative pairs
+        // of a candidate that vanishes at every point agree on the quotient 0. Admission removes
+        // every numerator that vanishes, so no candidate is zero times its master, and the
+        // quotient 0 is evidence against the pair, on the sampled and on the exact path.
+        let names = BTreeSet::new();
+        let samples = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect::<Vec<_>>()
+        };
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            assert_eq!(
+                compare_samples(
+                    &samples(&["0", "0", "0"]),
+                    &samples(&["0", "1", "2"]),
+                    mode,
+                    &names
+                )
+                .unwrap(),
+                SampleEvidence::Rejected
+            );
+        }
+        assert_eq!(
+            compare_atoms(
+                &Atom::Zero,
+                &test_atom("M^2"),
+                ComparisonMode::UpToScalar,
+                &names
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn ratios_outside_the_canonical_domain_are_decided_by_value() {
+        // A decimal coefficient keeps a quotient outside
+        // the canonical domain, where it stays as computed, and a value of zero need not be
+        // written 0. The value decides instead: a candidate worth zero against a nonzero master
+        // has no ratio, nor has a nonzero candidate against a master worth zero. A nonzero
+        // decimal ratio is still a ratio.
+        let names = BTreeSet::from(["g".to_owned()]);
+        let samples = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let zero = "(1.5*(g+1)^2-1.5*g^2-3.0*g-1.5)";
+        assert!(!test_atom(zero).is_zero());
+        let zeros = [zero.to_owned(), format!("2*{zero}"), format!("3*{zero}")];
+        let zeros = zeros.iter().map(String::as_str).collect::<Vec<_>>();
+        let masters = ["g", "2*g", "3*g"];
+        let written_differently = [
+            "1.5*(g+1)^2-1.5*g^2-3.0*g-1.5",
+            "2.5*(g+2)^2-2.5*g^2-10.0*g-10.0",
+            "0.5*(g+3)^2-0.5*g^2-3.0*g-4.5",
+        ];
+        for (candidate, master) in [
+            (&zeros[..], &masters[..]),
+            (&masters[..], &zeros[..]),
+            (&written_differently[..], &masters[..]),
+        ] {
+            assert_eq!(
+                compare_samples(
+                    &samples(candidate),
+                    &samples(master),
+                    ComparisonMode::UpToScalar,
+                    &names
+                )
+                .unwrap(),
+                SampleEvidence::Rejected,
+                "{candidate:?} against {master:?}"
+            );
+        }
+        // The exact quotients, also over a master worth zero in the canonical domain.
+        for (candidate, master) in [(zero, "g"), ("g", zero), ("g", "(g+1)^2-g^2-2*g-1")] {
+            assert_eq!(
+                compare_atoms(
+                    &test_atom(candidate),
+                    &test_atom(master),
+                    ComparisonMode::UpToScalar,
+                    &names
+                )
+                .unwrap(),
+                None,
+                "{candidate} against {master}"
+            );
+        }
+        assert!(matches!(
+            compare_samples(
+                &samples(&["1.5*g^2", "3.0*g^2", "4.5*g^2"]),
+                &samples(&masters),
+                ComparisonMode::UpToScalar,
+                &names
+            )
+            .unwrap(),
+            SampleEvidence::Ratio(_)
+        ));
+        // A nonzero decimal ratio written as an unexpanded sum, 3g + 1.5, is shown nonzero only at
+        // a sample of its stored values.
+        assert!(
+            compare_atoms(
+                &test_atom("(1.5*(g+1)^2-1.5*g^2)*g"),
+                &test_atom("g"),
+                ComparisonMode::UpToScalar,
+                &names
+            )
+            .unwrap()
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn lazy_samples_read_only_the_samples_that_decide_a_comparison() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        assert_eq!(options.number_of_numerical_samples, 5);
+        let names = scalar_names(&model);
+        let odd = odd_bubble(&model, "g0");
+        let even = mass_routed_bubble(&model, "g1", 25, 35);
+        // The projected numerator in loop momenta, as grouping prepares it for sampling.
+        let source = |diagram: &FeynmanDiagram| {
+            let projected = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            super::normalize_momentum_routing(diagram, &projected).unwrap()
+        };
+        let samples = |diagram: &FeynmanDiagram| {
+            numerical_tensor_samples(&source(diagram), diagram, &options).unwrap()
+        };
+        let (odd_samples, even_samples) = (samples(&odd), samples(&even));
+        let error = |error| GroupingError::NumeratorComparison {
+            candidate: None,
+            master: None,
+            source: Box::new(error),
+        };
+        for (mode, deciding) in [
+            (ComparisonMode::Identical, 1),
+            (ComparisonMode::UpToSign, 1),
+            (ComparisonMode::UpToScalar, 2),
+        ] {
+            // The numerators (2k - p).e and k.e are not proportional: the deciding samples
+            // reject the master, as all samples do, without evaluating the others.
+            let odd_source = source(&odd);
+            let mut lazy = LazySamples::new(&odd_source, &odd, &options);
+            assert_eq!(
+                lazy.compare(&even_samples, mode, None, &names, error)
+                    .unwrap(),
+                None
+            );
+            assert_eq!(
+                compare_samples(&odd_samples, &even_samples, mode, &names).unwrap(),
+                SampleEvidence::Rejected
+            );
+            assert_eq!(lazy.evaluated.len(), deciding);
+            // A master they accept is confirmed at every sample.
+            assert_eq!(
+                lazy.compare(&odd_samples, mode, None, &names, error)
+                    .unwrap(),
+                Some(Atom::one())
+            );
+            assert_eq!(lazy.evaluated.len(), 5);
+        }
+        // A first ratio other than the one the caller accepts is not confirmed further.
+        let odd_source = source(&odd);
+        let mut lazy = LazySamples::new(&odd_source, &odd, &options);
+        assert_eq!(
+            lazy.compare(
+                &odd_samples,
+                ComparisonMode::UpToSign,
+                Some(&-Atom::one()),
+                &names,
+                error
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(lazy.evaluated.len(), 1);
+    }
+
+    /// A bubble of a phi and a chi line whose numerator is `head(e, x)` on the phi line `e`,
+    /// which carries the loop momentum, contracted with the incoming polarization. The phi
+    /// line is inserted first or second, so its edge label differs between the variants.
+    fn spatial_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        head: Symbol,
+        phi_first: bool,
+    ) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let vector = || DiagramEdge::new(particle(model, 21), false);
+        let incoming = builder.add_leg(
+            left,
+            Flow::Sink,
+            vector(),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let mut line =
+            |pdg| builder.add_edge(left, right, DiagramEdge::new(particle(model, pdg), false));
+        let phi = if phi_first {
+            let phi = line(25);
+            line(35);
+            phi
+        } else {
+            line(35);
+            line(25)
+        };
+        let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
+        let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
+        let numerator = FunctionBuilder::new(head)
+            .add_arg(phi.0 as i64)
+            .add_arg(index.clone())
+            .finish();
+        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+            .add_arg(incoming.0 as i64)
+            .add_arg(index)
+            .finish();
+        let admit = |atom| feynkit_graph::NumeratorInterface::admit(atom, None).unwrap();
+        let diagram = builder
+            .builder
+            .numerator(admit(numerator))
+            .projector(admit(projector))
+            .build()
+            .unwrap();
+        // Building lists the legs first, so it keeps the labels that the numerator names.
+        let built = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.external.is_none() && edge.particle == particle(model, 25))
+            .unwrap()
+            .0;
+        assert_eq!(built, phi);
+        diagram.with_loop_momentum_edges(&[phi]).unwrap()
+    }
+
+    #[test]
+    fn spatial_momenta_are_routed_like_edge_momenta() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        // GammaLoop owns the spatial momentum, a rank-one tensor; name it as GammaLoop does.
+        let spatial = symbol!(
+            SPATIAL_MOMENTUM,
+            tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+        );
+        let group = |diagrams: Vec<FeynmanDiagram>| {
+            group_diagrams(
+                diagrams.into_iter().map(DiagramPair::Shared).collect(),
+                &model,
+                &Grouping::Identical(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        };
+        // The loop line carries the same routed momentum k in both variants, so q and its
+        // spatial part are each the same numerator whatever the line's label.
+        for head in [kinematics_symbols::momentum(), spatial] {
+            let variants = [false, true].map(|phi_first| {
+                spatial_bubble(
+                    &model,
+                    &format!("g{}", u8::from(phi_first)),
+                    head,
+                    phi_first,
+                )
+            });
+            assert_ne!(
+                variants[0].loop_momentum_basis().loop_edges,
+                variants[1].loop_momentum_basis().loop_edges
+            );
+            let grouped = group(variants.to_vec());
+            assert_eq!(grouped.groups.len(), 1, "{head}");
+            assert_eq!(grouped.groups[0].members.len(), 2, "{head}");
+        }
+        // The spatial part is not the momentum itself.
+        let grouped = group(vec![
+            spatial_bubble(&model, "g0", kinematics_symbols::momentum(), false),
+            spatial_bubble(&model, "g1", spatial, true),
+        ]);
+        assert_eq!(grouped.groups.len(), 2);
+        // Routing leaves no spatial momentum behind: its edge label is resolved.
+        let diagram = spatial_bubble(&model, "g2", spatial, true);
+        let projected = diagram
+            .numerator()
+            .unwrap()
+            .multiply(diagram.projector())
+            .unwrap();
+        let routed = super::normalize_momentum_routing(&diagram, &projected).unwrap();
+        assert!(!routed.expression().contains_symbol(spatial));
+        assert!(routed.expression().contains_symbol(time_direction()));
+    }
+
+    #[test]
+    fn uncut_topologies_of_equal_denominators_share_a_bucket() {
+        let model = Arc::new(model());
+        // A vector and a scalar M line in otherwise equal bubbles: the (mass, spin) topologies
+        // differ, the denominators (k^2-M^2)(k^2-N^2) and the numerator k^2 do not.
+        let vector = species_bubble(&model, "g0", 21);
+        let scalar = species_bubble(&model, "g1", 25);
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_eq!(
+            canonical_topology(&vector, &model, &options, false)
+                .unwrap()
+                .key,
+            canonical_topology(&scalar, &model, &options, false)
+                .unwrap()
+                .key
+        );
+        for grouping in [
+            Grouping::Identical(options.clone()),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let grouped = group_diagrams(
+                vec![vector.clone(), scalar.clone()]
+                    .into_iter()
+                    .map(DiagramPair::Shared)
+                    .collect(),
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+        // Exact particle grouping keeps the species apart, and so does a medium, whose line
+        // weights depend on more than the denominator.
+        let exact = GraphGroupingOptions {
+            differentiate_particle_masses_only: false,
+            ..options.clone()
+        };
+        let medium = GraphGroupingOptions {
+            identify_equal_denominators: false,
+            ..options
+        };
+        for separated in [exact, medium.clone()] {
+            assert_ne!(
+                canonical_topology(&vector, &model, &separated, false)
+                    .unwrap()
+                    .key,
+                canonical_topology(&scalar, &model, &separated, false)
+                    .unwrap()
+                    .key
+            );
+        }
+        let grouped = group_diagrams(
+            vec![vector, scalar]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::UpToScalar(medium),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+    }
+
+    /// A sewn line `v0 - v1 - v2` closed by the initial-state edge `v0 -> v2`, with edges
+    /// `[initial, v0-v1, v1-v2]`, before any cut is installed.
+    fn cut_line(model: &Arc<Model>) -> (feynkit_graph::FeynmanDiagramBuilder, Vec<VertexId>) {
         let mut builder = FeynmanDiagram::builder(Arc::clone(model), "cut-line");
         let vertices = (0..3)
             .map(|index| {
                 builder.add_vertex(DiagramVertex {
                     name: format!("interaction{index}"),
                     interaction: None,
-                    numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+                    numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
                 })
             })
             .collect::<Vec<_>>();
@@ -3332,11 +6140,18 @@ mod tests {
         diagram
     }
 
-    /// The sewn topology shared by the partitioned fixtures: generation legs
-    /// `in` and `out`, parallel `left - right` edges and a `marker` leaf, with
-    /// optionally permuted IDs and a global left/right swap of the legs. It
-    /// returns the builder, every edge with its endpoints, and the vertices
-    /// `(incoming, left, right, outgoing, marker)`.
+    /// An edge end of the partitioned fixtures: a vertex or the far end of a generated leg.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum End {
+        Vertex(VertexId),
+        Incoming,
+        Outgoing,
+    }
+
+    /// The topology shared by the partitioned fixtures: generation legs `in` and `out`,
+    /// parallel `left - right` edges and a `marker` leaf, with optionally permuted IDs and a
+    /// global left/right swap of the legs. It returns the builder, every edge with its ends,
+    /// and the ends `[left, right, marker]`.
     #[allow(clippy::type_complexity)]
     fn partitioned_topology(
         model: &Arc<Model>,
@@ -3344,31 +6159,27 @@ mod tests {
         permuted_ids: bool,
         global_left_right_swap: bool,
     ) -> (
-        FeynmanDiagramBuilder,
-        Vec<(EdgeId, VertexId, VertexId)>,
-        (VertexId, VertexId, VertexId, VertexId, VertexId),
+        feynkit_graph::FeynmanDiagramBuilder,
+        Vec<(EdgeId, End, End)>,
+        [End; 3],
     ) {
-        let mut builder = FeynmanDiagram::builder(Arc::clone(model), name);
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
         let internal = |name: &str| DiagramVertex {
             name: name.to_owned(),
             interaction: None,
 
-            numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
         };
-        let (incoming, left, right, outgoing, marker) = if permuted_ids {
+        let (left, right, marker) = if permuted_ids {
             let marker = builder.add_vertex(internal("marker"));
-            let outgoing = builder.add_generation_external("out", 1, ExternalState::Outgoing, 0);
             let right = builder.add_vertex(internal("right"));
-            let incoming = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
             let left = builder.add_vertex(internal("left"));
-            (incoming, left, right, outgoing, marker)
+            (left, right, marker)
         } else {
-            let incoming = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
             let left = builder.add_vertex(internal("left"));
             let right = builder.add_vertex(internal("right"));
-            let outgoing = builder.add_generation_external("out", 1, ExternalState::Outgoing, 0);
             let marker = builder.add_vertex(internal("marker"));
-            (incoming, left, right, outgoing, marker)
+            (left, right, marker)
         };
         let (source_side, target_side) = if global_left_right_swap {
             (right, left)
@@ -3378,24 +6189,42 @@ mod tests {
         let scalar = || DiagramEdge::new(particle(model, 25), false);
         let mut edges = Vec::new();
         let mut add_edge = |source, target| {
-            let edge = builder.add_edge(source, target, scalar()).unwrap();
+            let edge = match (source, target) {
+                (End::Vertex(source), End::Vertex(target)) => {
+                    builder.add_edge(source, target, scalar())
+                }
+                (End::Incoming, End::Vertex(target)) => builder.add_leg(
+                    target,
+                    Flow::Sink,
+                    scalar(),
+                    leg("in", 0, ExternalState::Incoming, 0),
+                ),
+                (End::Vertex(source), End::Outgoing) => builder.add_leg(
+                    source,
+                    Flow::Source,
+                    scalar(),
+                    leg("out", 1, ExternalState::Outgoing, 0),
+                ),
+                _ => unreachable!("legs end at a vertex"),
+            };
             edges.push((edge, source, target));
         };
+        let [left, right, marker, source_side, target_side] =
+            [left, right, marker, source_side, target_side].map(End::Vertex);
         if permuted_ids {
             add_edge(left, marker);
-            add_edge(target_side, outgoing);
+            add_edge(target_side, End::Outgoing);
             add_edge(left, right);
-            add_edge(incoming, source_side);
+            add_edge(End::Incoming, source_side);
             add_edge(left, right);
         } else {
-            add_edge(incoming, source_side);
+            add_edge(End::Incoming, source_side);
             add_edge(left, right);
             add_edge(left, right);
             add_edge(left, marker);
-            add_edge(target_side, outgoing);
+            add_edge(target_side, End::Outgoing);
         }
-
-        (builder, edges, (incoming, left, right, outgoing, marker))
+        (builder.builder, edges, [left, right, marker])
     }
 
     fn partitioned_diagram(
@@ -3404,12 +6233,12 @@ mod tests {
         permuted_ids: bool,
         global_left_right_swap: bool,
     ) -> FeynmanDiagram {
-        let (builder, edges, (incoming, left, right, _, marker)) =
+        let (builder, edges, [left, right, marker]) =
             partitioned_topology(model, name, permuted_ids, global_left_right_swap);
         let left_vertices = if global_left_right_swap {
-            BTreeSet::from([incoming, right])
+            BTreeSet::from([End::Incoming, right])
         } else {
-            BTreeSet::from([incoming, left, marker])
+            BTreeSet::from([End::Incoming, left, marker])
         };
         let mut left_half_edges = Vec::new();
         let mut right_half_edges = Vec::new();
@@ -3466,16 +6295,16 @@ mod tests {
         diagram
     }
 
-    /// The partitioned topology selected only by a spectator cut that crosses
-    /// both parallel `left - right` edges at the incoming attachment and names
-    /// the sewn connection on both sides.
+    /// The partitioned topology selected only by a spectator cut that crosses both parallel
+    /// `left - right` edges at the incoming attachment and names the sewn connection on both
+    /// sides.
     fn spectator_partitioned_diagram(
         model: &Arc<Model>,
         name: &str,
         permuted_ids: bool,
         global_left_right_swap: bool,
     ) -> FeynmanDiagram {
-        let (builder, edges, (_, left, right, _, _)) =
+        let (builder, edges, [left, right, _]) =
             partitioned_topology(model, name, permuted_ids, global_left_right_swap);
         let incoming_attachment = if global_left_right_swap { right } else { left };
         let cut = edges
@@ -3512,13 +6341,8 @@ mod tests {
     }
 
     fn left_right_diagram(model: &Arc<Model>, attachment: LeftRightAttachment) -> FeynmanDiagram {
-        let mut builder = FeynmanDiagram::builder(Arc::clone(model), "left-right");
-        let external = [
-            builder.add_generation_external("in0", 0, ExternalState::Incoming, 0),
-            builder.add_generation_external("in1", 1, ExternalState::Incoming, 1),
-            builder.add_generation_external("out0", 2, ExternalState::Outgoing, 0),
-            builder.add_generation_external("out1", 3, ExternalState::Outgoing, 1),
-        ];
+        let mut builder =
+            FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), "left-right"));
         let interaction = model.vertex_rule_id("V").unwrap();
         let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
         let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
@@ -3528,23 +6352,27 @@ mod tests {
             LeftRightAttachment::GlobalSwap => [right, right, left, left],
             LeftRightAttachment::PartialSwap => [right, left, left, right],
         };
-        for (index, (&external, &target)) in external.iter().zip(&targets).enumerate() {
-            let (source, target) = if index < 2 {
-                (external, target)
-            } else {
-                (target, external)
+        let legs = [
+            ("in0", 0, ExternalState::Incoming, 0),
+            ("in1", 1, ExternalState::Incoming, 1),
+            ("out0", 2, ExternalState::Outgoing, 0),
+            ("out1", 3, ExternalState::Outgoing, 1),
+        ];
+        for ((name, index, state, connection), vertex) in legs.into_iter().zip(targets) {
+            let flow = match state {
+                ExternalState::Incoming => Flow::Sink,
+                ExternalState::Outgoing => Flow::Source,
             };
-            builder
-                .add_edge(source, target, DiagramEdge::new(particle(model, 25), false))
-                .unwrap();
+            builder.add_leg(
+                vertex,
+                flow,
+                DiagramEdge::new(particle(model, 25), false),
+                leg(name, index, state, connection),
+            );
         }
-        builder
-            .add_edge(left, right, DiagramEdge::new(particle(model, 25), false))
-            .unwrap();
-        builder
-            .add_edge(left, marker, DiagramEdge::new(particle(model, 25), false))
-            .unwrap();
-        builder.build().unwrap()
+        builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
+        builder.add_edge(left, marker, DiagramEdge::new(particle(model, 25), false));
+        builder.builder.build().unwrap()
     }
 
     fn exact_options() -> GraphGroupingOptions {
@@ -3581,7 +6409,7 @@ mod tests {
                 * function!(bridge_y, spinor(d), spinor(a))
                 * &spectator
         };
-        let grouping = NumeratorGrouping::UpToScalar(GraphGroupingOptions {
+        let grouping = Grouping::UpToScalar(GraphGroupingOptions {
             number_of_numerical_samples: 0,
             fully_numerical_substitution: true,
             ..exact_options()
@@ -3612,13 +6440,16 @@ mod tests {
                         )
                         .with_overall_factor(Atom::num(-1))
                     })
+                    .map(DiagramPair::Shared)
                     .collect();
                 let grouped = group_diagrams(
                     diagrams,
                     &model,
                     &grouping,
                     false,
-                    &GenerationOptions::default().threads(1),
+                    &Run::default().threads(1),
+                    false,
+                    DiagramLabels::default(),
                 )
                 .unwrap();
                 assert_eq!(
@@ -3629,10 +6460,14 @@ mod tests {
                 assert_eq!(grouped.groups[0].members.len(), 2);
                 assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
                 assert_eq!(grouped.diagrams.len(), 1);
-                assert_eq!(grouped.diagrams[0].numerator().expression(), &sources[0]);
+                assert_eq!(
+                    grouped.diagrams[0].numerator().unwrap().expression(),
+                    &sources[0]
+                );
                 assert!(
                     grouped.diagrams[0]
                         .numerator()
+                        .unwrap()
                         .expression()
                         .contains(&spectator)
                 );
@@ -3660,11 +6495,14 @@ mod tests {
                         25,
                     )
                 })
+                .map(DiagramPair::Shared)
                 .collect(),
             &model,
             &grouping,
             false,
-            &GenerationOptions::default().threads(1),
+            &Run::default().threads(1),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 2);
@@ -3729,7 +6567,7 @@ mod tests {
     }
 
     #[test]
-    fn tensor_samples_preserve_symbolic_factors_and_exact_component_values() {
+    fn tensor_samples_keep_symbolic_parameters_and_exact_component_values() {
         let _ = AGS.charge_conjugation;
         let model = Arc::new(model());
         let diagram = diagram(&model, "factored-sample", "1", 25, 25);
@@ -3741,18 +6579,21 @@ mod tests {
         let options = GraphGroupingOptions::default();
         assert_eq!(
             evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap(),
-            Atom::num(-4) * &spectator,
+            canonical_scalar(&(Atom::num(-4) * &spectator)).unwrap(),
         );
         let options = GraphGroupingOptions {
             fully_numerical_substitution: true,
             ..options
         };
-        let m = complex_sample_value("model:UFO::M", options.numerical_sample_seed, 0);
-        let n = complex_sample_value("model:UFO::N", options.numerical_sample_seed, 0);
-        assert_eq!(
-            evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap(),
-            Atom::num(-4) * (m + n).pow(30),
-        );
+        // Every sample substitutes its own parameter values.
+        for sample in 0..options.number_of_numerical_samples {
+            let m = complex_sample_value("model:UFO::M", options.numerical_sample_seed, sample);
+            let n = complex_sample_value("model:UFO::N", options.numerical_sample_seed, sample);
+            assert_eq!(
+                evaluate_tensor_sample(&numerator, &diagram, &options, sample).unwrap(),
+                Atom::num(-4) * (m + n).pow(30),
+            );
+        }
     }
 
     #[test]
@@ -3786,23 +6627,48 @@ mod tests {
             serde_json::from_str(include_str!("../tests/fixtures/tt_higgs_nlo_grouping.json"))
                 .unwrap();
         let process: crate::Process = serde_json::from_value(input["process"].clone()).unwrap();
-        let options: GenerationOptions =
-            serde_json::from_value(input["generation_options"].clone()).unwrap();
         let model =
             Model::from_json(include_str!("../tests/fixtures/tt_higgs_nlo_model.json")).unwrap();
+        let run = Run::default().threads(1);
         let result = process
-            .generate_cross_section(Arc::new(model), &options.threads(1))
+            .cross_section(crate::Loops::forward(3..=3))
+            .with_orders(
+                crate::Orders::new()
+                    .exact("QCD", 2)
+                    .exact("QED", 6)
+                    .perturbative("QCD", 1),
+            )
+            .with_restrict(crate::Restrict::new().exclude_particles([
+                1_i64, 2, 3, 4, 5, 12, 13, 14, 15, 16, 23, 24, 250, 251, 9000001, 9000002, 9000003,
+                9000004,
+            ]))
+            .with_topology(
+                crate::TopologyRules::new()
+                    .with_self_energies(crate::Veto::all())
+                    .with_snails(crate::Veto::massless())
+                    .with_tadpoles(crate::Veto::all()),
+            )
+            .with_cuts(crate::Cuts::new().with_blobs(1..=1).with_spectators(0..=0))
+            .generate(Arc::new(model), &run)
+            .unwrap()
+            .build(
+                &crate::NumeratorOptions::default().with_naming(crate::Naming::prefix("GL")),
+                &run,
+            )
+            .unwrap()
+            .group(&Grouping::UpToScalar(GraphGroupingOptions::default()), &run)
             .unwrap();
-        assert!(result.report.completed);
+        assert!(result.report().completed);
         assert_eq!(
-            result.report.zero_numerator_count, 16,
+            result.report().zero_numerator_count,
+            16_u32.into(),
             "{:?}",
-            result.report
+            result.report()
         );
-        assert_eq!(result.diagrams.len(), 16, "{:?}", result.report);
+        assert_eq!(result.diagrams().len(), 16, "{:?}", result.report());
         assert_eq!(
             result
-                .groups
+                .groups()
                 .iter()
                 .map(|group| group.members.len())
                 .sum::<usize>(),
@@ -3834,9 +6700,6 @@ mod tests {
 
     #[test]
     fn tensor_sample_library_covers_every_finalized_external_endpoint() {
-        use crate::FeynmanDiagramRulesExt;
-        use spenso::iterators::IteratableTensor;
-
         let model = Arc::new(
             Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap(),
         );
@@ -3860,42 +6723,60 @@ mod tests {
                                 builder.add_vertex(DiagramVertex {
                                     name: name.into(),
                                     interaction: None,
-                                    numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+                                    numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
                                 })
                             });
                             let mut edge = DiagramEdge::new(particle(&model, pdg), pdg != 22);
-                            let endpoints = if paired {
+                            if paired {
                                 edge.external = Some(ExternalLeg {
                                     name: "paired".into(),
                                     index: 0,
                                     state,
                                     connection,
                                 });
-                                (vertices[0], vertices[1])
+                                let (source, target) = if reverse_storage {
+                                    (vertices[1], vertices[0])
+                                } else {
+                                    (vertices[0], vertices[1])
+                                };
+                                builder.add_edge(source, target, edge).unwrap();
                             } else {
-                                let external = builder
-                                    .add_generation_external("external", 0, state, connection);
-                                let partner = builder.add_generation_external(
-                                    "spectator",
-                                    1,
-                                    ExternalState::Outgoing,
-                                    connection + 17,
-                                );
+                                // A generated leg stored against its process flow is
+                                // conjugated when finalization orients it.
+                                let flow = match state {
+                                    ExternalState::Incoming => Flow::Sink,
+                                    ExternalState::Outgoing => Flow::Source,
+                                };
+                                let flow = if reverse_storage { -flow } else { flow };
                                 builder
-                                    .add_edge(
-                                        vertices[1],
-                                        partner,
-                                        DiagramEdge::new(particle(&model, 25), false),
+                                    .add_generation_external(
+                                        vertices[0],
+                                        flow,
+                                        edge,
+                                        VertexSlot(0),
+                                        ExternalLeg {
+                                            name: "external".into(),
+                                            index: 0,
+                                            state,
+                                            connection,
+                                        },
                                     )
                                     .unwrap();
-                                (external, vertices[0])
-                            };
-                            let (source, target) = if reverse_storage {
-                                (endpoints.1, endpoints.0)
-                            } else {
-                                endpoints
-                            };
-                            builder.add_edge(source, target, edge).unwrap();
+                                builder
+                                    .add_generation_external(
+                                        vertices[1],
+                                        Flow::Source,
+                                        DiagramEdge::new(particle(&model, 25), false),
+                                        VertexSlot(0),
+                                        ExternalLeg {
+                                            name: "spectator".into(),
+                                            index: 1,
+                                            state: ExternalState::Outgoing,
+                                            connection: connection + 17,
+                                        },
+                                    )
+                                    .unwrap();
+                            }
                             builder
                                 .add_edge(
                                     vertices[0],
@@ -4006,9 +6887,20 @@ mod tests {
                                                 .collect::<Vec<_>>()
                                         );
                                     }
+                                    let mut ports = Vec::new();
+                                    projector.visitor(&mut |atom| {
+                                        if let AtomView::Fun(function) = atom
+                                            && expected_heads.contains(&function.get_symbol())
+                                        {
+                                            ports.push(function.get(1).to_owned());
+                                            false
+                                        } else {
+                                            true
+                                        }
+                                    });
+                                    assert_eq!(ports.len(), 2);
                                     // Lorentz sampling leaves the automatic color
-                                    // completeness tensor symbolic. Keep the
-                                    // independent spin-component oracle unchanged.
+                                    // completeness tensor of the sewn state symbolic.
                                     let (edge, _, data) = diagram
                                         .edges()
                                         .find(|(_, _, edge)| edge.external.is_some())
@@ -4028,22 +6920,11 @@ mod tests {
                                                 ))
                                             },
                                         );
-                                    let color =
-                                        ColorSum::new(model.particle_by_id(data.particle).unwrap())
-                                            .unwrap()
-                                            .expression(color_indices);
-                                    let mut ports = Vec::new();
-                                    projector.visitor(&mut |atom| {
-                                        if let AtomView::Fun(function) = atom
-                                            && expected_heads.contains(&function.get_symbol())
-                                        {
-                                            ports.push(function.get(1).to_owned());
-                                            false
-                                        } else {
-                                            true
-                                        }
-                                    });
-                                    assert_eq!(ports.len(), 2);
+                                    let color = feynkit_amplitude::ColorSum::new(
+                                        model.particle_by_id(data.particle).unwrap(),
+                                    )
+                                    .unwrap()
+                                    .expression(color_indices);
                                     let numerator =
                                         &spectator * &projector * spenso::g!(&ports[0], &ports[1]);
                                     let routed = normalize_momentum_routing(&diagram, numerator);
@@ -4058,7 +6939,7 @@ mod tests {
                                     assert_eq!(
                                         evaluate_tensor_sample(&routed, &diagram, &options, 0)
                                             .unwrap(),
-                                        &scalar * &spectator * &color,
+                                        canonical_scalar(&(&scalar * &spectator * &color)).unwrap(),
                                     );
                                     let numeric_options = GraphGroupingOptions {
                                         fully_numerical_substitution: true,
@@ -4095,8 +6976,6 @@ mod tests {
 
     #[test]
     fn charge_conjugate_sewn_self_energy_samples_bind_both_endpoints() {
-        use spenso::structure::TensorStructure;
-
         let _ = AGS.gamma;
         let model = Arc::new(
             Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap(),
@@ -4111,18 +6990,6 @@ mod tests {
                 "../tests/fixtures/sewn_top_self_energy_cc_right.atom"
             )),
         ];
-        let conjugate = |input: &Atom| {
-            input.replace_map(|atom, _, output| {
-                if let AtomView::Fun(function) = atom
-                    && function.get_symbol() == AGS.gamma
-                {
-                    assert_eq!(function.get_nargs(), 3);
-                    **output = -FunctionBuilder::new(AGS.gamma)
-                        .add_args([function.get(1), function.get(0), function.get(2)])
-                        .finish();
-                }
-            })
-        };
         // C gamma^T C^-1=-gamma, so a closed spinor circuit is unchanged by
         // transposing every matrix and inserting these signs. This exact
         // certificate is independent of the numerical grouping decision.
@@ -4139,8 +7006,11 @@ mod tests {
                 0
             );
         }
-        assert_eq!(conjugate(&sources[0]), sources[1]);
-        assert_eq!(conjugate(&conjugate(&sources[0])), sources[0]);
+        assert_eq!(conjugate_spinor_circuits(&sources[0]), sources[1]);
+        assert_eq!(
+            conjugate_spinor_circuits(&conjugate_spinor_circuits(&sources[0])),
+            sources[0]
+        );
 
         let diagrams = sources
             .into_iter()
@@ -4152,7 +7022,7 @@ mod tests {
                     builder.add_vertex(DiagramVertex {
                         name: name.into(),
                         interaction: None,
-                        numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+                        numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
                     })
                 });
                 let mut external = DiagramEdge::new(particle(&model, 22), false);
@@ -4216,7 +7086,8 @@ mod tests {
         );
         let mut sampled_words = Vec::new();
         for diagram in &diagrams {
-            let samples = numerical_tensor_samples(diagram.numerator(), diagram, &options).unwrap();
+            let samples =
+                numerical_tensor_samples(diagram.numerator().unwrap(), diagram, &options).unwrap();
             for value in &samples {
                 assert!(!value.expression().contains_symbol(symbols::epsilon()));
                 assert!(!value.expression().contains_symbol(symbols::epsilonbar()));
@@ -4274,11 +7145,169 @@ mod tests {
     }
 
     #[test]
+    fn sampling_progress_allows_reentrant_parallel_completion() {
+        let (finished, result) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let progress = Arc::new(SamplingProgress::new(2, 0));
+            let reentrant = Arc::clone(&progress);
+            let updates = Arc::new(Mutex::new(Vec::new()));
+            let captured = Arc::clone(&updates);
+            let run = Run::default().threads(2).progress(move |snapshot| {
+                if snapshot.completed == 1usize.into() {
+                    // A nested Rayon scope waits for a queued outer sample to finish.
+                    // Holding the progress mutex across this callback deadlocks it.
+                    rayon::scope(|scope| {
+                        scope.spawn(|_| reentrant.complete(1, true, &Run::default()));
+                    });
+                }
+                captured.lock().unwrap().push((
+                    usize::try_from(snapshot.completed).unwrap(),
+                    usize::try_from(snapshot.zero_numerator_count).unwrap(),
+                ));
+                GenerationControl::Continue
+            });
+            run.in_pool(|| progress.complete(0, false, &run)).unwrap();
+            finished.send(updates.lock().unwrap().clone()).unwrap();
+        });
+        assert_eq!(
+            result
+                .recv_timeout(Duration::from_secs(5))
+                .expect("reentrant sampling progress must finish"),
+            [(1, 0), (2, 1)]
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn parallel_grouping_samples_preserve_results_and_progress_on_cancellation() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            numerical_sample_seed: 42,
+            check_canonical_numerator: false,
+            ..Default::default()
+        };
+        for grouping in [
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options),
+        ] {
+            let mut reference = None;
+            for threads in [1, 8, 32] {
+                for cancel in [false, true] {
+                    let updates = Arc::new(Mutex::new(Vec::new()));
+                    let captured = updates.clone();
+                    let caller = thread::current().id();
+                    let run = Run::default().threads(threads).progress(move |snapshot| {
+                        if snapshot.stage == crate::Stage::GroupingSamples {
+                            if threads == 1 {
+                                assert_eq!(thread::current().id(), caller);
+                            }
+                            let stop = cancel && snapshot.completed == 1usize.into();
+                            captured.lock().unwrap().push(snapshot);
+                            if stop {
+                                return crate::GenerationControl::Cancel;
+                            }
+                        }
+                        crate::GenerationControl::Continue
+                    });
+                    let inputs = (0..33)
+                        .map(|index| {
+                            let numerator = if index == 32 {
+                                Atom::Zero
+                            } else if index % 4 == 0 {
+                                // Survives exact preparation, vanishes only at Nc = 3.
+                                Atom::var(CS.nc) - 3
+                            } else {
+                                Atom::num([1, -1, 2, 3][index % 4]) * test_atom("(x+y)^3")
+                            };
+                            DiagramPair::Shared(diagram_with_atoms(
+                                &model,
+                                &format!("g{index}"),
+                                numerator,
+                                Atom::one(),
+                                25,
+                                25,
+                            ))
+                        })
+                        .collect();
+                    let grouped = run
+                        .in_pool(|| {
+                            group_diagrams(
+                                inputs,
+                                &model,
+                                &grouping,
+                                false,
+                                &run,
+                                false,
+                                DiagramLabels::default(),
+                            )
+                        })
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(run.cancellation_requested(), cancel);
+                    assert_eq!(grouped.zero_numerator_count, 9);
+                    let result = (
+                        grouped
+                            .diagrams
+                            .iter()
+                            .map(|diagram| diagram.to_json().unwrap())
+                            .collect::<Vec<_>>(),
+                        grouped
+                            .groups
+                            .iter()
+                            .map(|group| {
+                                (
+                                    group.master,
+                                    group
+                                        .members
+                                        .iter()
+                                        .map(|member| {
+                                            (
+                                                member.source_diagram,
+                                                member.diagram,
+                                                member.ratio.clone(),
+                                                member.overall_factor.clone(),
+                                            )
+                                        })
+                                        .collect::<Vec<_>>(),
+                                )
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    if let Some(reference) = &reference {
+                        assert_eq!(&result, reference);
+                    } else {
+                        assert!(grouped.groups.iter().any(|group| group.members.len() > 1));
+                        reference = Some(result);
+                    }
+                    let progress = updates
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|snapshot| {
+                            (
+                                usize::try_from(&snapshot.completed).unwrap(),
+                                usize::try_from(snapshot.total.as_ref().unwrap()).unwrap(),
+                                usize::try_from(&snapshot.zero_numerator_count).unwrap(),
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        progress,
+                        (0usize..=32)
+                            .map(|count| (count, 32, 1 + count.div_ceil(4)))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn grouping_progress_counts_zero_and_retained_inputs() {
         let model = Arc::new(model());
         let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
         let captured = updates.clone();
-        let options = GenerationOptions::default().progress(move |snapshot| {
+        let options = Run::default().progress(move |snapshot| {
             captured.lock().unwrap().push(snapshot);
             crate::GenerationControl::Continue
         });
@@ -4287,39 +7316,47 @@ mod tests {
                 diagram(&model, "g0", "x+y", 25, 25),
                 diagram(&model, "g1", "y+x", 25, 25),
                 diagram(&model, "g2", "0", 25, 25),
-            ],
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
             &model,
-            &NumeratorGrouping::Identical(exact_options()),
+            &Grouping::Identical(exact_options()),
             false,
             &options,
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 1);
         assert_eq!(grouped.zero_numerator_count, 1);
         let updates = updates.lock().unwrap();
         for (stage, total) in [
-            ("grouping_preparation", 3),
-            ("grouping_samples", 2),
-            ("grouping_comparison", 2),
+            (crate::Stage::GroupingPreparation, 3),
+            (crate::Stage::GroupingSamples, 2),
+            (crate::Stage::GroupingComparison, 2),
         ] {
             let counts = updates
                 .iter()
                 .filter(|snapshot| snapshot.stage == stage)
-                .map(|snapshot| (snapshot.completed, snapshot.total))
+                .map(|snapshot| {
+                    (
+                        usize::try_from(&snapshot.completed).unwrap(),
+                        snapshot.total.as_ref().map(|n| usize::try_from(n).unwrap()),
+                    )
+                })
                 .collect::<Vec<_>>();
             assert_eq!(
                 counts,
                 (0..=total).map(|n| (n, Some(total))).collect::<Vec<_>>()
             );
         }
-        assert_eq!(updates.last().unwrap().stage, "grouping");
+        assert_eq!(updates.last().unwrap().stage, crate::Stage::Grouping);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn transient_cancellation_never_compares_unprepared_numerators() {
-        use std::sync::atomic::AtomicBool;
-
         let model = Arc::new(model());
         let inputs = vec![
             diagram(&model, "first", "2", 25, 25),
@@ -4334,11 +7371,10 @@ mod tests {
         let poll = signal.clone();
         let stages = Arc::new(Mutex::new(Vec::new()));
         let observed = stages.clone();
-        let options = GenerationOptions::default()
-            .filter_zero_color(true)
+        let options = Run::default()
             .progress(move |update| {
                 observed.lock().unwrap().push(update.stage);
-                if update.stage == "filter_zero_color" && update.completed == 0 {
+                if update.stage == crate::Stage::ZeroColor && update.completed == 0usize.into() {
                     arm.store(true, Ordering::Release);
                 }
                 crate::GenerationControl::Continue
@@ -4351,11 +7387,13 @@ mod tests {
         let grouped = pool
             .install(|| {
                 group_diagrams(
-                    inputs,
+                    inputs.into_iter().map(DiagramPair::Shared).collect(),
                     &model,
-                    &NumeratorGrouping::Identical(exact_options()),
+                    &Grouping::Identical(exact_options()),
                     false,
                     &options,
+                    true,
+                    DiagramLabels::default(),
                 )
             })
             .unwrap();
@@ -4385,7 +7423,73 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .all(|&stage| stage == "filter_zero_color")
+                .all(|&stage| stage == crate::Stage::ZeroColor)
+        );
+    }
+
+    #[test]
+    fn shared_finalized_masters_move_through_grouping() {
+        let model = Arc::new(model());
+        for grouping in [Grouping::None, Grouping::Identical(exact_options())] {
+            let first = diagram(&model, "first", "1", 25, 25);
+            let allocation = first.vertices().next().unwrap().1 as *const DiagramVertex;
+            let second = diagram(&model, "second", "1", 25, 25);
+            let grouped = group_diagrams(
+                vec![DiagramPair::Shared(first), DiagramPair::Shared(second)],
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                grouped.diagrams[0].vertices().next().unwrap().1 as *const DiagramVertex,
+                allocation,
+                "the retained master must keep its owned graph allocation",
+            );
+            assert!(
+                grouped
+                    .groups
+                    .iter()
+                    .flat_map(|group| &group.members)
+                    .all(|member| member.source_identity.is_none())
+            );
+            assert_eq!(
+                grouped.diagrams[0].numerator().unwrap().expression(),
+                &Atom::one()
+            );
+        }
+    }
+
+    #[test]
+    fn cancelled_grouping_moves_the_distinct_physical_owner() {
+        let model = Arc::new(model());
+        let comparison = diagram(&model, "source", "0", 25, 25);
+        let representative = diagram(&model, "source", "x+y", 25, 25);
+        let expected = representative.to_json().unwrap();
+        let allocation = representative.vertices().next().unwrap().1 as *const DiagramVertex;
+        let grouped = group_diagrams(
+            vec![DiagramPair::Distinct {
+                comparison,
+                representative: Box::new(representative),
+                reversed_edges: BTreeSet::new(),
+            }],
+            &model,
+            &Grouping::Identical(exact_options()),
+            false,
+            &Run::default().cancellation_check(|| true),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.diagrams.len(), 1);
+        assert_eq!(grouped.diagrams[0].to_json().unwrap(), expected);
+        assert_eq!(
+            grouped.diagrams[0].vertices().next().unwrap().1 as *const DiagramVertex,
+            allocation
         );
     }
 
@@ -4396,11 +7500,16 @@ mod tests {
             vec![
                 diagram(&model, "g0", "x+y", 25, 25),
                 diagram(&model, "g1", "y+x", 25, 25),
-            ],
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
             &model,
-            &NumeratorGrouping::Identical(exact_options()),
+            &Grouping::Identical(exact_options()),
             false,
-            &GenerationOptions::default(),
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 1);
@@ -4427,15 +7536,20 @@ mod tests {
         );
         assert_ne!(external_first.projector(), internal_first.projector());
         let grouped = group_diagrams(
-            vec![external_first, internal_first],
+            vec![external_first, internal_first]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
             &model,
-            &NumeratorGrouping::Identical(GraphGroupingOptions {
+            &Grouping::Identical(GraphGroupingOptions {
                 check_canonical_numerator: false,
                 number_of_numerical_samples: 2,
                 ..GraphGroupingOptions::default()
             }),
             false,
-            &GenerationOptions::default(),
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
 
@@ -4447,8 +7561,8 @@ mod tests {
     fn equal_samples_group_only_with_equal_routed_propagators() {
         let model = Arc::new(model());
         // Same topology and the same loop-momentum numerator, but the loop
-        // momentum flows through the M propagator of one bubble and through
-        // the N propagator of the other, so the two integrands differ.
+        // momentum flows through the M propagator of one bubble and through the
+        // N propagator of the other, so the two integrands differ.
         let through_m = mass_routed_bubble(&model, "g0", 25, 45);
         let through_n = mass_routed_bubble(&model, "g1", 45, 25);
         let options = GraphGroupingOptions {
@@ -4465,60 +7579,1573 @@ mod tests {
                 .key
         );
         assert_ne!(
-            routed_denominators(&through_m, &model, &options).unwrap(),
-            routed_denominators(&through_n, &model, &options).unwrap()
+            routed_denominators(&through_m, &model, &options, false).unwrap(),
+            routed_denominators(&through_n, &model, &options, false).unwrap()
         );
-        for grouping in [
-            NumeratorGrouping::Identical(options.clone()),
-            NumeratorGrouping::UpToSign(options.clone()),
-            NumeratorGrouping::UpToScalar(options.clone()),
-        ] {
-            let grouped = group_diagrams(
-                vec![through_m.clone(), through_n.clone()],
-                &model,
-                &grouping,
-                false,
-                &GenerationOptions::default(),
-            )
+        let grouped = group_diagrams(
+            vec![through_m, through_n]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::UpToScalar(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+    }
+
+    /// An amplitude bubble of an M and an N line between two vector legs, with numerator
+    /// `Q_M . e`. The loop momentum runs through the M line or through the N line; the other
+    /// line then carries `p - k`.
+    fn shifted_bubble(model: &Arc<Model>, name: &str, loop_through_m: bool) -> FeynmanDiagram {
+        scaled_shifted_bubble(model, name, loop_through_m, 1)
+    }
+
+    /// [`shifted_bubble`] with its numerator multiplied by `scale`.
+    fn scaled_shifted_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        loop_through_m: bool,
+        scale: i64,
+    ) -> FeynmanDiagram {
+        amplitude_bubble(
+            model,
+            name,
+            [25, 45],
+            if loop_through_m { 0 } else { 1 },
+            true,
+            |[m, _], index| edge_momentum(m, index) * Atom::num(scale),
+        )
+    }
+
+    /// The momentum `Q(edge, index)` of an edge.
+    fn edge_momentum(edge: EdgeId, index: &Atom) -> Atom {
+        FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(edge.0 as i64)
+            .add_arg(index.clone())
+            .finish()
+    }
+
+    /// An amplitude bubble of two lines of `species`, both from the left to the right vertex,
+    /// between two vector legs, with the loop momentum through line `loop_line`; the other line
+    /// then carries `p - k`. `numerator` writes the numerator from the two lines (as the builder
+    /// labels them) and the Lorentz index of the incoming polarization `e`, which is the
+    /// projector when `projected`. Building orders the legs by state and connection, so the
+    /// outgoing momentum is the dependent one.
+    fn amplitude_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        species: [i64; 2],
+        loop_line: usize,
+        projected: bool,
+        numerator: impl FnOnce([EdgeId; 2], &Atom) -> Atom,
+    ) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let vector = || DiagramEdge::new(particle(model, 21), false);
+        let incoming = builder.add_leg(
+            left,
+            Flow::Sink,
+            vector(),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        let lines = species.map(|pdg| {
+            builder.add_edge(left, right, DiagramEdge::new(particle(model, pdg), false))
+        });
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
+        let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
+        let numerator = numerator(lines, &index);
+        let mut diagram = builder
+            .builder
+            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap());
+        if projected {
+            let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+                .add_arg(incoming.0 as i64)
+                .add_arg(index)
+                .finish();
+            diagram = diagram
+                .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap());
+        }
+        // Building moves the legs first and carries the numerator along; the lines keep their
+        // order.
+        let diagram = diagram.build().unwrap();
+        let built = diagram
+            .edges()
+            .filter(|(_, _, edge)| edge.external.is_none())
+            .map(|(id, _, edge)| (id, edge.particle))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            built
+                .iter()
+                .map(|&(_, particle)| particle)
+                .collect::<Vec<_>>(),
+            species.map(|pdg| particle(model, pdg))
+        );
+        diagram
+            .with_loop_momentum_edges(&[built[loop_line].0])
+            .unwrap()
+    }
+
+    #[test]
+    fn moved_points_evaluate_relabelled_numerators_exactly() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let through_m = shifted_bubble(&model, "g0", true);
+        let through_n = shifted_bubble(&model, "g1", false);
+        let candidate = RoutedPropagators::of(&through_n, &model, &options).unwrap();
+        let relabelling = candidate
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap())
+            .remove(0);
+        // An affine map: the loop momentum is shifted by the external one.
+        assert!(relabelling.shifts.iter().flatten().any(|&c| c != 0));
+        let moved = MovedPoint {
+            relabelling: &relabelling,
+            connections: &candidate.connections,
+        };
+        let lines = through_n
+            .edges()
+            .filter(|(_, _, edge)| edge.external.is_none())
+            .map(|(id, _, _)| id.0 as i64)
+            .collect::<Vec<_>>();
+        let component = |head: Symbol, edge: i64, index: i64| {
+            FunctionBuilder::new(head)
+                .add_arg(Atom::num(edge))
+                .add_arg(AIND_SYMBOLS.cind.call_args([index]))
+                .finish()
+        };
+        let spatial = symbol!(
+            SPATIAL_MOMENTUM,
+            tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+        );
+        let q = kinematics_symbols::momentum();
+        let projected = through_n
+            .numerator()
+            .unwrap()
+            .multiply(through_n.projector())
             .unwrap();
-            assert_eq!(grouped.groups.len(), 2, "{grouping:?}");
+        // A momentum contracted with a polarization; temporal and spatial components of a
+        // momentum and of its spatial part; a complex conjugate; a component in a denominator,
+        // as the a_a projectors divide by one.
+        let scalars = [
+            component(q, lines[0], 0).pow(Atom::num(2))
+                - Atom::num(3) * component(q, lines[1], 1) * component(spatial, lines[0], 2)
+                + component(spatial, lines[1], 0),
+            function!(Symbol::CONJ, component(q, lines[0], 3)) * component(q, lines[1], 3),
+            component(q, lines[0], 1)
+                * (component(q, lines[1], 0) + Atom::num(2) * component(spatial, lines[0], 1))
+                    .pow(Atom::num(-1)),
+        ];
+        let numerators = std::iter::once(projected)
+            .chain(
+                scalars
+                    .into_iter()
+                    .map(|scalar| feynkit_graph::NumeratorInterface::admit(scalar, None).unwrap()),
+            )
+            .collect::<Vec<_>>();
+        for numerator in &numerators {
+            let routed = super::normalize_momentum_routing(&through_n, numerator).unwrap();
+            let relabelled = relabelling.apply(&routed, &candidate.connections).unwrap();
+            let mut moves = false;
+            for sample in 0..options.number_of_numerical_samples {
+                let substituted =
+                    super::evaluate_tensor_sample(&relabelled, &through_n, &options, sample)
+                        .unwrap();
+                let at_moved_point = SampleEvaluator::new(
+                    &relabelling
+                        .apply_to_components(&routed, &candidate.connections)
+                        .unwrap(),
+                    &through_n,
+                    &options,
+                    sample,
+                )
+                .unwrap()
+                .evaluate(&through_n, &options, sample, Some(moved))
+                .unwrap();
+                let unmoved =
+                    super::evaluate_tensor_sample(&routed, &through_n, &options, sample).unwrap();
+                // Components stay symbols in a sample. Its canonical form is a function of its
+                // value, so the two routes to the moved sample write it alike.
+                assert_eq!(substituted.expression(), at_moved_point.expression());
+                moves |= unmoved.expression() != at_moved_point.expression();
+            }
+            assert!(moves);
+            // Grouping relabels a numerator with components in its expression; the sample
+            // entry refuses to move its points.
+            assert_eq!(
+                evaluate_tensor_sample_at(&routed, &through_n, &options, 0, Some(moved)).is_err(),
+                has_momentum_components(&routed, true)
+            );
         }
     }
 
-    /// A sewn bubble with an M and an N propagator, its loop momentum on the M
-    /// line, and `x = k.p`, the loop momentum contracted with the carrier.
-    /// Reversing the carrier moves the N propagator from `(k+p)^2` to
-    /// `(k-p)^2` while `x` still prints as `k.p`.
-    fn mixed_parity_frame(model: &Arc<Model>, reverse: bool) -> (FeynmanDiagram, Atom) {
+    #[test]
+    fn shifted_amplitude_frames_group_after_loop_relabelling() {
+        let model = Arc::new(model());
+        // The two frames route different propagators through k. The map k_N = p - k_M carries
+        // both propagators and the numerator of the second frame onto the first, so the
+        // integrands are equal, but only after a shift by the external momentum.
+        let through_m = shifted_bubble(&model, "g0", true);
+        let through_n = shifted_bubble(&model, "g1", false);
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_ne!(
+            routed_denominators(&through_m, &model, &options, false).unwrap(),
+            routed_denominators(&through_n, &model, &options, false).unwrap()
+        );
+        let relabellings = RoutedPropagators::of(&through_n, &model, &options)
+            .unwrap()
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap());
+        assert_eq!(relabellings.len(), 1);
+        assert!(relabellings[0].is_unimodular());
+        assert!(relabellings[0].shifts.iter().flatten().any(|&c| c != 0));
+        for grouping in [
+            Grouping::Identical(options.clone()),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let grouped = group_diagrams(
+                vec![through_m.clone(), through_n.clone()]
+                    .into_iter()
+                    .map(DiagramPair::Shared)
+                    .collect(),
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+    }
+
+    #[test]
+    fn propagators_with_equal_denominators_are_routed_alike() {
+        let model = Arc::new(model());
+        // A W/Goldstone bubble: a vector and a scalar line of the same mass M. The loop
+        // momentum runs through the vector in one frame and through the scalar in the
+        // other. Both frames have the denominators (k^2-M^2)((k-p)^2-M^2) and the numerator
+        // k.e, so the integrands are equal pointwise although the spins are swapped.
+        let through_vector = mass_routed_bubble(&model, "g0", 21, 25);
+        let through_scalar = mass_routed_bubble(&model, "g1", 25, 21);
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_eq!(
+            canonical_topology(&through_vector, &model, &options, false)
+                .unwrap()
+                .key,
+            canonical_topology(&through_scalar, &model, &options, false)
+                .unwrap()
+                .key
+        );
+        assert_eq!(
+            routed_denominators(&through_vector, &model, &options, false).unwrap(),
+            routed_denominators(&through_scalar, &model, &options, false).unwrap()
+        );
+        for grouping in [
+            Grouping::Identical(options.clone()),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let grouped = group_diagrams(
+                vec![through_vector.clone(), through_scalar.clone()]
+                    .into_iter()
+                    .map(DiagramPair::Shared)
+                    .collect(),
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+    }
+
+    /// A vacuum multigraph of two equivalent vertices joined by `parallel` phi lines of mixed
+    /// orientation (lines 2, 3, ...), with a chi self-loop at each vertex (lines 0 and 1).
+    /// `order` permutes the insertion of the lines and `tree` picks the phi line left out of
+    /// the loop basis (among the built diagram's phi lines, in its edge order), so the same
+    /// graph is built with other edge labels and another basis. The numerator is a constant.
+    fn symmetric_multigraph(
+        model: &Arc<Model>,
+        name: &str,
+        parallel: usize,
+        order: &[usize],
+        tree: usize,
+        numerator: i64,
+    ) -> FeynmanDiagram {
         let mut builder =
-            FeynmanDiagram::builder(Arc::clone(model), if reverse { "b" } else { "a" });
+            FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name).numerator(
+                feynkit_graph::NumeratorInterface::admit(Atom::num(numerator), None).unwrap(),
+            ));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let a = builder.add_vertex(DiagramVertex::interaction("a", interaction));
+        let b = builder.add_vertex(DiagramVertex::interaction("b", interaction));
+        let line = |line: usize| match line {
+            0 => (a, a, 35),
+            1 => (b, b, 35),
+            even if even % 2 == 0 => (a, b, 25),
+            _ => (b, a, 25),
+        };
+        assert_eq!(order.len(), parallel + 2);
+        for &position in order {
+            let (source, target, pdg) = line(position);
+            builder.add_edge(
+                source,
+                target,
+                DiagramEdge::new(particle(model, pdg), false),
+            );
+        }
+        let diagram = builder.builder.build().unwrap();
+        let phi = diagram
+            .edges()
+            .filter(|(_, endpoints, _)| endpoints.source != endpoints.target)
+            .map(|(id, _, _)| id)
+            .collect::<Vec<_>>();
+        let tree = phi[tree % phi.len()];
+        let loops = diagram
+            .edges()
+            .map(|(id, _, _)| id)
+            .filter(|&id| id != tree)
+            .collect::<Vec<_>>();
+        diagram.with_loop_momentum_edges(&loops).unwrap()
+    }
+
+    /// The own routing of a diagram, its canonical frame and the frame's self-maps.
+    fn framed(
+        model: &Model,
+        options: &GraphGroupingOptions,
+        diagram: &FeynmanDiagram,
+    ) -> (RoutedPropagators, CanonicalFrame, Vec<LoopRelabelling>) {
+        let own = RoutedPropagators::of(diagram, model, options).unwrap();
+        let topology = canonical_topology(diagram, model, options, false).unwrap();
+        let frame = CanonicalFrame::of(diagram, model, options, &topology, &own)
+            .unwrap()
+            .unwrap();
+        let maps = frame.propagators.relabellings_onto(&frame.propagators);
+        (own, frame, maps)
+    }
+
+    #[test]
+    fn canonical_frames_carry_every_relabelling_between_routings() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions::default();
+        // An amplitude bubble of unequal masses whose frames differ by k -> p - k, a vacuum
+        // sunset whose frames route different lines through the loop momenta, and a multigraph
+        // with parallel lines of one colour, self-loops and two equivalent vertices, built in
+        // permuted orders.
+        let pairs = [
+            (
+                shifted_bubble(&model, "g0", false),
+                shifted_bubble(&model, "g1", true),
+            ),
+            (
+                mass_routed_sunset(&model, "g2", false),
+                mass_routed_sunset(&model, "g3", true),
+            ),
+            (
+                symmetric_multigraph(&model, "g4", 3, &[0, 1, 2, 3, 4], 0, 1),
+                symmetric_multigraph(&model, "g5", 3, &[4, 1, 3, 0, 2], 2, 1),
+            ),
+        ];
+        for (candidate, master) in &pairs {
+            let (candidate_own, candidate_frame, maps) = framed(&model, &options, candidate);
+            let (master_own, master_frame, _) = framed(&model, &options, master);
+            // Both diagrams route their propagators alike in the canonical frame.
+            assert_eq!(
+                candidate_frame.propagators.denominators(),
+                master_frame.propagators.denominators()
+            );
+            assert_eq!(
+                candidate_frame.propagators.connections,
+                master_frame.propagators.connections
+            );
+            let externals = candidate_frame.propagators.connections.len();
+            // Every relabelling between the own routings is F_C g^-1 F_M^-1 for exactly one
+            // self-map g of the canonical routing: R o F_M o g = F_C.
+            let relabellings = candidate_own.relabellings_onto(&master_own);
+            assert!(!relabellings.is_empty());
+            assert_eq!(relabellings.len(), maps.len());
+            for relabelling in &relabellings {
+                let images = maps
+                    .iter()
+                    .filter(|map| {
+                        relabelling
+                            .compose(&master_frame.to_own.compose(map, externals), externals)
+                            .same_map(&candidate_frame.to_own, externals)
+                    })
+                    .count();
+                assert_eq!(images, 1, "{relabelling:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cross_routing_comparisons_keep_the_legacy_evidence_rules() {
+        let model = Arc::new(model());
+        // The shifted bubble in its two routings, the second numerator twice the first: the
+        // stored ratio is the candidate's over its master's.
+        let scaled = |name: &str, through_m: bool, scale: i64| {
+            scaled_shifted_bubble(&model, name, through_m, scale)
+        };
+        let group =
+            |samples: usize, canonical: bool, mode: fn(GraphGroupingOptions) -> Grouping| {
+                let options = GraphGroupingOptions {
+                    check_canonical_numerator: canonical,
+                    number_of_numerical_samples: samples,
+                    ..GraphGroupingOptions::default()
+                };
+                group_diagrams(
+                    vec![scaled("g0", true, 1), scaled("g1", false, 2)]
+                        .into_iter()
+                        .map(DiagramPair::Shared)
+                        .collect(),
+                    &model,
+                    &mode(options),
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            };
+        let grouped = group(2, false, Grouping::UpToScalar);
+        assert_eq!(grouped.groups.len(), 1);
+        // The members point at the collapsed master; their sources keep the input order. The
+        // master has ratio one and the other member its numerator over the master's.
+        let members = &grouped.groups[0].members;
+        let scale = |source: usize| Atom::num([1, 2][source]);
+        let master = members
+            .iter()
+            .find(|member| member.ratio == Atom::one())
+            .unwrap()
+            .source_diagram;
+        for member in members {
+            assert_eq!(member.ratio, scale(member.source_diagram) / scale(master));
+        }
+        // One sample cannot confirm a scalar ratio across routings, with or without the exact
+        // canonical comparison, which only compares diagrams of one routing.
+        for canonical in [false, true] {
+            assert_eq!(group(1, canonical, Grouping::UpToScalar).groups.len(), 2);
+        }
+        // Identical numerators would merge; these differ by the factor 2.
+        assert_eq!(group(2, false, Grouping::Identical).groups.len(), 2);
+    }
+
+    #[test]
+    fn highly_symmetric_frames_group_through_their_self_maps() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        // Five parallel lines and two self-loops: a large self-map group, the same graph
+        // built in four orders with four loop bases, each with the numerators 1, 2 and 3.
+        let builds = [
+            (vec![0, 1, 2, 3, 4, 5, 6], 0),
+            (vec![6, 5, 4, 3, 2, 1, 0], 4),
+            (vec![2, 0, 6, 1, 4, 3, 5], 1),
+            (vec![3, 1, 5, 0, 6, 2, 4], 3),
+        ];
+        let diagrams = (1..=3)
+            .flat_map(|numerator| {
+                builds
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, (order, tree))| (numerator, index, order, *tree))
+            })
+            .map(|(numerator, index, order, tree)| {
+                symmetric_multigraph(
+                    &model,
+                    &format!("g{numerator}_{index}"),
+                    5,
+                    order,
+                    tree,
+                    numerator,
+                )
+            })
+            .collect::<Vec<_>>();
+        let (_, _, maps) = framed(&model, &options, &diagrams[0]);
+        assert!(maps.len() >= 2 * 5 * 4 * 3 * 2);
+        let (grouped, trace) = search_trace::traced(false, || {
+            group_diagrams(
+                diagrams.into_iter().map(DiagramPair::Shared).collect(),
+                &model,
+                &Grouping::Identical(options),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.groups.len(), 3);
+        assert!(grouped.groups.iter().all(|group| group.members.len() == 4));
+        // A candidate that matches no master tries every self-map of the routing. Its
+        // relabelled samples are shared by the masters it is compared with, each master's
+        // canonical samples by every candidate, and the three masters' odd tests read their
+        // own relabelled samples.
+        assert_eq!(trace.per_pair_topologies, 0);
+        assert!(trace.orbits >= maps.len(), "{trace:?}");
+        assert!(trace.orbits <= 12 * maps.len(), "{trace:?}");
+        assert!(trace.comparisons > trace.orbits, "{trace:?}");
+        assert_eq!(trace.largest_cache, 3, "{trace:?}");
+        assert_eq!(trace.odd_tests, 3, "{trace:?}");
+    }
+
+    /// The groups of `grouped` by source diagram, each with the ratios of its members.
+    fn partition(grouped: &GroupingOutcome) -> (Vec<Vec<(usize, String)>>, usize) {
+        let mut groups = grouped
+            .groups
+            .iter()
+            .map(|group| {
+                group
+                    .members
+                    .iter()
+                    .map(|member| (member.source_diagram, member.ratio.to_canonical_string()))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        groups.sort();
+        (groups, grouped.zero_numerator_count)
+    }
+
+    /// Group with canonical frames and with the per-pair search; both must decide alike.
+    /// Returns the grouping and what the canonical frames evaluated.
+    fn grouped_as_per_pair(
+        group: impl Fn() -> GroupingOutcome,
+    ) -> (GroupingOutcome, search_trace::Trace) {
+        let (framed, trace) = search_trace::traced(false, &group);
+        let (per_pair, per_pair_trace) = search_trace::traced(true, &group);
+        assert_eq!(partition(&framed), partition(&per_pair));
+        assert_eq!(per_pair_trace.orbits, 0);
+        (framed, trace)
+    }
+
+    #[test]
+    fn canonical_frames_refuse_another_external_chart() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions::default();
+        // Building orders the legs by state and connection, so the outgoing momentum is the
+        // dependent one of every built diagram and of its canonical frame: the bubble routes
+        // {k, k - p_in}. A basis that took the incoming momentum instead would route
+        // {k, k - p_out}, which no change of loop momenta maps onto the first. The frame then
+        // fails its exactness check, and the topology keeps the per-pair search.
+        let diagram = amplitude_bubble(&model, "g0", [25, 45], 0, true, |[m, _], index| {
+            edge_momentum(m, index)
+        });
+        let own = RoutedPropagators::of(&diagram, &model, &options).unwrap();
+        let mut other = RoutedPropagators::of(&diagram, &model, &options).unwrap();
+        for (_, _, external) in &mut other.edges {
+            external.reverse();
+        }
+        assert_ne!(own.denominators(), other.denominators());
+        assert!(other.relabellings_onto(&own).is_empty());
+        let topology = canonical_topology(&diagram, &model, &options, false).unwrap();
+        let frame = |own: &RoutedPropagators| {
+            CanonicalFrame::of(&diagram, &model, &options, &topology, own).unwrap()
+        };
+        assert!(frame(&own).is_some());
+        assert!(frame(&other).is_none());
+    }
+
+    #[test]
+    fn canonical_frames_decide_as_the_per_pair_search() {
+        let model = Arc::new(model());
+        let sampled = |samples: usize, canonical: bool| GraphGroupingOptions {
+            check_canonical_numerator: canonical,
+            number_of_numerical_samples: samples,
+            ..GraphGroupingOptions::default()
+        };
+        let modes: [fn(GraphGroupingOptions) -> Grouping; 3] = [
+            Grouping::Identical,
+            Grouping::UpToSign,
+            Grouping::UpToScalar,
+        ];
+        let group = |diagrams: &[FeynmanDiagram], grouping: &Grouping, symmetrize: bool| {
+            group_diagrams(
+                diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+                &model,
+                grouping,
+                symmetrize,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        };
+        // Amplitude bubbles in both routings with numerators Q_M.e, 2 Q_M.e and -Q_M.e, and the
+        // sunset and the multigraph in several routings, in every mode and evidence rule.
+        let sets = [
+            vec![
+                scaled_shifted_bubble(&model, "g0", true, 1),
+                scaled_shifted_bubble(&model, "g1", false, 1),
+                scaled_shifted_bubble(&model, "g2", false, 2),
+                scaled_shifted_bubble(&model, "g3", true, -1),
+            ],
+            vec![
+                mass_routed_sunset(&model, "g0", true),
+                mass_routed_sunset(&model, "g1", false),
+            ],
+            vec![
+                symmetric_multigraph(&model, "g0", 3, &[0, 1, 2, 3, 4], 0, 1),
+                symmetric_multigraph(&model, "g1", 3, &[4, 1, 3, 0, 2], 2, 2),
+                symmetric_multigraph(&model, "g2", 3, &[2, 4, 0, 3, 1], 1, 1),
+            ],
+        ];
+        let mut compared = 0;
+        for diagrams in &sets {
+            for mode in modes {
+                for (samples, canonical) in [(1, false), (1, true), (2, false), (2, true)] {
+                    let grouping = mode(sampled(samples, canonical));
+                    let (_, trace) = grouped_as_per_pair(|| group(diagrams, &grouping, false));
+                    assert_eq!(trace.per_pair_topologies, 0);
+                    compared += trace.comparisons;
+                }
+            }
+        }
+        assert!(compared > 0);
+        // Without samples, and for sewn diagrams, nothing is compared across routings.
+        let exact = [
+            diagram(&model, "g0", "x+y", 25, 25),
+            diagram(&model, "g1", "2*x+2*y", 25, 25),
+        ];
+        let (grouped, trace) =
+            grouped_as_per_pair(|| group(&exact, &Grouping::UpToScalar(sampled(0, true)), false));
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(trace, search_trace::Trace::default());
+        for options in [sampled(2, false), sampled(0, true)] {
+            for sign in [1, -1] {
+                let sewn = [
+                    sewn_parity_bubble(&model, "a", false, 1),
+                    sewn_parity_bubble(&model, "b", true, sign),
+                ];
+                let (_, trace) = grouped_as_per_pair(|| {
+                    group(&sewn, &Grouping::UpToScalar(options.clone()), true)
+                });
+                assert_eq!(trace, search_trace::Trace::default());
+            }
+        }
+    }
+
+    #[test]
+    fn equal_mass_shifted_bubbles_relabel_through_their_reflection() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        // Two M lines carry k and p - k; the reflection k -> p - k exchanges them. It maps
+        // Q_a.e onto Q_b.e, and (Q_a - Q_b).e onto its negative, so the odd bubbles vanish,
+        // in both routings, and the even one survives.
+        let bubble = |name: &str, loop_line: usize, numerator: fn([EdgeId; 2], &Atom) -> Atom| {
+            amplitude_bubble(&model, name, [25, 25], loop_line, true, numerator)
+        };
+        let group = |diagrams: Vec<FeynmanDiagram>| {
+            grouped_as_per_pair(|| {
+                group_diagrams(
+                    diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+                    &model,
+                    &Grouping::UpToScalar(options.clone()),
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            })
+            .0
+        };
+        let (_, _, maps) = framed(
+            &model,
+            &options,
+            &bubble("g", 0, |[a, _], index| edge_momentum(a, index)),
+        );
+        assert!(
+            maps.iter()
+                .any(|map| map.shifts.iter().flatten().any(|&c| c != 0))
+        );
+        let reflected = group(vec![
+            bubble("g0", 0, |[a, _], index| edge_momentum(a, index)),
+            bubble("g1", 0, |[_, b], index| edge_momentum(b, index)),
+        ]);
+        assert_eq!(
+            partition(&reflected).0,
+            vec![vec![(0, "1".to_owned()), (1, "1".to_owned())]]
+        );
+        let odd =
+            |[a, b]: [EdgeId; 2], index: &Atom| edge_momentum(a, index) - edge_momentum(b, index);
+        let even =
+            |[a, b]: [EdgeId; 2], index: &Atom| edge_momentum(a, index) + edge_momentum(b, index);
+        assert!(
+            group(vec![bubble("g0", 0, odd), bubble("g1", 1, odd)])
+                .groups
+                .is_empty()
+        );
+        assert_eq!(
+            group(vec![bubble("g0", 0, even), bubble("g1", 1, even)])
+                .groups
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn component_samples_keep_their_substituted_relabelling() {
+        // Samples keep momentum components as symbols, so the samples of `Q_M^0 Q_M^1` are
+        // polynomials in them, compared as they are written. Such a numerator is relabelled
+        // in the expression and sampled at the sample points, exactly as before the moved
+        // points, and its topology keeps the per-pair search. A numerator of vectors only is
+        // sampled at the moved points.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        let component = |edge: EdgeId, index: i64| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge.0 as i64)
+                .add_arg(AIND_SYMBOLS.cind.call_args([index]))
+                .finish()
+        };
+        let bubble = |name: &str, loop_line: usize| {
+            amplitude_bubble(&model, name, [25, 45], loop_line, false, |[m, _], _| {
+                component(m, 0) * component(m, 1)
+            })
+        };
+        let (through_m, through_n) = (bubble("g0", 0), bubble("g1", 1));
+        let candidate = RoutedPropagators::of(&through_n, &model, &options).unwrap();
+        let relabelling = candidate
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap())
+            .remove(0);
+        for diagram in [&through_n, &shifted_bubble(&model, "g2", false)] {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            let routed = super::normalize_momentum_routing(diagram, &numerator).unwrap();
+            let symbolic = has_momentum_components(&routed, true);
+            let mut lazy = LazySamples::new(&routed, diagram, &options)
+                .relabelled(relabelling.clone(), candidate.connections.clone());
+            let samples = lazy.first(2).unwrap().to_vec();
+            // The written samples of the two paths can coincide; the path taken is the rule.
+            assert_eq!(lazy.substituted.is_some(), symbolic);
+            let substituted = relabelling.apply(&routed, &candidate.connections).unwrap();
+            let moved = MovedPoint {
+                relabelling: &relabelling,
+                connections: &candidate.connections,
+            };
+            for (sample, value) in samples.iter().enumerate() {
+                let expected = if symbolic {
+                    super::evaluate_tensor_sample(&substituted, diagram, &options, sample)
+                } else {
+                    evaluate_tensor_sample_at(&routed, diagram, &options, sample, Some(moved))
+                }
+                .unwrap();
+                assert_eq!(value.expression(), expected.expression());
+            }
+            assert_eq!(symbolic, std::ptr::eq(diagram, &through_n));
+        }
+        let (grouped, trace) = grouped_as_per_pair(|| {
+            group_diagrams(
+                vec![
+                    DiagramPair::Shared(through_m.clone()),
+                    DiagramPair::Shared(through_n.clone()),
+                ],
+                &model,
+                &Grouping::UpToScalar(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(trace.per_pair_topologies, 1);
+        assert_eq!(trace.orbits, 0);
+    }
+
+    /// A vacuum sunset of an M line and two N lines, with numerator `Q_e^2` of its line
+    /// `numerator_line` (0 the M line, 1 and 2 the N lines in insertion order) and the loop
+    /// momenta through the lines `loop_lines`.
+    fn marked_sunset(
+        model: &Arc<Model>,
+        name: &str,
+        numerator_line: usize,
+        loop_lines: [usize; 2],
+    ) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let lines = [25, 45, 45].map(|pdg| {
+            builder.add_edge(left, right, DiagramEdge::new(particle(model, pdg), false))
+        });
+        let index = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([feynkit_graph::symbols::hedge_index().call((0_i64, 1_i64))]);
+        let momentum = edge_momentum(lines[numerator_line], &index);
+        let diagram = builder
+            .builder
+            .numerator(
+                feynkit_graph::NumeratorInterface::admit(&momentum * &momentum, None).unwrap(),
+            )
+            .build()
+            .unwrap();
+        // Building keeps the order of the lines.
+        let built = diagram.edges().map(|(id, _, _)| id).collect::<Vec<_>>();
+        diagram
+            .with_loop_momentum_edges(&loop_lines.map(|line| built[line]))
+            .unwrap()
+    }
+
+    #[test]
+    fn canonical_frames_compose_the_master_frame_after_the_self_map() {
+        // Sunsets whose numerators mark one N line, in routings through the M line or through
+        // both N lines. Their canonical frames differ from their own and the marked lines
+        // are matched only by exchanging the N lines, so the master orbit is M o F_M o g, with
+        // g the exchange applied first: g o F_M routes another point.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        let diagrams = [
+            marked_sunset(&model, "g0", 1, [0, 1]),
+            marked_sunset(&model, "g1", 2, [1, 2]),
+            marked_sunset(&model, "g2", 2, [0, 1]),
+            marked_sunset(&model, "g3", 1, [2, 0]),
+        ];
+        let moved = diagrams
+            .iter()
+            .filter(|diagram| !framed(&model, &options, diagram).1.to_own.is_identity())
+            .count();
+        assert!(moved >= 2);
+        let (grouped, trace) = grouped_as_per_pair(|| {
+            group_diagrams(
+                diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+                &model,
+                &Grouping::Identical(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(grouped.groups[0].members.len(), 4);
+        assert!(trace.comparisons > 0);
+        assert_eq!(trace.per_pair_topologies, 0);
+    }
+
+    #[test]
+    fn native_samples_decide_as_when_all_are_evaluated() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let scalars = scalar_names(&model);
+        let error =
+            |error: TensorInferenceError| GroupingError::TopologyConstruction(error.to_string());
+        let prepared = |diagram: &FeynmanDiagram| {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            let routed = super::normalize_momentum_routing(diagram, &numerator).unwrap();
+            PreparedNumerator {
+                exact: routed.clone(),
+                sample_source: routed,
+                samples: Vec::new(),
+            }
+        };
+        // Bubbles with the numerators Q_M.e, 2 Q_M.e and -Q_M.e in one routing, and Q_M.e in
+        // the other, which no ratio maps onto the first.
+        let diagrams = [
+            scaled_shifted_bubble(&model, "g0", true, 1),
+            scaled_shifted_bubble(&model, "g1", true, 2),
+            scaled_shifted_bubble(&model, "g2", true, -1),
+            scaled_shifted_bubble(&model, "g3", false, 1),
+        ];
+        let numerators = diagrams.iter().map(prepared).collect::<Vec<_>>();
+        let complete = diagrams
+            .iter()
+            .zip(&numerators)
+            .map(|(diagram, numerator)| PreparedNumerator {
+                exact: numerator.exact.clone(),
+                sample_source: numerator.sample_source.clone(),
+                samples: numerical_tensor_samples(&numerator.sample_source, diagram, &options)
+                    .unwrap(),
+            })
+            .collect::<Vec<_>>();
+        let all = options.number_of_numerical_samples;
+        for canonical in [false, true] {
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: canonical,
+                ..options.clone()
+            };
+            for mode in [
+                ComparisonMode::Identical,
+                ComparisonMode::UpToSign,
+                ComparisonMode::UpToScalar,
+            ] {
+                let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
+                    2
+                } else {
+                    1
+                };
+                for candidate in 0..diagrams.len() {
+                    for master in 0..diagrams.len() {
+                        let native = |index: usize| {
+                            NativeSamples::new(
+                                &numerators[index],
+                                &diagrams[index],
+                                &options,
+                                Vec::new(),
+                            )
+                        };
+                        let (lazy_candidate, lazy_master) = (native(candidate), native(master));
+                        let lazily = super::compare(
+                            &lazy_candidate,
+                            &lazy_master,
+                            mode,
+                            &options,
+                            &scalars,
+                            error,
+                        )
+                        .unwrap();
+                        let at_once = compare(
+                            &complete[candidate],
+                            &complete[master],
+                            mode,
+                            &options,
+                            &scalars,
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            lazily, at_once,
+                            "{candidate} {master} {deciding} {canonical}"
+                        );
+                        // A rejected pair reads only its deciding samples, unless the exact
+                        // quotient needs every sample.
+                        let read = lazy_candidate.evaluated.borrow().len();
+                        if lazily.is_some() {
+                            assert_eq!(read, all);
+                        } else if !canonical {
+                            assert_eq!(read, deciding);
+                        }
+                    }
+                }
+            }
+        }
+        // A disagreement only in the last sample rejects the pair, also when it is read last.
+        let mut perturbed = complete[1].samples.clone();
+        perturbed[all - 1] = perturbed[all - 1]
+            .with_checked_expression(3 * perturbed[all - 1].expression())
+            .unwrap();
+        let frozen = NativeSamples::new(&numerators[1], &diagrams[1], &options, perturbed);
+        let master = NativeSamples::new(&numerators[0], &diagrams[0], &options, Vec::new());
+        assert!(
+            super::compare(
+                &frozen,
+                &master,
+                ComparisonMode::UpToScalar,
+                &options,
+                &scalars,
+                error
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn zero_detection_reads_the_samples_up_to_the_first_nonzero_one() {
+        // A numerator that vanishes at its first sample and not at its second is not zero:
+        // zero detection reads on to the first sample that does not vanish.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        let square =
+            |[m, _]: [EdgeId; 2], index: &Atom| edge_momentum(m, index) * edge_momentum(m, index);
+        let routed = |diagram: &FeynmanDiagram| {
+            super::normalize_momentum_routing(diagram, diagram.numerator().unwrap()).unwrap()
+        };
+        let probe = amplitude_bubble(&model, "g0", [25, 45], 0, false, square);
+        let first = super::evaluate_tensor_sample(&routed(&probe), &probe, &options, 0)
+            .unwrap()
+            .expression()
+            .clone();
+        let diagram = amplitude_bubble(&model, "g0", [25, 45], 0, false, |lines, index| {
+            square(lines, index) - &first
+        });
+        let samples = (0..2)
+            .map(|sample| {
+                super::evaluate_tensor_sample(&routed(&diagram), &diagram, &options, sample)
+                    .unwrap()
+                    .expression()
+                    .expand()
+            })
+            .collect::<Vec<_>>();
+        assert!(samples[0].is_zero());
+        assert!(!samples[1].is_zero());
+        let grouped = group_diagrams(
+            vec![DiagramPair::Shared(diagram)],
+            &model,
+            &Grouping::UpToScalar(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.groups.len(), 1);
+    }
+
+    #[test]
+    fn shared_evaluators_sample_as_fresh_evaluations() {
+        // One evaluator per numerator serves every point of its relabellings: at each
+        // self-map of the canonical routing and each sample it gives exactly the sample that
+        // a fresh evaluation gives, for an affine shift, two loops, open color sectors and
+        // model parameters, with and without their numerical substitution.
+        let model = Arc::new(model());
+        let routed = |diagram: &FeynmanDiagram| {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            super::normalize_momentum_routing(diagram, &numerator).unwrap()
+        };
+        let color = feynkit_graph::NumeratorInterface::admit(
+            test_atom("spenso::g(spenso::coad(8,a),spenso::coad(8,b))"),
+            None,
+        )
+        .unwrap();
+        let spectator =
+            feynkit_graph::NumeratorInterface::admit(test_atom("(UFO::M+UFO::N)^3+UFO::M"), None)
+                .unwrap();
+        let bubble = shifted_bubble(&model, "g0", false);
+        let sunset = mass_routed_sunset(&model, "g1", false);
+        let numerators = [
+            (bubble.clone(), routed(&bubble)),
+            (sunset.clone(), routed(&sunset)),
+            (sunset.clone(), routed(&sunset).multiply(&color).unwrap()),
+            (
+                bubble.clone(),
+                routed(&bubble).multiply(&spectator).unwrap(),
+            ),
+        ];
+        for fully_numerical in [false, true] {
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: false,
+                fully_numerical_substitution: fully_numerical,
+                ..GraphGroupingOptions::default()
+            };
+            for (diagram, numerator) in &numerators {
+                let (_, frame, maps) = framed(&model, &options, diagram);
+                let connections = &frame.propagators.connections;
+                let externals = connections.len();
+                let evaluator = SampleEvaluator::new(numerator, diagram, &options, 0).unwrap();
+                let shared = Rc::new(OnceCell::new());
+                for map in &maps {
+                    let to_candidate = frame.to_own.compose(map, externals);
+                    let moved = MovedPoint {
+                        relabelling: &to_candidate,
+                        connections,
+                    };
+                    let mut lazily = LazySamples::new(numerator, diagram, &options)
+                        .relabelled(to_candidate.clone(), connections.clone())
+                        .sharing(&shared);
+                    let lazily = lazily.first(usize::MAX).unwrap().to_vec();
+                    for (sample, lazy) in lazily.iter().enumerate() {
+                        let fresh = evaluate_tensor_sample_at(
+                            numerator,
+                            diagram,
+                            &options,
+                            sample,
+                            Some(moved),
+                        )
+                        .unwrap();
+                        let reused = evaluator
+                            .evaluate(diagram, &options, sample, Some(moved))
+                            .unwrap();
+                        assert_eq!(reused.expression(), fresh.expression());
+                        assert_eq!(reused.structure(), fresh.structure());
+                        assert_eq!(lazy.expression(), fresh.expression());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn collected_lowering_samples_as_the_written_numerator() {
+        // Lorentz parts are lowered from their collected factors. On numerators whose vertex
+        // factors recur in the terms of a coupling sum, as admission leaves them, the lowered
+        // network holds each factor once, as the factored numerator's does; on every numerator
+        // the samples equal those of the network lowered as written, at every self-map point.
+        let model = Arc::new(model());
+        let routed = |diagram: &FeynmanDiagram| {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            super::normalize_momentum_routing(diagram, &numerator).unwrap()
+        };
+        let dummy = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([Atom::var(symbol!("feynkit_grouping_test::d"))]);
+        let couplings = [test_atom("UFO::M"), test_atom("UFO::N")];
+        let vertex = |[m, n]: [EdgeId; 2]| edge_momentum(m, &dummy) * edge_momentum(n, &dummy);
+        let distributed = amplitude_bubble(&model, "g0", [25, 45], 1, true, |lines, index| {
+            let vertex = vertex(lines);
+            (&couplings[0] * &vertex + &couplings[1] * &vertex) * edge_momentum(lines[1], index)
+        });
+        let factored = amplitude_bubble(&model, "g1", [25, 45], 1, true, |lines, index| {
+            vertex(lines) * (&couplings[0] + &couplings[1]) * edge_momentum(lines[1], index)
+        });
+        let color = feynkit_graph::NumeratorInterface::admit(
+            test_atom("spenso::g(spenso::coad(8,a),spenso::coad(8,b))"),
+            None,
+        )
+        .unwrap();
+        let spectator =
+            feynkit_graph::NumeratorInterface::admit(test_atom("(UFO::M+UFO::N)^3+UFO::M"), None)
+                .unwrap();
+        let bubble = shifted_bubble(&model, "g2", false);
+        let sunset = mass_routed_sunset(&model, "g3", false);
+        let numerators = [
+            (distributed.clone(), routed(&distributed)),
+            (
+                distributed.clone(),
+                routed(&distributed).multiply(&color).unwrap(),
+            ),
+            (bubble.clone(), routed(&bubble)),
+            (sunset.clone(), routed(&sunset).multiply(&color).unwrap()),
+            (
+                bubble.clone(),
+                routed(&bubble).multiply(&spectator).unwrap(),
+            ),
+        ];
+        let nodes = |evaluator: &SampleEvaluator| {
+            evaluator
+                .sectors
+                .iter()
+                .map(|(_, network)| network.graph.graph.iter_node_ids().count())
+                .sum::<usize>()
+        };
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let collected = SampleEvaluator::new(&numerators[0].1, &distributed, &options, 0).unwrap();
+        let written = sample_lowering::written(|| {
+            SampleEvaluator::new(&numerators[0].1, &distributed, &options, 0).unwrap()
+        });
+        let as_factored = sample_lowering::written(|| {
+            SampleEvaluator::new(&routed(&factored), &factored, &options, 0).unwrap()
+        });
+        assert_eq!(nodes(&collected), nodes(&as_factored));
+        assert!(nodes(&collected) < nodes(&written));
+        for fully_numerical in [false, true] {
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: false,
+                fully_numerical_substitution: fully_numerical,
+                ..GraphGroupingOptions::default()
+            };
+            for (diagram, numerator) in &numerators {
+                let (_, frame, maps) = framed(&model, &options, diagram);
+                let connections = &frame.propagators.connections;
+                let collected = SampleEvaluator::new(numerator, diagram, &options, 0).unwrap();
+                let written = sample_lowering::written(|| {
+                    SampleEvaluator::new(numerator, diagram, &options, 0).unwrap()
+                });
+                for map in &maps {
+                    let to_candidate = frame.to_own.compose(map, connections.len());
+                    let moved = MovedPoint {
+                        relabelling: &to_candidate,
+                        connections,
+                    };
+                    for sample in 0..options.number_of_numerical_samples {
+                        let collected = collected
+                            .evaluate(diagram, &options, sample, Some(moved))
+                            .unwrap();
+                        let written = written
+                            .evaluate(diagram, &options, sample, Some(moved))
+                            .unwrap();
+                        // Samples are written canonically, so equal values are equal atoms.
+                        assert_eq!(collected.structure(), written.structure());
+                        assert_eq!(collected.expression(), written.expression());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The value of the scalar numerator that `numerator` writes on a bubble of two lines of
+    /// `species`, at the first canonical sample point of that bubble's topology.
+    fn at_first_canonical_point(
+        model: &Arc<Model>,
+        species: [i64; 2],
+        projected: bool,
+        options: &GraphGroupingOptions,
+        numerator: impl Fn([EdgeId; 2], &Atom) -> Atom,
+    ) -> Atom {
+        let probe = amplitude_bubble(model, "probe", species, 0, projected, numerator);
+        let frame = framed(model, options, &probe).1;
+        let moved = MovedPoint {
+            relabelling: &frame.to_own,
+            connections: &frame.propagators.connections,
+        };
+        let numerator = probe
+            .numerator()
+            .unwrap()
+            .multiply(probe.projector())
+            .unwrap();
+        let routed = super::normalize_momentum_routing(&probe, &numerator).unwrap();
+        evaluate_tensor_sample_at(&routed, &probe, options, 0, Some(moved))
+            .unwrap()
+            .expression()
+            .clone()
+    }
+
+    #[test]
+    fn sample_pairs_that_both_vanish_do_not_fix_the_ratio() {
+        // A master and a candidate in the two
+        // routings of one bubble, with numerators X - c and 2 (X - c), X = Q_M^2 and c its
+        // value at the first canonical sample point: both vanish there, so that pair says
+        // nothing about their ratio, which every other point gives as 2.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 3,
+            ..GraphGroupingOptions::default()
+        };
+        let square =
+            |[m, _]: [EdgeId; 2], index: &Atom| edge_momentum(m, index) * edge_momentum(m, index);
+        let first = at_first_canonical_point(&model, [25, 45], false, &options, square);
+        let numerator = |scale: i64| {
+            let first = first.clone();
+            move |lines: [EdgeId; 2], index: &Atom| {
+                Atom::num(scale) * (square(lines, index) - &first)
+            }
+        };
+        let master = amplitude_bubble(&model, "g0", [25, 45], 0, false, numerator(1));
+        let candidate = amplitude_bubble(&model, "g1", [25, 45], 1, false, numerator(2));
+        let (grouped, _) = grouped_as_per_pair(|| {
+            group_diagrams(
+                vec![
+                    DiagramPair::Shared(master.clone()),
+                    DiagramPair::Shared(candidate.clone()),
+                ],
+                &model,
+                &Grouping::UpToScalar(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.groups.len(), 1);
+        let ratio = &grouped.groups[0].members[1].ratio;
+        assert!(
+            *ratio == Atom::num(2) || *ratio == Atom::num((1, 2)),
+            "{ratio}"
+        );
+    }
+
+    #[test]
+    fn groups_odd_after_a_vanishing_first_sample_integrate_to_zero() {
+        // For the odd test: the odd numerator
+        // (Q_phi - Q_chi) . e of the equal-mass bubble times Y - y, with Y = Q_phi^2 + Q_chi^2
+        // even under the exchange k -> p - k and y its value at the first canonical sample
+        // point. The numerator and its image both vanish there; the other points show it odd.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 3,
+            ..GraphGroupingOptions::default()
+        };
+        let dummy = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([Atom::var(symbol!("feynkit_grouping_test::d"))]);
+        let even = move |[phi, chi]: [EdgeId; 2]| {
+            edge_momentum(phi, &dummy) * edge_momentum(phi, &dummy)
+                + edge_momentum(chi, &dummy) * edge_momentum(chi, &dummy)
+        };
+        let first =
+            at_first_canonical_point(&model, [25, 35], false, &options, |lines, _| even(lines));
+        let odd = amplitude_bubble(&model, "g0", [25, 35], 0, true, |[phi, chi], index| {
+            (edge_momentum(phi, index) - edge_momentum(chi, index)) * (even([phi, chi]) - &first)
+        });
+        for grouping in [
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let (grouped, _) = grouped_as_per_pair(|| {
+                group_diagrams(
+                    vec![DiagramPair::Shared(odd.clone())],
+                    &model,
+                    &grouping,
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            });
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert!(grouped.groups.is_empty());
+        }
+    }
+
+    #[test]
+    fn zero_detection_stays_at_the_native_sample_points() {
+        // The seed-3 case: a numerator can vanish at the canonical sample point of its
+        // topology and not at its own. Zero detection and admission read the own points, so
+        // the numerator is kept, as the per-pair search keeps it.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 1,
+            ..GraphGroupingOptions::default()
+        };
+        let square =
+            |[m, _]: [EdgeId; 2], index: &Atom| edge_momentum(m, index) * edge_momentum(m, index);
+        let routed = |diagram: &FeynmanDiagram| {
+            super::normalize_momentum_routing(diagram, diagram.numerator().unwrap()).unwrap()
+        };
+        // The routing whose canonical frame is not its own.
+        let (loop_line, frame) = [0, 1]
+            .into_iter()
+            .map(|line| {
+                let probe = amplitude_bubble(&model, "g0", [25, 45], line, false, square);
+                (line, framed(&model, &options, &probe).1)
+            })
+            .find(|(_, frame)| !frame.to_own.is_identity())
+            .unwrap();
+        let canonical = |diagram: &FeynmanDiagram| {
+            let moved = MovedPoint {
+                relabelling: &frame.to_own,
+                connections: &frame.propagators.connections,
+            };
+            evaluate_tensor_sample_at(&routed(diagram), diagram, &options, 0, Some(moved))
+                .unwrap()
+                .expression()
+                .clone()
+        };
+        let probe = amplitude_bubble(&model, "g0", [25, 45], loop_line, false, square);
+        let at_canonical = canonical(&probe);
+        let diagram = amplitude_bubble(&model, "g0", [25, 45], loop_line, false, |lines, index| {
+            square(lines, index) - &at_canonical
+        });
+        assert!(canonical(&diagram).expand().is_zero());
+        let native =
+            super::evaluate_tensor_sample(&routed(&diagram), &diagram, &options, 0).unwrap();
+        assert!(!native.expression().expand().is_zero());
+        let (grouped, _) = grouped_as_per_pair(|| {
+            group_diagrams(
+                vec![DiagramPair::Shared(diagram.clone())],
+                &model,
+                &Grouping::UpToScalar(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.groups.len(), 1);
+    }
+
+    #[test]
+    fn candidates_that_vanish_at_the_points_of_their_master_stay_ungrouped() {
+        // With X = Q_M^2 and r_i its value at the master's
+        // sample point i, the candidate (X - r_0)(X - r_1)(X - r_2) vanishes at all three
+        // points and not at its own, so admission keeps it. The master X - r_0 vanishes at the
+        // first point only. Skipping that pair left two that agreed on the quotient 0, and the
+        // candidate was grouped as zero times the master: dropped from the sum.
+        let model = Arc::new(model());
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 3,
+            ..GraphGroupingOptions::default()
+        };
+        let square =
+            |[m, _]: [EdgeId; 2], index: &Atom| edge_momentum(m, index) * edge_momentum(m, index);
+        let probe = amplitude_bubble(&model, "probe", [25, 45], 1, false, square);
+        let routed_probe =
+            super::normalize_momentum_routing(&probe, probe.numerator().unwrap()).unwrap();
+        let roots = (0..3)
+            .map(|sample| {
+                super::evaluate_tensor_sample(&routed_probe, &probe, &sampled, sample)
+                    .unwrap()
+                    .expression()
+                    .clone()
+            })
+            .collect::<Vec<_>>();
+        assert!(roots[1..].iter().all(|root| root != &roots[0]));
+        let master = amplitude_bubble(&model, "g1", [25, 45], 1, false, |lines, index| {
+            square(lines, index) - &roots[0]
+        });
+        let candidate = amplitude_bubble(&model, "g0", [25, 45], 0, false, |lines, index| {
+            let x = square(lines, index);
+            Atom::mul_many(roots.iter().map(|root| &x - root))
+        });
+        // The master orders first, so the candidate is compared at the master's points.
+        assert!(
+            routed_denominators(&master, &model, &sampled, false).unwrap()
+                < routed_denominators(&candidate, &model, &sampled, false).unwrap()
+        );
+        let exact = GraphGroupingOptions {
+            number_of_numerical_samples: 3,
+            ..exact_options()
+        };
+        for options in [sampled, exact] {
+            let (grouped, _) = grouped_as_per_pair(|| {
+                group_diagrams(
+                    vec![
+                        DiagramPair::Shared(candidate.clone()),
+                        DiagramPair::Shared(master.clone()),
+                    ],
+                    &model,
+                    &Grouping::UpToScalar(options.clone()),
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            });
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert_eq!(
+                grouped.groups.len(),
+                2,
+                "{:?}, exact: {}",
+                partition(&grouped),
+                options.check_canonical_numerator
+            );
+        }
+    }
+
+    #[test]
+    fn swapped_propagator_frames_group_after_loop_relabelling() {
+        let model = Arc::new(model());
+        // The same vacuum sunset in two loop frames: k_0 runs through the M propagator in
+        // one and through an N propagator in the other, so equal topologies route different
+        // propagators through the same basis position, as for the swapped MZ/MW ghost lines
+        // of the full-SM vacuum. Relabelling the second frame's loop momenta maps all three
+        // propagators and the numerator onto the first.
+        let through_m = mass_routed_sunset(&model, "g0", true);
+        let through_n = mass_routed_sunset(&model, "g1", false);
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_ne!(
+            routed_denominators(&through_m, &model, &options, false).unwrap(),
+            routed_denominators(&through_n, &model, &options, false).unwrap()
+        );
+        let relabellings = RoutedPropagators::of(&through_n, &model, &options)
+            .unwrap()
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap());
+        // The two N lines can be exchanged and the loop momenta inverted.
+        assert_eq!(relabellings.len(), 4);
+        assert!(relabellings.iter().all(LoopRelabelling::is_unimodular));
+        let grouped = group_diagrams(
+            vec![through_m, through_n]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::Identical(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(grouped.groups[0].members.len(), 2);
+        assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+    }
+
+    /// A sewn bubble with propagators M and N, one beam carrier and numerator
+    /// `1 + sign * k.p`, with k the M line. Reversing the carrier reverses the
+    /// external flow: the N propagator changes from `(k+p)^2-N^2` to `(k-p)^2-N^2`.
+    fn sewn_parity_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        reverse: bool,
+        sign: i64,
+    ) -> FeynmanDiagram {
+        let mut builder = FeynmanDiagram::builder(model.clone(), name);
         let vertex = |name: &str| DiagramVertex {
             name: name.to_owned(),
             interaction: None,
-            numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
         };
-        let first = builder.add_vertex(vertex("A"));
-        let second = builder.add_vertex(vertex("B"));
+        let a = builder.add_vertex(vertex("A"));
+        let z = builder.add_vertex(vertex("B"));
         let mut beam = DiagramEdge::new(particle(model, 21), false);
-        beam.external = Some(ExternalLeg {
-            name: "incoming".into(),
-            index: 0,
-            state: ExternalState::Incoming,
-            connection: 0,
-        });
-        let (source, target) = if reverse {
-            (second, first)
-        } else {
-            (first, second)
-        };
+        beam.external = Some(leg("incoming", 0, ExternalState::Incoming, 0));
+        let (source, target) = if reverse { (z, a) } else { (a, z) };
         builder.add_edge(source, target, beam).unwrap();
         for pdg in [25, 45] {
             builder
-                .add_edge(first, second, DiagramEdge::new(particle(model, pdg), false))
+                .add_edge(a, z, DiagramEdge::new(particle(model, pdg), false))
                 .unwrap();
         }
         let diagram = builder.build().unwrap();
-        let (left, right): (Vec<_>, Vec<_>) = diagram.half_edges().partition(|half_edge| {
+        let (left, right) = diagram.half_edges().partition(|half_edge| {
             diagram
                 .underlying()
                 .node_id(diagram.half_edge_id(*half_edge).unwrap())
@@ -4526,332 +9153,241 @@ mod tests {
                 == target.0
         });
         let diagram = diagram.with_cut_partitions(vec![(left, right)]).unwrap();
-        let edge_of = |selected: &dyn Fn(&DiagramEdge) -> bool| {
-            diagram
-                .edges()
-                .find(|(_, _, edge)| selected(edge))
-                .unwrap()
-                .0
-        };
-        let loop_edge = edge_of(&|edge| edge.particle == particle(model, 25));
-        let beam_edge = edge_of(&|edge| edge.external.is_some());
-        let x = indexed_momentum(loop_edge) * indexed_momentum(beam_edge);
-        (diagram.with_loop_momentum_edges(&[loop_edge]).unwrap(), x)
-    }
-
-    /// The mixed-parity bubble with numerator `1 + k.p`.
-    fn mixed_parity_bubble(model: &Arc<Model>, reverse: bool) -> FeynmanDiagram {
-        let (diagram, x) = mixed_parity_frame(model, reverse);
-        diagram
-            .with_numerator(SymbolicTensor::infer(Atom::one() + x).unwrap())
+        let k = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.particle == particle(model, 25))
             .unwrap()
-    }
-
-    /// The routed propagators after reversing every external flow.
-    fn reversed_external_flow(denominators: &[RoutedDenominator]) -> RoutedDenominators {
-        let mut reversed = denominators
-            .iter()
-            .map(|denominator| {
-                RoutedDenominator::new(
-                    denominator.class.clone(),
-                    RoutedMomentum {
-                        loops: denominator.momentum.loops.clone(),
-                        external: denominator
-                            .momentum
-                            .external
-                            .iter()
-                            .map(|(label, coefficient)| (*label, -coefficient))
-                            .collect(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        reversed.sort();
-        reversed
-    }
-
-    #[test]
-    fn reversed_external_flow_is_not_matched_without_transporting_the_numerator() {
-        let model = Arc::new(model());
-        let options = GraphGroupingOptions {
-            check_canonical_numerator: false,
-            number_of_numerical_samples: 2,
-            ..GraphGroupingOptions::default()
-        };
-        let (forward, reversed) = (
-            mixed_parity_bubble(&model, false),
-            mixed_parity_bubble(&model, true),
-        );
-        // In a common propagator frame the numerators are 1+k.p and 1-k.p,
-        // so the two bubbles are not proportional.
-        assert_ne!(
-            routed_denominators(&forward, &model, &options).unwrap(),
-            routed_denominators(&reversed, &model, &options).unwrap()
-        );
-        for symmetrize_left_right in [false, true] {
-            let grouped = group_diagrams(
-                vec![forward.clone(), reversed.clone()],
-                &model,
-                &NumeratorGrouping::UpToScalar(options.clone()),
-                symmetrize_left_right,
-                &GenerationOptions::default(),
-            )
-            .unwrap();
-            assert_eq!(grouped.groups.len(), 2, "{symmetrize_left_right}");
-        }
-    }
-
-    #[test]
-    fn global_swap_is_not_matched_when_only_one_numerator_is_external_free() {
-        let model = Arc::new(model());
-        let options = GraphGroupingOptions {
-            check_canonical_numerator: false,
-            number_of_numerical_samples: 2,
-            ..GraphGroupingOptions::default()
-        };
-        let mut frames = [
-            mixed_parity_frame(&model, false),
-            mixed_parity_frame(&model, true),
-        ];
-        frames.sort_by_key(|(diagram, _)| routed_denominators(diagram, &model, &options).unwrap());
-        let [(low, x), (high, _)] = frames;
-        // `low` depends on the carrier momentum through x but equals one at
-        // both sampled points; `high` is external-free. Their weights are
-        // opposite, so a ratio of +1 would cancel both.
-        let low_numerator = one_at_samples(&low, &x, &options);
-        let low = low
-            .with_numerator(SymbolicTensor::infer(low_numerator.clone()).unwrap())
-            .unwrap()
-            .with_overall_factor(Atom::num(-1));
-        let high = high
-            .with_numerator(SymbolicTensor::infer(Atom::one()).unwrap())
-            .unwrap();
-        assert_eq!(
-            canonical_topology(&low, &model, &options, true)
-                .unwrap()
-                .key,
-            canonical_topology(&high, &model, &options, true)
-                .unwrap()
-                .key
-        );
-        let low_key = routed_denominators(&low, &model, &options).unwrap();
-        let high_key = routed_denominators(&high, &model, &options).unwrap();
-        assert_ne!(low_key, high_key);
-        assert_eq!(reversed_external_flow(&high_key), low_key);
-        // Sampled at the same points, the two numerators are indistinguishable.
-        for sample in routed_samples(&low, &low_numerator, &options) {
-            assert!(PreparedNumerator::finite_samples_equal(
-                &sample,
-                &Atom::one()
-            ));
-        }
-        // Every mode and symmetrization keeps both graphs; collect all cases
-        // before asserting so that a failure reports each of them.
-        let mut counts = Vec::new();
-        for (mode, grouping) in [
-            ("sign", NumeratorGrouping::UpToSign(options.clone())),
-            ("scalar", NumeratorGrouping::UpToScalar(options.clone())),
-        ] {
-            for symmetrize_left_right in [false, true] {
-                let grouped = group_diagrams(
-                    vec![high.clone(), low.clone()],
-                    &model,
-                    &grouping,
-                    symmetrize_left_right,
-                    &GenerationOptions::default(),
-                )
-                .unwrap();
-                counts.push((mode, symmetrize_left_right, grouped.groups.len()));
-            }
-        }
-        assert!(
-            counts.iter().all(|(_, _, groups)| *groups == 2),
-            "{counts:?}"
-        );
-    }
-
-    #[test]
-    fn greedy_masters_are_chosen_within_routed_buckets() {
-        let model = Arc::new(model());
-        let options = GraphGroupingOptions {
-            check_canonical_numerator: true,
-            fully_numerical_substitution: true,
-            number_of_numerical_samples: 2,
-            ..GraphGroupingOptions::default()
-        };
-        // Two vertices without a vertex rule, joined by the loop and tree
-        // propagators, with one incoming and one outgoing vector leg.
-        let bubble = |name: &str, loop_pdg: i64, tree_pdg: i64| {
-            let mut builder = FeynmanDiagram::builder(Arc::clone(&model), name);
-            let incoming = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
-            let vertex = |name: &str| DiagramVertex {
-                name: name.to_owned(),
-                interaction: None,
-                numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
-            };
-            let left = builder.add_vertex(vertex("left"));
-            let right = builder.add_vertex(vertex("right"));
-            let outgoing = builder.add_generation_external("out", 1, ExternalState::Outgoing, 1);
-            let vector = || DiagramEdge::new(particle(&model, 21), false);
-            builder.add_edge(incoming, left, vector()).unwrap();
-            for pdg in [loop_pdg, tree_pdg] {
-                builder
-                    .add_edge(left, right, DiagramEdge::new(particle(&model, pdg), false))
-                    .unwrap();
-            }
-            builder.add_edge(right, outgoing, vector()).unwrap();
-            let diagram = builder.build().unwrap();
-            let loop_edge = diagram
-                .edges()
-                .find(|(_, _, edge)| edge.particle == particle(&model, loop_pdg))
-                .unwrap()
-                .0;
-            let diagram = diagram.with_loop_momentum_edges(&[loop_edge]).unwrap();
-            let square = indexed_momentum(loop_edge) * indexed_momentum(loop_edge);
-            (diagram, square)
-        };
-        let (a, _) = bubble("A", 25, 45);
-        let (b, square) = bubble("B", 45, 25);
-        let (c, _) = bubble("C", 45, 25);
-        // B equals one at both samples but is not constant; C is M times B.
-        let b_numerator = one_at_samples(&b, &square, &options);
-        let c_numerator = test_atom("M") * &b_numerator;
-        let a = a
-            .with_numerator(SymbolicTensor::infer(Atom::one()).unwrap())
-            .unwrap();
-        let b = b
-            .with_numerator(SymbolicTensor::infer(b_numerator.clone()).unwrap())
-            .unwrap();
-        let c = c
-            .with_numerator(SymbolicTensor::infer(c_numerator.clone()).unwrap())
-            .unwrap();
-        for sample in routed_samples(&b, &b_numerator, &options) {
-            assert!(PreparedNumerator::finite_samples_equal(
-                &sample,
-                &Atom::one()
-            ));
-        }
-        // Without routed keys, B (samples 1) and C (samples M) both match A at
-        // the sampled points, although neither shares its propagators.
-        let a_key = routed_denominators(&a, &model, &options).unwrap();
-        assert_ne!(a_key, routed_denominators(&b, &model, &options).unwrap());
-        assert_eq!(
-            routed_denominators(&b, &model, &options).unwrap(),
-            routed_denominators(&c, &model, &options).unwrap()
-        );
-        let group = |diagrams: Vec<FeynmanDiagram>| {
-            group_diagrams(
-                diagrams,
-                &model,
-                &NumeratorGrouping::UpToScalar(options.clone()),
-                false,
-                &GenerationOptions::default(),
-            )
-            .unwrap()
-        };
-        // A is compared with nothing; C joins B with the exact ratio M.
-        let grouped = group(vec![a.clone(), b.clone(), c.clone()]);
-        let members = grouped
-            .groups
-            .iter()
-            .map(|group| {
-                group
-                    .members
-                    .iter()
-                    .map(|member| (member.source_name.clone(), member.ratio.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            members,
-            vec![
-                vec![("A".to_owned(), Atom::one())],
-                vec![
-                    ("B".to_owned(), Atom::one()),
-                    ("C".to_owned(), test_atom("M"))
-                ],
-            ],
-            "{members:?}"
-        );
-        // With weights 1, -M and 1, B and C cancel exactly for their common
-        // denominators, and A is retained.
-        let grouped = group(vec![a, b.with_overall_factor(-test_atom("M")), c]);
-        assert_eq!(grouped.groups.len(), 1, "{:?}", grouped.groups);
-        assert_eq!(grouped.groups[0].members[0].source_name, "A");
-    }
-
-    #[test]
-    fn spatial_momenta_are_routed_like_edge_momenta() {
-        let model = Arc::new(model());
-        // The two bubbles differ only in edge insertion order, so the loop edge has a
-        // different id in each. Grouping must identify `Q3` of the routed loop momentum
-        // exactly as it identifies `Q`.
-        for head in [momentum_symbol(), symbols::spatial_momentum()] {
-            let external_first = routed_head_diagram(&model, "g0", false, head);
-            let internal_first = routed_head_diagram(&model, "g1", true, head);
-            assert_ne!(
-                external_first.loop_momentum_basis().loop_edges,
-                internal_first.loop_momentum_basis().loop_edges
-            );
-            let grouped = group_diagrams(
-                vec![external_first, internal_first],
-                &model,
-                &NumeratorGrouping::Identical(GraphGroupingOptions {
-                    check_canonical_numerator: false,
-                    number_of_numerical_samples: 2,
-                    ..GraphGroupingOptions::default()
-                }),
-                false,
-                &GenerationOptions::default(),
-            )
-            .unwrap();
-            assert_eq!(grouped.groups.len(), 1, "{head:?}");
-            assert_eq!(grouped.groups[0].members.len(), 2, "{head:?}");
-        }
-    }
-
-    #[test]
-    fn explicit_momentum_components_are_sampled_like_contracted_components() {
-        let model = Arc::new(model());
-        let options = GraphGroupingOptions {
-            check_canonical_numerator: false,
-            number_of_numerical_samples: 2,
-            ..GraphGroupingOptions::default()
-        };
-        let (diagram, _) = mixed_parity_frame(&model, false);
-        let loop_edge = diagram.loop_momentum_basis().loop_edges[0];
-        let beam_edge = diagram
+            .0;
+        let p = diagram
             .edges()
             .find(|(_, _, edge)| edge.external.is_some())
             .unwrap()
             .0;
-        let index = Minkowski {}
+        let mu = Minkowski {}
             .new_rep(4)
-            .to_symbolic([symbols::vertex_index().call((0, 9))]);
-        // `Q(e, cind(i))` routes to a component of a loop or external momentum. Its sample
-        // must be a number. As in GammaLoop's evaluation, it is the contravariant component,
-        // while the contraction `Q(e, mu) delta(cind(i), mu)` is the covariant one: they
-        // agree for the energy and differ in sign for spatial components.
-        for edge in [loop_edge, beam_edge] {
-            for component in 0..4 {
-                let component_index = function!(AIND_SYMBOLS.cind, component);
-                let explicit = function!(momentum_symbol(), edge.0 as i64, &component_index);
-                let metric = if component == 0 { 1 } else { -1 };
-                let lowered = Atom::num(metric)
-                    * indexed_momentum(edge)
-                    * function!(ETS.delta, &component_index, index.clone());
-                let samples = routed_samples(&diagram, &explicit, &options);
-                assert!(
-                    samples
-                        .iter()
-                        .all(|sample| matches!(sample.as_view(), AtomView::Num(_))),
-                    "{edge:?} {component}: {samples:?}"
+            .to_symbolic([feynkit_graph::symbols::vertex_index().call((0, 9))]);
+        let q = |edge: EdgeId| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge.0 as i64)
+                .add_arg(mu.clone())
+                .finish()
+        };
+        diagram
+            .with_loop_momentum_edges(&[k])
+            .unwrap()
+            .with_numerator(
+                SymbolicTensor::infer(Atom::one() + Atom::num(sign) * q(k) * q(p)).unwrap(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn sewn_flow_reversal_is_compared_after_loop_inversion() {
+        // Left/right identification gives the
+        // bubble and its carrier reversal one denominator key. That key is the loop
+        // inversion k -> -k of the reversed bubble, so its numerator `1 + k.p` becomes
+        // `1 - k.p` there: the two integrands are not proportional.
+        let model = Arc::new(model());
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..Default::default()
+        };
+        // The canonical numerator is prepared from the same transported routing.
+        for options in [sampled, exact_options()] {
+            let group = |reversed_sign| {
+                let a = sewn_parity_bubble(&model, "a", false, 1);
+                let b = sewn_parity_bubble(&model, "b", true, reversed_sign);
+                assert_ne!(
+                    routed_denominators(&a, &model, &options, false).unwrap(),
+                    routed_denominators(&b, &model, &options, false).unwrap()
                 );
                 assert_eq!(
-                    samples,
-                    routed_samples(&diagram, &lowered, &options),
-                    "{edge:?} {component}"
+                    routed_denominators(&a, &model, &options, true).unwrap(),
+                    routed_denominators(&b, &model, &options, true).unwrap()
                 );
+                group_diagrams(
+                    vec![DiagramPair::Shared(a), DiagramPair::Shared(b)],
+                    &model,
+                    &Grouping::UpToScalar(options.clone()),
+                    true,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            };
+            assert_eq!(group(1).groups.len(), 2);
+            // The reversed bubble with numerator `1 - k.p` is the same integrand after k -> -k.
+            let grouped = group(-1);
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+    }
+
+    #[test]
+    fn sewn_reversal_keeps_oriented_loop_lines_apart() {
+        // The sewn reversal is compared through
+        // the loop inversion k -> -k of the numerator, which also inverts the loop-basis line.
+        // With the oriented propagator D(q) = q^2 - M^2 + M q on that line, the reversed bubble
+        // with numerator `1 - k.p` has D(-k) after the inversion, where the bubble `1 + k.p`
+        // has D(k): the two integrands differ and must keep different keys.
+        let oriented = Arc::new(model_with_propagators(
+            r#"{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"(UFO::{}::P(UFO::{}::idx(1,1)))^2+-1*UFO::{}::M^2+UFO::{}::M*UFO::{}::P(UFO::{}::idx(1,1))"}"#,
+        ));
+        assert!(matches!(
+            PropagatorClass::of(&oriented, particle(&oriented, 25)).unwrap(),
+            PropagatorClass::Denominator(_, false)
+        ));
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..Default::default()
+        };
+        for options in [sampled, exact_options()] {
+            let a = sewn_parity_bubble(&oriented, "a", false, 1);
+            let b = sewn_parity_bubble(&oriented, "b", true, -1);
+            let grouped = group_diagrams(
+                vec![
+                    DiagramPair::Shared(a.clone()),
+                    DiagramPair::Shared(b.clone()),
+                ],
+                &oriented,
+                &Grouping::UpToScalar(options.clone()),
+                true,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), 2);
+            assert_ne!(
+                routed_denominators(&a, &oriented, &options, true).unwrap(),
+                routed_denominators(&b, &oriented, &options, true).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn sewn_reversal_keeps_every_oriented_line_apart() {
+        // Variants: the oriented propagator on the shifted line
+        // only (the N line, which carries the external momentum), and on both lines. The loop
+        // inversion of the reversed bubble reverses each oriented line against the bubble's, so
+        // the reversal has another key and stays apart for either numerator sign, in sampled
+        // and in exact mode. The identical bubble shares the key and groups.
+        let phi = r#"{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"(UFO::{}::P(UFO::{}::idx(1,1)))^2+-1*UFO::{}::M^2+UFO::{}::M*UFO::{}::P(UFO::{}::idx(1,1))"}"#;
+        let eta = r#"{"name":"eta_prop","particle":"eta","numerator":"1","denominator":"(UFO::{}::P(UFO::{}::idx(1,1)))^2+-1*UFO::{}::N^2+UFO::{}::N*UFO::{}::P(UFO::{}::idx(1,1))"}"#;
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..Default::default()
+        };
+        for propagators in [eta.to_owned(), format!("{phi},{eta}")] {
+            let oriented = Arc::new(model_with_propagators(&propagators));
+            assert!(matches!(
+                PropagatorClass::of(&oriented, particle(&oriented, 45)).unwrap(),
+                PropagatorClass::Denominator(_, false)
+            ));
+            let a = sewn_parity_bubble(&oriented, "a", false, 1);
+            for (reverse, sign) in [(true, -1), (true, 1), (false, 1)] {
+                let b = sewn_parity_bubble(&oriented, "b", reverse, sign);
+                let case = format!("{propagators}, reversed: {reverse}, sign: {sign}");
+                assert_eq!(
+                    routed_denominators(&a, &oriented, &sampled, true).unwrap()
+                        == routed_denominators(&b, &oriented, &sampled, true).unwrap(),
+                    !reverse,
+                    "{case}"
+                );
+                for options in [sampled.clone(), exact_options()] {
+                    let grouped = group_diagrams(
+                        vec![
+                            DiagramPair::Shared(a.clone()),
+                            DiagramPair::Shared(b.clone()),
+                        ],
+                        &oriented,
+                        &Grouping::UpToScalar(options),
+                        true,
+                        &Run::default(),
+                        false,
+                        DiagramLabels::default(),
+                    )
+                    .unwrap();
+                    assert_eq!(grouped.groups.len(), if reverse { 2 } else { 1 }, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancellation_during_beam_image_preparation_keeps_sources_ungrouped() {
+        // Two exchange-invariant two-beam diagrams
+        // with numerators 1 and 2 and factors +1 and -1 sum to -1. Cancelling on the first
+        // image preparation must not let placeholder images cancel that weight.
+        let model = Arc::new(model());
+        let mut builder = FeynmanDiagram::builder(model.clone(), "beams");
+        let vertex = |name: &str| DiagramVertex {
+            name: name.to_owned(),
+            interaction: None,
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+        };
+        let a = builder.add_vertex(vertex("a"));
+        let z = builder.add_vertex(vertex("z"));
+        for beam in 0..2 {
+            let mut edge = DiagramEdge::new(particle(&model, 25), false);
+            edge.external = Some(leg(
+                &format!("beam{beam}"),
+                beam,
+                ExternalState::Incoming,
+                beam,
+            ));
+            builder.add_edge(a, z, edge).unwrap();
+        }
+        builder
+            .add_edge(a, z, DiagramEdge::new(particle(&model, 25), false))
+            .unwrap();
+        let diagram = builder.build().unwrap();
+        let (left, right) = diagram.half_edges().partition(|half_edge| {
+            diagram
+                .underlying()
+                .node_id(diagram.half_edge_id(*half_edge).unwrap())
+                .0
+                == z.0
+        });
+        let unit = diagram.with_cut_partitions(vec![(left, right)]).unwrap();
+        let double = unit
+            .clone()
+            .with_numerator_prefactor(SymbolicTensor::infer(Atom::num(2)).unwrap())
+            .with_overall_factor(Atom::num(-1));
+        for cancel in [false, true] {
+            let polls = AtomicUsize::new(0);
+            // The fifth poll is the first image preparation.
+            let run = Run::default()
+                .threads(1)
+                .cancellation_check(move || cancel && polls.fetch_add(1, Ordering::SeqCst) >= 4);
+            let pair = |diagram: &FeynmanDiagram| {
+                (
+                    DiagramPair::Shared(diagram.clone()),
+                    Some(DiagramPair::Shared(diagram.clone())),
+                )
+            };
+            let grouped = group_diagrams_with_beam_images(
+                vec![pair(&unit), pair(&double)],
+                &model,
+                &Grouping::Identical(exact_options()),
+                false,
+                &run,
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(run.cancellation_requested(), cancel);
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert_eq!(grouped.groups.len(), 2, "cancel {cancel}");
+            for (source, group) in grouped.groups.iter().enumerate() {
+                assert_eq!(group.members.len(), 1);
+                assert_eq!(group.members[0].source_diagram, source);
+                assert_eq!(group.members[0].ratio, Atom::one());
             }
         }
     }
@@ -4863,11 +9399,16 @@ mod tests {
             vec![
                 diagram(&model, "g0", "x+y", 25, 25).with_overall_factor(Atom::num(2)),
                 diagram(&model, "g1", "-x-y", 25, 25),
-            ],
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
             &model,
-            &NumeratorGrouping::UpToSign(exact_options()),
+            &Grouping::UpToSign(exact_options()),
             false,
-            &GenerationOptions::default(),
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 1);
@@ -4881,15 +9422,597 @@ mod tests {
             vec![
                 diagram(&model, "g0", "x+y", 25, 25),
                 diagram(&model, "g1", "2*x+2*y", 25, 25),
-            ],
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
             &model,
-            &NumeratorGrouping::UpToScalar(exact_options()),
+            &Grouping::UpToScalar(exact_options()),
             false,
-            &GenerationOptions::default(),
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 1);
         assert_eq!(grouped.groups[0].members[1].ratio, test_atom("2"));
+    }
+
+    // Frozen DIS19 local factors and signed routes; only legacy particle IDs
+    // were translated to names. The restricted SM keeps the source mass classes.
+    fn sampled_quotient_physical_pair() -> (Arc<Model>, Vec<FeynmanDiagram>) {
+        let mut model = Model::standard_model();
+        let root = env::var_os("GAMMALOOP_WORKSPACE_ROOT")
+            .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let card =
+            ParameterCard::from_path(root.join("assets/models/json/sm/restrict_default.json"))
+                .unwrap();
+        model.apply_parameter_card(&card).unwrap();
+        model.simplify_zero_values().unwrap();
+        let model = Arc::new(model);
+        let diagrams = [
+            include_str!("../tests/fixtures/sampled_quotient/GL29.dot"),
+            include_str!("../tests/fixtures/sampled_quotient/GL68.dot"),
+        ]
+        .map(|dot| FeynmanDiagram::from_dot(Arc::clone(&model), dot).unwrap())
+        .to_vec();
+        for diagram in &diagrams {
+            for (_, _, edge) in diagram.edges() {
+                let mass = model.particle_by_id(edge.particle).unwrap().mass;
+                assert_eq!(model.parameter_by_id(mass).unwrap().name, "ZERO");
+            }
+            assert_eq!(
+                evaluate_overall_factor(diagram.overall_factor().as_view()),
+                -Atom::one()
+            );
+        }
+        let [master, candidate] = diagrams.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(
+            master.loop_momentum_basis(),
+            candidate.loop_momentum_basis()
+        );
+        assert_eq!(master.projector(), candidate.projector());
+        assert_eq!(
+            master.numerator_prefactor(),
+            candidate.numerator_prefactor()
+        );
+        for ((id, vertex), (other_id, other)) in master.vertices().zip(candidate.vertices()) {
+            assert_eq!(id, other_id);
+            let ratio = Atom::num(if id.0 == 0 { -2_i64 } else { 1 });
+            assert_eq!(
+                model
+                    .expand_couplings(other.numerator.expression())
+                    .collect_factors(),
+                (ratio * model.expand_couplings(vertex.numerator.expression())).collect_factors(),
+                "exact local coupling/factor witness at vertex {id:?}",
+            );
+        }
+        for ((id, endpoints, edge), (other_id, other_endpoints, other)) in
+            master.edges().zip(candidate.edges())
+        {
+            assert_eq!((id, endpoints), (other_id, other_endpoints));
+            assert_eq!(edge.numerator, other.numerator);
+        }
+        (model, diagrams)
+    }
+
+    #[test]
+    fn sampled_quotient_groups_physical_local_factors() {
+        const REGISTRATION: &str = "FEYNKIT_QUOTIENT_REGISTRATION";
+        if let Ok(case) = env::var(REGISTRATION) {
+            let (order, threads) = case.split_once(':').unwrap();
+            let threads = threads.parse::<usize>().unwrap();
+            assert!(matches!(order, "forward" | "reverse"));
+            assert!([1, 8, 32].contains(&threads));
+            // #209 preserves valid native Named indices. Deliberately construct
+            // public reversible aliases, and use them in the actual physical inputs.
+            let cooking = CookSettings::indices()
+                .with_source_filter(CookSourceFilter::AnyFunction)
+                .with_mode(CookMode::ReversibleEncoding);
+            let mut labels = (0..18).collect::<Vec<i64>>();
+            if order == "reverse" {
+                labels.reverse();
+            }
+            let mut registered = BTreeMap::new();
+            let mut replacements = Vec::new();
+            for &label in &labels {
+                let payload = function!(symbols::hedge_index(), label, 1);
+                let AtomView::Fun(function) = payload.as_view() else {
+                    unreachable!()
+                };
+                let cooked = cooking.cook_function(function).unwrap();
+                let AtomView::Var(variable) = cooked.as_view() else {
+                    panic!("explicit codec did not create an index symbol")
+                };
+                registered.insert(variable.get_symbol(), label);
+                replacements.push(Replacement::new(payload, cooked));
+            }
+            assert_eq!(registered.values().copied().collect::<Vec<_>>(), labels);
+            let (model, diagrams) = sampled_quotient_physical_pair();
+            let encode = |value: &SymbolicTensor<PartialStructure>| {
+                NumeratorInterface::translate::<DiagramError>(value, |atom| {
+                    Ok(atom.replace_multiple(&replacements))
+                })
+                .unwrap()
+            };
+            let diagrams = diagrams
+                .into_iter()
+                .map(|diagram| {
+                    let vertices = diagram
+                        .vertices()
+                        .map(|(id, vertex)| (id, encode(&vertex.numerator).into()))
+                        .collect::<Vec<_>>();
+                    let edges = diagram
+                        .edges()
+                        .map(|(id, _, edge)| (id, encode(&edge.numerator).into()))
+                        .collect::<Vec<_>>();
+                    let prefactor = encode(diagram.numerator_prefactor());
+                    let projector = encode(diagram.projector());
+                    let encoded = diagram
+                        .with_numerator_prefactor(prefactor)
+                        .with_projector(projector)
+                        .with_numerator_fragments(vertices, edges)
+                        .unwrap();
+                    let mut used = BTreeSet::new();
+                    for value in [encoded.numerator().unwrap(), encoded.projector()] {
+                        value.expression().visitor(&mut |part| {
+                            if let AtomView::Var(variable) = part {
+                                let symbol = variable.get_symbol();
+                                if registered.contains_key(&symbol) {
+                                    used.insert(symbol);
+                                }
+                            }
+                            true
+                        });
+                    }
+                    assert_eq!(
+                        used.len(),
+                        labels.len(),
+                        "all18 actual hedge aliases must occur in the physical input"
+                    );
+                    encoded
+                })
+                .collect::<Vec<_>>();
+            let master_numerator = diagrams[0].numerator().unwrap().clone();
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: false,
+                ..Default::default()
+            };
+            let observed = Arc::new(AtomicUsize::new(0));
+            let sink = Arc::clone(&observed);
+            let caller = thread::current().id();
+            let run = Run::default().threads(threads).progress(move |progress| {
+                if progress.stage == Stage::GroupingPreparation
+                    && progress.completed > 0usize.into()
+                {
+                    if threads == 1 {
+                        assert_eq!(thread::current().id(), caller);
+                        assert!(rayon::current_thread_index().is_none());
+                    } else {
+                        assert_eq!(rayon::current_num_threads(), threads);
+                    }
+                    sink.fetch_add(1, Ordering::Relaxed);
+                }
+                GenerationControl::Continue
+            });
+            let grouped = run
+                .in_pool(|| {
+                    group_diagrams(
+                        diagrams.into_iter().map(DiagramPair::Shared).collect(),
+                        &model,
+                        &Grouping::UpToScalar(options),
+                        true,
+                        &run,
+                        false,
+                        DiagramLabels::default(),
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            assert!(
+                observed.load(Ordering::Relaxed) > 0,
+                "physical witness did not observe its actual preparation pool"
+            );
+            assert_eq!(grouped.groups.len(), 1, "threads={threads}");
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            assert_eq!(grouped.groups[0].members[0].ratio, Atom::one());
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::num(-2));
+            assert_eq!(
+                evaluate_overall_factor(grouped.diagrams[0].overall_factor().as_view()),
+                Atom::one()
+            );
+            assert_eq!(grouped.diagrams[0].numerator().unwrap(), &master_numerator);
+            let members = grouped.groups[0]
+                .members
+                .iter()
+                .map(|member| {
+                    (
+                        member.source_diagram,
+                        member.ratio.to_canonical_string(),
+                        member.overall_factor.to_canonical_string(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let graph: Value =
+                serde_json::from_str(&grouped.diagrams[0].to_json().unwrap()).unwrap();
+            println!(
+                "FEYNKIT_QUOTIENT_RESULT {}",
+                serde_json::to_string(&(graph, members)).unwrap()
+            );
+            return;
+        }
+        let mut reference = None;
+        for order in ["forward", "reverse"] {
+            for threads in [1, 8, 32] {
+                let case = format!("{order}:{threads}");
+                let output = Command::new(env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "grouping::tests::sampled_quotient_groups_physical_local_factors",
+                        "--nocapture",
+                    ])
+                    .env(REGISTRATION, &case)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success()
+                        && String::from_utf8_lossy(&output.stdout)
+                            .contains("1 passed; 0 failed; 0 ignored"),
+                    "{case}: {}\n{}\n{}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr),
+                );
+                let text = String::from_utf8(output.stdout).unwrap();
+                let snapshot = text
+                    .lines()
+                    .find(|line| line.starts_with("FEYNKIT_QUOTIENT_RESULT "))
+                    .expect(
+                        "fresh child did not export its physical graph and exact group members",
+                    );
+                if let Some(reference) = &reference {
+                    assert_eq!(snapshot, reference, "{case}: complete graph/group payload");
+                } else {
+                    reference = Some(snapshot.to_owned());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sampled_quotient_requires_scalar_interfaces_and_all_samples() {
+        #[derive(Deserialize)]
+        struct Sample {
+            expression: String,
+            interface: Option<String>,
+        }
+        let frozen: [Vec<Sample>; 2] = serde_json::from_str(include_str!(
+            "../tests/fixtures/sampled_quotient/prepared_samples.json"
+        ))
+        .unwrap();
+        let [mut master, mut candidate] = frozen.map(|samples| PreparedNumerator {
+            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
+            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
+            samples: samples
+                .into_iter()
+                .map(|sample| {
+                    let interface = sample
+                        .interface
+                        .map(|ports| NumeratorInterface::parse(&ports).unwrap());
+                    NumeratorInterface::admit(test_atom(&sample.expression), interface).unwrap()
+                })
+                .collect(),
+        });
+        let scalars = scalar_names(&Model::standard_model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..Default::default()
+        };
+        let scalar_ratio = |candidate: &PreparedNumerator, master: &PreparedNumerator| {
+            compare(
+                candidate,
+                master,
+                ComparisonMode::UpToScalar,
+                &options,
+                &scalars,
+            )
+            .unwrap()
+        };
+        assert_eq!(master.samples.len(), options.number_of_numerical_samples);
+        assert_eq!(scalar_ratio(&candidate, &master), Some(Atom::num(-2)));
+        assert!(
+            compare(
+                &candidate,
+                &master,
+                ComparisonMode::UpToSign,
+                &options,
+                &scalars
+            )
+            .unwrap()
+            .is_none()
+        );
+        let original = candidate.samples.clone();
+        candidate.samples = master
+            .samples
+            .iter()
+            .map(|value| value.with_checked_expression(-value.expression()).unwrap())
+            .collect();
+        assert_eq!(
+            compare(
+                &candidate,
+                &master,
+                ComparisonMode::UpToSign,
+                &options,
+                &scalars
+            )
+            .unwrap(),
+            Some(-Atom::one())
+        );
+
+        // All earlier samples agree: a disagreement only in the final sample
+        // must still reject the proposed common ratio.
+        candidate.samples = original.clone();
+        candidate.samples[4] = candidate.samples[4]
+            .with_checked_expression(3 * candidate.samples[4].expression())
+            .unwrap();
+        assert!(scalar_ratio(&candidate, &master).is_none());
+
+        // Perturb one of the two actual color-basis coefficients independently.
+        candidate.samples = original.clone();
+        let sectors = candidate.samples[0]
+            .coefficient_list(TensorCollectFilter::Reps([
+                ColorAdjoint {}.into(),
+                ColorFundamental {}.into(),
+                ColorSextet {}.into(),
+            ]))
+            .unwrap();
+        assert_eq!(sectors.len(), 2);
+        candidate.samples[0] = candidate.samples[0]
+            .with_checked_expression(candidate.samples[0].expression() + sectors[0].0.expression())
+            .unwrap();
+        assert!(scalar_ratio(&candidate, &master).is_none());
+
+        candidate.samples = original.clone();
+        // Equal zero expressions must retain distinct declared interfaces;
+        // otherwise the finite-sample equality shortcut would accept them.
+        candidate.samples[4] = NumeratorInterface::admit(
+            test_atom("spenso::g(spenso::cof(3,other_a),spenso::dind(spenso::cof(3,other_b)))"),
+            None,
+        )
+        .unwrap()
+        .with_algebra_result(Atom::Zero)
+        .unwrap();
+        master.samples[4] = master.samples[4].with_algebra_result(Atom::Zero).unwrap();
+        assert!(candidate.samples[4].expression().is_zero());
+        assert!(master.samples[4].expression().is_zero());
+        assert!(!InterfaceInference::additive_interfaces_match(
+            candidate.samples[4].structure(),
+            master.samples[4].structure(),
+        ));
+        assert!(scalar_ratio(&candidate, &master).is_none());
+
+        // A zero master sample cannot define a nonzero candidate/master ratio.
+        candidate.samples = original;
+        assert!(scalar_ratio(&candidate, &master).is_none());
+    }
+
+    #[test]
+    fn sampled_quotient_rejects_undefined_ratios() {
+        let scalars = scalar_names(&model());
+        for (candidate, master) in [
+            (Atom::one(), Atom::Zero),
+            (Atom::one() / Atom::Zero, Atom::one()),
+            (Atom::Zero / Atom::Zero, Atom::one()),
+        ] {
+            assert!(
+                compare_atoms(&candidate, &master, ComparisonMode::UpToScalar, &scalars)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn sampled_quotient_does_not_group_nonfinite_operands() {
+        let model = Arc::new(model());
+        for canonical in [false, true] {
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: canonical,
+                ..Default::default()
+            };
+            for nonfinite in [Atom::one() / Atom::Zero, Atom::Zero / Atom::Zero] {
+                for (master, candidate) in [
+                    (nonfinite.clone(), nonfinite.clone()),
+                    (nonfinite.clone(), Atom::one()),
+                    (Atom::one(), nonfinite.clone()),
+                ] {
+                    for grouping in [
+                        Grouping::Identical(options.clone()),
+                        Grouping::UpToSign(options.clone()),
+                        Grouping::UpToScalar(options.clone()),
+                    ] {
+                        let diagrams = [master.clone(), candidate.clone()]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, value)| {
+                                DiagramPair::Shared(diagram_with_atoms(
+                                    &model,
+                                    &format!("nonfinite-{index}"),
+                                    value,
+                                    Atom::one(),
+                                    25,
+                                    25,
+                                ))
+                            })
+                            .collect();
+                        let grouped = group_diagrams(
+                            diagrams,
+                            &model,
+                            &grouping,
+                            false,
+                            &Run::default(),
+                            false,
+                            DiagramLabels::default(),
+                        )
+                        .unwrap();
+                        assert_eq!(grouped.zero_numerator_count, 0);
+                        assert_eq!(grouped.groups.len(), 2, "{candidate}/{nonfinite}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sampled_quotient_checks_nonfinite_operands_in_every_sample() {
+        for canonical in [false, true] {
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: canonical,
+                ..Default::default()
+            };
+            let scalars = scalar_names(&model());
+            let prepared = |expression: Atom| {
+                let value = NumeratorInterface::admit(expression, None).unwrap();
+                PreparedNumerator {
+                    exact: value.clone(),
+                    sample_source: value.clone(),
+                    samples: vec![value; options.number_of_numerical_samples],
+                }
+            };
+            for mode in [
+                ComparisonMode::Identical,
+                ComparisonMode::UpToSign,
+                ComparisonMode::UpToScalar,
+            ] {
+                // Finite equality remains a valid certificate. Samples that all vanish are no
+                // evidence on their own; the
+                // exact canonical path still proves 0 = 0.
+                for finite in [Atom::one(), Atom::Zero] {
+                    let certified = canonical || !finite.is_zero();
+                    assert_eq!(
+                        compare(
+                            &prepared(finite.clone()),
+                            &prepared(finite),
+                            mode,
+                            &options,
+                            &scalars,
+                        )
+                        .unwrap(),
+                        certified.then(Atom::one)
+                    );
+                }
+                for nonfinite in [Atom::one() / Atom::Zero, Atom::Zero / Atom::Zero] {
+                    for (candidate, master) in [
+                        (nonfinite.clone(), nonfinite.clone()),
+                        (Atom::one(), nonfinite.clone()),
+                        (nonfinite, Atom::one()),
+                    ] {
+                        for sample in 0..options.number_of_numerical_samples {
+                            let mut candidate_samples = prepared(Atom::one());
+                            let mut master_samples = prepared(Atom::one());
+                            candidate_samples.samples[sample] =
+                                NumeratorInterface::admit(candidate.clone(), None).unwrap();
+                            master_samples.samples[sample] =
+                                NumeratorInterface::admit(master.clone(), None).unwrap();
+                            assert!(
+                                compare(
+                                    &candidate_samples,
+                                    &master_samples,
+                                    mode,
+                                    &options,
+                                    &scalars,
+                                )
+                                .unwrap()
+                                .is_none(),
+                                "sample {sample}: {candidate}/{master}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_quotient_rejects_nonfinite_operands_before_equality() {
+        let scalars = scalar_names(&model());
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            for finite in [Atom::Zero, Atom::one()] {
+                assert_eq!(
+                    compare_atoms(&finite, &finite, mode, &scalars).unwrap(),
+                    Some(Atom::one())
+                );
+            }
+            for nonfinite in [Atom::one() / Atom::Zero, Atom::Zero / Atom::Zero] {
+                for (candidate, master) in [
+                    (nonfinite.clone(), nonfinite.clone()),
+                    (Atom::one(), nonfinite.clone()),
+                    (nonfinite, Atom::one()),
+                ] {
+                    assert!(
+                        compare_atoms(&candidate, &master, mode, &scalars)
+                            .unwrap()
+                            .is_none()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_quotient_rejects_nonfinite_concrete_dimensions() {
+        let nc = Atom::var(CS.nc);
+        let dimension = &nc - 3;
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let representation = cooking
+            .try_cook(ColorAdjoint {}.to_symbolic([dimension.clone()]).as_view())
+            .unwrap();
+        let encoded = representation
+            .as_fun_view()
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_ne!(encoded, dimension);
+        let prepared = |expression| PreparedNumerator {
+            exact: NumeratorInterface::admit(expression, None).unwrap(),
+            sample_source: NumeratorInterface::admit(Atom::one(), None).unwrap(),
+            samples: Vec::new(),
+        };
+        let candidate = prepared(Atom::one() / encoded);
+        let master = prepared(Atom::one());
+        let scalars = scalar_names(&model());
+        for concrete in [false, true] {
+            let ratio = compare(
+                &candidate,
+                &master,
+                ComparisonMode::UpToScalar,
+                &GraphGroupingOptions {
+                    check_canonical_numerator: true,
+                    fully_numerical_substitution: concrete,
+                    number_of_numerical_samples: 0,
+                    ..Default::default()
+                },
+                &scalars,
+            )
+            .unwrap();
+            if concrete {
+                assert!(ratio.is_none());
+            } else {
+                assert_eq!(ratio, Some(Atom::one() / &dimension));
+            }
+        }
     }
 
     #[test]
@@ -4919,7 +10042,8 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!((ratio - test_atom("M+N")).together().is_zero());
+        // The first sample's quotient shares the factor M-N; the stored ratio is reduced.
+        assert_eq!(ratio, test_atom("M+N"));
         candidate.samples[1] = SymbolicTensor::infer(test_atom("3*(M+N+1)")).unwrap();
         assert!(
             compare(
@@ -4932,6 +10056,80 @@ mod tests {
             .unwrap()
             .is_none()
         );
+    }
+
+    #[test]
+    fn sampled_scalar_ratios_need_a_confirming_sample() {
+        let model = model();
+        let numerator = |samples: &[&str]| PreparedNumerator {
+            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
+            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
+            samples: samples
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect(),
+        };
+        let options = GraphGroupingOptions::default();
+        let compare_in = |mode, candidate: &[&str], master: &[&str]| {
+            compare(
+                &numerator(candidate),
+                &numerator(master),
+                mode,
+                &options,
+                &scalar_names(&model),
+            )
+            .unwrap()
+        };
+        // One sample of two unrelated numerators has a quotient; it is no proportionality.
+        assert_eq!(compare_in(ComparisonMode::UpToScalar, &["3"], &["7"]), None);
+        assert_eq!(compare_in(ComparisonMode::UpToScalar, &["M"], &["M"]), None);
+        // A second sample confirms or refutes the ratio read off the first.
+        assert_eq!(
+            compare_in(ComparisonMode::UpToScalar, &["3", "6"], &["7", "14"]),
+            Some(test_atom("3/7"))
+        );
+        assert_eq!(
+            compare_in(ComparisonMode::UpToScalar, &["3", "6"], &["7", "13"]),
+            None
+        );
+        // Identical and sign comparisons test their fixed ratio at the one sample.
+        assert_eq!(
+            compare_in(ComparisonMode::Identical, &["M"], &["M"]),
+            Some(Atom::one())
+        );
+        assert_eq!(
+            compare_in(ComparisonMode::UpToSign, &["-M"], &["M"]),
+            Some(-Atom::one())
+        );
+    }
+
+    #[test]
+    fn radical_ratios_are_stored_as_the_rationals_they_are() {
+        // One coupling writes 1/sqrt(2) as (1/2)^(1/2), another as 2^(-1/2). Their quotient is
+        // the rational 4/3; a census that evaluates the stored ratio needs it in that form.
+        let model = model();
+        let numerator = |samples: &[&str]| PreparedNumerator {
+            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
+            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
+            samples: samples
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect(),
+        };
+        // The second sample is the first scaled by 2, which confirms the same ratio.
+        let ratio = |candidate: &str, master: &str| {
+            compare(
+                &numerator(&[candidate, &format!("2*({candidate})")]),
+                &numerator(&[master, &format!("2*({master})")]),
+                ComparisonMode::UpToScalar,
+                &GraphGroupingOptions::default(),
+                &scalar_names(&model),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(ratio("4/3*(1/2)^(1/2)*M", "2^(-1/2)*M"), test_atom("4/3"));
+        assert_eq!(ratio("(3/4)^(1/2)*M", "M"), test_atom("1/2*3^(1/2)"));
     }
 
     #[test]
@@ -4967,413 +10165,354 @@ mod tests {
         );
     }
 
-    /// A four-quark color sum with the given coefficients of its two open
-    /// sectors. A quotient of two such sums keeps both tensor heads, even when
-    /// one sum is a scalar multiple of the other.
-    fn two_color_sectors(first: &str, second: &str) -> Atom {
-        let sector = |j: &str, l: &str| {
-            format!(
-                "spenso::g(spenso::cof(3,i),spenso::dind(spenso::cof(3,{j})))\
-                 *spenso::g(spenso::cof(3,k),spenso::dind(spenso::cof(3,{l})))"
-            )
-        };
-        test_atom(&format!(
-            "({first})*{}+({second})*{}",
-            sector("j", "l"),
-            sector("l", "j")
-        ))
-    }
-
     #[test]
-    fn scalar_rescaling_certifies_every_negation_that_sign_grouping_certifies() {
-        // A charge-conjugate (Furry) pair: the reversed closed loop gives minus
-        // the master numerator at every sample, in each open color sector.
+    fn sampled_ratios_do_not_keep_constants_of_the_samples() {
+        // Two numerators whose ratio 3*M^2/(M-N)^2 shares no polynomial factor: the sampled
+        // quotient keeps the samples' common constant in its numerator and denominator,
+        // which cancellation alone does not remove. The stored ratio must not depend on it.
         let model = model();
-        let scalars = scalar_names(&model);
-        let prepared = |samples: [Atom; 2]| PreparedNumerator {
+        let numerator = |samples: &[String]| PreparedNumerator {
             exact: SymbolicTensor::infer(Atom::one()).unwrap(),
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: samples
-                .map(|sample| SymbolicTensor::infer(sample).unwrap())
-                .to_vec(),
-        };
-        let sectors = |samples: [[&str; 2]; 2]| {
-            prepared(samples.map(|[first, second]| two_color_sectors(first, second)))
-        };
-        // Only the finite-sample certificate proves this negation: the square
-        // is not distributed, and `x` is not a model scalar.
-        let square = |sign: &str| {
-            prepared([
-                test_atom(&format!("{sign}(x+1)^2")),
-                test_atom(&format!("{sign}(x+2)^2")),
-            ])
-        };
-        let expanded = prepared([test_atom("x^2+2*x+1"), test_atom("x^2+4*x+4")]);
-        let master = sectors([["3", "5"], ["2", "-7"]]);
-        let cases = [
-            (
-                sectors([["-3", "-5"], ["-2", "7"]]),
-                &master,
-                Some(test_atom("-1")),
-            ),
-            (
-                sectors([["3", "5"], ["2", "-7"]]),
-                &master,
-                Some(Atom::one()),
-            ),
-            // Not proportional, and opposite at only one sample.
-            (sectors([["-3", "-6"], ["-2", "7"]]), &master, None),
-            (sectors([["-3", "-5"], ["2", "-7"]]), &master, None),
-            (square("-"), &expanded, Some(test_atom("-1"))),
-            (square(""), &expanded, Some(Atom::one())),
-        ];
-        for (candidate, master, expected) in &cases {
-            let compare_in = |mode| {
-                compare(
-                    candidate,
-                    master,
-                    mode,
-                    &GraphGroupingOptions::default(),
-                    &scalars,
-                )
-                .unwrap()
-            };
-            let sign = compare_in(ComparisonMode::UpToSign);
-            assert_eq!(&sign, expected);
-            assert_eq!(compare_in(ComparisonMode::UpToScalar), sign);
-        }
-        // Only the exact sector-wise comparison proves this negation: the
-        // quotient cannot factor -1 out of either sum, and the sum of the two
-        // tensors cancels only once each color sector is collected.
-        let (candidate, master) = (
-            two_color_sectors("1-M", "N-1"),
-            two_color_sectors("M-1", "1-N"),
-        );
-        for mode in [ComparisonMode::UpToSign, ComparisonMode::UpToScalar] {
-            assert_eq!(
-                compare_atoms(&candidate, &master, mode, &scalars).unwrap(),
-                Some(test_atom("-1"))
-            );
-        }
-        assert_eq!(
-            compare_atoms(
-                &candidate,
-                &master,
-                ComparisonMode::UpToScalarLegacy,
-                &scalars
-            )
-            .unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn scalar_rescaling_adds_no_negation_certificate_for_cut_diagrams() {
-        // Only the finite-sample certificate proves these numerators opposite.
-        // Without cuts the pair cancels, as in sign grouping. Cut diagrams keep
-        // the certificates that scalar rescaling has always used for them.
-        let model = Arc::new(model());
-        let numerators = ["x^2+2*x+1", "-(x+1)^2"];
-        let group = |diagrams: Vec<FeynmanDiagram>| {
-            group_diagrams(
-                diagrams,
-                &model,
-                &NumeratorGrouping::UpToScalar(GraphGroupingOptions::default()),
-                false,
-                &GenerationOptions::default(),
-            )
-            .unwrap()
-        };
-        let uncut = group(
-            numerators
                 .iter()
-                .enumerate()
-                .map(|(index, numerator)| diagram(&model, &format!("g{index}"), numerator, 25, 25))
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
                 .collect(),
+        };
+        let ratio = |constants: [&str; 2]| {
+            compare(
+                &numerator(&constants.map(|c| format!("({c})*3*M^2"))),
+                &numerator(&constants.map(|c| format!("({c})*(M^2-2*M*N+N^2)"))),
+                ComparisonMode::UpToScalar,
+                &GraphGroupingOptions::default(),
+                &scalar_names(&model),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let expected = canonical_scalar(&test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)")).unwrap();
+        assert_eq!(ratio(["-629-278𝑖", "2-5𝑖"]), expected);
+        assert_eq!(ratio(["-715-136𝑖", "7+𝑖"]), expected);
+        assert_eq!(expected, test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)"));
+        // A sum and its negative are written alike, whichever variable leads.
+        assert_eq!(
+            canonical_scalar(&test_atom("(-1*N^2+M^2)*-1*M^(-2)")).unwrap(),
+            canonical_scalar(&test_atom("(-1*M^2+N^2)*M^(-2)")).unwrap()
         );
-        assert!(uncut.groups.is_empty());
-        assert!(uncut.diagrams.is_empty());
-        // Physical cuts, equal or different, and selection-only spectator cuts.
-        for sources in [
-            [cut_diagram(&model, false), cut_diagram(&model, false)],
-            [cut_diagram(&model, false), cut_diagram(&model, true)],
-            [spectator_diagram(&model, 1), spectator_diagram(&model, 1)],
-            [spectator_diagram(&model, 1), spectator_diagram(&model, 2)],
+        // The stored ratio is the canonical form of the quotient, not the quotient with its
+        // common factors cancelled, which keeps the factored sums and signs of the samples.
+        let quotient = compare(
+            &numerator(&["(M+N)^3".to_owned(), "2*(M+N)^3".to_owned()]),
+            &numerator(&["N-M".to_owned(), "2*N-2*M".to_owned()]),
+            ComparisonMode::UpToScalar,
+            &GraphGroupingOptions::default(),
+            &scalar_names(&model),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            quotient,
+            canonical_scalar(&test_atom("-1*(M^3+3*M^2*N+3*M*N^2+N^3)*(M-N)^(-1)")).unwrap()
+        );
+    }
+
+    #[test]
+    fn canonical_scalars_are_functions_of_their_values() {
+        // Each row writes one value in several ways: factored, expanded and nested; with a
+        // common constant of samples; with a sum and its negative; with radicals of different
+        // bases and powers, rationalized or not; with complex coefficients, conjugates and the
+        // momentum components that samples keep, also in denominators; and zero. Every way has
+        // one canonical atom, which is its own canonical form.
+        let rows = [
+            &[
+                "(M+N)^3",
+                "M^3+3*M^2*N+3*M*N^2+N^3",
+                "M*(M*(M+3*N)+3*N^2)+N^3",
+            ][..],
+            &[
+                "(2-5𝑖)*3*M^2*((2-5𝑖)*(M-N)^2)^(-1)",
+                "3*M^2*(M^2-2*M*N+N^2)^(-1)",
+                "3*(1-N*M^(-1))^(-2)",
+            ],
+            &[
+                "(N-M)^(-1)*(M+N)",
+                "-1*(M-N)^(-1)*(N+M)",
+                "(M^2-N^2)*(2*M*N-M^2-N^2)^(-1)",
+            ],
+            &[
+                "(1/2)^(1/2)*M",
+                "2^(-1/2)*M",
+                "2^(1/2)*M/2",
+                "M*(2^(1/2)+2)^(-1)*(1+2^(1/2))",
+            ],
+            &[
+                "(1+2^(1/2))^(-1)",
+                "2^(1/2)-1",
+                "(3-2^(3/2))*(2^(1/2)-1)^(-1)",
+            ],
+            &["(2^(1/2)*M+N)^(-1)", "(N-2^(1/2)*M)*(N^2-2*M^2)^(-1)"],
+            &["6^(1/2)*M", "2^(1/2)*3^(1/2)*M", "(3/2)^(1/2)*2*M"],
+            &[
+                "(2^(1/2)+3^(1/2))^(-1)",
+                "3^(1/2)-2^(1/2)",
+                "(5-2*6^(1/2))*(3^(1/2)-2^(1/2))^(-1)",
+            ],
+            &["𝑖*(M+𝑖*N)", "-N+𝑖*M", "(M^2+N^2)*𝑖*(M-𝑖*N)^(-1)"],
+            &["conj(M)*(conj(M)+N)", "conj(M)^2+conj(M)*N"],
+            &[
+                "K(1,cind(0))*(K(1,cind(0))^2-K(1,cind(0))*P(0,cind(1)))^(-1)",
+                "(K(1,cind(0))-P(0,cind(1)))^(-1)",
+            ],
+            &["(M+N)^2-M^2-2*M*N-N^2", "0"],
+        ];
+        for row in rows {
+            let canonical = row
+                .iter()
+                .map(|value| canonical_scalar(&test_atom(value)).unwrap())
+                .collect::<Vec<_>>();
+            for (value, written) in row.iter().zip(&canonical) {
+                assert_eq!(written, &canonical[0], "{value} against {}", row[0]);
+                assert_eq!(&canonical_scalar(written).unwrap(), written);
+            }
+        }
+        assert_eq!(
+            canonical_scalar(&test_atom("2^(3/2)*M")).unwrap(),
+            Atom::num(2) * test_atom("2^(1/2)*M")
+        );
+        assert_eq!(
+            canonical_scalar(&test_atom("(1+2^(1/2))^(-1)")).unwrap(),
+            test_atom("2^(1/2)-1")
+        );
+        // Outside the canonical domain a scalar is kept as it is written.
+        // A radicand that trial division does not factor could share a prime with another one.
+        for outside in [
+            "1.25*M",
+            "M^(1/3)",
+            "(M+N)^(1/2)",
+            "M^N",
+            "1000036000099^(1/2)*M",
         ] {
-            let cut = group(
-                sources
-                    .into_iter()
-                    .zip(numerators)
-                    .map(|(diagram, numerator)| {
-                        diagram
-                            .with_numerator(SymbolicTensor::infer(test_atom(numerator)).unwrap())
-                            .unwrap()
-                    })
-                    .collect(),
-            );
-            assert_eq!(cut.groups.len(), 2);
-            assert_eq!(cut.diagrams.len(), 2);
+            assert!(canonical_scalar(&test_atom(outside)).is_none(), "{outside}");
         }
     }
 
     #[test]
-    fn scalar_rescaling_combines_exact_certificates_across_samples() {
-        // Each sample is decided by the first exact certificate that holds:
-        // here the finite-sample negation at the first sample and the reduced
-        // quotient, which decodes an encoded dimension N^2-1, at the second.
-        // Both prove r = -1 for their completed sample, so the pair is related.
-        // Sign grouping has no quotient and rejects it; so does the cut mode,
-        // which has no negation certificate.
-        let scalars = scalar_names(&model());
-        let n = test_atom("N^2-1");
-        let encoded = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true)
-            .try_cook(ColorAdjoint {}.to_symbolic([n.clone()]).as_view())
-            .unwrap()
-            .as_fun_view()
-            .unwrap()
-            .iter()
-            .next()
-            .unwrap()
-            .to_owned();
-        assert_ne!(encoded, n);
-        let prepared = |samples: [Atom; 2]| PreparedNumerator {
-            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
-            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
-            samples: samples
-                .map(|sample| SymbolicTensor::infer(sample).unwrap())
-                .to_vec(),
+    fn canonical_writer_bounds_the_degrees_of_its_products() {
+        // Each input fits 16-bit exponents, but
+        // rationalizing the sparse denominator squares it (the norm), the numerator is
+        // multiplied by its conjugate, or a common denominator multiplies two denominators: the
+        // products exceed 16 bits. The writer bounds every product's degree before forming it
+        // and works within 32-bit exponents up to `i32::MAX`, so these are written, with their
+        // values.
+        let at_one = |scalar: &Atom| {
+            canonical_scalar(&scalar.replace(test_atom("M")).with(Atom::one())).unwrap()
         };
-        let candidate = prepared([test_atom("-(x+1)^2"), -encoded]);
-        let master = prepared([test_atom("x^2+2*x+1"), n]);
-        let ratio = |mode| {
-            compare(
-                &candidate,
-                &master,
-                mode,
-                &GraphGroupingOptions::default(),
-                &scalars,
-            )
-            .unwrap()
+        for sparse in [
+            "(M^40000+2^(1/2))^(-1)",
+            "M^20000*(M^40000+2^(1/2))^(-1)",
+            "(M^40000+1)^(-1)+(M^40000+2)^(-1)",
+        ] {
+            let scalar = test_atom(sparse);
+            let written = canonical_scalar(&scalar).unwrap();
+            assert_eq!(at_one(&written), at_one(&scalar), "{sparse}");
+        }
+        // A denominator whose norm over 17 roots would exceed even 32 bits is refused before
+        // any product is formed, and the scalar is kept as written.
+        let roots = |count: usize| {
+            [
+                2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59,
+            ][..count]
+                .iter()
+                .map(|prime| format!("{prime}^(1/2)"))
+                .collect::<Vec<_>>()
+                .join("+")
         };
-        assert_eq!(ratio(ComparisonMode::UpToSign), None);
-        assert_eq!(ratio(ComparisonMode::UpToScalarLegacy), None);
-        assert_eq!(ratio(ComparisonMode::UpToScalar), Some(test_atom("-1")));
+        assert!(canonical_scalar(&test_atom(&format!("(M^65535+{})^(-1)", roots(17)))).is_none());
+        // Over 16 roots this norm has degree 40001 * 2^16, within
+        // 32 bits but beyond the `i32::MAX` that Symbolica adds exponents within.
+        assert!(canonical_scalar(&test_atom(&format!("(M^40000*({}))^(-1)", roots(16)))).is_none());
     }
 
     #[test]
-    fn scalar_rescaling_keeps_legacy_certificates_for_non_exact_samples() {
-        // The exact negation decides the first sample, a float the second.
-        // Ratios are compared across samples after `together`, which rounds on
-        // floats, so this comparison keeps the legacy certificates, which
-        // cannot prove the first sample.
-        let scalars = scalar_names(&model());
-        let prepared = |samples: [&str; 2]| PreparedNumerator {
-            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
-            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
-            samples: samples
-                .map(|sample| SymbolicTensor::infer(test_atom(sample)).unwrap())
-                .to_vec(),
-        };
-        let candidate = prepared(["-(x+1)^2", "-1.25*M"]);
-        let master = prepared(["x^2+2*x+1", "1.25*M"]);
-        let ratio = |mode| {
-            compare(
-                &candidate,
-                &master,
-                mode,
-                &GraphGroupingOptions::default(),
-                &scalars,
-            )
-            .unwrap()
-        };
-        assert_eq!(ratio(ComparisonMode::UpToScalarLegacy), None);
-        assert_eq!(ratio(ComparisonMode::UpToScalar), None);
+    fn canonical_scalars_treat_function_atoms_as_opaque() {
+        // A function atom is one variable, compared
+        // as Symbolica writes it after the radicals are combined: a radical or a complex
+        // coefficient among its arguments is part of that variable, not a root or the imaginary
+        // unit of the scalar. Each row writes one value in several ways.
+        let rows = [
+            &["F(2^(1/2))*(M+N)^2", "F(2^(1/2))*(M^2+2*M*N+N^2)"][..],
+            &["F(1+2𝑖)*𝑖*(M-𝑖*N)", "F(1+2𝑖)*(N+𝑖*M)"],
+            &[
+                "conj(2^(1/2)*M)*(2^(1/2)+1)^(-1)",
+                "conj(2^(1/2)*M)*(2^(1/2)-1)",
+            ],
+            &["F((1/2)^(1/2))*𝑖", "F(2^(-1/2))*𝑖"],
+        ];
+        for row in rows {
+            let canonical = row
+                .iter()
+                .map(|value| canonical_scalar(&test_atom(value)).unwrap())
+                .collect::<Vec<_>>();
+            for (value, written) in row.iter().zip(&canonical) {
+                assert_eq!(written, &canonical[0], "{value} against {}", row[0]);
+                assert_eq!(&canonical_scalar(written).unwrap(), written);
+            }
+        }
     }
 
     #[test]
-    fn sampled_scalar_ratios_are_proved_across_color_sectors() {
-        // Distinct graphs can be proportional in every open color sector of
-        // their samples with one ratio, such as -7/2.
+    fn canonical_scalars_keep_symbols_named_like_their_placeholders() {
+        // Input symbols that carry the names the
+        // writer would give the roots and the imaginary unit, also inside an opaque function,
+        // keep their own identity: every written scalar has the value of its input.
+        let inputs = [
+            "feynkit_generator::canonical_root_2+2^(1/2)",
+            "feynkit_generator::canonical_root_2*2^(1/2)+M",
+            "feynkit_generator::canonical_imaginary_unit+𝑖*M",
+            "f(feynkit_generator::canonical_root_2)*(2^(1/2)+M)^(-1)",
+        ];
+        for input in inputs {
+            let scalar = test_atom(input);
+            let written = canonical_scalar(&scalar).unwrap();
+            assert!(
+                (&written - &scalar).expand().together().is_zero(),
+                "{input} written as {written}"
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_placeholders_skip_names_that_resolve_to_other_symbols() {
+        // `symbol!` resolves an alias to the symbol that
+        // declares it, here a wildcard, which as the placeholder of a root would match every
+        // variable when the root is written back. The writer takes a placeholder only under its
+        // own name and only if it is no wildcard, so M + 1009^(1/2) keeps its M.
+        let wildcard =
+            SymbolBuilder::new(wrap_symbol!("feynkit_generator::canonical_alias_probe_"))
+                .with_aliases(["canonical_root_1009"])
+                .build()
+                .unwrap();
+        assert_ne!(wildcard.get_wildcard_level(), 0);
+        assert_eq!(symbol!("feynkit_generator::canonical_root_1009"), wildcard);
+        let scalar = test_atom("M+1009^(1/2)");
+        assert_eq!(canonical_scalar(&scalar).unwrap(), scalar);
+    }
+
+    #[test]
+    fn scalars_named_like_placeholders_are_not_identified_with_roots() {
+        // Two admitted scalar numerators, x + 2^(1/2)
+        // with x named like the writer's placeholder for 2^(1/2), and 2 * 2^(1/2). They differ
+        // in value, so identical grouping keeps them apart.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let grouped = group_diagrams(
+            vec![
+                diagram(
+                    &model,
+                    "named",
+                    "feynkit_generator::canonical_root_2+2^(1/2)",
+                    25,
+                    25,
+                ),
+                diagram(&model, "root", "2*2^(1/2)", 25, 25),
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
+            &model,
+            &Grouping::Identical(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+    }
+
+    #[test]
+    fn canonical_scalars_do_not_depend_on_registration_order() {
+        // The same scalars in two pairs of variables named alike, `a` before `b`, registered in
+        // opposite orders. Symbolica orders terms and chooses leading terms by registration; the
+        // canonical forms of the two copies print alike once their names are aligned, also in
+        // the plain printer, which follows the internal order only within a sum.
+        let early = [
+            symbol!("feynkit_order_test::a1"),
+            symbol!("feynkit_order_test::b1"),
+        ];
+        let late = [
+            symbol!("feynkit_order_test::b2"),
+            symbol!("feynkit_order_test::a2"),
+        ];
+        assert!(early[0] < early[1] && late[0] < late[1]);
+        let copy = |template: &str, suffix: &str| {
+            Atom::parse(
+                template
+                    .replace('a', &format!("feynkit_order_test::a{suffix}"))
+                    .replace('b', &format!("feynkit_order_test::b{suffix}")),
+                "feynkit_order_test",
+                ParseSettings::default(),
+            )
+            .unwrap()
+        };
+        let aligned = |atom: &Atom, suffix: &str| {
+            atom.to_canonical_string()
+                .replace(&format!("a{suffix}"), "a")
+                .replace(&format!("b{suffix}"), "b")
+        };
+        for template in [
+            "(a-b)^(-1)",
+            "(b^2-a^2)*(a+b)^(-1)*a^(-2)",
+            "3*a^2*(a^2-2*a*b+b^2)^(-1)",
+            "((a-b)*(a+b)+b^2)*(a+3*b)^(-1)",
+            "(2+3𝑖)*(a-𝑖*b)^(-1)",
+            "2^(-1/2)*(a+2^(1/2)*b)^(-1)",
+        ] {
+            let [first, second] =
+                ["1", "2"].map(|suffix| canonical_scalar(&copy(template, suffix)).unwrap());
+            assert_eq!(aligned(&first, "1"), aligned(&second, "2"), "{template}");
+        }
+    }
+
+    #[test]
+    fn decimal_scalar_ratios_are_kept_without_polynomial_cancellation() {
+        // A finite decimal coupling such as
+        // `1.25*ee` leaves a floating-point factor in the scalar quotient. Polynomial
+        // cancellation over the complex rationals cannot convert it, so the quotient is
+        // kept as it is instead of aborting the comparison.
         let model = model();
-        let scalars = scalar_names(&model);
-        let sectors = |samples: [[&str; 2]; 2]| PreparedNumerator {
+        let numerator = |samples: &[&str]| PreparedNumerator {
             exact: SymbolicTensor::infer(Atom::one()).unwrap(),
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: samples
-                .map(|[first, second]| {
-                    SymbolicTensor::infer(two_color_sectors(first, second)).unwrap()
-                })
-                .to_vec(),
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect(),
         };
-        let master = sectors([["3", "5"], ["2", "-7"]]);
-        let ratio = |candidate: [[&str; 2]; 2], mode| {
-            compare(
-                &sectors(candidate),
-                &master,
-                mode,
-                &GraphGroupingOptions::default(),
-                &scalars,
-            )
-            .unwrap()
-        };
-        let scaled = [["-21/2", "-35/2"], ["-7", "49/2"]];
-        assert_eq!(
-            ratio(scaled, ComparisonMode::UpToScalar),
-            Some(test_atom("-7/2"))
-        );
-        for mode in [ComparisonMode::UpToSign, ComparisonMode::UpToScalarLegacy] {
-            assert_eq!(ratio(scaled, mode), None);
-        }
-        assert_eq!(
-            ratio(
-                [["3*M", "5*M"], ["2*M", "-7*M"]],
-                ComparisonMode::UpToScalar
-            ),
-            Some(test_atom("M"))
-        );
-        for unrelated in [
-            // Proportional in one sector only.
-            [["-21/2", "-35/2"], ["-7", "21"]],
-            [["-21/2", "-17"], ["-7", "49/2"]],
-            // Proportional at each sample, with different ratios.
-            [["-21/2", "-35/2"], ["7", "-49/2"]],
-            // Zero in one sector of the master's support.
-            [["-21/2", "0"], ["-7", "49/2"]],
-        ] {
-            assert_eq!(ratio(unrelated, ComparisonMode::UpToScalar), None);
-        }
-        // A sector absent from the master.
-        let master = SymbolicTensor::infer(two_color_sectors("3", "0")).unwrap();
-        assert_eq!(
-            sector_ratio(
-                &SymbolicTensor::infer(two_color_sectors("6", "1")).unwrap(),
-                &master,
-                &scalars,
-            )
-            .unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn sector_ratio_proves_residuals_exactly_and_refuses_floats() {
-        let scalars = scalar_names(&model());
-        let sample = |first: &str, second: &str| {
-            SymbolicTensor::infer(two_color_sectors(first, second)).unwrap()
-        };
-        // Cross-multiplying normalization gives both coefficients the form
-        // (M+1.25)/M; their ratios to 1 differ (21/16 and 13/8 at M = 2).
-        let floats = sample("1+1.25/M^2", "1+1.25/M");
-        assert_eq!(
-            sector_ratio(&floats, &sample("1", "1"), &scalars).unwrap(),
-            None
-        );
-        let prepared = |sample: SymbolicTensor<PartialStructure>| PreparedNumerator {
-            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
-            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
-            samples: vec![sample.clone(), sample],
-        };
-        for mode in [ComparisonMode::UpToScalar, ComparisonMode::UpToScalarLegacy] {
-            assert_eq!(
-                compare(
-                    &prepared(floats.clone()),
-                    &prepared(sample("1", "1")),
-                    mode,
-                    &GraphGroupingOptions::default(),
-                    &scalars,
-                )
-                .unwrap(),
-                None
-            );
-        }
-        // Exact rational coefficients: the ratio 1 + 5/(4 M^2) is proved.
-        assert_eq!(
-            sector_ratio(
-                &sample("1+5/4/M^2", "1+5/4/M^2"),
-                &sample("1", "1"),
-                &scalars
-            )
-            .unwrap(),
-            Some(test_atom("1+5/4/M^2").together())
-        );
-        // An exact complex ratio.
-        let complex = Atom::one() + Atom::i();
-        assert_eq!(
-            sector_ratio(
-                &SymbolicTensor::infer(&complex * two_color_sectors("1", "2")).unwrap(),
-                &sample("1", "2"),
-                &scalars
-            )
-            .unwrap(),
-            Some(complex)
-        );
-    }
-
-    #[test]
-    fn sector_ratios_never_meet_rounded_ratios_across_samples() {
-        let scalars = scalar_names(&model());
-        let sample = |first: &str, second: &str| {
-            SymbolicTensor::infer(two_color_sectors(first, second)).unwrap()
-        };
-        // Only the input guard stops a float that rounds the residual to zero:
-        // the candidate's 1/3*1.25 is the float product, so the residual
-        // 1/3*1.25 - 1/3*1.25 evaluates to zero although 5/12 is not stored.
-        assert_eq!(
-            sector_ratio(&sample("1/3", "1/3*1.25"), &sample("1", "1.25"), &scalars).unwrap(),
-            None
-        );
-        // The sector proof gives 5/(4M) at the first sample and the quotient a
-        // float 1.25/M^2 at the second: 5/8 and 5/16 at M = 2. Comparing them
-        // after `together` would accept; a non-exact sample keeps the legacy
-        // certificates, which refuse the first sample.
-        let prepared = |samples: [SymbolicTensor<PartialStructure>; 2]| PreparedNumerator {
-            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
-            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
-            samples: samples.to_vec(),
-        };
-        let master = prepared([sample("3", "5"), sample("1", "0")]);
-        let ratio = |candidate: &PreparedNumerator, mode| {
-            compare(
-                candidate,
-                &master,
-                mode,
-                &GraphGroupingOptions::default(),
-                &scalars,
-            )
-            .unwrap()
-        };
-        let floats = prepared([sample("15/(4*M)", "25/(4*M)"), sample("1.25/M^2", "0")]);
-        for mode in [ComparisonMode::UpToScalar, ComparisonMode::UpToScalarLegacy] {
-            assert_eq!(ratio(&floats, mode), None);
-        }
-        // The exact counterpart is related, with one ratio at both samples.
-        let exact = prepared([sample("15/(4*M)", "25/(4*M)"), sample("5/(4*M)", "0")]);
-        assert_eq!(
-            ratio(&exact, ComparisonMode::UpToScalar),
-            Some(test_atom("5/(4*M)").together())
-        );
-    }
-
-    #[test]
-    fn sector_ratio_handles_zero_sectors_masters_and_ratios() {
-        let scalars = scalar_names(&model());
-        let sample = |first: &str, second: &str| {
-            SymbolicTensor::infer(two_color_sectors(first, second)).unwrap()
-        };
-        let ratio = |candidate, master| sector_ratio(&candidate, &master, &scalars).unwrap();
-        // A sector absent from both samples imposes nothing.
-        assert_eq!(
-            ratio(sample("0", "6"), sample("0", "2")),
-            Some(test_atom("3"))
-        );
-        // Absent from the master only: no rescaling.
-        assert_eq!(ratio(sample("1", "6"), sample("0", "2")), None);
-        // A zero candidate gives the zero ratio, which is refused.
-        assert_eq!(ratio(sample("0", "0"), sample("0", "2")), None);
-        // A zero master gives no ratio.
-        assert_eq!(ratio(sample("1", "6"), sample("0", "0")), None);
+        let ratio = compare(
+            &numerator(&["1.25*M*N", "2.5*M*N"]),
+            &numerator(&["M", "2*M"]),
+            ComparisonMode::UpToScalar,
+            &GraphGroupingOptions::default(),
+            &scalar_names(&model),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ratio, test_atom("1.25*N"));
+        // Rational quotients are still reduced.
+        let ratio = compare(
+            &numerator(&["5/4*(M^2-N^2)", "5/2*(M^2-N^2)"]),
+            &numerator(&["M-N", "2*(M-N)"]),
+            ComparisonMode::UpToScalar,
+            &GraphGroupingOptions::default(),
+            &scalar_names(&model),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ratio, test_atom("5/4*(M+N)"));
     }
 
     #[test]
@@ -5415,15 +10554,20 @@ mod tests {
                 vec![
                     diagram(&model, "g0", "x", 25, 25),
                     diagram(&model, "g1", &format!("{}*x", nc.to_plain_string()), 25, 25),
-                ],
+                ]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
                 &model,
-                &NumeratorGrouping::UpToScalar(GraphGroupingOptions {
+                &Grouping::UpToScalar(GraphGroupingOptions {
                     fully_numerical_substitution: concrete,
                     number_of_numerical_samples: 0,
                     ..exact_options()
                 }),
                 false,
-                &GenerationOptions::default(),
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
             )
             .unwrap();
             assert_eq!(grouped.groups.len(), 1);
@@ -5432,7 +10576,7 @@ mod tests {
                 if concrete { Atom::num(3) } else { nc.clone() }
             );
             assert_eq!(
-                grouped.diagrams[0].numerator().expression(),
+                grouped.diagrams[0].numerator().unwrap().expression(),
                 &test_atom("x")
             );
         }
@@ -5442,21 +10586,26 @@ mod tests {
     fn canonical_scalar_rescaling_collects_only_numerical_sum_content() {
         let model = Arc::new(model());
         let master = diagram(&model, "master", "(M+N)^7*(1i/9*x-1i/9*y)", 25, 25);
-        let source = master.numerator().clone();
+        let source = master.numerator().unwrap().clone();
         let grouped = group_diagrams(
-            vec![master, diagram(&model, "member", "(M+N)^7*(y-x)", 25, 25)],
+            vec![master, diagram(&model, "member", "(M+N)^7*(y-x)", 25, 25)]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
             &model,
-            &NumeratorGrouping::UpToScalar(GraphGroupingOptions {
+            &Grouping::UpToScalar(GraphGroupingOptions {
                 number_of_numerical_samples: 0,
                 ..exact_options()
             }),
             false,
-            &GenerationOptions::default(),
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 1);
         assert_eq!(grouped.groups[0].members[1].ratio, 9 * Atom::i());
-        assert_eq!(grouped.diagrams[0].numerator(), &source);
+        assert_eq!(grouped.diagrams[0].numerator().unwrap(), &source);
     }
 
     #[test]
@@ -5479,10 +10628,18 @@ mod tests {
                         sample
                     )
                     .unwrap(),
-                    3 * &spectator
+                    canonical_scalar(&(3 * &spectator)).unwrap()
                 );
             }
             assert!(source.contains(&spectator));
+            // A colorless sector beside the closed color loop: both contract to numbers, so the
+            // sample is the canonical form of their sum, not a sum of canonical forms.
+            let sectors = &source + test_atom("M^7-(M-N)^7");
+            assert_eq!(
+                evaluate_tensor_sample(&sectors, &diagram, &GraphGroupingOptions::default(), 0)
+                    .unwrap(),
+                canonical_scalar(&(3 * &spectator + test_atom("M^7-(M-N)^7"))).unwrap()
+            );
         }
     }
 
@@ -5558,15 +10715,20 @@ mod tests {
                         25,
                         25,
                     ),
-                ],
+                ]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
                 &model,
-                &NumeratorGrouping::UpToScalar(GraphGroupingOptions {
+                &Grouping::UpToScalar(GraphGroupingOptions {
                     fully_numerical_substitution: concrete,
                     number_of_numerical_samples: 0,
                     ..exact_options()
                 }),
                 false,
-                &GenerationOptions::default(),
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
             )
             .unwrap();
             assert_eq!(grouped.groups.len(), 1);
@@ -5603,6 +10765,72 @@ mod tests {
     }
 
     #[test]
+    fn concrete_colour_ratios_that_vanish_keep_the_member_apart() {
+        // A representation dimension decoded only at the
+        // quotient gives the member `Nc^2 - 9` times `x` against the master `Nc * x` the exact
+        // ratio (Nc^2 - 9)/Nc. With concrete colour that ratio becomes 0 at Nc = 3, and the
+        // member is not grouped as zero times its master. Without samples, admission cannot
+        // see that the member vanishes, so only the concrete ratio check keeps it apart.
+        let model = Arc::new(model());
+        let nc = Atom::var(CS.nc);
+        let dimension = nc.clone().pow(2) - Atom::num(9);
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let representation = cooking
+            .try_cook(ColorAdjoint {}.to_symbolic([dimension.clone()]).as_view())
+            .unwrap();
+        let encoded_dimension = representation
+            .as_fun_view()
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_ne!(encoded_dimension, dimension);
+        for concrete in [false, true] {
+            let grouped = group_diagrams(
+                vec![
+                    diagram(
+                        &model,
+                        "master",
+                        &format!("{}*x", nc.to_canonical_string()),
+                        25,
+                        25,
+                    ),
+                    diagram(
+                        &model,
+                        "member",
+                        &format!("{}*x", encoded_dimension.to_canonical_string()),
+                        25,
+                        25,
+                    ),
+                ]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+                &model,
+                &Grouping::UpToScalar(GraphGroupingOptions {
+                    fully_numerical_substitution: concrete,
+                    number_of_numerical_samples: 0,
+                    ..exact_options()
+                }),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert_eq!(
+                grouped.groups.len(),
+                if concrete { 2 } else { 1 },
+                "concrete: {concrete}"
+            );
+        }
+    }
+
+    #[test]
     fn topology_uses_internal_mass_and_spin_but_exact_external_species() {
         let model = Arc::new(model());
         let diagrams = vec![
@@ -5612,11 +10840,17 @@ mod tests {
             diagram(&model, "g3", "1", 25, 35),
         ];
         let grouped = group_diagrams(
-            diagrams.clone(),
+            diagrams
+                .clone()
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
             &model,
-            &NumeratorGrouping::Identical(exact_options()),
+            &Grouping::Identical(exact_options()),
             false,
-            &GenerationOptions::default(),
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         assert_eq!(
@@ -5639,741 +10873,16 @@ mod tests {
             ..exact_options()
         };
         let grouped = group_diagrams(
-            diagrams,
+            diagrams.into_iter().map(DiagramPair::Shared).collect(),
             &model,
-            &NumeratorGrouping::Identical(exact_species),
+            &Grouping::Identical(exact_species),
             false,
-            &GenerationOptions::default(),
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 4);
-    }
-
-    #[test]
-    fn distinct_cut_inventories_keep_their_own_groups() {
-        // Bookkeeping only: both diagrams have numerator one and identical
-        // propagators, but each keeps a cut through a different single line. The
-        // group weight multiplies every cut of the representative, so one group
-        // would carry both cuts with weight two. Production cut filtering discards
-        // one-line cuts; the physics witness is the two-particle cut pair of
-        // `numerator_matches_require_the_same_physical_cut_inventory`.
-        let model = Arc::new(model());
-        let diagrams = vec![cut_diagram(&model, false), cut_diagram(&model, true)];
-        let grouped = group_diagrams(
-            diagrams.clone(),
-            &model,
-            &NumeratorGrouping::Identical(exact_options()),
-            false,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-
-        assert_eq!(grouped.groups.len(), 2);
-        assert_eq!(grouped.diagrams.len(), 2);
-        for ((source, output), group) in diagrams.iter().zip(&grouped.diagrams).zip(&grouped.groups)
-        {
-            output.validate().unwrap();
-            assert_eq!(group.members.len(), 1);
-            assert_eq!(output.cuts(), source.cuts());
-        }
-    }
-
-    #[test]
-    fn distinct_spectator_inventories_keep_their_own_groups() {
-        // Selection provenance: a merged selection-only representative would be
-        // selected by a spectator cut that one of its sources never had.
-        let model = Arc::new(model());
-        let diagrams = vec![spectator_diagram(&model, 1), spectator_diagram(&model, 2)];
-        assert_ne!(diagrams[0].spectator_cuts(), diagrams[1].spectator_cuts());
-        let grouped = group_diagrams(
-            diagrams.clone(),
-            &model,
-            &NumeratorGrouping::Identical(exact_options()),
-            false,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-
-        assert_eq!(grouped.groups.len(), 2);
-        for ((source, output), group) in diagrams.iter().zip(&grouped.diagrams).zip(&grouped.groups)
-        {
-            output.validate().unwrap();
-            assert!(output.is_selection_only());
-            assert_eq!(group.members.len(), 1);
-            assert_eq!(output.spectator_cuts(), source.spectator_cuts());
-        }
-    }
-
-    #[test]
-    fn grouped_partitions_are_remapped_from_permuted_member_ids() {
-        let model = Arc::new(model());
-        let master = partitioned_diagram(&model, "master", false, false);
-        let member = partitioned_diagram(&model, "member", true, false);
-        assert_ne!(
-            master.cuts()[0].left.half_edges,
-            member.cuts()[0].left.half_edges,
-            "the regression requires different stable half-edge frames"
-        );
-        let expected_cuts = master.cuts().to_vec();
-        let expected_candidates = master.topology_threshold_candidates().to_vec();
-
-        let grouped = group_diagrams(
-            vec![master, member],
-            &model,
-            &NumeratorGrouping::Identical(exact_options()),
-            false,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-
-        assert_eq!(grouped.groups.len(), 1);
-        assert_eq!(grouped.groups[0].members.len(), 2);
-        assert_eq!(grouped.diagrams[0].cuts(), expected_cuts);
-        assert_eq!(
-            grouped.diagrams[0].topology_threshold_candidates(),
-            expected_candidates
-        );
-        grouped.diagrams[0].validate().unwrap();
-    }
-
-    #[test]
-    fn globally_swapped_cut_fixtures_keep_their_own_inventories() {
-        let model = Arc::new(model());
-        let options = exact_options();
-        for sources in [
-            [
-                partitioned_diagram(&model, "master", false, false),
-                partitioned_diagram(&model, "member", true, true),
-            ],
-            [
-                spectator_partitioned_diagram(&model, "master", false, false),
-                spectator_partitioned_diagram(&model, "member", true, true),
-            ],
-        ] {
-            let grouped = group_diagrams(
-                sources.to_vec(),
-                &model,
-                &NumeratorGrouping::Identical(options.clone()),
-                true,
-                &GenerationOptions::default(),
-            )
-            .unwrap();
-            assert_eq!(grouped.groups.len(), 2);
-            assert_eq!(grouped.diagrams.len(), 2);
-            for (index, ((source, output), group)) in sources
-                .iter()
-                .zip(&grouped.diagrams)
-                .zip(&grouped.groups)
-                .enumerate()
-            {
-                output.validate().unwrap();
-                assert_eq!(output.cuts(), source.cuts());
-                assert_eq!(output.spectator_cuts(), source.spectator_cuts());
-                assert_eq!(
-                    output.topology_threshold_candidates(),
-                    source.topology_threshold_candidates()
-                );
-                assert_eq!(output.overall_factor(), source.overall_factor());
-                assert_eq!(group.members.len(), 1);
-                assert_eq!(group.members[0].source_diagram, index);
-                assert_eq!(group.members[0].ratio, Atom::one());
-            }
-        }
-    }
-
-    #[test]
-    fn cut_and_threshold_partitions_transport_through_the_global_swap() {
-        let model = Arc::new(model());
-        let options = exact_options();
-        let master = partitioned_diagram(&model, "master", false, false);
-        let member = partitioned_diagram(&model, "member", true, true);
-        let master_frame = canonical_topology(&master, &model, &options, true).unwrap();
-        let member_frame = canonical_topology(&member, &model, &options, true).unwrap();
-        assert_eq!(member_frame.key, master_frame.key);
-        assert_ne!(
-            member_frame.left_right_swapped,
-            master_frame.left_right_swapped
-        );
-
-        let transport = |left: &[DiagramHalfEdge], right: &[DiagramHalfEdge]| {
-            remap_partitions(&member, &member_frame, &master, &master_frame, left, right).unwrap()
-        };
-        let cuts = member
-            .cuts()
-            .iter()
-            .map(|cut| transport(&cut.left.half_edges, &cut.right.half_edges))
-            .collect();
-        let thresholds = member
-            .topology_threshold_candidates()
-            .iter()
-            .map(|candidate| transport(&candidate.left, &candidate.right))
-            .collect();
-        let transported = master
-            .clone()
-            .with_cut_partitions(cuts)
-            .unwrap()
-            .with_topology_threshold_partitions(thresholds)
-            .unwrap();
-        transported.validate().unwrap();
-        assert_eq!(transported.cuts(), master.cuts());
-        assert_eq!(
-            transported.topology_threshold_candidates(),
-            master.topology_threshold_candidates()
-        );
-    }
-
-    #[test]
-    fn spectator_cuts_transport_through_permuted_ids_and_the_global_swap() {
-        let model = Arc::new(model());
-        let options = exact_options();
-        let master = spectator_partitioned_diagram(&model, "master", false, false);
-        let plain = spectator_partitioned_diagram(&model, "member", true, false);
-        let grouped = group_diagrams(
-            vec![master.clone(), plain],
-            &model,
-            &NumeratorGrouping::Identical(options.clone()),
-            false,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(grouped.groups.len(), 1);
-        assert_eq!(grouped.groups[0].members.len(), 2);
-        grouped.diagrams[0].validate().unwrap();
-        assert_eq!(
-            grouped.diagrams[0].spectator_cuts(),
-            master.spectator_cuts()
-        );
-
-        let member = spectator_partitioned_diagram(&model, "member", true, true);
-        let master_frame = canonical_topology(&master, &model, &options, true).unwrap();
-        let member_frame = canonical_topology(&member, &model, &options, true).unwrap();
-        assert_eq!(member_frame.key, master_frame.key);
-        assert_ne!(
-            member_frame.left_right_swapped,
-            master_frame.left_right_swapped
-        );
-
-        let [member_cut] = member.spectator_cuts() else {
-            panic!("the mirrored fixture must have one spectator cut");
-        };
-        let transported =
-            remap_spectator_cut(&member, &member_frame, &master, &master_frame, member_cut)
-                .unwrap();
-        let transported = master
-            .clone()
-            .with_spectator_cuts(vec![transported])
-            .unwrap();
-        transported.validate().unwrap();
-        assert_eq!(transported.spectator_cuts(), master.spectator_cuts());
-
-        // An asymmetric inventory makes an omitted spectator-side swap observable.
-        let mut one_sided = member_cut.clone();
-        one_sided.right_spectators.clear();
-        let swapped =
-            remap_spectator_cut(&member, &member_frame, &master, &master_frame, &one_sided)
-                .unwrap();
-        assert!(swapped.left_spectators.is_empty());
-        assert_eq!(swapped.right_spectators, [0]);
-    }
-
-    #[test]
-    fn only_one_global_left_right_swap_is_in_the_grouping_orbit() {
-        let model = Arc::new(model());
-        let identity = left_right_diagram(&model, LeftRightAttachment::Identity);
-        let global = left_right_diagram(&model, LeftRightAttachment::GlobalSwap);
-        let partial = left_right_diagram(&model, LeftRightAttachment::PartialSwap);
-
-        let grouped = group_diagrams(
-            vec![identity.clone(), global],
-            &model,
-            &NumeratorGrouping::Identical(exact_options()),
-            true,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(grouped.groups.len(), 1);
-        assert_eq!(grouped.groups[0].members.len(), 2);
-
-        let grouped = group_diagrams(
-            vec![identity, partial],
-            &model,
-            &NumeratorGrouping::Identical(exact_options()),
-            true,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(grouped.groups.len(), 2);
-    }
-
-    #[test]
-    fn removes_only_proven_zero_numerators_and_preserves_source_ids() {
-        let model = Arc::new(model());
-        let grouped = group_diagrams(
-            vec![
-                diagram(&model, "g0", "x-x", 25, 25),
-                diagram(&model, "g1", "1", 25, 25),
-            ],
-            &model,
-            &NumeratorGrouping::None,
-            false,
-            &GenerationOptions::default().filter_zero_color(true),
-        )
-        .unwrap();
-        assert_eq!(grouped.zero_numerator_count, 1);
-        assert_eq!(grouped.diagrams.len(), 1);
-        assert_eq!(grouped.groups[0].members[0].diagram, 0);
-        assert_eq!(grouped.groups[0].members[0].source_diagram, 1);
-        assert_eq!(grouped.diagrams[0].name(), "g1");
-    }
-
-    #[test]
-    fn cancelling_weighted_groups_preserve_surviving_source_identity() {
-        let model = Arc::new(model());
-        let survivor = diagram(&model, "survivor", "(x+y)^7", 45, 25);
-        let numerator = survivor.numerator().clone();
-        let grouped = group_diagrams(
-            vec![
-                diagram(&model, "half", "x+y", 25, 25).with_overall_factor(Atom::num((1, 2))),
-                diagram(&model, "minus_quarter", "2*x+2*y", 25, 25)
-                    .with_overall_factor(Atom::num((-1, 4))),
-                survivor,
-            ],
-            &model,
-            &NumeratorGrouping::UpToScalar(exact_options()),
-            false,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(grouped.zero_numerator_count, 0);
-        assert_eq!(grouped.groups.len(), 1);
-        assert_eq!(grouped.diagrams.len(), 1);
-        assert_eq!(grouped.diagrams[0].name(), "survivor");
-        assert_eq!(grouped.diagrams[0].numerator(), &numerator);
-        assert_eq!(grouped.groups[0].master, 0);
-        assert_eq!(grouped.groups[0].members[0].diagram, 0);
-        assert_eq!(grouped.groups[0].members[0].source_diagram, 2);
-    }
-
-    #[test]
-    fn grouped_scalar_weights_cancel_after_rational_rescaling() {
-        let model = Arc::new(model());
-        // The independently checked FullSM two-loop GL51--56 scalar class.
-        // Its normalization vanishes only after combining rational weights.
-        let ratio = test_atom(
-            "(-5/3*UFO::cw^(-1)*UFO::sw+UFO::cw*UFO::sw^(-1))^(-1)*1/3*UFO::cw*UFO::sw^(-1)
-            +(-5/3*UFO::cw^(-1)*UFO::sw+UFO::cw*UFO::sw^(-1))^(-1)*1/3*UFO::cw^(-1)*UFO::sw",
-        );
-        let opposite = test_atom(
-            "(-5/3*UFO::cw^(-1)*UFO::sw+UFO::cw*UFO::sw^(-1))^(-1)*-1*UFO::cw*UFO::sw^(-1)
-            +(-5/3*UFO::cw^(-1)*UFO::sw+UFO::cw*UFO::sw^(-1))^(-1)*1/3*UFO::cw^(-1)*UFO::sw",
-        );
-        let cancelling_classes = [
-            vec![
-                Atom::one(),
-                ratio.clone(),
-                ratio.clone(),
-                ratio,
-                opposite.clone(),
-                opposite,
-            ],
-            // The charged-ghost/G0 tadpole normalization in the same model.
-            vec![Atom::one(), test_atom("-(1/2)^(1/2)*2^(1/2)")],
-        ];
-        for (weights, scale) in cancelling_classes.iter().flat_map(|weights| {
-            [Atom::one(), test_atom("UFO::ee^2/UFO::G^2")]
-                .into_iter()
-                .map(move |scale| (weights, scale))
-        }) {
-            for residual in [Atom::Zero, Atom::num((-1, 2))] {
-                let diagrams = weights
-                    .iter()
-                    .chain([&residual])
-                    .enumerate()
-                    .map(|(index, weight)| {
-                        diagram(&model, &format!("g{index}"), "(x+y)^7", 25, 25)
-                            .with_overall_factor(weight * &scale)
-                    })
-                    .collect();
-                let grouped = group_diagrams(
-                    diagrams,
-                    &model,
-                    &NumeratorGrouping::UpToScalar(exact_options()),
-                    false,
-                    &GenerationOptions::default(),
-                )
-                .unwrap();
-                if residual.is_zero() {
-                    assert!(grouped.diagrams.is_empty());
-                    assert!(grouped.groups.is_empty());
-                } else {
-                    assert_eq!(grouped.diagrams.len(), 1);
-                    assert_eq!(
-                        grouped.diagrams[0].numerator().expression(),
-                        &test_atom("(x+y)^7")
-                    );
-                    assert!(
-                        expressions::evaluate_overall_factor(
-                            grouped.diagrams[0].overall_factor().as_view()
-                        )
-                        .check_equal_with(
-                            &residual * &scale,
-                            &symbolica::atom::ZeroTestSettings::default()
-                                .finite_field_samples(0)
-                                .numerical_samples(0)
-                                .exact_fallback(true),
-                        )
-                        .is_true()
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn completed_samples_can_certify_a_factorized_scalar_zero() {
-        let model = Arc::new(model());
-        let grouped = group_diagrams(
-            vec![
-                diagram(&model, "zero", "(M+N)^2-M^2-2*M*N-N^2", 25, 25),
-                diagram(&model, "survivor", "(M+N)^7", 45, 25),
-            ],
-            &model,
-            &NumeratorGrouping::UpToScalar(GraphGroupingOptions {
-                check_canonical_numerator: false,
-                number_of_numerical_samples: 2,
-                ..GraphGroupingOptions::default()
-            }),
-            false,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(grouped.zero_numerator_count, 1);
-        assert_eq!(grouped.diagrams.len(), 1);
-        assert_eq!(grouped.diagrams[0].name(), "survivor");
-        assert_eq!(
-            grouped.diagrams[0].numerator().expression(),
-            &test_atom("(M+N)^7")
-        );
-        assert_eq!(grouped.groups[0].members[0].source_diagram, 1);
-    }
-
-    #[test]
-    fn unproved_distributive_zero_numerators_remain_factorized_and_retained() {
-        let model = Arc::new(model());
-        let input = diagram(&model, "unproved-zero", "(x+y)^2-x^2-2*x*y-y^2", 25, 25);
-        let numerator = input.numerator().clone();
-        assert!(!numerator.is_zero());
-        let grouped = group_diagrams(
-            vec![input],
-            &model,
-            &NumeratorGrouping::None,
-            false,
-            &GenerationOptions::default().filter_zero_color(true),
-        )
-        .unwrap();
-        assert_eq!(grouped.zero_numerator_count, 0);
-        assert_eq!(grouped.diagrams.len(), 1);
-        assert_eq!(grouped.diagrams[0].numerator(), &numerator);
-        assert_eq!(grouped.groups[0].members[0].source_diagram, 0);
-    }
-
-    #[test]
-    fn zero_projectors_are_removed_before_grouping() {
-        let model = Arc::new(model());
-        let grouped = group_diagrams(
-            vec![diagram_with_projector(&model, "zero", "1", "0", 25, 25)],
-            &model,
-            &NumeratorGrouping::None,
-            false,
-            &GenerationOptions::default().filter_zero_color(true),
-        )
-        .unwrap();
-
-        assert_eq!(grouped.zero_numerator_count, 1);
-        assert!(grouped.diagrams.is_empty());
-        assert!(grouped.groups.is_empty());
-    }
-
-    #[test]
-    fn coupling_definitions_are_applied_before_zero_detection() {
-        let model = Arc::new(model());
-        let grouped = group_diagrams(
-            vec![diagram(&model, "coupling-zero", "UFO::GC-1", 25, 25)],
-            &model,
-            &NumeratorGrouping::None,
-            false,
-            &GenerationOptions::default().filter_zero_color(true),
-        )
-        .unwrap();
-
-        assert_eq!(grouped.zero_numerator_count, 1);
-        assert!(grouped.diagrams.is_empty());
-    }
-
-    #[test]
-    fn zero_detection_reduces_color_and_preserves_factorized_survivors() {
-        let model = Arc::new(model());
-        let [a, b, c, d, e] =
-            [1, 2, 3, 4, 5].map(|index| ColorAdjoint {}.new_rep(8).to_symbolic([Atom::num(index)]));
-        let bubble = idenso::color_f!(&a, &b, &c) * idenso::color_f!(&a, &b, &d);
-        let zero = &bubble * idenso::color_f!(&c, &d, &e);
-        assert!(!zero.is_zero());
-        let spectator = test_atom("(x+y)^30");
-        let inputs = vec![
-            diagram_with_atoms(&model, "color-zero", zero * &spectator, Atom::one(), 25, 25),
-            diagram_with_atoms(&model, "nonzero", bubble * &spectator, Atom::one(), 25, 25),
-            diagram(&model, "unproved", "(x+y)^2-x^2-2*x*y-y^2", 25, 25),
-        ];
-        let expected = inputs[1..]
-            .iter()
-            .map(|diagram| diagram.numerator().clone())
-            .collect::<Vec<_>>();
-        let unfiltered = group_diagrams(
-            inputs.clone(),
-            &model,
-            &NumeratorGrouping::None,
-            false,
-            &GenerationOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(unfiltered.zero_numerator_count, 0);
-        assert_eq!(unfiltered.diagrams.len(), inputs.len());
-        for (original, retained) in inputs.iter().zip(&unfiltered.diagrams) {
-            assert_eq!(original.to_json().unwrap(), retained.to_json().unwrap());
-        }
-        let grouped = group_diagrams(
-            inputs,
-            &model,
-            &NumeratorGrouping::None,
-            false,
-            &GenerationOptions::default().filter_zero_color(true),
-        )
-        .unwrap();
-        assert_eq!(grouped.zero_numerator_count, 1);
-        assert_eq!(
-            grouped
-                .diagrams
-                .iter()
-                .map(|diagram| diagram.numerator().clone())
-                .collect::<Vec<_>>(),
-            expected
-        );
-        assert_eq!(
-            grouped
-                .groups
-                .iter()
-                .map(|group| group.members[0].source_diagram)
-                .collect::<Vec<_>>(),
-            vec![1, 2]
-        );
-    }
-
-    #[test]
-    fn zero_detection_combines_reduced_color_coefficients_and_tensor_powers() {
-        let model = Arc::new(model());
-        let [a, b, c, d] =
-            [1, 2, 3, 4].map(|index| ColorAdjoint {}.new_rep(8).to_symbolic([Atom::num(index)]));
-        let bubble = idenso::color_f!(&a, &b, &c) * idenso::color_f!(&a, &b, &d);
-        let metric = function!(spenso::network::library::symbolic::ETS.metric, &c, &d);
-        let lorentz = Minkowski {}.new_rep(4);
-        let lorentz_metric = function!(
-            spenso::network::library::symbolic::ETS.metric,
-            lorentz.to_symbolic([Atom::num(1)]),
-            lorentz.to_symbolic([Atom::num(2)])
-        );
-        let spectator = test_atom("(x+y)^30") * &lorentz_metric;
-        // These zeros need actual color identities, beyond odd graph symmetries.
-        // Different Lorentz coefficients of one color structure must combine
-        // after reduction, while repeated color tensors must not be skipped.
-        let mixed = &bubble * &spectator - Atom::num(3) * &metric * &spectator;
-        // The coefficient sum and its individual terms receive different
-        // aliases. Recollection must still expose their cancellation when the
-        // definitions are resolved after the color rewrite.
-        let other = test_atom("(u+v)^30") * lorentz_metric;
-        let aliased =
-            &bubble / Atom::num(3) * (&spectator + &other) - &metric * &spectator - &metric * other;
-        let power = idenso::color_f!(&a, &b, &c).pow(Atom::num(2)) - Atom::num(24);
-        let nonzero = &bubble * &spectator - Atom::num(2) * &metric * &spectator;
-        let inputs = vec![
-            diagram_with_atoms(&model, "mixed-zero", mixed, Atom::one(), 25, 25),
-            diagram_with_atoms(&model, "power-zero", power, Atom::one(), 25, 25),
-            diagram_with_atoms(&model, "alias-zero", aliased, Atom::one(), 25, 25),
-            diagram_with_atoms(&model, "nonzero", nonzero.clone(), Atom::one(), 25, 25),
-        ];
-        let grouped = group_diagrams(
-            inputs,
-            &model,
-            &NumeratorGrouping::None,
-            false,
-            &GenerationOptions::default().filter_zero_color(true),
-        )
-        .unwrap();
-        assert_eq!(grouped.zero_numerator_count, 3);
-        assert_eq!(grouped.diagrams.len(), 1);
-        assert_eq!(grouped.diagrams[0].numerator().expression(), &nonzero);
-        assert_eq!(grouped.groups[0].members[0].source_diagram, 3);
-    }
-
-    #[test]
-    fn zero_detection_does_not_depend_on_index_labels() {
-        let model = Arc::new(model());
-        // Index payloads are cooked to symbols in the order a process first
-        // meets them; for generated half-edge labels that order changes from
-        // process to process. Relabelling the dummies of a color zero must not
-        // change its proof, also beside an indexed momentum spectator. Each
-        // copy uses fresh labels, cooked in its own term order.
-        let numerator = |labels: [i64; 6]| {
-            let index = |label: i64| function!(symbol!("feynkit_grouping_test::label"), label);
-            let [a, b, c, d, e] = [0, 1, 2, 3, 4].map(|position| {
-                ColorAdjoint {}
-                    .new_rep(8)
-                    .to_symbolic([index(labels[position])])
-            });
-            let lorentz = Minkowski {}.new_rep(4).to_symbolic([index(labels[5])]);
-            let momentum = |edge: i64| {
-                FunctionBuilder::new(crate::momentum_symbol())
-                    .add_arg(edge)
-                    .add_arg(&lorentz)
-                    .finish()
-            };
-            idenso::color_f!(&a, &b, &c)
-                * idenso::color_f!(&a, &b, &d)
-                * idenso::color_f!(&c, &d, &e)
-                * momentum(0)
-                * momentum(2)
-        };
-        let inputs = (0..6)
-            .flat_map(|shift| [(shift, false), (shift, true)])
-            .map(|(shift, reversed)| {
-                // Rotations and reflections of one label order.
-                let offset = 1000 + 10 * (2 * shift + i64::from(reversed));
-                let labels = [0, 1, 2, 3, 4, 5].map(|position| {
-                    let position = (position + shift) % 6;
-                    offset + if reversed { 5 - position } else { position }
-                });
-                diagram_with_atoms(
-                    &model,
-                    &format!("relabelled-{shift}-{reversed}"),
-                    numerator(labels),
-                    Atom::one(),
-                    25,
-                    25,
-                )
-            })
-            .collect::<Vec<_>>();
-        let grouped = group_diagrams(
-            inputs,
-            &model,
-            &NumeratorGrouping::None,
-            false,
-            &GenerationOptions::default().filter_zero_color(true),
-        )
-        .unwrap();
-        assert_eq!(
-            grouped
-                .diagrams
-                .iter()
-                .map(|diagram| diagram.name())
-                .collect::<Vec<_>>(),
-            Vec::<&str>::new()
-        );
-        assert_eq!(grouped.zero_numerator_count, 12);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn parallel_zero_detection_preserves_input_order_and_progress() {
-        let model = Arc::new(model());
-        let inputs = (0..32)
-            .map(|index| {
-                diagram(
-                    &model,
-                    &format!("g{index}"),
-                    if index % 3 == 0 { "0" } else { "(x+y)^30" },
-                    25,
-                    25,
-                )
-            })
-            .collect::<Vec<_>>();
-        let expected_sources = (0..32).filter(|index| index % 3 != 0).collect::<Vec<_>>();
-        for threads in [1, 4] {
-            let updates = Arc::new(Mutex::new(Vec::new()));
-            let captured = updates.clone();
-            let options = GenerationOptions::default()
-                .filter_zero_color(true)
-                .progress(move |snapshot| {
-                    captured.lock().unwrap().push(snapshot);
-                    crate::GenerationControl::Continue
-                });
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            let grouped = pool
-                .install(|| {
-                    group_diagrams(
-                        inputs.clone(),
-                        &model,
-                        &NumeratorGrouping::None,
-                        false,
-                        &options,
-                    )
-                })
-                .unwrap();
-            assert_eq!(grouped.zero_numerator_count, 11);
-            assert_eq!(
-                grouped
-                    .groups
-                    .iter()
-                    .map(|group| group.members[0].source_diagram)
-                    .collect::<Vec<_>>(),
-                expected_sources
-            );
-            for (diagram, &source) in grouped.diagrams.iter().zip(&expected_sources) {
-                assert_eq!(diagram.name(), inputs[source].name());
-                assert_eq!(diagram.numerator(), inputs[source].numerator());
-            }
-            assert_eq!(
-                updates
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .map(|progress| (progress.stage, progress.completed, progress.total))
-                    .collect::<Vec<_>>(),
-                (0..=32)
-                    .map(|count| ("filter_zero_color", count, Some(32)))
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
-
-    #[test]
-    fn neutral_vector_forward_numerator_groups_chiral_vertices() {
-        use crate::Process;
-        let mut model =
-            Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
-        model.simplify_zero_values().unwrap();
-        let model = Arc::new(model);
-        let process = Process::new([23_i64], [1_i64, -1]);
-        let options = GenerationOptions::default()
-            .with_loop_count(1, 1)
-            .unwrap()
-            .max_vertices(2)
-            .threads(1);
-        let raw = process
-            .generate_cross_section(Arc::clone(&model), &options)
-            .unwrap();
-        let grouped = process
-            .generate_cross_section(
-                model,
-                &options.numerator_grouping(NumeratorGrouping::UpToScalar(Default::default())),
-            )
-            .unwrap();
-        assert_eq!(raw.diagrams.len(), 1);
-        assert_eq!(grouped.diagrams.len(), 1);
-        assert_eq!(grouped.diagrams[0].numerator(), raw.diagrams[0].numerator());
-        assert_eq!(grouped.diagrams[0].projector(), raw.diagrams[0].projector());
-        assert_eq!(grouped.diagrams[0].cuts(), raw.diagrams[0].cuts());
     }
 
     /// Two bubbles in series, A-B and B-C, sewn by two beam carriers from C to A, or
@@ -6393,7 +10902,7 @@ mod tests {
             builder.add_vertex(DiagramVertex {
                 name: name.to_owned(),
                 interaction: None,
-                numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+                numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
             })
         };
         let (a, b, c) = (vertex("A"), vertex("B"), vertex("C"));
@@ -6459,19 +10968,21 @@ mod tests {
             .with_overall_factor(Atom::one())
     }
 
-    /// The groups of `sources` with sign grouping, as (members, number of cuts) each.
+    /// The groups of `sources`, as (members, number of cuts) each.
     fn group_shapes(
         model: &Arc<Model>,
         sources: Vec<FeynmanDiagram>,
-        grouping: &NumeratorGrouping,
+        grouping: &Grouping,
         symmetrize_left_right: bool,
     ) -> Vec<(usize, usize)> {
         let grouped = group_diagrams(
-            sources,
+            sources.into_iter().map(DiagramPair::Shared).collect(),
             model,
             grouping,
             symmetrize_left_right,
-            &GenerationOptions::default(),
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
         )
         .unwrap();
         grouped
@@ -6489,15 +11000,14 @@ mod tests {
     #[test]
     fn numerator_matches_require_the_same_physical_cut_inventory() {
         let model = Arc::new(model());
-        let grouping = NumeratorGrouping::UpToSign(exact_options());
-        // Identical propagators, but cut filtering left the first diagram only the A-B
-        // cut and the second only the B-C cut. Between the thresholds 2M and M+N only
-        // the second contributes, so neither a cancellation nor a doubled union of
-        // both cuts is the sum of the two. Scalar rescaling certifies the same ratios.
+        // Identical propagators, but cut filtering left the first diagram only the A-B cut
+        // and the second only the B-C cut. Between the thresholds 2M and M+N only the second
+        // contributes, so neither a cancellation nor a doubled union of both cuts is the sum
+        // of the two. Scalar rescaling certifies the same ratios.
         let mut shapes = Vec::new();
         for grouping in [
-            grouping.clone(),
-            NumeratorGrouping::UpToScalar(exact_options()),
+            Grouping::UpToSign(exact_options()),
+            Grouping::UpToScalar(exact_options()),
         ] {
             for symmetrize_left_right in [false, true] {
                 for sign in [1, -1] {
@@ -6525,7 +11035,7 @@ mod tests {
                     serial_bubbles(&model, false, false, true, Atom::one()),
                     serial_bubbles(&model, false, false, true, Atom::num(sign)),
                 ],
-                &grouping,
+                &Grouping::UpToSign(exact_options()),
                 true,
             )
         };
@@ -6533,373 +11043,9 @@ mod tests {
     }
 
     #[test]
-    fn scalar_rescaling_keeps_opposite_numerators_on_different_cuts_apart() {
-        // The scalar-mode counterpart of the test above: a ratio -1 from any
-        // certificate, the reduced quotient (+1 against -1) or the exact
-        // negation that scalar mode shares with sign mode (an unexpanded square
-        // against its expansion), is no cancellation across different cuts.
-        let model = Arc::new(model());
-        let grouping = NumeratorGrouping::UpToScalar(GraphGroupingOptions::default());
-        for (master, candidate) in [
-            (Atom::one(), Atom::num(-1)),
-            (test_atom("x^2+2*x+1"), test_atom("-(x+1)^2")),
-        ] {
-            for symmetrize_left_right in [false, true] {
-                let shape = group_shapes(
-                    &model,
-                    vec![
-                        serial_bubbles(&model, false, false, true, master.clone()),
-                        serial_bubbles(&model, false, false, false, candidate.clone()),
-                    ],
-                    &grouping,
-                    symmetrize_left_right,
-                );
-                assert_eq!(shape, [(1, 1), (1, 1)], "{master} against {candidate}");
-            }
-        }
-    }
-
-    #[test]
-    fn numerator_matches_require_the_same_final_state_particles() {
-        let model = Arc::new(model());
-        let with_loop_particle = |pdg: i64, reversed: bool| {
-            mixed_parity_frame(&model, false)
-                .0
-                .with_numerator(SymbolicTensor::infer(Atom::one()).unwrap())
-                .unwrap()
-                .map_data(
-                    |_, vertex| vertex.clone(),
-                    |_, _, edge| {
-                        let mut edge = edge.clone();
-                        if edge.particle == particle(&model, 25) {
-                            edge.particle = particle(&model, pdg);
-                            edge.directed = reversed || pdg.abs() == 37;
-                        }
-                        edge
-                    },
-                )
-                .unwrap()
-        };
-        let mut shapes = Vec::new();
-        // phi and chi have the same mass and spin, as do the two charge states of h,
-        // which cross the cut as different particles at the same momentum.
-        for (master, member) in [((25, false), (35, false)), ((37, false), (-37, false))] {
-            let sources = vec![
-                with_loop_particle(master.0, master.1),
-                with_loop_particle(member.0, member.1),
-            ];
-            for source in &sources {
-                source.validate().unwrap();
-            }
-            for differentiate_particle_masses_only in [false, true] {
-                let options = GraphGroupingOptions {
-                    differentiate_particle_masses_only,
-                    ..exact_options()
-                };
-                for symmetrize_left_right in [false, true] {
-                    shapes.push(group_shapes(
-                        &model,
-                        sources.clone(),
-                        &NumeratorGrouping::Identical(options.clone()),
-                        symmetrize_left_right,
-                    ));
-                }
-            }
-        }
-        assert!(
-            shapes.iter().all(|shape| *shape == [(1, 1), (1, 1)]),
-            "{shapes:?}"
-        );
-    }
-
-    #[test]
-    fn side_exchanging_matches_are_refused() {
-        let model = Arc::new(model());
-        // The second diagram is the mirror image of the first with its internal lines
-        // reversed, so both route their propagators identically while their canonical
-        // frames differ in the global swap. Both cut the A-B lines; the virtual B-C
-        // bubble is on the right of the first and on the left of the second, where it
-        // has the opposite pole prescription: above its threshold, i(P-iD) and
-        // -i(P+iD) add up to 2D, and i(P-iD) and i(P+iD) to 2iP.
-        let options = exact_options();
-        let master = |numerator| serial_bubbles(&model, false, false, true, numerator);
-        let mirror = |numerator| serial_bubbles(&model, true, true, true, numerator);
-        assert_eq!(
-            routed_denominators(&master(Atom::one()), &model, &options).unwrap(),
-            routed_denominators(&mirror(Atom::one()), &model, &options).unwrap()
-        );
-        let frames = [master(Atom::one()), mirror(Atom::one())]
-            .map(|diagram| canonical_topology(&diagram, &model, &options, true).unwrap());
-        assert_eq!(frames[0].key, frames[1].key);
-        assert_ne!(frames[0].left_right_swapped, frames[1].left_right_swapped);
-        assert!(
-            [master(Atom::one()), mirror(Atom::one())]
-                .iter()
-                .all(|diagram| diagram.cuts()[0].left.loop_count
-                    + diagram.cuts()[0].right.loop_count
-                    == 1)
-        );
-        let mut shapes = Vec::new();
-        for sign in [1, -1] {
-            shapes.push(group_shapes(
-                &model,
-                vec![master(Atom::i()), mirror(Atom::i() * Atom::num(sign))],
-                &NumeratorGrouping::UpToSign(options.clone()),
-                true,
-            ));
-        }
-        assert!(
-            shapes.iter().all(|shape| *shape == [(1, 1), (1, 1)]),
-            "{shapes:?}"
-        );
-    }
-
-    /// Scalar lines in series between vertices `v0 .. vn`, `multiplicities[i]` of them
-    /// from `v{i}` to `v{i+1}`, sewn by two carriers from `vn` to `v0`, with the cut
-    /// after `v{cut_after}` and numerator one. `mirror` reverses every line, so that the
-    /// left side holds the other vertices. Each pair of parallel lines is one loop of
-    /// the basis, in the order of the pairs, or reversed if `reverse_basis`.
-    fn serial_lines(
-        model: &Arc<Model>,
-        multiplicities: &[usize],
-        cut_after: usize,
-        mirror: bool,
-        reverse_basis: bool,
-    ) -> FeynmanDiagram {
-        let mut builder = FeynmanDiagram::builder(Arc::clone(model), "serial-lines");
-        let vertices = (0..=multiplicities.len())
-            .map(|index| {
-                builder.add_vertex(DiagramVertex {
-                    name: format!("v{index}"),
-                    interaction: None,
-                    numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
-                })
-            })
-            .collect::<Vec<_>>();
-        let oriented = |source: VertexId, target: VertexId| {
-            if mirror {
-                (target, source)
-            } else {
-                (source, target)
-            }
-        };
-        let (first, last) = (vertices[0], vertices[multiplicities.len()]);
-        for connection in 0..2 {
-            let mut carrier = DiagramEdge::new(particle(model, 21), false);
-            carrier.external = Some(ExternalLeg {
-                name: format!("incoming{connection}"),
-                index: connection,
-                state: ExternalState::Incoming,
-                connection,
-            });
-            let (source, target) = oriented(last, first);
-            builder.add_edge(source, target, carrier).unwrap();
-        }
-        for (index, multiplicity) in multiplicities.iter().enumerate() {
-            let (source, target) = oriented(vertices[index], vertices[index + 1]);
-            for _ in 0..*multiplicity {
-                builder
-                    .add_edge(source, target, DiagramEdge::new(particle(model, 25), false))
-                    .unwrap();
-            }
-        }
-        let diagram = builder.build().unwrap();
-        let mut loops = multiplicities
-            .iter()
-            .enumerate()
-            .filter(|(_, multiplicity)| **multiplicity == 2)
-            .map(|(index, _)| {
-                let (source, target) = oriented(vertices[index], vertices[index + 1]);
-                diagram
-                    .edges()
-                    .find(|(_, endpoints, edge)| {
-                        edge.external.is_none()
-                            && endpoints.source == Some(source)
-                            && endpoints.target == Some(target)
-                    })
-                    .unwrap()
-                    .0
-            })
-            .collect::<Vec<_>>();
-        if reverse_basis {
-            loops.reverse();
-        }
-        let (left, right) = diagram.half_edges().partition(|half_edge| {
-            let vertex = diagram
-                .underlying()
-                .node_id(diagram.half_edge_id(*half_edge).unwrap())
-                .0;
-            (vertex <= cut_after) != mirror
-        });
-        diagram
-            .with_loop_momentum_edges(&loops)
-            .unwrap()
-            .with_cut_partitions(vec![(left, right)])
-            .unwrap()
-            .with_numerator(SymbolicTensor::infer(Atom::one()).unwrap())
-            .unwrap()
-            .with_overall_factor(Atom::one())
-    }
-
-    #[test]
-    fn virtual_loops_must_keep_their_basis_positions() {
-        // Three bubbles in series, the middle one cut and the outer ones virtual on
-        // opposite sides. Ordering the loop basis (left, cut, right) or (right, cut,
-        // left) gives the same propagator key, cut partition and final state, but
-        // compares the left virtual loop of one with the right virtual loop of the
-        // other, which have opposite prescriptions.
-        let model = Arc::new(model());
-        let options = exact_options();
-        let ordered = |reverse_basis| serial_lines(&model, &[2, 2, 2], 1, false, reverse_basis);
-        assert_eq!(
-            routed_denominators(&ordered(false), &model, &options).unwrap(),
-            routed_denominators(&ordered(true), &model, &options).unwrap()
-        );
-        let grouping = NumeratorGrouping::Identical(options);
-        let shapes = [
-            vec![ordered(false), ordered(true)],
-            vec![ordered(true), ordered(false)],
-        ]
-        .map(|sources| group_shapes(&model, sources, &grouping, false));
-        assert_eq!(
-            shapes,
-            [[(1, 1), (1, 1)].to_vec(), [(1, 1), (1, 1)].to_vec()]
-        );
-        // The same basis order groups.
-        assert_eq!(
-            group_shapes(&model, vec![ordered(true), ordered(true)], &grouping, false),
-            [(2, 1)]
-        );
-    }
-
-    #[test]
-    fn side_exchanging_tree_matches_are_refused() {
-        // A contact sewn to a two-vertex exchange tree: the cut crosses the two lines
-        // of the bubble and leaves the single exchange line uncut, on the right of one
-        // diagram and on the left of its mirror image. Both sides are trees and there
-        // are no threshold records, but the exchange line can go on shell on the cut
-        // support, where its two prescriptions differ by 2 pi i delta.
-        let model = Arc::new(model());
-        let options = exact_options();
-        let graphs = [false, true].map(|mirror| serial_lines(&model, &[2, 1], 0, mirror, false));
-        let frames = graphs
-            .each_ref()
-            .map(|graph| canonical_topology(graph, &model, &options, true).unwrap());
-        assert_eq!(frames[0].key, frames[1].key);
-        assert_ne!(frames[0].left_right_swapped, frames[1].left_right_swapped);
-        for graph in &graphs {
-            assert_eq!(graph.cuts()[0].left.loop_count, 0);
-            assert_eq!(graph.cuts()[0].right.loop_count, 0);
-            assert!(graph.topology_threshold_candidates().is_empty());
-        }
-        let grouping = NumeratorGrouping::UpToSign(options);
-        let shapes = [1, -1].map(|sign| {
-            group_shapes(
-                &model,
-                vec![
-                    graphs[0].clone(),
-                    graphs[1].clone().with_overall_factor(Atom::num(sign)),
-                ],
-                &grouping,
-                true,
-            )
-        });
-        assert_eq!(
-            shapes,
-            [[(1, 1), (1, 1)].to_vec(), [(1, 1), (1, 1)].to_vec()]
-        );
-    }
-
-    #[test]
-    fn selection_only_side_exchanging_matches_are_refused() {
-        // A selection-only diagram and its mirror image: a dummy sewn carrier fixes the
-        // sides without carrying external momentum, so the propagators and the
-        // transported spectator record agree and only the side check refuses the pair.
-        let model = Arc::new(model());
-        let graphs = [false, true].map(|swapped| {
-            let mut builder = FeynmanDiagram::builder(Arc::clone(&model), "spectator-orbit");
-            let [a, b, marker] = ["a", "b", "marker"].map(|name| {
-                builder.add_vertex(DiagramVertex {
-                    name: name.to_owned(),
-                    interaction: None,
-                    numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
-                })
-            });
-            // A dummy sewn carrier marks the sides without injecting external momentum.
-            let mut carrier = DiagramEdge::new(particle(&model, 21), false);
-            carrier.is_dummy = true;
-            carrier.external = Some(ExternalLeg {
-                name: "beam".into(),
-                index: 0,
-                state: ExternalState::Incoming,
-                connection: 0,
-            });
-            let (source, target) = if swapped { (a, b) } else { (b, a) };
-            builder.add_edge(source, target, carrier).unwrap();
-            let cut = [25, 45]
-                .map(|pdg| DiagramHalfEdge {
-                    edge: builder
-                        .add_edge(a, b, DiagramEdge::new(particle(&model, pdg), false))
-                        .unwrap(),
-                    endpoint: if swapped {
-                        DiagramEndpoint::Target
-                    } else {
-                        DiagramEndpoint::Source
-                    },
-                })
-                .to_vec();
-            builder
-                .add_edge(a, marker, DiagramEdge::new(particle(&model, 25), false))
-                .unwrap();
-            let spectator = DiagramSpectatorCut {
-                cut,
-                left_spectators: if swapped { vec![] } else { vec![0] },
-                right_spectators: if swapped { vec![0] } else { vec![] },
-            };
-            builder.spectator_cuts(vec![spectator]).build().unwrap()
-        });
-        let options = exact_options();
-        let frames = graphs
-            .each_ref()
-            .map(|graph| canonical_topology(graph, &model, &options, true).unwrap());
-        let routed = graphs
-            .each_ref()
-            .map(|graph| routed_edges(graph, &model, &options).unwrap());
-        assert_eq!(frames[0].key, frames[1].key);
-        assert_ne!(frames[0].left_right_swapped, frames[1].left_right_swapped);
-        let vertex_map =
-            member_to_master_vertices(&graphs[1], &frames[1], &graphs[0], &frames[0]).unwrap();
-        let kernels = CutKernels {
-            diagrams: &graphs,
-            frames: &frames,
-            routed: &routed,
-            model: &model,
-        };
-        assert!(kernels.propagators_correspond(1, 0, &vertex_map));
-        let transported = remap_spectator_cut(
-            &graphs[1],
-            &frames[1],
-            &graphs[0],
-            &frames[0],
-            &graphs[1].spectator_cuts()[0],
-        )
-        .unwrap();
-        assert_eq!(transported, graphs[0].spectator_cuts()[0]);
-        assert_eq!(
-            group_shapes(
-                &model,
-                graphs.to_vec(),
-                &NumeratorGrouping::Identical(options),
-                true
-            ),
-            [(1, 0), (1, 0)],
-        );
-    }
-
-    #[test]
     fn numerator_matches_require_the_same_threshold_records() {
-        // The same physical cut in both diagrams; only the first records it as a
-        // topology threshold candidate as well.
+        // The same physical cut in both diagrams; only the first records it as a topology
+        // threshold candidate as well.
         let model = Arc::new(model());
         let with_threshold = |diagram: FeynmanDiagram| {
             let cut = diagram.cuts()[0].clone();
@@ -6911,7 +11057,7 @@ mod tests {
                 .unwrap()
         };
         let plain = || serial_bubbles(&model, false, false, true, Atom::one());
-        let grouping = NumeratorGrouping::UpToSign(exact_options());
+        let grouping = Grouping::UpToSign(exact_options());
         assert_eq!(
             group_shapes(
                 &model,
@@ -6941,7 +11087,7 @@ mod tests {
             builder.add_vertex(DiagramVertex {
                 name: name.to_owned(),
                 interaction: None,
-                numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+                numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
             })
         };
         let (a, b) = (vertex("A"), vertex("B"));
@@ -7006,8 +11152,39 @@ mod tests {
             .unwrap()
     }
 
-    /// The groups of every reversal of `master`'s closed loops, with numerator one or
-    /// minus one, in sign and in scalar mode.
+    #[test]
+    fn numerator_matches_require_the_same_final_state_particles() {
+        // phi and chi have the same mass and spin, so under the mass/spin grouping class the
+        // topology and numerator of the two closed loops agree; only the particles crossing
+        // the cut tell them apart, and observables and selectors see the particle.
+        let model = Arc::new(model());
+        let sources = vec![
+            closed_loops_bubble(&model, &[25]),
+            closed_loops_bubble(&model, &[35]),
+        ];
+        let mut shapes = Vec::new();
+        for differentiate_particle_masses_only in [false, true] {
+            let options = GraphGroupingOptions {
+                differentiate_particle_masses_only,
+                ..exact_options()
+            };
+            for symmetrize_left_right in [false, true] {
+                shapes.push(group_shapes(
+                    &model,
+                    sources.clone(),
+                    &Grouping::Identical(options.clone()),
+                    symmetrize_left_right,
+                ));
+            }
+        }
+        assert!(
+            shapes.iter().all(|shape| *shape == [(1, 1), (1, 1)]),
+            "{shapes:?}"
+        );
+    }
+
+    /// The groups of `master` with `member`, whose numerator is one or minus one, in sign
+    /// and in scalar mode.
     fn charge_exchange_shapes(
         model: &Arc<Model>,
         master: &FeynmanDiagram,
@@ -7019,8 +11196,8 @@ mod tests {
         };
         let mut shapes = Vec::new();
         for grouping in [
-            NumeratorGrouping::UpToSign(options.clone()),
-            NumeratorGrouping::UpToScalar(options),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options),
         ] {
             for sign in [1, -1] {
                 let member = member
@@ -7040,20 +11217,20 @@ mod tests {
 
     #[test]
     fn charge_blind_cut_labels_are_grouped_as_on_main() {
-        // Known behaviour (#351). The member's closed loops are reversed: at the same
-        // momenta, it puts the antiparticle where the representative puts the
-        // particle. The final states agree only up to these exchanges, which the gate
-        // accepts as main does, in every mode and for both weight signs: equal weights
-        // give one group with the representative's labels, opposite weights cancel.
-        // An observable that the relabeling changes can therefore differ.
+        // Known behaviour (#351). The member's closed loops are reversed: at the same lines,
+        // it puts the antiparticle where the representative puts the particle. The final
+        // states agree only up to these exchanges, which the agreement check accepts as main
+        // does, in every mode and for both weight signs: equal weights give one group with
+        // the representative's labels, opposite weights cancel. An observable that the
+        // relabeling changes can therefore differ.
         let model = Arc::new(model());
         let master = closed_loops_bubble(&model, &[37]);
         let reversed = with_particle(&model, &master, 37, -37);
         master.validate().unwrap();
         reversed.validate().unwrap();
-        // With two charged loops, reversing only the second keeps an observable that
-        // is even under a global charge conjugation, such as the product of the two
-        // charge asymmetries, from being the same for the two diagrams.
+        // With two charged loops, reversing only the second keeps an observable that is even
+        // under a global charge conjugation, such as the product of the two charge
+        // asymmetries, from being the same for the two diagrams.
         let two_loops = closed_loops_bubble(&model, &[37, 38]);
         let one_reversed = with_particle(&model, &two_loops, 38, -38);
         two_loops.validate().unwrap();
@@ -7064,5 +11241,1541 @@ mod tests {
         ];
         let accepted = [[(2, 1)].to_vec(), Vec::new(), [(2, 1)].to_vec(), Vec::new()].to_vec();
         assert_eq!(shapes, [accepted.clone(), accepted]);
+    }
+
+    #[test]
+    fn distinct_cut_inventories_keep_their_own_groups() {
+        // Bookkeeping only: both diagrams have numerator one and identical propagators, but
+        // each keeps a cut through a different single line. The group weight multiplies every
+        // cut of the representative, so one group would carry both cuts with weight two.
+        // Production cut filtering discards one-line cuts; the physics witness is the
+        // two-particle cut pair of `numerator_matches_require_the_same_physical_cut_inventory`.
+        let model = Arc::new(model());
+        let diagrams = [cut_diagram(&model, false), cut_diagram(&model, true)];
+        let grouped = group_diagrams(
+            diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+            &model,
+            &Grouping::Identical(exact_options()),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+        assert_eq!(grouped.diagrams.len(), 2);
+        for ((source, output), group) in diagrams.iter().zip(&grouped.diagrams).zip(&grouped.groups)
+        {
+            output.validate().unwrap();
+            assert_eq!(group.members.len(), 1);
+            assert_eq!(output.cuts(), source.cuts());
+        }
+    }
+
+    #[test]
+    fn distinct_spectator_inventories_keep_their_own_groups() {
+        // Selection provenance: a merged selection-only representative would be selected by
+        // a spectator cut that one of its sources never had.
+        let model = Arc::new(model());
+        let diagrams = [spectator_diagram(&model, 1), spectator_diagram(&model, 2)];
+        assert_ne!(diagrams[0].spectator_cuts(), diagrams[1].spectator_cuts());
+        let grouped = group_diagrams(
+            diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+            &model,
+            &Grouping::Identical(exact_options()),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+        for ((source, output), group) in diagrams.iter().zip(&grouped.diagrams).zip(&grouped.groups)
+        {
+            output.validate().unwrap();
+            assert!(output.is_selection_only());
+            assert_eq!(group.members.len(), 1);
+            assert_eq!(output.spectator_cuts(), source.spectator_cuts());
+        }
+    }
+
+    #[test]
+    fn spectator_cuts_transport_through_permuted_ids_and_the_global_swap() {
+        let model = Arc::new(model());
+        // (member uses permuted IDs, member is globally swapped, symmetrize).
+        for (permuted_ids, global_left_right_swap, symmetrize) in
+            [(true, false, false), (true, true, true)]
+        {
+            let master = spectator_partitioned_diagram(&model, "master", false, false);
+            let member = spectator_partitioned_diagram(
+                &model,
+                "member",
+                permuted_ids,
+                global_left_right_swap,
+            );
+            let expected = master.spectator_cuts().to_vec();
+            let grouped = group_diagrams(
+                vec![master, member]
+                    .into_iter()
+                    .map(DiagramPair::Shared)
+                    .collect(),
+                &model,
+                &Grouping::Identical(exact_options()),
+                symmetrize,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            let master = &grouped.diagrams[0];
+            master.validate().unwrap();
+            // The member's record, crossing the parallel edges and naming the same
+            // connection on both sides, lands exactly on the master's.
+            assert_eq!(
+                master.spectator_cuts(),
+                expected,
+                "swap {global_left_right_swap}: the transported record must coincide"
+            );
+            assert_eq!(master.spectator_cuts()[0].cut.len(), 2);
+            assert_eq!(master.spectator_cuts()[0].left_spectators, [0]);
+            assert_eq!(master.spectator_cuts()[0].right_spectators, [0]);
+        }
+    }
+
+    #[test]
+    fn grouped_partitions_are_remapped_from_permuted_member_ids() {
+        let model = Arc::new(model());
+        let master = partitioned_diagram(&model, "master", false, false);
+        let member = partitioned_diagram(&model, "member", true, false);
+        assert_ne!(
+            master.cuts()[0].left.half_edges,
+            member.cuts()[0].left.half_edges,
+            "the regression requires different stable half-edge frames"
+        );
+        let expected_cuts = master.cuts().to_vec();
+        let expected_candidates = master.topology_threshold_candidates().to_vec();
+
+        let grouped = group_diagrams(
+            vec![master, member]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::Identical(exact_options()),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(grouped.groups[0].members.len(), 2);
+        assert_eq!(grouped.diagrams[0].cuts(), expected_cuts);
+        assert_eq!(
+            grouped.diagrams[0].topology_threshold_candidates(),
+            expected_candidates
+        );
+        grouped.diagrams[0].validate().unwrap();
+    }
+
+    #[test]
+    fn grouped_partitions_preserve_source_side_across_global_left_right_swap() {
+        let model = Arc::new(model());
+        let master = partitioned_diagram(&model, "master", false, false);
+        let member = partitioned_diagram(&model, "member", true, true);
+        let expected_cuts = master.cuts().to_vec();
+        let expected_candidates = master.topology_threshold_candidates().to_vec();
+
+        let grouped = group_diagrams(
+            vec![master, member]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::Identical(exact_options()),
+            true,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(grouped.groups[0].members.len(), 2);
+        assert_eq!(grouped.diagrams[0].cuts(), expected_cuts);
+        assert_eq!(
+            grouped.diagrams[0].topology_threshold_candidates(),
+            expected_candidates,
+            "the globally swapped member must not add an opposite-shift candidate"
+        );
+        grouped.diagrams[0].validate().unwrap();
+    }
+
+    #[test]
+    fn only_one_global_left_right_swap_is_in_the_grouping_orbit() {
+        let model = Arc::new(model());
+        let identity = left_right_diagram(&model, LeftRightAttachment::Identity);
+        let global = left_right_diagram(&model, LeftRightAttachment::GlobalSwap);
+        let partial = left_right_diagram(&model, LeftRightAttachment::PartialSwap);
+
+        let grouped = group_diagrams(
+            vec![identity.clone(), global]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::Identical(exact_options()),
+            true,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(grouped.groups[0].members.len(), 2);
+
+        let grouped = group_diagrams(
+            vec![identity, partial]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::Identical(exact_options()),
+            true,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+    }
+
+    #[test]
+    fn removes_only_proven_zero_numerators_and_preserves_source_indices() {
+        let model = Arc::new(model());
+        let grouped = group_diagrams(
+            vec![
+                diagram(&model, "g0", "x-x", 25, 25),
+                diagram(&model, "g1", "1", 25, 25),
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            true,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 1);
+        assert_eq!(grouped.diagrams.len(), 1);
+        assert_eq!(grouped.groups[0].members[0].diagram, 0);
+        assert_eq!(grouped.groups[0].members[0].source_diagram, 1);
+        assert_eq!(grouped.diagrams[0].name(), Some("g1"));
+    }
+
+    #[test]
+    fn cancelling_weighted_groups_preserve_surviving_source_identity() {
+        let model = Arc::new(model());
+        let survivor = diagram(&model, "survivor", "(x+y)^7", 45, 25);
+        let numerator = survivor.numerator().unwrap().clone();
+        let grouped = group_diagrams(
+            vec![
+                diagram(&model, "half", "x+y", 25, 25).with_overall_factor(Atom::num((1, 2))),
+                diagram(&model, "minus_quarter", "2*x+2*y", 25, 25)
+                    .with_overall_factor(Atom::num((-1, 4))),
+                survivor,
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
+            &model,
+            &Grouping::UpToScalar(exact_options()),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(grouped.diagrams.len(), 1);
+        assert_eq!(grouped.diagrams[0].name(), Some("survivor"));
+        assert_eq!(grouped.diagrams[0].numerator().unwrap(), &numerator);
+        assert_eq!(grouped.groups[0].master, 0);
+        assert_eq!(grouped.groups[0].members[0].diagram, 0);
+        assert_eq!(grouped.groups[0].members[0].source_diagram, 2);
+    }
+
+    #[test]
+    fn grouped_scalar_weights_cancel_after_rational_rescaling() {
+        let model = Arc::new(model());
+        // The independently checked FullSM two-loop GL51--56 scalar class.
+        // Its normalization vanishes only after combining rational weights.
+        let ratio = test_atom(
+            "(-5/3*UFO::cw^(-1)*UFO::sw+UFO::cw*UFO::sw^(-1))^(-1)*1/3*UFO::cw*UFO::sw^(-1)
+            +(-5/3*UFO::cw^(-1)*UFO::sw+UFO::cw*UFO::sw^(-1))^(-1)*1/3*UFO::cw^(-1)*UFO::sw",
+        );
+        let opposite = test_atom(
+            "(-5/3*UFO::cw^(-1)*UFO::sw+UFO::cw*UFO::sw^(-1))^(-1)*-1*UFO::cw*UFO::sw^(-1)
+            +(-5/3*UFO::cw^(-1)*UFO::sw+UFO::cw*UFO::sw^(-1))^(-1)*1/3*UFO::cw^(-1)*UFO::sw",
+        );
+        let cancelling_classes = [
+            vec![
+                Atom::one(),
+                ratio.clone(),
+                ratio.clone(),
+                ratio,
+                opposite.clone(),
+                opposite,
+            ],
+            // The charged-ghost/G0 tadpole normalization in the same model.
+            vec![Atom::one(), test_atom("-(1/2)^(1/2)*2^(1/2)")],
+        ];
+        for (weights, scale) in cancelling_classes.iter().flat_map(|weights| {
+            [Atom::one(), test_atom("UFO::ee^2/UFO::G^2")]
+                .into_iter()
+                .map(move |scale| (weights, scale))
+        }) {
+            for residual in [Atom::Zero, Atom::num((-1, 2))] {
+                let diagrams = weights
+                    .iter()
+                    .chain([&residual])
+                    .enumerate()
+                    .map(|(index, weight)| {
+                        diagram(&model, &format!("g{index}"), "(x+y)^7", 25, 25)
+                            .with_overall_factor(weight * &scale)
+                    })
+                    .collect::<Vec<_>>();
+                let grouped = group_diagrams(
+                    diagrams.into_iter().map(DiagramPair::Shared).collect(),
+                    &model,
+                    &Grouping::UpToScalar(exact_options()),
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap();
+                if residual.is_zero() {
+                    assert!(grouped.diagrams.is_empty());
+                    assert!(grouped.groups.is_empty());
+                } else {
+                    assert_eq!(grouped.diagrams.len(), 1);
+                    assert_eq!(
+                        grouped.diagrams[0].numerator().unwrap().expression(),
+                        &test_atom("(x+y)^7")
+                    );
+                    assert!(
+                        expressions::evaluate_overall_factor(
+                            grouped.diagrams[0].overall_factor().as_view()
+                        )
+                        .check_equal_with(
+                            &residual * &scale,
+                            &symbolica::atom::ZeroTestSettings::default()
+                                .finite_field_samples(0)
+                                .numerical_samples(0)
+                                .exact_fallback(true),
+                        )
+                        .is_true()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn completed_samples_can_certify_a_factorized_scalar_zero() {
+        let model = Arc::new(model());
+        let grouped = group_diagrams(
+            vec![
+                diagram(&model, "zero", "(M+N)^2-M^2-2*M*N-N^2", 25, 25),
+                diagram(&model, "survivor", "(M+N)^7", 45, 25),
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
+            &model,
+            &Grouping::UpToScalar(GraphGroupingOptions {
+                check_canonical_numerator: false,
+                number_of_numerical_samples: 2,
+                ..GraphGroupingOptions::default()
+            }),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 1);
+        assert_eq!(grouped.diagrams.len(), 1);
+        assert_eq!(grouped.diagrams[0].name(), Some("survivor"));
+        assert_eq!(
+            grouped.diagrams[0].numerator().unwrap().expression(),
+            &test_atom("(M+N)^7")
+        );
+        assert_eq!(grouped.groups[0].members[0].source_diagram, 1);
+    }
+
+    #[test]
+    fn unproved_distributive_zero_numerators_remain_factorized_and_retained() {
+        let model = Arc::new(model());
+        let input = diagram(&model, "unproved-zero", "(x+y)^2-x^2-2*x*y-y^2", 25, 25);
+        let numerator = input.numerator().unwrap().clone();
+        assert!(!numerator.is_zero());
+        let grouped = group_diagrams(
+            vec![input].into_iter().map(DiagramPair::Shared).collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            true,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.diagrams.len(), 1);
+        assert_eq!(grouped.diagrams[0].numerator().unwrap(), &numerator);
+        assert_eq!(grouped.groups[0].members[0].source_diagram, 0);
+    }
+
+    #[test]
+    fn zero_projectors_are_removed_before_grouping() {
+        let model = Arc::new(model());
+        let grouped = group_diagrams(
+            vec![diagram_with_projector(&model, "zero", "1", "0", 25, 25)]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            true,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+
+        assert_eq!(grouped.zero_numerator_count, 1);
+        assert!(grouped.diagrams.is_empty());
+        assert!(grouped.groups.is_empty());
+    }
+
+    #[test]
+    fn coupling_definitions_are_applied_before_zero_detection() {
+        let model = Arc::new(model());
+        let grouped = group_diagrams(
+            vec![diagram(&model, "coupling-zero", "UFO::GC-1", 25, 25)]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            true,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+
+        assert_eq!(grouped.zero_numerator_count, 1);
+        assert!(grouped.diagrams.is_empty());
+    }
+
+    #[test]
+    fn zero_detection_reduces_color_and_preserves_factorized_survivors() {
+        let model = Arc::new(model());
+        let [a, b, c, d, e] =
+            [1, 2, 3, 4, 5].map(|index| ColorAdjoint {}.new_rep(8).to_symbolic([Atom::num(index)]));
+        let bubble = idenso::color_f!(&a, &b, &c) * idenso::color_f!(&a, &b, &d);
+        let zero = &bubble * idenso::color_f!(&c, &d, &e);
+        assert!(!zero.is_zero());
+        let spectator = test_atom("(x+y)^30");
+        let inputs = vec![
+            diagram_with_atoms(&model, "color-zero", zero * &spectator, Atom::one(), 25, 25),
+            diagram_with_atoms(&model, "nonzero", bubble * &spectator, Atom::one(), 25, 25),
+            diagram(&model, "unproved", "(x+y)^2-x^2-2*x*y-y^2", 25, 25),
+        ];
+        let expected = inputs[1..]
+            .iter()
+            .map(|diagram| diagram.numerator().unwrap().clone())
+            .collect::<Vec<_>>();
+        let unfiltered = group_diagrams(
+            inputs
+                .clone()
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(unfiltered.zero_numerator_count, 0);
+        assert_eq!(unfiltered.diagrams.len(), inputs.len());
+        for (original, retained) in inputs.iter().zip(&unfiltered.diagrams) {
+            assert_eq!(original.to_json().unwrap(), retained.to_json().unwrap());
+        }
+        let grouped = group_diagrams(
+            inputs.into_iter().map(DiagramPair::Shared).collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            true,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 1);
+        assert_eq!(
+            grouped
+                .diagrams
+                .iter()
+                .map(|diagram| diagram.numerator().unwrap().clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            grouped
+                .groups
+                .iter()
+                .map(|group| group.members[0].source_diagram)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+    }
+
+    #[test]
+    fn zero_detection_closes_wildcard_colour_metrics() {
+        let model = Arc::new(model());
+        let slot = ColorAdjoint {}
+            .new_rep(8)
+            .to_symbolic([Atom::var(symbol!("feynkit_grouping_test::colour_trace_"))]);
+        let metric = ETS.metric(&slot, &slot);
+        let zero = &metric - 8;
+        assert!(!zero.is_zero());
+        let lorentz = Minkowski {}.new_rep(4);
+        let spectator = ETS.metric(
+            lorentz.to_symbolic([Atom::num(17)]),
+            lorentz.to_symbolic([Atom::num(18)]),
+        );
+        let grouped = group_diagrams(
+            [
+                diagram_with_atoms(&model, "scalar-zero", zero.clone(), Atom::one(), 25, 25),
+                diagram_with_atoms(&model, "tensor-zero", zero, spectator.clone(), 25, 25),
+                diagram_with_atoms(&model, "nonzero", metric - 7, spectator, 25, 25),
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            true,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 2);
+        assert_eq!(grouped.diagrams.len(), 1);
+        assert_eq!(grouped.diagrams[0].name(), Some("nonzero"));
+    }
+
+    #[test]
+    fn zero_detection_combines_reduced_color_coefficients_and_tensor_powers() {
+        let model = Arc::new(model());
+        let [a, b, c, d] =
+            [1, 2, 3, 4].map(|index| ColorAdjoint {}.new_rep(8).to_symbolic([Atom::num(index)]));
+        let bubble = idenso::color_f!(&a, &b, &c) * idenso::color_f!(&a, &b, &d);
+        let metric = function!(spenso::network::library::symbolic::ETS.metric, &c, &d);
+        let lorentz = Minkowski {}.new_rep(4);
+        let lorentz_metric = function!(
+            spenso::network::library::symbolic::ETS.metric,
+            lorentz.to_symbolic([Atom::num(1)]),
+            lorentz.to_symbolic([Atom::num(2)])
+        );
+        let spectator = test_atom("(x+y)^30") * &lorentz_metric;
+        // These zeros need actual color identities, beyond odd graph symmetries.
+        // Different Lorentz coefficients of one color structure must combine
+        // after reduction, while repeated color tensors must not be skipped.
+        let mixed = &bubble * &spectator - Atom::num(3) * &metric * &spectator;
+        // The coefficient sum and its individual terms receive different
+        // aliases. Recollection must still expose their cancellation when the
+        // definitions are resolved after the color rewrite.
+        let other = test_atom("(u+v)^30") * lorentz_metric;
+        let aliased =
+            &bubble / Atom::num(3) * (&spectator + &other) - &metric * &spectator - &metric * other;
+        let power = idenso::color_f!(&a, &b, &c).pow(Atom::num(2)) - Atom::num(24);
+        let nonzero = &bubble * &spectator - Atom::num(2) * &metric * &spectator;
+        let inputs = vec![
+            diagram_with_atoms(&model, "mixed-zero", mixed, Atom::one(), 25, 25),
+            diagram_with_atoms(&model, "power-zero", power, Atom::one(), 25, 25),
+            diagram_with_atoms(&model, "alias-zero", aliased, Atom::one(), 25, 25),
+            diagram_with_atoms(&model, "nonzero", nonzero.clone(), Atom::one(), 25, 25),
+        ];
+        let grouped = group_diagrams(
+            inputs.into_iter().map(DiagramPair::Shared).collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            true,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 3);
+        assert_eq!(grouped.diagrams.len(), 1);
+        assert_eq!(
+            grouped.diagrams[0].numerator().unwrap().expression(),
+            &nonzero
+        );
+        assert_eq!(grouped.groups[0].members[0].source_diagram, 3);
+    }
+
+    #[test]
+    fn zero_detection_does_not_depend_on_index_labels() {
+        let model = Arc::new(model());
+        // Index payloads are cooked to symbols in the order a process first
+        // meets them; for generated half-edge labels that order changes from
+        // process to process. Relabelling the dummies of a color zero must not
+        // change its proof, also beside an indexed momentum spectator. Each
+        // copy uses fresh labels, cooked in its own term order.
+        let numerator = |labels: [i64; 6]| {
+            let index = |label: i64| function!(symbol!("feynkit_grouping_test::label"), label);
+            let [a, b, c, d, e] = [0, 1, 2, 3, 4].map(|position| {
+                ColorAdjoint {}
+                    .new_rep(8)
+                    .to_symbolic([index(labels[position])])
+            });
+            let lorentz = Minkowski {}.new_rep(4).to_symbolic([index(labels[5])]);
+            let momentum = |edge: i64| {
+                FunctionBuilder::new(kinematics_symbols::momentum())
+                    .add_arg(edge)
+                    .add_arg(&lorentz)
+                    .finish()
+            };
+            idenso::color_f!(&a, &b, &c)
+                * idenso::color_f!(&a, &b, &d)
+                * idenso::color_f!(&c, &d, &e)
+                * momentum(0)
+                * momentum(2)
+        };
+        let inputs = (0..6)
+            .flat_map(|shift| [(shift, false), (shift, true)])
+            .map(|(shift, reversed)| {
+                // Rotations and reflections of one label order.
+                let offset = 1000 + 10 * (2 * shift + i64::from(reversed));
+                let labels = [0, 1, 2, 3, 4, 5].map(|position| {
+                    let position = (position + shift) % 6;
+                    offset + if reversed { 5 - position } else { position }
+                });
+                diagram_with_atoms(
+                    &model,
+                    &format!("relabelled-{shift}-{reversed}"),
+                    numerator(labels),
+                    Atom::one(),
+                    25,
+                    25,
+                )
+            })
+            .collect::<Vec<_>>();
+        let grouped = group_diagrams(
+            inputs.into_iter().map(DiagramPair::Shared).collect(),
+            &model,
+            &Grouping::None,
+            false,
+            &Run::default(),
+            true,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            grouped
+                .diagrams
+                .iter()
+                .map(|diagram| diagram.name().unwrap())
+                .collect::<Vec<_>>(),
+            Vec::<&str>::new()
+        );
+        assert_eq!(grouped.zero_numerator_count, 12);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn parallel_zero_detection_preserves_input_order_and_progress() {
+        let model = Arc::new(model());
+        let inputs = (0..32)
+            .map(|index| {
+                diagram(
+                    &model,
+                    &format!("g{index}"),
+                    if index % 3 == 0 { "0" } else { "(x+y)^30" },
+                    25,
+                    25,
+                )
+            })
+            .collect::<Vec<_>>();
+        let expected_sources = (0..32).filter(|index| index % 3 != 0).collect::<Vec<_>>();
+        for threads in [1, 4] {
+            let updates = Arc::new(Mutex::new(Vec::new()));
+            let captured = updates.clone();
+            let options = Run::default().progress(move |snapshot| {
+                captured.lock().unwrap().push(snapshot);
+                crate::GenerationControl::Continue
+            });
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let grouped = pool
+                .install(|| {
+                    group_diagrams(
+                        inputs
+                            .clone()
+                            .into_iter()
+                            .map(DiagramPair::Shared)
+                            .collect(),
+                        &model,
+                        &Grouping::None,
+                        false,
+                        &options,
+                        true,
+                        DiagramLabels::default(),
+                    )
+                })
+                .unwrap();
+            assert_eq!(grouped.zero_numerator_count, 11);
+            assert_eq!(
+                grouped
+                    .groups
+                    .iter()
+                    .map(|group| group.members[0].source_diagram)
+                    .collect::<Vec<_>>(),
+                expected_sources
+            );
+            for (diagram, &source) in grouped.diagrams.iter().zip(&expected_sources) {
+                assert_eq!(diagram.name(), inputs[source].name());
+                assert_eq!(
+                    diagram.numerator().unwrap(),
+                    inputs[source].numerator().unwrap()
+                );
+            }
+            assert_eq!(
+                updates
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|progress| (
+                        progress.stage,
+                        usize::try_from(&progress.completed).unwrap(),
+                        progress.total.as_ref().map(|n| usize::try_from(n).unwrap())
+                    ))
+                    .collect::<Vec<_>>(),
+                (0..=32)
+                    .map(|count| (crate::Stage::ZeroColor, count, Some(32)))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn neutral_vector_forward_numerator_groups_chiral_vertices() {
+        let mut model =
+            Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+        model.simplify_zero_values().unwrap();
+        let model = Arc::new(model);
+        let process = Process::new([23_i64], [1_i64, -1]);
+        let run = Run::default().threads(1);
+        let generate = |grouping: Grouping| {
+            process
+                .clone()
+                .cross_section(crate::Loops::forward(1..=1))
+                .with_topology(crate::TopologyRules::new().with_max_vertices(2))
+                .generate(Arc::clone(&model), &run)
+                .unwrap()
+                .build(
+                    &crate::NumeratorOptions::default().with_naming(crate::Naming::prefix("GL")),
+                    &run,
+                )
+                .unwrap()
+                .group(&grouping, &run)
+                .unwrap()
+        };
+        let raw = generate(Grouping::None);
+        let grouped = generate(Grouping::UpToScalar(Default::default()));
+        assert_eq!(raw.diagrams().len(), 1);
+        assert_eq!(grouped.diagrams().len(), 1);
+        assert_eq!(
+            grouped.diagrams()[0].numerator().unwrap(),
+            raw.diagrams()[0].numerator().unwrap()
+        );
+        assert_eq!(
+            grouped.diagrams()[0].projector(),
+            raw.diagrams()[0].projector()
+        );
+        assert_eq!(grouped.diagrams()[0].cuts(), raw.diagrams()[0].cuts());
+    }
+    #[test]
+    #[ignore = "explicit original-pair certificate and production fallback matrix"]
+    fn vacuum_group28_original_pair_identity() {
+        let mut model = Model::standard_model();
+        let card = ParameterCard::from_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/models/json/sm/restrict_default.json"
+        ))
+        .unwrap();
+        model.apply_parameter_card(&card).unwrap();
+        model.simplify_zero_values().unwrap();
+        let model = Arc::new(model);
+        let dots = [
+            include_str!("../tests/fixtures/vacuum_b2/GL028.dot"),
+            include_str!("../tests/fixtures/vacuum_b2/GL034.dot"),
+        ];
+        // Frozen provenance is kept byte-for-byte. #209 moved only Q's q
+        // presentation tag to notation; bind that known spelling to its current
+        // constructor before parsing. No indices, coefficients or tensor
+        // attributes are inferred or changed by this fixture-only adaptation.
+        let legacy_q = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q";
+        let native_q = Atom::var(kinematics_symbols::momentum()).to_canonical_string();
+        assert_eq!(
+            native_q,
+            "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript}::Q"
+        );
+        let legacy_edge = "gammalooprs::{spenso::index,spenso::index-label:e}::edge";
+        let native_edge = Atom::var(graph_api::symbols::edge_index()).to_canonical_string();
+        assert_eq!(native_edge, "gammalooprs::{spenso::index}::edge");
+        let native_dots = dots.map(|dot| {
+            assert!(dot.contains(legacy_q));
+            assert!(dot.contains(legacy_edge));
+            dot.replace(legacy_q, &native_q)
+                .replace(legacy_edge, &native_edge)
+        });
+        let dots = native_dots.each_ref().map(String::as_str);
+        // This finite association is pinned for these two frozen inputs only.
+        // The production importer still rejects their historical Model identity.
+        let historical = "e845ddde3d54cde80542b9c73ca6392b518dcabe8c6b5a551343e5f933ac7f98";
+        let associated = "a9f6ae4fafba3163992d30b6fa9152860a351f0a97dbe1aeb74f499dc2d7df69";
+        let current = model.fingerprint().to_string();
+        assert_eq!(
+            current, associated,
+            "the frozen inputs need a new model association"
+        );
+        assert!(matches!(
+            FeynmanDiagram::from_dot(Arc::clone(&model), dots[0]),
+            Err(DiagramError::DotModelFingerprintMismatch { serialized, actual })
+                if serialized == historical && actual.to_string() == current
+        ));
+        let historical_tag = format!("model_fingerprint=\"{historical}\"");
+        let associated_tag = format!("model_fingerprint=\"{associated}\"");
+        let associate_frozen = |dot: &str, target: &str| {
+            (target == associated
+                && dots.contains(&dot)
+                && dot.matches(&historical_tag).count() == 1)
+                .then(|| dot.replacen(&historical_tag, &associated_tag, 1))
+        };
+        assert!(associate_frozen(dots[0], historical).is_none());
+        let foreign = dots[0].replacen("interaction_id=136", "interaction_id=135", 1);
+        assert_ne!(foreign, dots[0]);
+        assert!(associate_frozen(&foreign, &current).is_none());
+        let missing = dots[0].replacen(&historical_tag, "model_fingerprint=\"foreign\"", 1);
+        assert!(associate_frozen(&missing, &current).is_none());
+        let duplicate = format!("{}\n{historical_tag}", dots[0]);
+        assert!(associate_frozen(&duplicate, &current).is_none());
+        let associated_dots = dots
+            .map(|dot| associate_frozen(dot, &current).expect("verified frozen input association"));
+        let dots = associated_dots.each_ref().map(String::as_str);
+        let diagrams = dots.map(|dot| FeynmanDiagram::from_dot(Arc::clone(&model), dot).unwrap());
+        let originals = diagrams.each_ref().map(|diagram| {
+            // These frozen sources have unit projectors and prefactors; assert
+            // that precondition instead of invoking any extra tensor algebra.
+            assert!(diagram.numerator_prefactor().expression().is_one());
+            assert!(diagram.projector().expression().is_one());
+            let complete = diagram.numerator().unwrap();
+            let complete = complete
+                .with_checked_expression(model.expand_couplings(complete.expression()))
+                .unwrap();
+            super::normalize_momentum_routing(diagram, &complete).unwrap()
+        });
+        // Only color heads are selected: the propagator sums are immutable
+        // Lorentz spectators. Reconstruct the source product syntactically.
+        let library: GroupingTensorLibrary = hep_lib::hep_lib_atom();
+        let functions = Panic::new_lib();
+        let parsing = TensorParseSettings {
+            shorthand_parsing: ShorthandParsing::expand_schoonschip_only(),
+            ..Default::default()
+        };
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let sectors = originals.each_ref().map(|source| {
+            let mut sectors = source
+                .coefficient_list(TensorCollectFilter::Reps([
+                    ColorAdjoint {}.into(),
+                    ColorFundamental {}.into(),
+                    ColorSextet {}.into(),
+                ]))
+                .unwrap();
+            assert_eq!(sectors.len(), 1);
+            let (color, lorentz) = sectors.pop().unwrap();
+            assert_eq!(
+                (color.expression() * lorentz.expression()).collect_factors(),
+                source.expression().collect_factors()
+            );
+            let lowered: Canonicalized<GroupingTensorNetwork> = color
+                .into_network(&library, &functions, &parsing, Some(&cooking))
+                .unwrap();
+            let (mut network, layout) = lowered.into_parts();
+            assert_eq!(layout.order(), 0);
+            network
+                .execute::<Sequential, MinResultRank, _, _, _>(&library, &functions)
+                .unwrap();
+            let color: Atom = network.result_scalar().unwrap().into();
+            (color.together(), lorentz)
+        });
+        eprintln!(
+            "isolated finite SU(3) color factors: {}, {}",
+            sectors[0].0, sectors[1].0
+        );
+
+        assert_eq!(sectors[0].0, Atom::num(7) / Atom::num(3));
+        assert_eq!(sectors[1].0, -Atom::num(2) / Atom::num(3));
+
+        // Verify C^2=-I and C gamma^T C=gamma using exact finite matrix
+        // components, with every Lorentz component checked (no momentum point).
+        let gamma_key = AGS.gamma_strct::<GroupingIndex>(4);
+        let gamma_layout = TensorDataLayout::from_canonicalized(&gamma_key).unwrap();
+        let gamma = hep_lib::gamma_data_weyl(gamma_key, 1_i32, 0_i32);
+        let component = |row, column, mu| {
+            let indices = gamma_layout
+                .logical_expanded_to_storage_expanded(&[row, column, mu])
+                .unwrap();
+            let value = gamma.canonical().smart_get(&indices).unwrap();
+            Atom::num(value.re) + Atom::i() * Atom::num(value.im)
+        };
+        let charge = |row, column| {
+            CHARGE_CONJUGATION_WEYL_COMPONENTS
+                .iter()
+                .find_map(|(indices, sign)| (*indices == [row, column]).then_some(Atom::num(*sign)))
+                .unwrap_or(Atom::Zero)
+        };
+        for row in 0..4 {
+            for column in 0..4 {
+                assert_eq!(charge(row, column), -charge(column, row));
+                let square = Atom::add_many((0..4).map(|a| charge(row, a) * charge(a, column)));
+                assert_eq!(
+                    square,
+                    if row == column {
+                        -Atom::one()
+                    } else {
+                        Atom::Zero
+                    }
+                );
+                for mu in 0..4 {
+                    let sandwich = Atom::add_many((0..4).flat_map(|a| {
+                        (0..4)
+                            .map(move |b| charge(row, a) * component(b, a, mu) * charge(b, column))
+                    }));
+                    assert_eq!(sandwich, component(row, column, mu));
+                }
+            }
+        }
+        // Vertices 1,2,3 and edges 3,4,6 form one closed top loop.
+        // Applying the same similarity C^-1 A C to every local matrix
+        // preserves its trace and never opens a propagator sum.
+        let loop_vertices = BTreeSet::from([VertexId(1), VertexId(2), VertexId(3)]);
+        let mut spinor_slots = BTreeSet::new();
+        let mut loop_vertex_gammas = 0;
+        for (id, vertex) in diagrams[0].vertices() {
+            if !loop_vertices.contains(&id) {
+                continue;
+            }
+            vertex.numerator.expression().visitor(&mut |part| {
+                if let AtomView::Fun(matrix) = part
+                    && matrix.get_symbol() == AGS.gamma
+                {
+                    loop_vertex_gammas += 1;
+                    spinor_slots.extend(matrix.iter().take(2).map(|slot| slot.to_owned()));
+                }
+                true
+            });
+        }
+        assert_eq!(loop_vertex_gammas, 3);
+        assert_eq!(spinor_slots.len(), 6);
+        let loop_edges = diagrams[0]
+            .edges()
+            .filter(|(_, _, edge)| model.particle_by_id(edge.particle).unwrap().is_fermion())
+            .filter(|(_, endpoints, _)| {
+                endpoints.source.is_some_and(|v| loop_vertices.contains(&v))
+                    || endpoints.target.is_some_and(|v| loop_vertices.contains(&v))
+            })
+            .map(|(id, endpoints, _)| {
+                assert!(endpoints.source.is_some_and(|v| loop_vertices.contains(&v)));
+                assert!(endpoints.target.is_some_and(|v| loop_vertices.contains(&v)));
+                id
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            loop_edges,
+            BTreeSet::from([EdgeId(3), EdgeId(4), EdgeId(6)])
+        );
+        // Audit the similarity's entire matrix domain: only four-dimensional
+        // gammas and identities occur, including all three mass alternatives.
+        let mut loop_identities = 0;
+        let mut gamma_slot_uses = BTreeMap::<Atom, usize>::new();
+        let mut identity_slot_uses = BTreeMap::<Atom, usize>::new();
+        sectors[0].1.expression().visitor(&mut |part| {
+            if let AtomView::Fun(matrix) = part {
+                let args = matrix.iter().collect::<Vec<_>>();
+                if args
+                    .iter()
+                    .any(|arg| spinor_slots.contains(&arg.to_owned()))
+                {
+                    assert!(spinor_slots.contains(&args[0].to_owned()));
+                    assert!(spinor_slots.contains(&args[1].to_owned()));
+                    if matrix.get_symbol() == AGS.gamma {
+                        for slot in &args[..2] {
+                            *gamma_slot_uses.entry(slot.to_owned()).or_default() += 1;
+                        }
+                        assert_eq!(args.len(), 3);
+                        let AtomView::Fun(lorentz_slot) = args[2] else {
+                            panic!("gamma Lorentz slot")
+                        };
+                        assert_eq!(lorentz_slot.iter().next().unwrap(), Atom::num(4).as_view());
+                    } else {
+                        assert_eq!(matrix.get_symbol(), ETS.metric);
+                        assert_eq!(args.len(), 2);
+                        loop_identities += 1;
+                        for slot in &args[..2] {
+                            *identity_slot_uses.entry(slot.to_owned()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+            true
+        });
+        assert_eq!(loop_identities, 3);
+        for slot in &spinor_slots {
+            assert_eq!(gamma_slot_uses[slot], 2);
+            assert_eq!(identity_slot_uses[slot], 1);
+            let AtomView::Fun(slot) = slot.as_view() else {
+                panic!("bispinor slot")
+            };
+            assert_eq!(slot.iter().next().unwrap(), Atom::num(4).as_view());
+        }
+        let mut transformed_gammas = 0;
+        let transformed = sectors[0].1.expression().replace_map(|part, _, out| {
+            let AtomView::Fun(matrix) = part else {
+                return;
+            };
+            if matrix.get_symbol() != AGS.gamma {
+                return;
+            }
+            let args = matrix.iter().collect::<Vec<_>>();
+            if !spinor_slots.contains(&args[0].to_owned()) {
+                return;
+            }
+            assert!(spinor_slots.contains(&args[1].to_owned()));
+            transformed_gammas += 1;
+            **out = -FunctionBuilder::new(AGS.gamma)
+                .add_arg(args[1])
+                .add_arg(args[0])
+                .add_arg(args[2])
+                .finish();
+        });
+        assert_eq!(transformed_gammas, 6);
+        let normalize = |expression: Atom| {
+            let expression = expression
+                .replace_map_bottom_up(|part, _, out| {
+                    if matches!(part, AtomView::Add(_)) {
+                        **out = part.collect_numeric_content();
+                    }
+                })
+                .collect_factors();
+            // Pure graph/dummy relabelling: no tensor finisher, contraction,
+            // Dirac identities, or algebra prerequisites are enabled here.
+            expression
+                .canonize::<AbstractIndex>(AbstractIndex::Dummy)
+                .unwrap()
+        };
+        let transformed = normalize(transformed);
+        let master = normalize(-sectors[1].1.expression());
+        assert_eq!(
+            transformed, master,
+            "closed-loop similarity must give L28=-L34 without distributing source factors"
+        );
+        let ratio = -(&sectors[0].0 / &sectors[1].0).together();
+        assert_eq!(ratio, Atom::num(7) / Atom::num(2));
+        eprintln!("factor-preserving original-pair identity: N28=(7/2)*N34");
+        let sample_sources = sectors.map(|(color, lorentz)| {
+            lorentz
+                .with_checked_expression(lorentz.expression() * color)
+                .unwrap()
+        });
+        let exact_only = GraphGroupingOptions {
+            check_canonical_numerator: true,
+            number_of_numerical_samples: 0,
+            ..Default::default()
+        };
+        let source_indices = [34, 28];
+        let exact_inputs = dots
+            .iter()
+            .rev()
+            .map(|dot| {
+                let diagram = FeynmanDiagram::from_dot(Arc::clone(&model), dot).unwrap();
+                DiagramPair::Shared(diagram)
+            })
+            .collect();
+        let exact_grouped = group_diagrams(
+            exact_inputs,
+            &model,
+            &Grouping::UpToScalar(exact_only),
+            false,
+            &Run::default().threads(1),
+            false,
+            DiagramLabels {
+                source_indices: Some(&source_indices),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // The actual frozen pair is not merged by the production exact path.
+        // Pin both singleton owners, their unit ratios and their scalar weights;
+        // a dropped source is not a successful zero-sample control.
+        assert_eq!(exact_grouped.zero_numerator_count, 0);
+        assert_eq!(exact_grouped.diagrams.len(), 2);
+        assert_eq!(exact_grouped.groups.len(), 2);
+        for (index, group) in exact_grouped.groups.iter().enumerate() {
+            assert_eq!(group.master, index);
+            assert_eq!(group.members.len(), 1);
+            let member = &group.members[0];
+            assert_eq!(member.source_diagram, source_indices[index]);
+            assert_eq!(member.diagram, index);
+            assert_eq!(member.ratio, Atom::one());
+            let original = &diagrams[1 - index];
+            assert_eq!(&member.overall_factor, original.overall_factor());
+            assert_eq!(exact_grouped.diagrams[index].name(), original.name());
+            assert_eq!(
+                exact_grouped.diagrams[index].numerator().unwrap(),
+                original.numerator().unwrap()
+            );
+            assert_eq!(
+                evaluate_overall_factor(exact_grouped.diagrams[index].overall_factor().as_view()),
+                evaluate_overall_factor(original.overall_factor().as_view())
+            );
+        }
+        assert_eq!(
+            exact_grouped
+                .groups
+                .iter()
+                .flat_map(|group| group.members.iter().map(|member| member.source_diagram))
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(source_indices)
+        );
+        eprintln!(
+            "production samples=0 retains both original singleton owners; samples=5 below must merge through fallback"
+        );
+        for seed in [3, 7, 11] {
+            for canonical in [false, true] {
+                let options = GraphGroupingOptions {
+                    numerical_sample_seed: seed,
+                    check_canonical_numerator: canonical,
+                    ..Default::default()
+                };
+                // Feed original local factors through the production owner,
+                // master first, matching the GL034 -> GL028 direction.
+                let inputs = dots
+                    .iter()
+                    .rev()
+                    .map(|dot| {
+                        let diagram = FeynmanDiagram::from_dot(Arc::clone(&model), dot).unwrap();
+                        DiagramPair::Shared(diagram)
+                    })
+                    .collect();
+                let grouping = Grouping::UpToScalar(options);
+                let grouped = group_diagrams(
+                    inputs,
+                    &model,
+                    &grouping,
+                    false,
+                    &Run::default().threads(1),
+                    false,
+                    DiagramLabels {
+                        source_indices: Some(&source_indices),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    grouped.groups.len(),
+                    1,
+                    "seed={seed}, canonical={canonical}"
+                );
+                assert_eq!(grouped.groups[0].members.len(), 2);
+                assert_eq!(grouped.groups[0].master, 0);
+                assert_eq!(grouped.zero_numerator_count, 0);
+                assert_eq!(grouped.diagrams.len(), 1);
+                assert_eq!(
+                    grouped.groups[0]
+                        .members
+                        .iter()
+                        .map(|member| member.source_diagram)
+                        .collect::<Vec<_>>(),
+                    source_indices
+                );
+                assert_eq!(grouped.groups[0].members[0].ratio, Atom::one());
+                for member in &grouped.groups[0].members {
+                    assert_eq!(member.diagram, 0);
+                    assert_eq!(
+                        &member.overall_factor,
+                        diagrams[match member.source_diagram {
+                            28 => 0,
+                            34 => 1,
+                            _ => panic!("unknown source identity"),
+                        }]
+                        .overall_factor()
+                    );
+                }
+                let expected_weight =
+                    evaluate_overall_factor(diagrams[1].overall_factor().as_view())
+                        + &ratio * evaluate_overall_factor(diagrams[0].overall_factor().as_view());
+                assert_eq!(expected_weight, Atom::num(3) / Atom::num(4));
+                assert_eq!(
+                    evaluate_overall_factor(grouped.diagrams[0].overall_factor().as_view())
+                        .together(),
+                    expected_weight
+                );
+
+                let stored = &grouped.groups[0].members[1].ratio;
+                let Grouping::UpToScalar(options) = &grouping else {
+                    unreachable!()
+                };
+                // The stored ratio is the exact 7/2, not a seed-dependent quotient.
+                assert_eq!(*stored, ratio, "seed={seed}, canonical={canonical}");
+                // Check the accepted stored ratio against both original sources at unused points.
+                for sample in [7, 13] {
+                    let candidate = super::evaluate_tensor_sample(
+                        &sample_sources[0],
+                        &diagrams[0],
+                        options,
+                        sample,
+                    )
+                    .unwrap();
+                    let master = super::evaluate_tensor_sample(
+                        &sample_sources[1],
+                        &diagrams[1],
+                        options,
+                        sample,
+                    )
+                    .unwrap();
+                    assert!(
+                        PreparedNumerator::finite_samples_equal(
+                            candidate.expression(),
+                            &(stored * master.expression())
+                        ),
+                        "seed={seed}, sample={sample}, canonical={canonical}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Build a copy of `GROUPING_MODEL` with two directed equal-mass, equal-spin
+    /// complex scalars (`hp`/`hm` PDG ±37 and `lp`/`lm` PDG ±39, both mass `M`,
+    /// spin 1) carrying the given chemical potential parameter definitions.
+    fn model_with_two_chemical_potentials(
+        extra_parameters: serde_json::Value,
+        hp_mu: Option<&str>,
+        hm_mu: Option<&str>,
+        lp_mu: Option<&str>,
+        lm_mu: Option<&str>,
+    ) -> Model {
+        let mut definition: serde_json::Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        let parameters = definition["parameters"].as_array_mut().unwrap();
+        for parameter in extra_parameters.as_array().unwrap() {
+            parameters.push(parameter.clone());
+        }
+        let particles = definition["particles"].as_array_mut().unwrap();
+        for particle in particles.iter_mut() {
+            match particle["pdg_code"].as_i64().unwrap() {
+                37 => {
+                    if let Some(mu) = hp_mu {
+                        particle["chemical_potential"] = json!(mu);
+                    }
+                }
+                -37 => {
+                    if let Some(mu) = hm_mu {
+                        particle["chemical_potential"] = json!(mu);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut lp = json!({
+            "pdg_code": 39, "name": "lp", "antiname": "lm", "spin": 1, "color": 1,
+            "mass": "M", "width": "ZERO", "texname": "lp", "antitexname": "lm",
+            "charge": 1.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0
+        });
+        let mut lm = json!({
+            "pdg_code": -39, "name": "lm", "antiname": "lp", "spin": 1, "color": 1,
+            "mass": "M", "width": "ZERO", "texname": "lm", "antitexname": "lp",
+            "charge": -1.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0
+        });
+        if let Some(mu) = lp_mu {
+            lp["chemical_potential"] = json!(mu);
+        }
+        if let Some(mu) = lm_mu {
+            lm["chemical_potential"] = json!(mu);
+        }
+        particles.push(lp);
+        particles.push(lm);
+        Model::from_json(&definition.to_string()).unwrap()
+    }
+
+    #[test]
+    fn medium_grouping_separates_equal_mass_equal_spin_species_with_distinct_chemical_potentials() {
+        let model = Arc::new(model_with_two_chemical_potentials(
+            json!([
+                {"name":"mu1","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[1.0,0.0],"expression":null},
+                {"name":"mu1bar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-1.0,0.0],"expression":"-1*UFO::mu1"},
+                {"name":"mu2","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[2.0,0.0],"expression":null},
+                {"name":"mu2bar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-2.0,0.0],"expression":"-1*UFO::mu2"}
+            ]),
+            Some("mu1"),
+            Some("mu1bar"),
+            Some("mu2"),
+            Some("mu2bar"),
+        ));
+        let hp = diagram(&model, "hp_bubble", "1", 37, 25);
+        let lp = diagram(&model, "lp_bubble", "1", 39, 25);
+
+        // Vacuum default identifies equal denominators and merges the two species.
+        let vacuum = GraphGroupingOptions::default();
+        let grouped_vacuum = group_diagrams(
+            vec![
+                DiagramPair::Shared(hp.clone()),
+                DiagramPair::Shared(lp.clone()),
+            ],
+            &model,
+            &Grouping::UpToScalar(vacuum),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped_vacuum.groups.len(), 1);
+
+        // Disabling `identify_equal_denominators` (medium mode) separates equal-mass,
+        // equal-spin species whenever their canonical chemical potentials differ, even
+        // while `differentiate_particle_masses_only` remains true.
+        let medium = GraphGroupingOptions {
+            identify_equal_denominators: false,
+            differentiate_particle_masses_only: true,
+            ..GraphGroupingOptions::default()
+        };
+        assert_ne!(
+            canonical_topology(&hp, &model, &medium, false).unwrap().key,
+            canonical_topology(&lp, &model, &medium, false).unwrap().key,
+        );
+        assert_ne!(
+            routed_denominators(&hp, &model, &medium, false).unwrap(),
+            routed_denominators(&lp, &model, &medium, false).unwrap(),
+        );
+        let grouped_medium = group_diagrams(
+            vec![DiagramPair::Shared(hp), DiagramPair::Shared(lp)],
+            &model,
+            &Grouping::UpToScalar(medium),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped_medium.groups.len(), 2);
+    }
+
+    #[test]
+    fn medium_grouping_merges_equal_mass_equal_spin_species_with_equivalent_chemical_potentials() {
+        let mut model = model_with_two_chemical_potentials(
+            json!([
+                {"name":"muB","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[3.0,0.0],"expression":null},
+                {"name":"muQ","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[0.0,0.0],"expression":null},
+                {"name":"muu","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[1.0,0.0],"expression":"1/3*UFO::muB + 2/3*UFO::muQ"},
+                {"name":"muubar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-1.0,0.0],"expression":"-1*UFO::muu"},
+                {"name":"mud","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[1.0,0.0],"expression":"1/3*UFO::muB - 1/3*UFO::muQ"},
+                {"name":"mudbar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-1.0,0.0],"expression":"-1*UFO::mud"}
+            ]),
+            Some("muu"),
+            Some("muubar"),
+            Some("mud"),
+            Some("mudbar"),
+        );
+        let medium = GraphGroupingOptions {
+            identify_equal_denominators: false,
+            differentiate_particle_masses_only: true,
+            ..GraphGroupingOptions::default()
+        };
+
+        // Before simplifying `muQ = 0`, `muQ` is still an adjustable live parameter,
+        // so `muu` and `mud` expand to distinct expressions and stay separate.
+        let unsimplified = Arc::new(model.clone());
+        let grouped_live = group_diagrams(
+            vec![
+                DiagramPair::Shared(diagram(&unsimplified, "u", "1", 37, 25)),
+                DiagramPair::Shared(diagram(&unsimplified, "d", "1", 39, 25)),
+            ],
+            &unsimplified,
+            &Grouping::UpToScalar(medium.clone()),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped_live.groups.len(), 2);
+
+        // After exact zero simplification (`muQ -> ZERO`), both expand to `1/3*UFO::muB`
+        // and group cleanly even in medium mode.
+        model.simplify_zero_values().unwrap();
+        let simplified = Arc::new(model);
+        let grouped_simplified = group_diagrams(
+            vec![
+                DiagramPair::Shared(diagram(&simplified, "u", "1", 37, 25)),
+                DiagramPair::Shared(diagram(&simplified, "d", "1", 39, 25)),
+            ],
+            &simplified,
+            &Grouping::UpToScalar(medium),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped_simplified.groups.len(), 1);
+    }
+
+    #[test]
+    fn medium_grouping_preserves_directed_chemical_potential_orientation() {
+        let model = Arc::new(model_with_two_chemical_potentials(
+            json!([
+                {"name":"mu1","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[1.0,0.0],"expression":null},
+                {"name":"mu1bar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-1.0,0.0],"expression":"-1*UFO::mu1"}
+            ]),
+            Some("mu1"),
+            Some("mu1bar"),
+            None,
+            None,
+        ));
+        let build_directed_loop = |name: &str, reversed: bool| {
+            let mut builder =
+                FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(&model), name));
+            let interaction = model.vertex_rule_id("V").unwrap();
+            let a = builder.add_vertex(DiagramVertex::interaction("a", interaction));
+            let b = builder.add_vertex(DiagramVertex::interaction("b", interaction));
+            let c = builder.add_vertex(DiagramVertex::interaction("c", interaction));
+            let ext = || DiagramEdge::new(particle(&model, 25), false);
+            builder.add_leg(
+                a,
+                Flow::Sink,
+                ext(),
+                leg("in0", 0, ExternalState::Incoming, 0),
+            );
+            builder.add_leg(
+                b,
+                Flow::Source,
+                ext(),
+                leg("out1", 1, ExternalState::Outgoing, 1),
+            );
+            builder.add_leg(
+                c,
+                Flow::Source,
+                ext(),
+                leg("out2", 2, ExternalState::Outgoing, 2),
+            );
+            let directed = || DiagramEdge::new(particle(&model, 37), true);
+            let e0 = if reversed {
+                let e = builder.add_edge(b, a, directed());
+                builder.add_edge(a, c, directed());
+                builder.add_edge(c, b, directed());
+                e
+            } else {
+                let e = builder.add_edge(a, b, directed());
+                builder.add_edge(b, c, directed());
+                builder.add_edge(c, a, directed());
+                e
+            };
+            let component = FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(e0.0 as i64)
+                .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+                .finish();
+            let built = builder
+                .builder
+                .numerator(NumeratorInterface::admit(component, None).unwrap())
+                .build()
+                .unwrap();
+            let loop_edge = built
+                .edges()
+                .find(|(_, _, edge)| edge.external.is_none())
+                .unwrap()
+                .0;
+            built.with_loop_momentum_edges(&[loop_edge]).unwrap()
+        };
+
+        let clockwise = build_directed_loop("cw", false);
+        let counter = build_directed_loop("ccw", true);
+        let medium = GraphGroupingOptions {
+            identify_equal_denominators: false,
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_ne!(
+            canonical_topology(&clockwise, &model, &medium, false)
+                .unwrap()
+                .key,
+            canonical_topology(&counter, &model, &medium, false)
+                .unwrap()
+                .key,
+        );
+        // The odd vacuum-bubble self-relabelling `k -> -k` must NOT drop a directed
+        // `mu != 0` loop whose reversed momentum flips `mu -> -mu`.
+        let mut builder =
+            FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(&model), "odd_mu"));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let a = builder.add_vertex(DiagramVertex::interaction("a", interaction));
+        let b = builder.add_vertex(DiagramVertex::interaction("b", interaction));
+        let e0 = builder.add_edge(a, b, DiagramEdge::new(particle(&model, 37), true));
+        builder.add_edge(b, a, DiagramEdge::new(particle(&model, 37), true));
+        let k0 = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(e0.0 as i64)
+            .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+            .finish();
+        let odd_mu = builder
+            .builder
+            .numerator(NumeratorInterface::admit(k0, None).unwrap())
+            .build()
+            .unwrap();
+        let loop_edge = odd_mu.edges().next().unwrap().0;
+        let odd_mu = odd_mu.with_loop_momentum_edges(&[loop_edge]).unwrap();
+        let own = RoutedPropagators::of(&odd_mu, &model, &medium).unwrap();
+        assert_eq!(own.relabellings_onto(&own).len(), 1);
+        let grouped = group_diagrams(
+            vec![DiagramPair::Shared(odd_mu)],
+            &model,
+            &Grouping::UpToSign(medium),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 1);
     }
 }

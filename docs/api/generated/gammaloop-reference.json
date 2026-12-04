@@ -8737,7 +8737,7 @@
           "value_names": [
             "TOKENS"
           ],
-          "help": "Quote-free spec.\n\nGrammar (unquoted): `INITIAL to FINAL [process_options] [generation_options]` Also accepts: `INITIAL > FINAL [ ... ]`\n\nExamples: e+ e- to d d~ g veto u d xs QED^2==2 QCD^2<=4 pert loops=1 fsloops=2 QCD=2 e+ e- > { z z, a a } [ {1} {{2}} QCD=2 QED=1 ] / u d | g ghG QED==2 QCD>=2 QCD<=4\n\nNotes: - `veto` and `only` are synonyms for `/` and `|`. - The `[ ... ]` block holds perturbative spec: `{n}`, `{{n}}`, and orders `QCD=n` with shorthand `QCD`≡1.",
+          "help": "Quote-free spec.\n\nGrammar (unquoted): `INITIAL to FINAL [loop_domain orders] [generation_options]` Also accepts: `INITIAL > FINAL [ ... ]`\n\nEvery process spec requires a loop domain: amplitudes use `[{n}]` for total loops; cross sections use `[{{n}}]` for forward-graph loops. Cross sections may also include `{m}` in the same block for the sum of the left and right cut-amplitude loops.\n\nExamples: - Amplitude: `e+ e- > mu+ mu- [{0}]` - Cross section: `e+ e- > { z z, a a } [{{1}}]`\n\nNotes: - `veto` and `only` are synonyms for `/` and `|`. - The `[ ... ]` block also accepts orders `QCD=n` with shorthand `QCD` equivalent to 1.",
           "required": false,
           "positional": true,
           "index": 1,
@@ -8923,7 +8923,7 @@
           "value_names": [
             "FILTER_SELFENERGIES"
           ],
-          "help": "Include or exclude self-energy topologies; omission uses the generation-mode default",
+          "help": "Veto self-energy topologies; omission keeps them",
           "required": false,
           "positional": false,
           "index": null,
@@ -8956,7 +8956,7 @@
           "value_names": [
             "FILTER_SNAILS"
           ],
-          "help": "Include or exclude snail topologies; omission uses the generation-mode default",
+          "help": "Veto snail topologies; omission keeps them",
           "required": false,
           "positional": false,
           "index": null,
@@ -8989,7 +8989,7 @@
           "value_names": [
             "FILTER_TADPOLES"
           ],
-          "help": "Include or exclude tadpole topologies; omission uses the generation-mode default",
+          "help": "Veto tadpole topologies; omission keeps them",
           "required": false,
           "positional": false,
           "index": null,
@@ -9167,39 +9167,6 @@
           ]
         },
         {
-          "id": "veto_only_scaleless_tadpoles",
-          "long": "veto-only-scaleless-tadpoles",
-          "short": null,
-          "aliases": [],
-          "action": "set",
-          "arity": {
-            "min": 1,
-            "max": 1
-          },
-          "takes_values": true,
-          "value_required": true,
-          "value_names": [
-            "VETO_ONLY_SCALELESS_TADPOLES"
-          ],
-          "help": "Veto only tadpoles that are scaleless",
-          "required": false,
-          "positional": false,
-          "index": null,
-          "hidden": false,
-          "global": false,
-          "inherited": false,
-          "exclusive": false,
-          "require_equals": false,
-          "value_delimiter": null,
-          "value_terminator": null,
-          "conflicts_with": [],
-          "defaults": [],
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
           "id": "veto_snails_attached_to_massive_lines",
           "long": "veto-snails-attached-to-massive-lines",
           "short": null,
@@ -9248,39 +9215,6 @@
             "VETO_SNAILS_ATTACHED_TO_MASSLESS_LINES"
           ],
           "help": "Veto snail insertions attached to massless propagators",
-          "required": false,
-          "positional": false,
-          "index": null,
-          "hidden": false,
-          "global": false,
-          "inherited": false,
-          "exclusive": false,
-          "require_equals": false,
-          "value_delimiter": null,
-          "value_terminator": null,
-          "conflicts_with": [],
-          "defaults": [],
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "id": "veto_only_scaleless_snails",
-          "long": "veto-only-scaleless-snails",
-          "short": null,
-          "aliases": [],
-          "action": "set",
-          "arity": {
-            "min": 1,
-            "max": 1
-          },
-          "takes_values": true,
-          "value_required": true,
-          "value_names": [
-            "VETO_ONLY_SCALELESS_SNAILS"
-          ],
-          "help": "Veto only snail insertions that are scaleless",
           "required": false,
           "positional": false,
           "index": null,
@@ -9365,39 +9299,6 @@
           ]
         },
         {
-          "id": "veto_only_scaleless_self_energy",
-          "long": "veto-only-scaleless-self-energy",
-          "short": null,
-          "aliases": [],
-          "action": "set",
-          "arity": {
-            "min": 1,
-            "max": 1
-          },
-          "takes_values": true,
-          "value_required": true,
-          "value_names": [
-            "VETO_ONLY_SCALELESS_SELF_ENERGY"
-          ],
-          "help": "Veto only self-energy insertions that are scaleless",
-          "required": false,
-          "positional": false,
-          "index": null,
-          "hidden": false,
-          "global": false,
-          "inherited": false,
-          "exclusive": false,
-          "require_equals": false,
-          "value_delimiter": null,
-          "value_terminator": null,
-          "conflicts_with": [],
-          "defaults": [],
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
           "id": "max_n_bridges",
           "long": "max-n-bridges",
           "short": "b",
@@ -9412,7 +9313,7 @@
           "value_names": [
             "MAX_N_BRIDGES"
           ],
-          "help": "Maximum number of bridges allowed in a generated graph; negative values disable the bound",
+          "help": "Maximum number of bridges allowed in a generated graph; omission is unrestricted",
           "required": false,
           "positional": false,
           "index": null,
@@ -9478,7 +9379,7 @@
           "value_names": [
             "NUMBER_OF_FERMION_LOOPS"
           ],
-          "help": "Number of closed fermion loops, excluding ghosts; negative disables",
+          "help": "Inclusive minimum and maximum number of closed fermion loops, excluding ghosts",
           "required": false,
           "positional": false,
           "index": null,
@@ -9508,7 +9409,7 @@
           "value_names": [
             "N_CUT_BLOBS"
           ],
-          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut",
+          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut.\n\nA blob is a connected part of a cut side with more than one half-edge; a lone half-edge of a crossed initial-state leg is a spectator instead. Cross sections default to `1 1`, as on GammaLoop main. The blob range does not decide whether graphs selected only through spectator cuts are generated; see `--n-cut-spectators`.",
           "required": false,
           "positional": false,
           "index": null,
@@ -9538,7 +9439,7 @@
           "value_names": [
             "N_CUT_SPECTATORS"
           ],
-          "help": "Inclusive minimum and maximum number of spectators on each side of a cross-section cut.\n\nA spectator is an initial-state leg crossed by the cut. A graph selected only through such a cut is stored as a selection-only diagram: it can be listed and exported, but no integrand can be generated from it.",
+          "help": "Inclusive minimum and maximum number of spectators on each side of a cross-section cut.\n\nA spectator is an initial-state leg crossed by the cut. Cross sections default to `0 0`, as on GammaLoop main, which generates no graph selected only through a spectator cut. A range admitting spectators, such as `0 1`, also generates those graphs, as main does, and stores them as selection-only diagrams. They can be listed, drawn, exported, re-imported and grouped, but they have no physical Cutkosky cut, so no integrand or amplitude can be built from them. Integrand generation for a cross section containing any of them stops with an error naming them: before integrating, regenerate with `-S 0 0` or exclude them with `--veto-graphs`. Use `--only-diagrams` to generate them for inspection only. A range admitting spectators never changes the content of the diagrams with physical cuts, but their generated names can differ.",
           "required": false,
           "positional": false,
           "index": null,
@@ -9607,7 +9508,7 @@
           "value_names": [
             "SYMMETRIZE_INITIAL_STATES"
           ],
-          "help": "Identify graphs related by permutations of identical initial-state particles",
+          "help": "Identify graphs related by permutations of identical initial-state particles. A cross section keeps one graph per exchange of its two identical beams, weighted by the number of graphs it stands for; this assumes observables, selectors and beam helicities symmetric under the exchange, and can raise the integration error at equal sample counts. With left/right symmetrization the weights inherit its deviations and can differ from its total too. A cross section with more than two incoming particles and a repeated species is refused: no Lorentz transformation permutes those particles. This is an intentional difference from GammaLoop main, which accepted the request",
           "required": false,
           "positional": false,
           "index": null,
@@ -9640,7 +9541,7 @@
           "value_names": [
             "SYMMETRIZE_FINAL_STATES"
           ],
-          "help": "Identify graphs related by permutations of identical final-state particles",
+          "help": "Identify amplitude graphs related by permutations of identical final-state particles; cross sections reject it, their identical final states being cut edges",
           "required": false,
           "positional": false,
           "index": null,
@@ -9673,7 +9574,7 @@
           "value_names": [
             "SYMMETRIZE_LEFT_RIGHT_STATES"
           ],
-          "help": "Identify graphs under left/right exchange; cross sections require CP symmetry.\n\nCross sections identify graphs under CP-based exchange of their two forward sides. For amplitudes, the option sets unspecified initial- and final-state symmetrization to true and rejects an explicit false. Identical bosons, and fermions and ghosts only with the external-fermion option, are then permuted within and across the two states, an outgoing leg counting as its incoming antiparticle. Where separate side symmetrization admits the same legs with the same sign convention, this crossing identification keeps the sum of combinatorial graph weights; it does not equate amplitudes at a fixed point.",
+          "help": "Identify graphs under left/right exchange; cross sections require CP symmetry.\n\nCross sections identify graphs under CP-based exchange of their two forward sides. From two loops on the physical cuts can depend on which side is searched, so the total can differ from the unsymmetrized one. For amplitudes, the option sets unspecified initial- and final-state symmetrization to true and rejects an explicit false. Identical bosons, and fermions and ghosts only with the external-fermion option, are then permuted within and across the two states, an outgoing leg counting as its incoming antiparticle. Where separate side symmetrization admits the same legs with the same sign convention, this crossing identification keeps the sum of combinatorial graph weights; it does not equate amplitudes at a fixed point.",
           "required": false,
           "positional": false,
           "index": null,
@@ -9706,7 +9607,7 @@
           "value_names": [
             "NUMERATOR_AWARE_ISOMORPHISM_GROUPING"
           ],
-          "help": "Numerator-aware grouping choice",
+          "help": "Numerator-aware grouping choice (default: group_identical_graphs_up_to_scalar_rescaling; use no_grouping to keep every graph)",
           "required": false,
           "positional": false,
           "index": null,
@@ -10082,7 +9983,7 @@
           "value_names": [
             "ATOM"
           ],
-          "help": "Global prefactor projector (Symbolica atom string)",
+          "help": "Global prefactor projector (Symbolica atom string). The k-th model index of half-edge h is `hedge(h, k)`, counted from one; a projector written only with one-argument indices `hedge(h)` names the first index with each",
           "required": false,
           "positional": false,
           "index": null,
@@ -10285,7 +10186,7 @@
           "value_names": [
             "TOKENS"
           ],
-          "help": "Quote-free spec.\n\nGrammar (unquoted): `INITIAL to FINAL [process_options] [generation_options]` Also accepts: `INITIAL > FINAL [ ... ]`\n\nExamples: e+ e- to d d~ g veto u d xs QED^2==2 QCD^2<=4 pert loops=1 fsloops=2 QCD=2 e+ e- > { z z, a a } [ {1} {{2}} QCD=2 QED=1 ] / u d | g ghG QED==2 QCD>=2 QCD<=4\n\nNotes: - `veto` and `only` are synonyms for `/` and `|`. - The `[ ... ]` block holds perturbative spec: `{n}`, `{{n}}`, and orders `QCD=n` with shorthand `QCD`≡1.",
+          "help": "Quote-free spec.\n\nGrammar (unquoted): `INITIAL to FINAL [loop_domain orders] [generation_options]` Also accepts: `INITIAL > FINAL [ ... ]`\n\nEvery process spec requires a loop domain: amplitudes use `[{n}]` for total loops; cross sections use `[{{n}}]` for forward-graph loops. Cross sections may also include `{m}` in the same block for the sum of the left and right cut-amplitude loops.\n\nExamples: - Amplitude: `e+ e- > mu+ mu- [{0}]` - Cross section: `e+ e- > { z z, a a } [{{1}}]`\n\nNotes: - `veto` and `only` are synonyms for `/` and `|`. - The `[ ... ]` block also accepts orders `QCD=n` with shorthand `QCD` equivalent to 1.",
           "required": false,
           "positional": true,
           "index": 1,
@@ -10471,7 +10372,7 @@
           "value_names": [
             "FILTER_SELFENERGIES"
           ],
-          "help": "Include or exclude self-energy topologies; omission uses the generation-mode default",
+          "help": "Veto self-energy topologies; omission keeps them",
           "required": false,
           "positional": false,
           "index": null,
@@ -10504,7 +10405,7 @@
           "value_names": [
             "FILTER_SNAILS"
           ],
-          "help": "Include or exclude snail topologies; omission uses the generation-mode default",
+          "help": "Veto snail topologies; omission keeps them",
           "required": false,
           "positional": false,
           "index": null,
@@ -10537,7 +10438,7 @@
           "value_names": [
             "FILTER_TADPOLES"
           ],
-          "help": "Include or exclude tadpole topologies; omission uses the generation-mode default",
+          "help": "Veto tadpole topologies; omission keeps them",
           "required": false,
           "positional": false,
           "index": null,
@@ -10715,39 +10616,6 @@
           ]
         },
         {
-          "id": "veto_only_scaleless_tadpoles",
-          "long": "veto-only-scaleless-tadpoles",
-          "short": null,
-          "aliases": [],
-          "action": "set",
-          "arity": {
-            "min": 1,
-            "max": 1
-          },
-          "takes_values": true,
-          "value_required": true,
-          "value_names": [
-            "VETO_ONLY_SCALELESS_TADPOLES"
-          ],
-          "help": "Veto only tadpoles that are scaleless",
-          "required": false,
-          "positional": false,
-          "index": null,
-          "hidden": false,
-          "global": false,
-          "inherited": false,
-          "exclusive": false,
-          "require_equals": false,
-          "value_delimiter": null,
-          "value_terminator": null,
-          "conflicts_with": [],
-          "defaults": [],
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
           "id": "veto_snails_attached_to_massive_lines",
           "long": "veto-snails-attached-to-massive-lines",
           "short": null,
@@ -10796,39 +10664,6 @@
             "VETO_SNAILS_ATTACHED_TO_MASSLESS_LINES"
           ],
           "help": "Veto snail insertions attached to massless propagators",
-          "required": false,
-          "positional": false,
-          "index": null,
-          "hidden": false,
-          "global": false,
-          "inherited": false,
-          "exclusive": false,
-          "require_equals": false,
-          "value_delimiter": null,
-          "value_terminator": null,
-          "conflicts_with": [],
-          "defaults": [],
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "id": "veto_only_scaleless_snails",
-          "long": "veto-only-scaleless-snails",
-          "short": null,
-          "aliases": [],
-          "action": "set",
-          "arity": {
-            "min": 1,
-            "max": 1
-          },
-          "takes_values": true,
-          "value_required": true,
-          "value_names": [
-            "VETO_ONLY_SCALELESS_SNAILS"
-          ],
-          "help": "Veto only snail insertions that are scaleless",
           "required": false,
           "positional": false,
           "index": null,
@@ -10913,39 +10748,6 @@
           ]
         },
         {
-          "id": "veto_only_scaleless_self_energy",
-          "long": "veto-only-scaleless-self-energy",
-          "short": null,
-          "aliases": [],
-          "action": "set",
-          "arity": {
-            "min": 1,
-            "max": 1
-          },
-          "takes_values": true,
-          "value_required": true,
-          "value_names": [
-            "VETO_ONLY_SCALELESS_SELF_ENERGY"
-          ],
-          "help": "Veto only self-energy insertions that are scaleless",
-          "required": false,
-          "positional": false,
-          "index": null,
-          "hidden": false,
-          "global": false,
-          "inherited": false,
-          "exclusive": false,
-          "require_equals": false,
-          "value_delimiter": null,
-          "value_terminator": null,
-          "conflicts_with": [],
-          "defaults": [],
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
           "id": "max_n_bridges",
           "long": "max-n-bridges",
           "short": "b",
@@ -10960,7 +10762,7 @@
           "value_names": [
             "MAX_N_BRIDGES"
           ],
-          "help": "Maximum number of bridges allowed in a generated graph; negative values disable the bound",
+          "help": "Maximum number of bridges allowed in a generated graph; omission is unrestricted",
           "required": false,
           "positional": false,
           "index": null,
@@ -11026,7 +10828,7 @@
           "value_names": [
             "NUMBER_OF_FERMION_LOOPS"
           ],
-          "help": "Number of closed fermion loops, excluding ghosts; negative disables",
+          "help": "Inclusive minimum and maximum number of closed fermion loops, excluding ghosts",
           "required": false,
           "positional": false,
           "index": null,
@@ -11056,7 +10858,7 @@
           "value_names": [
             "N_CUT_BLOBS"
           ],
-          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut",
+          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut.\n\nA blob is a connected part of a cut side with more than one half-edge; a lone half-edge of a crossed initial-state leg is a spectator instead. Cross sections default to `1 1`, as on GammaLoop main. The blob range does not decide whether graphs selected only through spectator cuts are generated; see `--n-cut-spectators`.",
           "required": false,
           "positional": false,
           "index": null,
@@ -11086,7 +10888,7 @@
           "value_names": [
             "N_CUT_SPECTATORS"
           ],
-          "help": "Inclusive minimum and maximum number of spectators on each side of a cross-section cut.\n\nA spectator is an initial-state leg crossed by the cut. A graph selected only through such a cut is stored as a selection-only diagram: it can be listed and exported, but no integrand can be generated from it.",
+          "help": "Inclusive minimum and maximum number of spectators on each side of a cross-section cut.\n\nA spectator is an initial-state leg crossed by the cut. Cross sections default to `0 0`, as on GammaLoop main, which generates no graph selected only through a spectator cut. A range admitting spectators, such as `0 1`, also generates those graphs, as main does, and stores them as selection-only diagrams. They can be listed, drawn, exported, re-imported and grouped, but they have no physical Cutkosky cut, so no integrand or amplitude can be built from them. Integrand generation for a cross section containing any of them stops with an error naming them: before integrating, regenerate with `-S 0 0` or exclude them with `--veto-graphs`. Use `--only-diagrams` to generate them for inspection only. A range admitting spectators never changes the content of the diagrams with physical cuts, but their generated names can differ.",
           "required": false,
           "positional": false,
           "index": null,
@@ -11155,7 +10957,7 @@
           "value_names": [
             "SYMMETRIZE_INITIAL_STATES"
           ],
-          "help": "Identify graphs related by permutations of identical initial-state particles",
+          "help": "Identify graphs related by permutations of identical initial-state particles. A cross section keeps one graph per exchange of its two identical beams, weighted by the number of graphs it stands for; this assumes observables, selectors and beam helicities symmetric under the exchange, and can raise the integration error at equal sample counts. With left/right symmetrization the weights inherit its deviations and can differ from its total too. A cross section with more than two incoming particles and a repeated species is refused: no Lorentz transformation permutes those particles. This is an intentional difference from GammaLoop main, which accepted the request",
           "required": false,
           "positional": false,
           "index": null,
@@ -11188,7 +10990,7 @@
           "value_names": [
             "SYMMETRIZE_FINAL_STATES"
           ],
-          "help": "Identify graphs related by permutations of identical final-state particles",
+          "help": "Identify amplitude graphs related by permutations of identical final-state particles; cross sections reject it, their identical final states being cut edges",
           "required": false,
           "positional": false,
           "index": null,
@@ -11221,7 +11023,7 @@
           "value_names": [
             "SYMMETRIZE_LEFT_RIGHT_STATES"
           ],
-          "help": "Identify graphs under left/right exchange; cross sections require CP symmetry.\n\nCross sections identify graphs under CP-based exchange of their two forward sides. For amplitudes, the option sets unspecified initial- and final-state symmetrization to true and rejects an explicit false. Identical bosons, and fermions and ghosts only with the external-fermion option, are then permuted within and across the two states, an outgoing leg counting as its incoming antiparticle. Where separate side symmetrization admits the same legs with the same sign convention, this crossing identification keeps the sum of combinatorial graph weights; it does not equate amplitudes at a fixed point.",
+          "help": "Identify graphs under left/right exchange; cross sections require CP symmetry.\n\nCross sections identify graphs under CP-based exchange of their two forward sides. From two loops on the physical cuts can depend on which side is searched, so the total can differ from the unsymmetrized one. For amplitudes, the option sets unspecified initial- and final-state symmetrization to true and rejects an explicit false. Identical bosons, and fermions and ghosts only with the external-fermion option, are then permuted within and across the two states, an outgoing leg counting as its incoming antiparticle. Where separate side symmetrization admits the same legs with the same sign convention, this crossing identification keeps the sum of combinatorial graph weights; it does not equate amplitudes at a fixed point.",
           "required": false,
           "positional": false,
           "index": null,
@@ -11254,7 +11056,7 @@
           "value_names": [
             "NUMERATOR_AWARE_ISOMORPHISM_GROUPING"
           ],
-          "help": "Numerator-aware grouping choice",
+          "help": "Numerator-aware grouping choice (default: group_identical_graphs_up_to_scalar_rescaling; use no_grouping to keep every graph)",
           "required": false,
           "positional": false,
           "index": null,
@@ -11630,7 +11432,7 @@
           "value_names": [
             "ATOM"
           ],
-          "help": "Global prefactor projector (Symbolica atom string)",
+          "help": "Global prefactor projector (Symbolica atom string). The k-th model index of half-edge h is `hedge(h, k)`, counted from one; a projector written only with one-argument indices `hedge(h)` names the first index with each",
           "required": false,
           "positional": false,
           "index": null,

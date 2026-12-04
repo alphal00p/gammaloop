@@ -81,7 +81,8 @@ runtime execution without invalidating compilation artifacts. Tests execute on
 every invocation, even when all compiled inputs and the runner are already cached.
 An empty context is allowed when another context selects tests; an entirely
 empty selection fails unless `--no-tests=pass` or `--no-tests=warn` is supplied.
-`--profile ci_slow` also selects the slow lane's stack and worker settings.
+`--profile ci_slow`, `--profile ci_validation` and `--profile manual_validation`
+also select the slow lane's stack and worker settings.
 Pass `-E` and `-P` separately from other short options; clusters such as `-vE`
 are rejected so they cannot override mandatory platform exclusions.
 The shell backend prints a fresh local directory under `target/test-reports/`,
@@ -428,6 +429,34 @@ existing optimized archives and do not introduce another feature set or
 compile each shard independently. Missing main-run license credentials fail
 the workflow rather than silently dropping licensed tests. Standard branch
 Nix jobs continue to use `hydraJobs` and do not select the long partitions.
+
+Two integration cases exceed or nearly exhaust a long partition's two-hour
+deadline and run in the scheduled long validation instead: GL262's three-route
+local-UV comparison (issue \#334) and the photonic amplitudes. The
+`ci_validation` profile selects them and gives each its own deadline. The
+`Long validation` workflow runs each case as a separate job every Saturday
+and on manual dispatch, which can select a single case. Each job reuses the
+integration archive that main's Nix workflow published and fails early if it
+is missing, rather than compiling it within its budget. `just test-validation`
+runs the same cases with the selected backend; narrow it with `-E`.
+Hosted runners stop a job after six hours, so a case whose measured budget
+exceeds that needs a self-hosted runner.
+
+GL262's first route took 5,627 s on main's CI. On the shared development host its three routes took
+11,688–14,993 s, 15,205 s and 4,463 s. That totals about 2.4 times the first
+route, or about 14,000 s on CI. The 330-minute deadline adds about 40 % headroom,
+and its 355-minute job fits the hosted limit. Slower hosts, the development host included,
+exceed that deadline. The photonic amplitudes took 6,167 s and 5,868 s on
+the development host. Main's long-4 totals imply about 5,900–6,500 s on CI, 82–90 % of a
+partition's deadline. Their 160-minute deadline adds about 50 % headroom over
+the upper estimate, and their job allows 185 minutes.
+
+The Mercedes graph with one extra loop (issue \#328) is a manual validation
+only. It integrates three masses, and with its current sampling the estimate
+cannot resolve the analytic target within any CI budget. No CI job selects it.
+The `manual_validation` profile has no deadline and reports every hour;
+`just test-manual-validation` runs it. Whether its runtime is a performance
+regression is tracked separately.
 
 `ci_full` includes nonignored slow cases. Existing quarantines and manual
 external-backend checks remain explicit exclusions in the configuration;

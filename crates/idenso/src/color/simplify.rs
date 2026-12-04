@@ -1,12 +1,15 @@
+use crate::representations::COLOR_REPRESENTATIONS;
+use crate::shorthands::schoonschip::SlotContraction;
 use itertools::Itertools;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, LazyLock};
 
+use spenso::network::library::symbolic::{ETS, ExplicitTensorSymbols};
+use spenso::network::parsing::ParseState;
+use spenso::network::tags::SPENSO_TAG as T;
 use spenso::{
-    chain,
-    network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG as T},
-    rep_,
+    chain, rep_,
     shadowing::{self, ProjectorExpander, TensorCollectFilter},
     structure::{
         TensorStructure,
@@ -17,6 +20,7 @@ use spenso::{
     },
     trace, trace_sym,
 };
+use symbolica::atom::representation::FunView;
 #[cfg(test)]
 use symbolica::function;
 use symbolica::{
@@ -175,6 +179,50 @@ impl ColourShape {
     }
 }
 
+/// Literal colour normalization may enter these word containers.
+pub(crate) fn is_colour_word(head: Symbol) -> bool {
+    [
+        T.trace,
+        T.chain,
+        *shadowing::SYM,
+        *shadowing::ANTISYM,
+        *shadowing::CYCLIC,
+    ]
+    .contains(&head)
+}
+
+/// Match a metric's intrinsic trace or compact-vector substitution in colour.
+pub(crate) fn literal_colour_metric<'a>(
+    metric: FunView<'a>,
+    slots: &mut SlotMatcher,
+) -> Option<[AtomView<'a>; 2]> {
+    if metric.get_symbol() != ETS.metric || metric.get_nargs() != 2 {
+        return None;
+    }
+    let [left, right] = [metric.get(0), metric.get(1)];
+    let colour = |slots: &mut SlotMatcher, slot| {
+        slots
+            .representation(slot)
+            .is_ok_and(|rep| COLOR_REPRESENTATIONS.contains(&rep.base()))
+    };
+    let matches = match (slots.classify(left), slots.classify(right)) {
+        (SlotMatch::Explicit(first), SlotMatch::Explicit(second)) => {
+            ExplicitTensorSymbols::metric_trace_dimension(first, second).is_some()
+                && colour(slots, first)
+        }
+        (SlotMatch::Explicit(slot), SlotMatch::Other) => {
+            colour(slots, slot)
+                && ExplicitTensorSymbols::metric_compact_vector_matches(slot, right, slots)
+        }
+        (SlotMatch::Other, SlotMatch::Explicit(slot)) => {
+            colour(slots, slot)
+                && ExplicitTensorSymbols::metric_compact_vector_matches(slot, left, slots)
+        }
+        _ => false,
+    };
+    matches.then_some([left, right])
+}
+
 impl ColorSimplifySettings {
     /// Whether `value` seeds a colour identity, authorizing the structural
     /// prerequisites incident to it. A metric is a prerequisite, never a seed.
@@ -200,18 +248,163 @@ impl ColorSimplifySettings {
             return false;
         }
         if let Some(region) = observed.region(value) {
-            return region.identity_candidates() & COLOR != 0;
+            return region.identity_seed_candidates() & COLOR != 0;
         }
-        TensorCollectFilter::Reps([
-            ColorFundamental {}.into(),
-            ColorAdjoint {}.into(),
-            ColorSextet {}.into(),
-        ])
-        .matches(value)
+        TensorCollectFilter::Reps(*COLOR_REPRESENTATIONS).matches(value)
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SEPARATED_COLOUR_ROUNDS: Cell<usize> = const { Cell::new(0) };
+}
+
 impl SymbolicTensor<PartialStructure> {
+    /// Isolate one colour round when its prerequisites cannot reach the
+    /// remaining factors. Mixed factors can bridge representations, and
+    /// callbacks require the ordinary checked path on the full expression.
+    pub(crate) fn colour_domain(&self) -> Option<(Self, Vec<AtomView<'_>>)> {
+        let expression = self.expression.as_view();
+        let AtomView::Mul(product) = expression else {
+            return None;
+        };
+        let observed = self.reduction_observations();
+        let is_colour = |rep: &LibraryRep| COLOR_REPRESENTATIONS.contains(&rep.base());
+        if !observed.representations.iter().any(is_colour)
+            || observed.representations.iter().all(is_colour)
+            || !self.normalization_is_intrinsic()
+            // The shallow prerequisite fast path may normalize dots across
+            // the product, outside the incident contractions.
+            || (observed.candidates.dots && SlotContraction::explicit_product(expression).is_some())
+        {
+            return None;
+        }
+        let mut colour = Vec::new();
+        let mut spectators = Vec::new();
+        let mut indexed_spectator = false;
+        for factor in product.iter() {
+            let region = observed.region(factor)?;
+            if region.representations.iter().any(is_colour) || atom_contains_color_node(factor) {
+                if !region.representations.iter().all(is_colour)
+                    || !atom_contains_colour_algebra(factor)
+                {
+                    return None;
+                }
+                let mut foreign = false;
+                factor.visitor(&mut |node| {
+                    if let AtomView::Fun(function) = node {
+                        let head = function.get_symbol();
+                        foreign |= ![
+                            CS.f,
+                            CS.d,
+                            CS.t,
+                            CS.gram,
+                            CS.cas,
+                            CS.idx,
+                            ETS.metric,
+                            T.chain,
+                            T.trace,
+                            *shadowing::CYCLIC,
+                            *shadowing::SYM,
+                            *shadowing::ANTISYM,
+                        ]
+                        .contains(&head)
+                            && atom_contains_color_node(node);
+                    }
+                    !foreign
+                });
+                if foreign {
+                    return None;
+                }
+                colour.push(factor);
+            } else if matches!(factor, AtomView::Num(number)
+                if matches!(number.get_coeff_view(), CoefficientView::Natural(..) | CoefficientView::Large(..)))
+            {
+                colour.push(factor);
+            } else {
+                indexed_spectator |= !region.representations.is_empty();
+                spectators.push(factor);
+            }
+        }
+        if !indexed_spectator
+            || !colour
+                .iter()
+                .any(|factor| atom_contains_color_node(*factor))
+        {
+            return None;
+        }
+        let expression = Atom::mul_many(colour);
+        // Connections cannot cross the partition. The admitted logical
+        // interface already supplies the colour slots in their proper order.
+        let interface = PartialStructure::from_logical_slots(
+            self.structure
+                .logical_slots()
+                .into_iter()
+                .filter(|slot| is_colour(&slot.rep().rep)),
+        );
+        let domain = Self::from_validated_parts(
+            expression,
+            interface,
+            Arc::clone(
+                self.proofs
+                    .occurrences
+                    .get()
+                    .expect("published index history"),
+            ),
+        );
+        // Multiplying a subset of normalized intrinsic factors introduces
+        // no new function heads. This proof is for the resulting product.
+        if !domain.expression.as_view().needs_normalization() {
+            let _ = domain.work.intrinsic.set(true);
+        }
+        domain.observe_replacement(self);
+        #[cfg(test)]
+        SEPARATED_COLOUR_ROUNDS.with(|rounds| rounds.set(rounds.get() + 1));
+        Some((domain, spectators))
+    }
+
+    /// Apply the intrinsic structure-constant and metric identities to literal
+    /// slots, including wildcard-spelled indices. Function metadata stays opaque.
+    pub(crate) fn with_literal_colour_labels(&self) -> Result<Option<Self>, TensorInferenceError> {
+        let mut opaque_level = None;
+        let mut metric_slots = None;
+        let normalize_metrics = self
+            .work
+            .observations()
+            .is_none_or(|observed| observed.has_literal_colour_metric());
+        let expression = self.expression.replace_map(|node, context, output| {
+            if opaque_level.is_some_and(|level| context.function_level > level) {
+                return;
+            }
+            opaque_level = None;
+            let AtomView::Fun(function) = node else {
+                return;
+            };
+            let head = function.get_symbol();
+            if is_colour_word(head) {
+                return;
+            }
+            opaque_level = Some(context.function_level);
+            if let Some(structure) = StructureView::parse(node)
+                && let Some(normalized) = structure.literal_normalization()
+            {
+                **output = normalized;
+            } else if normalize_metrics
+                && head == ETS.metric
+                && let Some([left, right]) = literal_colour_metric(
+                    function,
+                    metric_slots.get_or_insert_with(SlotMatcher::default),
+                )
+            {
+                **output = ETS.metric_literal(left, right);
+            }
+        });
+        if expression == self.expression {
+            return Ok(None);
+        }
+        Ok(Some(self.with_identity_result(expression, None)?))
+    }
+
     /// Also reports whether the result is certified to be a colour fixed
     /// point, so that the planner need not confirm it with a no-op round.
     ///
@@ -224,12 +417,14 @@ impl SymbolicTensor<PartialStructure> {
         settings: ColorSimplifySettings,
         collect_coefficients: bool,
         settled: &mut SettledRegions,
+        carrier: &Self,
+        spectators: &[AtomView<'_>],
     ) -> Result<(Self, bool), TensorInferenceError> {
         #[cfg(feature = "reference-cases")]
         let _phase = crate::reference_cases::timing::scope(
             crate::reference_cases::timing::Phase::ColorKernel,
         );
-        let simplifier = ColorAlgebraSimplifier::new(settings, Self::reserved_dummies([self]));
+        let simplifier = ColorAlgebraSimplifier::new(settings, Self::reserved_dummies([carrier]));
         let collected = RefCell::new(
             CollectedOutput::new(self)
                 // Preserve tensor decompositions, while metric-only sums remain
@@ -243,7 +438,10 @@ impl SymbolicTensor<PartialStructure> {
         let certify = settings.one_shot_traces;
         // Foreign colour factors that no identity reaches are not colour
         // work: they stay factors, outside every row and kernel step.
-        let foreign = foreign_colour_factors(self.expression.as_view());
+        let mut foreign = foreign_colour_factors(self.expression.as_view());
+        let term = self.colour_term(&foreign);
+        // Include the detached labels in canonical dummy allocation.
+        foreign.extend_from_slice(spectators);
         // Cache hits are completed, unchanged inputs and hence fixed points.
         let fixed_point = Cell::new(certify);
         // Whether any completed row changed its payload.
@@ -263,11 +461,7 @@ impl SymbolicTensor<PartialStructure> {
                 // colour connections are prerequisites of this identity;
                 // the shared contractor preserves the other representations.
                 let contraction = ContractSettings {
-                    representations: Some(&[
-                        ColorFundamental {}.into(),
-                        ColorAdjoint {}.into(),
-                        ColorSextet {}.into(),
-                    ]),
+                    representations: Some(&*COLOR_REPRESENTATIONS),
                     collect_chains: false,
                     collect_traces: false,
                     ..Default::default()
@@ -392,7 +586,7 @@ impl SymbolicTensor<PartialStructure> {
             fixed_point.set(fixed_point.get() && row_fixed.get());
             Ok(root)
         };
-        let value = match self.colour_term(&foreign) {
+        let value = match term {
             // One product: its colour factors are a single complete row. The
             // kernel spans and distributes their colour sums itself, so the
             // shared collector's factor-by-factor frontier is not needed.
@@ -3210,8 +3404,7 @@ impl<'a> ChainView<'a> {
         };
         let mut matcher = SlotMatcher::default();
         ports.iter().enumerate().any(|(position, &port)| {
-            ports[..position].contains(&port)
-                && StructureView::is_summed_loop_port(&mut matcher, port)
+            ports[..position].contains(&port) && is_summed_loop_port(&mut matcher, port)
         })
     }
 }
@@ -3238,11 +3431,35 @@ struct StructureView<'a> {
 }
 
 impl<'a> StructureView<'a> {
-    /// Whether a colour slot shared by two structure constants is a summed edge
-    /// of a loop. Equal fixed components are not summed edges; fixed uncontracted
-    /// spectator ports remain valid.
-    fn is_summed_loop_port(matcher: &mut SlotMatcher, port: AtomView<'_>) -> bool {
-        matches!(matcher.classify(port), SlotMatch::Explicit(slot) if !slot.is_concrete_index())
+    fn literal_normalization(&self) -> Option<Atom> {
+        let mut wildcard = false;
+        for argument in self.args {
+            argument.visitor(&mut |node| {
+                wildcard |= node
+                    .get_symbol()
+                    .is_some_and(|symbol| symbol.get_wildcard_level() > 0);
+                !wildcard
+            });
+            if wildcard {
+                break;
+            }
+        }
+        if !wildcard {
+            return None;
+        }
+
+        let [a, b, c] = self.args;
+        if a == b || b == c || a == c {
+            return Some(Atom::Zero);
+        }
+        if a < b && b < c {
+            return None;
+        }
+        let negative = (a > b) ^ (a > c) ^ (b > c);
+        let mut args = self.args;
+        args.sort_unstable();
+        let value = color_f!(args[0], args[1], args[2]);
+        Some(if negative { -value } else { value })
     }
 
     fn contract_loop(&self, right: &Self) -> Option<Atom> {
@@ -3440,14 +3657,6 @@ impl<'a> ProductView<'a> {
         self.factors.len()
     }
 
-    fn component_root(component: &mut [usize], mut index: usize) -> usize {
-        while component[index] != index {
-            component[index] = component[component[index]];
-            index = component[index];
-        }
-        index
-    }
-
     /// The adjoint chains on a cycle of structure constants through other
     /// factors. Adjoint chains and structure constants are joined by each
     /// summed port that exactly two of them share; a port repeated within one
@@ -3473,7 +3682,7 @@ impl<'a> ProductView<'a> {
             };
             for &port in ports {
                 if ports.iter().filter(|&&other| other == port).count() == 1
-                    && StructureView::is_summed_loop_port(&mut matcher, port)
+                    && is_summed_loop_port(&mut matcher, port)
                 {
                     occurrences.push((port, index));
                 }
@@ -3522,6 +3731,14 @@ impl<'a> ProductView<'a> {
                 })
             })
             .collect()
+    }
+
+    fn component_root(component: &mut [usize], mut index: usize) -> usize {
+        while component[index] != index {
+            component[index] = component[component[index]];
+            index = component[index];
+        }
+        index
     }
 
     fn replacing_pair(&self, left_index: usize, right_index: usize, replacement: Atom) -> Atom {
@@ -4647,13 +4864,8 @@ fn atom_contains_fundamental_line(expr: AtomView<'_>) -> bool {
 fn color_node_search(expr: AtomView<'_>, skip_invariants: bool) -> bool {
     let mut slots = SlotMatcher::default();
     let mut selected = false;
-    // Converting a representation takes spenso's global registry lock, so
-    // build the filter once per search rather than once per visited function.
-    let colour = TensorCollectFilter::Reps([
-        ColorAdjoint {}.into(),
-        ColorFundamental {}.into(),
-        ColorSextet {}.into(),
-    ]);
+    // Reuse the representation owner's identities for each search.
+    let colour = TensorCollectFilter::Reps(*COLOR_REPRESENTATIONS);
     expr.visitor(&mut |node| {
         if selected || !matches!(slots.classify(node), SlotMatch::Other) {
             return false;
@@ -4687,12 +4899,19 @@ fn common_structure_positions<'a, A: AtomCore>(
         let right = right.iter().enumerate().position(|(right, right_arg)| {
             !right_used[right] && right_arg.as_atom_view() == left_arg.as_atom_view()
         })?;
-        if !StructureView::is_summed_loop_port(&mut matcher, left_arg.as_atom_view()) {
+        if !is_summed_loop_port(&mut matcher, left_arg.as_atom_view()) {
             return None;
         }
         right_used[right] = true;
         Some(CommonStructurePosition { left, right })
     })
+}
+
+/// Whether a colour slot shared by two structure constants is a summed edge
+/// of a loop. Equal fixed components are not summed edges; fixed uncontracted
+/// spectator ports remain valid.
+fn is_summed_loop_port(matcher: &mut SlotMatcher, port: AtomView<'_>) -> bool {
+    matches!(matcher.classify(port), SlotMatch::Explicit(slot) if !slot.is_concrete_index())
 }
 
 type ColourPorts = std::collections::HashSet<Slot<LibraryRep, AbstractIndex>>;
@@ -4891,8 +5110,9 @@ mod reconstruction_tests {
     use super::*;
     use crate::CookSettings;
     use crate::tensor::inference::tests::{INFERENCE_CALLS, INFERENCE_VISITS};
+    use crate::tensor::{AlgebraContraction, AlgebraSettings};
     use crate::test_support;
-    use spenso::dind;
+    use spenso::{dind, tensor_symbol};
     use std::sync::{Arc, Mutex};
     use symbolica::{domains::float::Float, parse, parse_lit, symbol};
 
@@ -5114,6 +5334,158 @@ mod reconstruction_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn automatic_colour_spectators_preserve_full_expression_and_interface() {
+        test_support::test_initialize();
+        let [a, b, c, d] = adjoint_slots("split", ["a", "b", "c", "d"]);
+        let colour = color_f!(&a, &b, &c) * color_f!(&a, &b, &d);
+        let spectator = parse!(
+            "(g(mink(4,mu),mink(4,nu))+g(mink(4,mu),mink(4,x))*g(mink(4,x),mink(4,nu)))",
+            default_namespace = "spenso"
+        );
+        let settings = AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        };
+        let source = SymbolicTensor::infer(&colour * &spectator).unwrap();
+        SEPARATED_COLOUR_ROUNDS.set(0);
+        let reduced = source.simplify_algebra(&settings).unwrap();
+        assert!(SEPARATED_COLOUR_ROUNDS.get() > 0);
+        // f^{abc} f^{abd} = C_A delta^{cd}, with C_A = 3 for SU(3).
+        let colour_metric = function!(ETS.metric, &c, &d);
+        assert_eq!(
+            reduced.expression(),
+            &(Atom::num(3) * colour_metric * &spectator)
+        );
+        assert_eq!(reduced.structure(), source.structure());
+        assert_eq!(reduced.reduction_status(), ReductionStatus::Complete);
+        assert!(reduced.same_collision_history(&source).unwrap());
+        assert!(Arc::ptr_eq(
+            reduced.reduction_observations(),
+            reduced
+                .simplify_algebra(&settings)
+                .unwrap()
+                .reduction_observations(),
+        ));
+
+        let vanishing = function!(ETS.metric, &a, &b) * color_f!(&a, &b, &c);
+        let source = SymbolicTensor::infer(vanishing * spectator).unwrap();
+        assert!(!source.expression().is_zero());
+        let reduced = source.simplify_algebra(&settings).unwrap();
+        // Contracting two antisymmetric slots with a symmetric metric gives zero.
+        assert!(reduced.expression().is_zero());
+        assert_eq!(reduced.structure(), source.structure());
+        assert_eq!(reduced.reduction_status(), ReductionStatus::Complete);
+    }
+
+    #[test]
+    fn automatic_colour_spectators_restore_literal_wildcard_labels() {
+        test_support::test_initialize();
+        let [a, b, c, d] = adjoint_slots("split_alias", ["a_", "b", "c_", "d"]);
+        let colour = color_f!(&a, &b, &c) * color_f!(&a, &b, &d);
+        let spectator = parse!("g(mink(4,mu),mink(4,nu))", default_namespace = "spenso");
+        let source = SymbolicTensor::infer(colour * &spectator).unwrap();
+        let settings = AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        };
+
+        let result = source.simplify_algebra(&settings).unwrap();
+        assert_eq!(result.structure(), source.structure());
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        assert_eq!(
+            result.expression(),
+            &(Atom::num(3) * function!(ETS.metric, &c, &d) * spectator),
+        );
+    }
+
+    #[test]
+    fn automatic_colour_spectators_share_the_structural_budget() {
+        test_support::test_initialize();
+        let [a, b, c, d] = adjoint_slots("split_budget", ["a", "b", "c", "d"]);
+        let colour = color_f!(&a, &b, &c) * color_f!(&a, &b, &d);
+        let spectator = parse!(
+            "(g(mink(4,mu),mink(4,nu))+g(mink(4,mu),mink(4,x))*g(mink(4,x),mink(4,nu)))",
+            default_namespace = "spenso"
+        );
+        let source = SymbolicTensor::infer(colour * &spectator).unwrap();
+        let mut settings = AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            max_passes: Some(0),
+            ..Default::default()
+        };
+        let untouched = source.simplify_algebra(&settings).unwrap();
+        assert_eq!(untouched, source);
+        assert_eq!(untouched.reduction_status(), ReductionStatus::Capped);
+
+        settings.max_passes = Some(1);
+        let partial = source.simplify_algebra(&settings).unwrap();
+        assert_eq!(partial.reduction_status(), ReductionStatus::Capped);
+        assert_eq!(partial.structure(), source.structure());
+        let colour_metric = function!(ETS.metric, &c, &d);
+        assert_eq!(
+            partial.expression(),
+            &(Atom::num(3) * &colour_metric * spectator)
+        );
+
+        settings.max_passes = None;
+        let result = partial.simplify_algebra(&settings).unwrap();
+        let metric = parse!("g(mink(4,mu),mink(4,nu))", default_namespace = "spenso");
+        assert_eq!(
+            result.expression(),
+            &(Atom::num(6) * colour_metric * metric)
+        );
+        assert_eq!(result.structure(), source.structure());
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+    }
+
+    #[test]
+    fn automatic_colour_spectators_use_checked_fallback() {
+        test_support::test_initialize();
+        let [a, b, c, d] = adjoint_slots("split_mixed", ["a", "b", "c", "d"]);
+        let colour = color_f!(&a, &b, &c) * color_f!(&a, &b, &d);
+        let colour_metric = function!(ETS.metric, &c, &d);
+        let metric = parse!("g(mink(4,mu),mink(4,nu))", default_namespace = "spenso");
+        let path = parse!(
+            "g(mink(4,mu),mink(4,rho))*g(mink(4,rho),mink(4,nu))",
+            default_namespace = "spenso"
+        );
+        let detached = parse!("g(mink(4,x),mink(4,y))", default_namespace = "spenso");
+        let mixed =
+            SymbolicTensor::infer((&colour * &metric + &colour_metric * path) * &detached).unwrap();
+        let settings = AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            ..Default::default()
+        };
+        assert!(mixed.colour_domain().is_none());
+        let result = mixed.simplify_algebra(&settings).unwrap();
+        assert_eq!(
+            result.expression(),
+            &(Atom::num(4) * &colour_metric * metric * detached)
+        );
+        assert_eq!(result.structure(), mixed.structure());
+
+        let start = parse!("mink(4,split_start)", default_namespace = "spenso");
+        let end = parse!("mink(4,split_end)", default_namespace = "spenso");
+        let target = end.clone();
+        let callback = tensor_symbol!(
+            "split::rank_loss",
+            norm = move |node, out| {
+                if let AtomView::Fun(function) = node
+                    && function.iter().any(|argument| argument == target.as_view())
+                {
+                    **out = Atom::one();
+                }
+            }
+        );
+        let spectator = function!(ETS.metric, &start, &end) * function!(callback, &start);
+        let source = SymbolicTensor::infer(colour * spectator).unwrap();
+        assert!(source.colour_domain().is_none());
+        assert!(source.simplify_algebra(&settings).is_err());
     }
 
     fn adjoint_slots<const N: usize>(scope: &str, labels: [&str; N]) -> [Atom; N] {
@@ -6141,6 +6513,59 @@ mod reconstruction_tests {
         assert_eq!(
             result,
             reversed - adjoint_casimir_for_dimension(Atom::num(8)) / Atom::num(2) * bridged
+        );
+    }
+
+    #[test]
+    fn adjoint_cycle_detection_requires_summed_compatible_ports() {
+        test_support::test_initialize();
+        let [a, b, c, d, x] = adjoint_slots("cycle_admission", ["a", "b", "c", "d", "x"]);
+        let line = |start: &Atom, end: &Atom, generators: &[&Atom]| {
+            chain!(start, end; generators.iter().map(|generator| color_f!(
+                Atom::var(T.chain_in), Atom::var(T.chain_out), *generator
+            )))
+        };
+        let cycle = line(&a, &b, &[&c, &d]) * color_f!(&a, &b, &x);
+        assert_eq!(
+            ProductView::parse(cycle.as_view())
+                .adjoint_chains_on_cycles()
+                .len(),
+            1
+        );
+        let tree =
+            line(&a, &b, &[&c, &d]) * color_f!(&b, &x, &adjoint_slots("cycle_admission", ["y"])[0]);
+        assert!(
+            ProductView::parse(tree.as_view())
+                .adjoint_chains_on_cycles()
+                .is_empty()
+        );
+        let fixed = ColorAdjoint {}.to_symbolic([Atom::num(8), AIND_SYMBOLS.cind.call(0)]);
+        let fixed_connection = line(&a, &fixed, &[&c, &d]) * color_f!(&a, &fixed, &x);
+        assert!(
+            ProductView::parse(fixed_connection.as_view())
+                .adjoint_chains_on_cycles()
+                .is_empty()
+        );
+        let incompatible =
+            ColorAdjoint {}.to_symbolic([Atom::num(3), Atom::var(symbol!("cycle_admission::a"))]);
+        let incompatible_line = line(&incompatible, &b, &[&c, &d]);
+        assert!(
+            ChainView::parse(incompatible_line.as_view())
+                .unwrap()
+                .adjoint_ports()
+                .is_none()
+        );
+        let repeated_fixed = line(&fixed, &b, &[&c, &d, &fixed]);
+        assert!(
+            !ChainView::parse(repeated_fixed.as_view())
+                .unwrap()
+                .closes_adjoint_cycle()
+        );
+        let repeated_summed = line(&a, &b, &[&c, &d, &a]);
+        assert!(
+            ChainView::parse(repeated_summed.as_view())
+                .unwrap()
+                .closes_adjoint_cycle()
         );
     }
 

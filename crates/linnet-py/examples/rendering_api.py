@@ -64,14 +64,6 @@ def _(mo):
 
 @app.cell
 def _(lp, mo):
-    node_store = mo.ui.dropdown(
-        options={
-            "Dense Vec": lp.NodeStore.Vec,
-            "Identification Forest": lp.NodeStore.Forest,
-        },
-        value="Dense Vec",
-        label="Node store",
-    )
     layout_algorithm = mo.ui.dropdown(
         options={
             "Stable layered": lp.LayoutAlgorithm.StableLayered,
@@ -85,12 +77,12 @@ def _(lp, mo):
         label="Custom Python line theme (optional)",
     )
     controls = mo.hstack(
-        [node_store, layout_algorithm, custom_theme],
+        [layout_algorithm, custom_theme],
         justify="start",
         gap=1.5,
     )
     controls
-    return custom_theme, layout_algorithm, node_store
+    return custom_theme, layout_algorithm
 
 
 @app.cell
@@ -102,7 +94,6 @@ def _(
     layout_algorithm,
     lp,
     mo,
-    node_store,
 ):
     runtime_context = object()
     receive_data = TaskRecord("platform", 3, runtime_context)
@@ -205,7 +196,6 @@ def _(
             data=ChannelRecord("https", 256, runtime_context),
         ),
         name="document-intake-workflow",
-        node_store=node_store.value,
     )
 
     if layout_algorithm.value == lp.LayoutAlgorithm.Force:

@@ -1,5 +1,6 @@
 //! Local massive UV Taylor expansion, before integration or forest subtraction.
 
+use feynkit_kinematics::symbols as kinematics_symbols;
 use std::collections::{BTreeMap, HashMap};
 
 use idenso::tensor::SymbolicTensor;
@@ -103,7 +104,7 @@ impl FeynmanDiagram {
         let numerator = expansion.basis.route_tensor(numerator)?;
         let numerator = numerator.map_produced_expression(&HashMap::new(), |node| {
             Ok::<_, TensorInferenceError>(
-                matches!(node, AtomView::Fun(function) if function.get_symbol() == symbols::loop_momentum())
+                matches!(node, AtomView::Fun(function) if function.get_symbol() == kinematics_symbols::loop_momentum())
                     .then(|| node / expansion.scale),
             )
         })?;
@@ -134,8 +135,8 @@ impl FeynmanDiagram {
         )?;
         Ok(expanded.map_produced_expression(&HashMap::new(), |node| {
             if !matches!(node, AtomView::Fun(function)
-                if function.get_symbol() == symbols::loop_momentum()
-                    || function.get_symbol() == symbols::external_momentum())
+                if function.get_symbol() == kinematics_symbols::loop_momentum()
+                    || function.get_symbol() == kinematics_symbols::external_momentum())
             {
                 return Ok(None);
             }
@@ -181,7 +182,7 @@ impl FeynmanDiagram {
                     .symbolic_mass(&self.model)
                     .replace(symbol!("UFO::ZERO"))
                     .with(Atom::Zero);
-                let edge_momentum = symbols::momentum().call(edge.0);
+                let edge_momentum = kinematics_symbols::momentum().call(edge.0);
                 let momentum = rescale(&edge_momentum);
                 let hard = (&momentum * scale).expand().replace(scale).with(Atom::Zero);
                 let quadratic =
@@ -209,15 +210,18 @@ impl FeynmanDiagram {
         )?;
         // Restore the edge coordinates expected by diagram tensor reduction.
         let restore = [
-            (symbols::loop_momentum(), &basis.loop_edges),
-            (symbols::external_momentum(), &basis.external_edges),
+            (kinematics_symbols::loop_momentum(), &basis.loop_edges),
+            (
+                kinematics_symbols::external_momentum(),
+                &basis.external_edges,
+            ),
         ]
         .into_iter()
         .flat_map(|(head, edges)| {
             edges.iter().enumerate().map(move |(index, EdgeId(edge))| {
                 Replacement::new(
                     function!(head, index, args).to_pattern(),
-                    function!(symbols::momentum(), *edge, args).to_pattern(),
+                    function!(kinematics_symbols::momentum(), *edge, args).to_pattern(),
                 )
             })
         })
@@ -245,7 +249,7 @@ struct UvExpansion {
 impl UvExpansion {
     fn rescale_loops(routed: &Atom, scale: Symbol) -> Atom {
         let args = symbol!("feynkit_graph::uv_expansion_args___");
-        let pattern = function!(symbols::loop_momentum(), args);
+        let pattern = function!(kinematics_symbols::loop_momentum(), args);
         routed.replace(pattern.to_pattern()).with(&pattern / scale)
     }
 

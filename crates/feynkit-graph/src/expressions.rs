@@ -5,21 +5,17 @@
 //! crown is selected, allowing dummy half-edges to be absent. An excluded region
 //! removes its edges and all vertices incident to that region.
 
+use feynkit_kinematics::symbols as kinematics_symbols;
 use idenso::tensor::SymbolicTensor;
-use linnet::half_edge::{
-    HedgeGraph, NodeIndex,
-    involution::{EdgeIndex, HedgePair},
-    subgraph::{ModifySubSet, SubGraphLike, SubSetLike, SubSetOps, subset::SubSet},
-};
+use linnet::half_edge::involution::{EdgeIndex, HedgePair};
+use linnet::half_edge::subgraph::subset::SubSet;
+use linnet::half_edge::subgraph::{ModifySubSet, SubGraphLike, SubSetLike, SubSetOps};
+use linnet::half_edge::{HedgeGraph, NodeIndex};
+use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
-use spenso::structure::{
-    dimension::Dimension,
-    representation::{Minkowski, RepName},
-};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, Symbol},
-    function, symbol,
-};
+use spenso::structure::representation::{Minkowski, RepName};
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::{function, symbol};
 
 /// Evaluate bookkeeping heads without distributing the scalar payload.
 pub fn evaluate_overall_factor(factor: AtomView<'_>) -> Atom {
@@ -125,7 +121,7 @@ impl<E, V, H> GraphExpressions<E, V> for HedgeGraph<E, V, H> {
         mut product: impl FnMut(N, N) -> Result<N, Error>,
     ) -> Result<N, Error> {
         let mut numerator = unit;
-        let mut seen: SubSet<NodeIndex> = SubSet::empty(self.n_nodes());
+        let mut seen: SubSet<NodeIndex> = SubSet::empty(self.node_bound());
         for (node, _, _) in self.iter_nodes_of(without) {
             seen.add(node);
         }
@@ -230,8 +226,8 @@ impl crate::FeynmanDiagram {
                 Atom::one(),
                 PartialStructure::from_logical_slots([]),
             )?,
-            |_, vertex| vertex.numerator.clone(),
-            |edge| edge.numerator.clone(),
+            |_, vertex| vertex.numerator.as_ref().clone(),
+            |edge| edge.numerator.as_ref().clone(),
             |edge| edge.is_dummy,
             |left, right| left.multiply(&right),
         )?)
@@ -254,7 +250,7 @@ impl crate::FeynmanDiagram {
         dimension: Dimension,
     ) -> Result<Atom, crate::DiagramError> {
         let symbols = PropagatorSymbols {
-            momentum: crate::symbols::momentum(),
+            momentum: kinematics_symbols::momentum(),
             denominator: crate::symbols::denominator(),
         };
         self.graph.denominator_of(
@@ -291,7 +287,7 @@ impl crate::FeynmanDiagram {
                 vertex
                     .numerator
                     .expression()
-                    .all_dod(crate::symbols::momentum())?,
+                    .all_dod(kinematics_symbols::momentum())?,
             );
         }
         for (pair, edge_id, edge) in self.graph.iter_edges_of(subgraph) {
@@ -300,7 +296,7 @@ impl crate::FeynmanDiagram {
                     edge.data
                         .numerator
                         .expression()
-                        .edge_dod(crate::symbols::momentum(), edge_id.0)?,
+                        .edge_dod(kinematics_symbols::momentum(), edge_id.0)?,
                 ) - 2;
             }
         }
@@ -316,12 +312,12 @@ mod tests {
     fn evaluates_factor_annotations_without_erasing_unknown_heads() {
         for namespace in ["gammalooprs", "feynkit_generator_factor"] {
             let factor = Atom::parse(
-                "InternalFermionLoopSign(-1)*CouplingsMultiplicity(2)/AutG(4) + NumeratorDependentGrouping(7,2,3) + unknown(5)",
+                "InternalFermionLoopSign(-1)*CouplingsMultiplicity(2)*NumeratorIndependentSymmetryGrouping(3)/AutG(4) + NumeratorDependentGrouping(7,2,3) + unknown(5)",
                 namespace,
                 symbolica::parser::ParseSettings::default(),
             ).unwrap();
             let expected = Atom::parse(
-                "11/2+unknown(5)",
+                "9/2+unknown(5)",
                 namespace,
                 symbolica::parser::ParseSettings::default(),
             )
@@ -349,11 +345,9 @@ mod tests {
     }
 
     use super::*;
-    use linnet::half_edge::{
-        builder::HedgeGraphBuilder,
-        involution::{Flow, Hedge, Orientation},
-        subgraph::SuBitGraph,
-    };
+    use linnet::half_edge::builder::HedgeGraphBuilder;
+    use linnet::half_edge::involution::{Flow, Hedge, Orientation};
+    use linnet::half_edge::subgraph::SuBitGraph;
 
     fn graph() -> HedgeGraph<(i32, bool), i32> {
         let mut builder = HedgeGraphBuilder::new();

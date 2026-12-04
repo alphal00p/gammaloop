@@ -1,23 +1,20 @@
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    fs,
-    path::Path,
-    sync::OnceLock,
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::Path;
+use std::sync::OnceLock;
 
-use linnet::half_edge::{
-    HedgeGraph,
-    algorithms::{DirectionBasis, topological_order::TopoError},
-    builder::HedgeGraphBuilder,
-    involution::Orientation,
-};
+use linnet::half_edge::HedgeGraph;
+use linnet::half_edge::algorithms::DirectionBasis;
+use linnet::half_edge::algorithms::topological_order::TopoError;
+use linnet::half_edge::builder::HedgeGraphBuilder;
+use linnet::half_edge::involution::Orientation;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
-use symbolica::atom::{Atom, AtomCore, Symbol};
+use symbolica::atom::{Atom, AtomCore, AtomView, NamespacedSymbol, Symbol, UserData};
 use symbolica::domains::rational::Rational;
 use symbolica::id::{Pattern, Replacement};
 use symbolica::parser::ParseSettings;
 use symbolica::printer::CanonicalOrderingSettings;
-use symbolica::{symbol, try_symbol};
+use symbolica::{function, symbol, try_symbol};
 
 use crate::{
     ComplexValue, EntityKind, EvaluatedValues, EvaluationRequest, ModelError, ModelEvaluator,
@@ -540,6 +537,136 @@ pub struct LorentzStructure {
     pub structure: Atom,
 }
 
+/// Index, `idx` spelling of the leg and cofactor shared by the summands of
+/// one vertex momentum combination.
+type MomentumCombinationKey = (Atom, Option<Atom>, Atom);
+
+impl LorentzStructure {
+    /// Return the structure with each vertex momentum combination rewritten
+    /// to the equivalent one with the fewest momenta.
+    ///
+    /// UFO momenta are all incoming, so `P(μ,1) + … + P(μ,n)` vanishes at an
+    /// `n`-point vertex. Summands `c_i R P(μ,i)` with the same index `μ` and
+    /// cofactor `R` form one combination. Subtracting `c R (P(μ,1) + … +
+    /// P(μ,n))`, for the coefficient `c` that more legs share than carry
+    /// none, removes those legs: the FeynRules ghost rule `P(3,2) + P(3,3)`
+    /// becomes `-P(3,1)`. Summands with several momenta keep their form,
+    /// nothing is expanded, and a structure without a shorter equivalent is
+    /// returned unchanged, so the reduction is idempotent.
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let ghost = model.lorentz_structures().iter().find(|rule| rule.name == "UUV1").unwrap();
+    /// assert_ne!(ghost.structure, ghost.reduced_by_momentum_conservation());
+    /// ```
+    pub fn reduced_by_momentum_conservation(&self) -> Atom {
+        let momentum = symbol!("UFO::P");
+        if !self.structure.contains_symbol(momentum) {
+            return self.structure.clone();
+        }
+        let legs = self.spins.len();
+        let summands = match self.structure.as_view() {
+            AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+            summand => vec![summand],
+        };
+        let mut combinations = BTreeMap::<MomentumCombinationKey, Vec<Atom>>::new();
+        let mut rest = Vec::new();
+        for summand in summands {
+            match Self::momentum_summand(summand, legs) {
+                Some((key, leg, coefficient)) => {
+                    let coefficients = combinations
+                        .entry(key)
+                        .or_insert_with(|| vec![Atom::Zero; legs]);
+                    coefficients[leg] = &coefficients[leg] + coefficient;
+                }
+                None => rest.push(summand.to_owned()),
+            }
+        }
+        let mut reduced = false;
+        for coefficients in combinations.values_mut() {
+            let count = |value: &Atom| coefficients.iter().filter(|c| *c == value).count();
+            let zeros = count(&Atom::Zero);
+            let shift = coefficients
+                .iter()
+                .filter(|c| !c.is_zero())
+                .max_by_key(|c| count(c))
+                .filter(|c| count(c) > zeros)
+                .cloned();
+            if let Some(shift) = shift {
+                for coefficient in coefficients.iter_mut() {
+                    *coefficient = &*coefficient - &shift;
+                }
+                reduced = true;
+            }
+        }
+        if !reduced {
+            return self.structure.clone();
+        }
+        let leg_index = symbol!("UFO::idx");
+        for ((index, spelling, cofactor), coefficients) in combinations {
+            for (leg, coefficient) in coefficients.into_iter().enumerate() {
+                if coefficient.is_zero() {
+                    continue;
+                }
+                let leg = Atom::num(leg as i64 + 1);
+                let leg = match &spelling {
+                    Some(representation) => function!(leg_index, representation, leg),
+                    None => leg,
+                };
+                rest.push(coefficient * &cofactor * function!(momentum, &index, leg));
+            }
+        }
+        Atom::add_many(rest)
+    }
+
+    /// Split `c R P(μ,i)` into its combination key, zero-based leg and
+    /// coefficient. Other summands, including those with several momenta,
+    /// return `None`.
+    fn momentum_summand(
+        summand: AtomView<'_>,
+        legs: usize,
+    ) -> Option<(MomentumCombinationKey, usize, Atom)> {
+        let momentum = symbol!("UFO::P");
+        let factors = match summand {
+            AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+            factor => vec![factor],
+        };
+        let mut coefficient = Atom::num(1);
+        let mut cofactor = Atom::num(1);
+        let mut arguments = None;
+        for factor in factors {
+            match factor {
+                AtomView::Num(_) => coefficient *= factor,
+                AtomView::Fun(function)
+                    if function.get_symbol() == momentum && arguments.is_none() =>
+                {
+                    arguments = Some(function.iter().collect::<Vec<_>>());
+                }
+                _ if factor.contains_symbol(momentum) => return None,
+                _ => cofactor *= factor,
+            }
+        }
+        let [index, leg] = arguments?[..] else {
+            return None;
+        };
+        let (spelling, leg) = match leg {
+            AtomView::Fun(function)
+                if function.get_symbol() == symbol!("UFO::idx") && function.get_nargs() == 2 =>
+            {
+                let mut arguments = function.iter();
+                let representation = arguments.next()?.to_owned();
+                (Some(representation), arguments.next()?)
+            }
+            leg => (None, leg),
+        };
+        let leg = usize::try_from(i64::try_from(leg).ok()?).ok()?;
+        (1..=legs)
+            .contains(&leg)
+            .then(|| ((index.to_owned(), spelling, cofactor), leg - 1, coefficient))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Coupling {
     pub name: String,
@@ -723,6 +850,43 @@ impl Model {
                 }
             })?;
         }
+        // Match the UFO importer's standard helper lowering for scalar data.
+        // Explicit model functions and customized symbol definitions keep their
+        // own semantics; tensor/form-factor expressions are outside this boundary.
+        let declared_conjugate = definition.functions.iter().any(|function| {
+            matches!(
+                function.name.as_str(),
+                "complexconjugate" | "UFO::complexconjugate"
+            )
+        });
+        let parse_scalar =
+            |kind, name: &str, field: &'static str, source: &str| -> Result<Atom, ModelError> {
+                let expression = parse_expression(kind, name, field, source)?;
+                if declared_conjugate {
+                    return Ok(expression);
+                }
+                let Some(helper) =
+                    Symbol::get_symbol(NamespacedSymbol::parse("UFO::complexconjugate"))
+                else {
+                    return Ok(expression);
+                };
+                if helper.has_attributes()
+                    || !helper.get_aliases().is_empty()
+                    || !matches!(helper.get_data(), UserData::None)
+                    || !helper.is_exportable()
+                {
+                    return Ok(expression);
+                }
+                Ok(expression.replace_map_bottom_up(|atom, _, out| {
+                    if let AtomView::Fun(function) = atom
+                        && function.get_symbol() == helper
+                        && function.get_nargs() == 1
+                    {
+                        **out = Symbol::CONJ
+                            .call(function.iter().next().expect("checked conjugation arity"));
+                    }
+                }))
+            };
         let mut parameters = definition
             .parameters
             .iter()
@@ -742,7 +906,7 @@ impl Model {
                         .expression
                         .as_deref()
                         .map(|expression| {
-                            parse_expression(
+                            parse_scalar(
                                 EntityKind::Parameter,
                                 &parameter.name,
                                 "expression",
@@ -902,7 +1066,7 @@ impl Model {
             .map(|coupling| {
                 Ok(Coupling {
                     name: coupling.name.clone(),
-                    expression: parse_expression(
+                    expression: parse_scalar(
                         EntityKind::Coupling,
                         &coupling.name,
                         "expression",
@@ -1151,6 +1315,17 @@ impl Model {
         Ok(expanded.into_iter().collect())
     }
 
+    /// Load a validated native model, lowering the undeclared standard unary
+    /// `UFO::complexconjugate` helper in parameter and coupling expressions to
+    /// builtin conjugation. Declared functions and customized symbols are retained.
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let restored = Model::from_json(&model.to_json()?)?;
+    /// assert_eq!(restored.fingerprint(), model.fingerprint());
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
     pub fn from_json(json: &str) -> Result<Self, ModelError> {
         Self::new(serde_json::from_str(json)?)
     }
@@ -1181,6 +1356,10 @@ impl Model {
     }
 
     fn definition(&self) -> ModelDefinition {
+        self.definition_with(export_expression)
+    }
+
+    fn definition_with(&self, expression: impl Fn(&Atom) -> String) -> ModelDefinition {
         ModelDefinition {
             name: self.name.clone(),
             restriction: self.restriction.clone(),
@@ -1202,7 +1381,7 @@ impl Model {
                     nature: parameter.nature.clone(),
                     parameter_type: parameter.parameter_type.clone(),
                     value: parameter.value,
-                    expression: parameter.expression.as_ref().map(export_expression),
+                    expression: parameter.expression.as_ref().map(&expression),
                 })
                 .collect(),
             particles: self
@@ -1241,8 +1420,8 @@ impl Model {
                 .map(|propagator| PropagatorDefinition {
                     name: propagator.name.clone(),
                     particle: self.particles[propagator.particle.index()].name.clone(),
-                    numerator: export_expression(&propagator.numerator),
-                    denominator: export_expression(&propagator.denominator),
+                    numerator: expression(&propagator.numerator),
+                    denominator: expression(&propagator.denominator),
                 })
                 .collect(),
             lorentz_structures: self
@@ -1251,7 +1430,7 @@ impl Model {
                 .map(|lorentz| LorentzStructureDefinition {
                     name: lorentz.name.clone(),
                     spins: lorentz.spins.clone(),
-                    structure: export_expression(&lorentz.structure),
+                    structure: expression(&lorentz.structure),
                 })
                 .collect(),
             couplings: self
@@ -1259,7 +1438,7 @@ impl Model {
                 .iter()
                 .map(|coupling| CouplingDefinition {
                     name: coupling.name.clone(),
-                    expression: export_expression(&coupling.expression),
+                    expression: expression(&coupling.expression),
                     orders: coupling.orders.clone(),
                     value: coupling.value,
                 })
@@ -1274,11 +1453,7 @@ impl Model {
                         .iter()
                         .map(|id| self.particles[id.index()].name.clone())
                         .collect(),
-                    color_structures: vertex
-                        .color_structures
-                        .iter()
-                        .map(export_expression)
-                        .collect(),
+                    color_structures: vertex.color_structures.iter().map(&expression).collect(),
                     lorentz_structures: vertex
                         .lorentz_structures
                         .iter()
@@ -1301,7 +1476,7 @@ impl Model {
                 .map(|function| ModelFunctionDefinition {
                     name: function.name.clone(),
                     arguments: function.arguments.clone(),
-                    expression: function.expression.as_ref().map(export_expression),
+                    expression: function.expression.as_ref().map(&expression),
                 })
                 .collect(),
             form_factors: self
@@ -1310,7 +1485,7 @@ impl Model {
                 .map(|form_factor| ModelFormFactorDefinition {
                     name: form_factor.name.clone(),
                     type_name: form_factor.type_name.clone(),
-                    value: form_factor.value.as_ref().map(export_expression),
+                    value: form_factor.value.as_ref().map(&expression),
                 })
                 .collect(),
         }
@@ -1323,9 +1498,12 @@ impl Model {
 
     pub fn fingerprint(&self) -> ModelFingerprint {
         *self.fingerprint.get_or_init(|| {
+            // Identity preserves qualified symbol names and attributes. UFO
+            // interchange formatting instead follows the evaluator's syntax.
             // MathML is presentation metadata. Graphs and saved states retain the
             // same model identity they had before parameter MathML was introduced.
-            let mut definition = self.definition();
+            let mut definition =
+                self.definition_with(|expression| expression.to_canonical_string());
             for parameter in &mut definition.parameters {
                 parameter.mathmlname = None;
             }
@@ -2492,6 +2670,8 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
     use std::convert::Infallible;
+    use symbolica::evaluate::FunctionMap;
+    use symbolica::symbol;
 
     fn model_json(coupling_name: &str) -> String {
         format!(
@@ -2745,6 +2925,79 @@ mod tests {
     }
 
     #[test]
+    fn fingerprints_ignore_registration_order_and_preserve_function_attributes() {
+        const CHILD: &str = "FEYNKIT_FINGERPRINT_CHILD";
+        if let Ok(mode) = std::env::var(CHILD) {
+            if mode == "reverse" {
+                let _ = symbol!(
+                    "fingerprint_model::z",
+                    "fingerprint_model::y",
+                    "fingerprint_model::x"
+                );
+            } else {
+                let _ = symbol!(
+                    "fingerprint_model::x",
+                    "fingerprint_model::y",
+                    "fingerprint_model::z"
+                );
+            }
+            let cyclic = if mode == "ordinary" {
+                ""
+            } else {
+                "cyclesymmetric"
+            };
+            let call = |arguments: &str| format!("fingerprint_model::{{{cyclic}}}::c({arguments})");
+            let (x, y, z) = (
+                "fingerprint_model::x",
+                "fingerprint_model::y",
+                "fingerprint_model::z",
+            );
+            let c = call(&format!("{x},{y},{z}"));
+            let rotated = call(&format!("{y},{z},{x}"));
+            let reflected = call(&format!("{x},{z},{y}"));
+            let expressions = [
+                c.clone(),
+                rotated,
+                reflected.clone(),
+                format!("fingerprint_model::{{antisymmetric}}::a({c},{reflected})"),
+                format!("fingerprint_model::{{antisymmetric}}::a({reflected},{c})"),
+                format!("(1+2i/3)*({x}+{y})*({z})^-2+{c}"),
+                format!("fingerprint_other::x+{c}"),
+                format!("fingerprint_another::x+{c}"),
+            ];
+            let mut input: serde_json::Value =
+                serde_json::from_str(include_str!("../tests/fixtures/scalars_2p_3p.json")).unwrap();
+            for (index, expression) in expressions.into_iter().enumerate() {
+                input["propagators"][0]["numerator"] = expression.into();
+                let model = Model::from_json(&input.to_string()).unwrap();
+                println!("FINGERPRINT[{index}]={}", model.fingerprint());
+            }
+            return;
+        }
+        let outputs: Vec<Vec<String>> = ["forward", "reverse", "ordinary"].into_iter()
+            .map(|mode| {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "model::tests::fingerprints_ignore_registration_order_and_preserve_function_attributes", "--nocapture"])
+                    .env(CHILD, mode)
+                    .output().unwrap();
+                assert!(output.status.success(), "child {mode}: {}\n{}",
+                    String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+                let rows: Vec<_> = String::from_utf8(output.stdout).unwrap().lines()
+                    .filter(|line| line.starts_with("FINGERPRINT["))
+                    .map(|line| line.split_once('=').unwrap().1.to_owned()).collect();
+                assert_eq!(rows.len(), 8);
+                rows
+            }).collect();
+        assert_eq!(outputs[0], outputs[1]);
+        assert_eq!(outputs[0][0], outputs[0][1]);
+        assert_ne!(outputs[0][0], outputs[0][2]);
+        assert_ne!(outputs[0][3], outputs[0][4]);
+        assert_ne!(outputs[0][6], outputs[0][7]);
+        assert_ne!(outputs[0][0], outputs[2][0]);
+        assert_ne!(outputs[2][0], outputs[2][1]);
+    }
+
+    #[test]
     fn fingerprints_follow_parameter_updates_and_recomputation() {
         let original = Model::from_json(&model_json("GC1")).unwrap();
         let original_fingerprint = original.fingerprint();
@@ -2947,6 +3200,78 @@ mod tests {
             drop_propagators(definition, &["W-"]);
         }));
         assert!(reversed.contains("even in the momentum"), "{reversed}");
+    }
+
+    #[test]
+    fn native_ufo_conjugation_lowers_scalar_definitions() {
+        let mut definition: ModelDefinition = serde_json::from_str(&model_json("GC1")).unwrap();
+        definition.parameters[2].parameter_type = ParameterType::Complex;
+        definition.parameters[2].expression = Some("complexconjugate(3+4𝑖)".to_owned());
+        definition.couplings[0].expression =
+            "complexconjugate(1𝑖)+complexconjugate(complexconjugate(2+3𝑖))".to_owned();
+        let cached_value = definition.couplings[0].value;
+        let model = Model::new(definition).unwrap();
+
+        assert_eq!(
+            model.parameter("double_mass").unwrap().expression,
+            Some(Atom::num(3) - Atom::num(4) * Atom::i())
+        );
+        assert_eq!(
+            model.coupling("GC1").unwrap().expression,
+            Atom::num(2) + Atom::num(2) * Atom::i()
+        );
+        assert_eq!(model.coupling("GC1").unwrap().value, cached_value);
+        let restored = Model::from_json(&model.to_json().unwrap()).unwrap();
+        assert_eq!(restored.fingerprint(), model.fingerprint());
+    }
+
+    #[test]
+    fn native_ufo_conjugation_preserves_other_function_contracts() {
+        let mut definition: ModelDefinition = serde_json::from_str(&model_json("GC1")).unwrap();
+        let source = "other_model::complexconjugate(1𝑖)+UFO::complexconjugate(1𝑖,2𝑖)";
+        definition.couplings[0].expression = source.to_owned();
+        let expected = parse_expression(EntityKind::Coupling, "GC1", "expression", source).unwrap();
+        let model = Model::new(definition.clone()).unwrap();
+        assert_eq!(model.coupling("GC1").unwrap().expression, expected);
+
+        definition.functions.push(ModelFunctionDefinition {
+            name: "complexconjugate".to_owned(),
+            arguments: vec!["z".to_owned()],
+            expression: Some("z+1".to_owned()),
+        });
+        definition.couplings[0].expression = "complexconjugate(1𝑖)".to_owned();
+        let model = Model::new(definition).unwrap();
+        assert_eq!(
+            model.coupling("GC1").unwrap().expression,
+            function!(symbol!("UFO::complexconjugate"), Atom::i())
+        );
+        assert_eq!(model.function("complexconjugate").unwrap().arguments, ["z"]);
+    }
+
+    #[test]
+    fn standard_model_gc100_conjugates_a_nonreal_mixing_entry() {
+        let model = Model::standard_model();
+        let source = Atom::var(symbol!("UFO::GC_100"));
+        let mixing = Atom::var(symbol!("UFO::CKM1x1"));
+        let expanded = model.expand_couplings(&source);
+        let conjugate = model.coupling("GC_40").unwrap().expression.clone()
+            * (Atom::num(3) - Atom::num(4) * Atom::i());
+        let specialized = expanded
+            .replace(mixing.to_pattern())
+            .with(Atom::num(3) + Atom::num(4) * Atom::i());
+        assert_eq!(specialized, conjugate);
+        assert_eq!(source, Atom::var(symbol!("UFO::GC_100")));
+        expanded
+            .as_view()
+            .to_evaluation_tree(
+                &FunctionMap::new(),
+                &[
+                    mixing,
+                    Atom::var(symbol!("UFO::ee")),
+                    Atom::var(symbol!("UFO::sw")),
+                ],
+            )
+            .unwrap();
     }
 
     #[test]
@@ -3396,5 +3721,68 @@ mod tests {
             }) if name == "GC1"
         ));
         assert_eq!(model.to_json().unwrap(), original);
+    }
+
+    #[test]
+    fn momentum_conservation_shortens_only_reducible_lorentz_structures() {
+        let parse = |spins: &[i64], structure: &str| LorentzStructure {
+            name: "L".to_owned(),
+            spins: spins.to_vec(),
+            structure: parse_expression(EntityKind::LorentzStructure, "L", "structure", structure)
+                .unwrap(),
+        };
+        let ghost: &[i64] = &[-1, -1, 3];
+        for (spins, structure, reduced) in [
+            // The FeynRules ghost-gluon rule, in both UFO leg spellings.
+            (ghost, "P(3,2) + P(3,3)", "-P(3,1)"),
+            (
+                ghost,
+                "P(idx(1,3),idx(1,2)) + P(idx(1,3),idx(1,3))",
+                "-P(idx(1,3),idx(1,1))",
+            ),
+            (
+                &[1, 1, 1, 1],
+                "2*P(1,1) + 2*P(1,2) + 2*P(1,3) - P(1,4)",
+                "-3*P(1,4)",
+            ),
+            // A complete sum vanishes; its cofactor and other summands stay.
+            (
+                &[3, 3, 3],
+                "P(3,1)*Metric(1,2) + P(3,2)*Metric(1,2) + P(3,3)*Metric(1,2) \
+                 + P(1,2)*Metric(2,3)",
+                "P(1,2)*Metric(2,3)",
+            ),
+            // Shortest forms, products of momenta and factorized sums stay.
+            (ghost, "P(3,2)", "P(3,2)"),
+            (&[3, 1, 1], "P(1,2) - P(1,3)", "P(1,2) - P(1,3)"),
+            (
+                &[1, 1, 1],
+                "P(-1,2)*P(-1,2) + P(-1,2)*P(-1,3)",
+                "P(-1,2)*P(-1,2) + P(-1,2)*P(-1,3)",
+            ),
+            (ghost, "(P(3,2) + P(3,3))*2", "(P(3,2) + P(3,3))*2"),
+        ] {
+            let mut lorentz = parse(spins, structure);
+            lorentz.structure = lorentz.reduced_by_momentum_conservation();
+            assert_eq!(
+                lorentz.structure,
+                parse(spins, reduced).structure,
+                "{structure}"
+            );
+            assert_eq!(
+                lorentz.reduced_by_momentum_conservation(),
+                lorentz.structure,
+                "{structure}"
+            );
+        }
+
+        let model = Model::standard_model();
+        let reducible = model
+            .lorentz_structures()
+            .iter()
+            .filter(|lorentz| lorentz.reduced_by_momentum_conservation() != lorentz.structure)
+            .map(|lorentz| lorentz.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(reducible, ["UUV1"]);
     }
 }

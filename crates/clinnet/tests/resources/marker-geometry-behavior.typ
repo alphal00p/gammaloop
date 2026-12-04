@@ -1,4 +1,5 @@
 #import "@preview/cetz:0.5.1" as cetz
+#import "crates/linnest/typst/src/impl/draw.typ" as drawing
 
 // Exact geometry oracle retained from the former Typst contact/trim owner.
 // Native results use f64 coordinates; integer/float CBOR representation is not
@@ -141,10 +142,9 @@
   names.push("empty/no-mark")
   carriers.push((segments: segments, total: 0, paint: true, marks: ()))
 }
-#let kernel = cetz.path-util.bezier.cetz-core
-#assert.eq(cbor(kernel.marker_geometry_func(cbor.encode((carriers: ())))), (carriers: ()))
-#let actual = cbor(kernel.marker_geometry_func(cbor.encode((carriers: carriers))))
-#assert.eq(actual.carriers.len(), carriers.len())
-#for (name, carrier, result) in names.zip(carriers, actual.carriers) {
+#assert.eq(drawing._resolve-mark-carriers(()), ())
+#let actual = drawing._resolve-mark-carriers(carriers)
+#assert.eq(actual.len(), carriers.len())
+#for (name, carrier, result) in names.zip(carriers, actual) {
   assert.eq(result, reference(carrier), message: "marker geometry: " + name)
 }

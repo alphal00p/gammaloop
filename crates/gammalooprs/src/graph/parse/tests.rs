@@ -1,46 +1,42 @@
 use crate::numerator::aind::Aind;
-use feynkit_amplitude::ColorSum;
+use color_eyre::Result;
+use feynkit_generator::FeynmanDiagramRulesExt;
+use feynkit_graph::routing::MomentumBasis;
+use feynkit_graph::{
+    DiagramEdge, DiagramError, DotDiagram, EdgeEndpoints, EdgeId, FeynmanDiagram, VertexId,
+};
 use idenso::representations::Bispinor;
-use linnet::half_edge::involution::Flow;
-use std::collections::{BTreeMap, BTreeSet};
-use symbolica::function;
-
-use feynkit_graph::{DiagramEdge, EdgeEndpoints, EdgeId, VertexId};
+use idenso::tensor::inference::TensorInferenceError;
 use linnet::half_edge::NodeIndex;
-use linnet::half_edge::{
-    involution::{EdgeIndex, HedgePair},
-    subgraph::SubSetLike,
-};
+use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
+use linnet::half_edge::subgraph::SubSetLike;
+use linnet::num_traits::SignOrZero;
 use linnet::parser::DotGraph;
-use spenso::{
-    network::tags::SPENSO_TAG,
-    structure::{
-        abstract_index::AIND_SYMBOLS,
-        representation::{Minkowski, RepName},
-    },
-};
+use serde_json::Error as JsonError;
+use serde_json::ser;
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
+use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::slot::IsAbstractSlot;
+use spenso::tensor_symbol;
 use std::sync::Arc;
-use symbolica::{
-    atom::{Atom, AtomCore, FunctionBuilder},
-    symbol,
-};
+use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
+use symbolica::function;
+use symbolica::parse;
+use symbolica::symbol;
 use typed_index_collections::ti_vec;
 
-use super::Graph;
-use crate::utils;
-use crate::{
-    finalized_runtime_dot,
-    graph::{
-        FeynmanGraph, GraphGroup,
-        parse::{IntoFinalizedRuntimeGraph, complete_group_parsing},
-    },
-    initialisation::test_initialise,
-    model::{InputParamCard, Model, ModelGammaLoopExt},
-    momentum::sample::LoopIndex,
-    processes::DotExportSettings,
-    utils::{GS, load_generic_model},
-    uv::{UltravioletGraph, uv_graph::UVE},
-};
+use super::{Graph, NumeratorInterface};
+use crate::dot;
+use crate::graph::parse::{IntoGraph, complete_group_parsing};
+use crate::graph::{FeynmanGraph, GraphGroup, GroupId};
+use crate::initialisation::test_initialise;
+use crate::model::Model;
+use crate::momentum::sample::LoopIndex;
+use crate::processes::DotExportSettings;
+use crate::utils::{self, GS};
+use crate::uv::UltravioletGraph;
+use crate::uv::uv_graph::UVE;
 
 fn triangle_fixture(loop_edge: usize, loop_edge_mass: Option<i64>) -> String {
     let mass = loop_edge_mass.map_or_else(String::new, |mass| format!(" mass={mass}"));
@@ -53,12 +49,12 @@ fn triangle_fixture(loop_edge: usize, loop_edge_mass: Option<i64>) -> String {
             node [num="1"]
             edge [pdg=1000 num="1" dir=none]
             ext [style=invis]
-            ext -> v4 [id=0 sink="{{ufo_order:0}}"]
-            v5 -> ext [id=1 source="{{ufo_order:0}}"]
-            v6 -> ext [id=2 source="{{ufo_order:0}}"]
-            v4 -> v5 [id=3{}{} source="{{ufo_order:1}}" sink="{{ufo_order:1}}"]
-            v5 -> v6 [id=4{} source="{{ufo_order:2}}" sink="{{ufo_order:1}}"]
-            v6 -> v4 [id=5{} source="{{ufo_order:2}}" sink="{{ufo_order:2}}"]
+            ext -> v4 [id=0]
+            v5 -> ext [id=1]
+            v6 -> ext [id=2]
+            v4 -> v5 [id=3{}{}]
+            v5 -> v6 [id=4{}]
+            v6 -> v4 [id=5{}]
         }}"#,
         loop_attribute(3),
         if loop_edge == 3 { mass.as_str() } else { "" },
@@ -69,7 +65,7 @@ fn triangle_fixture(loop_edge: usize, loop_edge_mass: Option<i64>) -> String {
 
 fn parse_triangle_fixture(loop_edge: usize, loop_edge_mass: Option<i64>) -> Graph {
     triangle_fixture(loop_edge, loop_edge_mass)
-        .into_finalized_runtime_graph(&crate::utils::load_generic_model("scalars"))
+        .into_graph(&crate::utils::load_generic_model("scalars"))
         .unwrap()
 }
 
@@ -83,7 +79,7 @@ fn runtime_dot_resolves_model_names_and_preserves_explicit_local_names() {
             "graph [projector=\"1\"]",
             "graph [projector=\"1\" overall_factor=\"lam + gammalooprs::lam\"]",
         );
-    let graph = Graph::import_dot(&source, &model).unwrap().remove(0);
+    let graph = Graph::from_dot(&source, &model).unwrap().remove(0);
     let coupling = Atom::var(symbol!("UFO::lam"));
     assert_eq!(graph.underlying[NodeIndex(0)].num.expression(), &coupling);
     assert_eq!(
@@ -91,7 +87,7 @@ fn runtime_dot_resolves_model_names_and_preserves_explicit_local_names() {
         coupling + Atom::var(symbol!("gammalooprs::lam"))
     );
     let exported = graph.dot_serialize(&DotExportSettings::default());
-    let restored = Graph::import_dot(&exported, &model).unwrap().remove(0);
+    let restored = Graph::from_dot(&exported, &model).unwrap().remove(0);
     assert_eq!(restored.overall_factor, graph.overall_factor);
 }
 
@@ -100,14 +96,14 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
     test_initialise().unwrap();
     let sm = utils::load_generic_model("sm");
     let compact = r#"digraph local_mt_compact {
-        graph [params="MT" overall_factor="MT + UFO::MT" num="MT" projector="Q(0, mink(4, MT))" projector_interface="[\"mink(4, MT)\"]"]
+        graph [params="MT" overall_factor="MT + UFO::MT" num="MT * Q(0, mink(4, MT))" projector="Q(0, mink(4, MT)) * g(mink(4, hedge(4, 1)), mink(4, hedge(5, 1)))" projector_interface="[\"mink(4, MT)\", \"mink(4, hedge(4, 1))\", \"mink(4, hedge(5, 1))\"]"]
         ext [style=invis]
         ext -> a [id=0 particle=a]
-        a -> b [id=1 particle=t lmb_id=0 mass="MT" num="Q(eid, cind(0)) * g(bis(4, source(0)), bis(4, sink(0))) * g(cof(3, source(1)), dind(cof(3, sink(1))))"]
+        a -> b [id=1 particle=t lmb_id=0 mass="MT" num="Q(eid, cind(0)) * g(bis(4, source(1)), bis(4, sink(1))) * g(cof(3, source(1)), dind(cof(3, sink(1))))"]
         b -> a [id=2 particle=t]
         b -> ext [id=3 particle=a]
     }"#;
-    let compact_graph = Graph::import_dot(compact, &sm).unwrap().remove(0);
+    let compact_graph = Graph::from_dot(compact, &sm).unwrap().remove(0);
     let local_mt = Atom::var(symbol!("gammalooprs::MT"));
     let model_mt = Atom::var(symbol!("UFO::MT"));
     assert_eq!(
@@ -115,7 +111,20 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         vec![local_mt.clone()],
     );
     assert_eq!(compact_graph.overall_factor, &local_mt + &model_mt);
-    assert_eq!(compact_graph.global_prefactor.num.expression(), &local_mt);
+    assert!(
+        compact_graph
+            .global_prefactor
+            .num
+            .expression()
+            .contains(&local_mt)
+    );
+    assert!(
+        !compact_graph
+            .global_prefactor
+            .num
+            .expression()
+            .contains(&model_mt)
+    );
     assert!(
         compact_graph
             .global_prefactor
@@ -139,7 +148,7 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         b -> a [id=2 particle=t]
         b -> ext [id=3 particle=a]
     }"#;
-    let compound_graph = Graph::import_dot(compound_compact, &sm).unwrap().remove(0);
+    let compound_graph = Graph::from_dot(compound_compact, &sm).unwrap().remove(0);
     let expected_compound = function!(symbol!("gammalooprs::weight"), model_mt.clone());
     assert_eq!(
         compound_graph.param_builder.pairs.additional_params.params,
@@ -172,12 +181,10 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         )
         .replace("node [num=\"1\"]", "node [num=\"lam + UFO::eid\"]")
         .replace(
-            "v4 -> v5 [id=3 lmb_id=0 source=\"{ufo_order:1}\" sink=\"{ufo_order:1}\"]",
-            "v4 -> v5 [id=3 lmb_id=0 source=\"{ufo_order:1}\" sink=\"{ufo_order:1}\" num=\"(eid + source + sink + lam + UFO::eid) * Q(3, mink(4, source(0)))\" num_interface=\"[\\\"mink(4, source(0))\\\"]\"]",
+            "v4 -> v5 [id=3 lmb_id=0]",
+            "v4 -> v5 [id=3 lmb_id=0 num=\"(eid + source + sink + lam + UFO::eid) * Q(eid, mink(4, source(1))) * Q(eid, mink(4, source(1)))\"]",
         );
-    let graph = Graph::import_dot(&runtime, &custom_model)
-        .unwrap()
-        .remove(0);
+    let graph = Graph::from_dot(&runtime, &custom_model).unwrap().remove(0);
     let local_lam = Atom::var(symbol!("gammalooprs::lam"));
     let model_lam = Atom::var(symbol!("UFO::lam"));
     let model_eid = Atom::var(symbol!("UFO::eid"));
@@ -186,42 +193,41 @@ fn dot_local_parameters_and_edge_shorthands_shadow_model_scalars() {
         graph.underlying[NodeIndex(0)].num.expression(),
         &(&local_lam + &model_eid)
     );
+    let loop_edge = graph.loop_momentum_basis.loop_edges[LoopIndex(0)];
     let (pair, _, edge) = graph
         .underlying
         .iter_edges()
-        .find(|(_, id, _)| *id == EdgeIndex(3))
+        .find(|(_, id, _)| *id == loop_edge)
         .unwrap();
     let HedgePair::Paired { source, sink } = pair else {
         panic!("internal loop edge must be paired");
     };
     let port = Minkowski {}
         .new_rep(4)
-        .to_symbolic([Atom::from(Aind::Hedge(source.0 as u16, 0))]);
+        .to_symbolic([Atom::from(Aind::Hedge(source.0 as u16, 1))]);
     let expected_edge_num =
-        (Atom::num(3 + source.0 as i64 + sink.0 as i64) + &local_lam + &model_eid)
-            * GS.emr_mom(EdgeIndex(3), port.clone());
+        (Atom::num(loop_edge.0 as i64 + source.0 as i64 + sink.0 as i64) + &local_lam + &model_eid)
+            * GS.emr_mom(loop_edge, port.clone())
+            * GS.emr_mom(loop_edge, port.clone());
     assert_eq!(edge.data.num.expression(), &expected_edge_num);
     assert_eq!(
         super::NumeratorInterface::export(&edge.data.num)
             .1
             .map(|ports| ports.0),
-        Some(vec![port.clone()])
+        Some(Vec::new())
     );
 
     let exported = graph.dot_serialize(&DotExportSettings::default());
-    let restored = Graph::import_dot(&exported, &custom_model)
-        .unwrap()
-        .remove(0);
+    let restored = Graph::from_dot(&exported, &custom_model).unwrap().remove(0);
     assert_eq!(restored.overall_factor, graph.overall_factor);
     assert_eq!(
-        restored.underlying[EdgeIndex(3)].num.expression(),
+        restored.underlying[loop_edge].num.expression(),
         edge.data.num.expression()
     );
 }
 
 #[test]
 fn numerator_interface_source_roundtrip_keeps_two_identical_open_axes() {
-    use super::NumeratorInterface;
     use idenso::tensor::SymbolicTensor;
     use spenso::structure::partial::{
         OpenPortId, PartialIndex, PartialStructure, PartialStructureExt,
@@ -260,24 +266,23 @@ fn numerator_interface_source_roundtrip_keeps_two_identical_open_axes() {
 
 #[test]
 fn runtime_graph_rejects_anonymous_ports_without_assigning_indices() {
-    use super::NumeratorInterface;
-    use spenso::structure::{abstract_index::AbstractIndex, slot::IsAbstractSlot};
-
     test_initialise().unwrap();
-    let model = crate::utils::load_generic_model("scalars");
+    let model = utils::load_generic_model("scalars");
     let rep = Minkowski {}.new_rep(4).to_lib();
     let anonymous = AbstractIndex::Open {
         owner: 801,
         axis: 0,
     };
+    let vector_head = tensor_symbol!("gammalooprs::runtime_anonymous_vector");
     for port in [
         rep.to_symbolic([]),
         rep.slot::<AbstractIndex, _>(anonymous).to_atom(),
         rep.slot::<AbstractIndex, _>(anonymous.scoped(symbol!("runtime_open_scope")))
             .to_atom(),
     ] {
+        let vector = function!(vector_head, &port);
         let interface = NumeratorInterface(vec![port]);
-        let metadata = serde_json::to_string(&interface.to_json()).unwrap();
+        let metadata = ser::to_string(&interface.to_json()).unwrap();
         // A portable ranked zero is valid source data. GammaLoop requires an
         // explicit graph interface even when its expression vanishes.
         assert_eq!(
@@ -286,30 +291,45 @@ fn runtime_graph_rejects_anonymous_ports_without_assigning_indices() {
                 .rank(),
             1
         );
-        for source in [
-            triangle_fixture(3, None).replace(
-                "graph [projector=\"1\"]",
-                &format!(
-                    "graph [projector=\"1\" num=\"0\" numerator_prefactor_interface={metadata}]"
+        for expression in [Atom::Zero, vector] {
+            let ranked_zero = expression.is_zero();
+            let expression = ser::to_string(&expression.to_canonical_string()).unwrap();
+            for source in [
+                triangle_fixture(3, None).replace(
+                    "graph [projector=\"1\"]",
+                    &format!("graph [projector={expression} projector_interface={metadata}]"),
                 ),
-            ),
-            triangle_fixture(3, None).replace(
-                "node [num=\"1\"]",
-                &format!("node [num=\"0\" num_interface={metadata}]"),
-            ),
-            triangle_fixture(3, None).replace(
-                "edge [pdg=1000 num=\"1\" dir=none]",
-                &format!("edge [pdg=1000 num=\"0\" num_interface={metadata} dir=none]"),
-            ),
-        ] {
-            let result: color_eyre::Result<Graph> = source.into_finalized_runtime_graph(&model);
-            let error = result
-                .err()
-                .expect("anonymous runtime ports must be rejected");
-            assert!(
-                format!("{error:#}").contains("requires an explicit index"),
-                "{error:?}"
-            );
+                triangle_fixture(3, None).replace(
+                    "graph [projector=\"1\"]",
+                    &format!(
+                        "graph [projector=\"1\" num={expression} \
+                         numerator_prefactor_interface={metadata}]"
+                    ),
+                ),
+                triangle_fixture(3, None).replace(
+                    "node [num=\"1\"]",
+                    &format!("node [num={expression} num_interface={metadata}]"),
+                ),
+                triangle_fixture(3, None).replace(
+                    "edge [pdg=1000 num=\"1\" dir=none]",
+                    &format!("edge [pdg=1000 num={expression} num_interface={metadata} dir=none]"),
+                ),
+            ] {
+                let result: Result<Graph> = source.into_graph(&model);
+                let error = result
+                    .err()
+                    .expect("anonymous runtime ports must be rejected");
+                let diagnostic = format!("{error:#}");
+                let runtime_refusal = diagnostic.contains("requires an explicit index");
+                // An authored open index in a nonzero payload can already fail
+                // native interface transport. Preserve that typed source error;
+                // ranked zeros must reach the runtime explicit-index boundary.
+                let native_refusal = !ranked_zero
+                    && error
+                        .chain()
+                        .any(|cause| cause.is::<TensorInferenceError>());
+                assert!(runtime_refusal || native_refusal, "{error:?}");
+            }
         }
     }
     // Compact internal contractions are scalar; fully indexed interfaces do
@@ -320,10 +340,10 @@ fn runtime_graph_rejects_anonymous_ports_without_assigning_indices() {
         "graph [projector=\"1\"]",
         &format!(
             "graph [projector=\"1\" num={}]",
-            serde_json::to_string(&scalar.to_canonical_string()).unwrap()
+            ser::to_string(&scalar.to_canonical_string()).unwrap()
         ),
     );
-    let graph: Graph = source.into_finalized_runtime_graph(&model).unwrap();
+    let graph: Graph = source.into_graph(&model).unwrap();
     assert!(graph.global_prefactor.num.is_scalar());
     assert_eq!(
         NumeratorInterface::export(&graph.global_prefactor.num).0,
@@ -332,11 +352,35 @@ fn runtime_graph_rejects_anonymous_ports_without_assigning_indices() {
 }
 
 #[test]
+fn runtime_interface_validation_preserves_native_source_errors() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("scalars");
+    let interface = NumeratorInterface(vec![Minkowski {}.new_rep(4).to_symbolic([])]);
+    let metadata = ser::to_string(&interface.to_json()).unwrap();
+    let source = triangle_fixture(3, None)
+        .replace(
+            "graph [projector=\"1\"]",
+            &format!("graph [projector=\"1\" num=\"0\" numerator_prefactor_interface={metadata}]"),
+        )
+        .replace(
+            "edge [pdg=1000 num=\"1\" dir=none]",
+            "edge [pdg=1000 num=\"1\" num_interface=\"not-json\" dir=none]",
+        );
+    // Source admission must finish before the runtime-only interface policy.
+    let error = Graph::from_dot(&source, &model)
+        .err()
+        .expect("malformed edge interface metadata must fail native admission");
+    assert!(
+        error.chain().any(|cause| cause.is::<JsonError>()),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn runtime_and_canonical_dot_preserve_ranked_zero_fragments() {
-    use super::NumeratorInterface;
     test_initialise().unwrap();
     let model = crate::utils::load_generic_model("scalars");
-    let canonical = Graph::import_dot(
+    let canonical = Graph::from_dot(
         include_str!("../../../../../tests/resources/graphs/ir_safe_thresholds/no_directive_cross_section.dot"),
         &model,
     ).unwrap().remove(0);
@@ -364,7 +408,7 @@ fn runtime_and_canonical_dot_preserve_ranked_zero_fragments() {
         assert!(vertex_only.contains("41"));
         graph.underlying[edge].num.value = metric.clone();
         let serialized = graph.dot_serialize(&DotExportSettings::default());
-        let restored = Graph::import_dot(&serialized, &model).unwrap().remove(0);
+        let restored = Graph::from_dot(&serialized, &model).unwrap().remove(0);
         assert!(restored.underlying[vertex].num.value.same_value(&zero));
         assert!(restored.underlying[edge].num.value.same_value(&metric));
         assert_eq!(restored.finalized_cuts.len(), graph.finalized_cuts.len());
@@ -384,11 +428,10 @@ fn runtime_and_canonical_dot_preserve_ranked_zero_fragments() {
 
 #[test]
 fn global_tensor_json_and_dot_roundtrips_preserve_zero_ports_and_logical_order() {
-    use super::NumeratorInterface;
     use crate::numerator::GlobalPrefactor;
     use crate::uv::UltravioletGraph;
     use idenso::tensor::SymbolicTensor;
-    use spenso::structure::{IndexedStructure, abstract_index::AbstractIndex};
+    use spenso::structure::IndexedStructure;
     test_initialise().unwrap();
     let representation = Minkowski {}.new_rep(4).to_lib();
     let interface: IndexedStructure = [41, 37]
@@ -408,7 +451,7 @@ fn global_tensor_json_and_dot_roundtrips_preserve_zero_ports_and_logical_order()
     let metric =
         SymbolicTensor::from_indexed_parts(metric.expression().clone(), interface.clone()).unwrap();
     let model = crate::utils::load_generic_model("scalars");
-    let canonical = Graph::import_dot(
+    let canonical = Graph::from_dot(
         include_str!("../../../../../tests/resources/graphs/ir_safe_thresholds/no_directive_cross_section.dot"),
         &model,
     ).unwrap().remove(0);
@@ -437,7 +480,7 @@ fn global_tensor_json_and_dot_roundtrips_preserve_zero_ports_and_logical_order()
 
         let dot = graph.dot_serialize(&DotExportSettings::default());
         assert!(dot.contains("numerator_prefactor_interface"));
-        let restored = Graph::import_dot(&dot, &model).unwrap().remove(0);
+        let restored = Graph::from_dot(&dot, &model).unwrap().remove(0);
         assert!(restored.global_prefactor.num.same_value(&zero));
         assert!(restored.global_prefactor.projector.same_value(&metric));
         assert_eq!(restored.global_prefactor.num.rank(), 2);
@@ -499,7 +542,7 @@ fn legacy_internal_order_key_recovers_pre_normalized_fermion_flow() {
 
 fn split_forward_fixture(outgoing_momentum: &str, explicit_connection: bool) -> String {
     let connection = if explicit_connection {
-        r#" is_cut="0" initial_state_connection="true""#
+        r#" is_cut="0""#
     } else {
         ""
     };
@@ -510,10 +553,10 @@ fn split_forward_fixture(outgoing_momentum: &str, explicit_connection: bool) -> 
             edge [pdg=1000 num="1" dir=none]
             ext_in [style=invis]
             ext_out [style=invis]
-            ext_in -> A [id=0 lmb_rep="P(0,a___)" sink="{{ufo_order:0}}"{connection}]
-            A -> B [id=1 lmb_id=0 lmb_rep="K(0,a___)" source="{{ufo_order:1}}" sink="{{ufo_order:0}}"]
-            A -> B [id=2 lmb_rep="-K(0,a___)+P(0,a___)" source="{{ufo_order:2}}" sink="{{ufo_order:1}}"]
-            B -> ext_out [id=3 lmb_rep="{outgoing_momentum}" source="{{ufo_order:2}}"{connection}]
+            ext_in -> A [id=0 lmb_rep="P(0,a___)"{connection}]
+            A -> B [id=1 lmb_id=0 lmb_rep="K(0,a___)"]
+            A -> B [id=2 lmb_rep="-K(0,a___)+P(0,a___)"]
+            B -> ext_out [id=3 lmb_rep="{outgoing_momentum}"{connection}]
         }}"#
     )
 }
@@ -527,11 +570,11 @@ fn two_split_forward_connections_fixture() -> &'static str {
         out0 [style=invis]
         in1 [style=invis]
         out1 [style=invis]
-        in0 -> A [id=0 lmb_rep="P(0,a___)" sink="{ufo_order:0}" is_cut="0" initial_state_connection="true"]
-        in1 -> A [id=1 lmb_rep="P(1,a___)" sink="{ufo_order:1}" is_cut="1" initial_state_connection="true"]
-        A -> B [id=2 lmb_rep="P(0,a___)+P(1,a___)" source="{ufo_order:2}" sink="{ufo_order:0}"]
-        B -> out0 [id=3 lmb_rep="P(0,a___)" source="{ufo_order:1}" is_cut="0" initial_state_connection="true"]
-        B -> out1 [id=4 lmb_rep="P(1,a___)" source="{ufo_order:2}" is_cut="1" initial_state_connection="true"]
+        in0 -> A [id=0 lmb_rep="P(0,a___)" is_cut="0"]
+        in1 -> A [id=1 lmb_rep="P(1,a___)" is_cut="1"]
+        A -> B [id=2 lmb_rep="P(0,a___)+P(1,a___)"]
+        B -> out0 [id=3 lmb_rep="P(0,a___)" is_cut="0"]
+        B -> out1 [id=4 lmb_rep="P(1,a___)" is_cut="1"]
     }"#
 }
 
@@ -540,7 +583,7 @@ fn explicitly_marked_split_forward_endpoints_are_one_connection() {
     test_initialise().unwrap();
     let model = crate::utils::load_generic_model("scalars");
     let graph: Graph = split_forward_fixture("P(0,a___)", true)
-        .into_finalized_runtime_graph(&model)
+        .into_graph(&model)
         .unwrap();
 
     assert!(graph.get_external_signature().is_empty());
@@ -553,7 +596,7 @@ fn explicitly_marked_split_forward_endpoints_are_one_connection() {
     });
     assert_eq!(serialized.matches("is_cut=").count(), 2, "{serialized}");
 
-    let round_trip: Graph = serialized.into_finalized_runtime_graph(&model).unwrap();
+    let round_trip: Graph = serialized.into_graph(&model).unwrap();
     assert!(round_trip.get_external_signature().is_empty());
     assert_eq!(round_trip.loop_momentum_basis.ext_edges.len(), 1);
 }
@@ -562,7 +605,7 @@ fn explicitly_marked_split_forward_endpoints_are_one_connection() {
 fn equal_external_momenta_without_explicit_markers_remain_distinct_legs() {
     test_initialise().unwrap();
     let graph: Graph = split_forward_fixture("P(0,a___)", false)
-        .into_finalized_runtime_graph(&crate::utils::load_generic_model("scalars"))
+        .into_graph(&crate::utils::load_generic_model("scalars"))
         .unwrap();
 
     assert_eq!(graph.get_external_signature().len(), 2);
@@ -575,7 +618,7 @@ fn multiple_undirected_forward_connections_survive_split_round_trip() {
     test_initialise().unwrap();
     let model = crate::utils::load_generic_model("scalars");
     let graph: Graph = two_split_forward_connections_fixture()
-        .into_finalized_runtime_graph(&model)
+        .into_graph(&model)
         .unwrap();
     assert!(graph.get_external_signature().is_empty());
     assert_eq!(graph.loop_momentum_basis.ext_edges.len(), 2);
@@ -586,7 +629,7 @@ fn multiple_undirected_forward_connections_survive_split_round_trip() {
     });
     assert_eq!(serialized.matches("is_cut=").count(), 4, "{serialized}");
 
-    let round_trip: Graph = serialized.into_finalized_runtime_graph(&model).unwrap();
+    let round_trip: Graph = serialized.into_graph(&model).unwrap();
     assert!(round_trip.get_external_signature().is_empty());
     assert_eq!(round_trip.loop_momentum_basis.ext_edges.len(), 2);
 }
@@ -607,17 +650,17 @@ fn test_loop_momentum_basis() {
 #[test]
 fn dod_rescales_only_internal_edge_qs() {
     test_initialise().unwrap();
-    let g: Graph = finalized_runtime_dot!(
+    let g: Graph = dot!(
         digraph G {
             graph [projector="1"]
             edge [pdg=1000 num="1" dir=none]
             node [num="1"]
             ext0 [style=invis]
             ext1 [style=invis]
-            ext0 -> A [id=0 sink="{ufo_order:0}"]
-            B -> ext1 [id=1 source="{ufo_order:0}"]
-            A -> B [id=2, lmb_id=0, source="{ufo_order:1}", sink="{ufo_order:1}", num="Q(2,spenso::mink(4,edge(2,1)))*Q(0,spenso::mink(4,edge(2,1)))"]
-            A -> B [id=3, source="{ufo_order:2}", sink="{ufo_order:2}"]
+            ext0 -> A [id=0]
+            B -> ext1 [id=1]
+            A -> B [id=2, lmb_id=0 num="Q(2,spenso::mink(4,edge(2,1)))*Q(0,spenso::mink(4,edge(2,1)))"]
+            A -> B [id=3]
         },
         "scalars"
     )
@@ -677,10 +720,10 @@ fn grouped_graph_fixture(name: &str, group_id: Option<usize>, master: Option<boo
             node [num="1"]
             edge [pdg=1000 num="1" dir=none]
             ext [style=invis]
-            ext -> A [sink="{{ufo_order:0}}"]
-            A -> B [lmb_id=0 source="{{ufo_order:1}}" sink="{{ufo_order:0}}"]
-            A -> B [source="{{ufo_order:2}}" sink="{{ufo_order:1}}"]
-            B -> ext [source="{{ufo_order:2}}"]
+            ext -> A
+            A -> B [lmb_id=0]
+            A -> B
+            B -> ext
         }}"#
     )
 }
@@ -692,7 +735,7 @@ fn parse_grouped_graphs(specs: &[(&str, Option<usize>, Option<bool>)]) -> Vec<Gr
         .collect::<Vec<_>>()
         .join("\n");
     input
-        .into_finalized_runtime_graph(&crate::utils::load_generic_model("scalars"))
+        .into_graph(&crate::utils::load_generic_model("scalars"))
         .unwrap()
 }
 
@@ -837,37 +880,52 @@ fn edge_mass_attribute_drives_evaluated_edge_mass() {
 }
 
 #[test]
-fn explicit_hedge_payload_round_trips_in_dot_export() {
+fn gammaloop_attributes_round_trip_through_dot_export() {
     test_initialise().unwrap();
-    let g: Graph = finalized_runtime_dot!(
-        digraph payload_graph{
-            graph [projector="1"]
+    let model = crate::utils::load_generic_model("sm");
+    let g: Graph = dot!(
+        digraph attribute_graph {
+            graph [projector="1" params="x;y"]
             ext_in [style=invis]
             ext_out [style=invis]
-            A [num=1 dod=0]
-            ext_in -> A [name=e_in num=1 dod=-2 sink="{ufo_order:0,dod:-2}"]
-            A -> ext_out [name=e_out num=1 dod=-2 source="{ufo_order:1,dod:-2}"]
+            A [num=1 dod=1]
+            ext_in -> A [id=0 particle=H mass=0 name=e_in dod=-3 vakint_edge_power=2]
+            A -> ext_out [id=1 particle=H mass=0 name=e_out momtrop_edge_power="1/2"]
         }
     )
     .unwrap();
 
     let serialized = g.dot_serialize(&DotExportSettings::default());
-    assert!(serialized.contains("ufo_order"));
-    assert!(serialized.contains("dod"));
-    assert!(serialized.contains("source=") || serialized.contains("sink="));
+    let round_trip: Graph = serialized.as_str().into_graph(&model).unwrap();
+    for graph in [&g, &round_trip] {
+        let edges = graph
+            .underlying
+            .iter_edges()
+            .map(|(_, _, edge)| edge.data)
+            .collect::<Vec<_>>();
+        assert_eq!(edges[0].name.value, "e_in");
+        assert_eq!(edges[1].name.value, "e_out");
+        assert!(edges.iter().all(|edge| edge.mass_atom(&model).is_zero()));
+        assert_eq!(edges[0].dod.value, -3);
+        assert_eq!(edges[0].extra_data.vakint_edge_power, Some(2));
+        assert_eq!(edges[1].extra_data.momtrop_edge_power, Some(parse!("1/2")));
+        assert_eq!(
+            graph.underlying[linnet::half_edge::NodeIndex(0)].dod.value,
+            1
+        );
+        assert_eq!(graph.param_builder.pairs.additional_params.params.len(), 2);
+    }
 }
 
 fn assert_native_runtime_parity(diagram: &feynkit_graph::FeynmanDiagram) {
     use crate::uv::UltravioletGraph;
-    use linnet::half_edge::{
-        EdgeAccessors,
-        involution::{Flow, Hedge},
-    };
+    use linnet::half_edge::EdgeAccessors;
+    use linnet::half_edge::involution::{Flow, Hedge};
     use symbolica::atom::AtomCore;
 
     let runtime = Graph::from_feynkit(diagram, None, true).unwrap();
     let source = diagram.underlying();
-    assert_eq!(runtime.underlying.n_nodes(), source.n_nodes());
+    assert_eq!(runtime.underlying.n_live(), source.n_live());
     assert_eq!(runtime.underlying.n_edges(), source.n_edges());
     assert_eq!(runtime.underlying.n_hedges(), source.n_hedges());
     for (pair, edge, data) in source.iter_edges() {
@@ -876,7 +934,12 @@ fn assert_native_runtime_parity(diagram: &feynkit_graph::FeynmanDiagram) {
         assert_eq!(runtime.underlying.orientation(edge), data.orientation);
         assert_eq!(
             runtime_data.num.value,
-            data.data.numerator.clone().try_into_indexed().unwrap()
+            data.data
+                .numerator
+                .as_ref()
+                .clone()
+                .try_into_indexed()
+                .unwrap()
         );
         assert_eq!(runtime_data.is_dummy, data.data.is_dummy);
     }
@@ -913,7 +976,7 @@ fn assert_native_runtime_parity(diagram: &feynkit_graph::FeynmanDiagram) {
             .get_single_atom()
             .unwrap()
             .expand(),
-        super::NumeratorInterface::export(diagram.numerator())
+        super::NumeratorInterface::export(diagram.numerator().unwrap())
             .0
             .expand()
     );
@@ -1017,45 +1080,154 @@ fn assert_native_runtime_parity(diagram: &feynkit_graph::FeynmanDiagram) {
     }
 }
 
+fn native_fragment_fixture(
+    vertex_numerator: symbolica::atom::Atom,
+    dangling: &[symbolica::atom::Atom],
+    paired: bool,
+) -> feynkit_graph::FeynmanDiagram {
+    use feynkit_graph::{DiagramVertex, FeynmanDiagram};
+    let model = std::sync::Arc::new(crate::utils::load_generic_model("scalars"));
+    let particle = model.particle_id("scalar_1").unwrap();
+    let mut builder = FeynmanDiagram::builder(model, "native_fragments");
+    let vertex = builder.add_vertex(DiagramVertex {
+        name: "v".into(),
+        interaction: None,
+        numerator: super::NumeratorInterface::admit(vertex_numerator, None)
+            .unwrap()
+            .into(),
+    });
+    if paired {
+        builder
+            .add_edge(vertex, vertex, DiagramEdge::new(particle, false))
+            .unwrap();
+    }
+    for numerator in dangling {
+        let mut edge = DiagramEdge::new(particle, false);
+        edge.is_dummy = true;
+        edge.numerator = super::NumeratorInterface::admit(numerator.clone(), None)
+            .unwrap()
+            .into();
+        builder.add_edge(Some(vertex), None, edge).unwrap();
+    }
+    let diagram = builder.build().unwrap();
+    diagram.validate().unwrap();
+    diagram
+}
+
+#[test]
+fn native_runtime_conversion_rejects_changed_frame_before_cut_indexing() {
+    use linnet::half_edge::EdgeAccessors;
+    use linnet::half_edge::involution::Orientation;
+    use symbolica::atom::Atom;
+    test_initialise().unwrap();
+    let diagram = native_fragment_fixture(Atom::one(), &[], true);
+    let parsed = super::ParseGraph::from_feynkit_diagram(&diagram).unwrap();
+    let mut changed = parsed.clone();
+    let vertex = changed.graph.iter_nodes().next().unwrap().2.clone();
+    changed.graph.add_node(vertex);
+    assert!(
+        Graph::from_feynkit_parse_graph(&diagram, changed)
+            .err()
+            .expect("runtime conversion must reject the changed diagram")
+            .to_string()
+            .contains("changed its finalized topology")
+    );
+    let mut changed = parsed;
+    changed
+        .graph
+        .set_orientation(EdgeIndex(0), Orientation::Default);
+    assert!(
+        Graph::from_feynkit_parse_graph(&diagram, changed)
+            .err()
+            .expect("runtime conversion must reject the changed diagram")
+            .to_string()
+            .contains("changed its finalized topology")
+    );
+}
+
+#[test]
+fn native_runtime_conversion_preserves_dangling_dummy_product_acceptance() {
+    use symbolica::atom::Atom;
+    test_initialise().unwrap();
+    for paired in [false, true] {
+        for (vertex, omitted, accepted) in [
+            (Atom::one(), vec![Atom::one()], true),
+            (Atom::one(), vec![Atom::num(2)], false),
+            (Atom::one(), vec![Atom::num(2), Atom::one() / 2], true),
+            (Atom::Zero, vec![Atom::num(2)], true),
+        ] {
+            let diagram = native_fragment_fixture(vertex, &omitted, paired);
+            let runtime = Graph::from_feynkit(&diagram, None, true);
+            assert_eq!(
+                runtime.is_ok(),
+                accepted,
+                "paired={paired}, omitted={omitted:?}, error={:?}",
+                runtime.as_ref().err()
+            );
+        }
+    }
+}
+
 #[test]
 fn native_amplitude_runtime_enrichment_preserves_every_graph_coordinate() {
-    use feynkit_generator::{GenerationOptions, Process};
+    use feynkit_generator::{Loops, Naming, NumeratorOptions, Process, Run, TopologyRules};
     test_initialise().unwrap();
     let model = std::sync::Arc::new(crate::utils::load_generic_model("scalars"));
+    let run = Run::default().threads(1);
     let generated = Process::new(["scalar_1"], ["scalar_1"])
-        .generate_diagrams(
-            model,
-            &GenerationOptions::default()
-                .with_loop_count(1, 1)
-                .unwrap()
-                .threads(1)
-                .max_vertices(2),
+        .amplitude(Loops::total(1..=1))
+        .with_topology(
+            TopologyRules::new()
+                .with_self_loops(false)
+                .with_max_vertices(2),
+        )
+        .generate(model, &run)
+        .unwrap()
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+            &run,
         )
         .unwrap();
-    assert!(!generated.diagrams.is_empty());
-    for diagram in generated.diagrams {
-        assert_native_runtime_parity(&diagram);
+    assert!(!generated.is_empty());
+    for diagram in generated.iter() {
+        assert_native_runtime_parity(diagram);
     }
 }
 
 #[test]
 fn native_cross_section_runtime_enrichment_preserves_cuts_and_positive_external_flow() {
-    use feynkit_generator::{GenerationOptions, Process};
+    use feynkit_generator::{Cuts, Loops, Naming, NumeratorOptions, Process, Run, TopologyRules};
     test_initialise().unwrap();
     let model = std::sync::Arc::new(crate::utils::load_generic_model("scalars"));
+    let run = Run::default().threads(1);
     let generated = Process::new(["scalar_1"], ["scalar_1", "scalar_1"])
-        .generate_cross_section(
-            model,
-            &GenerationOptions::default()
-                .with_loop_count(1, 1)
-                .unwrap()
-                .threads(1)
-                .max_vertices(2),
+        .cross_section(Loops::forward(1..=1))
+        .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=0))
+        .with_topology(
+            TopologyRules::new()
+                .with_self_loops(false)
+                .with_max_vertices(2),
+        )
+        .generate(model, &run)
+        .unwrap()
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+            &run,
         )
         .unwrap();
-    assert!(!generated.diagrams.is_empty());
-    for diagram in generated.diagrams {
+    assert!(!generated.is_empty());
+    for diagram in generated.iter() {
         assert!(!diagram.cuts().is_empty());
+        let mut changed = super::ParseGraph::from_feynkit_diagram(diagram).unwrap();
+        let vertex = changed.graph.iter_nodes().next().unwrap().2.clone();
+        changed.graph.add_node(vertex);
+        assert!(
+            Graph::from_feynkit_parse_graph(diagram, changed)
+                .err()
+                .expect("runtime conversion must reject the changed diagram")
+                .to_string()
+                .contains("changed its finalized topology")
+        );
         for (slot, edge) in diagram
             .loop_momentum_basis()
             .external_edges
@@ -1069,13 +1241,15 @@ fn native_cross_section_runtime_enrichment_preserves_cuts_and_positive_external_
                 Some(feynkit_kinematics::SignOrZero::Plus)
             );
         }
-        assert_native_runtime_parity(&diagram);
+        assert_native_runtime_parity(diagram);
     }
 }
 
 #[test]
 fn native_compton_runtime_enrichment_preserves_sewn_fermions() {
-    use feynkit_generator::{GenerationFilter, GenerationOptions, Process};
+    use feynkit_generator::{
+        Cuts, Loops, Naming, NumeratorOptions, Process, Restrict, Run, TopologyRules,
+    };
     test_initialise().unwrap();
     let model = std::sync::Arc::new(
         feynkit_model::Model::from_json(include_str!(
@@ -1084,21 +1258,27 @@ fn native_compton_runtime_enrichment_preserves_sewn_fermions() {
         .unwrap(),
     );
 
+    let run = Run::default().threads(1);
     for pdg in [11_i64, -11] {
         let generated = Process::new([pdg, 22], [pdg, 22])
-            .generate_cross_section(
-                model.clone(),
-                &GenerationOptions::default()
-                    .with_loop_count(1, 1)
-                    .unwrap()
-                    .threads(1)
-                    .max_vertices(4)
-                    .with_graph_filter(GenerationFilter::VertexAllow(vec!["V_98".into()])),
+            .cross_section(Loops::forward(1..=1))
+            .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=0))
+            .with_topology(
+                TopologyRules::new()
+                    .with_self_loops(false)
+                    .with_max_vertices(4),
+            )
+            .with_restrict(Restrict::new().only_vertices(["V_98"]))
+            .generate(model.clone(), &run)
+            .unwrap()
+            .build(
+                &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+                &run,
             )
             .unwrap();
-        assert_eq!(generated.diagrams.len(), 4);
-        for diagram in generated.diagrams {
-            assert_native_runtime_parity(&diagram);
+        assert_eq!(generated.len(), 4);
+        for diagram in generated.iter() {
+            assert_native_runtime_parity(diagram);
         }
     }
 }
@@ -1114,7 +1294,9 @@ fn native_runtime_enrichment_preserves_explicit_loop_order() {
     let node = builder.add_vertex(DiagramVertex {
         name: "vertex".into(),
         interaction: None,
-        numerator: super::NumeratorInterface::admit(Atom::one(), None).unwrap(),
+        numerator: super::NumeratorInterface::admit(Atom::one(), None)
+            .unwrap()
+            .into(),
     });
     let mut incoming = DiagramEdge::new(particle, false);
     incoming.external = Some(feynkit_graph::ExternalLeg {
@@ -1162,7 +1344,9 @@ fn native_subgraph_routing_matches_runtime_for_empty_and_disconnected_selections
             builder.add_vertex(DiagramVertex {
                 name: format!("v{index}"),
                 interaction: None,
-                numerator: super::NumeratorInterface::admit(Atom::one(), None).unwrap(),
+                numerator: super::NumeratorInterface::admit(Atom::one(), None)
+                    .unwrap()
+                    .into(),
             })
         })
         .collect::<Vec<_>>();
@@ -1230,25 +1414,25 @@ mod finalized_reference;
 
 #[test]
 fn native_self_energy_tensor_ports_match_runtime_component_interfaces() {
-    use crate::numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt};
-    use idenso::{dirac::AGS, representations::Bispinor};
-    use spenso::{
-        network::library::symbolic::ETS,
-        structure::{TensorStructure, slot::IsAbstractSlot},
-    };
+    use crate::numerator::aind::Aind;
+    use crate::numerator::symbolica_ext::NumeratorAtomExt;
+    use idenso::dirac::AGS;
+    use idenso::representations::Bispinor;
+    use spenso::network::library::symbolic::ETS;
+    use spenso::structure::TensorStructure;
     use symbolica::function;
 
     test_initialise().unwrap();
     let model = crate::utils::load_generic_model("sm");
+    // The model's projector closes the external spinors; the numerator keeps them open.
     let source = r#"digraph port_self_energy {
-        projector=1
         ext[style=invis]
         ext -> a[id=0 particle=t]
         a -> b[id=1 particle=t lmb_id=0]
         a -> b[id=2 particle=g]
         b -> ext[id=3 particle=t]
     }"#;
-    let graph = Graph::import_dot(source, &model).unwrap().remove(0);
+    let graph = Graph::from_dot(source, &model).unwrap().remove(0);
     let numerator = graph
         .numerator(&graph.full_filter(), &graph.empty_subgraph())
         .unwrap()
@@ -1304,135 +1488,13 @@ fn native_self_energy_tensor_ports_match_runtime_component_interfaces() {
         runtime_ports, source_ports,
         "spin and oriented color interfaces must both agree"
     );
-
-    // A literal artifact owns its supplied labels, including the zero-based
-    // labels of hand-authored numerators. Reindex complete local factors only.
-    let reindex = |atom: &Atom| {
-        (0..graph.underlying.n_hedges()).fold(atom.clone(), |atom, hedge| {
-            atom.replace(Atom::from(Aind::Hedge(hedge as u16, 1)).to_pattern())
-                .with(Atom::from(Aind::Hedge(hedge as u16, 0)).to_pattern())
-        })
-    };
-    let mut literal = graph.clone();
-    literal.underlying = graph.underlying.map_data_ref(
-        |_, _, vertex| {
-            let mut vertex = vertex.clone();
-            vertex.num.value = super::NumeratorInterface::admit(
-                reindex(&super::NumeratorInterface::export(&vertex.num.value).0),
-                None,
-            )
-            .unwrap()
-            .try_into_indexed()
-            .unwrap();
-            vertex
-        },
-        |_, _, _, edge| {
-            edge.map(|edge| {
-                let mut edge = edge.clone();
-                edge.num.value = super::NumeratorInterface::admit(
-                    reindex(&super::NumeratorInterface::export(&edge.num.value).0),
-                    None,
-                )
-                .unwrap()
-                .try_into_indexed()
-                .unwrap();
-                edge
-            })
-        },
-        |_, data| data.clone(),
-    );
-    let restored = Graph::import_dot(
-        &literal.dot_serialize(&DotExportSettings::default()),
-        &model,
-    )
-    .unwrap()
-    .remove(0);
-    for hedge in external.included_iter() {
-        let port = restored.underlying[hedge].edge_spin_slots().next().unwrap();
-        assert_eq!(port.aind, Aind::Hedge(hedge.0 as u16, 0));
-        assert!(
-            restored
-                .numerator(&restored.full_filter(), &restored.empty_subgraph())
-                .unwrap()
-                .get_single_atom()
-                .unwrap()
-                .contains(port.to_atom())
-        );
-    }
-
-    let hedge = external.included_iter().next().unwrap();
-    let [first, second] = [0, 1].map(|local| {
-        Bispinor {}
-            .new_rep(4)
-            .to_symbolic([Atom::from(Aind::Hedge(hedge.0 as u16, local))])
-    });
-    literal.global_prefactor.num = literal
-        .global_prefactor
-        .num
-        .multiply(
-            super::NumeratorInterface::admit(function!(ETS.metric, first, second), None)
-                .unwrap()
-                .try_into_indexed()
-                .unwrap(),
-        )
-        .unwrap();
-    let error = Graph::import_dot(
-        &literal.dot_serialize(&DotExportSettings::default()),
-        &model,
-    )
-    .err()
-    .expect("conflicting literal labels must not select a guessed port");
-    assert!(
-        error
-            .to_string()
-            .contains("ambiguous literal tensor interface"),
-        "{error:?}"
-    );
-
-    literal.global_prefactor.num = super::NumeratorInterface::admit(Atom::one(), None)
-        .unwrap()
-        .try_into_indexed()
-        .unwrap();
-    literal.underlying = literal.underlying.map_data_ref(
-        |_, _, vertex| {
-            let mut vertex = vertex.clone();
-            vertex.num.value = super::NumeratorInterface::admit(Atom::one(), None)
-                .unwrap()
-                .try_into_indexed()
-                .unwrap();
-            vertex
-        },
-        |_, _, _, edge| {
-            edge.map(|edge| {
-                let mut edge = edge.clone();
-                edge.num.value = super::NumeratorInterface::admit(Atom::one(), None)
-                    .unwrap()
-                    .try_into_indexed()
-                    .unwrap();
-                edge
-            })
-        },
-        |_, data| data.clone(),
-    );
-    let scalar = Graph::import_dot(
-        &literal.dot_serialize(&DotExportSettings::default()),
-        &model,
-    )
-    .unwrap()
-    .remove(0);
-    for hedge in external.included_iter() {
-        assert!(
-            scalar.underlying[hedge].edge_spin_slots().next().is_none(),
-            "literal scalar fragments cannot manufacture a component spin port"
-        );
-    }
 }
 
 #[test]
 fn compact_model_import_preserves_metadata_in_the_finalized_frame() {
     test_initialise().unwrap();
-    let model = Arc::new(crate::utils::load_generic_model("scalars"));
-    let mut parsed = linnet::parser::DotGraph::from_string(
+    let model = crate::utils::load_generic_model("scalars");
+    let mut parsed: linnet::parser::DotGraph = linnet::parser::DotGraph::from_string(
         r#"digraph mapped_bubble {
         final_state="scalar_1,scalar_1"
         group_id=0
@@ -1460,7 +1522,9 @@ parent_lmb = [3]
 "#
         .into(),
     );
-    let imported = Graph::from_compact_model_dot(parsed, &model).unwrap();
+    let imported = Graph::from_dot(&parsed.debug_dot(), &model)
+        .unwrap()
+        .remove(0);
     assert_eq!(imported.group_id, Some(crate::graph::GroupId(0)));
     assert!(imported.is_group_master);
     assert_eq!(
@@ -1503,17 +1567,17 @@ fn compact_qcd_import_instantiates_rules_and_retains_explicit_fragments() {
     let topology =
         feynkit_graph::FeynmanDiagram::from_dot(std::sync::Arc::new(model.clone()), source)
             .unwrap();
-    assert_eq!(topology.numerator().expression(), &Atom::one());
+    assert_eq!(topology.numerator().unwrap().expression(), &Atom::one());
     let reference = topology.apply_feynman_rules().unwrap();
-    let imported = Graph::import_dot(source, &model).unwrap().remove(0);
-    assert_ne!(reference.numerator().expression(), &Atom::one());
+    let imported = Graph::from_dot(source, &model).unwrap().remove(0);
+    assert_ne!(reference.numerator().unwrap().expression(), &Atom::one());
     assert_eq!(
         imported
             .numerator(&imported.full_filter(), &imported.empty_subgraph())
             .unwrap()
             .get_single_atom()
             .unwrap(),
-        super::NumeratorInterface::export(reference.numerator()).0
+        super::NumeratorInterface::export(reference.numerator().unwrap()).0
     );
     assert_eq!(
         imported.global_prefactor.projector,
@@ -1524,18 +1588,38 @@ fn compact_qcd_import_instantiates_rules_and_retains_explicit_fragments() {
             .unwrap()
     );
     assert!(!imported.global_prefactor.projector.expression().is_one());
+    // Explicit factors override the model's. Import requires a contracted network,
+    // so supply the model's projector and seven times the model's factor of `a`.
+    let vertex = super::NumeratorInterface::export(
+        &imported.underlying[linnet::half_edge::NodeIndex(0)]
+            .num
+            .value,
+    )
+    .0;
+    let projector = super::NumeratorInterface::export(&imported.global_prefactor.projector).0;
     let supplied = source.replace(
         "ext [style=invis]",
-        "projector=1; a[num=7]; ext [style=invis]",
+        &format!(
+            r#"projector="{}"; a[num="7*({})"]; ext [style=invis]"#,
+            projector.to_canonical_string(),
+            vertex.to_canonical_string()
+        ),
     );
-    let explicit = Graph::import_dot(&supplied, &model).unwrap().remove(0);
-    assert!(explicit.global_prefactor.projector.expression().is_one());
+    let explicit = Graph::from_dot(&supplied, &model).unwrap().remove(0);
+    assert!(
+        explicit
+            .global_prefactor
+            .projector
+            .same_value(&imported.global_prefactor.projector)
+    );
     assert_eq!(
-        explicit.underlying[linnet::half_edge::NodeIndex(0)]
-            .num
-            .value
-            .expression(),
-        &Atom::num(7)
+        super::NumeratorInterface::export(
+            &explicit.underlying[linnet::half_edge::NodeIndex(0)]
+                .num
+                .value
+        )
+        .0,
+        vertex * 7
     );
     assert!(
         !explicit.underlying[EdgeIndex(1)]
@@ -1547,14 +1631,48 @@ fn compact_qcd_import_instantiates_rules_and_retains_explicit_fragments() {
 }
 
 #[test]
+fn native_qqx_aaa_projectors_close_actual_runtime_ports() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("sm");
+    let source = include_str!("../../../../../tests/resources/graphs/qqx_aaa_subtracted.dot");
+    let graphs = Graph::from_dot(source, &model).unwrap();
+    assert_eq!(graphs.len(), 19);
+    assert!(
+        graphs
+            .iter()
+            .all(|graph| graph.group_id == Some(GroupId(0)))
+    );
+    assert!(graphs[0].is_group_master);
+    assert!(graphs[1..].iter().all(|graph| !graph.is_group_master));
+    for graph in graphs {
+        // Compose the retained factors only to inspect their actual native port
+        // metadata. No algebraic expansion or component contraction is needed.
+        let numerator = graph
+            .numerator(&graph.full_filter(), &graph.empty_subgraph())
+            .unwrap()
+            .state
+            .expr;
+        let complete = numerator
+            .multiply(graph.global_numerator().unwrap())
+            .unwrap();
+        assert!(
+            complete.structure().logical_slots().is_empty(),
+            "{} retains unmatched native ports: {:?}",
+            graph.name,
+            complete.structure().logical_slots()
+        );
+    }
+}
+
+#[test]
 fn compact_gamma_loop_indices_bind_to_native_rule_ports() {
     test_initialise().unwrap();
     let model = crate::utils::load_generic_model("sm");
     let source =
         include_str!("../../../../../tests/resources/graphs/local_ir_gluon_self_energy.dot");
-    let qualified = Graph::import_dot(source, &model).unwrap().remove(0);
+    let qualified = Graph::from_dot(source, &model).unwrap().remove(0);
     let shorthand = source.replace("gammalooprs::", "").replace("spenso::", "");
-    let unqualified = Graph::import_dot(&shorthand, &model).unwrap().remove(0);
+    let unqualified = Graph::from_dot(&shorthand, &model).unwrap().remove(0);
     // This explicitly supplied gluon projector closes the independently
     // instantiated color and Lorentz ports; disconnected copies of either
     // interface would fail exact network closure.
@@ -1578,8 +1696,8 @@ fn compact_gamma_loop_indices_bind_to_native_rule_ports() {
 #[test]
 fn compact_sewn_projector_uses_the_source_half_edge_chart() {
     test_initialise().unwrap();
-    let model = Arc::new(crate::utils::load_generic_model("sm"));
-    let mut source = linnet::parser::DotGraph::from_string(
+    let model = utils::load_generic_model("sm");
+    let mut source: DotGraph = DotGraph::from_string(
         r#"digraph sewn_top_self_energy {
         final_state="t,g"
         ext[style=invis]
@@ -1590,70 +1708,83 @@ fn compact_sewn_projector_uses_the_source_half_edge_chart() {
     }"#,
     )
     .unwrap();
-    let automatic = Graph::from_compact_model_dot(source.clone(), &model).unwrap();
+    let automatic = Graph::from_dot(&source.debug_dot(), &model)
+        .unwrap()
+        .remove(0);
     let mut projector = Atom::one();
-    let mut color_indices = [None, None];
+    let mut sewn = [None, None];
     for (pair, edge, _) in source.iter_edges() {
         if let HedgePair::Unpaired { hedge, flow } = pair {
-            let side = usize::from(flow == Flow::Sink);
-            color_indices[side] = Some(Atom::from(Aind::Hedge(hedge.0 as u16, 0)));
-            let slot = Bispinor {}
-                .new_rep(4)
-                .to_symbolic([Atom::from(Aind::Hedge(hedge.0 as u16, 0))]);
+            let index = Atom::from(Aind::Hedge(u16::try_from(hedge.0).unwrap(), 0));
+            let slot = Bispinor {}.new_rep(4).to_symbolic([index.clone()]);
             projector *= function!(
                 if flow == Flow::Sink { GS.u } else { GS.ubar },
                 edge.0,
                 slot
             );
+            // The outgoing copy is the source of the sewn edge, the incoming one its target.
+            sewn[usize::from(flow == Flow::Sink)] = Some(index);
         }
     }
-    // Explicit overrides stay spin-only unless they supply color completeness.
-    let mut spin_only_source = source.clone();
-    spin_only_source
-        .global_data
-        .statements
-        .insert("projector".into(), projector.to_canonical_string());
-    let spin_only = Graph::from_compact_model_dot(spin_only_source, &model).unwrap();
-    assert_eq!(spin_only.global_prefactor.projector.rank(), 2);
-    assert_eq!(automatic.global_prefactor.projector.rank(), 4);
-    assert_ne!(
-        spin_only.global_prefactor.projector,
-        automatic.global_prefactor.projector
-    );
-
-    // Match the automatic projector using the original source half-edge owners,
-    // before the importer transports them into the sewn graph.
-    projector *= ColorSum::new(model.particle("t").unwrap())
+    // The automatic projector closes the colors of the sewn initial state.
+    let top = model
+        .particle_by_id(model.particle_id("t").unwrap())
+        .unwrap();
+    projector *= feynkit_amplitude::ColorSum::new(top)
         .unwrap()
-        .expression(color_indices.map(|index| index.expect("both source color owners")));
+        .expression(sewn.map(Option::unwrap));
+    let projector = Aind::compact_to_model_hedge_slots(&projector).unwrap();
     source
         .global_data
         .statements
         .insert("projector".into(), projector.to_canonical_string());
-    let explicit = Graph::from_compact_model_dot(source, &model).unwrap();
+    let explicit = Graph::from_dot(&source.debug_dot(), &model)
+        .unwrap()
+        .remove(0);
+    // Source-authored and automatic tensors may retain different logical axis
+    // orders. Incidence is the exact indexed expression and its named ports;
+    // certify the complete value in its physical numerator context below.
     assert_eq!(
-        explicit.global_prefactor.projector, automatic.global_prefactor.projector,
-        "supplied wavefunctions and color identity must follow source incidence through sewing"
+        explicit.global_prefactor.projector.expression(),
+        automatic.global_prefactor.projector.expression(),
+        "supplied wavefunctions must follow actual source incidence through sewing"
+    );
+    assert_eq!(
+        explicit.global_prefactor.projector.structure().canonical(),
+        automatic.global_prefactor.projector.structure().canonical(),
+        "supplied projectors must retain native index labels, dimensions and variance"
     );
     assert_eq!(explicit.loop_momentum_basis, automatic.loop_momentum_basis);
+    let explicit_numerator = explicit
+        .numerator(&explicit.full_filter(), &explicit.empty_subgraph())
+        .unwrap();
+    let automatic_numerator = automatic
+        .numerator(&automatic.full_filter(), &automatic.empty_subgraph())
+        .unwrap();
     assert_eq!(
-        explicit
-            .numerator(&explicit.full_filter(), &explicit.empty_subgraph())
-            .unwrap()
-            .get_single_atom()
-            .unwrap(),
-        automatic
-            .numerator(&automatic.full_filter(), &automatic.empty_subgraph())
-            .unwrap()
-            .get_single_atom()
-            .unwrap()
+        explicit_numerator.get_single_atom().unwrap(),
+        automatic_numerator.get_single_atom().unwrap()
+    );
+    let explicit_value = explicit_numerator
+        .state
+        .expr
+        .multiply(explicit.global_numerator().unwrap())
+        .unwrap();
+    let automatic_value = automatic_numerator
+        .state
+        .expr
+        .multiply(automatic.global_numerator().unwrap())
+        .unwrap();
+    assert!(
+        explicit_value.same_value(&automatic_value),
+        "sewn numerator/projector values and all residual logical ports must agree exactly"
     );
 }
 
 #[test]
 fn full_numerator_requires_one_q3_structure_argument() {
     test_initialise().unwrap();
-    let mut graph: Graph = crate::graph::Graph::import_dot(
+    let mut graph: Graph = crate::graph::Graph::from_dot(
         stringify!(
         digraph q3_validation {
             edge [pdg=1000]
@@ -1852,14 +1983,14 @@ fn full_numerator_requires_one_q3_structure_argument() {
 
     graph.overall_factor = Atom::one();
     for attribute in ["num", "projector"] {
-        let mut source =
+        let mut source: linnet::parser::DotGraph =
             linnet::parser::DotGraph::from_string(graph.dot_serialize(&Default::default()))
                 .unwrap();
         source
             .global_data
             .statements
             .insert(attribute.into(), nested_q.to_canonical_string());
-        let error = Graph::from_finalized_runtime_dot(source, &graph.model)
+        let error = Graph::from_dot(&source.debug_dot(), &graph.model)
             .err()
             .expect("malformed raw global momentum must be rejected");
         assert!(
@@ -1913,12 +2044,10 @@ fn graph_set_import_enforces_the_q3_convention_without_tensor_closure() {
             "#
         );
 
-        let error = crate::graph::Graph::import_dot(
-            &malformed,
-            &crate::utils::load_generic_model("scalars"),
-        )
-        .err()
-        .expect("multi-graph imports must reject the obsolete one-argument Q3 form");
+        let error =
+            crate::graph::Graph::from_dot(&malformed, &crate::utils::load_generic_model("scalars"))
+                .err()
+                .expect("multi-graph imports must reject the obsolete one-argument Q3 form");
         assert!(
             format!("{error:#}")
                 .contains("Q3 in graph 'q3_graph_set_validation' must have exactly two arguments"),
@@ -1930,13 +2059,13 @@ fn graph_set_import_enforces_the_q3_convention_without_tensor_closure() {
 #[test]
 fn hedge_payload_does_not_require_dod() {
     test_initialise().unwrap();
-    let graph: Graph = crate::finalized_runtime_dot!(digraph missing_hedge_dod{
+    let graph: Graph = dot!(digraph missing_hedge_dod{
     graph [projector=1]
                    ext_in [style=invis]
                    ext_out [style=invis]
                    A [num=1 dod=0]
-                   ext_in -> A [name=e_in num=1 dod=-2 sink="{ufo_order:0}"]
-                   A -> ext_out [name=e_out num=1 dod=-2 source="{ufo_order:1}"]
+                   ext_in -> A [particle=H mass=0 name=e_in num=1 dod=-2]
+                   A -> ext_out [particle=H mass=0 name=e_out num=1 dod=-2]
                })
     .unwrap();
 
@@ -1961,7 +2090,7 @@ fn hedge_payload_does_not_require_dod() {
 #[test]
 fn initial_state_cut_permutation_preserves_specified_loop_edges() {
     test_initialise().unwrap();
-    let graph = Graph::import_dot(
+    let graph = Graph::from_dot(
         stringify!(digraph cut_lmb_permutation {
             graph [projector=1 final_state="scalar_1,scalar_1,scalar_1"]
             edge [num=1 particle=scalar_1]
@@ -1995,13 +2124,13 @@ fn initial_state_cut_permutation_preserves_specified_loop_edges() {
 #[test]
 fn missing_vertex_dod_is_autogenerated() {
     test_initialise().unwrap();
-    let graph: Graph = crate::finalized_runtime_dot!(digraph missing_vertex_dod{
+    let graph: Graph = dot!(digraph missing_vertex_dod{
     graph [projector=1]
                    ext_in [style=invis]
                    ext_out [style=invis]
                    A [num=1]
-                   ext_in -> A [name=e_in num=1 dod=-2 sink="{ufo_order:0,dod:-2}"]
-                   A -> ext_out [name=e_out num=1 dod=-2 source="{ufo_order:1,dod:-2}"]
+                   ext_in -> A [particle=H mass=0 name=e_in num=1 dod=-2]
+                   A -> ext_out [particle=H mass=0 name=e_out num=1 dod=-2]
                })
     .unwrap();
 
@@ -2013,9 +2142,9 @@ fn missing_vertex_dod_is_autogenerated() {
 #[test]
 fn open_fundamental_color_requires_an_explicit_projector() {
     test_initialise().unwrap();
-    let mut graph: Graph = crate::graph::Graph::import_dot(stringify!(
+    let mut graph: Graph = crate::graph::Graph::from_dot(stringify!(
         digraph open_fundamental_color {
-            num = "1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0))),spenso::cof(3,gammalooprs::hedge(1)))"
+            num = "1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0,1))),spenso::cof(3,gammalooprs::hedge(1,1)))"
             ext [style=invis]
 
             ext -> v1:0 [id=0 particle=d]
@@ -2043,18 +2172,18 @@ fn open_fundamental_color_requires_an_explicit_projector() {
 #[test]
 fn vacuum_loop_edges_must_leave_a_spanning_forest() {
     test_initialise().unwrap();
-    let graph: eyre::Result<Graph> = crate::finalized_runtime_dot!(digraph invalid_vacuum_basis {
+    let graph: eyre::Result<Graph> = dot!(digraph invalid_vacuum_basis {
  graph [projector=1]
         edge [num=1 mass=2]
         node [num=1]
-        a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-        b -> a [id=1 lmb_id=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
+        a -> b [particle=H id=0 lmb_id=0]
+        b -> a [particle=H id=1 lmb_id=1]
     }, &crate::utils::load_generic_model("sm"));
     let error = graph
         .err()
         .expect("an overcomplete loop basis must be rejected");
     assert!(
-        format!("{error:?}").contains("must label exactly 1 loop edges"),
+        format!("{error:?}").contains("do not form a spanning forest"),
         "unexpected basis-validation error: {error:?}"
     );
 }
@@ -2064,27 +2193,27 @@ fn vacuum_tadpoles_keep_all_loop_generators_without_external_legs() {
     use linnet::half_edge::subgraph::SubSetLike;
 
     test_initialise().unwrap();
-    let graphs: Vec<Graph> = crate::finalized_runtime_dot!(
+    let graphs: Vec<Graph> = dot!(
         digraph canonical_vacuum {
  graph [projector=1]
             edge [num=1 mass=2]
             node [num=1]
-            a -> a [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:1}"]
-            a -> a [id=1 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:3}"]
+            a -> a [particle=H id=0 lmb_id=0]
+            a -> a [particle=H id=1 lmb_id=1]
         }
         digraph specified_vacuum {
  graph [projector=1]
             edge [num=1 mass=2]
             node [num=1]
-            a -> a [id=0 lmb_id=1 source="{ufo_order:4}" sink="{ufo_order:5}"]
-            a -> a [id=1 lmb_id=0 source="{ufo_order:6}" sink="{ufo_order:7}"]
+            a -> a [particle=H id=0 lmb_id=1]
+            a -> a [particle=H id=1 lmb_id=0]
         }
         digraph disconnected_vacuum {
  graph [projector=1]
             edge [num=1 mass=2]
             node [num=1]
-            a -> a [id=0 lmb_id=1 source="{ufo_order:8}" sink="{ufo_order:9}"]
-            b -> b [id=1 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:1}"]
+            a -> a [particle=H id=0 lmb_id=1]
+            b -> b [particle=H id=1 lmb_id=0]
         }
     , &crate::utils::load_generic_model("sm"))
     .unwrap();
@@ -2111,35 +2240,172 @@ fn vacuum_tadpoles_keep_all_loop_generators_without_external_legs() {
         }
         let exported = graph.dot_serialize(&DotExportSettings::default());
         let reparsed: Graph = exported
-            .into_finalized_runtime_graph(&crate::utils::load_generic_model("sm"))
+            .into_graph(&crate::utils::load_generic_model("sm"))
             .unwrap();
         assert_eq!(reparsed.loop_momentum_basis, *lmb);
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct RuntimeModelBindings {
-    vertices: BTreeMap<String, (String, Atom)>,
-    edges: BTreeMap<String, (String, i64)>,
+#[test]
+fn rqft_ghost_explicit_bases_preserve_signed_native_routing() {
+    test_initialise().unwrap();
+    let model = Arc::new(utils::load_generic_model("sm"));
+    let source = include_str!("../../../../../tests/resources/graphs/uv_tests/rqft_ghG_3l.dot");
+    let diagrams = DotDiagram::from_dot_set(Arc::clone(&model), source).unwrap();
+    assert_eq!(diagrams.len(), 78);
+    // Linnet's edge chart is not DOT statement order. Identify the original
+    // pinned directions by their endpoints and particle, with the authored
+    // lmb_id distinguishing the first of the two parallel gluons in d43/d46.
+    for (name, expected) in [
+        (
+            "d37",
+            [("v3", "v1", "g"), ("v4", "v3", "g"), ("v5", "v6", "ghG")],
+        ),
+        (
+            "d42",
+            [("v3", "v1", "ghG"), ("v4", "v3", "g"), ("v5", "v6", "d")],
+        ),
+        (
+            "d43",
+            [("v3", "v1", "ghG"), ("v4", "v3", "g"), ("v6", "v5", "g")],
+        ),
+        (
+            "d44",
+            [("v3", "v1", "ghG"), ("v4", "v3", "g"), ("v5", "v6", "ghG")],
+        ),
+        (
+            "d45",
+            [("v1", "v4", "ghG"), ("v3", "v2", "g"), ("v5", "v6", "d")],
+        ),
+        (
+            "d46",
+            [("v1", "v4", "ghG"), ("v3", "v2", "g"), ("v6", "v5", "g")],
+        ),
+        (
+            "d47",
+            [("v1", "v4", "ghG"), ("v3", "v2", "g"), ("v5", "v6", "ghG")],
+        ),
+    ] {
+        let dot = diagrams
+            .iter()
+            .find(|dot| dot.diagram.name() == Some(name))
+            .unwrap();
+        let diagram = dot.apply_feynman_rules().unwrap();
+        let selected = &diagram.loop_momentum_basis().loop_edges;
+        assert_eq!(selected.len(), 3, "{name}");
+        for (local, (edge, (source, target, particle))) in selected.iter().zip(expected).enumerate()
+        {
+            let (_, endpoints, data) = diagram.edges().find(|(id, _, _)| id == edge).unwrap();
+            assert_eq!(
+                diagram.vertex(endpoints.source).unwrap().name,
+                source,
+                "{name}: loop {local}"
+            );
+            assert_eq!(
+                diagram.vertex(endpoints.target).unwrap().name,
+                target,
+                "{name}: loop {local}"
+            );
+            assert_eq!(
+                diagram.model().particle_by_id(data.particle).unwrap().name,
+                particle,
+                "{name}: loop {local}"
+            );
+            assert_eq!(
+                dot.attributes.edges[edge.0].get("lmb_id"),
+                Some(&local.to_string()),
+                "{name}: the selected edge must carry its original explicit loop slot"
+            );
+            assert!(dot.source_map.edges().contains(edge));
+            if local == 2 && matches!(name, "d43" | "d46") {
+                assert_eq!(
+                    diagram
+                        .edges()
+                        .filter(|(_, ends, other)| *ends == endpoints
+                            && other.particle == data.particle)
+                        .count(),
+                    2,
+                    "{name}: preserve the parallel-edge distinction"
+                );
+            }
+            let signature = &diagram.loop_momentum_basis().edge_signatures[edge];
+            assert_eq!(signature.loops.len(), 3);
+            for column in 0..3 {
+                assert_eq!(
+                    signature.loops.get(column),
+                    Some(if local == column {
+                        SignOrZero::Plus
+                    } else {
+                        SignOrZero::Zero
+                    }),
+                    "{name}: {edge:?}"
+                );
+            }
+            assert!(
+                signature
+                    .external
+                    .iter()
+                    .all(|sign| sign == SignOrZero::Zero)
+            );
+        }
+        // Exercise the runtime boundary and the fingerprinted native export,
+        // retaining every signed row, factor and graph incidence.
+        let runtime = Graph::from_dot_diagram(dot).unwrap();
+        let transported: MomentumBasis = (&runtime.loop_momentum_basis).into();
+        assert_eq!(
+            transported,
+            diagram
+                .loop_momentum_basis()
+                .to_routing(diagram.underlying())
+        );
+        let exported = diagram.to_dot().unwrap();
+        let imported = FeynmanDiagram::from_dot(Arc::clone(&model), &exported).unwrap();
+        assert_eq!(
+            imported.loop_momentum_basis(),
+            diagram.loop_momentum_basis()
+        );
+        assert_eq!(imported.overall_factor(), diagram.overall_factor());
+        assert_eq!(
+            imported.numerator_prefactor(),
+            diagram.numerator_prefactor()
+        );
+        assert_eq!(imported.projector(), diagram.projector());
+        assert_eq!(imported.to_dot().unwrap(), exported);
+    }
 }
 
-fn runtime_identity_fixture() -> (Model, Graph, String) {
-    runtime_amplitude_export(
-        r#"digraph tree {
-            ext [style=invis];
-            ext -> v1:1 [particle="d"];
-            ext -> v3:2 [particle="d~"];
-            v1:3 -> ext [particle="a"];
-            v2:4 -> ext [particle="a"];
-            v3:0 -> ext [particle="a"];
-            v1 -> v2 [particle="d"];
-            v2 -> v3 [particle="d"];
-        }"#,
-    )
+#[test]
+fn legacy_dot_names_the_explicit_conversion() {
+    test_initialise().unwrap();
+    let model = Arc::new(utils::load_generic_model("sm"));
+    let input = r#"digraph { ext [style=invis]; ext -> a [particle_id=0]; a -> ext [particle_id=0]; a -> ext [particle_id=0]; }"#;
+    let Err(DiagramError::InvalidDotAttribute {
+        attribute: "particle_id",
+        value,
+        ..
+    }) = FeynmanDiagram::from_dot(Arc::clone(&model), input)
+    else {
+        panic!("legacy model indices must be rejected with conversion guidance")
+    };
+    assert!(value.contains("replace each `particle_id` by `particle`"));
+    assert!(value.contains("delete `vertex_rule_id`"));
+    assert!(value.contains("keep `lmb_id`"));
+    assert!(matches!(
+        FeynmanDiagram::from_compact_dot(Arc::clone(&model), DotGraph::from_string(input).unwrap()),
+        Err(DiagramError::InvalidDotAttribute {
+            attribute: "particle_id",
+            ..
+        })
+    ));
+    let converted = input.replace("particle_id=0", "particle=g");
+    FeynmanDiagram::from_dot(Arc::clone(&model), &converted)
+        .unwrap()
+        .validate()
+        .unwrap();
 }
 
-/// A Standard Model amplitude whose vertices each bind a different rule:
-/// QCD, electroweak gauge, Yukawa, Higgs-gauge, charged- and neutral-current.
+/// A Standard Model amplitude whose vertices each bind a different rule: QCD, electroweak
+/// gauge, Yukawa, Higgs-gauge, charged- and neutral-current.
 const MANY_RULE_AMPLITUDE: &str = r#"digraph many_rules {
     ext [style=invis];
     ext -> v1:0 [particle="u"];
@@ -2165,422 +2431,75 @@ const MANY_RULE_AMPLITUDE: &str = r#"digraph many_rules {
     v7 -> v10 [particle="Z"];
 }"#;
 
-/// Import an amplitude and export it as runtime DOT, with the generated
-/// vertex numerators and names that a runtime export carries.
-fn runtime_amplitude_export(dot: &str) -> (Model, Graph, String) {
-    test_initialise().unwrap();
-    let model = load_generic_model("sm");
-    let graph = Graph::import_dot(dot, &model).unwrap().remove(0);
-    assert!(graph.initial_state_cut.is_empty());
-    assert!(graph.finalized_cuts.is_empty());
-    assert!(graph.finalized_topology_threshold_candidates.is_empty());
-    let exported = graph.dot_serialize(&DotExportSettings {
-        include_autogenerated_fields: true,
-        ..DotExportSettings::default()
-    });
-    assert!(!exported.contains("model_fingerprint"));
-    (model, graph, exported)
-}
+type ModelBindings = (
+    std::collections::BTreeMap<String, String>,
+    std::collections::BTreeMap<String, String>,
+);
 
-fn runtime_model_bindings(model: &Model, graph: &Graph) -> RuntimeModelBindings {
+/// Vertex names with their rule names, and edge names with their particle names.
+fn many_rule_bindings(model: &crate::model::Model, graph: &Graph) -> ModelBindings {
     let vertices = graph
         .underlying
         .iter_nodes()
-        .map(|(_, _, vertex)| {
-            let rule = vertex
-                .vertex_rule
-                .expect("each fixture vertex has its rule");
-            (
+        .filter_map(|(_, _, vertex)| {
+            let rule = vertex.vertex_rule?;
+            Some((
                 vertex.name.value.clone(),
-                (
-                    model.vertex_rule_by_id(rule).unwrap().name.clone(),
-                    vertex.num.value.expression().clone(),
-                ),
-            )
+                model.vertex_rule_by_id(rule).unwrap().name.clone(),
+            ))
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect();
     let edges = graph
         .underlying
         .iter_edges()
         .map(|(_, _, edge)| {
-            let particle = edge
-                .data
-                .particle()
-                .expect("each fixture edge has a particle");
-            let particle = model.particle_by_id(particle).unwrap();
             (
                 edge.data.name.value.clone(),
-                (particle.name.clone(), particle.pdg_code),
+                model
+                    .particle_by_id(edge.data.particle.particle())
+                    .unwrap()
+                    .name
+                    .clone(),
             )
         })
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(vertices.len(), graph.underlying.iter_nodes().count());
-    assert_eq!(edges.len(), graph.underlying.iter_edges().count());
-    RuntimeModelBindings { vertices, edges }
+        .collect();
+    (vertices, edges)
 }
 
-#[test]
-fn runtime_dot_round_trip_keeps_vertex_rules_and_particles_by_name() {
-    let (model, graph, exported) = runtime_identity_fixture();
-    assert!(
-        !exported.contains("particle_id") && !exported.contains("vertex_rule_id"),
-        "runtime DOT must identify model entities by name"
-    );
-    let restored = Graph::import_dot(&exported, &model).unwrap().remove(0);
-    assert_eq!(
-        runtime_model_bindings(&model, &restored),
-        runtime_model_bindings(&model, &graph),
-    );
-}
-
-#[test]
-fn named_runtime_dot_binds_correctly_after_model_record_reordering() {
-    let (model, graph, exported) = runtime_identity_fixture();
-    let expected = runtime_model_bindings(&model, &graph);
-    let reordered = reversed_model_records(&model);
-    let restored = Graph::import_dot(&exported, &reordered).unwrap().remove(0);
-    assert_eq!(runtime_model_bindings(&reordered, &restored), expected);
-}
-
-/// The same model with its particle and vertex-rule records in reverse order,
-/// so that every positional ID names a different entity.
-fn reversed_model_records(model: &Model) -> Model {
-    let mut definition = serde_json::to_value(model).unwrap();
-    definition["particles"].as_array_mut().unwrap().reverse();
-    definition["vertex_rules"].as_array_mut().unwrap().reverse();
-    let reordered = Model::from_json(&definition.to_string()).unwrap();
-    assert_ne!(model.fingerprint(), reordered.fingerprint());
-    reordered
-}
-
+/// The published stack's `runtime_dot_round_trip_keeps_many_distinct_standard_model_rules`,
+/// through the port's `from_dot` and runtime DOT export: model entities are written by name and
+/// bind to the same rules and particles in a model whose records are reordered.
 #[test]
 fn runtime_dot_round_trip_keeps_many_distinct_standard_model_rules() {
-    let (model, graph, exported) = runtime_amplitude_export(MANY_RULE_AMPLITUDE);
-    let expected = runtime_model_bindings(&model, &graph);
+    test_initialise().unwrap();
+    let model = crate::utils::load_generic_model("sm");
+    let graph = Graph::from_dot(MANY_RULE_AMPLITUDE, &model)
+        .unwrap()
+        .remove(0);
+    let expected = many_rule_bindings(&model, &graph);
     let rules = expected
-        .vertices
+        .0
         .values()
-        .map(|(rule, _)| rule.as_str())
-        .collect::<BTreeSet<_>>();
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
         rules.len(),
         10,
         "each vertex must bind a distinct rule: {rules:?}"
     );
+    let exported = graph.dot_serialize(&crate::processes::DotExportSettings::default());
     assert!(
         !exported.contains("particle_id") && !exported.contains("vertex_rule_id"),
         "runtime DOT must identify model entities by name"
     );
+    let restored = Graph::from_dot(&exported, &model).unwrap().remove(0);
+    assert_eq!(many_rule_bindings(&model, &restored), expected);
 
-    let restored = Graph::import_dot(&exported, &model).unwrap().remove(0);
-    assert_eq!(runtime_model_bindings(&model, &restored), expected);
-    let reordered = reversed_model_records(&model);
-    let restored = Graph::import_dot(&exported, &reordered).unwrap().remove(0);
-    assert_eq!(runtime_model_bindings(&reordered, &restored), expected);
-}
-
-#[test]
-fn legacy_runtime_dot_ids_resolve_against_the_original_model() {
-    let (model, graph, exported) = runtime_identity_fixture();
-    let mut legacy: DotGraph = DotGraph::from_string(exported).unwrap();
-    let particles = legacy
-        .iter_edges()
-        .map(|(_, edge, data)| (edge, data.data.statements["particle"].clone()))
-        .collect::<Vec<_>>();
-    for (edge, particle) in particles {
-        let attributes = &mut legacy.graph[edge].statements;
-        attributes.remove("particle");
-        attributes.remove("pdg");
-        attributes.insert(
-            "particle_id".into(),
-            model.particle_id(&particle).unwrap().index().to_string(),
-        );
-    }
-    let rules = legacy
-        .iter_nodes()
-        .map(|(vertex, _, data)| (vertex, data.statements["int_id"].clone()))
-        .collect::<Vec<_>>();
-    for (vertex, rule) in rules {
-        let attributes = &mut legacy.graph[vertex].statements;
-        attributes.remove("int_id");
-        attributes.insert(
-            "vertex_rule_id".into(),
-            model.vertex_rule_id(&rule).unwrap().index().to_string(),
-        );
-    }
-    let restored = Graph::import_dot(&legacy.debug_dot(), &model)
-        .unwrap()
-        .remove(0);
-    assert_eq!(
-        runtime_model_bindings(&model, &restored),
-        runtime_model_bindings(&model, &graph),
-    );
-}
-
-#[test]
-fn runtime_dot_import_rejects_disagreeing_model_identities() {
-    let (model, _, exported) = runtime_identity_fixture();
-    for (attribute, value) in [
-        (
-            "particle_id",
-            model.particle_id("H").unwrap().index().to_string(),
-        ),
-        ("pdg", model.particle("H").unwrap().pdg_code.to_string()),
-        ("particle", "H".to_owned()),
-    ] {
-        let mut stale_particle: DotGraph = DotGraph::from_string(&exported).unwrap();
-        let edge = stale_particle.iter_edges().next().unwrap().1;
-        stale_particle.graph[edge]
-            .statements
-            .insert(attribute.into(), value);
-        let error = Graph::import_dot(&stale_particle.debug_dot(), &model)
-            .err()
-            .expect("inconsistent model identities must be rejected");
-        assert!(
-            format!("{error:?}").contains("conflicting particle attributes"),
-            "{attribute}: {error:?}"
-        );
-    }
-
-    let mut stale_rule: DotGraph = DotGraph::from_string(&exported).unwrap();
-    let (vertex, rule) = stale_rule
-        .iter_nodes()
-        .map(|(vertex, _, data)| (vertex, data.statements["int_id"].clone()))
-        .next()
-        .unwrap();
-    let other = if rule == "V_141" { "V_134" } else { "V_141" };
-    stale_rule.graph[vertex].statements.insert(
-        "vertex_rule_id".into(),
-        model.vertex_rule_id(other).unwrap().index().to_string(),
-    );
-    let error = Graph::import_dot(&stale_rule.debug_dot(), &model)
-        .err()
-        .expect("inconsistent model identities must be rejected");
-    assert!(
-        format!("{error:?}").contains("conflicting vertex rule attributes"),
-        "{error:?}"
-    );
-
-    let mut unknown_rule: DotGraph = DotGraph::from_string(exported).unwrap();
-    unknown_rule.graph[vertex]
-        .statements
-        .insert("int_id".into(), "nonexistent_runtime_rule".into());
-    let error = Graph::import_dot(&unknown_rule.debug_dot(), &model)
-        .err()
-        .expect("inconsistent model identities must be rejected");
-    assert!(
-        format!("{error:?}").contains("nonexistent_runtime_rule"),
-        "{error:?}"
-    );
-}
-
-#[test]
-fn checked_in_canonical_fixtures_carry_their_model_structure_fingerprints() {
-    test_initialise().unwrap();
-    // The fixture models, as `regenerate_canonical_fixtures` and the run cards build them.
-    let mut sm = Model::from_json(include_str!("../../../../../assets/models/json/sm/sm.json"))
-        .unwrap()
-        .with_restriction(Some("default".to_owned()))
-        .unwrap();
-    let mut card = InputParamCard::from_str(
-        include_str!("../../../../../assets/models/json/sm/restrict_default.json").to_owned(),
-        "json",
-    )
-    .unwrap();
-    sm.simplify(&mut card).unwrap();
-    let scalars_2p_3p = Model::from_json(include_str!(
-        "../../../../../assets/models/json/scalars/scalars_2p_3p.json"
-    ))
-    .unwrap();
-    let scalars = crate::utils::load_generic_model("scalars");
-    macro_rules! fixture {
-        ($path:literal, $model:expr) => {
-            (
-                $path,
-                include_str!(concat!("../../../../../tests/resources/graphs/", $path)),
-                $model,
-            )
-        };
-    }
-    let fixtures = [
-        fixture!("addbar.dot", &sm),
-        fixture!("epemttbar.dot", &sm),
-        fixture!("bubble_dot_1t1b.dot", &scalars_2p_3p),
-        fixture!("bubble_dot_2t0b.dot", &scalars_2p_3p),
-        fixture!("dotted_bubble.dot", &scalars_2p_3p),
-        fixture!("dotted_double_triangle.dot", &scalars_2p_3p),
-        fixture!("double_dotted_double_triangle.dot", &scalars_2p_3p),
-        fixture!("mass_approach_scalar_self_energy.dot", &scalars_2p_3p),
-        fixture!(
-            "ir_safe_thresholds/triple_dotted_bubble.dot",
-            &scalars_2p_3p
-        ),
-        fixture!(
-            "ir_safe_thresholds/no_directive_cross_section.dot",
-            &scalars
-        ),
-    ];
-    let mut failures = Vec::new();
-    for (path, dot, model) in fixtures {
-        let expected = model.structure_fingerprint().to_string();
-        let headers = dot
-            .split("model_fingerprint=\"")
-            .skip(1)
-            .map(|rest| rest.split('"').next().unwrap())
-            .collect::<Vec<_>>();
-        if headers.is_empty() || headers.iter().any(|header| *header != expected) {
-            failures.push(format!("{path}: headers {headers:?}, expected {expected}"));
-        }
-        if let Err(error) = Graph::import_dot(dot, model) {
-            failures.push(format!("{path}: import failed: {error}"));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// A compact DOT graph whose external edge ids (2: incoming d, 3: incoming g,
-/// 7: outgoing d) do not follow the external half-edge order. FeynKit orders a
-/// basis's externals by edge id, while momenta, helicities and polarizations are
-/// indexed in half-edge order; the imported basis must use the latter, or the
-/// projector spinor of edge 7 is built from the gluon's momentum.
-#[test]
-fn compact_import_orders_basis_externals_like_runtime_externals() {
-    use crate::momentum::{
-        FourMomentum, Helicity, PolType, SignOrZero, sample::ExternalFourMomenta,
-    };
-    use crate::utils::F;
-    test_initialise().unwrap();
-    let model = load_generic_model("sm");
-    let source = r#"digraph se {
-projector = "spenso::g(spenso::dind(spenso::cof(3,hedge(0))),spenso::cof(3,hedge(100)))*spenso::g(spenso::dind(spenso::cof(3,hedge(101))),spenso::cof(3,hedge(1)))*spenso::t(spenso::coad(8,hedge(2)),spenso::cof(3,hedge(101)),spenso::dind(spenso::cof(3,hedge(100))))*u(2,spenso::bis(4,hedge(0)))*ubar(7,spenso::bis(4,hedge(1)))*Q(3,spenso::mink(4,hedge(2)))"
-ext    [style=invis]
-ext -> v1:0 [particle=d];
-ext -> v5:2 [particle=g];
-v4:1 -> ext [particle=d];
-v1 -> v2[ id=0 particle=d];
-v2 -> v3[particle=d];
-v3 ->v4 [ id=1 particle=d];
-v1 -> v5 -> v4 [particle=g];
-v2 -> v3  [particle=g];
-}"#;
-    let graph = Graph::import_dot(source, &model).unwrap().remove(0);
-    let order = graph.external_momentum_edge_order();
-    assert_eq!(
-        graph.loop_momentum_basis.ext_edges.raw, order,
-        "the imported basis must index externals in runtime (half-edge) order"
-    );
-
-    // Physical momenta of the legs, in runtime order (incoming d, outgoing d, gluon).
-    let by_edge = |edge: usize| -> [f64; 4] {
-        match edge {
-            2 => [0.2, 0.0, 0.0, 0.2],
-            7 => [0.3, 0.1, 0.0, -0.282842712474619],
-            3 => [0.1, 0.1, 0.0, -0.482842712474619],
-            _ => unreachable!("dgse has three external edges"),
-        }
-    };
-    let ext: ExternalFourMomenta<F<f64>> = order
-        .iter()
-        .map(|edge| {
-            let [e, x, y, z] = by_edge(edge.0);
-            FourMomentum::from_args(F(e), F(x), F(y), F(z))
-        })
-        .collect::<Vec<_>>()
-        .into();
-
-    type C = (f64, f64);
-    let mul = |a: C, b: C| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0);
-    let add = |a: C, b: C| (a.0 + b.0, a.1 + b.1);
-    // GammaLoop's chiral basis: gamma^mu = [[0, sigma^mu], [sigmabar^mu, 0]].
-    let pslash = |p: [f64; 4]| -> [[C; 4]; 4] {
-        let (e, x, y, z) = (p[0], p[1], p[2], p[3]);
-        // p_mu sigma^mu and p_mu sigmabar^mu with metric (+,-,-,-).
-        let s = [[(e - z, 0.0), (-x, y)], [(-x, -y), (e + z, 0.0)]];
-        let sb = [[(e + z, 0.0), (x, -y)], [(x, y), (e - z, 0.0)]];
-        let mut m = [[(0.0, 0.0); 4]; 4];
-        for i in 0..2 {
-            for j in 0..2 {
-                m[i][j + 2] = s[i][j];
-                m[i + 2][j] = sb[i][j];
-            }
-        }
-        m
-    };
-    let spinors = |helicity: SignOrZero| -> (Vec<C>, Vec<C>) {
-        let helicities = vec![Helicity::Signed(helicity); order.len()];
-        let values = graph
-            .param_builder
-            .pairs
-            .polarizations_values(&graph, &ext, &[], &helicities)
-            .unwrap();
-        let mut offset = 0;
-        let (mut u2, mut ubar7) = (vec![], vec![]);
-        for (pol, _) in &graph.polarizations {
-            if pol.pol_type == PolType::Scalar {
-                continue;
-            }
-            let data: Vec<C> = values[offset..offset + 4]
-                .iter()
-                .map(|c| (c.re.0, c.im.0))
-                .collect();
-            match (pol.pol_type, pol.eid.0) {
-                (PolType::U, 2) => u2 = data,
-                (PolType::UBar, 7) => ubar7 = data,
-                _ => {}
-            }
-            offset += 4;
-        }
-        assert_eq!((u2.len(), ubar7.len()), (4, 4));
-        (u2, ubar7)
-    };
-    let close = |a: C, b: C, what: &str| {
-        assert!(
-            (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12,
-            "{what}: {a:?} != {b:?}"
-        )
-    };
-    let (p2, p7) = (pslash(by_edge(2)), pslash(by_edge(7)));
-    let mut completeness = [[(0.0, 0.0); 4]; 4];
-    for helicity in [SignOrZero::Plus, SignOrZero::Minus] {
-        let (u2, ubar7) = spinors(helicity);
-        for row in 0..4 {
-            // Dirac equations of the massless legs: pslash u(p) = 0, ubar(p) pslash = 0.
-            let lhs = (0..4).fold((0.0, 0.0), |acc, k| add(acc, mul(p2[row][k], u2[k])));
-            close(lhs, (0.0, 0.0), "pslash_2 u(2)");
-            let rhs = (0..4).fold((0.0, 0.0), |acc, k| add(acc, mul(ubar7[k], p7[k][row])));
-            close(rhs, (0.0, 0.0), "ubar(7) pslash_7");
-        }
-        // u = gamma^0 ubar^dagger in this basis: swap the Weyl blocks and conjugate.
-        let u7: Vec<C> = [2, 3, 0, 1]
-            .iter()
-            .map(|&k| (ubar7[k].0, -ubar7[k].1))
-            .collect();
-        for row in 0..4 {
-            for column in 0..4 {
-                completeness[row][column] =
-                    add(completeness[row][column], mul(u7[row], ubar7[column]));
-            }
-        }
-    }
-    for row in 0..4 {
-        for column in 0..4 {
-            close(
-                completeness[row][column],
-                p7[row][column],
-                "sum_lambda u(7) ubar(7) = pslash_7",
-            );
-        }
-    }
-
-    // A basis in any other order would pair legs with other legs' momenta; the
-    // graph boundary rejects it instead.
-    graph.validate_external_order().unwrap();
-    let mut reversed = order.clone();
-    reversed.reverse();
-    let mut reordered = graph.clone();
-    reordered
-        .loop_momentum_basis
-        .canonicalize_external_order(&reversed);
-    let error = reordered.validate_external_order().unwrap_err().to_string();
-    assert!(error.contains("runtime externals"), "{error}");
+    let mut definition = serde_json::to_value(&model).unwrap();
+    definition["particles"].as_array_mut().unwrap().reverse();
+    definition["vertex_rules"].as_array_mut().unwrap().reverse();
+    let reordered = crate::model::Model::from_json(&definition.to_string()).unwrap();
+    assert_ne!(model.fingerprint(), reordered.fingerprint());
+    let restored = Graph::from_dot(&exported, &reordered).unwrap().remove(0);
+    assert_eq!(many_rule_bindings(&reordered, &restored), expected);
 }

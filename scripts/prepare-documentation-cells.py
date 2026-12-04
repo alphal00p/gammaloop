@@ -357,7 +357,6 @@ def export(
     for directory in (
         "crates/linnest/typst",
         "crates/kurvst/typst",
-        "vendor/typst-packages",
     ):
         for path in sorted((root / directory).rglob("*")):
             if path.is_file() and (
@@ -365,7 +364,6 @@ def export(
                 or path.name.startswith(("LICENSE", "NOTICE"))
             ):
                 name = path.relative_to(root).as_posix()
-                name = name.replace("vendor/typst-packages/", "packages/")
                 files[name] = base64.b64encode(path.read_bytes()).decode()
     for path in sorted(typst_packages.rglob("*", recurse_symlinks=True)):
         if path.is_file():

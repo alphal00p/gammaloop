@@ -10,7 +10,9 @@ use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::dimension::Dimension;
-use spenso::structure::partial::{OpenPortId, PartialIndex, PartialStructure, PartialStructureExt};
+use spenso::structure::partial::{
+    OpenPortId, PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
+};
 use spenso::structure::representation::LibraryRep;
 use spenso::structure::slot::{AbsInd, IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher};
 use spenso::structure::{Canonicalized, OrderedStructure, TensorStructure};
@@ -79,6 +81,171 @@ struct SourceIndexMap {
     encoded: HashMap<Symbol, Atom>,
 }
 
+/// Keep the admission already performed during notation export available to the
+/// checked graph serializer. This is one call's reconstruction, not a cache.
+#[derive(Clone, Debug)]
+pub(crate) struct SourceNotation {
+    pub(crate) expression: Atom,
+    pub(crate) interface: Option<NumeratorInterface>,
+    pub(crate) reconstructed: Option<SymbolicTensor<PartialStructure>>,
+}
+
+/// Caller-owned memo for one batch of fragment exports. Aggregate numerators
+/// must continue through `NumeratorInterface::export` directly.
+///
+/// ```
+/// use feynkit_graph::{FeynmanDiagram, SourceNotationCache};
+/// use feynkit_model::Model;
+///
+/// let row = FeynmanDiagram::from_dot(Model::qcd(), r#"digraph { a [num="1"]; }"#)?;
+/// let mut cache = SourceNotationCache::default();
+/// for diagram in [&row, &row] {
+///     assert_eq!(diagram.to_json_with(&mut cache)?, diagram.to_json()?);
+/// }
+/// assert!(!cache.is_empty());
+/// # Ok::<(), feynkit_graph::DiagramError>(())
+/// ```
+#[derive(Default)]
+pub struct SourceNotationCache {
+    strings: HashMap<Atom, String>,
+    exports: HashMap<(Atom, Vec<PartialSlot>), SourceNotation>,
+}
+
+impl SourceNotationCache {
+    /// Number of distinct certified fragment values retained. See [`SourceNotationCache`].
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.exports.len()
+    }
+
+    /// Whether no certified fragment has been retained. See [`SourceNotationCache`].
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.exports.is_empty()
+    }
+
+    /// Export a fragment as canonical text and optional logical ports.
+    pub fn export(
+        &mut self,
+        tensor: &SymbolicTensor<PartialStructure>,
+    ) -> (String, Option<NumeratorInterface>) {
+        let source = self.source(tensor);
+        (self.fragment_text(source.expression), source.interface)
+    }
+
+    pub(crate) fn checked_fragment(
+        &mut self,
+        tensor: &SymbolicTensor<PartialStructure>,
+    ) -> Result<SourceNotation, DiagramError> {
+        let key = (
+            tensor.expression().clone(),
+            tensor.structure().logical_slots(),
+        );
+        let mut source = self.source(tensor);
+        let had_reconstructed = source.reconstructed.is_some();
+        source.ensure_admitted()?;
+        if !had_reconstructed && let Some(cached) = self.exports.get_mut(&key) {
+            cached.reconstructed = source.reconstructed.clone();
+        }
+        // The notation key does not capture the live collision history. Check it
+        // on every call, including hits from a different live carrier.
+        NumeratorInterface::check_source_history(
+            tensor,
+            source
+                .reconstructed
+                .as_ref()
+                .expect("source admission completed"),
+        )?;
+        Ok(source)
+    }
+
+    fn source(&mut self, tensor: &SymbolicTensor<PartialStructure>) -> SourceNotation {
+        let key = (
+            tensor.expression().clone(),
+            tensor.structure().logical_slots(),
+        );
+        if let Some(source) = self.exports.get(&key) {
+            return source.clone();
+        }
+        let source = NumeratorInterface::source_notation(tensor);
+        if InterfaceInference::admission_is_repeatable(source.expression.as_view())
+            && Self::repeatable(tensor, source.interface.as_ref())
+        {
+            self.exports.insert(key, source.clone());
+        }
+        source
+    }
+
+    pub(crate) fn fragment_text(&mut self, expression: Atom) -> String {
+        // Canonical printing can call user code even when two atoms compare equal.
+        if InterfaceInference::admission_is_repeatable(expression.as_view()) {
+            self.strings
+                .entry(expression)
+                .or_insert_with_key(Atom::to_canonical_string)
+                .clone()
+        } else {
+            expression.to_canonical_string()
+        }
+    }
+
+    fn repeatable(
+        tensor: &SymbolicTensor<PartialStructure>,
+        interface: Option<&NumeratorInterface>,
+    ) -> bool {
+        if !InterfaceInference::admission_is_repeatable(tensor.expression().as_view()) {
+            return false;
+        }
+        // Check constructors *before* building a port. Named index heads and
+        // representation heads may have callbacks even on a zero carrier.
+        for slot in tensor.structure().logical_slots() {
+            let head = slot.rep_name().symbol();
+            if head.get_normalization_function().is_some() || head.get_evaluation_info().is_some() {
+                return false;
+            }
+            let PartialIndex::Explicit(index) = slot.aind else {
+                return false;
+            };
+            if !Self::repeatable_index(index) {
+                return false;
+            }
+            let port = slot.rep().slot::<AbstractIndex, _>(index).to_atom();
+            if !InterfaceInference::admission_is_repeatable(port.as_view()) {
+                return false;
+            }
+        }
+        interface.is_none_or(|ports| {
+            ports
+                .0
+                .iter()
+                .all(|port| InterfaceInference::admission_is_repeatable(port.as_view()))
+        })
+    }
+
+    fn repeatable_index(mut index: AbstractIndex) -> bool {
+        while let AbstractIndex::Scoped(scope) = index {
+            index = scope.index();
+        }
+        match index {
+            AbstractIndex::Named(name, _, _) => {
+                let head = Symbol::from(name);
+                head.get_normalization_function().is_none() && head.get_evaluation_info().is_none()
+            }
+            _ => InterfaceInference::admission_is_repeatable(index.to_atom().as_view()),
+        }
+    }
+}
+
+impl SourceNotation {
+    fn ensure_admitted(&mut self) -> Result<(), DiagramError> {
+        if self.reconstructed.is_none() {
+            self.reconstructed = Some(NumeratorInterface::admit(
+                self.expression.clone(),
+                self.interface.clone(),
+            )?);
+        }
+        Ok(())
+    }
+}
 impl NumeratorInterface {
     /// Decode source port declarations from their JSON string-array representation.
     /// See the round trip in [`NumeratorInterface`].
@@ -172,7 +339,7 @@ impl NumeratorInterface {
             .map(Self)
     }
 
-    pub(crate) fn canonical_ports(&self) -> Vec<String> {
+    pub(crate) fn canonical_port_strings(&self) -> Vec<String> {
         self.0.iter().map(AtomCore::to_canonical_string).collect()
     }
 
@@ -205,7 +372,7 @@ impl NumeratorInterface {
         };
         let expression = cook(&expression)?;
         let Some(interface) = interface else {
-            return Ok(SymbolicTensor::infer(expression)?);
+            return Self::canonical_ports(SymbolicTensor::infer(expression)?);
         };
         let mut matcher = SlotMatcher::default();
         let ports = interface
@@ -236,13 +403,56 @@ impl NumeratorInterface {
         )?)
     }
 
+    /// Order an inferred explicit interface by decoded source notation. Anonymous
+    /// axes retain their positional meaning. The native permutation owner keeps
+    /// index identities and collision history, including those hidden by zero.
+    pub(crate) fn canonical_ports(
+        tensor: SymbolicTensor<PartialStructure>,
+    ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let mut ports = Vec::new();
+        for (position, slot) in tensor.structure().logical_slots().into_iter().enumerate() {
+            let PartialIndex::Explicit(index) = slot.aind else {
+                return Ok(tensor);
+            };
+            let port = slot.rep().slot::<AbstractIndex, _>(index).to_atom();
+            ports.push((
+                cooking.uncook(port.as_view()).to_canonical_string(),
+                position,
+            ));
+        }
+        if ports.is_sorted_by(|(left, _), (right, _)| left <= right) {
+            return Ok(tensor);
+        }
+        ports.sort_by(|(left, _), (right, _)| left.cmp(right));
+        Ok(tensor.permuted(
+            &ports
+                .into_iter()
+                .map(|(_, position)| position)
+                .collect::<Vec<_>>(),
+        )?)
+    }
+
     /// Export source notation with its authoritative logical ports.
     /// Every export includes the port declaration, including an empty scalar
     /// declaration, without re-admitting the already known tensor expression.
+    /// This notation is not a native tensor archive: it does not encode
+    /// contracted-index collision history. Diagram source serializers reject
+    /// tensors whose history cannot be reconstructed from this notation.
     /// See the round trip in [`NumeratorInterface`].
     pub fn export<A>(
         tensor: &SymbolicTensor<Canonicalized<OrderedStructure<LibraryRep, A>>>,
     ) -> (Atom, Option<Self>)
+    where
+        A: AbsInd + Into<PartialIndex<AbstractIndex>>,
+    {
+        let source = Self::source_notation(tensor);
+        (source.expression, source.interface)
+    }
+
+    fn source_notation<A>(
+        tensor: &SymbolicTensor<Canonicalized<OrderedStructure<LibraryRep, A>>>,
+    ) -> SourceNotation
     where
         A: AbsInd + Into<PartialIndex<AbstractIndex>>,
     {
@@ -270,13 +480,99 @@ impl NumeratorInterface {
                 cooking.uncook(port.as_view())
             })
             .collect();
-        (expression, Some(Self(ports)))
+        SourceNotation {
+            expression,
+            interface: Some(Self(ports)),
+            reconstructed: None,
+        }
+    }
+
+    /// Check the source-artifact boundary without treating syntax or free ports
+    /// as proof of the live carrier's contracted-index history. Trusted native
+    /// tensor persistence has a separate, complete history format.
+    pub(crate) fn export_source(
+        tensor: &SymbolicTensor<PartialStructure>,
+    ) -> Result<(Atom, Option<Self>), DiagramError> {
+        let source = Self::checked_source(tensor)?;
+        Ok((source.expression, source.interface))
+    }
+
+    // Admit the value/interface summary without claiming it carries hidden history.
+    // Derived graph export checks that history against the complete local product.
+    pub(crate) fn admitted_source(
+        tensor: &SymbolicTensor<PartialStructure>,
+    ) -> Result<SourceNotation, DiagramError> {
+        let mut source = Self::source_notation(tensor);
+        source.ensure_admitted()?;
+        Ok(source)
+    }
+
+    pub(crate) fn checked_source(
+        tensor: &SymbolicTensor<PartialStructure>,
+    ) -> Result<SourceNotation, DiagramError> {
+        let source = Self::admitted_source(tensor)?;
+        Self::check_source_history(
+            tensor,
+            source
+                .reconstructed
+                .as_ref()
+                .expect("source admission completed"),
+        )?;
+        Ok(source)
+    }
+
+    pub(crate) fn check_source_history(
+        tensor: &SymbolicTensor<PartialStructure>,
+        restored: &SymbolicTensor<PartialStructure>,
+    ) -> Result<(), DiagramError> {
+        if !tensor.same_collision_history(restored)? {
+            // Source notation decodes reversible aliases. Compare in that same
+            // index frame, retaining hidden uses and checking injectivity before
+            // comparing the exact collision bounds.
+            let cooking = CookSettings::indices()
+                .with_mode(CookMode::ReversibleEncoding)
+                .with_representation_payloads(true, true);
+            let mut renaming = HashMap::new();
+            for index in tensor.explicit_indices()? {
+                let original = index.to_atom();
+                let decoded = cooking.uncook(original.as_view());
+                let source = match decoded.as_fun_view() {
+                    Some(function) => cooking.cook_function(function).map_err(|source| {
+                        DiagramError::TensorCooking {
+                            operation: "normalizing exported tensor index history",
+                            source: Box::new(source),
+                        }
+                    })?,
+                    None => decoded,
+                };
+                let target = AbstractIndex::try_from(source.as_view()).map_err(|source| {
+                    DiagramError::TensorIndex {
+                        operation: "normalizing exported tensor index history",
+                        source: Box::new(source),
+                    }
+                })?;
+                if target != index {
+                    renaming.insert(index, target);
+                }
+            }
+            if renaming.is_empty() {
+                return Err(DiagramError::LossyTensorSourceHistory);
+            }
+            let normalized =
+                tensor.with_renamed_indices(restored.expression().clone(), &renaming)?;
+            if !normalized.same_collision_history(restored)? {
+                return Err(DiagramError::LossyTensorSourceHistory);
+            }
+        }
+        Ok(())
     }
 
     /// Transport source-owned labels while retaining the live tensor carrier.
     /// Native indices and individual reversible labels share one injective map,
     /// including indices carried only by a zero. The original expression is
     /// translated once; checked tensor parts retain the established port order.
+    /// This includes declarations whose order happens to look canonical: the
+    /// inference boundary, not transport, owns any canonicalization.
     /// See [`NumeratorInterface`] for constructing a zero with retained ports.
     ///
     /// # Errors
@@ -315,6 +611,14 @@ impl NumeratorInterface {
                 **output = target.clone();
             }
         });
+        // Identity transport must retain the admitted carrier, including open
+        // ports that indexed renaming cannot introduce. Check the entire retained
+        // history map: a zero payload alone does not prove unchanged indices.
+        if expression == *tensor.expression()
+            && renaming.iter().all(|(source, target)| source == target)
+        {
+            return Ok(tensor.clone());
+        }
         if !tensor.structure().open_positions().is_empty() && !expression.is_zero() {
             if logical == original_slots {
                 return Ok(tensor
@@ -598,7 +902,7 @@ impl NumeratorInterface {
 
 impl Serialize for NumeratorInterface {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.canonical_ports().serialize(serializer)
+        self.canonical_port_strings().serialize(serializer)
     }
 }
 
@@ -618,13 +922,462 @@ impl<'de> Deserialize<'de> for NumeratorInterface {
 mod tests {
     use super::*;
     use crate::symbols;
+    use feynkit_kinematics::symbols as kinematics_symbols;
+    use idenso::tensor::composition::TensorCompositionError;
+    use spenso::network::tags::SPENSO_TAG;
+    use spenso::structure::abstract_index::AIND_SYMBOLS;
     use spenso::structure::representation::{Euclidean, Minkowski, RepName};
     use spenso::tensor_symbol;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use symbolica::atom::UserData;
+    use symbolica::coefficient::{Coefficient, CoefficientView};
+    use symbolica::domains::integer::Z;
+    use symbolica::domains::rational::Q;
     use symbolica::function;
     use symbolica::id::Replacement;
+    use symbolica::state::State;
     use symbolica::symbol;
+
+    fn exact_export(tensor: &SymbolicTensor<PartialStructure>) -> String {
+        let (expression, interface) = NumeratorInterface::export(tensor);
+        serde_json::to_string(&(expression.to_canonical_string(), interface)).unwrap()
+    }
+
+    #[test]
+    fn batch_export_matches_fresh_for_deep_scalar_metadata() {
+        let mut value = Atom::one();
+        for level in 0..32_768 {
+            value = Atom::var(symbol!(
+                format!("feynkit_graph::batch_export_depth_{level}"),
+                data = UserData::Atom(value)
+            ));
+        }
+        let tensor = NumeratorInterface::admit(value, None).unwrap();
+        let (fresh, interface) = NumeratorInterface::export(&tensor);
+        assert!(interface.is_some_and(|ports| ports.0.is_empty()));
+        let expected = fresh.to_canonical_string();
+        let mut cache = SourceNotationCache::default();
+        for _ in 0..2 {
+            let (cached, interface) = cache.export(&tensor);
+            assert_eq!(cached, expected);
+            assert!(interface.is_some_and(|ports| ports.0.is_empty()));
+        }
+        assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn batch_export_preserves_carriers_order_aliases_and_effects() {
+        let head = tensor_symbol!("feynkit_graph::memo_matrix");
+        let rep = Minkowski {}.new_rep(4);
+        let port = |owner| rep.to_symbolic([function!(symbols::hedge_index(), owner)]);
+        let source = function!(head, port(1), port(2));
+        let mut cache = SourceNotationCache::default();
+        for declarations in [None, Some(NumeratorInterface(vec![port(2), port(1)]))] {
+            let tensor = NumeratorInterface::admit(source.clone(), declarations).unwrap();
+            for tensor in [
+                tensor.clone(),
+                tensor.with_checked_expression(Atom::Zero).unwrap(),
+            ] {
+                let expected = exact_export(&tensor);
+                let first = cache.export(&tensor);
+                assert_eq!(serde_json::to_string(&first).unwrap(), expected);
+                let retained = cache.len();
+                assert!(retained > 0);
+                let count = State::symbol_iter().count();
+                assert_eq!(
+                    serde_json::to_string(&cache.export(&tensor)).unwrap(),
+                    expected
+                );
+                assert_eq!(cache.len(), retained);
+                assert_eq!(State::symbol_iter().count(), count);
+            }
+        }
+        assert_eq!(
+            cache.len(),
+            4,
+            "zero and logical order are independent keys"
+        );
+        assert!(!InterfaceInference::admission_is_repeatable(
+            function!(AIND_SYMBOLS.openind, 41, 0).as_view()
+        ));
+        assert!(!InterfaceInference::admission_is_repeatable(
+            function!(AIND_SYMBOLS.aind, port(1), port(2)).as_view()
+        ));
+        let open = NumeratorInterface::admit(
+            Atom::Zero,
+            Some(NumeratorInterface(vec![rep.to_symbolic([])])),
+        )
+        .unwrap();
+        let mut rejected = SourceNotationCache::default();
+        assert_eq!(
+            serde_json::to_string(&rejected.export(&open)).unwrap(),
+            exact_export(&open)
+        );
+        assert!(rejected.is_empty());
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let callback = tensor_symbol!(
+            "feynkit_graph::memo_effect_witness",
+            norm = move |_, _| {
+                observed.fetch_add(1, Ordering::Relaxed);
+            }
+        );
+        let tensor = NumeratorInterface::admit(function!(callback, port(1)), None).unwrap();
+        calls.store(0, Ordering::Relaxed);
+        let expected = [exact_export(&tensor), exact_export(&tensor)];
+        let fresh_calls = calls.swap(0, Ordering::Relaxed);
+        let mut rejected = SourceNotationCache::default();
+        for expected in expected {
+            assert_eq!(
+                serde_json::to_string(&rejected.export(&tensor)).unwrap(),
+                expected
+            );
+        }
+        assert!(fresh_calls > 0);
+        assert_eq!(calls.load(Ordering::Relaxed), fresh_calls);
+        assert!(rejected.is_empty());
+    }
+
+    #[test]
+    fn batch_export_checks_encoded_and_hidden_port_callbacks() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let callback = symbol!(
+            "feynkit_graph::memo_encoded_effect",
+            norm = move |_, _| {
+                observed.fetch_add(1, Ordering::Relaxed);
+            }
+        );
+        let payload = function!(callback, 17);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let encoded = cooking
+            .cook_function(payload.as_fun_view().unwrap())
+            .unwrap();
+        let rep = Minkowski {}.new_rep(4);
+        let head = tensor_symbol!("feynkit_graph::memo_encoded_vector");
+        let tensor =
+            NumeratorInterface::admit(function!(head, rep.to_symbolic([encoded.clone()])), None)
+                .unwrap();
+        for tensor in [
+            tensor.clone(),
+            tensor.with_checked_expression(Atom::Zero).unwrap(),
+        ] {
+            let mut cache = SourceNotationCache::default();
+            calls.store(0, Ordering::Relaxed);
+            let expected = [exact_export(&tensor), exact_export(&tensor)];
+            let count = calls.swap(0, Ordering::Relaxed);
+            for expected in expected {
+                assert_eq!(
+                    serde_json::to_string(&cache.export(&tensor)).unwrap(),
+                    expected
+                );
+            }
+            assert_eq!(calls.load(Ordering::Relaxed), count);
+            assert!(
+                cache.is_empty(),
+                "encoded effects, including zero-only ports, decline"
+            );
+        }
+        assert!(!InterfaceInference::admission_is_repeatable(
+            encoded.as_view()
+        ));
+        let alias = function!(symbols::hedge_index(), 27);
+        let tensor =
+            NumeratorInterface::admit(function!(head, rep.to_symbolic([alias])), None).unwrap();
+        let mut cache = SourceNotationCache::default();
+        assert_eq!(
+            serde_json::to_string(&cache.export(&tensor)).unwrap(),
+            exact_export(&tensor)
+        );
+        assert_eq!(cache.len(), 1);
+        assert_eq!(
+            serde_json::to_string(&cache.export(&tensor)).unwrap(),
+            exact_export(&tensor)
+        );
+    }
+
+    #[test]
+    fn batch_export_replays_index_diagnostics_even_when_the_probe_succeeds() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let printed_index = symbol!(
+            "feynkit_graph::memo_index_diagnostic",
+            tags = [SPENSO_TAG.index.clone()],
+            print = move |_, _, _| {
+                observed.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+        );
+        let rep = Minkowski {}.new_rep(4);
+        let head = tensor_symbol!("feynkit_graph::memo_index_diagnostic_vector");
+        let source = function!(head, rep.to_symbolic([function!(printed_index, 1, 2, 3)]));
+        let tensor = NumeratorInterface::admit(source, None).unwrap();
+        calls.store(0, Ordering::Relaxed);
+        let expected = [exact_export(&tensor), exact_export(&tensor)];
+        for _ in 0..2 {
+            NumeratorInterface::checked_source(&tensor).unwrap();
+        }
+        let count = calls.swap(0, Ordering::Relaxed);
+        assert!(count > 0);
+        let mut cache = SourceNotationCache::default();
+        for expected in expected {
+            assert_eq!(
+                serde_json::to_string(&cache.export(&tensor)).unwrap(),
+                expected
+            );
+            cache.checked_fragment(&tensor).unwrap();
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), count);
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn batch_export_replays_variable_printer_in_recovered_index() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let variable = symbol!(
+            "feynkit_graph::memo_bad_index_variable",
+            print = move |_, _, _| {
+                observed.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+        );
+        let tagged = symbol!(
+            "feynkit_graph::memo_bad_index_tagged",
+            tags = [SPENSO_TAG.index.clone()]
+        );
+        let head = tensor_symbol!("feynkit_graph::memo_bad_index_vector");
+        let rep = Minkowski {}.new_rep(4);
+        let tensor = NumeratorInterface::admit(
+            function!(
+                head,
+                rep.to_symbolic([function!(tagged, Atom::var(variable))])
+            ),
+            None,
+        )
+        .unwrap();
+        calls.store(0, Ordering::Relaxed);
+        let expected = [exact_export(&tensor), exact_export(&tensor)];
+        for _ in 0..2 {
+            NumeratorInterface::checked_source(&tensor).unwrap();
+        }
+        let fresh_calls = calls.swap(0, Ordering::Relaxed);
+        assert!(fresh_calls > 0);
+        let mut cache = SourceNotationCache::default();
+        let actual = [
+            serde_json::to_string(&cache.export(&tensor)).unwrap(),
+            serde_json::to_string(&cache.export(&tensor)).unwrap(),
+        ];
+        cache.checked_fragment(&tensor).unwrap();
+        cache.checked_fragment(&tensor).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(calls.load(Ordering::Relaxed), fresh_calls);
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn batch_export_replays_stateful_polynomial_indeterminate_printer() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let printed = symbol!(
+            "feynkit_graph::memo_poly_indeterminate",
+            print = move |_, _, _| {
+                let sequence = observed.fetch_add(1, Ordering::Relaxed);
+                Some(format!("printed_{sequence}"))
+            }
+        );
+        let polynomial = function!(printed, 1).to_rational_polynomial(&Q, &Z, None);
+        let coefficient = Atom::num(Coefficient::RationalPolynomial(polynomial));
+        assert!(matches!(coefficient.as_view(), AtomView::Num(number)
+            if matches!(number.get_coeff_view(), CoefficientView::RationalPolynomial(_))));
+        let outer = symbol!("feynkit_graph::memo_poly_outer");
+        for expression in [coefficient.clone(), function!(outer, coefficient)] {
+            let tensor = NumeratorInterface::admit(expression, None).unwrap();
+            calls.store(0, Ordering::Relaxed);
+            let expected = [exact_export(&tensor), exact_export(&tensor)];
+            let fresh_calls = calls.swap(0, Ordering::Relaxed);
+            assert!(fresh_calls >= 2);
+            assert_ne!(
+                expected[0], expected[1],
+                "fresh exports observe printer state"
+            );
+
+            for strings_only in [false, true] {
+                let mut cache = SourceNotationCache::default();
+                let first = serde_json::to_string(&cache.export(&tensor)).unwrap();
+                if strings_only {
+                    // Force the second export through expression formatting.
+                    cache.exports.clear();
+                }
+                let second = serde_json::to_string(&cache.export(&tensor)).unwrap();
+                assert_eq!([first, second], expected, "strings_only={strings_only}");
+                assert_eq!(calls.swap(0, Ordering::Relaxed), fresh_calls);
+                assert!(cache.is_empty());
+                assert!(cache.strings.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn batch_export_declines_failed_probe_and_reuses_reversible_aliases() {
+        let head = tensor_symbol!("feynkit_graph::memo_alias_vector");
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let label_head = symbol!("feynkit_graph::memo_alias_label");
+        let encode = |source: Atom| {
+            cooking
+                .cook_function(source.as_fun_view().unwrap())
+                .unwrap()
+        };
+        let encoded = encode(function!(label_head, 19));
+        let printable_alias = encode(function!(label_head, function!(symbols::hedge_index(), 19)));
+        let rep = Minkowski {}.new_rep(4);
+        for (label, expected_entries) in [(encoded.clone(), 1), (printable_alias, 0)] {
+            let tensor = SymbolicTensor::infer(function!(head, rep.to_symbolic([label]))).unwrap();
+            let mut cache = SourceNotationCache::default();
+            for _ in 0..2 {
+                assert_eq!(
+                    serde_json::to_string(&cache.export(&tensor)).unwrap(),
+                    exact_export(&tensor)
+                );
+                assert_eq!(cache.len(), expected_entries);
+            }
+        }
+        // A function-valued dimension can be admitted in its cooked form but
+        // is not portable dimension source notation: source_notation exports it
+        // without probing, while checked_fragment rejects it without caching.
+        let dimension = Minkowski {}.new_rep(encoded.get_symbol().unwrap());
+        let tensor =
+            SymbolicTensor::infer(function!(head, dimension.to_symbolic([Atom::num(7)]))).unwrap();
+        assert!(InterfaceInference::admission_is_repeatable(
+            tensor.expression().as_view()
+        ));
+        let mut cache = SourceNotationCache::default();
+        for _ in 0..2 {
+            assert_eq!(
+                serde_json::to_string(&cache.export(&tensor)).unwrap(),
+                exact_export(&tensor)
+            );
+            assert!(cache.checked_fragment(&tensor).is_err());
+        }
+    }
+
+    #[test]
+    fn inferred_ports_are_independent_of_symbol_registration_order() {
+        let vector = |head, owner: usize| {
+            let index = function!(symbols::hedge_index(), owner, 1);
+            function!(head, Minkowski {}.new_rep(4).to_symbolic([index]))
+        };
+        let ports = |first, second| {
+            NumeratorInterface::admit(vector(first, 1) * vector(second, 2), None)
+                .unwrap()
+                .structure()
+                .logical_slots()
+        };
+        let a = tensor_symbol!("feynkit_graph::port_order_a");
+        let b = tensor_symbol!("feynkit_graph::port_order_b");
+        let d = tensor_symbol!("feynkit_graph::port_order_d");
+        let c = tensor_symbol!("feynkit_graph::port_order_c");
+        assert_eq!(ports(a, b), ports(c, d));
+    }
+
+    #[test]
+    fn transport_preserves_canonical_declarations_and_inferred_axis_mapping() {
+        let index = |owner: usize| function!(symbols::hedge_index(), owner, 1);
+        let port = |owner| Minkowski {}.new_rep(4).to_symbolic([index(owner)]);
+        let matrix = tensor_symbol!("feynkit_graph::transported_matrix");
+        let source = function!(matrix, port(1), port(2));
+        let declare = |owners: [usize; 2]| Some(NumeratorInterface(owners.map(port).to_vec()));
+        let swap = |atom: &Atom| {
+            Ok::<_, DiagramError>(atom.replace_multiple([
+                Replacement::new(index(1).to_pattern(), index(2)),
+                Replacement::new(index(2).to_pattern(), index(1)),
+            ]))
+        };
+        for (interface, mapped_order) in [
+            (None, [2, 1]),
+            (declare([1, 2]), [2, 1]),
+            (declare([2, 1]), [1, 2]),
+        ] {
+            let tensor = NumeratorInterface::admit(source.clone(), interface).unwrap();
+            let mapped = NumeratorInterface::translate(&tensor, swap).unwrap();
+            let expected =
+                NumeratorInterface::admit(swap(&source).unwrap(), declare(mapped_order)).unwrap();
+            assert!(mapped.same_value(&expected));
+        }
+    }
+
+    #[test]
+    fn canonical_inferred_layout_retains_zero_collision_history() {
+        let [a, b, dummy] = [
+            AbstractIndex::Named(symbols::hedge_index().into(), 2, 1),
+            AbstractIndex::Named(symbols::hedge_index().into(), 1, 1),
+            AbstractIndex::Named(symbols::vertex_index().into(), 7, 99),
+        ];
+        let port = |index: AbstractIndex| Minkowski {}.new_rep(4).to_symbolic([index.to_atom()]);
+        let left = tensor_symbol!("feynkit_graph::canonical_history_left");
+        let right = tensor_symbol!("feynkit_graph::canonical_history_right");
+        let source = NumeratorInterface::admit(
+            function!(left, port(a), port(dummy)) * function!(right, port(dummy), port(b)),
+            None,
+        )
+        .unwrap()
+        .permuted(&[1, 0])
+        .unwrap();
+        // Rewrite one established carrier to its exact algebraic zero. Adding
+        // separate carriers would instead scope each summand's internal pairs.
+        let zero = source
+            .with_checked_expression(source.expression() - source.expression())
+            .unwrap();
+        let history = zero.explicit_indices().unwrap().collect::<HashSet<_>>();
+        let ordered = NumeratorInterface::canonical_ports(zero).unwrap();
+        assert!(ordered.is_zero());
+        assert_eq!(ordered.rank(), 2);
+        assert_eq!(
+            ordered
+                .structure()
+                .logical_slots()
+                .into_iter()
+                .map(|slot| slot.aind)
+                .collect::<Vec<_>>(),
+            [b, a].map(PartialIndex::Explicit)
+        );
+        assert_eq!(
+            ordered.explicit_indices().unwrap().collect::<HashSet<_>>(),
+            history
+        );
+        // Probe the retained native identities, not a separately encoded
+        // source label. The rewrite and permutation must keep the bound pair.
+        let public = ordered
+            .structure()
+            .logical_slots()
+            .into_iter()
+            .filter_map(|slot| match slot.aind {
+                PartialIndex::Explicit(index) => Some(index),
+                PartialIndex::Open(_) => None,
+            })
+            .collect::<HashSet<_>>();
+        let bound = history.difference(&public).copied().collect::<Vec<_>>();
+        assert_eq!(bound.len(), 1, "the closed pair retains its bound identity");
+        for retained_dummy in bound {
+            let slot = Minkowski {}
+                .new_rep(4)
+                .to_lib()
+                .slot::<AbstractIndex, _>(retained_dummy)
+                .to_atom();
+            let probe = SymbolicTensor::infer(function!(
+                tensor_symbol!("feynkit_graph::canonical_history_probe"),
+                slot
+            ))
+            .unwrap();
+            assert!(
+                matches!(ordered.multiply(&probe),
+                Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 }) if index == retained_dummy),
+                "retained index {retained_dummy:?}"
+            );
+        }
+    }
 
     #[test]
     fn exports_always_carry_the_authoritative_logical_port_declaration() {
@@ -778,6 +1531,78 @@ mod tests {
     }
 
     #[test]
+    fn identity_transport_preserves_open_ports_and_ranked_zero() {
+        let rep = Minkowski {}.new_rep(4);
+        let open = AbstractIndex::Open {
+            owner: 801,
+            axis: 0,
+        };
+        let head = tensor_symbol!("feynkit_graph::identity_open_ports");
+        for port in [
+            rep.to_symbolic([]),
+            rep.slot::<AbstractIndex, _>(open).to_atom(),
+            rep.slot::<AbstractIndex, _>(open.scoped(symbol!("identity_open_scope")))
+                .to_atom(),
+        ] {
+            for (expression, interface) in [
+                (Atom::Zero, Some(NumeratorInterface(vec![port.clone()]))),
+                (function!(head, &port), None),
+            ] {
+                let source = NumeratorInterface::admit(expression, interface).unwrap();
+                let mapped =
+                    NumeratorInterface::translate::<DiagramError>(&source, |atom| Ok(atom.clone()))
+                        .unwrap();
+                assert!(mapped.same_value(&source));
+                assert_eq!(
+                    mapped.structure().logical_slots(),
+                    source.structure().logical_slots()
+                );
+                assert_eq!(
+                    mapped.explicit_indices().unwrap().collect::<HashSet<_>>(),
+                    source.explicit_indices().unwrap().collect::<HashSet<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zero_transport_checks_hidden_indices_before_certifying_identity() {
+        let rep = Minkowski {}.new_rep(4);
+        let source_index = AbstractIndex::Named(symbols::hedge_index().into(), 1, 1);
+        let target_index = AbstractIndex::Named(symbols::hedge_index().into(), 9, 1);
+        let port = |index: AbstractIndex| rep.slot::<AbstractIndex, _>(index).to_atom();
+        let left = tensor_symbol!("feynkit_graph::identity_history_left");
+        let right = tensor_symbol!("feynkit_graph::identity_history_right");
+        let source = NumeratorInterface::admit(
+            function!(left, port(source_index)) * function!(right, port(source_index)),
+            None,
+        )
+        .unwrap()
+        .with_checked_expression(Atom::Zero)
+        .unwrap();
+        assert!(source.is_scalar());
+        let same = NumeratorInterface::translate::<DiagramError>(&source, |atom| Ok(atom.clone()))
+            .unwrap();
+        let mapped = NumeratorInterface::translate::<DiagramError>(&source, |atom| {
+            Ok(atom
+                .replace(source_index.to_atom().to_pattern())
+                .with(target_index.to_atom()))
+        })
+        .unwrap();
+        for (value, retained) in [(&same, source_index), (&mapped, target_index)] {
+            assert!(value.is_zero());
+            assert!(value.is_scalar());
+            assert_eq!(
+                value.explicit_indices().unwrap().collect::<HashSet<_>>(),
+                HashSet::from([retained])
+            );
+            let probe = NumeratorInterface::admit(function!(left, port(retained)), None).unwrap();
+            assert!(matches!(value.multiply(&probe),
+                Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 }) if index == retained));
+        }
+    }
+
+    #[test]
     fn native_transport_keeps_anonymous_and_interface_only_ports() {
         let rep = Minkowski {}.new_rep(4);
         let source_index = AbstractIndex::Named(symbols::hedge_index().into(), 1, 0);
@@ -819,7 +1644,7 @@ mod tests {
     #[test]
     fn anonymous_owner_transport_rejects_ambiguous_factor_reordering() {
         let rep = Minkowski {}.new_rep(4);
-        let momentum = symbols::momentum();
+        let momentum = kinematics_symbols::momentum();
         let source_momenta = [0, 1].map(|owner| function!(momentum, owner, rep.to_symbolic([])));
         let target_momenta = [3, 2].map(|owner| function!(momentum, owner, rep.to_symbolic([])));
         let source =
@@ -833,6 +1658,127 @@ mod tests {
         let expression = translate(source.expression()).unwrap();
         assert!(source.with_checked_expression(expression).is_err());
         assert!(NumeratorInterface::translate::<DiagramError>(&source, translate).is_err());
+    }
+
+    #[test]
+    fn source_export_preserves_reversible_index_histories() {
+        let rep = Minkowski {}.new_rep(4);
+        let source_index = function!(symbols::hedge_index(), 1, 2);
+        let encoded = CookSettings::reversible()
+            .cook_function(source_index.as_fun_view().unwrap())
+            .unwrap();
+        let encoded = AbstractIndex::try_from(encoded.as_view()).unwrap();
+        let native = AbstractIndex::try_from(source_index.as_view()).unwrap();
+        let scope = symbol!("feynkit_graph::source_export_alias_scope");
+        for (encoded, native) in [
+            (encoded, native),
+            (encoded.scoped(scope), native.scoped(scope)),
+        ] {
+            let free = SymbolicTensor::infer(function!(
+                kinematics_symbols::momentum(),
+                0,
+                rep.to_symbolic([encoded.to_atom()])
+            ))
+            .unwrap();
+            // Compact dot notation hides the original explicit contraction key.
+            let compact = free.multiply(&free).unwrap();
+            assert!(matches!(
+                NumeratorInterface::export_source(&compact),
+                Err(DiagramError::LossyTensorSourceHistory)
+            ));
+            let contracted = SymbolicTensor::infer(free.expression() * free.expression()).unwrap();
+            for tensor in [&free, &contracted] {
+                let (expression, interface) = NumeratorInterface::export_source(tensor).unwrap();
+                let restored = NumeratorInterface::admit(expression, interface).unwrap();
+                let normalized = tensor
+                    .with_renamed_indices(
+                        restored.expression().clone(),
+                        &HashMap::from([(encoded, native)]),
+                    )
+                    .unwrap();
+                assert!(normalized.same_value(&restored));
+                assert!(normalized.same_collision_history(&restored).unwrap());
+            }
+            let (expression, interface) = NumeratorInterface::export_source(&contracted).unwrap();
+            let restored = NumeratorInterface::admit(expression, interface).unwrap();
+            let native_probe = NumeratorInterface::admit(
+                function!(
+                    kinematics_symbols::momentum(),
+                    1,
+                    rep.to_symbolic([native.to_atom()])
+                ),
+                None,
+            )
+            .unwrap();
+            assert!(contracted.multiply(&free).is_err());
+            assert!(restored.multiply(&native_probe).is_err());
+            for expression in [Atom::Zero, Atom::one()] {
+                let hidden = contracted.with_checked_expression(expression).unwrap();
+                assert!(matches!(
+                    NumeratorInterface::export_source(&hidden),
+                    Err(DiagramError::LossyTensorSourceHistory)
+                ));
+            }
+            // Distinct live aliases may not collapse to one source identity.
+            let collision = free.multiply(&native_probe).unwrap();
+            assert!(NumeratorInterface::export_source(&collision).is_err());
+        }
+    }
+
+    #[test]
+    fn derived_source_history_checks_aliases_across_local_factors() {
+        let label = function!(symbols::hedge_index(), 37, 1);
+        let encoded = CookSettings::reversible()
+            .cook_function(label.as_fun_view().unwrap())
+            .unwrap();
+        let encoded = AbstractIndex::try_from(encoded.as_view()).unwrap();
+        let native = AbstractIndex::try_from(label.as_view()).unwrap();
+        let scope = symbol!("feynkit_graph::cross_factor_source_scope");
+        for (encoded, native) in [
+            (encoded, native),
+            (encoded.scoped(scope), native.scoped(scope)),
+        ] {
+            for different_keys in [false, true] {
+                let first = SymbolicTensor::infer(function!(
+                    tensor_symbol!("feynkit_graph::alias_local_a"),
+                    Minkowski {}.new_rep(4).to_symbolic([encoded.to_atom()])
+                ))
+                .unwrap();
+                let port = if different_keys {
+                    Euclidean {}.new_rep(2).to_symbolic([native.to_atom()])
+                } else {
+                    Minkowski {}.new_rep(4).to_symbolic([native.to_atom()])
+                };
+                let second = SymbolicTensor::infer(function!(
+                    tensor_symbol!("feynkit_graph::alias_local_b"),
+                    port
+                ))
+                .unwrap();
+                for zero in [false, true] {
+                    let first = if zero {
+                        first.with_checked_expression(Atom::Zero).unwrap()
+                    } else {
+                        first.clone()
+                    };
+                    let sources = [&first, &second]
+                        .map(|factor| NumeratorInterface::checked_source(factor).unwrap());
+                    let original = FeynmanDiagram::compose_fragments([&first, &second]).unwrap();
+                    let restored = FeynmanDiagram::compose_fragments(
+                        sources
+                            .iter()
+                            .map(|source| source.reconstructed.as_ref().unwrap()),
+                    )
+                    .unwrap();
+                    assert!(
+                        NumeratorInterface::check_source_history(&original, &restored).is_err(),
+                        "zero={zero}, different_keys={different_keys}"
+                    );
+                    if zero {
+                        assert!(original.is_zero() && restored.is_zero());
+                    }
+                }
+            }
+        }
     }
 
     #[test]

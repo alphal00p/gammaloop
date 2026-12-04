@@ -1,10 +1,11 @@
+use feynkit_graph::symbols as graph_symbols;
+use feynkit_kinematics::symbols as kinematics_symbols;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
     sync::LazyLock,
 };
 
-use feynkit_graph::symbols as graph_symbols;
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
 
@@ -804,7 +805,7 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     dim: feynkit_graph::symbols::dimension(),
     v: feynkit_graph::symbols::v(),
     u: feynkit_graph::symbols::u(),
-    emr_mom: feynkit_graph::symbols::momentum(),
+    emr_mom: kinematics_symbols::momentum(),
     // The original index-free momentum is provenance metadata, not a tensor child.
     uv_momentum_provenance: symbol!("gammalooprs::uv::momentum_provenance"; Scalar),
     os_mom: symbol!(
@@ -924,8 +925,8 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
             })
     ),
     energy: feynkit_cff::symbols::energy(),
-    external_mom: feynkit_graph::symbols::external_momentum(),
-    loop_mom: feynkit_graph::symbols::loop_momentum(),
+    external_mom: kinematics_symbols::external_momentum(),
+    loop_mom: kinematics_symbols::loop_momentum(),
     epsilon: feynkit_graph::symbols::epsilon(),
     pi: Symbol::PI,
     color_wrap: symbol!("color"),

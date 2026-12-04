@@ -1,11 +1,9 @@
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeId};
 use idenso::tensor::SymbolicTensor;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Index,
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Index;
+use std::sync::Arc;
 
 use ahash::AHashSet;
 use bincode::Decode as BincodeDecode;
@@ -18,19 +16,16 @@ use color_eyre::Result;
 use eyre::ensure;
 use gammaloop_tracing_filter::LogMessage;
 use itertools::Itertools;
-use linnet::{
-    half_edge::{
-        HedgeGraph,
-        involution::{EdgeData, EdgeIndex, Hedge, HedgePair},
-        subgraph::{
-            HedgeNode, ModifySubSet, OrientedCut, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
-        },
-    },
-    parser::DotGraph,
+use linnet::half_edge::HedgeGraph;
+use linnet::half_edge::involution::{EdgeData, EdgeIndex, Hedge, HedgePair};
+use linnet::half_edge::subgraph::{
+    HedgeNode, ModifySubSet, OrientedCut, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
 };
+use linnet::parser::DotGraph;
 use tracing::debug;
 
-use rand::{Rng, SeedableRng, rngs::SmallRng};
+use rand::rngs::SmallRng;
+use rand::{Rng, SeedableRng};
 // use petgraph::Direction::Outgoing;
 use spenso::shadowing::symbolica_utils::LogPrint;
 use spenso::structure::IndexedStructure;
@@ -38,19 +33,21 @@ use symbolica::atom::{Atom, AtomCore};
 use tracing::warn;
 use typed_index_collections::TiVec;
 
-use crate::{
-    GammaLoopContext,
-    cff::surface::SurfaceCache,
-    define_index,
-    integrands::process::{LmbMultiChannelingSetup, ParamBuilder, SamplingChannelId},
-    model::{Model, ModelFingerprint},
-    momentum::{Dep, ExternalMomenta, PolDef, sample::ExternalIndex},
-    numerator::{GetSingleAtom, GlobalPrefactor},
-    processes::DotExportSettings,
-    settings::runtime::kinematic::{Externals, improvement::PhaseSpaceImprovementSettings},
-    utils::{F, Length, ose_atom_from_index},
-    uv::{UltravioletGraph, uv_graph::UVE},
-};
+use crate::GammaLoopContext;
+use crate::cff::surface::SurfaceCache;
+use crate::define_index;
+use crate::integrands::process::{LmbMultiChannelingSetup, ParamBuilder, SamplingChannelId};
+use crate::model::Model;
+use crate::model::ModelFingerprint;
+use crate::momentum::sample::ExternalIndex;
+use crate::momentum::{Dep, ExternalMomenta, PolDef};
+use crate::numerator::{GetSingleAtom, GlobalPrefactor};
+use crate::processes::DotExportSettings;
+use crate::settings::runtime::kinematic::Externals;
+use crate::settings::runtime::kinematic::improvement::PhaseSpaceImprovementSettings;
+use crate::utils::{F, Length, ose_atom_from_index};
+use crate::uv::UltravioletGraph;
+use crate::uv::uv_graph::UVE;
 
 pub(crate) mod attribute_warnings;
 pub mod autogen;
@@ -107,16 +104,14 @@ pub struct Graph {
     pub finalized_cuts: Vec<FinalizedCut>,
     /// Complete topology-only threshold inventory finalized by FeynKit.
     pub finalized_topology_threshold_candidates: Vec<FinalizedTopologyThresholdCandidate>,
-    /// Spectator cuts of a selection-only cross-section graph, in FeynKit's edge
-    /// frame. Such a graph has no finalized cuts and supports no integrand.
+    /// Spectator cuts of a selection-only cross-section graph, which a spectator cut alone
+    /// selected: in FeynKit's edge frame, with each spectator named by the edge-order rank of
+    /// its initial-state edge, the connection the canonical DOT export assigns. Such a graph
+    /// has no finalized cuts, so no Cutkosky cut of it is integrated.
     pub finalized_spectator_cuts: Vec<DiagramSpectatorCut>,
     /// Compact graph-local threshold-counterterm directives from the DOT input.
     pub threshold_counterterms: autogen::Autogen<threshold_counterterms::ThresholdCountertermSpec>,
 }
-
-// Keep the standalone graph crate independent of the application's bincode codec.
-// Each crossed edge stores its ID and whether the selected half is its target.
-type SpectatorCutPayload = (Vec<(usize, bool)>, Vec<usize>, Vec<usize>);
 
 impl BincodeEncode for Graph {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
@@ -155,18 +150,7 @@ impl BincodeEncode for Graph {
         BincodeEncode::encode(polarizations, encoder)?;
         BincodeEncode::encode(finalized_cuts, encoder)?;
         BincodeEncode::encode(finalized_topology_threshold_candidates, encoder)?;
-        let spectator_payloads = finalized_spectator_cuts
-            .iter()
-            .map(|record| {
-                let crossed = record
-                    .cut
-                    .iter()
-                    .map(|half| (half.edge.0, half.endpoint == DiagramEndpoint::Target))
-                    .collect::<Vec<_>>();
-                (crossed, &record.left_spectators, &record.right_spectators)
-            })
-            .collect::<Vec<_>>();
-        BincodeEncode::encode(&spectator_payloads, encoder)?;
+        BincodeEncode::encode(&encode_spectator_cuts(finalized_spectator_cuts), encoder)?;
         BincodeEncode::encode(threshold_counterterms, encoder)
     }
 }
@@ -201,29 +185,7 @@ impl<C: GammaLoopContext> BincodeDecode<C> for Graph {
             polarizations: BincodeDecode::decode(decoder)?,
             finalized_cuts: BincodeDecode::decode(decoder)?,
             finalized_topology_threshold_candidates: BincodeDecode::decode(decoder)?,
-            finalized_spectator_cuts: {
-                let payloads: Vec<SpectatorCutPayload> = BincodeDecode::decode(decoder)?;
-                payloads
-                    .into_iter()
-                    .map(
-                        |(crossed, left_spectators, right_spectators)| DiagramSpectatorCut {
-                            cut: crossed
-                                .into_iter()
-                                .map(|(edge, is_target)| DiagramHalfEdge {
-                                    edge: EdgeId(edge),
-                                    endpoint: if is_target {
-                                        DiagramEndpoint::Target
-                                    } else {
-                                        DiagramEndpoint::Source
-                                    },
-                                })
-                                .collect(),
-                            left_spectators,
-                            right_spectators,
-                        },
-                    )
-                    .collect()
-            },
+            finalized_spectator_cuts: decode_spectator_cuts(BincodeDecode::decode(decoder)?),
             threshold_counterterms: BincodeDecode::decode(decoder)?,
         };
         graph.validate_external_order().map_err(|error| {
@@ -231,6 +193,52 @@ impl<C: GammaLoopContext> BincodeDecode<C> for Graph {
         })?;
         Ok(graph)
     }
+}
+
+/// A spectator cut as plain data: its crossed `(edge, at source)` half-edges and its left and
+/// right spectators.
+type EncodedSpectatorCut = (Vec<(usize, bool)>, Vec<usize>, Vec<usize>);
+
+fn encode_spectator_cuts(cuts: &[DiagramSpectatorCut]) -> Vec<EncodedSpectatorCut> {
+    cuts.iter()
+        .map(|cut| {
+            (
+                cut.cut
+                    .iter()
+                    .map(|half_edge| {
+                        (
+                            half_edge.edge.0,
+                            half_edge.endpoint == DiagramEndpoint::Source,
+                        )
+                    })
+                    .collect(),
+                cut.left_spectators.clone(),
+                cut.right_spectators.clone(),
+            )
+        })
+        .collect()
+}
+
+fn decode_spectator_cuts(cuts: Vec<EncodedSpectatorCut>) -> Vec<DiagramSpectatorCut> {
+    cuts.into_iter()
+        .map(
+            |(cut, left_spectators, right_spectators)| DiagramSpectatorCut {
+                cut: cut
+                    .into_iter()
+                    .map(|(edge, at_source)| DiagramHalfEdge {
+                        edge: EdgeId(edge),
+                        endpoint: if at_source {
+                            DiagramEndpoint::Source
+                        } else {
+                            DiagramEndpoint::Target
+                        },
+                    })
+                    .collect(),
+                left_spectators,
+                right_spectators,
+            },
+        )
+        .collect()
 }
 
 impl LogMessage for Graph {
@@ -383,18 +391,27 @@ impl Graph {
     }
 
     pub(crate) fn external_momentum_edge_order(&self) -> Vec<EdgeIndex> {
-        if self.initial_state_cut.nedges(&self.underlying) == 0 {
-            let external_filter: SuBitGraph = self.external_filter();
+        Self::external_momentum_edge_order_of(&self.underlying, &self.initial_state_cut)
+    }
+
+    /// GammaLoop's external momentum order: amplitude legs by dangling half-edge, and
+    /// cross-section initial states by their incoming half-edge.
+    pub(crate) fn external_momentum_edge_order_of<E, V, H>(
+        graph: &HedgeGraph<E, V, H>,
+        initial_state_cut: &OrientedCut,
+    ) -> Vec<EdgeIndex> {
+        if initial_state_cut.nedges(graph) == 0 {
+            let external_filter: SuBitGraph = graph.external_filter();
             external_filter
                 .included_iter()
                 .sorted()
-                .map(|hedge| self.underlying[&hedge])
+                .map(|hedge| graph[&hedge])
                 .collect_vec()
         } else {
-            self.initial_state_cut
+            initial_state_cut
                 .iter_left_hedges()
                 .sorted()
-                .map(|hedge| self.underlying[&hedge])
+                .map(|hedge| graph[&hedge])
                 .collect_vec()
         }
     }
@@ -957,10 +974,10 @@ pub fn get_cff_inverse_energy_product_impl<E, V, H, S: SubSetLike>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        GammaLoopContextContainer, finalized_runtime_dot, initialisation::test_initialise,
-        momentum::signature::LoopExtSignature,
-    };
+    use crate::GammaLoopContextContainer;
+    use crate::dot;
+    use crate::initialisation::test_initialise;
+    use crate::momentum::signature::LoopExtSignature;
     use std::io::Cursor;
     use std::sync::OnceLock;
     use symbolica::state::State;
@@ -981,16 +998,16 @@ mod tests {
         GRAPH
             .get_or_init(|| {
                 test_initialise().unwrap();
-                finalized_runtime_dot!(
+                dot!(
                     digraph lmb_selector {
                         graph [projector=1]
                         edge [num=1 mass=0]
                         node [num=1]
-                        A -> B [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-                        A -> B [id=1 lmb_id=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
-                        A -> B [id=2 lmb_id=2 source="{ufo_order:2}" sink="{ufo_order:2}"]
-                        A -> B [id=3 lmb_id=3 source="{ufo_order:3}" sink="{ufo_order:3}"]
-                        A -> B [id=4 mass=1 source="{ufo_order:4}" sink="{ufo_order:4}"]
+                        A -> B [particle=H id=0 lmb_id=0]
+                        A -> B [particle=H id=1 lmb_id=1]
+                        A -> B [particle=H id=2 lmb_id=2]
+                        A -> B [particle=H id=3 lmb_id=3]
+                        A -> B [particle=H id=4 mass=1]
                     }
                 )
                 .unwrap()
@@ -1122,10 +1139,10 @@ mod tests {
     fn graphs_of_one_import_share_one_model_and_persist_only_its_identity() {
         test_initialise().unwrap();
         let model = crate::utils::load_generic_model("sm");
-        let graphs = Graph::import_dot(
+        let graphs = Graph::from_dot(
             stringify!(
                 digraph tree_a {
-                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1))), spenso::cof(3, hedge(2)))/3"
+                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1,1))), spenso::cof(3, hedge(2,1)))/3"
                     ext [style=invis]
                     ext -> v1:1 [particle="d" id=1];
                     ext -> v3:2 [particle="d~" id=2];
@@ -1136,7 +1153,7 @@ mod tests {
                     v2 -> v3 [particle="d" id=6];
                 }
                 digraph tree_b {
-                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1))), spenso::cof(3, hedge(2)))/3"
+                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1,1))), spenso::cof(3, hedge(2,1)))/3"
                     ext [style=invis]
                     ext -> v1:1 [particle="d" id=1];
                     ext -> v3:2 [particle="d~" id=2];

@@ -81,6 +81,16 @@ mod slow {
 
     #[test]
     fn epem_ttxh_lo() -> Result<()> {
+        // e+ e- -> gamma* -> t t~ H at sqrt(s) = 2 TeV in sm-default, with the Higgs radiated off
+        // the top quarks. The card sums the beam helicities without averaging them, so the target
+        // is four times the unpolarised 5.340705844721427e-4 pb. That value is an independent
+        // tree-level Dalitz quadrature, accurate to 1e-13, that agrees pointwise with eq. (4.43)
+        // of hep-ph/0503172. Certificate and calibration: alphal00p/gammaloop#333.
+        const TARGET: f64 = 2.1362823378885708e-3;
+        // The card fixes seed 69 and 600k samples; ten other seeds gave 0.65% errors there.
+        const RELATIVE_ERROR_LIMIT: f64 = 0.01;
+        // An unbiased estimator fails a 3-sigma gate 0.27% of the time.
+        const PULL_LIMIT: f64 = 3.0;
         let mut cli = get_test_cli(
             Some("epem_ttxh_lo.toml".into()),
             get_tests_workspace_path().join("epem_ttxh_lo"),
@@ -97,13 +107,21 @@ mod slow {
             ..Default::default()
         };
 
-        let intergal = integrate_command.run(&mut cli.state, &cli.cli_settings)?;
+        let result = integrate_command.run(&mut cli.state, &cli.cli_settings)?;
+        let estimate = single_slot_integral(&result);
+        let (value, error) = (estimate.result.re.0, estimate.error.re.0);
         assert!(
-            intergal.is_compatible_with_target(
-                Complex::new(F(1.0185532594130467e-4), F(-2.7124366612352106e-7)),
-                1
-            ),
-            "Not compatible: {intergal}",
+            error.is_finite() && error > 0.0 && error <= RELATIVE_ERROR_LIMIT * TARGET,
+            "the estimate cannot resolve the target: {estimate:#}, target={TARGET:e}",
+        );
+        assert!(
+            (value - TARGET).abs() <= PULL_LIMIT * error,
+            "target mismatch: {estimate:#}, target={TARGET:e}, pull={:.2}",
+            (value - TARGET) / error,
+        );
+        assert!(
+            estimate.result.im.0.abs() <= PULL_LIMIT * estimate.error.im.0,
+            "the imaginary component must vanish: {estimate:#}",
         );
         Ok(())
     }

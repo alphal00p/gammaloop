@@ -55,8 +55,7 @@
 
   # Cargo path patches are dependencies, not workspace members. Preserve their
   # manifests and implementation in every filtered dependency/build context.
-  localCargoPatchDirs = lib.filter (name: builtins.pathExists (workspaceRoot + "/vendor/${name}"))
-    ["clarabel" "dot-parser"];
+  localCargoPatchDirs = [];
   localCargoPatchSources = lib.fileset.unions (
     map (name: workspaceRoot + "/vendor/${name}") localCargoPatchDirs
   );
@@ -127,7 +126,6 @@
     (workspaceRoot + "/crates/kurvst/typst/typst.toml")
     (workspaceRoot + "/crates/linnest/typst/linnest.wasm")
     (workspaceRoot + "/crates/linnest/typst/ec-layout.wasm")
-    (workspaceRoot + "/crates/linnest/typst/LICENSE.clarabel")
     (workspaceRoot + "/crates/linnest/typst/LICENSE.ec-layout")
     (workspaceRoot + "/crates/linnest/typst/src")
     (workspaceRoot + "/crates/linnest/typst/typst.toml")
@@ -210,7 +208,6 @@
       (workspaceRoot + "/crates/linnest/typst/src")
       (workspaceRoot + "/crates/linnest/typst/typst.toml")
       (workspaceRoot + "/crates/linnest/typst/LICENSE")
-      (workspaceRoot + "/crates/linnest/typst/LICENSE.clarabel")
       (workspaceRoot + "/crates/linnest/typst/LICENSE.ec-layout")
     ];
   };
@@ -488,7 +485,6 @@
       "crates/kurvst/typst/typst.toml"
       "crates/linnest/typst/linnest.wasm"
       "crates/linnest/typst/ec-layout.wasm"
-      "crates/linnest/typst/LICENSE.clarabel"
       "crates/linnest/typst/LICENSE.ec-layout"
       "crates/linnest/typst/src"
       "crates/linnest/typst/typst.toml"
@@ -507,7 +503,6 @@
       "crates/kurvst/typst/typst.toml"
       "crates/linnest/typst/linnest.wasm"
       "crates/linnest/typst/ec-layout.wasm"
-      "crates/linnest/typst/LICENSE.clarabel"
       "crates/linnest/typst/LICENSE.ec-layout"
       "crates/linnest/typst/src"
       "crates/linnest/typst/typst.toml"
@@ -553,7 +548,10 @@
       "crates/linnet-render-py/tests/mathml_view_support.py"
       "crates/linnet-render-py/tests/mathml_view_collections.py"
     ];
-    linnet = ["crates/linnet/src/half_edge/layout/impred/fixtures"];
+    linnet = [
+      "crates/linnet/src/half_edge/layout/impred/fixtures"
+      "crates/linnet/tests/generation_reports"
+    ];
     linnest = [
       "crates/linnest/layout/native/fixtures"
       "crates/linnest/src/ec_seed/fixtures"
@@ -580,6 +578,7 @@
       "crates/feynkit-py/tests/installed_wavefunctions.py"
       "crates/feynkit-py/tests/installed_offline_rendering.py"
       "crates/feynkit-py/tests/native_forwarding.py"
+      "crates/feynkit-py/tests/request_decorator_contract.py"
       "crates/spynso3/tests/installed_tensor_network_display.py"
       "crates/linnet-py/tests/test_community_rendering.py"
       "crates/linnet-py/tests/rendering_metrics.py"
@@ -601,10 +600,13 @@
     ];
     # Unit and integration tests embed these graph fixtures and snapshots with include_str!.
     "gammaloop-api" = [
+      "benchmarks/performance/gg-hhh-topology.toml"
       "tests/resources/graphs"
       "examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot"
     ];
     gammalooprs = [
+      "benchmarks/performance/gg-hhh-gl15.dot"
+      "benchmarks/performance/gluon-self-energy-gl1.dot"
       "tests/resources/graphs"
       "tests/resources/algebra"
       "crates/feynkit-model/tests/fixtures"
@@ -629,6 +631,14 @@
     spynso3 = ["crates/spynso3/tests/browser_math_font.py" "crates/spynso3/tests/browser_tensor_explorer.py"];
     "linnet-render-py" = ["crates/linnet-render-py/tests"];
     "feynkit-py" = ["crates/feynkit-py/tests"];
+    "feynkit-generator" = ["assets/models/json/sm/restrict_default.json"];
+    linnet = [
+      "crates/linnet/tests/resources/nauty"
+      "crates/linnest/examples"
+      "examples/cli"
+      "examples/notebooks/fixtures"
+      "tests/resources/graphs"
+    ];
 
     "alphal00p-docs-builder" = [
       "assets/embedded/drawing/templates"
@@ -3682,14 +3692,17 @@
           echo "Nextest worker budget: $NEXTEST_TEST_THREADS" >&2
         ''
         + ''
-          if [ "$selected_profile" = ci_slow ]; then
-          # These archive runners replace the separate soft-CT acceptance jobs.
+          case "$selected_profile" in
+          ci_slow | ci_validation | manual_validation)
+          # These archive runners replace the separate soft-CT acceptance jobs;
+          # the long and manual validations run cases moved out of that selection.
           # Preserve their stack allowance and retain failed generated states in
           # the build tree, while keeping internal Rayon work within this budget.
           export RUST_MIN_STACK=134217728
           export RAYON_NUM_THREADS="$NEXTEST_TEST_THREADS"
           export GAMMALOOP_TESTS_NO_CLEAN_STATE=1
-          fi
+            ;;
+          esac
           mkdir -p target/nextest
           status=${
             if noTests == "fail"
@@ -4023,8 +4036,10 @@
     ++ lib.optional useStaticCargoDyndrv "gammaloop-check"
   );
   # Main includes unmeasured slow tests in every package. Integration's fast
-  # check and four long-test partitions cover the same full selection while
-  # reusing its archives. Keep these results outside NixCI's fast scheduling.
+  # check and four long-test partitions cover the same full selection, apart
+  # from the long validation cases below and the manual_validation profile,
+  # while reusing its archives. Keep these results outside NixCI's fast
+  # scheduling.
   mainTestChecks =
     hestiaChecks
     // lib.listToAttrs (map (target: {
@@ -4063,6 +4078,25 @@
         noTests = "fail";
       });
     };
+  # Cases that exceed or nearly exhaust a long partition's deadline reuse the
+  # integration archive in the scheduled long validation, one runner per case so
+  # each job keeps its own budget. Keep these in step with ci_validation.
+  validationTestChecks = lib.mapAttrs' (case: filter: let
+    name = "gammaloop-nextest-validation-${case}";
+  in
+    lib.nameValuePair name (runtimeCheckRunnerFor name (nextestCheckFor {
+      inherit name;
+      target =
+        lib.findFirst (target: target.name == "integration")
+        (throw "the long validation requires the integration group")
+        checkedNextestPackageGroups;
+      profile = "ci_validation";
+      args = ["-E" filter];
+      noTests = "fail";
+    }))) {
+    gl262 = "binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)";
+    photonic-amplitudes = "binary(=test_runs) and test(=photonic::slow::photonic_amplitudes)";
+  };
 in {
   inherit (documentation) docsSvgAssets docsTypst docsFontPath linnetPython alphal00pDocsCargoArtifacts
     alphal00pDocsPages alphal00pDocsSnapshotFixture alphal00pDocsNotebooks alphal00pDocsCells alphal00pDocsCellsTest alphal00pDocsNotebookProfile alphal00pDocsPublication notebookUfoWheel alphal00pDocsNativeNotebooks notebookPerformancePython;
@@ -4084,6 +4118,7 @@ in {
     licensedCheckNames
     hestiaChecks
     mainTestChecks
+    validationTestChecks
     gammaloop-cli
     clinnet-cli
     gammaloop-python-module

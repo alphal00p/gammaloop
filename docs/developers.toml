@@ -69,10 +69,24 @@ anchor = "load_state_manifest(&save_path)?"
 # Reviewed 2026-11-28. Combined state version 24 preserves the full cut
 # inventory and generated fixed OS frames. The version guard rejects both
 # version-23 predecessors before positional process decoding.
-# Reviewed 2026-11-30. Full state version 25 persists authoritative tensor
-# leaf and regional port metadata across saved payloads and requires
-# regeneration of version-24 and earlier states; standalone formats stay unchanged.
-digest = "335a0218f8733b5da0d850627b62031cb18dcbcc"
+# Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
+# No-impact attestation 2026-11-24: the symbol replay test pins manifest
+# version 24. Production persistence behavior is unchanged.
+# No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
+# confirmation): State::load carries the stack's partial-failure generation record next to
+# the port's version-24 manifest. Persistence ownership and load order are unchanged.
+# Reviewed 2026-11-28 (pending owner confirmation): state version 25 adds amplitude
+# left/right symmetrization to the stored generation request and process definitions move
+# to their version 5 layout; architecture-current records regeneration of version-24 states.
+# Reviewed 2026-11-30 (pending owner confirmation): state version 26 combines the on-shell
+# massive-fermion layout with staged generation requests and amplitude left/right
+# symmetrization (rejecting both version-24 and pre-merge version-25 layouts before
+# decoding), and State::generate_integrand validates stored grouping compatibility in
+# non-vacuum media before mutating process state.
+# Reviewed 2026-12-02 (pending owner confirmation): rebase onto main (#265) folds
+# version-25 tensor archive v2 (regional interfaces and raw leaf ports) into state
+# version 26; architecture-current documents rejecting states through version 25.
+digest = "a62a8f03efdd5eaef372d9c7c230da9bffc7791b"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -88,7 +102,8 @@ anchor = "fn default_workspace_path(&self"
 # access and fixture formatting preserve workspace and dashboard ownership.
 # Reviewed 2026-10-15: The dashboard note covers retained main behavior: streamed panic
 # recovery shuts down the renderer; non-streamed runs preserve unwinding.
-digest = "e33c7d55fa35d4ced50a7a1fb8beea173a520bd6"
+# Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
+digest = "c375c32548425b75746749a8a848a06c9502b532"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrands/evaluation.rs"
@@ -143,7 +158,10 @@ anchor = "pub fn warm_up(&mut self, model"
 # warm-up.
 # Reviewed 2026-11-28. Rebinding term graphs to the state model invalidates
 # their runtime caches; warm-up still checks generated fixed OS velocities.
-digest = "603f0e7e4c1421acc0f7f7fc4ba162e36d5ede78"
+# Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
+# No-impact attestation 2026-11-30 (rebase over PR #388; pending owner confirmation):
+# removed duplicate post-rebase import; ProcessIntegrand runtime and warm-up contracts are unchanged.
+digest = "e7b7104f86c2e54854604676a27bf5e874aa4a06"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -198,7 +216,8 @@ anchor = "struct GammaLoopAPI {"
 # project-root lookup and imports changed, allowing relocated workspace roots.
 # GammaLoopAPI sessions, command dispatch, threading and the f64 boundary are unchanged.
 # Reviewed 2026-11-17: Architecture records Python evaluation records and independent observable accumulators, with the indexed FeynKit boundary retained.
-digest = "995d59847586fbcf76fc7c7f095aa5b99267f44c"
+# Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
+digest = "b1e56100e6d9e0e3feea2af3dedbc8c021669020"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/lib.rs"
@@ -211,16 +230,11 @@ digest = "edec06f9908cb2a95b833efe44c546282f2331b4"
 # No-impact attestation 2026-08-28: tadpole-filter validation failures now
 # warn and reject the candidate instead of panicking; generation ownership and
 # the documented filtering pipeline are unchanged.
-path = "crates/feynkit-generator/src/generation.rs"
-symbol = "feynkit_generator::Generator::generate"
-# Reviewed 2026-11-26: cross-section cuts missed by the attachment-seeded search are recovered from the external-leg enumeration with whole vertex sides, after the cut-independent interaction filters; amplitude left/right symmetrization again permutes identical legs across states, with fermions and ghosts only under the external-fermion option.
-# Reviewed 2026-11-26: user projector momenta resolve on provisional edges and transport Q with Q3; one-sample scalar-rescaling grouping is refused; requested loop-momentum bases reroute only group masters after grouping.
-# Reviewed 2026-11-24: automatic XS projectors close paired initial colors without averaging; equal post-flow payloads combine complete signed weights before naming and optional grouping.
-# Reviewed 2026-11-23: symmetrized amplitude weights include permutations of identical external particles within each requested side.
+path = "crates/feynkit-generator/src/generation/staged.rs"
+symbol = "feynkit_generator::Request staged generation"
 # Reviewed 2026-11-23: explicit-leg PSlash uses the same all-incoming momentum as P on that leg.
 # Reviewed 2026-11-23: implicit edge momentum reverses when a particle uses its conjugate’s propagator in the opposite orientation.
-# Reviewed 2026-11-23: forced cuts retain canonical unfiltered diagram names. ID selectors and loop-basis requests accept original and cut-restricted IDs.
-anchor = "pub fn generate("
+anchor = "impl Request {"
 # Reviewed 2026-09-14: Symbolica's graph/canonicalization API migration
 # preserves generation, filtering, and persistence ownership.
 # Reviewed 2026-09-16: the complete generation pipeline moved to FeynKit;
@@ -265,10 +279,22 @@ anchor = "pub fn generate("
 # Reviewed 2026-11-03: generation and grouping share first-use factor-head
 # registration. The architecture limits reproducibility to controlled fresh
 # initialization histories; numerator admission and transport are unchanged.
-# Reviewed 2026-12-02: admitted numerator templates retain decoded source labels
-# for reuse during transport, and automatic external-state projectors are cached
-# in NumeratorCache; generation ownership and numerator semantics are unchanged.
-digest = "bc246aad8a692124b9dd95057981bd26a928885d"
+# Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
+# No-impact attestation 2026-11-26 (fixes from the published stack; pending owner confirmation):
+# symmetrized amplitude orbits carry their leg-permutation multiplicity, forced cuts
+# resolve against the whole routed set before selection, and the report counts
+# spectator-only cross-section graphs. Stage ownership, order and persistence are unchanged.
+# No-impact attestation 2026-11-26 (spectator-only graphs; pending owner confirmation):
+# beam-exchange orbit keys also compare the spectator cuts of selection-only diagrams.
+# Stage ownership, order and persistence are unchanged.
+# No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
+# confirmation): numerator options validate the sample count through the grouping's own
+# check, so one-sample scalar rescaling is refused, and Q3 projectors move and change sign
+# with Q. Stage ownership, order and persistence are unchanged.
+# No-impact attestation 2026-11-28 (amplitude left/right symmetrization; pending
+# owner confirmation): test requests spell out the new left_right field of Symmetrize.
+# Stage ownership, order and persistence are unchanged.
+digest = "a62cebcccb8a3fbf2d2851cee01271beda83df32"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -307,12 +333,16 @@ anchor = "pub struct Model {"
 # Reviewed 2026-11-29: Model::scalar_symbol exposes read-only UFO parameter and coupling
 # symbol lookup for diagram expression parsing; model ownership, serialization, and
 # fingerprints are unchanged.
-digest = "26c52a78eff3a8908d0bdf321784faa13ed0549d"
+# No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
+# confirmation): the stack's deferred parameter-label publication wraps model construction;
+# model ownership and fingerprints are unchanged.
+# Reviewed 2026-12-01: rebased onto main (#266 Model::scalar_symbol) with staged model
+# ownership, serialization, and fingerprints unchanged.
+digest = "6292e284e656715e8b8f9614ae02f6bb155fcf10"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
 symbol = "feynkit_graph::FeynmanDiagram"
-# Reviewed 2026-11-26: ForwardGraph describes unsewn forward graphs by their leg vertices; compact DOT import recovers missed cut partitions with the same rules and honours the optional n_cut_blobs attribute.
 # Reviewed 2026-11-26: Q3 is registered once by FeynKit, before any parsing, as a momentum carrier transported with Q.
 anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-09-16: the current architecture documents this standalone
@@ -353,9 +383,33 @@ anchor = "pub struct FeynmanDiagram {"
 # symbols::parse_expression_in_scope with the diagram's model while Symbolica's
 # native symbol lookup preserves registered user data; DiagramSerde stores
 # canonical port strings directly and graph ownership is unchanged.
-# No-impact attestation 2026-12-02: re-exported NumeratorSourceLabels alongside
-# NumeratorInterface for reusable template transport; graph ownership is unchanged.
-digest = "b8c0353a70862dd8c98a9ed971f7084268677e78"
+# No-impact attestation 2026-11-26 (fixes from the published stack; pending owner confirmation):
+# threshold-candidate validation recovers the side of removed initial-state crowns and
+# excludes fixed bridges, in this set-based check and its dense twin. FeynmanDiagram
+# ownership, serialization and cut/threshold metadata decoding are unchanged.
+# Attestation 2026-11-26 (spectator-only graphs; pending owner review): a sewn
+# diagram without physical cuts is valid only as a selection-only diagram carrying the
+# spectator cuts that selected it, as the architecture's selection-only paragraph records.
+# JSON and DOT carry them as an optional field omitted when empty, and they enter the
+# canonical form; diagrams with physical cuts serialize and identify as before.
+# No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
+# confirmation): initialization registers Q3 with the other momentum carriers.
+# FeynmanDiagram ownership, serialization and cut metadata are unchanged.
+# No-impact attestation 2026-11-28 (explicit vertex numerators; pending owner
+# confirmation): a compact DOT vertex with an explicit numerator records the interaction its
+# particles match only when int_id names it. FeynmanDiagram ownership, serialization and cut
+# metadata are unchanged.
+# No-impact attestation 2026-11-28 (publication wording; pending owner confirmation): doc
+# comments drop references to the published stack's commit ids and the spectator-cut tests
+# drop their hash prefixes. FeynmanDiagram ownership, serialization and cut metadata are
+# unchanged.
+# Reviewed 2026-12-01: rebased onto main (#266 expression/port parsing via
+# symbols::parse_expression_in_scope and canonical_port_strings); staged graph
+# ownership and numerator provenance are unchanged.
+# Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 admitted
+# tensor interfaces always exported on NumeratorInterface::export); staged graph
+# ownership, serialization, and numerator provenance are unchanged.
+digest = "7b73f598552c2d2704fc3da5084e403ffbe28d63"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -367,10 +421,10 @@ anchor = "mod orbit_projector;"
 digest = "f424864aa88eaacddbfe2c220aacef0a3af2f98d"
 
 [[section.note.scope]]
-path = "crates/gammalooprs/src/graph/parse/mod.rs"
+path = "crates/gammalooprs/src/graph/parse/from_dot.rs"
 symbol = "gammalooprs::graph::Graph DOT import boundary"
-anchor = "    pub fn import_dot(input: &str, model: &Model) -> Result<Vec<Self>> {"
-end_anchor = "    pub fn dot_serialize(&self, settings: &DotExportSettings) -> String {"
+anchor = "    pub fn from_dot(input: &str, model: &Model) -> Result<Vec<Self>> {"
+end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline fixtures."
 # Reviewed 2026-10-15: Compact import owns dialect dispatch, native rules, explicit
 # fragments, represented half-edge index conversion and source-map metadata.
 # Canonical/finalized literals bypass compact conversion.
@@ -388,7 +442,14 @@ end_anchor = "    pub fn dot_serialize(&self, settings: &DotExportSettings) -> S
 # scalars and canonical graph/tensor heads while preserving graph-local params
 # and edge-local eid/source/sink bindings; dialect dispatch and source-map
 # ownership are unchanged.
-digest = "8879a6a74c839d59524706a6380150b2e5d35c35"
+# Reviewed 2026-11-29 (pending owner confirmation): compact import renames a graph written
+# only with one-argument half-edge slots `hedge(h)` to `hedge(h,1)` before FeynKit reads it
+# and refuses a compact graph mixing the spellings; annotated and runtime DOT keep native
+# slots. architecture-current records the rule.
+# Reviewed 2026-12-01: rebased onto main (#266); GammaLoop DOT import resolves
+# public expression names, graph-local params, and edge-local eid/source/sink
+# shorthands alongside compact one-argument slot normalization.
+digest = "a96426a1ac04860b092d58327cb353acfcce3ca9"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"
@@ -439,7 +500,8 @@ anchor = "fn dashboard_event_loop(receiver"
 # access and fixture formatting preserve workspace and dashboard ownership.
 # Reviewed 2026-10-15: The dashboard note covers retained main behavior: streamed panic
 # recovery shuts down the renderer; non-streamed runs preserve unwinding.
-digest = "e33c7d55fa35d4ced50a7a1fb8beea173a520bd6"
+# Post-stack source reconciliation. The dashboard event and rendering boundaries retain their existing ownership.
+digest = "c375c32548425b75746749a8a848a06c9502b532"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrate/render_ratatui.rs"
@@ -464,7 +526,8 @@ anchor = "mod render_ratatui;"
 # Reviewed 2026-10-15: Model access follows canonical FeynKit ownership; checkpoint,
 # worker and renderer contracts remain unchanged.
 # Reviewed 2026-11-17: Main explicit sample accumulation and representation status are retained; renderer, terminal lifecycle and completed-iteration checkpoint ownership stay with their documented owners.
-digest = "10b5cbde9020ec5915c7bfe9f35367e508b1043f"
+# Post-stack source reconciliation. The dashboard event and rendering boundaries retain their existing ownership.
+digest = "7cc51cd629ebf33f718a8334f92ad8a6eeee4a31"
 
 [[section.note]]
 id = "uv-renormalization"
@@ -526,7 +589,13 @@ anchor = "impl Graph {"
 # checks described in the UV note.
 # Reviewed 2026-11-28. Both UV entry points validate that the graph is bound
 # to the supplied model before constructing the same OS forest operators.
-digest = "68750df6334bbf81fdd23fe6bdbeb596c8106663"
+# Post-stack source reconciliation. The UV note describes indexed graph admission and comparison normalization.
+# No-impact attestation 2026-11-30 (rebase over PR #388; pending owner confirmation):
+# adapted test fixtures to compact DOT and staged Graph API; UV orchestrator runtime behavior is unchanged.
+# Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 resolved_scalars
+# and admitted tensor interfaces in comparison); UV orchestrator forest and projection
+# ownership are unchanged.
+digest = "45ee12a08ef0603f58b20a2f8d06a0173fbf7c5f"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -924,7 +993,10 @@ anchor = "pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {"
 # profile controls remain as described.
 # Reviewed 2026-10-16: eager opaque realization uses result_tensor to resolve lazy
 # scaled leaves; its library bound now uses the existing WithIndices contract.
-digest = "df8a7f8d1c59853f1615f214bca81942115dbcc6"
+# Post-stack source reconciliation. The current note describes the typed interfaces and retained index spellings.
+# Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265) and gated
+# symbolica-only rayon import; network execution and tensor-storage ownership are unchanged.
+digest = "b099a2a7f1a4946c5b88289e3f31ea6e219bd6a4"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/parsing/mod.rs"
@@ -982,7 +1054,8 @@ anchor = "pub fn initialize() {"
 # initialization still registers the same representations.
 # Reviewed 2026-09-29: the retired metric-rewrite dummy symbol is no longer
 # initialized; public representation and identity symbol ownership is unchanged.
-digest = "894b3ff3a258e79254b687b0d1d6d4229ddf2daa"
+# Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
+digest = "08709ccab3fc16aefd7a2dde044d4ee4e1455b23"
 
 [[section.note.scope]]
 path = "crates/idenso/src/lib.rs"
@@ -1171,7 +1244,10 @@ anchor = "pub struct AlgebraSettings {"
 # instead of lazy admission, as documented in the shared algebra precondition.
 # The matching test assertion follows that owner; identity settings and scheduling
 # are unchanged.
-digest = "87201faa57ccdd654518d9f4bf5a8a192f326af2"
+# Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
+# Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved frontier
+# and domain observations into tensor work state); planner policies and scheduling are unchanged.
+digest = "28cb23d3da359398984bf772fa0abd6f0cf0c97e"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1188,7 +1264,10 @@ anchor = "pub(crate) struct DomainObservations {"
 # fixture supplies retained history, and the external-incidence fixture explicitly
 # admits its input before expecting no hidden connection. Production observation
 # and sharing code is unchanged; no new performance evidence is claimed.
-digest = "9ca8fcbac0b483b74997562b4d5508c800417bd7"
+# Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
+# Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 regional
+# interface observation tracking); observation sharing and validation boundaries are unchanged.
+digest = "4621ae1d7dc0aecdbaa3235ec6e8208451125314"
 
 
 [[section.note.scope]]
@@ -1241,7 +1320,11 @@ anchor = "    fn simplify_product("
 # structure constants only when an existing loop identity reduces the result.
 # The Idenso note records registration-order independence for closed networks,
 # fixed-component and representation guards, and the open-word spelling limit.
-digest = "928c42be472ae3a06e060f424aa79d25a8088a18"
+# Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
+# Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved intrinsic
+# and domain observations into tensor work state and materialized identity history); color
+# identities and completion policies are unchanged.
+digest = "de960c8afa5fec9a80d84b5317803d0463409fae"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"
@@ -1318,14 +1401,15 @@ review_triggers = ["crates/linnet/src/lib.rs", "crates/linnet/src/half_edge.rs",
 # bounded cycle/tadpole enumeration.
 path = "crates/linnet/src/half_edge.rs"
 symbol = "linnet::half_edge::HedgeGraph"
-anchor = "pub struct HedgeGraph<E, V, H = NoData, S: NodeStorage<NodeData = V> = DefaultNodeStore<V>> {"
+anchor = "pub struct HedgeGraph<E, V, H = NoData, N: Topology = NodeForest> {"
 # No architecture impact: the 2026-08-21 APIDOC-002 review corrected the
 # public graph-invariant and DOT parsing documentation without changing behavior.
 # Reviewed 2026-09-17: Documented dense edge join ownership and preserved node/slot/flow invariants.
 # Reviewed 2026-10-12: The default nodestore documentation now states the
 # existing Vec/forest feature selection; graph storage and algorithms are
 # unchanged.
-digest = "ab9af84a52f5a11adfd57083fb87d524b28bdd55"
+# Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
+digest = "cf395f5b3af0a5aa69450792745aa7f568ccd2e3"
 
 [[section.note.scope]]
 path = "crates/linnet/src/half_edge/involution.rs"
@@ -1337,7 +1421,8 @@ anchor = "pub struct Involution<E = EdgeIndex> {"
 # graph invariants.
 # Reviewed 2026-09-29: documented exact-size and fused iterator guarantees;
 # delegated vector traversal, half-edge order, and graph invariants are unchanged.
-digest = "cb55dd1e057261356f1f2fdce9808b2252fc55ae"
+# Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
+digest = "2a5162885ac2e05dc8a1ec79d5fec555a9f6ed36"
 
 [[section.note.scope]]
 path = "crates/linnet/src/half_edge/subgraph.rs"
@@ -1348,7 +1433,8 @@ anchor = "pub trait SubGraphLike: SubSetLike<Hedge> + Inclusion<HedgePair> {"
 # Reviewed 2026-10-16: Callback registration is serialized with a second
 # lookup; existing labels and the printer body are unchanged. Errors propagate
 # after releasing the lock.
-digest = "61c2d5f958487a63d422201ad7d71a77840f90a7"
+# Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
+digest = "929ee2f716f95ba3a0bf7a9afdb8f8bf2a458765"
 
 [[section.note.scope]]
 # Documentation-impact attestation 2026-08-21: malformed DOT endpoint,
@@ -1358,7 +1444,7 @@ digest = "61c2d5f958487a63d422201ad7d71a77840f90a7"
 # a semantics-preserving Clippy rewrite of empty graph-name formatting.
 path = "crates/linnet/src/parser/mod.rs"
 symbol = "linnet::parser::DotGraph"
-anchor = "pub struct DotGraph<N: NodeStorage<NodeData = DotVertexData> = DefaultNodeStore<DotVertexData>> {"
+anchor = "pub struct DotGraph<N: Topology = NodeForest> {"
 # No architecture impact: the 2026-08-21 APIDOC-002 review corrected the
 # documented DOT parser path, added a round trip, and qualified its macro link.
 # The 2026-08-26 serializer cleanup only omits empty attribute lists.
@@ -1372,7 +1458,8 @@ anchor = "pub struct DotGraph<N: NodeStorage<NodeData = DotVertexData> = Default
 # their typed PermutationError as the DOT parser error source. The architecture
 # note documents checked permutation admission; DOT ordering and wire formats
 # are unchanged.
-digest = "e45cb29178dfd0ea2a88199de6de2f5527763d33"
+# Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
+digest = "3b4dd54b8ed6aa66d4fe14cedc5838e5c924458a"
 
 [[section.note]]
 id = "vakint-architecture"
@@ -1511,7 +1598,8 @@ path = "crates/feynkit-cff/src/generation.rs"
 symbol = "feynkit_cff::CffGenerator::generate_into"
 anchor = "pub fn generate_into("
 # Reviewed 2026-09-23: Updated the note for the shared generalized recursion and distinct standalone/runtime surface representations.
-digest = "632c8482a100075401d7a27f9c7868a60d0c0966"
+# Post-stack source reconciliation. The CFF surface pool and runtime selection retain their documented owners.
+digest = "59dcab4845fd8fdb4d188c3a48e8f78fda452bb7"
 
 [[section.note.scope]]
 path = "crates/feynkit-cff/src/expression.rs"
@@ -1523,7 +1611,8 @@ digest = "38595312c66be793fe2c6abb76b8fe4ffa74e890"
 path = "crates/feynkit-cff/src/surface.rs"
 symbol = "feynkit_cff::SurfaceCache"
 anchor = "pub struct SurfaceCache {"
-digest = "abcf5637a2a6a8337306c794ecea6c241c16315b"
+# Post-stack source reconciliation. The CFF surface pool and runtime selection retain their documented owners.
+digest = "f439b20bf8594d583a00539e30b03c213403cbcd"
 
 [[section]]
 id = "proposals"
@@ -2067,7 +2156,9 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # The site renderer reads the eight DOT integration fixtures illustrated in
 # the on-shell counterterm note. They belong to the documentation source.
 # The SM conventions audit retains its linked sewing test source.
-digest = "5142a3df2b820ac687654a176d76574ff0f3240d"
+# Reviewed 2026-12-02 (pending owner confirmation): stage gauge_sewing_tests.rs
+# alongside sewing_tests.rs so the SM conventions audit link resolves in Nix docs builds.
+digest = "0d9cd7050e664b5c89be629a42c1435b15b14170"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -2169,10 +2260,23 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Source ownership scope, 2026-11-29. Use the shared ownTest inventory
 # and keep the gated GammaLoop modules and fixtures in test sources.
 # The examples build script owns the documentation inputs in both build paths.
-# Reviewed 2026-12-01. Idenso's compile-time test inputs include the GL16 metric
-# simplification and chain precheck expression fixtures embedded by its unit tests;
+# No-impact attestation 2026-11-29 (pending owner confirmation): gammalooprs unit tests
+# embed the GL15 and GL1 benchmark fixtures as compile-time inputs; the documented source
+# tiers are unchanged.
+# No-impact attestation 2026-11-29 (pending owner confirmation): linnet's DOT corpus test no
+# longer lists the removed renormalization fixture directory among its runtime inputs.
+# No-impact attestation 2026-11-30 (rebase over PR #388; pending owner confirmation):
+# workspace source tiers include both PR #388's on-shell reference fixtures and staged
+# generation fixtures; Crane cache and source-tier ownership are unchanged.
+# Reviewed 2026-12-01: rebased onto main (#397/#398 ownTest inventory and static
+# dyndrv test sources) while retaining staged generation test fixture inputs.
+# No-impact attestation 2026-12-02 (pending owner confirmation): removed
+# crates/linnest/typst/LICENSE.clarabel after replacing Clarabel in ImPrEd with
+# the native Goldfarb-Idnani QP solver and removing vendor/.
+# Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 adds
+# Idenso's GL16 metric simplification and chain precheck expression test fixtures);
 # production and runtime source ownership are unchanged.
-digest = "ca64759ee7342f5f0252325a72238e651ff1c50f"
+digest = "f3c5ce33f34400594f80faa5769c769dc7cad7de"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

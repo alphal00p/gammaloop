@@ -157,7 +157,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             &ParseSettings::opaque_arithmetic(),
         )?;
         #[cfg(test)]
-        PEAK_OPEN_NODES.set(PEAK_OPEN_NODES.get().max(opened.graph.graph.n_nodes()));
+        PEAK_OPEN_NODES.set(PEAK_OPEN_NODES.get().max(opened.graph.graph.n_live()));
         Ok(opened)
     }
 
@@ -1032,7 +1032,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
         for network in planning::parse_summands(sum, PlanningSource::root(proof)) {
             let network = network?;
             #[cfg(test)]
-            PEAK_SUMMAND_NODES.set(PEAK_SUMMAND_NODES.get().max(network.graph.graph.n_nodes()));
+            PEAK_SUMMAND_NODES.set(PEAK_SUMMAND_NODES.get().max(network.graph.graph.n_live()));
             let tree = network.graph.expr_tree().cast::<ChildVecStore<()>>();
             let root = network.graph.graph.node_id(network.graph.head());
             let analysis = self.analyze(&network, &tree, root)?;

@@ -1,11 +1,25 @@
 """Exercise the shared graph camera and inspector in Chromium and WebKit."""
 
 import importlib.util
-import re
+import math
+import os
+import struct
 import unittest
+import xml.etree.ElementTree as ET
 
 from rendering_metrics import external_metrics_snapshot
 from symbolica.community import graph as lp
+
+
+def pinned_drawing(x, y):
+    """Render a labelled origin joined to a node pinned at (x, y)."""
+
+    first = lp.node("first", label=lp.TextLabel("Same label"))
+    second = lp.node("second")
+    first.drawing.placement = {"x": 0.0, "y": 0.0, "mode": lp.Placement.Pin}
+    second.drawing.placement = {"x": x, "y": y, "mode": lp.Placement.Pin}
+    graph = lp.build(first, second, lp.edge(lp.source(first), "line", lp.sink(second)))
+    return external_metrics_snapshot(graph.render())
 
 
 @unittest.skipUnless(
@@ -15,28 +29,97 @@ class SvgBrowserTests(unittest.TestCase):
     def test_readable_scale_and_fitted_drawings_are_not_cropped(self):
         from playwright.sync_api import sync_playwright
 
-        sizes = [(120, 80), (360, 80), (120, 600), (900, 80)]
-        # Camera sizing uses fixed canvases around one captured native drawing.
-        # The dimensions below are fixtures; label measurement has its own harness.
-        graph = lp.build(lp.node("label", label=lp.TextLabel("Same label")))
-        drawing = external_metrics_snapshot(graph.render()).to_svg()
-        drawings = []
-        for width, height in sizes:
-            opening, rest = drawing.split(">", 1)
-            opening = re.sub(
-                r'viewBox="[^"]*"', f'viewBox="0 0 {width} {height}"', opening
+        renders = [pinned_drawing(x, y) for x, y in ((0, 2), (22, 2), (0, 42), (64, 2))]
+        sizes = []
+        for render in renders:
+            root = ET.fromstring(render.to_svg())
+            sizes.append(
+                tuple(
+                    float(root.get(side).removesuffix("pt"))
+                    for side in ("width", "height")
+                )
             )
-            opening = re.sub(r'width="[^"]*"', f'width="{width}pt"', opening)
-            opening = re.sub(r'height="[^"]*"', f'height="{height}pt"', opening)
-            drawings.append(f'<figure class="linnet-graph">{opening}>{rest}</figure>')
+        self.assertLess(sizes[1][0], 390)
+        self.assertGreater(sizes[2][1], 600)
+        self.assertGreater(sizes[3][0], 390)
+        # Standalone SVGs use pt (4/3 CSS px); the readable preview is bounded
+        # by 450px width, 300px height, and a total enlargement of 3.
+        natural_scales = [
+            max(4 / 3, min(3, 450 / width, 300 / height)) for width, height in sizes
+        ]
+        # The label comparisons use unfitted previews, and reset must still
+        # reach 100% after the first preview's column narrows to 300px.
+        for (width, _), natural in zip(sizes[:3], natural_scales[:3]):
+            self.assertLessEqual(width * natural, 520)
+        self.assertLessEqual(sizes[0][0] * natural_scales[0], 300)
+        drawings = [render.to_html() for render in renders]
         document = "<style>figure { margin: 0; }</style>" + "".join(
             f'<div id="graph-{index}" style="width:520px">{drawing}</div>'
             for index, drawing in enumerate(drawings)
         )
+
+        def outer_scale(owner, column_width, expected_height):
+            geometry = owner.locator(":scope > figure > svg").evaluate(
+                """svg => {
+                    const m = svg.getScreenCTM();
+                    const box = svg.getBoundingClientRect();
+                    const view = svg.viewBox.baseVal;
+                    return {a:m.a, b:m.b, c:m.c, d:m.d,
+                        width:box.width, height:box.height,
+                        view_width:view.width, view_height:view.height};
+                }"""
+            )
+            self.assertGreater(geometry["a"], 0)
+            self.assertEqual(geometry["a"], geometry["d"])
+            self.assertEqual(geometry["b"], 0)
+            self.assertEqual(geometry["c"], 0)
+            self.assertGreater(geometry["view_height"], 0)
+            self.assertEqual(geometry["view_width"], column_width)
+            # Five binary32 roundings bound authored dimensions, outer
+            # viewBox and screen matrix; one layout unit is 1/64 of a CSS
+            # pixel.
+            unit_roundoff = 2**-24
+            representation = expected_height * (
+                5 * unit_roundoff / (1 - 5 * unit_roundoff)
+            )
+            self.assertAlmostEqual(geometry["width"], column_width, delta=1 / 64)
+            self.assertAlmostEqual(
+                geometry["height"],
+                expected_height,
+                delta=1 / 64 + representation,
+            )
+            self.assertAlmostEqual(
+                geometry["view_height"], expected_height, delta=representation
+            )
+            # Default meet uses the smaller viewport/viewBox ratio. Check it
+            # independently so normalization cannot conceal CSS scaling.
+            meet = min(
+                geometry["width"] / geometry["view_width"],
+                geometry["height"] / geometry["view_height"],
+            )
+            self.assertAlmostEqual(geometry["a"], meet, delta=2**-23)
+            self.assertLessEqual(
+                abs(geometry["a"] - 1) * geometry["view_height"],
+                1 / 64 + representation,
+            )
+            return geometry["a"]
+
         with sync_playwright() as playwright:
-            for engine in (playwright.chromium, playwright.webkit):
+            selected = os.environ.get("LINNET_TEST_BROWSER_ENGINES", "chromium,webkit")
+            for name in selected.split(","):
+                engine = getattr(playwright, name.strip())
                 with self.subTest(browser=engine.name):
-                    browser = engine.launch()
+                    executable = (
+                        os.environ.get("LINNET_TEST_CHROMIUM")
+                        if name == "chromium"
+                        else None
+                    )
+                    browser = engine.launch(
+                        executable_path=executable,
+                        args=["--no-sandbox", "--disable-dev-shm-usage"]
+                        if name == "chromium"
+                        else [],
+                    )
                     try:
                         page = browser.new_page(
                             viewport={"width": 1100, "height": 1000}
@@ -46,39 +129,53 @@ class SvgBrowserTests(unittest.TestCase):
                         for index, (width, height) in enumerate(sizes):
                             owner = page.locator(f"#graph-{index}")
                             camera = owner.locator(".linnet-viewport")
-                            scale = camera.evaluate("s => s.getScreenCTM().a")
-                            expected = (3, 4 / 3, 4 / 3, 520 / 900)[index]
-                            self.assertAlmostEqual(scale, expected, places=5)
+                            natural = natural_scales[index]
+                            expected = min(natural, 520 / width)
+                            outer = outer_scale(owner, 520, expected * height)
+                            scale = camera.evaluate("s => s.getScreenCTM().a") / outer
+                            self.assertAlmostEqual(scale, expected, delta=1e-4)
                             self.assertEqual(
                                 owner.locator("output").inner_text(),
-                                ("100%", "100%", "100%", "43%")[index],
+                                f"{math.floor(100 * expected / natural + 0.5)}%",
                             )
                             x, y, w, h = map(
                                 float, camera.get_attribute("viewBox").split()
                             )
+                            # The camera's box comes from float32 SVGRect values.
+                            width32, height32 = struct.unpack(
+                                "!2f", struct.pack("!2f", width, height)
+                            )
                             self.assertLessEqual(x, 1e-6)
                             self.assertLessEqual(y, 1e-6)
-                            self.assertGreaterEqual(x + w, width - 1e-6)
-                            self.assertGreaterEqual(y + h, height - 1e-6)
+                            self.assertGreaterEqual(x + w, width32 - 1e-6)
+                            self.assertGreaterEqual(y + h, height32 - 1e-6)
+                            label = owner.locator(
+                                '[data-linnet-kind="node"][data-linnet-id="0"]'
+                            ).bounding_box()
                             labels.append(
-                                owner.locator(
-                                    '[data-linnet-kind="node"]'
-                                ).bounding_box()
+                                {
+                                    side: label[side] / outer
+                                    for side in ("width", "height")
+                                }
                             )
-                        # The small preview enlarges labels for readability;
-                        # larger drawings preserve their physical dimensions.
-                        for label in labels[1:3]:
+                        # The same node-0 label target has fixed authored dimensions;
+                        # its screen dimensions grow with the natural scale.
+                        for index, label in enumerate(labels[1:3], start=1):
+                            ratio = natural_scales[0] / natural_scales[index]
                             self.assertAlmostEqual(
-                                label["height"] * 2.25, labels[0]["height"], places=3
+                                label["height"] * ratio, labels[0]["height"], places=2
                             )
                             self.assertAlmostEqual(
-                                label["width"] * 2.25, labels[0]["width"], places=3
+                                label["width"] * ratio, labels[0]["width"], places=2
                             )
-                        self.assertGreaterEqual(
+                        # Natural height has no toolbar slack; allow one CSS
+                        # layout unit (1/64px) for the outer SVG's snapped height.
+                        self.assertAlmostEqual(
                             page.locator("#graph-2 > figure > svg").bounding_box()[
                                 "height"
                             ],
-                            800,
+                            4 / 3 * sizes[2][1],
+                            delta=1 / 64,
                         )
 
                         first = page.locator("#graph-0")
@@ -89,8 +186,12 @@ class SvgBrowserTests(unittest.TestCase):
                         page.wait_for_function(
                             "document.querySelector('#graph-0 svg').viewBox.baseVal.width === 300"
                         )
+                        # Resize can change the outer meet transform; read it again.
+                        outer = outer_scale(first, 300, natural_scales[0] * sizes[0][1])
                         self.assertAlmostEqual(
-                            camera.evaluate("s => s.getScreenCTM().a"), 3.15, places=5
+                            camera.evaluate("s => s.getScreenCTM().a") / outer,
+                            1.05 * natural_scales[0],
+                            delta=1e-4,
                         )
                         self.assertEqual(first.locator("output").inner_text(), "105%")
                         page.keyboard.press("0")
@@ -116,7 +217,7 @@ class SvgBrowserTests(unittest.TestCase):
                             'svg[data-linnet-interactive] [fill="#ffffff"]'
                         ).first
                         ink = page.locator(
-                            'svg[data-linnet-interactive] [fill="#000000"]'
+                            'svg[data-linnet-interactive] [stroke="#000000"]'
                         ).first
                         self.assertGreater(paper.count(), 0)
                         self.assertGreater(ink.count(), 0)
@@ -130,7 +231,7 @@ class SvgBrowserTests(unittest.TestCase):
                                 background,
                             )
                             self.assertEqual(
-                                ink.evaluate("e => getComputedStyle(e).fill"),
+                                ink.evaluate("e => getComputedStyle(e).stroke"),
                                 foreground,
                             )
                         page.locator("html").evaluate("e => e.dataset.theme = 'light'")
@@ -139,7 +240,7 @@ class SvgBrowserTests(unittest.TestCase):
                             "rgb(255, 255, 255)",
                         )
                         self.assertEqual(
-                            ink.evaluate("e => getComputedStyle(e).fill"),
+                            ink.evaluate("e => getComputedStyle(e).stroke"),
                             "rgb(0, 0, 0)",
                         )
                     finally:
@@ -236,8 +337,17 @@ class SvgBrowserTests(unittest.TestCase):
     def test_navigation_inspection_and_independent_views(self):
         from playwright.sync_api import sync_playwright
 
-        left, right = lp.node("left"), lp.node("right")
-        graph = lp.build(left, right, lp.edge(lp.source(left), "p", lp.sink(right)))
+        left, middle, right = (lp.node(name) for name in ("left", "middle", "right"))
+        # Keep the middle node clear of the pinned inspector and canvas toolbar.
+        for node, x in ((left, 0.0), (middle, 30.0), (right, 48.0)):
+            node.drawing.placement = {"x": x, "y": 0.0, "mode": lp.Placement.Pin}
+        graph = lp.build(
+            left,
+            middle,
+            right,
+            lp.edge(lp.source(left), "p", lp.sink(middle)),
+            lp.edge(lp.source(middle), "q", lp.sink(right)),
+        )
         drawing = external_metrics_snapshot(graph.render()).to_svg()
         document = (
             '<!doctype html><meta charset="utf-8">'

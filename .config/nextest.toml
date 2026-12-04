@@ -102,6 +102,21 @@ test(=uv::approx::direct_3d::kernel::on_shell_soft_tests::complete_os_in_os_fore
     test(=test_generate_amplitude_1l_sm_jets_with_grouping) or
     test(=integrations::scalar_sunrise) or
     test(=test_dis_isr) or
+    test(=ym_ggg_zero_color_L3) or
+    test(=printed_numerators_do_not_depend_on_threads) or
+    test(=classes::mass_selective_vetoes_preserve_physical_content) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_32) or
     test(=scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::scalar_3l_cross_section_gl16_quartic_energy_inspects_match::q7_quartic) or
     test(=inspect::slow::test_qqx_aaa_ir_subtracted_inspect) or
     test(=integrations::slow::scalar_mercedes_with_extra_loop) or
@@ -164,6 +179,13 @@ filter = '''
 (package(gammalooprs) and (
     (binary(=gammalooprs) and test(=integrands::process::amplitude::sampling_tests::generated_kite_sampling_uses_physical_six_dimensional_surfaces)) or
     (binary(=test_renormalization) and (test(=finite_part_ghost_3loop_d35) or test(=finite_part_ghost_3loop_d54) or test(=finite_part_ghost_3loop_d75)))
+)) or
+(package(feynkit-generator) and (
+    test(=xs_sm_eemm_L2) or
+    test(=printed_numerators_do_not_depend_on_threads) or
+    test(=ids_do_not_depend_on_threads_or_symbol_registration) or
+    test(/^outputs_do_not_depend_on_index_registration_order_/) or
+    test(=classes::mass_selective_vetoes_preserve_physical_content)
 ))
 '''
 threads-required = "num-test-threads"
@@ -285,7 +307,6 @@ threads-required = "num-test-threads"
 [[profile.default.overrides]]
 filter = "package(gammaloop-integration-tests) and binary(uv) and (test(/^local_os_performance_/) or test(/^slow::local_os_/))"
 test-group = "soft-ct-serial"
-
 [[profile.default.overrides]]
 filter = "test(=test_generate_amplitude_1l_sm_jets_with_grouping) or test(=test_dis_isr) or test(=test_vacuum_amplitude_generation_full_sm_three_loop_raw)"
 threads-required = "num-test-threads"
@@ -385,6 +406,8 @@ path = "junit.xml"
 store-success-output = true
 
 # Main can shard this complement of the fast lane from the same native archive.
+# The exceptions are the ci_validation cases, which run in the scheduled long
+# validation, and the manual_validation case, which no CI job runs.
 [profile.ci_slow]
 inherits = "ci_full"
 default-filter = '''
@@ -425,11 +448,24 @@ test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross
     test(=test_generate_amplitude_1l_sm_jets_with_grouping) or
     test(=integrations::scalar_sunrise) or
     test(=test_dis_isr) or
+    test(=ym_ggg_zero_color_L3) or
+    test(=printed_numerators_do_not_depend_on_threads) or
+    test(=classes::mass_selective_vetoes_preserve_physical_content) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_32) or
     test(=scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::scalar_3l_cross_section_gl16_quartic_energy_inspects_match::q7_quartic) or
     test(=inspect::slow::test_qqx_aaa_ir_subtracted_inspect) or
-    test(=integrations::slow::scalar_mercedes_with_extra_loop) or
     test(=integrations::slow::test_integrate_dotted_bubble) or
-    test(=photonic::slow::photonic_amplitudes) or
     test(=profile_bulk::slow::box_4e_self_energy_bulk_profile_passes) or
     test(=slow::aa_aa_2l_gl00_matches_across_local_uv_routes) or
     test(=slow::aa_aa_2l_gl00_uv_profile_and_rich_inspect) or
@@ -444,7 +480,6 @@ test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross
     test(=slow::aa_aa_2l_gl16_uv_profile_and_rich_inspect) or
     test(=slow::aa_aa_2l_gl17_uv_profile_and_rich_inspect) or
     test(=slow::aa_aa_2l_gl18_uv_profile_and_rich_inspect) or
-    test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes) or
     test(=slow::aa_aa_gl00_uv) or
     test(=slow::ad_ad_with_gluon_correction_uv) or
     test(=slow::epem_ttxh_gl00_uv) or
@@ -486,6 +521,54 @@ filter = "all()"
 threads-required = "num-test-threads"
 
 [profile.ci_os_mass_reference.junit]
+path = "junit.xml"
+store-success-output = true
+
+# Scheduled long validation: the two integration cases that exceed or nearly
+# exhaust a long partition's two-hour deadline. Each runs as its own job with
+# the deadline below; `just test-validation` runs them locally. Keep this list,
+# the overrides, the Nix checks and the workflow matrix in step. See
+# docs/architecture/ci.typ.
+[profile.ci_validation]
+inherits = "ci_full"
+default-filter = '''
+package(=gammaloop-integration-tests) and (
+    (binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)) or
+    (binary(=test_runs) and test(=photonic::slow::photonic_amplitudes))
+)
+'''
+
+# GL262 compares three local-UV routes of a three-loop graph (#334). Its first
+# route took 5,627 s on main's CI. On the shared development host the fixed tree's routes took
+# 11,688-14,993 s, 15,205 s and 4,463 s, so all three cost about 2.4 first
+# routes: about 14,000 s on CI. The 330-minute deadline adds about 40 %
+# headroom and still fits a hosted job. Slower hosts, the development host included,
+# exceed it.
+[[profile.ci_validation.overrides]]
+filter = "package(=gammaloop-integration-tests) and binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)"
+slow-timeout = { period = "30m", terminate-after = 11, on-timeout = "fail" }
+
+# The photonic amplitudes took 6,167 s and 5,868 s on the development host. Main's long-4
+# totals imply about 5,900-6,500 s on CI: 82-90 % of a partition's deadline.
+# The 160-minute deadline adds about 50 % headroom over the upper estimate.
+[[profile.ci_validation.overrides]]
+filter = "package(=gammaloop-integration-tests) and binary(=test_runs) and test(=photonic::slow::photonic_amplitudes)"
+slow-timeout = { period = "20m", terminate-after = 8, on-timeout = "fail" }
+
+[profile.ci_validation.junit]
+path = "junit.xml"
+store-success-output = true
+
+# Manual validation only; no CI job selects this profile. The Mercedes graph with
+# one extra loop integrates three masses and cannot resolve its analytic target
+# within any CI budget (#328). Run it with `just test-manual-validation`; it
+# reports every hour and has no deadline.
+[profile.manual_validation]
+inherits = "ci_full"
+default-filter = "package(=gammaloop-integration-tests) and binary(=test_runs) and test(=integrations::slow::scalar_mercedes_with_extra_loop)"
+slow-timeout = { period = "60m" }
+
+[profile.manual_validation.junit]
 path = "junit.xml"
 store-success-output = true
 

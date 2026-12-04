@@ -3,13 +3,12 @@
 
 use super::super::SymbolicTensor;
 use super::super::regions::RegionKey;
+use crate::color::simplify;
+use crate::dirac::AGS;
+use crate::representations::{Bispinor, COLOR_REPRESENTATIONS};
 #[cfg(debug_assertions)]
 use crate::shorthands::schoonschip::DotNormalizer;
-use crate::{
-    dirac::AGS,
-    representations::{Bispinor, ColorAdjoint, ColorFundamental, ColorSextet},
-    shorthands::schoonschip::SimplificationCandidates,
-};
+use crate::shorthands::schoonschip::SimplificationCandidates;
 use ahash::{AHashMap, AHashSet, RandomState};
 use spenso::structure::partial::{
     PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
@@ -73,9 +72,9 @@ pub(crate) const HEAD_COUNT: usize = 24;
 pub(crate) static DOMAIN_HEADS: LazyLock<[Symbol; HEAD_COUNT]> = LazyLock::new(|| {
     [
         LibraryRep::from(Bispinor {}).symbol(),
-        LibraryRep::from(ColorFundamental {}).symbol(),
-        LibraryRep::from(ColorAdjoint {}).symbol(),
-        LibraryRep::from(ColorSextet {}).symbol(),
+        COLOR_REPRESENTATIONS[0].symbol(),
+        COLOR_REPRESENTATIONS[1].symbol(),
+        COLOR_REPRESENTATIONS[2].symbol(),
         *crate::epsilon::EPSILON_SYMBOL,
         SPENSO_TAG.chain,
         SPENSO_TAG.trace,
@@ -137,6 +136,7 @@ pub(crate) struct RegionObservation {
     indices: usize,
     max_indices: usize,
     metric_sources: AHashSet<LibraryRep>,
+    literal_colour_metric: bool,
     vector_sources: AHashSet<LibraryRep>,
     indexed_power: bool,
     scalar_interface: bool,
@@ -174,6 +174,7 @@ impl Default for RegionObservation {
             indices: 0,
             max_indices: 0,
             metric_sources: AHashSet::with_hasher(REGION_HASHER),
+            literal_colour_metric: false,
             vector_sources: AHashSet::with_hasher(REGION_HASHER),
             indexed_power: false,
             scalar_interface: true,
@@ -336,6 +337,13 @@ impl RegionObservation {
                             self.metric_sources.insert(rep);
                         }
                     }
+                    if !self.literal_colour_metric {
+                        self.literal_colour_metric = self
+                            .metric_sources
+                            .iter()
+                            .any(|rep| COLOR_REPRESENTATIONS.contains(&rep.base()))
+                            && simplify::literal_colour_metric(function, slots).is_some();
+                    }
                 } else if let Some(argument) = vector_argument
                     && let SlotMatch::Explicit(port) = slots.classify(argument)
                     && let Ok(rep) = slots.representation(port)
@@ -390,6 +398,10 @@ impl RegionObservation {
     }
 
     pub(crate) fn identity_candidates(&self) -> u8 {
+        self.identity_seed_candidates() | (u8::from(self.literal_colour_metric) * super::COLOR)
+    }
+
+    pub(crate) fn identity_seed_candidates(&self) -> u8 {
         Self::identity_heads(&self.counts)
     }
 
@@ -463,6 +475,10 @@ struct ScanFrame {
     power: bool,
     scope: bool,
     scalar_owner: bool,
+    opaque_colour_parent: bool,
+    // The current opaque function can lack a retained scope of its own.
+    // Keep its end so a retained descendant cannot expose literal work here.
+    opaque_child_end: usize,
     observed: Arc<RegionObservation>,
 }
 
@@ -480,6 +496,9 @@ impl ScanFrame {
             power: matches!(node, AtomView::Pow(_)),
             scope: DomainObservations::is_scope(node),
             scalar_owner: DomainObservations::is_scalar_owner(node),
+            opaque_colour_parent: matches!(node, AtomView::Fun(function)
+                if !simplify::is_colour_word(function.get_symbol())),
+            opaque_child_end: 0,
             observed,
         }
     }
@@ -505,6 +524,7 @@ pub(crate) struct DomainObservations {
     excludes_internal_connections: bool,
     pub(crate) representations: HashSet<LibraryRep>,
     pub(crate) epsilon_degree: u8,
+    literal_colour_metric: bool,
     max_indices: usize,
     pub(crate) reserved_indices: HashSet<AbstractIndex>,
 }
@@ -575,6 +595,7 @@ impl DomainObservations {
             excludes_internal_connections: true,
             representations: slots.iter().map(IsAbstractSlot::rep_name).collect(),
             epsilon_degree: 0,
+            literal_colour_metric: false,
             max_indices,
             reserved_indices,
         }
@@ -906,8 +927,11 @@ impl DomainObservations {
                     }
                     stack.push(ScanFrame::new(source, node, Arc::default()));
                 }
-                Arc::make_mut(&mut stack.last_mut().unwrap().observed)
-                    .observe(node, slot, &mut slots);
+                let frame = stack.last_mut().unwrap();
+                if !retain && matches!(node, AtomView::Fun(_)) && begin >= frame.opaque_child_end {
+                    frame.opaque_child_end = end;
+                }
+                Arc::make_mut(&mut frame.observed).observe(node, slot, &mut slots);
                 true
             },
         );
@@ -932,6 +956,7 @@ impl DomainObservations {
             power,
             scope,
             mut observed,
+            ..
         } = stack.pop().unwrap();
         if scalar_owner && !observed.scalar_interface {
             Arc::make_mut(&mut observed).scalar_interface = true;
@@ -983,6 +1008,11 @@ impl DomainObservations {
                     observation: Arc::clone(&observed),
                 });
             }
+            // Literal colour evaluation descends through words and arithmetic,
+            // leaving other function arguments opaque.
+            aggregate.literal_colour_metric |= observed.literal_colour_metric
+                && begin >= parent.opaque_child_end
+                && !parent.opaque_colour_parent;
             aggregate.epsilon_degree = degree;
             aggregate.max_indices = max_indices;
         }
@@ -1051,6 +1081,7 @@ impl DomainObservations {
             .values()
             .flat_map(|region| region.representations.iter().copied())
             .collect();
+        let literal_colour_metric = regions.values().any(|region| region.literal_colour_metric);
         Self {
             identity_inventory_complete: candidates.traversal_complete,
             candidates,
@@ -1060,6 +1091,7 @@ impl DomainObservations {
             excludes_internal_connections: false,
             representations,
             epsilon_degree,
+            literal_colour_metric,
             max_indices,
             reserved_indices,
         }
@@ -1146,11 +1178,16 @@ impl DomainObservations {
                 .all(|region| region.excludes_contraction_sources(settings))
     }
 
+    pub(crate) fn has_literal_colour_metric(&self) -> bool {
+        self.literal_colour_metric
+    }
+
     pub(crate) fn identity_candidates(&self) -> u8 {
         if self.is_terminal_polynomial() {
             0
         } else {
             RegionObservation::identity_heads(&self.candidates.counts)
+                | (u8::from(self.literal_colour_metric) * super::COLOR)
         }
     }
 
@@ -1223,6 +1260,7 @@ impl DomainObservations {
         const COLOUR_WORK: [usize; 4] = [6, 18, 19, 20];
         self.identity_inventory_complete
             && previous.identity_inventory_complete
+            && !self.literal_colour_metric
             && COLOUR_WORK
                 .iter()
                 .all(|&head| self.candidates.counts[head] == previous.candidates.counts[head])
@@ -1239,6 +1277,7 @@ impl DomainObservations {
         const COLOUR_WORK: [usize; 3] = [18, 19, 20];
         self.identity_inventory_complete
             && previous.identity_inventory_complete
+            && !self.literal_colour_metric
             && self.candidates.counts[TRACE] == previous.candidates.counts[TRACE]
             && COLOUR_WORK
                 .iter()
@@ -1408,10 +1447,57 @@ impl SettledRegions {
 
 #[cfg(test)]
 mod tests {
+    use super::super::COLOR;
     use super::*;
+    use crate::representations::ColorFundamental;
     use crate::test_support;
-    use spenso::index_symbol;
+    use spenso::{dind, g, index_symbol, mink};
     use symbolica::parser::ParseSettings;
+    use symbolica::symbol;
+
+    #[test]
+    fn closed_colour_metric_replacement_invalidates_colour_proofs() {
+        let reps = test_support::test_initialize();
+        let label = Atom::var(symbol!("observed_colour_metric::a_"));
+        let other = Atom::var(symbol!("observed_colour_metric::b_"));
+        let first = reps.coad_da.to_symbolic([label.clone()]);
+        let second = reps.coad_da.to_symbolic([other]);
+        let open = ETS.metric(&first, &second);
+        let closed = ETS.metric(&first, &first);
+        let spectator = g!(mink!(4, 17), mink!(4, 18));
+        let before = &open * &spectator;
+        let observed = DomainObservations::initial(before.as_view());
+        assert_eq!(observed.identity_candidates(), 0);
+        let after = &closed * &spectator;
+        let updated = observed.updated(after.as_view());
+        assert_eq!(updated.identity_candidates(), COLOR);
+        let region = updated.region(closed.as_view()).unwrap();
+        assert_eq!(region.identity_candidates(), COLOR);
+        assert_eq!(region.identity_seed_candidates(), 0);
+        assert_eq!(updated.changed_identity_families(&observed), Some(COLOR));
+        assert!(!updated.adds_no_colour_work(&observed));
+        assert!(!updated.notation_adds_no_colour_work(&observed));
+
+        let opaque = symbol!("observed_colour_metric::metadata").call((&closed,));
+        let powered = opaque.pow(2);
+        for expression in [opaque, powered] {
+            let hidden = updated.updated(expression.as_view());
+            assert_eq!(hidden.identity_candidates(), 0);
+            let reopened = hidden.updated(after.as_view());
+            assert_eq!(reopened.identity_candidates(), COLOR);
+        }
+
+        let fundamental = reps.cof_nc.to_symbolic([label.clone()]);
+        let same_variance = ETS.metric(&fundamental, &fundamental);
+        let mismatch = ETS.metric(
+            &fundamental,
+            dind!(ColorFundamental {}.new_rep(4).to_symbolic([label])),
+        );
+        for metric in [same_variance, mismatch] {
+            let observed = DomainObservations::initial(metric.as_view());
+            assert_eq!(observed.identity_candidates(), 0);
+        }
+    }
 
     #[test]
     fn leaf_inventories_share_descendants_instead_of_copying_each_ancestor() {
