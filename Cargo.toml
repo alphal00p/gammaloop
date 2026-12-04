@@ -95,9 +95,9 @@ which = "8.0.0"
 clarabel = { path = "vendor/clarabel" }
 # Shared lazy FormattedOutput; see examples/reproducers/symbolic-display in Feynkit.
 # Share the community kernel that supplies extension registration and resource budgets.
-symbolica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
-numerica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
-graphica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
+symbolica = { git = "https://github.com/lcnbr/symbolica", rev = "275c4ba2ca3ab9fb1ffd766c3e93e6c2eb2cd4b5" }
+numerica = { git = "https://github.com/lcnbr/symbolica", rev = "275c4ba2ca3ab9fb1ffd766c3e93e6c2eb2cd4b5" }
+graphica = { git = "https://github.com/lcnbr/symbolica", rev = "275c4ba2ca3ab9fb1ffd766c3e93e6c2eb2cd4b5" }
 symbolica-typst-plugin = { git = "https://github.com/symbolica-dev/symbolica-typst-plugin", rev = "57b7455b37c30f4f87353c0073e49f5225e937ab" }
 
 # Reuse optimized Symbolica while keeping workspace debug builds inexpensive.
