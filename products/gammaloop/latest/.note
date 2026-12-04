@@ -2,5 +2,5 @@ alphal00p documentation
 product=gammaloop
 channel=latest
 tag=
-commit=14c1399ace9442ba8d1c1773ebcc317fceba9bda
+commit=cece059f4b1e5221df9f17326c467058160a6b7b
 route=/products/gammaloop/latest/

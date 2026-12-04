@@ -60596,7 +60596,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[56.692913 669.4352 195.50032 683.2742]/Border[0 0 0]/A<</Type/Action/S/URI/URI(../../gammaloop/latest/guides/dot-input/)>>/F 4/StructParent 51/Contents(../../gammaloop/latest/guides/dot-input/)>>
 endobj
 20199 0 obj
-<</Type/Annot/Subtype/Link/Rect[99.87908 436.59915 247.41934 450.43814]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/layout_stream.py)>>/F 4/StructParent 52/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/layout_stream.py)>>
+<</Type/Annot/Subtype/Link/Rect[99.87908 436.59915 247.41934 450.43814]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/layout_stream.py)>>/F 4/StructParent 52/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/layout_stream.py)>>
 endobj
 20200 0 obj
 <</Type/Annot/Subtype/Link/Rect[362.40344 372.72916 394.28143 386.56815]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/linnest/)>>/F 4/StructParent 53/Contents(guides/linnest/)>>
@@ -60614,7 +60614,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[122.538414 145.48065 199.20941 159.31964]/Border[0 0 0]/A<</Type/Action/S/URI/URI(quickstart/python/)>>/F 4/StructParent 57/Contents(quickstart/python/)>>
 endobj
 20205 0 obj
-<</Type/Annot/Subtype/Link/Rect[316.64362 715.30316 431.58878 729.14215]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/rendering_api.py)>>/F 4/StructParent 59/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/rendering_api.py)>>
+<</Type/Annot/Subtype/Link/Rect[316.64362 715.30316 431.58878 729.14215]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/rendering_api.py)>>/F 4/StructParent 59/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/rendering_api.py)>>
 endobj
 20206 0 obj
 <</Type/Annot/Subtype/Link/Rect[76.067 326.8648 129.58708 340.70383]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/typst/layout/)>>/F 4/StructParent 60/Contents(reference/typst/layout/)>>
@@ -60635,7 +60635,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[254.4211 725.13617 332.98737 738.97516]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/linnest/)>>/F 4/StructParent 68/Contents(guides/linnest/)>>
 endobj
 20212 0 obj
-<</Type/Annot/Subtype/Link/Rect[288.62878 191.79211 412.42038 205.6311]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/clinnet/src/main.rs)>>/F 4/StructParent 69/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/clinnet/src/main.rs)>>
+<</Type/Annot/Subtype/Link/Rect[288.62878 191.79211 412.42038 205.6311]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/clinnet/src/main.rs)>>/F 4/StructParent 69/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/clinnet/src/main.rs)>>
 endobj
 20213 0 obj
 <</Type/Annot/Subtype/Link/Rect[109.053024 177.95306 173.83109 191.79211]/Border[0 0 0]/A<</Type/Action/S/URI/URI(version-history/clinnet/)>>/F 4/StructParent 70/Contents(version-history/clinnet/)>>
@@ -60947,13 +60947,13 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[122.538414 493.6149 199.20941 507.4539]/Border[0 0 0]/A<</Type/Action/S/URI/URI(quickstart/python/)>>/F 4/StructParent 176/Contents(quickstart/python/)>>
 endobj
 20316 0 obj
-<</Type/Annot/Subtype/Link/Rect[480.62137 208.32117 538.5827 222.16016]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/physics_render_settings.py)>>/F 4/StructParent 183/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/physics_render_settings.py)>>
+<</Type/Annot/Subtype/Link/Rect[480.62137 208.32117 538.5827 222.16016]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/physics_render_settings.py)>>/F 4/StructParent 183/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/physics_render_settings.py)>>
 endobj
 20317 0 obj
-<</Type/Annot/Subtype/Link/Rect[56.692913 194.48218 131.75046 208.32117]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/physics_render_settings.py)>>/F 4/StructParent 184/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/physics_render_settings.py)>>
+<</Type/Annot/Subtype/Link/Rect[56.692913 194.48218 131.75046 208.32117]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/physics_render_settings.py)>>/F 4/StructParent 184/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/physics_render_settings.py)>>
 endobj
 20318 0 obj
-<</Type/Annot/Subtype/Link/Rect[421.39804 139.12616 538.5827 152.96521]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/layout_stream.py)>>/F 4/StructParent 185/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet-py/examples/layout_stream.py)>>
+<</Type/Annot/Subtype/Link/Rect[421.39804 139.12616 538.5827 152.96521]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/layout_stream.py)>>/F 4/StructParent 185/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet-py/examples/layout_stream.py)>>
 endobj
 20319 0 obj
 <</Type/Annot/Subtype/Link/Rect[56.692913 327.0644 153.26141 340.90338]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/)>>/F 4/StructParent 188/Contents(reference/python/)>>
@@ -61007,7 +61007,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[75.04691 128.20514 150.90532 140.13116]/Border[0 0 0]/A<</Type/Action/S/URI/URI(#layout-sequence)>>/F 4/StructParent 249/Contents(#layout-sequence)>>
 endobj
 20336 0 obj
-<</Type/Annot/Subtype/Link/Rect[56.692913 218.01813 166.96391 231.85718]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/assets/embedded/drawing/templates/physics-edge-style.typ)>>/F 4/StructParent 281/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/assets/embedded/drawing/templates/physics-edge-style.typ)>>
+<</Type/Annot/Subtype/Link/Rect[56.692913 218.01813 166.96391 231.85718]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/assets/embedded/drawing/templates/physics-edge-style.typ)>>/F 4/StructParent 281/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/assets/embedded/drawing/templates/physics-edge-style.typ)>>
 endobj
 20337 0 obj
 <</Type/Annot/Subtype/Link/Rect[65.62841 762.4902 185.16042 776.32916]/Border[0 0 0]/A<</Type/Action/S/URI/URI(version-history/linnet/)>>/F 4/StructParent 298/Contents(version-history/linnet/)>>
@@ -61016,7 +61016,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[65.62841 748.6511 239.41391 762.4902]/Border[0 0 0]/A<</Type/Action/S/URI/URI(version-history/clinnet/)>>/F 4/StructParent 299/Contents(version-history/clinnet/)>>
 endobj
 20339 0 obj
-<</Type/Annot/Subtype/Link/Rect[119.419914 427.01065 224.31491 440.84964]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet/CHANGELOG.typ)>>/F 4/StructParent 300/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/linnet/CHANGELOG.typ)>>
+<</Type/Annot/Subtype/Link/Rect[119.419914 427.01065 224.31491 440.84964]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet/CHANGELOG.typ)>>/F 4/StructParent 300/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/linnet/CHANGELOG.typ)>>
 endobj
 20340 0 obj
 <</Type/Annot/Subtype/Link/Rect[157.36691 407.50165 234.98291 421.34064]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://keepachangelog.com/en/1.0.0/)>>/F 4/StructParent 301/Contents(https://keepachangelog.com/en/1.0.0/)>>
@@ -61118,10 +61118,10 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[89.45291 778.5812 115.030914 795.0242]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/linnet/compare/v0.1.0...v0.2.0)>>/F 4/StructParent 339/Contents(https://github.com/alphal00p/linnet/compare/v0.1.0...v0.2.0)>>
 endobj
 20373 0 obj
-<</Type/Annot/Subtype/Link/Rect[506.78867 624.7556 538.5827 638.59467]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/clinnet/CHANGELOG.typ)>>/F 4/StructParent 340/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/clinnet/CHANGELOG.typ)>>
+<</Type/Annot/Subtype/Link/Rect[506.78867 624.7556 538.5827 638.59467]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/clinnet/CHANGELOG.typ)>>/F 4/StructParent 340/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/clinnet/CHANGELOG.typ)>>
 endobj
 20374 0 obj
-<</Type/Annot/Subtype/Link/Rect[56.692913 610.9166 130.79486 624.7556]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/clinnet/CHANGELOG.typ)>>/F 4/StructParent 341/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/crates/clinnet/CHANGELOG.typ)>>
+<</Type/Annot/Subtype/Link/Rect[56.692913 610.9166 130.79486 624.7556]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/clinnet/CHANGELOG.typ)>>/F 4/StructParent 341/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/crates/clinnet/CHANGELOG.typ)>>
 endobj
 20375 0 obj
 <</Type/Annot/Subtype/Link/Rect[157.36691 591.40765 234.98291 605.24664]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://keepachangelog.com/en/1.0.0/)>>/F 4/StructParent 342/Contents(https://keepachangelog.com/en/1.0.0/)>>
@@ -61157,505 +61157,505 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[70.86614 561.6228 164.71814 576.0108]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/AUTO-constant/)>>/F 4/StructParent 354/Contents(reference/python/linnet-graph/AUTO-constant/)>>
 endobj
 20386 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 561.6228 203.31714 576.0108]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L257)>>/F 4/StructParent 355/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L257)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 561.6228 203.31714 576.0108]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L257)>>/F 4/StructParent 355/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L257)>>
 endobj
 20387 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 682.4248 164.71814 696.8128]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Angle/)>>/F 4/StructParent 357/Contents(reference/python/linnet-graph/Angle/)>>
 endobj
 20388 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 682.4248 203.31714 696.8128]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L260)>>/F 4/StructParent 358/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L260)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 682.4248 203.31714 696.8128]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L260)>>/F 4/StructParent 358/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L260)>>
 endobj
 20389 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 337.99557 164.71814 352.38358]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Auto/)>>/F 4/StructParent 359/Contents(reference/python/linnet-graph/Auto/)>>
 endobj
 20390 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 337.99557 203.31714 352.38358]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L272)>>/F 4/StructParent 360/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L272)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 337.99557 203.31714 352.38358]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L272)>>/F 4/StructParent 360/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L272)>>
 endobj
 20391 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 452.91324 164.71814 467.30124]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Color/)>>/F 4/StructParent 362/Contents(reference/python/linnet-graph/Color/)>>
 endobj
 20392 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 452.91324 203.31714 467.30124]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L281)>>/F 4/StructParent 363/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L281)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 452.91324 203.31714 467.30124]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L281)>>/F 4/StructParent 363/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L281)>>
 endobj
 20393 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 760.21063 164.71814 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/CutPartition/)>>/F 4/StructParent 365/Contents(reference/python/linnet-graph/CutPartition/)>>
 endobj
 20394 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L291)>>/F 4/StructParent 366/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L291)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L291)>>/F 4/StructParent 366/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L291)>>
 endobj
 20395 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 473.68124 164.71814 488.06924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Cycle/)>>/F 4/StructParent 367/Contents(reference/python/linnet-graph/Cycle/)>>
 endobj
 20396 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 473.68124 203.31714 488.06924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L306)>>/F 4/StructParent 368/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L306)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 473.68124 203.31714 488.06924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L306)>>/F 4/StructParent 368/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L306)>>
 endobj
 20397 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 704.95074 164.71814 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Dash/)>>/F 4/StructParent 370/Contents(reference/python/linnet-graph/Dash/)>>
 endobj
 20398 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 704.95074 203.31714 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L317)>>/F 4/StructParent 371/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L317)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 704.95074 203.31714 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L317)>>/F 4/StructParent 371/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L317)>>
 endobj
 20399 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 478.0792 164.71814 492.4672]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DebugLevel/)>>/F 4/StructParent 372/Contents(reference/python/linnet-graph/DebugLevel/)>>
 endobj
 20400 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 478.0792 203.31714 492.4672]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1519)>>/F 4/StructParent 373/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1519)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 478.0792 203.31714 492.4672]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1519)>>/F 4/StructParent 373/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1519)>>
 endobj
 20401 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 151.89001 164.71814 166.27802]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DiagramRender/)>>/F 4/StructParent 375/Contents(reference/python/linnet-graph/DiagramRender/)>>
 endobj
 20402 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 151.89001 203.31714 166.27802]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L327)>>/F 4/StructParent 376/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L327)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 151.89001 203.31714 166.27802]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L327)>>/F 4/StructParent 376/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L327)>>
 endobj
 20403 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 126.62848 164.71814 141.01648]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DiagramView/)>>/F 4/StructParent 381/Contents(reference/python/linnet-graph/DiagramView/)>>
 endobj
 20404 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 126.62848 203.31714 141.01648]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L358)>>/F 4/StructParent 382/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L358)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 126.62848 203.31714 141.01648]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L358)>>/F 4/StructParent 382/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L358)>>
 endobj
 20405 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 604.0869 164.71814 618.475]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DirectionBasis/)>>/F 4/StructParent 384/Contents(reference/python/linnet-graph/DirectionBasis/)>>
 endobj
 20406 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 604.0869 203.31714 618.475]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1528)>>/F 4/StructParent 385/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1528)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 604.0869 203.31714 618.475]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1528)>>/F 4/StructParent 385/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1528)>>
 endobj
 20407 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 624.52496 164.71814 638.91296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DotCodec/)>>/F 4/StructParent 387/Contents(reference/python/linnet-graph/DotCodec/)>>
 endobj
 20408 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 624.52496 203.31714 638.91296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L513)>>/F 4/StructParent 388/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L513)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 624.52496 203.31714 638.91296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L513)>>/F 4/StructParent 388/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L513)>>
 endobj
 20409 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 583.0969 164.71814 597.48486]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DotEdgeData/)>>/F 4/StructParent 390/Contents(reference/python/linnet-graph/DotEdgeData/)>>
 endobj
 20410 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 583.0969 203.31714 597.48486]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L524)>>/F 4/StructParent 391/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L524)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 583.0969 203.31714 597.48486]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L524)>>/F 4/StructParent 391/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L524)>>
 endobj
 20411 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 406.5352 164.71814 420.9232]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DotHalfEdgeData/)>>/F 4/StructParent 393/Contents(reference/python/linnet-graph/DotHalfEdgeData/)>>
 endobj
 20412 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 406.5352 203.31714 420.9232]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L539)>>/F 4/StructParent 394/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L539)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 406.5352 203.31714 420.9232]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L539)>>/F 4/StructParent 394/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L539)>>
 endobj
 20413 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 366.78738 164.71814 381.17538]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DotVertexData/)>>/F 4/StructParent 396/Contents(reference/python/linnet-graph/DotVertexData/)>>
 endobj
 20414 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 366.78738 203.31714 381.17538]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L556)>>/F 4/StructParent 397/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L556)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 366.78738 203.31714 381.17538]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L556)>>/F 4/StructParent 397/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L556)>>
 endobj
 20415 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 214.48547 164.71814 228.87347]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DrawOptions/)>>/F 4/StructParent 403/Contents(reference/python/linnet-graph/DrawOptions/)>>
 endobj
 20416 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 214.48547 203.31714 228.87347]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L571)>>/F 4/StructParent 404/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L571)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 214.48547 203.31714 228.87347]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L571)>>/F 4/StructParent 404/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L571)>>
 endobj
 20417 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 344.26144 164.71814 358.64944]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DrawingSelectors/)>>/F 4/StructParent 406/Contents(reference/python/linnet-graph/DrawingSelectors/)>>
 endobj
 20418 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 344.26144 203.31714 358.64944]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L579)>>/F 4/StructParent 407/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L579)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 344.26144 203.31714 358.64944]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L579)>>/F 4/StructParent 407/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L579)>>
 endobj
 20419 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 466.91144 164.71814 481.29944]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/EdgeSignature/)>>/F 4/StructParent 409/Contents(reference/python/linnet-graph/EdgeSignature/)>>
 endobj
 20420 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 466.91144 203.31714 481.29944]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L587)>>/F 4/StructParent 410/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L587)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 466.91144 203.31714 481.29944]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L587)>>/F 4/StructParent 410/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L587)>>
 endobj
 20421 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 704.95074 164.71814 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/EdgeSpec/)>>/F 4/StructParent 412/Contents(reference/python/linnet-graph/EdgeSpec/)>>
 endobj
 20422 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 704.95074 203.31714 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L603)>>/F 4/StructParent 413/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L603)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 704.95074 203.31714 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L603)>>/F 4/StructParent 413/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L603)>>
 endobj
 20423 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 516.09314 164.71814 530.48114]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Flow/)>>/F 4/StructParent 414/Contents(reference/python/linnet-graph/Flow/)>>
 endobj
 20424 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 516.09314 203.31714 530.48114]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1542)>>/F 4/StructParent 415/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1542)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 516.09314 203.31714 530.48114]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1542)>>/F 4/StructParent 415/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1542)>>
 endobj
 20425 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 171.66388 164.71814 186.05188]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Fraction/)>>/F 4/StructParent 416/Contents(reference/python/linnet-graph/Fraction/)>>
 endobj
 20426 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 171.66388 203.31714 186.05188]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L619)>>/F 4/StructParent 417/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L619)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 171.66388 203.31714 186.05188]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L619)>>/F 4/StructParent 417/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L619)>>
 endobj
 20427 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 740.3247 164.71814 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/GlobalData/)>>/F 4/StructParent 421/Contents(reference/python/linnet-graph/GlobalData/)>>
 endobj
 20428 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 740.3247 203.31714 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L629)>>/F 4/StructParent 422/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L629)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 740.3247 203.31714 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L629)>>/F 4/StructParent 422/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L629)>>
 endobj
 20429 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 429.6132 164.71814 444.0012]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Graph/)>>/F 4/StructParent 443/Contents(reference/python/linnet-graph/Graph/)>>
 endobj
 20430 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 429.6132 203.31714 444.0012]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L657)>>/F 4/StructParent 444/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L657)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 429.6132 203.31714 444.0012]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L657)>>/F 4/StructParent 444/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L657)>>
 endobj
 20431 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 328.19733 164.71814 342.58533]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/GraphStyleOptions/)>>/F 4/StructParent 446/Contents(reference/python/linnet-graph/GraphStyleOptions/)>>
 endobj
 20432 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 328.19733 203.31714 342.58533]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L863)>>/F 4/StructParent 447/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L863)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 328.19733 203.31714 342.58533]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L863)>>/F 4/StructParent 447/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L863)>>
 endobj
 20433 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 624.52496 164.71814 638.91296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/HalfEdgeSpec/)>>/F 4/StructParent 449/Contents(reference/python/linnet-graph/HalfEdgeSpec/)>>
 endobj
 20434 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 624.52496 203.31714 638.91296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L871)>>/F 4/StructParent 450/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L871)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 624.52496 203.31714 638.91296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L871)>>/F 4/StructParent 450/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L871)>>
 endobj
 20435 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 511.6952 164.71814 526.0832]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/INHERIT-constant/)>>/F 4/StructParent 451/Contents(reference/python/linnet-graph/INHERIT-constant/)>>
 endobj
 20436 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 511.6952 203.31714 526.0832]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L258)>>/F 4/StructParent 452/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L258)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 511.6952 203.31714 526.0832]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L258)>>/F 4/StructParent 452/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L258)>>
 endobj
 20437 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 167.26593 164.71814 181.65393]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Inherit/)>>/F 4/StructParent 453/Contents(reference/python/linnet-graph/Inherit/)>>
 endobj
 20438 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 167.26593 203.31714 181.65393]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L885)>>/F 4/StructParent 454/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L885)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 167.26593 203.31714 181.65393]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L885)>>/F 4/StructParent 454/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L885)>>
 endobj
 20439 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 73.8739 164.71814 88.2619]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Insets/)>>/F 4/StructParent 456/Contents(reference/python/linnet-graph/Insets/)>>
 endobj
 20440 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 73.8739 203.31714 88.2619]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L894)>>/F 4/StructParent 457/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L894)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 73.8739 203.31714 88.2619]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L894)>>/F 4/StructParent 457/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L894)>>
 endobj
 20441 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 323.05963 164.71814 337.44763]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/LayoutFrame/)>>/F 4/StructParent 459/Contents(reference/python/linnet-graph/LayoutFrame/)>>
 endobj
 20442 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 323.05963 203.31714 337.44763]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L902)>>/F 4/StructParent 460/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L902)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 323.05963 203.31714 337.44763]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L902)>>/F 4/StructParent 460/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L902)>>
 endobj
 20443 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 641.5488 164.71814 655.9368]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/LayoutSettings/)>>/F 4/StructParent 479/Contents(reference/python/linnet-graph/LayoutSettings/)>>
 endobj
 20444 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 641.5488 203.31714 655.9368]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L920)>>/F 4/StructParent 480/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L920)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 641.5488 203.31714 655.9368]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L920)>>/F 4/StructParent 480/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L920)>>
 endobj
 20445 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 467.29712 164.71814 481.68512]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/LayoutStream/)>>/F 4/StructParent 484/Contents(reference/python/linnet-graph/LayoutStream/)>>
 endobj
 20446 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 467.29712 203.31714 481.68512]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L949)>>/F 4/StructParent 485/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L949)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 467.29712 203.31714 481.68512]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L949)>>/F 4/StructParent 485/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L949)>>
 endobj
 20447 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 125.95203 164.71814 140.34003]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Length/)>>/F 4/StructParent 487/Contents(reference/python/linnet-graph/Length/)>>
 endobj
 20448 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 125.95203 203.31714 140.34003]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L988)>>/F 4/StructParent 488/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L988)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 125.95203 203.31714 140.34003]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L988)>>/F 4/StructParent 488/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L988)>>
 endobj
 20449 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 606.17487 164.71814 620.56287]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Mark/)>>/F 4/StructParent 491/Contents(reference/python/linnet-graph/Mark/)>>
 endobj
 20450 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 606.17487 203.31714 620.56287]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1010)>>/F 4/StructParent 492/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1010)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 606.17487 203.31714 620.56287]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1010)>>/F 4/StructParent 492/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1010)>>
 endobj
 20451 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 150.56384 164.71814 164.95184]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/MathSymbol/)>>/F 4/StructParent 493/Contents(reference/python/linnet-graph/MathSymbol/)>>
 endobj
 20452 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 150.56384 203.31714 164.95184]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1022)>>/F 4/StructParent 494/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1022)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 150.56384 203.31714 164.95184]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1022)>>/F 4/StructParent 494/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1022)>>
 endobj
 20453 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 392.37338 164.71814 406.76138]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/NodeSpec/)>>/F 4/StructParent 496/Contents(reference/python/linnet-graph/NodeSpec/)>>
 endobj
 20454 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 392.37338 203.31714 406.76138]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1030)>>/F 4/StructParent 497/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1030)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 392.37338 203.31714 406.76138]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1030)>>/F 4/StructParent 497/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1030)>>
 endobj
 20455 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 163.7439 164.71814 178.1319]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/NodeStore/)>>/F 4/StructParent 498/Contents(reference/python/linnet-graph/NodeStore/)>>
 endobj
 20456 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 163.7439 203.31714 178.1319]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1550)>>/F 4/StructParent 499/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1550)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 163.7439 203.31714 178.1319]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1550)>>/F 4/StructParent 499/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1550)>>
 endobj
 20457 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 648.80884 164.71814 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Orientation/)>>/F 4/StructParent 501/Contents(reference/python/linnet-graph/Orientation/)>>
 endobj
 20458 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 648.80884 203.31714 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1564)>>/F 4/StructParent 502/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1564)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 648.80884 203.31714 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1564)>>/F 4/StructParent 502/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1564)>>
 endobj
 20459 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 607.279 164.71814 621.667]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/OrientedCut/)>>/F 4/StructParent 504/Contents(reference/python/linnet-graph/OrientedCut/)>>
 endobj
 20460 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 607.279 203.31714 621.667]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1045)>>/F 4/StructParent 505/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1045)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 607.279 203.31714 621.667]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1045)>>/F 4/StructParent 505/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1045)>>
 endobj
 20461 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 152.32379 164.71814 166.71179]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Anchor/)>>/F 4/StructParent 506/Contents(reference/python/linnet-graph/Anchor/)>>
 endobj
 20462 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 152.32379 203.31714 166.71179]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1573)>>/F 4/StructParent 507/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1573)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 152.32379 203.31714 166.71179]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1573)>>/F 4/StructParent 507/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1573)>>
 endobj
 20463 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 359.63324 164.71814 374.02124]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Compass/)>>/F 4/StructParent 509/Contents(reference/python/linnet-graph/Compass/)>>
 endobj
 20464 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 359.63324 203.31714 374.02124]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1588)>>/F 4/StructParent 510/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1588)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 359.63324 203.31714 374.02124]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1588)>>/F 4/StructParent 510/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1588)>>
 endobj
 20465 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 170.77563 164.71814 185.16364]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DanglingTangent/)>>/F 4/StructParent 511/Contents(reference/python/linnet-graph/DanglingTangent/)>>
 endobj
 20466 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 170.77563 203.31714 185.16364]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1604)>>/F 4/StructParent 512/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1604)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 170.77563 203.31714 185.16364]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1604)>>/F 4/StructParent 512/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1604)>>
 endobj
 20467 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 382.71124 164.71814 397.09924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/DashPattern/)>>/F 4/StructParent 514/Contents(reference/python/linnet-graph/DashPattern/)>>
 endobj
 20468 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 382.71124 203.31714 397.09924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1612)>>/F 4/StructParent 515/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1612)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 382.71124 203.31714 397.09924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1612)>>/F 4/StructParent 515/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1612)>>
 endobj
 20469 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 392.92545 164.71814 407.31345]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Edge/)>>/F 4/StructParent 517/Contents(reference/python/linnet-graph/Edge/)>>
 endobj
 20470 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 392.92545 203.31714 407.31345]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1070)>>/F 4/StructParent 518/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1070)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 392.92545 203.31714 407.31345]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1070)>>/F 4/StructParent 518/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1070)>>
 endobj
 20471 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 328.19733 164.71814 342.58533]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/EdgeDrawing/)>>/F 4/StructParent 524/Contents(reference/python/linnet-graph/EdgeDrawing/)>>
 endobj
 20472 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 328.19733 203.31714 342.58533]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1093)>>/F 4/StructParent 525/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1093)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 328.19733 203.31714 342.58533]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1093)>>/F 4/StructParent 525/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1093)>>
 endobj
 20473 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 534.76697 164.71814 549.155]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/EdgeLengthResolution/)>>/F 4/StructParent 527/Contents(reference/python/linnet-graph/EdgeLengthResolution/)>>
 endobj
 20474 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 534.76697 203.31714 549.155]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1628)>>/F 4/StructParent 528/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1628)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 534.76697 203.31714 549.155]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1628)>>/F 4/StructParent 528/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1628)>>
 endobj
 20475 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 661.43475 164.71814 675.82275]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/EdgeValue/)>>/F 4/StructParent 530/Contents(reference/python/linnet-graph/EdgeValue/)>>
 endobj
 20476 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 661.43475 203.31714 675.82275]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1153)>>/F 4/StructParent 531/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1153)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 661.43475 203.31714 675.82275]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1153)>>/F 4/StructParent 531/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1153)>>
 endobj
 20477 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 682.4248 164.71814 696.8128]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/HalfEdge/)>>/F 4/StructParent 533/Contents(reference/python/linnet-graph/HalfEdge/)>>
 endobj
 20478 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 682.4248 203.31714 696.8128]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1166)>>/F 4/StructParent 534/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1166)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 682.4248 203.31714 696.8128]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1166)>>/F 4/StructParent 534/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1166)>>
 endobj
 20479 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 269.74536 164.71814 284.13336]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/HalfEdgeDrawing/)>>/F 4/StructParent 538/Contents(reference/python/linnet-graph/HalfEdgeDrawing/)>>
 endobj
 20480 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 269.74536 203.31714 284.13336]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1189)>>/F 4/StructParent 539/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1189)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 269.74536 203.31714 284.13336]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1189)>>/F 4/StructParent 539/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1189)>>
 endobj
 20481 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 397.54337 164.71814 411.93137]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/HalfEdgeValue/)>>/F 4/StructParent 541/Contents(reference/python/linnet-graph/HalfEdgeValue/)>>
 endobj
 20482 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 397.54337 203.31714 411.93137]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1233)>>/F 4/StructParent 542/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1233)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 397.54337 203.31714 411.93137]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1233)>>/F 4/StructParent 542/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1233)>>
 endobj
 20483 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 132.6579 164.71814 147.0459]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/LabelLayout/)>>/F 4/StructParent 543/Contents(reference/python/linnet-graph/LabelLayout/)>>
 endobj
 20484 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 132.6579 203.31714 147.0459]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1644)>>/F 4/StructParent 544/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1644)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 132.6579 203.31714 147.0459]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1644)>>/F 4/StructParent 544/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1644)>>
 endobj
 20485 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 491.80307 164.71814 506.19107]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/LayoutAlgorithm/)>>/F 4/StructParent 546/Contents(reference/python/linnet-graph/LayoutAlgorithm/)>>
 endobj
 20486 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 491.80307 203.31714 506.19107]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1654)>>/F 4/StructParent 547/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1654)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 491.80307 203.31714 506.19107]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1654)>>/F 4/StructParent 547/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1654)>>
 endobj
 20487 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 302.94543 164.71814 317.33344]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/LayoutDirection/)>>/F 4/StructParent 548/Contents(reference/python/linnet-graph/LayoutDirection/)>>
 endobj
 20488 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 302.94543 203.31714 317.33344]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1666)>>/F 4/StructParent 549/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1666)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 302.94543 203.31714 317.33344]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1666)>>/F 4/StructParent 549/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1666)>>
 endobj
 20489 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 114.08783 164.71814 128.47583]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/LayoutNodes/)>>/F 4/StructParent 550/Contents(reference/python/linnet-graph/LayoutNodes/)>>
 endobj
 20490 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 114.08783 203.31714 128.47583]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1674)>>/F 4/StructParent 551/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1674)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 114.08783 203.31714 128.47583]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1674)>>/F 4/StructParent 551/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1674)>>
 endobj
 20491 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 626.6129 164.71814 641.00085]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/MarkDirection/)>>/F 4/StructParent 553/Contents(reference/python/linnet-graph/MarkDirection/)>>
 endobj
 20492 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 626.6129 203.31714 641.00085]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1682)>>/F 4/StructParent 554/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1682)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 626.6129 203.31714 641.00085]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1682)>>/F 4/StructParent 554/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1682)>>
 endobj
 20493 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 437.75525 164.71814 452.14325]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/MarkOrientation/)>>/F 4/StructParent 555/Contents(reference/python/linnet-graph/MarkOrientation/)>>
 endobj
 20494 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 437.75525 203.31714 452.14325]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1690)>>/F 4/StructParent 556/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1690)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 437.75525 203.31714 452.14325]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1690)>>/F 4/StructParent 556/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1690)>>
 endobj
 20495 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 210.88367 164.71814 225.27167]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/MarkPosition/)>>/F 4/StructParent 557/Contents(reference/python/linnet-graph/MarkPosition/)>>
 endobj
 20496 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 210.88367 203.31714 225.27167]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1698)>>/F 4/StructParent 558/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1698)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 210.88367 203.31714 225.27167]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1698)>>/F 4/StructParent 558/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1698)>>
 endobj
 20497 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 724.8367 164.71814 739.2247]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/MarkSymbol/)>>/F 4/StructParent 560/Contents(reference/python/linnet-graph/MarkSymbol/)>>
 endobj
 20498 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 724.8367 203.31714 739.2247]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1707)>>/F 4/StructParent 561/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1707)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 724.8367 203.31714 739.2247]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1707)>>/F 4/StructParent 561/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1707)>>
 endobj
 20499 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 148.80792 164.71814 163.19592]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Node/)>>/F 4/StructParent 562/Contents(reference/python/linnet-graph/Node/)>>
 endobj
 20500 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 148.80792 203.31714 163.19592]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1246)>>/F 4/StructParent 563/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1246)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 148.80792 203.31714 163.19592]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1246)>>/F 4/StructParent 563/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1246)>>
 endobj
 20501 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 406.5352 164.71814 420.9232]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/NodeDrawing/)>>/F 4/StructParent 568/Contents(reference/python/linnet-graph/NodeDrawing/)>>
 endobj
 20502 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 406.5352 203.31714 420.9232]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1265)>>/F 4/StructParent 569/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1265)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 406.5352 203.31714 420.9232]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1265)>>/F 4/StructParent 569/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1265)>>
 endobj
 20503 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 535.8691 164.71814 550.2571]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/NodeValue/)>>/F 4/StructParent 571/Contents(reference/python/linnet-graph/NodeValue/)>>
 endobj
 20504 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 535.8691 203.31714 550.2571]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1309)>>/F 4/StructParent 572/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1309)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 535.8691 203.31714 550.2571]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1309)>>/F 4/StructParent 572/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1309)>>
 endobj
 20505 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 232.9696 164.71814 247.3576]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Pattern/)>>/F 4/StructParent 573/Contents(reference/python/linnet-graph/Pattern/)>>
 endobj
 20506 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 232.9696 203.31714 247.3576]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1715)>>/F 4/StructParent 574/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1715)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 232.9696 203.31714 247.3576]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1715)>>/F 4/StructParent 574/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1715)>>
 endobj
 20507 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 724.8367 164.71814 739.2247]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Placement/)>>/F 4/StructParent 576/Contents(reference/python/linnet-graph/Placement/)>>
 endobj
 20508 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 724.8367 203.31714 739.2247]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1726)>>/F 4/StructParent 577/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1726)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 724.8367 203.31714 739.2247]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1726)>>/F 4/StructParent 577/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1726)>>
 endobj
 20509 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 421.93726 164.71814 436.32526]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/RankAlignment/)>>/F 4/StructParent 578/Contents(reference/python/linnet-graph/RankAlignment/)>>
 endobj
 20510 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 421.93726 203.31714 436.32526]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1734)>>/F 4/StructParent 579/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1734)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 421.93726 203.31714 436.32526]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1734)>>/F 4/StructParent 579/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1734)>>
 endobj
 20511 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 233.07965 164.71814 247.46765]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/RoutePoints/)>>/F 4/StructParent 580/Contents(reference/python/linnet-graph/RoutePoints/)>>
 endobj
 20512 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 233.07965 203.31714 247.46765]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1745)>>/F 4/StructParent 581/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1745)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 233.07965 203.31714 247.46765]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1745)>>/F 4/StructParent 581/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1745)>>
 endobj
 20513 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 648.80884 164.71814 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Routing/)>>/F 4/StructParent 583/Contents(reference/python/linnet-graph/Routing/)>>
 endobj
 20514 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 648.80884 203.31714 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1753)>>/F 4/StructParent 584/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1753)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 648.80884 203.31714 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1753)>>/F 4/StructParent 584/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1753)>>
 endobj
 20515 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 421.93726 164.71814 436.32526]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/StrokeCap/)>>/F 4/StructParent 585/Contents(reference/python/linnet-graph/StrokeCap/)>>
 endobj
 20516 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 421.93726 203.31714 436.32526]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1763)>>/F 4/StructParent 586/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1763)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 421.93726 203.31714 436.32526]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1763)>>/F 4/StructParent 586/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1763)>>
 endobj
 20517 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 195.06567 164.71814 209.45367]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/StrokeJoin/)>>/F 4/StructParent 587/Contents(reference/python/linnet-graph/StrokeJoin/)>>
 endobj
 20518 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 195.06567 203.31714 209.45367]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1772)>>/F 4/StructParent 588/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1772)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 195.06567 203.31714 209.45367]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1772)>>/F 4/StructParent 588/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1772)>>
 endobj
 20519 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 648.80884 164.71814 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/TextStyle/)>>/F 4/StructParent 590/Contents(reference/python/linnet-graph/TextStyle/)>>
 endobj
 20520 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 648.80884 203.31714 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1781)>>/F 4/StructParent 591/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1781)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 648.80884 203.31714 663.19684]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1781)>>/F 4/StructParent 591/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1781)>>
 endobj
 20521 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 188.57983 164.71814 202.96783]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Ratio/)>>/F 4/StructParent 592/Contents(reference/python/linnet-graph/Ratio/)>>
 endobj
 20522 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 188.57983 203.31714 202.96783]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1322)>>/F 4/StructParent 593/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1322)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 188.57983 203.31714 202.96783]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1322)>>/F 4/StructParent 593/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1322)>>
 endobj
 20523 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 477.96918 164.71814 492.35718]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/RelativeLength/)>>/F 4/StructParent 595/Contents(reference/python/linnet-graph/RelativeLength/)>>
 endobj
 20524 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 477.96918 203.31714 492.35718]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1334)>>/F 4/StructParent 596/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1334)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 477.96918 203.31714 492.35718]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1334)>>/F 4/StructParent 596/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1334)>>
 endobj
 20525 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 230.54962 164.71814 244.93762]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/RenderSettings/)>>/F 4/StructParent 599/Contents(reference/python/linnet-graph/RenderSettings/)>>
 endobj
 20526 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 230.54962 203.31714 244.93762]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1342)>>/F 4/StructParent 600/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1342)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 230.54962 203.31714 244.93762]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1342)>>/F 4/StructParent 600/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1342)>>
 endobj
 20527 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 210.11163 164.71814 224.49963]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Stroke/)>>/F 4/StructParent 602/Contents(reference/python/linnet-graph/Stroke/)>>
 endobj
 20528 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 210.11163 203.31714 224.49963]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1371)>>/F 4/StructParent 603/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1371)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 210.11163 203.31714 224.49963]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1371)>>/F 4/StructParent 603/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1371)>>
 endobj
 20529 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 548.275 164.71814 562.66296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/Subgraph/)>>/F 4/StructParent 610/Contents(reference/python/linnet-graph/Subgraph/)>>
 endobj
 20530 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 548.275 203.31714 562.66296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1379)>>/F 4/StructParent 611/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1379)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 548.275 203.31714 562.66296]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1379)>>/F 4/StructParent 611/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1379)>>
 endobj
 20531 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 583.0969 164.71814 597.48486]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/TextLabel/)>>/F 4/StructParent 613/Contents(reference/python/linnet-graph/TextLabel/)>>
 endobj
 20532 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 583.0969 203.31714 597.48486]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1442)>>/F 4/StructParent 614/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1442)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 583.0969 203.31714 597.48486]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1442)>>/F 4/StructParent 614/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1442)>>
 endobj
 20533 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 363.71356 164.71814 378.10156]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/TraversalTree/)>>/F 4/StructParent 616/Contents(reference/python/linnet-graph/TraversalTree/)>>
 endobj
 20534 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 363.71356 203.31714 378.10156]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1452)>>/F 4/StructParent 617/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1452)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 363.71356 203.31714 378.10156]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1452)>>/F 4/StructParent 617/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1452)>>
 endobj
 20535 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 704.95074 164.71814 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/TypstBind/)>>/F 4/StructParent 619/Contents(reference/python/linnet-graph/TypstBind/)>>
 endobj
 20536 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 704.95074 203.31714 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1481)>>/F 4/StructParent 620/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1481)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 704.95074 203.31714 719.33875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1481)>>/F 4/StructParent 620/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1481)>>
 endobj
 20537 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 534.2211 164.71814 548.60913]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/TypstCall/)>>/F 4/StructParent 621/Contents(reference/python/linnet-graph/TypstCall/)>>
 endobj
 20538 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 534.2211 203.31714 548.60913]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1489)>>/F 4/StructParent 622/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1489)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 534.2211 203.31714 548.60913]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1489)>>/F 4/StructParent 622/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1489)>>
 endobj
 20539 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 473.35126 164.71814 487.73926]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/TypstModule/)>>/F 4/StructParent 624/Contents(reference/python/linnet-graph/TypstModule/)>>
 endobj
 20540 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 473.35126 203.31714 487.73926]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1496)>>/F 4/StructParent 625/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1496)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 473.35126 203.31714 487.73926]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1496)>>/F 4/StructParent 625/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1496)>>
 endobj
 20541 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 647.0509 164.71814 661.43884]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/TypstRef/)>>/F 4/StructParent 627/Contents(reference/python/linnet-graph/TypstRef/)>>
 endobj
 20542 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 647.0509 203.31714 661.43884]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1510)>>/F 4/StructParent 628/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1510)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 647.0509 203.31714 661.43884]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1510)>>/F 4/StructParent 628/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1510)>>
 endobj
 20543 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 509.40924 164.71814 523.79724]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/build-function/)>>/F 4/StructParent 629/Contents(reference/python/linnet-graph/build-function/)>>
 endobj
 20544 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 509.40924 203.31714 523.79724]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1789)>>/F 4/StructParent 630/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1789)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 509.40924 203.31714 523.79724]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1789)>>/F 4/StructParent 630/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1789)>>
 endobj
 20545 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 309.7379 164.71814 324.12592]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/edge-function/)>>/F 4/StructParent 631/Contents(reference/python/linnet-graph/edge-function/)>>
 endobj
 20546 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 309.7379 203.31714 324.12592]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1794)>>/F 4/StructParent 632/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1794)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 309.7379 203.31714 324.12592]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1794)>>/F 4/StructParent 632/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1794)>>
 endobj
 20547 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 147.28442 164.71814 161.67242]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/node-function/)>>/F 4/StructParent 633/Contents(reference/python/linnet-graph/node-function/)>>
 endobj
 20548 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 147.28442 203.31714 161.67242]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1799)>>/F 4/StructParent 634/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1799)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 147.28442 203.31714 161.67242]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1799)>>/F 4/StructParent 634/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1799)>>
 endobj
 20549 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 682.6689 164.71814 697.0569]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/sink-function/)>>/F 4/StructParent 636/Contents(reference/python/linnet-graph/sink-function/)>>
 endobj
 20550 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 682.6689 203.31714 697.0569]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1804)>>/F 4/StructParent 637/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1804)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 682.6689 203.31714 697.0569]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1804)>>/F 4/StructParent 637/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1804)>>
 endobj
 20551 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 520.2154 164.71814 534.6034]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/linnet-graph/source-function/)>>/F 4/StructParent 638/Contents(reference/python/linnet-graph/source-function/)>>
 endobj
 20552 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 520.2154 203.31714 534.6034]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1809)>>/F 4/StructParent 639/Contents(https://github.com/alphal00p/gammaloop/blob/14c1399ace9442ba8d1c1773ebcc317fceba9bda/docs/api/python/linnet-graph.pyi#L1809)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 520.2154 203.31714 534.6034]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1809)>>/F 4/StructParent 639/Contents(https://github.com/alphal00p/gammaloop/blob/cece059f4b1e5221df9f17326c467058160a6b7b/docs/api/python/linnet-graph.pyi#L1809)>>
 endobj
 20553 0 obj
 [/ICCBased 23057 0 R]
@@ -73375,19 +73375,24 @@ xœíXKO1¾çW8@Šã±½¶Wâ¡ò8ĞÂ¡mNmz€¨©T‰¨üUÉ®wıÎ²!¢¹ÄÚÍzf¾ñgÏø~ù}7;>Ş^\_"rzz~
 endstream
 endobj
 23056 0 obj
-<</Length 3032/Filter/FlateDecode>>
+<</Length 3038/Filter/FlateDecode>>
 stream
-xœİİoÜÈÀßóWlâ´8=ä|#wy¸ä·è¡-ê·¦— .PàŒÖçÿÅ®>G¢8’f¯û¯½+‰#’ó#‡še®şöŸ_î¾ÿşêçøxPïßÿøñÃ‹ÿğ êğ^ApÍÁ;•3‡¯¿^}U‡¯¿Ôá·¯w/~¼9¨ÃÍıÕ­: s¸¹Î>¾Üüú÷ï>+¥~¸êôËg¥Ìéõ¡ù‹lû.5¯úøûñŸn^Ñ¥Ÿwï&Ç·WÓÍµúöèÅ«_şãæ/~ºyñ×?ıüáj¬Ô`,8EÎ-ªˆ‹Jènáôzq:…¸D!ÍQ·Ég÷ì‘íÍªîf]ª²öJıqÊÚãîFW~HÕÓŸ1K{v†i¥ÒÄ`í¹÷é]\¾õİİúÑÕî¦J¸ŸØO'IÛ©³÷ñ…û[è>Õ“+öüj#t¾ÊKHß½gïÆI·®PZ"=²wû÷Éqü°;ûSbãÎn:UHÿÚ¥.ß¢¥”ÒÊ²ÃšH?m»<ÏH˜gĞìœf#c§.²¬øÉ¤/ß:ˆ1F»[ï¥3¦^ï8‰Åz¥ÙåcEÆtR¶'Î†ÿÀÍş‹ÄÇw6a„•Ù¡í²µ`@TàıvNFù»Ë›óÍÕŸ~¹û×wÿ¼»œ‰
-ˆüÑJòª›Š'E¾jßí€k&SÆ®:sİòÀë_;Ÿ.ñqÙv¦RÌ:•HÖøü°hÇÈt€~•L:Ës¸›-ŠC-ªÄ/û§‹tµı3¬ğÏ¬èsñÏÏ=5š^MÎ6—Œ3%`T€ªØ ‚Kâ<‰ÅHì*¡Ÿl~~™sšXt)‹äTÍñcï¾Mó²>?KÍ²q>4çé­ßº@Ç€_{Z ­™9Ùâ¼0sGíÜ·…İ!3çVæÒ§–FhvšóÈˆ6‚¶ªTÇ’ç›¹PG€j•ĞŒç+}ÒÚ§‰kŸŞ¼>şx×ÿ|4Õß»şŸúäæb|Â_ÒyÔ\|*lÈ»š×ëdI•Ñ¼^s§¿áF˜Œæİø£^°¹¦•õàŒœ’h eõ_QÓJãdfX?ÿ2òóÆƒÖ8÷ğy—ÎVdÓõù$æLÓä~™hf‹œ!éì È®âÓY=J„`C€¶z€^`\NdnöZö½Fº¨ì¹gûÚ€­Æ5†µ°´˜ Œ`‚C½[í­
-NîÛ.z…ÌsRĞ„5#ÈÂ°‹6	`N|Ö»óÔ„4‚ÓAû*ZùA=ú¤=8çÖÈÎé£›·ıœGÎsZÂL<ıœO|¯¹BKé¾n6É}ºL«sÉ!1¯:h£Á‘ßï™'-¼_	ëdG¼¯p‘”yîzØ\öV°8·2&PwëŒˆY'£oQ¹9Rîo#Œl«È6ÆVÑ„¤y €­‘-ke78ÆÙVG±6j—lÂÍcF¨½Ú¯Ì[´ğÌÆ¡¨6[4
-lÉ‰<g¶…ÎyĞÀ  D¥ôn5oBˆfV”Ñ€µ´f“Ïèy!BP†ÈWÑŠ Í@<(¯ÖÈşvğ89æËä\şó6EN#sT ¾´öÒ¯ÙQ{ùŒIÏ£—Aşøp¤Œ1Ö„Ò­b4Õ±–±–¹ª–½½Ú—=C°S|5P¡·»U¸	Y†©Ä:ïôšìÎzüúìÇ  Õ: fæ!…”!¥P;u³Ÿt}–¬â`|	Â:Şô£pÜcæä¤Öé§Ï.–Ï}˜l	8p×m²vĞ/û”á"‘NJ›¯	šyÔ6ŞòÁ¸2-£ÓÁ€SõŸÊZ9‘O…Î!46T°â< ¢3£»5º¤óhˆ>€³~Å sùh‚Pe«¡	 L…ĞkŒ…ZyŠ°4M³óp«kN­Ñ–MüeÖXáQ¢õ
-«W×-	¬É‰ÌÖ1ÛG&³N"Zk·ç–ÓRª¶S› c”ª•j5%ÌŸ×ãÅÎã
-†duU#àÅ2Ğ(àÙÏ&?«–êØyŒÒ:€¦Hû8‡Ÿ àÇZºzaİF?9‘O‰Ÿ>Ä¤¥°ùş?Ÿ5YÙ‚
-»¿	X[¹EV­AA9,
-cbVtä@¥©ŠVZ¹y!M ]X#ûÿèñ3†J˜°Œ!'ìü°Á˜ê5xçåD†&›øGöF¡çB0´¶ìÕú6‰‹ŸR#d—eB,vQØhPC7‰¼6jåÛçMÂ}Î#&£-RÙ¬_¾1aO?lõª¸×hr"4/¥®Û1Ëk@Çcj¿S›Ğá™… ®@9„Æ;©^A/6¼T/SÉs¬æø ì%(šë^¢€¤#Ã«_B	xÉ‰ÌL„Û…¯µIxY}Î²åJÕœjÜD—@R5§P«ÒâH®æ-Us*(FÀK0R5§L%gQÍI¯>ÒTôäÑZóşëi±'õù5«¯0kÚ+@ô–Ê²L­ ìğ61 ùàtml	[¼ó2[UÒ¢–Ó¢İšÜF®¸œëub•UÑŒ€®ˆBfTª”ç˜ER£²¿L™(ìá6A·:ªL™(lâÎË”ßÅ’“e~?æÎ¤¯Æê£ƒY!#Ú­¼M`‰NH‰JuYB/äDUT#‘%IQ¹RQÕ82;·ŠT8½—‘‚JØ»m\«¨:SP	»·óBÏ*¨H¢Ê^õmû’™ÒV
-µY€TFâJå\Ae%°ªåéwg«DÕ<jik€H—B¢’°õÚXˆæ¨$l¾Îİà0ÉÚ(ÎM«O‘ŒÇ¬el}°û¹O\3¯AÛ¸j¹uQz„_E?¢Û~m!øã†ªWZ}‹©Í™’½9³‹JÛ£›ÚÎ›şÇ´ˆdø’Ã¬4½¡¤ÖÒEÓ“¿vJN`f “+iæØ÷|HÇ ¹€ğhËÜnx%íYo8QÓ¬Ÿ_îáuÜÿM¾8\“oÁÆShÎŞõÎ˜"õÆ0Ç=2:Ô)Lë‡Á¾Y¡OSúÔ!ãD’•¥Í»¾1öHÛ#Jõ_{¤Uô#Å’¶HTõÌ'Ş#$m’(›øm˜m!Úúµ:dš<´É
-=Úl‰"L{‰áûĞ»U¼/L[‡QQ¾Pã…|á>ôßŒ®¢‘/^øntU_,ãKõˆ8¸t10‚…X`Á,¹„:z°î*‚L‰\y¡g@®ò%ƒÔÉyü†¢wÚí·É6Ô1í'†t¥ÔD…¨cS€*©G"×Â@ëÖF‰ÓîB› ‘¬¶…dpÄt~p4 „R ÓúaÀQVèà(WòÌ,õÍÛ­ñ°‘:ç• 6LK‰kèG¢Ó.bX·UuÍ§ÆÓœbX·•Í|7L·„7.€®>n˜v	n²BÏ7{+Ä’0ı•û÷|Ğ¸ßÛHÄô]¾PWj›R1k,KÇo—Y[G?"‰˜ÚšlX%ı9‘(.·ë,c‚ "¦•Â ¢ÓÈG(W3½e…ˆŠŸIíµI"Ò^«l#Ó©aD¤B#‰éá0"RıHDbZ5ŒˆTÓ}ŸšHLcˆHEpˆ$lÊĞFÂG(i3í"e…‘Æ¼%›F¡½[¿ÛØÂ5UèëÙ¥ê.dÓna¨gWÑÄ¶±BWÏ®êˆOÍ¦ƒF„ £¢Ây.À…é™0À…,8z„ª3Ó4a€KVèYÀeı–ÉäÜ—nø`0ì×şFô0‹T`ŒC_lŒRô0Kí jWàœ«ÉÃÔÂAt¦²“>5x¼Ô<®Œx˜
-xmèëƒ‡i¢0€'+ôÀ“ëW‰LÓ†a“×nÅncŠ—v —ê¹)Lû…áÿc¨¢	*L›…c2å=­’~nTùœİ8?â›í gÚJå”>>,BLÂµÿµíx
+xœİßo·ÇßıWœ-·ˆxÄşF?Äáœ z«ûUZEÿ?Š»ıÉİÙáî’²N}Èu·»Ãıùáp–7¹úÛ~½}óæê§w~Poßşğşİ³ÿğ êğ^ApÍÁ;•3‡¯¿]}U‡¯¿Ôá÷¯·Ï~¸>¨ÃõİÕ: s¸¾Î>¾]ÿö÷ï>+¥¾¿êôÏJ™Óû}óÙöSjŞõñßÇÿtó.ı¾ûœ09¾½šn®­Ğ·G/^ıò×yöãõ³_ıøÓ»«±(È`,8EÎ-Ê€ÄEº[8½_\†N—Òu“|wÇÙŞ¬ênÖ¥’µWêë$k»]ù>•§?cÜ–öìÓZ¥‰ÃÚsïÒ»¸|í»»õ£«İNE¸›øO'IÛÉÙ÷ñ…û[è¾Õ“+öüj't}•·~zÇŞ“n]¡T"=òwûwÉq|³;ÿSâãÎo:¤ïÎR—¯QRJieÙfM¤ß¶]g$Œ3@hv³‘³Ó.²,üäÒ—¯Ä£‹İ­w¥s¦^ßqõ¢Ùåc!c:(ÛgÍ¿çFÿEÒÇw6a„•Ù¡í²µà@TàıvNZù‡ËëóÍÕ_½ı×wÿ¼½œ™
+ˆüÓJê;-T7OB¾h?í€k&CÆ®uæ.ºá×¿w$>]âı²3ìLRÌ:I$o|¾_t‡cl:@¿Ê&„å1ÜÏEƒ£%ñËıÓE:„Úı3¬èŸYÓçÒ??ß÷Ôhx19Ûdºdœ‰€Qªb]çA,F‚`WÍôÉæõË„˜ÓÀ¢Yì$¦j÷î›4.ëã³Ô-ÇCsŞ
+ñ­tœğk¤5ã"g[fŞQ»îÛN…İ!³Î­Ì¥O=;¡Ùa"t|œÏŒh#h«J5–z¾™u¨VÍôü™3mNê¾9¾üéøòêøòa$¿NÖqoúø&N¾ÖıÙÃu†¯› ëcâ§qk>Œ>é¢³Q»~_ª;,YB}·÷ôÉ…àd+Œ#ëÁ9Ñ@Ëz_ÙÒµ'/Ãvì/£İt™5½yø¾‹ gK°é‚|2ÉLãâ~]hf«š!ÊìˆÇ.ÛÓa<Š…„˜àC€¶ú¤^€ZÎdnÜõ*û^‘nöÜ³}oHVãÃâ×	ªfÖE0Á¡Ş-{+Á©û¶«\¡ó`ƒ”4aMr^è0¡mŸîÂw‹Fp:h_E•ïÛóY´çÜÛÙÙ`‚¢	š¾$„™¬pú1Ÿô½æ
+-íûDÙ$ØéB«®KÁ Ä<Í G~Ï<©ğv$,Œyğ¾z„EF`PÎä¹3èer`sÙÁãÜR˜@"Ü­ÿ&³0FŞ¢rw¤0ÅFİßFhÙ|®"C@Ú[E	IóI‚L r´Æ¶¬ÊnpŒ£­bm$Ô®Ñ„šÏ9= öj¿˜¶há!C:Pm¶hØ’3yÎl2›óIƒ‚•Ò»eŞ„Í,!£kiM&ÑóI†A"_Eš:yP^­±ıíàqê˜Ï“ÜsñÏë9ÍQFøãü µ—~Éf„ÚÛ¸ÈGLz>{ôàOCÊ#`MÈÕÚ FSkakY“«’×ÛÓ{Ù3¯1ÙVz»[ÂMÈ2LêÕx§×´`wÔã×G?¨ÖĞH ˜™O)¤ØpœR
+Õ©ı¤ë³dãLÖñ¦oE’ÑcOº`;ıôaÅòù£/“= îºM”À6úy2\$¶ÓAÙåÏ¼àäù¬m¼åƒqe[F§1:ƒ§ê?†µ:s&ÃÔØL¤‚ç :1Ú¸[Ñm$Ï†è8ëW4à!—&Y¶ÒH e2|ˆ€ş˜c,Tå1"ÀÒ0ÍÎ§[}\sj¶là/³Æ
+Ï­W@X=»nI`MÎd6Ù>2™¸u2£µ~Ûxà9-…j;eÜk¤P­TÕ”0ŸÖãÅÎçÈêª#àÅ2Ğ(àÛO&>«êØù¥u M‘öwâ~‚€k!èê‰uüäL>&~ú)&M…Í7üùüTã˜•]p€!¨°[øMÀrÜÊ-B°jM
+ÒaQh³¢#Ú(MUThåæSiíÂÛÿG÷œ‘0TÂ„e9aç‡5ÆTÏÁ;'`(gò,04Ùµ?z°7šz„í6Î[öª¾Aââ§Ô	Ùe™0»(l4¨¡@"¯„…ª|û¸I¸Ïù¤‰Àh‹T6ê—Aã…ŸHØãÓ[=+îµ šœÉ‡Ísé„‚ï˜å5 ã1´ß©ã&txfaã(‡+PF!€ñNJ‡WĞEÂ†—Òáe’<ÅlÂ^‚¢±.à%
+xA:2¼ú$”€—œÉÌ@¸Yø›„—Õç,{. ”ÍÙ)ã&º’²9…ªJ‹#9›´”Í© Œ€—`¤lN™$g‘ÍI¯>mÒÔôäÑZóùËi²'íókV_a>¯i¯ Ñ[*CÈ2µ‚°ÃÛÄ äƒÓµ±%lñÎÛ| nU	‹BX‹v+¹\q9.*Öu`•UQF@WD!2*å)†F‘„Ğ¨lÄ/S&
+{¸MĞÇ­€*S&
+›¸ó6eÇwsÉÉ3sgRHcõÑ‚Ã¬íoX¢B¢R-KÈâ…˜¨Š4Y‚•‹ò„²Æ‘Ù¹­ÈP¤Âá½ŒTÂŞmã"XEÕ™‚JØ½7z>PAEUöÊ·íGfJKX)T³ +¨ŒÄ•â\Ae%°Êòø»³¿U ƒj>kik€H—B¢’°õÚXˆæ¨$l¾ÎİĞa’µQ1šVŸ"9YËØ.ú`÷¹O\õ¯AÛ¸ª¹uQz„_E	QÈm¿¶üqCÕWšıŠ©™’½9³‹JÛ£›ÜÎ«şešD2|Êa–GšŞPRújé¢éÉ_?%'°@Ó€ÉÎ•4rìÒVˆı%¥. <Ú2F'·»¼ö¬7œÈ4+àÂ§{xç¿Ê'§‘«
+â-Øxšš³w½sN‘jc˜ãêÏ)Lé‡Á¿Y£7§ô¡C¦I^–6Gì|ãÜ#m(Õ¿tî‘6HTÑGš{HÚ"Qµg>ò	$i“DÙÀhÃ”xhƒÑÖÏÕ!Säa MÖèĞfË,Â”—~½[âm|aÊ:Œ’ò…Šò…+øĞÿ2ºŠ>"_¼ğÛèª}±Œ/ÕgÄ¡ûW@³#8PˆÌ’KØ¡£ë #È”èÉ•7zä*_2H¥û˜Çoè!z§İ~ŸlCS~bWJ]Tˆ:¦0Ù H¡’<é¸
+Î Z·Æø
+¤˜rÚˆdµ-$ƒ€#¦òÃ€£ ı¤™Ò²FÏ G¹”‡äf©nŞnÅ7ÂFªœWê€BØ0%%F ¬¡D¦\Ä°n«Ú57LqŠaİV6òÜ0ÕÜ¸ >¸ú¸aÊ%¸É=ÜìÍK=€©¯tÜ¿çƒÆıÎØF"¦îÂğƒºRß”’ˆYcY:şºÌÚ:úˆ$brk6@°a•õ§D¢¸\®³Œ	ˆ˜R
+ˆN;" ]ÍÔR@”5z *~~$•×&‰H{½²HL¥†‘
+TH$¦†ÃˆH5ô‘ˆÄ”j©f÷}l"1…!"ÁA"’°)C
+ ¥Í”Wˆ”5zD?ğ–|…|ön}·±…+ªĞç³Kå.dSnaÈgWÑGb[X¡ËgWíˆÍ¦ŒƒF„ £¢Âq.À…©™0À…,8z€¬3S4a€KÖèYÀeı–ÉåÜnø`0ìW#z˜Å*0Æ¡/vF)z˜¥vµ+èœ«ÉÃäÂAt¦r'}lğx©x\ğ05ğ ËĞ×SDa OÖè9€'W¯™¢Ã&¯İÂncŠ—v —ê\È¦üÂğÿc¨¢¦ÌÂ1˜òVY?7ª|ÎnGœñÍvĞ3e%Œò@JO!&áÚÿ ë6t’
 endstream
 endobj
 23057 0 obj
@@ -73408,12 +73413,12 @@ F§ëMkŠIˆ¹‘RŸB|êê&Ø¥n‚à¤‹¸º(¸H¹rëTÅ³üË9ğ`ùÕ¨a”&åÊº»ãî:Ùl
 endstream
 endobj
 23059 0 obj
-<</Title(Linnet)/Creator(Typst 0.15.1)/ModDate(D:20261203080205Z)/CreationDate(D:20261203080205Z)>>
+<</Title(Linnet)/Creator(Typst 0.15.1)/ModDate(D:20261204171747Z)/CreationDate(D:20261204171747Z)>>
 endobj
 23060 0 obj
 <</Length 1082/Type/Metadata/Subtype/XML>>
 stream
-<?xpacket begin="ï»¿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="xmp-writer"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"  xmlns:xmp="http://ns.adobe.com/xap/1.0/"  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"  xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/"  xmlns:pdf="http://ns.adobe.com/pdf/1.3/" ><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Linnet</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>Typst 0.15.1</xmp:CreatorTool><dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language><xmp:ModifyDate>2026-12-03T08:02:05+00:00</xmp:ModifyDate><xmp:CreateDate>2026-12-03T08:02:05+00:00</xmp:CreateDate><xmpTPg:NPages>247</xmpTPg:NPages><dc:format>application/pdf</dc:format><xmpMM:InstanceID>iueqcuf9D9s/S8I/HSg3oQ==</xmpMM:InstanceID><xmpMM:DocumentID>iueqcuf9D9s/S8I/HSg3oQ==</xmpMM:DocumentID><xmpMM:RenditionClass>proof</xmpMM:RenditionClass><pdf:PDFVersion>1.7</pdf:PDFVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>
+<?xpacket begin="ï»¿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="xmp-writer"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"  xmlns:xmp="http://ns.adobe.com/xap/1.0/"  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"  xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/"  xmlns:pdf="http://ns.adobe.com/pdf/1.3/" ><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Linnet</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>Typst 0.15.1</xmp:CreatorTool><dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language><xmp:ModifyDate>2026-12-04T17:17:47+00:00</xmp:ModifyDate><xmp:CreateDate>2026-12-04T17:17:47+00:00</xmp:CreateDate><xmpTPg:NPages>247</xmpTPg:NPages><dc:format>application/pdf</dc:format><xmpMM:InstanceID>K1TEmmBEWQEzqs5rMlJF8g==</xmpMM:InstanceID><xmpMM:DocumentID>K1TEmmBEWQEzqs5rMlJF8g==</xmpMM:DocumentID><xmpMM:RenditionClass>proof</xmpMM:RenditionClass><pdf:PDFVersion>1.7</pdf:PDFVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>
 endstream
 endobj
 23061 0 obj
@@ -96478,13 +96483,13 @@ xref
 0003373011 00000 n
 0003375159 00000 n
 0003376281 00000 n
-0003379386 00000 n
-0003379795 00000 n
-0003380140 00000 n
-0003380259 00000 n
-0003381421 00000 n
+0003379392 00000 n
+0003379801 00000 n
+0003380146 00000 n
+0003380265 00000 n
+0003381427 00000 n
 trailer
-<</Size 23062/Root 23061 0 R/Info 23059 0 R/ID[(iueqcuf9D9s/S8I/HSg3oQ==)(iueqcuf9D9s/S8I/HSg3oQ==)]>>
+<</Size 23062/Root 23061 0 R/Info 23059 0 R/ID[(K1TEmmBEWQEzqs5rMlJF8g==)(K1TEmmBEWQEzqs5rMlJF8g==)]>>
 startxref
-3381712
+3381718
 %%EOF
