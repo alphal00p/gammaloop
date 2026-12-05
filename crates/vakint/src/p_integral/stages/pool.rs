@@ -64,16 +64,39 @@ pub struct PoolCapability {
     /// every other failure fails the call. No unreported route.
     pub reported: bool,
     /// The in-call memory bound (a `VakintSettings` field mapped to
-    /// RustRed's chunked joint call) is available. `false` in version 1.
+    /// RustRed's chunked joint call) is available: `false` until the pin with chunk1.
     pub chunked: bool,
+    /// Version 2: the route (B) files this vakint writes and reads (round 1
+    /// writes the contribution and its index, round 2 consumes the runner's
+    /// result and statistics; `FORMAT.md` section 9).
+    pub pbatch: Option<PBatchSchemas>,
 }
 
-/// The pool capability of this vakint: version 1 (gate 1).
+/// The schema strings of route (B) ([`PoolCapability::pbatch`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PBatchSchemas {
+    pub contribution: &'static str,
+    pub result: &'static str,
+    pub error: &'static str,
+    pub stats: &'static str,
+    pub index: &'static str,
+}
+
+/// The pool capability of this vakint: version 2 (route (B), gate 2); the
+/// in-call memory bound (`chunked`) comes with chunk1.
 pub const POOL_CAPABILITY: PoolCapability = PoolCapability {
-    version: 1,
+    version: 2,
     per_input: true,
     reported: true,
     chunked: false,
+    pbatch: Some(PBatchSchemas {
+        contribution: rustred::propagator::batch::P_BATCH_CONTRIBUTION_SCHEMA,
+        result: rustred::propagator::batch::P_BATCH_RESULT_SCHEMA,
+        error: rustred::propagator::batch::P_BATCH_ERROR_SCHEMA,
+        stats: rustred::propagator::batch::P_BATCH_STATS_SCHEMA,
+        index: super::pbatch::PBATCH_INDEX_SCHEMA,
+    }),
 };
 
 // ---------------------------------------------------------------- V1: the pool
@@ -456,8 +479,9 @@ pub struct PoolCall {
     pub presentations: Vec<u32>,
     /// Result k answers `rhs[k]`.
     pub rhs: Vec<PoolSlot>,
-    /// Distinct keys of the call (RustRed's count of the joint recording;
-    /// the input pairs of a single request).
+    /// Distinct keys of the call: RustRed's count of the joint recording
+    /// (after its merge) for a joint call that replays, otherwise the
+    /// distinct `(presentation, powers)` keys of the call's inputs.
     pub union_keys: usize,
     pub input_pairs: usize,
     pub route: PoolRoute,
@@ -472,8 +496,10 @@ pub struct PoolCall {
     /// RustRed's joint recording and per-input guard pass (wall seconds).
     pub walk_seconds: f64,
     pub guard_seconds: f64,
-    /// `PReduction.statistics` of the joint run (copied into every result
-    /// by RustRed, recorded once here).
+    /// `PReduction.statistics` of the joint run (RustRed copies them into
+    /// every result; they are recorded once here, and the request records of
+    /// the call's right-hand sides carry none, so that sums do not count them
+    /// K times).
     pub rule_applications: usize,
     pub peak_frontier_keys: usize,
     pub terminal_keys: usize,
@@ -523,8 +549,9 @@ pub struct PoolReport {
     /// members.
     pub pool_id: String,
     pub calls: Vec<PoolCall>,
-    /// The census counts of the whole call (equal to the sum of the
-    /// members' shares; for information).
+    /// The census counts of the whole call (for information). Equal to the
+    /// sum of the members' shares when every member is `Reduced`; the own
+    /// phase of a `Campaign` member is counted here and in no share.
     pub census: BTreeMap<String, u64>,
     pub resources: ResourceRecord,
 }
@@ -1091,13 +1118,22 @@ fn run_call(
     // The inputs of every right-hand side and their digests, before the call.
     let mut inputs = Vec::with_capacity(rhs.len());
     let mut digests = Vec::with_capacity(rhs.len());
+    let mut distinct = BTreeSet::new();
     for &index in rhs {
         let off = engine
             .off_inputs(state(index), slots[index].off.slot)
             .map_err(|error| member_error(index, error))?;
         digests.push(rustred::propagator::library::p_inputs_digest(&off));
+        distinct.extend(
+            off.iter()
+                .map(|(presentation, key, _)| (presentation.0, key.powers().to_vec())),
+        );
         inputs.push(off);
     }
+    // Distinct keys of the call (RustRed's own count replaces it for a
+    // joint call that replays).
+    record.union_keys = distinct.len();
+    drop(distinct);
     let probe = ResourceProbe::start();
     let sampler = AnonSampler::start();
     // One right-hand side alone: the request of `reduce`, also after a
@@ -1143,7 +1179,8 @@ fn run_call(
                     .sum::<f64>()
                     + replay.walk_seconds
                     + replay.guard_seconds;
-                for (position, result) in replay.results.into_iter().enumerate() {
+                // Every echo is checked before anything is counted.
+                for (position, result) in replay.results.iter().enumerate() {
                     if result.channel != position || result.inputs_digest != digests[position] {
                         return Err(call_error(echo_error(format!(
                             "result {position} echoes channel {} with inputs digest {}, expected {}",
@@ -1158,14 +1195,30 @@ fn run_call(
                             result.reduction.dimension
                         ))));
                     }
+                }
+                for (position, mut result) in replay.results.into_iter().enumerate() {
                     if position == 0 {
                         let statistics = &result.reduction.statistics;
                         record.rule_applications = statistics.work.rule_applications();
                         record.peak_frontier_keys = statistics.progress.peak_frontier_keys;
                         record.terminal_keys = statistics.progress.terminal_keys;
                     }
-                    let member = slots[rhs[position]].member;
-                    window(&mut census[member], || route_census::route(Site::PoolJoint));
+                    let index = rhs[position];
+                    let member = slots[index].member;
+                    // RustRed copies the joint run's statistics into every
+                    // result: they are the call's (recorded above), not each
+                    // request's. Keys outside the certified sets (kept by the
+                    // shared-guard mode) are counted as a request counts its
+                    // own, per right-hand side.
+                    result.reduction.statistics = Default::default();
+                    window(&mut census[member], || {
+                        route_census::route(Site::PoolJoint);
+                        engine.note_outside(
+                            &result.reduction,
+                            &engine.integrals(state(index), slots[index].off.slot),
+                        )
+                    })
+                    .map_err(|error| member_error(index, error))?;
                     let share = if total > 0.0 {
                         result.replay_seconds
                             + (replay.walk_seconds + replay.guard_seconds) / rhs.len() as f64
@@ -1223,9 +1276,6 @@ fn run_call(
     let resources = probe.finish();
     record.seconds = resources.wall_seconds;
     record.cpu_seconds = resources.process_cpu_seconds;
-    if record.union_keys == 0 {
-        record.union_keys = record.input_pairs;
-    }
     let guards = match (&route, pool.guards) {
         (PoolRoute::Joint, PoolGuards::Shared) => PoolRhsGuards::Shared,
         _ => PoolRhsGuards::Own,
@@ -1261,22 +1311,30 @@ mod tests {
     use super::*;
     use crate::p_integral::route_census::SITES;
 
-    /// CAP v1 as frozen in to-beta/POOLED-KEYS-CAP-20261204.md.
+    /// CAP v2 (`FORMAT.md` 9.6): v1's fields as frozen in
+    /// to-beta/POOLED-KEYS-CAP-20261204.md, version 2 and the route (B)
+    /// schema strings.
     #[test]
-    fn the_pool_capability_is_version_one_as_frozen() {
+    fn the_pool_capability_is_version_two_with_the_route_b_schemas() {
         assert_eq!(
             POOL_CAPABILITY,
             PoolCapability {
-                version: 1,
+                version: 2,
                 per_input: true,
                 reported: true,
                 chunked: false,
+                pbatch: Some(PBatchSchemas {
+                    contribution: "rustred.p-batch-contribution.v1",
+                    result: "rustred.p-batch-result.v1",
+                    error: "rustred.p-batch-error.v1",
+                    stats: "rustred.p-batch-stats.v1",
+                    index: "vakint.p-batch-index.v1",
+                }),
             }
         );
-        assert_eq!(
-            format!("{POOL_CAPABILITY:?}"),
-            "PoolCapability { version: 1, per_input: true, reported: true, chunked: false }"
-        );
+        assert!(format!("{POOL_CAPABILITY:?}").starts_with(
+            "PoolCapability { version: 2, per_input: true, reported: true, chunked: false, pbatch: Some("
+        ));
     }
 
     /// KEYS as frozen in to-beta/POOLED-KEYS-CAP-20261204.md: every key of

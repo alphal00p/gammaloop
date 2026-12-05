@@ -5801,7 +5801,7 @@ mod pbatch_tests;
 
 mod pool;
 pub use pool::{
-    JointDecline, POOL_CAPABILITY, PlannedPoolCall, PoolCall, PoolCapability, PoolError, PoolGuards,
+    JointDecline, PBatchSchemas, POOL_CAPABILITY, PlannedPoolCall, PoolCall, PoolCapability, PoolError, PoolGuards,
     PoolMember, PoolMemoryModel, PoolPlan,
     PoolOptions, PoolOutcome, PoolReport, PoolRhsGuards, PoolRoute, PoolShare, PoolShareRhs,
     PoolSlot, PooledReduce, plan_pool, reduce_pool,

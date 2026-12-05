@@ -473,7 +473,7 @@ impl<'h> PoolEngine<'h> {
             Some(JointFault::Error) => {
                 return Err(PError::Unsupported("an injected engine error".into()));
             }
-            Some(JointFault::SwapResults) | None => {}
+            Some(JointFault::SwapResults | JointFault::CorruptDigest) | None => {}
         }
         let _math = MathSpan::new();
         #[allow(unused_mut)]
@@ -488,6 +488,13 @@ impl<'h> PoolEngine<'h> {
             && replay.results.len() >= 2
         {
             replay.results.swap(0, 1);
+        }
+        #[cfg(test)]
+        if FAULT.with(std::cell::Cell::get) == Some(JointFault::CorruptDigest)
+            && let Ok(PChannelOutcome::Replayed(replay)) = &mut outcome
+            && let Some(last) = replay.results.last_mut()
+        {
+            last.inputs_digest.0[0] ^= 1;
         }
         if let Ok(PChannelOutcome::Replayed(replay)) = &outcome
             && let Some(first) = replay.results.first()
@@ -625,6 +632,9 @@ pub(crate) enum JointFault {
     Error,
     /// The call is made and its first two results are swapped.
     SwapResults,
+    /// The call is made and the LAST result's inputs digest is changed
+    /// (its position echo stays right).
+    CorruptDigest,
 }
 
 #[cfg(test)]

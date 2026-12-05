@@ -1273,11 +1273,29 @@ impl Deferred {
             .into_iter()
             .zip(off)
             .map(|(others, off)| {
+                #[cfg(test)]
+                if off.is_some() && !others.is_empty() {
+                    OFF_FIRST_MERGES.with(|count| count.set(count.get() + 1));
+                }
                 let reductions = off.into_iter().chain(others).collect();
                 Ok(merge(context, reductions, limits)?)
             })
             .collect()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: channels whose Off result [`Deferred::finish`] merged FIRST
+    /// before other parts of the channel (the order that matters).
+    static OFF_FIRST_MERGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: the channels with an Off result merged before other parts since
+/// the last call (reset).
+#[cfg(test)]
+pub(crate) fn take_off_first_merges() -> usize {
+    OFF_FIRST_MERGES.with(|count| count.replace(0))
 }
 
 /// The keys `indices` of channel `index` on `presentation` (in the order of

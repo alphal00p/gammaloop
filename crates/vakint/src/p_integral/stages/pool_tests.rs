@@ -642,7 +642,10 @@ fn one_member_with_a_node_map_equals_reduce_byte_for_byte() {
         (nodes[1], RustRedPSweepPolicy::WhenRefused),
     ]);
     let capture = bucket(&mapped, 3);
+    crate::rustred_evaluation::p_sweep::take_off_first_merges();
     let result = run(&mapped, &[("mapped", &capture)], pooled()).unwrap();
+    let merged = crate::rustred_evaluation::p_sweep::take_off_first_merges();
+    assert!(merged > 0, "no channel merged an Off result before swept parts");
     eprintln!(
         "VKPOOL1 node map: calls {:?}",
         result
@@ -750,4 +753,47 @@ fn plan_pool_gives_the_calls_of_reduce_pool() {
             );
         }
     }
+}
+
+/// The echo: a joint result whose inputs digest alone is wrong (its
+/// position right) fails the call before any `route:vakint_p_pool` is
+/// counted.
+#[test]
+fn a_wrong_inputs_digest_alone_fails_the_echo_before_any_count() {
+    let settings = settings();
+    let capture = bucket(&settings, 1);
+    route_census::take();
+    let outcome = with_joint_fault(JointFault::CorruptDigest, || {
+        run(&settings, &[("d", &capture)], pooled())
+    });
+    let census = route_census::take();
+    match outcome {
+        Err(PoolError::Call { error, .. }) => {
+            assert!(error.to_string().contains("inputs digest"), "{error}")
+        }
+        other => panic!("expected an echo failure, got {other:?}"),
+    }
+    assert!(!census.contains_key(Site::PoolJoint.key()), "{census:?}");
+}
+
+/// Two members with the same requests (one capture under two tags): each
+/// right-hand side is reduced for each member (no de-duplication in
+/// process), a call holds both copies, and both members equal their single.
+#[test]
+fn two_members_with_the_same_requests_each_get_their_own() {
+    let settings = settings();
+    let capture = bucket(&settings, 2);
+    let buckets = [("first", &capture), ("second", &capture)];
+    let result = run(&settings, &buckets, pooled()).unwrap();
+    assert!(result.report.calls.iter().any(|call| {
+        call.rhs.iter().any(|a| {
+            call.rhs.iter().any(|b| {
+                a.tag != b.tag && a.context == b.context && a.channel == b.channel
+            })
+        })
+    }));
+    let (first, _) = reduced(&result.members[0]);
+    let (second, _) = reduced(&result.members[1]);
+    assert_eq!(vks(first), vks(second));
+    assert_members_equal_singles(&settings, &buckets, &result);
 }
