@@ -19,6 +19,14 @@
 //!   anything else is a hard stage error, and vakint never reduces those
 //!   right-hand sides itself.
 //!
+//! A result the runner summed from several chunks (`split=1`, under its
+//! memory bound) has the terms of the unsplit call and the united guards of
+//! its chunks: it is taken only when this vakint takes chunked results
+//! ([`super::POOL_CAPABILITY`]`.chunked`), and recorded
+//! ([`PBatchShareRhs::split`], [`PBatchShareRhs::cut`]); the reduced
+//! capture then differs from [`reduce`](super::reduce)'s only in that
+//! channel's nonzero conditions (a superset), never in its terms.
+//!
 //! Off requests with fewer loops are reduced in the bucket job (today's
 //! requests); one with more loops refuses the call.
 
@@ -29,7 +37,7 @@ use rustred::propagator::batch::{
     self, CONTRIBUTION_FILE, ERROR_FILE, PBatchContribution, PBatchOptions, PBatchRhs, PBatchRoute,
     RESULT_FILE, STATS_FILE,
 };
-use rustred::propagator::library::PReduction;
+use rustred::propagator::library::{PInputsDigest, PReduction, p_inputs_digest};
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 use symbolica::atom::AtomCore;
@@ -78,6 +86,50 @@ pub struct PBatchShareRhs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub input_pairs: u64,
+    /// The runner summed this result from several chunks (its `split=1`):
+    /// the terms are the unsplit call's, the guards the united set of the
+    /// chunks (sorted), a superset of its own. The reduced capture differs
+    /// from `reduce`'s only in this channel's nonzero conditions. Absent
+    /// from the JSON when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub split: bool,
+    /// The runner's cut of a split result (`stats.json` `rhs[].cut`, gate-2
+    /// format part 3), when the file names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Round 2's rule for a split result (`split=1`): taken (and recorded) when
+/// this vakint takes chunked results (`chunked`, the pool capability's),
+/// refused otherwise.
+pub(super) fn admit_split(split: bool, chunked: bool, k: u64, tag: &str) -> Result<(), StageError> {
+    if split && !chunked {
+        return Err(refused(format!(
+            "outcome-{k}: the result of {tag:?} is split=1 (a sum of chunks with their united \
+             guards); this vakint does not take chunked results (POOL_CAPABILITY.chunked is false)"
+        )));
+    }
+    Ok(())
+}
+
+/// The `cut` of each `rhs` entry of a `stats.json` (gate-2 format part 3;
+/// `None` where an entry names none, or when the file is not readable as
+/// JSON here: RustRed's reader has checked it already).
+fn stats_cuts(path: &Path, count: usize) -> Vec<Option<String>> {
+    let raw: Option<serde_json::Value> = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    (0..count)
+        .map(|at| {
+            raw.as_ref()
+                .and_then(|raw| raw.get("rhs")?.get(at)?.get("cut")?.as_str())
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 fn refused(detail: impl std::fmt::Display) -> StageError {
@@ -369,6 +421,11 @@ pub(super) fn reduce_pbatch(
             )));
         }
         let stats = batch::batch_read_stats(&outcome.join(STATS_FILE)).map_err(native)?;
+        let cuts = if result.rhs.iter().any(|answer| answer.split) {
+            stats_cuts(&outcome.join(STATS_FILE), stats.rhs.len())
+        } else {
+            vec![None; stats.rhs.len()]
+        };
         if result.rhs.len() != planned.len() || stats.rhs.len() != planned.len() {
             return Err(refused(format!(
                 "outcome-{k}: {} results and {} statistics entries for {} right-hand sides",
@@ -378,7 +435,8 @@ pub(super) fn reduce_pbatch(
             )));
         }
         let mut rhs_share = Vec::with_capacity(planned.len());
-        for ((rhs, answer), entry) in planned.iter().zip(result.rhs).zip(&stats.rhs) {
+        let answers = planned.iter().zip(result.rhs).zip(&stats.rhs).zip(cuts);
+        for (((rhs, answer), entry), cut) in answers {
             let rhs_digest = library.batch_rhs_digest(&options, &rhs.inputs).map_err(native)?;
             if answer.tag != rhs.tag || answer.rhs_digest != rhs_digest {
                 return Err(refused(format!(
@@ -392,6 +450,8 @@ pub(super) fn reduce_pbatch(
                     entry.tag, entry.rhs_digest, rhs.tag
                 )));
             }
+            admit_split(answer.split, super::POOL_CAPABILITY.chunked, k, &rhs.tag)?;
+            let split = answer.split;
             let reduction = PReduction {
                 dimension: level as i64,
                 terms: answer.terms,
@@ -414,6 +474,8 @@ pub(super) fn reduce_pbatch(
                 route: route_site(entry.route).1.to_owned(),
                 reason: entry.reason.clone(),
                 input_pairs: rhs.inputs.len() as u64,
+                split,
+                cut: if split { cut } else { None },
             });
             consumed.insert(rhs.tag.clone(), (reduction, entry.route, entry.reason.clone()));
         }
@@ -441,8 +503,12 @@ pub(super) fn reduce_pbatch(
             let (reduction, route, _) = consumed
                 .remove(&tag)
                 .ok_or_else(|| refused(format!("the member's Off request {tag:?} is not in its contribution")))?;
-            if slot.input_pairs != reduction_inputs(&planned, &tag) {
-                return Err(refused(format!("the member's Off request {tag:?} differs from its contribution")));
+            let ours = p_inputs_digest(&engine.off_inputs(&state, slot.slot)?);
+            if Some(ours) != planned_digest(&planned, &tag) {
+                return Err(refused(format!(
+                    "the member's Off request {tag:?} differs from its contribution (inputs digest {})",
+                    ours.to_hex()
+                )));
             }
             engine.note_outside(&reduction, &engine.integrals(&state, slot.slot))?;
             route_census::route(route_site(route).0);
@@ -490,12 +556,12 @@ pub(super) fn reduce_pbatch(
     Ok((capture, stats))
 }
 
-/// The input pairs of the planned right-hand side `tag`.
-fn reduction_inputs(planned: &[Planned], tag: &str) -> usize {
+/// RustRed's `p_inputs_digest` of the planned right-hand side `tag`.
+fn planned_digest(planned: &[Planned], tag: &str) -> Option<PInputsDigest> {
     planned
         .iter()
         .find(|rhs| rhs.tag == tag)
-        .map_or(0, |rhs| rhs.inputs.len())
+        .map(|rhs| p_inputs_digest(&rhs.inputs))
 }
 
 /// The families of the right-hand sides' top presentations, sorted, joined

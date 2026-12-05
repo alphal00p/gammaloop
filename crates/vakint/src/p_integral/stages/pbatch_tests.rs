@@ -8,9 +8,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use std::collections::BTreeMap;
+
 use rustred::propagator::batch::{
     self, P_BATCH_ERROR_SCHEMA, P_BATCH_POOL_SCHEMA, PBatchError, PBatchErrorReason,
-    PBatchErrorRhs, PBatchPool, PBatchPoolLibrary, PBatchPoolMember,
+    PBatchErrorRhs, PBatchPool, PBatchPoolLibrary, PBatchPoolMember, PBatchResult,
 };
 use rustred::propagator::batch_run::{PBatchMode, PBatchRunOptions};
 use rustred::propagator::library::PContentDigest;
@@ -27,8 +29,9 @@ use crate::p_integral::{DirectClosureInput, MassiveClosure};
 use crate::utils::vakint_macros::vk_parse;
 use crate::{
     EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, PSweepCampaign, PSweepUnitKind,
-    RustRedEvaluationError, RustRedEvaluationOptions, RustRedMasterMode, RustRedPBatch, Vakint,
-    VakintError, VakintSettings,
+    RustRedEvaluationError, RustRedEvaluationOptions, RustRedMasterMode, RustRedPBatch,
+    RustRedPSweepCache, RustRedPSweepData, RustRedPSweepPolicy, Vakint, VakintError,
+    VakintSettings,
 };
 
 static VAKINT: LazyLock<Vakint> = LazyLock::new(|| {
@@ -375,4 +378,317 @@ fn route_b_refusals_and_a_bucket_without_requests_at_l() {
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+/// A round 1, the runner and a successful round 2 on [`bucket`] with `on`:
+/// the package unit and its outcome directory.
+fn reduced_once(
+    on: &VakintSettings,
+    capture: &LoweredCapture,
+    work: &Path,
+) -> (crate::PSweepCampaignUnit, PathBuf) {
+    let unit = campaign(reduce(&VAKINT, on, capture, &ReduceOptions::default()).unwrap_err()).units
+        [0]
+    .clone();
+    let outcome = run_runner(&unit.directory, &unit.digest, 2, work);
+    reduce(&VAKINT, on, capture, &ReduceOptions::default()).unwrap();
+    (unit, outcome)
+}
+
+/// The outcome's result (through RustRed's reader and writer) and its
+/// stats.json (as JSON) edited and written back; the files' old bytes.
+fn rewrite(
+    outcome: &Path,
+    edit: impl FnOnce(&mut PBatchResult, &mut serde_json::Value),
+) -> (Vec<u8>, Vec<u8>) {
+    let library = &VAKINT.p_library().unwrap().library;
+    let (result_path, stats_path) = (
+        outcome.join(batch::RESULT_FILE),
+        outcome.join(batch::STATS_FILE),
+    );
+    let old = (
+        std::fs::read(&result_path).unwrap(),
+        std::fs::read(&stats_path).unwrap(),
+    );
+    let (mut result, _) = library.batch_read_result(&result_path).unwrap();
+    let mut stats: serde_json::Value = serde_json::from_slice(&old.1).unwrap();
+    edit(&mut result, &mut stats);
+    std::fs::remove_file(&result_path).unwrap();
+    std::fs::remove_file(&stats_path).unwrap();
+    library.batch_write_result(&result, outcome).unwrap();
+    std::fs::write(&stats_path, serde_json::to_vec_pretty(&stats).unwrap()).unwrap();
+    old
+}
+
+fn restore(outcome: &Path, (result, stats): (Vec<u8>, Vec<u8>)) {
+    std::fs::write(outcome.join(batch::RESULT_FILE), result).unwrap();
+    std::fs::write(outcome.join(batch::STATS_FILE), stats).unwrap();
+}
+
+/// An edit of an outcome's result and stats.json ([`rewrite`]).
+type Edit = Box<dyn Fn(&mut PBatchResult, &mut serde_json::Value)>;
+
+/// `digest` with its last hex digit changed.
+fn other_digest(digest: &str) -> String {
+    let (head, last) = digest.split_at(digest.len() - 1);
+    format!("{head}{}", if last == "0" { "1" } else { "0" })
+}
+
+/// Round 2 refuses result and stats files that do not answer the bucket
+/// (each a hard stage error), a revision-only runner change and a pure
+/// MISSING state; an error.json followed by a result (the driver's retry)
+/// is consumed.
+#[test]
+fn route_b_round_two_refuses_files_that_do_not_answer_the_bucket() {
+    let campaign_dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let on = settings(2, Some(campaign_dir.path()));
+    let capture = bucket(&on, true);
+    let (unit, outcome) = reduced_once(&on, &capture, work.path());
+    assert!(unit.right_hand_sides >= 2, "{unit:?}");
+    let round_two =
+        |settings: &VakintSettings| reduce(&VAKINT, settings, &capture, &ReduceOptions::default());
+    let cases: Vec<(&str, Edit, &str)> = vec![
+        (
+            "another contribution",
+            Box::new(|result, _| result.contribution = other_digest(&result.contribution)),
+            "answers contribution",
+        ),
+        (
+            "one result less",
+            Box::new(|result, _| drop(result.rhs.pop())),
+            "results and",
+        ),
+        (
+            "one statistics entry less",
+            Box::new(|_, stats| drop(stats["rhs"].as_array_mut().unwrap().pop())),
+            "statistics entries",
+        ),
+        (
+            "results reordered",
+            Box::new(|result, _| result.rhs.swap(0, 1)),
+            "where the bucket has",
+        ),
+        (
+            "another rhs digest",
+            Box::new(|result, _| {
+                result.rhs[0].rhs_digest = other_digest(&result.rhs[0].rhs_digest)
+            }),
+            "where the bucket has",
+        ),
+        (
+            "statistics reordered",
+            Box::new(|_, stats| stats["rhs"].as_array_mut().unwrap().swap(0, 1)),
+            "stats.json names",
+        ),
+    ];
+    for (name, edit, expected) in cases {
+        let old = rewrite(&outcome, edit);
+        let text = refusal(round_two(&on));
+        assert!(text.contains(expected), "{name}: {text}");
+        restore(&outcome, old);
+        round_two(&on).unwrap();
+    }
+    // Another runner revision with the same binary sha256.
+    let mut other = on.clone();
+    other.rustred_p_sweep.pbatch = Some(RustRedPBatch::new(runner_sha256(), "f".repeat(40)));
+    let text = refusal(round_two(&other));
+    assert!(text.contains("runner"), "{text}");
+    // MISSING: the only outcome is empty.
+    let aside = unit.directory.join("aside");
+    std::fs::rename(&outcome, &aside).unwrap();
+    std::fs::create_dir(&outcome).unwrap();
+    let text = refusal(round_two(&on));
+    assert!(
+        text.contains("MISSING") && !text.contains("INTEGRITY"),
+        "{text}"
+    );
+    // The retry: outcome-1 holds an error.json, outcome-2 the result.
+    let error = PBatchError {
+        schema: P_BATCH_ERROR_SCHEMA.to_owned(),
+        contribution: unit.digest.clone(),
+        reason: PBatchErrorReason::Resource,
+        rhs: PBatchErrorRhs {
+            tag: "t".to_owned(),
+            rhs_digest: "0".repeat(64),
+        },
+        kind: "ChunkOverBound".to_owned(),
+        text: "injected".to_owned(),
+        reproduce: String::new(),
+        bound_gib: None,
+        node_class: None,
+        runner: RUNNER.to_owned(),
+        runner_sha256: runner_sha256(),
+    };
+    batch::batch_write_error(&outcome, &error).unwrap();
+    std::fs::rename(&aside, unit.directory.join("outcome-2")).unwrap();
+    let (_, stats) = round_two(&on).unwrap();
+    assert_eq!(stats.pbatch.as_ref().unwrap().outcome, "outcome-2");
+}
+
+/// A split result (`split=1`: the runner summed it from several chunks; its
+/// guards are the united set, here one guard more) with a `cut` in
+/// stats.json (a field the pinned reader does not know): taken while this
+/// vakint takes chunked results, recorded with its cut; the capture differs
+/// from `reduce`'s only in that channel's nonzero conditions (a superset).
+/// The rule itself: refused while `chunked` is false.
+#[test]
+fn route_b_takes_a_split_result_and_records_it() {
+    use super::pbatch::admit_split;
+    // This vakint takes chunked results (POOL_CAPABILITY.chunked is true):
+    // the split result below is taken.
+    assert!(admit_split(false, false, 1, "t").is_ok());
+    assert!(admit_split(true, true, 1, "t").is_ok());
+    let text = admit_split(true, false, 1, "t").unwrap_err().to_string();
+    assert!(
+        text.contains("split=1") && text.contains("chunked"),
+        "{text}"
+    );
+
+    let campaign_dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let on = settings(2, Some(campaign_dir.path()));
+    let capture = bucket(&on, true);
+    let (_, outcome) = reduced_once(&on, &capture, work.path());
+    let cut = "c".repeat(64);
+    let mut split_tag = String::new();
+    rewrite(&outcome, |result, stats| {
+        // One guard more: the numerator of a term's coefficient (a nonzero
+        // polynomial in d; the fixture's results have no guards of their own).
+        let at = result
+            .rhs
+            .iter()
+            .position(|answer| !answer.terms.is_empty())
+            .expect("a result with terms");
+        let answer = &mut result.rhs[at];
+        let guard =
+            rustred::algebra::Coefficient::from(answer.terms[0].coefficient.numerator.clone());
+        answer.guards.push(guard);
+        answer.split = true;
+        split_tag = answer.tag.clone();
+        stats["rhs"][at]["cut"] = serde_json::Value::String(cut.clone());
+    });
+    let (split, stats) = reduce(&VAKINT, &on, &capture, &ReduceOptions::default()).unwrap();
+    let share = stats.pbatch.as_ref().unwrap();
+    for rhs in &share.rhs {
+        if rhs.tag == split_tag {
+            assert!(rhs.split, "{rhs:?}");
+            assert_eq!(rhs.cut.as_deref(), Some(cut.as_str()));
+        } else {
+            assert!(!rhs.split && rhs.cut.is_none(), "{rhs:?}");
+        }
+    }
+    let json = serde_json::to_string(share).unwrap();
+    assert_eq!(json.matches("\"split\":true").count(), 1, "{json}");
+    let (single, _) = reduce(
+        &VAKINT,
+        &settings(2, None),
+        &capture,
+        &ReduceOptions::default(),
+    )
+    .unwrap();
+    assert_ne!(vks(&split), vks(&single), "one guard more");
+    let (ours, theirs) = (split.entries(), single.entries());
+    assert_eq!(ours.len(), theirs.len());
+    let mut wider = 0;
+    for (a, b) in ours.iter().zip(theirs) {
+        assert_eq!(a.channel.terms, b.channel.terms);
+        let mut without = a.clone();
+        without.channel.nonzero_conditions = b.channel.nonzero_conditions.clone();
+        assert_eq!(&without, b, "only the conditions may differ");
+        assert!(
+            b.channel
+                .nonzero_conditions
+                .iter()
+                .all(|guard| a.channel.nonzero_conditions.contains(guard)),
+            "a superset"
+        );
+        wider += usize::from(a.channel.nonzero_conditions != b.channel.nonzero_conditions);
+    }
+    assert_eq!(wider, 1);
+}
+
+/// The two-loop nodes of `capture`'s channels.
+fn nodes_of(capture: &LoweredCapture, loops: usize) -> Vec<usize> {
+    use crate::rustred_evaluation::p_sweep::{owner_sectors, sector_node};
+    let handle = VAKINT.p_library().unwrap();
+    let library = &handle.library;
+    let owners = owner_sectors(library);
+    let mut nodes = std::collections::BTreeSet::new();
+    for group in capture.groups.values() {
+        for (channel, folded) in &group.folded {
+            if channel.loops != loops {
+                continue;
+            }
+            for keys in folded.by_basis.values() {
+                for (presentation, powers) in keys.keys() {
+                    if let Some(node) = sector_node(library, &owners, *presentation, powers) {
+                        nodes.insert(node);
+                    }
+                }
+            }
+        }
+    }
+    nodes.into_iter().collect()
+}
+
+/// Route (B) with the sweep on (`Always`, inline, package-first rounds) and
+/// a node map giving one two-loop node `Off` and another `WhenRefused`: the
+/// Off requests at L go into the contribution beside the swept parts, and
+/// round 2 equals `reduce` with the same sweep byte for byte.
+#[test]
+fn route_b_with_the_sweep_on_equals_reduce() {
+    let campaign_dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let sweep_on = |campaign: Option<&Path>| {
+        let mut settings = settings(2, campaign);
+        let sweep = &mut settings.rustred_p_sweep;
+        sweep.policy = RustRedPSweepPolicy::Always;
+        sweep.cost_limit_core_hours = f64::INFINITY;
+        sweep.data = RustRedPSweepData::Disabled;
+        sweep.cache = RustRedPSweepCache::Disabled;
+        sweep.package_first = true;
+        settings
+    };
+    let nodes = nodes_of(&bucket(&settings(2, None), true), 2);
+    assert!(nodes.len() >= 2, "{nodes:?}");
+    let mapped = |campaign: Option<&Path>| {
+        let mut settings = sweep_on(campaign);
+        settings.rustred_p_sweep.node_policy = BTreeMap::from([
+            (nodes[0], RustRedPSweepPolicy::Off),
+            (nodes[1], RustRedPSweepPolicy::WhenRefused),
+        ]);
+        settings
+    };
+    let on = mapped(Some(campaign_dir.path()));
+    let capture = bucket(&on, true);
+    let first = campaign(reduce(&VAKINT, &on, &capture, &ReduceOptions::default()).unwrap_err());
+    let units: Vec<_> = first
+        .units
+        .iter()
+        .filter(|unit| matches!(unit.kind, PSweepUnitKind::PBatch { .. }))
+        .collect();
+    assert_eq!(units.len(), 1, "{first}");
+    assert_eq!(
+        first.units.len(),
+        1,
+        "inline sweeps write no package: {first}"
+    );
+    let unit = units[0].clone();
+    run_runner(&unit.directory, &unit.digest, 2, work.path());
+    crate::rustred_evaluation::p_sweep::take_off_first_merges();
+    let (pbatch, stats) = reduce(&VAKINT, &on, &capture, &ReduceOptions::default()).unwrap();
+    let merged = crate::rustred_evaluation::p_sweep::take_off_first_merges();
+    assert!(merged > 0, "no Off result merged first beside swept parts");
+    let (single, _) = reduce(&VAKINT, &mapped(None), &capture, &ReduceOptions::default()).unwrap();
+    assert_eq!(
+        vks(&pbatch),
+        vks(&single),
+        "round 2 with the sweep differs from reduce"
+    );
+    assert_eq!(pbatch.fingerprint(), single.fingerprint());
+    assert_eq!(
+        stats.pbatch.as_ref().unwrap().rhs.len(),
+        unit.right_hand_sides
+    );
 }

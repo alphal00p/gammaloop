@@ -97,15 +97,23 @@ fn explicit(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// An explicit, non-empty value of `name` as it is (untrimmed: RustRed reads
-/// `RUSTRED_P_ROUTE_STAGED` that way).
+/// An explicit value of `name` as it is (untrimmed: RustRed reads
+/// `RUSTRED_P_ROUTE_STAGED` that way), [`explicit_value`].
 fn explicit_raw(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    explicit_value(std::env::var(name).ok())
+}
+
+/// A value that is empty or only white space counts as unset (vakint then
+/// sets its default; RustRed would refuse it); any other value is kept as it
+/// is.
+fn explicit_value(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.trim().is_empty())
 }
 
 /// The route switches of this process, resolved once. The first call sets
-/// `RUSTRED_P_ROUTE_STAGED=1` in this process when the variable is unset (or
-/// empty), so that RustRed's first p engine reads it; vakint calls it before
+/// `RUSTRED_P_ROUTE_STAGED=1` in this process when the variable is unset,
+/// empty or white space only, so that RustRed's first p engine reads it;
+/// vakint calls it before
 /// any p library it opens is used ([`apply`]). A RustRed p engine built in
 /// this process before that call (not through vakint) keeps what it read.
 pub fn p_route() -> PRoute {
@@ -176,5 +184,18 @@ mod tests {
             assert!(PRoute::resolve(None, Some(on)).route_staged, "{on:?}");
         }
         assert_eq!(PRoute::resolve(Some("off"), Some("1")).line(), "orbit_routes=off(env) route_staged=1(env)");
+        // Empty or white space only: unset (vakint sets its default `1`);
+        // anything else is kept untrimmed.
+        for unset in ["", " ", "\t", " \n "] {
+            assert_eq!(explicit_value(Some(unset.to_owned())), None, "{unset:?}");
+        }
+        assert_eq!(explicit_value(None), None);
+        for kept in ["0", " 0", "off\n", "1"] {
+            assert_eq!(
+                explicit_value(Some(kept.to_owned())).as_deref(),
+                Some(kept),
+                "{kept:?}"
+            );
+        }
     }
 }
