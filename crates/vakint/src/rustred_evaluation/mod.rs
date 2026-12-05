@@ -204,6 +204,16 @@ pub enum RustRedEvaluationError {
         error: Box<rustred::propagator::error::PError>,
         integrals: String,
     },
+    /// BOUND: a memory bound with isolation
+    /// ([`crate::RustRedPMemoryBound::isolate`]: each chunk in a forked
+    /// child) under vakint's own request concurrency above one: refused
+    /// before any request, since a child forked while another request thread
+    /// holds a lock can wait on it forever.
+    #[error(
+        "the p memory bound with isolation (each chunk in a forked child) is refused with p_request_concurrency above one \
+         (max_in_flight = {max_in_flight}): a child forked while another request thread holds a lock can wait on it forever"
+    )]
+    PBoundIsolationRefused { max_in_flight: usize },
     /// The sweep of a p request costs more than
     /// [`crate::RustRedPSweepSettings::cost_limit_core_hours`] and there is no
     /// [`crate::RustRedPSweepSettings::campaign_directory`] for its package:

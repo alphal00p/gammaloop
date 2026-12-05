@@ -147,6 +147,27 @@ pub(super) fn request_options(settings: &VakintSettings) -> PRequestOptions {
     }
 }
 
+/// [`request_options`] of a reduction that sends requests: a memory bound
+/// with isolation is refused when vakint's own request concurrency is above
+/// one ([`RustRedEvaluationError::PBoundIsolationRefused`]).
+pub(super) fn checked_request_options(
+    settings: &VakintSettings,
+) -> Result<PRequestOptions, RustRedEvaluationError> {
+    let in_flight = settings.p_request_concurrency.max_in_flight;
+    if in_flight > 1
+        && settings
+            .rustred_p_sweep
+            .memory_bound
+            .as_ref()
+            .is_some_and(|bound| bound.isolate)
+    {
+        return Err(RustRedEvaluationError::PBoundIsolationRefused {
+            max_in_flight: in_flight,
+        });
+    }
+    Ok(request_options(settings))
+}
+
 /// BOUND: `library.reduce` of `request`, or RustRed's chunked call with the
 /// settings' bound ([`PRequestOptions::chunking`]).
 pub(super) fn reduce_request(
@@ -1998,7 +2019,7 @@ pub(crate) fn reduce_requests_unfolded(
     });
     let reducer = ChannelReducer {
         handle: &handle,
-        options: request_options(settings),
+        options: checked_request_options(settings)?,
         step_cache: if channels.is_empty() {
             None
         } else {
@@ -2590,7 +2611,7 @@ pub(crate) fn reduce_folded_channels(
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: request_options(settings),
+        options: checked_request_options(settings)?,
         step_cache: if folded.is_empty() {
             None
         } else {
@@ -3345,7 +3366,7 @@ pub(crate) fn reduce_contexts_captured(
     let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: request_options(settings),
+        options: checked_request_options(settings)?,
         step_cache: if contexts.iter().all(|(_, folded)| folded.is_empty()) {
             None
         } else {
@@ -3380,7 +3401,7 @@ pub(crate) fn reduce_folded_channels_captured(
     let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: request_options(settings),
+        options: checked_request_options(settings)?,
         step_cache: if folded.is_empty() {
             None
         } else {
@@ -3656,7 +3677,7 @@ pub(crate) fn direct_reduction_digest(
 ) -> Result<(String, Vec<PBasis>), VakintError> {
     let reducer = ChannelReducer {
         handle,
-        options: request_options(settings),
+        options: checked_request_options(settings)?,
         step_cache: vakint.ordered_step_cache(settings, &handle.cache)?,
         epsilon: crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol),
     };
@@ -3688,7 +3709,7 @@ pub(crate) fn reduce_requests_eager(
     }
     let reducer = ChannelReducer {
         handle: &handle,
-        options: request_options(settings),
+        options: checked_request_options(settings)?,
         step_cache: if channels.is_empty() {
             None
         } else {

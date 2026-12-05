@@ -24,8 +24,8 @@ use super::MathSpan;
 use super::p_data::PLibraryHandle;
 use super::p_integral::{
     CapturedRequest, Channel, ChannelReducer, FoldedInputs, PReduceStats, captured_channel,
-    channel_inputs, drop_zero_sector_inputs, epsilon_at_d, p_reduction_request, reduce_inputs,
-    request_options, with_stats,
+    channel_inputs, checked_request_options, drop_zero_sector_inputs, epsilon_at_d,
+    p_reduction_request, reduce_inputs, request_options, with_stats,
 };
 use super::p_sweep::{self, Deferred, Early, SweepChannel};
 use crate::p_integral::stages::{ReducedChannel, RustRedRequestStats};
@@ -119,7 +119,7 @@ impl<'h> PoolEngine<'h> {
         let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
         let reducer = ChannelReducer {
             handle,
-            options: request_options(settings),
+            options: checked_request_options(settings)?,
             step_cache: if any_inputs {
                 vakint.ordered_step_cache(settings, &handle.cache)?
             } else {

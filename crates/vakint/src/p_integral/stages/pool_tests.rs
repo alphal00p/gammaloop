@@ -18,9 +18,9 @@ use crate::p_integral::{DirectClosureInput, MassiveClosure};
 use crate::rustred_evaluation::p_pool::{JointFault, with_joint_fault};
 use crate::utils::vakint_macros::vk_parse;
 use crate::{
-    EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, RustRedEvaluationOptions,
-    RustRedMasterMode, RustRedPSweepCache, RustRedPSweepData, RustRedPSweepPolicy, Vakint,
-    VakintError, VakintSettings,
+    EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, PRequestConcurrency,
+    RustRedEvaluationError, RustRedEvaluationOptions, RustRedMasterMode, RustRedPSweepCache,
+    RustRedPSweepData, RustRedPSweepPolicy, Vakint, VakintError, VakintSettings,
 };
 
 static VAKINT: LazyLock<Vakint> = LazyLock::new(|| Vakint::new().unwrap());
@@ -912,5 +912,40 @@ fn a_bound_with_room_keeps_every_term() {
                 .all(|call| call.over_bound.is_none()),
             "{name}"
         );
+    }
+}
+
+/// BOUND: a bound with isolation (each chunk in a forked child) is refused,
+/// typed and before any request, under vakint's own request concurrency
+/// above one; the same bound in process runs there.
+#[test]
+fn isolation_is_refused_under_request_concurrency() {
+    let concurrent = |isolate: bool| {
+        let mut settings = bounded(
+            crate::RustRedPMemoryBound::from_gib(4096.0)
+                .with_max_keys(1)
+                .with_isolation(isolate),
+        );
+        settings.p_request_concurrency = PRequestConcurrency::in_flight(2);
+        settings
+    };
+    let forked = concurrent(true);
+    let capture = bucket(&forked, 0);
+    match reduce(&VAKINT, &forked, &capture, &ReduceOptions::default()) {
+        Err(StageError::Vakint(VakintError::RustRedEvaluation(
+            RustRedEvaluationError::PBoundIsolationRefused { max_in_flight: 2 },
+        ))) => {}
+        other => panic!("expected the isolation refusal, got {other:?}"),
+    }
+    let (in_process, _) = reduce(
+        &VAKINT,
+        &concurrent(false),
+        &capture,
+        &ReduceOptions::default(),
+    )
+    .unwrap();
+    let (plain, _) = reduce(&VAKINT, &settings(), &capture, &ReduceOptions::default()).unwrap();
+    for (a, b) in in_process.entries().iter().zip(plain.entries()) {
+        assert_eq!(a.channel.terms, b.channel.terms);
     }
 }

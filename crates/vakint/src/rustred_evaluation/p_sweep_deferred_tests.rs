@@ -217,6 +217,13 @@ fn the_debug_text_shows_the_memory_bound_only_when_set() {
     let chunking = on.memory_bound.as_ref().unwrap().chunking();
     assert_eq!(chunking.memory_bound_bytes, 48 << 30);
     assert_eq!(chunking.max_keys, 64);
+    assert!(!chunking.isolate, "chunks in process by default");
+    let isolated = crate::RustRedPMemoryBound::from_bytes(7).with_isolation(true);
+    assert!(isolated.chunking().isolate);
+    assert_eq!(
+        format!("{isolated:?}"),
+        "RustRedPMemoryBound { bytes: 7, max_keys: 4096, isolate: true }"
+    );
     assert_eq!(
         chunking.guards,
         rustred::propagator::chunking::PChunkGuards::Sorted

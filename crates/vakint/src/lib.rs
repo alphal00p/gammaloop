@@ -2971,38 +2971,63 @@ pub struct RustRedPSweepSettings {
     /// `VAKINT_P_ZERO_PRUNE` other than `off`. The `Debug` text shows this
     /// field only when it is set.
     pub pbatch: Option<RustRedPBatch>,
-    /// The in-process memory bound of the p requests (`None` by default:
-    /// vakint sets none, and RustRed's own default applies, which is off
-    /// unless its environment sets one). With it, every p table request of
+    /// The in-process memory bound of the p table requests (`None` by
+    /// default: vakint sets none, and RustRed's own default applies, which is
+    /// off unless its environment sets one). With it, every p TABLE request of
     /// these settings (stage d) and the inline path: a channel's request, the
-    /// joint groups of the concurrent plan, the joint calls of
-    /// `stages::reduce_pool`) is RustRed's memory-bounded call with this
-    /// bound, whatever the library or the environment say: its keys are cut
-    /// into chunks that each run under the bound on the process's anonymous
-    /// memory, and the chunks' results are added exactly. A result summed
-    /// from several chunks has the united nonzero conditions of its chunks,
-    /// sorted (a superset of its own conditions), so its value is that of the
-    /// unbounded request and its bytes may differ; a result of one chunk is
-    /// that of the unbounded request. A key whose own reduction exceeds the
-    /// bound fails its request with
-    /// `RustRedEvaluationError::PChunkOverBound`. Not in the route identity.
-    /// The `Debug` text shows this field only when it is set.
+    /// joint channel groups, the calls of `stages::reduce_pool`) is RustRed's
+    /// memory-bounded call with this bound, whatever the library or the
+    /// environment say: its keys are cut into chunks that each run under the
+    /// bound, and the chunks' results are added exactly. The sweep's own
+    /// reductions are not bounded (RustRed has no chunked sweep call). A
+    /// result summed from several chunks has the united nonzero conditions of
+    /// its chunks, sorted (a superset of its own conditions), so its value is
+    /// that of the unbounded request and its bytes may differ; a result of one
+    /// chunk is that of the unbounded request. A key whose own reduction
+    /// exceeds the bound fails its request with
+    /// `RustRedEvaluationError::PChunkOverBound`.
+    ///
+    /// The bound is on the anonymous resident memory (`RssAnon`) of the WHOLE
+    /// process that runs the chunk: everything else the process holds (other
+    /// requests running at the same time, the embedding program's own data,
+    /// memory a stopped chunk left resident) counts against it, so the bounds
+    /// of concurrent requests interact. By default every chunk runs in this
+    /// process; [`RustRedPMemoryBound::with_isolation`] runs each in a forked
+    /// child instead (refused under `p_request_concurrency` above one).
+    ///
+    /// Not in the route identity, the stage header or any digest; the
+    /// settings' `Debug` text shows this field only when it is set (so keys a
+    /// caller derives from that text differ between bounded and unbounded
+    /// runs).
     pub memory_bound: Option<RustRedPMemoryBound>,
 }
 
 /// The in-process memory bound of the p requests
 /// ([`RustRedPSweepSettings::memory_bound`]): RustRed's chunked call (chunk1)
-/// with this bound, the first plan's key cap and sorted united conditions.
-/// Built with [`Self::from_gib`] or [`Self::from_bytes`].
+/// with this bound, the first plan's key cap and sorted united conditions,
+/// every chunk in this process unless isolation is asked for. Built with
+/// [`Self::from_gib`] or [`Self::from_bytes`].
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RustRedPMemoryBound {
-    /// The bound on the process's anonymous resident memory (`RssAnon`, an
-    /// absolute figure, not an increase) while one chunk runs, in bytes.
+    /// The bound on the anonymous resident memory (`RssAnon`, an absolute
+    /// figure of the whole process, not an increase) while one chunk runs,
+    /// in bytes.
     pub bytes: u64,
     /// At most this many keys per chunk of RustRed's first plan (whole
     /// groups packed; default RustRed's `PChunking::DEFAULT_MAX_KEYS`).
     pub max_keys: usize,
+    /// Each chunk in a forked child process (`false` by default: in this
+    /// process). A child starts from this process's memory and gives all of
+    /// its own back at exit, so a stopped chunk leaves nothing resident here;
+    /// but a child forked while ANOTHER thread of this process holds a lock
+    /// (an allocator, a cache, a file lock) can wait on that lock forever.
+    /// Ask for it only when no other thread works during the call: vakint
+    /// refuses it under `p_request_concurrency` above one
+    /// (`RustRedEvaluationError::PBoundIsolationRefused`), and a program that
+    /// embeds vakint with threads of its own must not ask for it while they
+    /// run.
+    pub isolate: bool,
     /// Tests only: a chunk of more than this many keys reads as above the
     /// bound at its first check.
     pub(crate) test_trip_above_keys: Option<usize>,
@@ -3014,11 +3039,14 @@ impl RustRedPMemoryBound {
         Self {
             bytes: bytes.max(1),
             max_keys: rustred::propagator::chunking::PChunking::DEFAULT_MAX_KEYS,
+            isolate: false,
             test_trip_above_keys: None,
         }
     }
 
-    /// A bound of `gib` GiB (fractional allowed), as RustRed converts it.
+    /// A bound of `gib` GiB (fractional allowed), as RustRed converts it (a
+    /// value that is not positive gives a bound of one byte: every chunk
+    /// stops; an infinite one no effective bound).
     pub fn from_gib(gib: f64) -> Self {
         Self::from_bytes(
             rustred::propagator::chunking::PChunking::with_bound_gib(gib).memory_bound_bytes,
@@ -3032,19 +3060,24 @@ impl RustRedPMemoryBound {
         self
     }
 
+    /// The same bound with each chunk in a forked child (`true`) or in this
+    /// process (`false`, the default): [`Self::isolate`].
+    pub fn with_isolation(mut self, isolate: bool) -> Self {
+        self.isolate = isolate;
+        self
+    }
+
     /// RustRed's setting: this bound and key cap, no weight cap, sorted
-    /// united conditions, RustRed's default isolation (each chunk in a child
-    /// process on Linux; in this process under vakint's own unit tests, which
-    /// share one process across threads).
+    /// united conditions, chunks in this process unless [`Self::isolate`]
+    /// (never RustRed's environment default, which forks).
     pub(crate) fn chunking(&self) -> rustred::propagator::chunking::PChunking {
         use rustred::propagator::chunking::{PChunkGuards, PChunking};
-        let default = PChunking::with_bound_gib(1.0);
         PChunking {
             memory_bound_bytes: self.bytes,
             max_keys: self.max_keys,
             max_weight: 0.0,
             guards: PChunkGuards::Sorted,
-            isolate: default.isolate && !cfg!(test),
+            isolate: self.isolate,
             test_trip_above_keys: self.test_trip_above_keys,
         }
     }
@@ -3057,12 +3090,15 @@ impl RustRedPMemoryBound {
     }
 }
 
-/// The derived text of the public fields (the test hook only when set).
+/// The derived text of the public fields (`isolate` and the test hook only when set).
 impl std::fmt::Debug for RustRedPMemoryBound {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut text = formatter.debug_struct("RustRedPMemoryBound");
         text.field("bytes", &self.bytes)
             .field("max_keys", &self.max_keys);
+        if self.isolate {
+            text.field("isolate", &self.isolate);
+        }
         if let Some(keys) = &self.test_trip_above_keys {
             text.field("test_trip_above_keys", keys);
         }
