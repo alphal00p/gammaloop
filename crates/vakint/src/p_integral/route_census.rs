@@ -14,6 +14,19 @@
 //! * `widen:` a numeric widening that cannot change a value (a machine-integer
 //!   read that overflowed and is redone over exact rationals).
 //!
+//! **One documented exception: the one-by-one route of a pooled stage d).**
+//! `route:vakint_p_pool_one_by_one` and `route:vakint_p_batch_one_by_one`
+//! count a retry after an attempt, which the rule above makes a fallback
+//! site: a joint call of several right-hand sides that RustRed declines with a
+//! typed reason (its reported joint call, no internal retry) is redone one
+//! right-hand side at a time, each with exactly the request `stages::reduce`
+//! sends for it alone. They are `route:` sites by design, and strict accepts
+//! them: the retry is exact (the single request), visible (counted per
+//! right-hand side, the reason in the pool report or the runner's
+//! statistics) and never hides an error (any failure other than the typed
+//! decline fails the call). The pool option `JointDecline::Fail` counts the
+//! same event at the fallback site `fallback:vakint_p_pool_joint` instead.
+//!
 //! **Strict.** [`strict`] is true inside [`in_strict_scope`] /
 //! [`StrictScope::enter`] on the calling thread, or everywhere when the
 //! environment variable `VAKINT_STRICT=1` ([`STRICT_ENV`]) is set (read once
@@ -82,6 +95,8 @@ sites! {
         "five_loop master transport (transport_rustred_master_term, transport_four_loop_master): a non-resource error is swallowed and the term left to the ordinary matcher";
     ConstantDefinitionLegacy => "fallback:vakint_constant_definition_legacy",
         "MasterCatalog::constant_definition: the definition of a finite constant without a recorded symbolic definition is the one rebuilt from legacy metadata at data load (counted, and refused under strict, when the definition is asked for)";
+    PoolJointDeclined => "fallback:vakint_p_pool_joint",
+        "stages::reduce_pool with JointDecline::Fail (not the default): a joint call RustRed declined with a typed reason, counted once per right-hand side of that call; refused under strict, otherwise the call fails (PoolError::Call)";
     BoundaryPatternDirect => "route:vakint_boundary_pattern_direct",
         "RemainderBoundary: a pattern lowered by the direct reader (the denominator of the boundary sites)";
     StagedZeroCoefficientPattern => "route:vakint_staged_zero_coefficient_pattern",
@@ -114,6 +129,20 @@ sites! {
         "MassiveClosure::finalize_with_catalogue: a value with a spectator (no epsilon tag, no residual, master mode not Retain) whose spectator has the form of the factored domain (laurent::Spectator::admits: no Gamma or exp, denominators a polynomial in epsilon times a monomial in epsilon-free symbols and calls, an overall phase), decided before any expansion: masters and spectator expanded apart; a decline there is an error naming the request";
     FinalizeJoint => "route:vakint_finalize_joint",
         "MassiveClosure::finalize_with_catalogue: a value with a spectator outside the factored domain by its form (a symbolic sum in a denominator, an exponential), decided before any expansion: the product expanded jointly (lane vsr-d: before, every value with a spectator tried the factored route first and fell back, fallback:vakint_finalize_joint_expansion)";
+    PoolJoint => "route:vakint_p_pool",
+        "stages::reduce_pool (in process): a right-hand side (one member's Off request of one context and channel) reduced in a joint call of two or more right-hand sides (RustRed's reported joint call, per-input guards); counted once per right-hand side, credited to its member";
+    PoolSingle => "route:vakint_p_pool_single",
+        "stages::reduce_pool (in process): a right-hand side reduced in a call of its own (the only right-hand side of its call, or below the pool's loop floor): exactly the request stages::reduce sends; counted once per right-hand side, credited to its member";
+    PoolOneByOne => "route:vakint_p_pool_one_by_one",
+        "stages::reduce_pool (in process), JointDecline::OneByOne (the default): a right-hand side of a joint call RustRed declined with a typed reason, reduced alone with the request stages::reduce sends (accepted under strict: the module's documented exception); counted once per right-hand side, credited to its member";
+    PBatchJoint => "route:vakint_p_batch",
+        "route (B), round 2: a consumed right-hand side of the bucket's PBatch contribution whose runner route (stats.json) is Joint (reduced in a joint call); counted once per consumed right-hand side, credited to the consuming bucket";
+    PBatchSingle => "route:vakint_p_batch_single",
+        "route (B), round 2: a consumed right-hand side whose runner route (stats.json) is Alone (planned in a call of its own); counted once per consumed right-hand side, credited to the consuming bucket";
+    PBatchOneByOne => "route:vakint_p_batch_one_by_one",
+        "route (B), round 2: a consumed right-hand side whose runner route (stats.json) is OneByOne (reduced alone after its joint call was declined or failed; the module's documented exception); counted once per consumed right-hand side, credited to the consuming bucket. A spool hit, a de-duplicated or a copied entry reports its entry's original route";
+    ZeroSectorDropped => "route:vakint_p_zero_sector_dropped",
+        "stage d) with RustRedPSweepSettings::zero_sector_drop on (off by default): an input key whose sector the library's census gives the fate Zero, dropped before any RustRed call (a key without a census entry is kept); counted once per dropped key";
     ReadI128ToRational => "widen:vakint_read_i128_to_rational",
         "p_lowering: the machine-integer (i128) numerator read overflowed or met a non-integer, and the same numerator was read over exact rationals";
     SlotsIntegerToRational => "widen:vakint_slots_integer_to_rational",
@@ -241,6 +270,13 @@ pub fn reset() {
 /// A classification or a first-route outcome: counted only.
 pub(crate) fn route(site: Site) {
     add(site, 1);
+}
+
+/// [`route`] of `n` events (nothing for `n = 0`).
+pub(crate) fn route_n(site: Site, n: u64) {
+    if n != 0 {
+        add(site, n);
+    }
 }
 
 /// A numeric widening that cannot change a value: counted only.

@@ -28,12 +28,13 @@ use std::sync::Arc;
 use symbolica::atom::AtomCore;
 
 use super::p_integral::{
-    Channel, ChannelReducer, Checkpoints, FoldMode, FoldedInputs, channel_inputs, native_terminal,
-    reduce_inputs, reduction_error, render, request_options, with_stats,
+    CapturedRequest, Channel, ChannelReducer, Checkpoints, FoldMode, FoldedInputs,
+    captured_channel, channel_inputs, drop_zero_sector_inputs, reduce_inputs, reduction_error,
+    render, request_options, with_stats,
 };
 use super::{MathSpan, RustRedEvaluationError};
 use crate::p_integral::ReducedPropagatorValue;
-use crate::p_integral::stages::{ReducedChannel, ReducedTerm, RustRedRequestStats};
+use crate::p_integral::stages::{ReducedChannel, RustRedRequestStats};
 use crate::{RustRedPSweepPolicy, VakintError, VakintSettings};
 
 /// The estimate of a sweep that stays a package, as the caller sees it.
@@ -392,6 +393,9 @@ pub(super) struct SweepChannel {
     parts: BTreeMap<PresentationId, Sum>,
     integrals: BTreeSet<String>,
     order: RhsOrder,
+    /// Input keys the zero-sector drop removed before this channel was formed
+    /// ([`crate::RustRedPSweepSettings::zero_sector_drop`]; 0 without it).
+    zero_sector_dropped: usize,
 }
 
 impl SweepChannel {
@@ -416,12 +420,13 @@ impl SweepChannel {
             parts,
             integrals,
             order,
+            zero_sector_dropped: 0,
         })
     }
 
     /// The channel as one of the context with the canonical text `context`
     /// (right-hand sides of several contexts in one unit).
-    fn with_context(mut self, context: String) -> Self {
+    pub(super) fn with_context(mut self, context: String) -> Self {
         self.order.0 = context;
         self
     }
@@ -429,6 +434,11 @@ impl SweepChannel {
     /// The number of inputs.
     fn key_count(&self) -> usize {
         self.parts.values().map(Vec::len).sum()
+    }
+
+    /// The vakint integrals of the channel (error texts).
+    pub(super) fn integrals(&self) -> &BTreeSet<String> {
+        &self.integrals
     }
 
     /// The inputs as text, for a checkpoint key.
@@ -618,7 +628,7 @@ pub(super) fn reduce_folded(
     if mode != FoldMode::Coefficient {
         refuse_without_folding(settings, "VAKINT_P_FOLD=basis")?;
     }
-    let prepared = prepare(reducer, folded, epsilon_at_d)?;
+    let prepared = prepare(reducer, folded, epsilon_at_d, false)?;
     // Level-1 checkpoints: a channel whose reduced value is stored is neither
     // reduced nor part of a sweep. The policy is part of the key, with the
     // entries of the node map that change it for keys of the channel.
@@ -707,7 +717,12 @@ pub(super) fn reduce_folded_captured(
     epsilon_at_d: &Coefficient,
     stats: &mut Vec<RustRedRequestStats>,
 ) -> Result<Vec<(Channel, ReducedChannel)>, VakintError> {
-    let prepared = prepare(reducer, folded, epsilon_at_d)?;
+    let prepared = prepare(
+        reducer,
+        folded,
+        epsilon_at_d,
+        settings.rustred_p_sweep.zero_sector_drop,
+    )?;
     let clock = std::time::Instant::now();
     let references: Vec<&SweepChannel> = prepared.iter().collect();
     let reductions = reduce_channels(settings, reducer, &references, None)?;
@@ -745,7 +760,12 @@ pub(super) fn reduce_contexts_captured(
     let count = contexts.len();
     let mut prepared: Vec<(usize, SweepChannel)> = Vec::new();
     for (index, (context, folded)) in contexts.into_iter().enumerate() {
-        for channel in prepare(reducer, folded, epsilon_at_d)? {
+        for channel in prepare(
+            reducer,
+            folded,
+            epsilon_at_d,
+            settings.rustred_p_sweep.zero_sector_drop,
+        )? {
             prepared.push((index, channel.with_context(context.clone())));
         }
     }
@@ -770,11 +790,14 @@ pub(super) fn reduce_contexts_captured(
     Ok(reduced)
 }
 
-/// The folded channels with their inputs.
-fn prepare(
+/// The folded channels with their inputs; with `zero_sector_drop` (stage d)
+/// only, [`crate::RustRedPSweepSettings::zero_sector_drop`]) without the
+/// keys of zero sectors ([`drop_zero_sector_inputs`]).
+pub(super) fn prepare(
     reducer: &ChannelReducer,
     folded: BTreeMap<Channel, FoldedInputs>,
     epsilon_at_d: &Coefficient,
+    zero_sector_drop: bool,
 ) -> Result<Vec<SweepChannel>, VakintError> {
     let context = reducer.handle.library.coefficient_context();
     folded
@@ -787,7 +810,7 @@ fn prepare(
                     integrals,
                 },
             )| {
-                let inputs = channel_inputs(
+                let mut inputs = channel_inputs(
                     context,
                     by_basis,
                     channel.loops,
@@ -795,105 +818,108 @@ fn prepare(
                     epsilon_at_d,
                     reducer.options.limits.exact_algebra,
                 )?;
-                Ok(SweepChannel::new(channel, inputs, integrals)?)
+                let dropped =
+                    drop_zero_sector_inputs(&reducer.handle.library, zero_sector_drop, &mut inputs);
+                let mut prepared = SweepChannel::new(channel, inputs, integrals)?;
+                prepared.zero_sector_dropped = dropped;
+                Ok(prepared)
             },
         )
         .collect()
 }
 
 /// The captured record of a swept (or table) reduction of one channel: the
-/// same fields and digest as a request of `reduce_folded_channels_captured`.
-fn captured(
+/// same fields and digest as a request of `reduce_folded_channels_captured`
+/// ([`captured_channel`]).
+pub(super) fn captured(
     reducer: &ChannelReducer,
     prepared: SweepChannel,
     reduction: PReduction,
     seconds: f64,
     stats: &mut Vec<RustRedRequestStats>,
 ) -> Result<(Channel, ReducedChannel), VakintError> {
-    let handle = reducer.handle;
-    let digest = super::request_dump::p_output_digest(&handle.library, &reduction)["terms_blake3"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
     let input_pairs = prepared.key_count();
     let SweepChannel {
-        channel, integrals, ..
-    } = prepared;
-    let PReduction {
-        terms,
-        nonzero_conditions,
-        statistics,
-        outside_certified,
-        relation_cache,
-        ..
-    } = reduction;
-    let terms = terms
-        .into_iter()
-        .map(|term| {
-            Ok(ReducedTerm {
-                terminal: native_terminal(handle, &term.basis)?,
-                tag: term.tag.exponents().to_vec(),
-                coefficient: term.coefficient,
-            })
-        })
-        .collect::<Result<Vec<_>, RustRedEvaluationError>>()?;
-    let work = statistics.work;
-    let progress = &statistics.progress;
-    stats.push(RustRedRequestStats {
-        context: 0,
-        loops: channel.loops,
-        scale_power: channel.scale_power,
-        input_pairs,
-        output_terms: terms.len(),
-        nonzero_conditions: nonzero_conditions.len(),
-        seconds,
-        digest: digest.clone(),
-        cache_hits: work.cache_hits(),
-        rule_applications: work.rule_applications(),
-        coalescing_additions: work.coalescing_additions(),
-        cached_integrals: work.cached_integrals(),
-        cached_coefficient_terms: work.cached_coefficient_terms(),
-        cached_coefficient_bytes: work.cached_coefficient_bytes(),
-        completed_phases: progress.completed_phases,
-        total_phases: progress.total_phases,
-        input_keys: progress.input_keys,
-        peak_frontier_keys: progress.peak_frontier_keys,
-        terminal_keys: progress.terminal_keys,
-        outside_certified: outside_certified.len(),
-        relation_shipped_hits: relation_cache.shipped_hits,
-        relation_cache_hits: relation_cache.cache_hits,
-        relation_misses: relation_cache.misses,
-        relation_inserts: relation_cache.inserts,
-    });
-    Ok((
         channel,
-        ReducedChannel {
-            terms,
-            nonzero_conditions,
+        integrals,
+        zero_sector_dropped,
+        ..
+    } = prepared;
+    captured_channel(
+        reducer.handle,
+        CapturedRequest {
+            channel,
             integrals,
-            digest,
+            input_pairs,
+            zero_sector_dropped,
+            seconds,
         },
-    ))
+        reduction,
+        stats,
+    )
 }
 
 /// The reductions of `channels`, in their order; `None` for a channel without
 /// inputs.
+///
+/// The steps a pool shares (V2 of the pooled stage d): the package-first
+/// pass ([`package_first`]), the member phase ([`member_phase`]: per channel
+/// the keys of the policies `Off`, `WhenRefused`, `Always` in that order, then
+/// the sweeps) and the sum ([`Deferred::finish`]). Here each channel's Off
+/// request is sent where the loop meets it, the first table call of its
+/// channel, as always; a pool records it instead and sends it later, alone
+/// or with the Off requests of other channels, its result placed first.
 pub(super) fn reduce_channels(
     settings: &VakintSettings,
     reducer: &ChannelReducer,
     channels: &[&SweepChannel],
     progress: Option<&super::monitor::CallerProgress>,
 ) -> Result<Vec<Option<PReduction>>, VakintError> {
-    let library = &reducer.handle.library;
-    let sweep = &settings.rustred_p_sweep;
+    let early = package_first(settings, reducer, channels)?;
+    let deferred = member_phase(settings, reducer, channels, early, progress, false)?;
+    let off = (0..channels.len()).map(|_| None).collect();
+    deferred.finish(reducer, off)
+}
+
+/// The reducer of the `WhenRefused` attempt: `reducer` with the coverage
+/// policy `Reject`.
+fn strict_reducer<'h>(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer<'h>,
+) -> ChannelReducer<'h> {
     let mut options = request_options(settings);
     options.uncovered = PUncoveredPolicy::Reject;
-    let strict = ChannelReducer {
+    ChannelReducer {
         handle: reducer.handle,
         options,
         step_cache: reducer.step_cache.clone(),
         epsilon: reducer.epsilon,
-    };
+    }
+}
+
+/// What [`package_first`] leaves to [`member_phase`]: the policy of every key
+/// (per channel and presentation), whether the stored data are consulted, the
+/// keys the package-first pass took (per channel and presentation) and its
+/// units with their sweeps.
+pub(super) struct Early {
+    policies: Vec<BTreeMap<PresentationId, Vec<RustRedPSweepPolicy>>>,
+    consulted: bool,
+    taken: Vec<BTreeMap<PresentationId, BTreeSet<usize>>>,
+    units: Vec<Unit>,
+    swept: Vec<Vec<PReduction>>,
+}
+
+/// The first step of [`reduce_channels`]: the policy of every key, the stored
+/// data looked up when they are expected, and the package-first rounds
+/// (`package_first`). A campaign of this pass is returned as the error, before
+/// any table work.
+pub(super) fn package_first(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    channels: &[&SweepChannel],
+) -> Result<Early, VakintError> {
+    let library = &reducer.handle.library;
+    let sweep = &settings.rustred_p_sweep;
     // The policy of every key, per channel and presentation (the policy for
     // all without a node map: no sector is looked up).
     let key_policies = KeyPolicies::new(settings, library);
@@ -935,8 +961,8 @@ pub(super) fn reduce_channels(
     // `sweep_refusal` certainly refuses) form their units first, handled
     // BEFORE any table work. A package among them ends the batch here (the
     // campaign); the table work of the other keys is not done in this round.
-    let mut early = vec![BTreeMap::<PresentationId, BTreeSet<usize>>::new(); channels.len()];
-    let mut early_units = BTreeMap::<(usize, PresentationId), Unit>::new();
+    let mut taken = vec![BTreeMap::<PresentationId, BTreeSet<usize>>::new(); channels.len()];
+    let mut units = BTreeMap::<(usize, PresentationId), Unit>::new();
     if sweep.package_first && consulted {
         for (index, (prepared, policies)) in channels.iter().zip(&policies).enumerate() {
             if prepared.channel.loops < sweep.min_loops {
@@ -961,21 +987,55 @@ pub(super) fn reduce_channels(
                     }
                 }
                 if !chosen.is_empty() {
-                    add_rhs(&mut early_units, index, prepared, presentation, &chosen);
-                    early[index].insert(presentation, chosen);
+                    add_rhs(&mut units, index, prepared, presentation, &chosen);
+                    taken[index].insert(presentation, chosen);
                 }
             }
         }
     }
-    let mut early_units: Vec<Unit> = early_units.into_values().collect();
-    for unit in &mut early_units {
+    let mut units: Vec<Unit> = units.into_values().collect();
+    for unit in &mut units {
         canonical_rhs(unit, channels);
     }
-    let early_swept = if early_units.is_empty() {
+    let swept = if units.is_empty() {
         Vec::new()
     } else {
-        sweep_units(settings, reducer, &early_units)?
+        sweep_units(settings, reducer, &units)?
     };
+    Ok(Early {
+        policies,
+        consulted,
+        taken,
+        units,
+        swept,
+    })
+}
+
+/// The second step of [`reduce_channels`]: every channel's table work and
+/// the sweeps. The keys of each policy in force are taken in the fixed order
+/// `Off`, `WhenRefused`, `Always`; the `Off` selection (below the loop floor:
+/// every key) is the channel's Off request. Without `defer_off` it is sent
+/// there, the first part of its channel ([`reduce_channels`]); with it (V2,
+/// a pool) it is RECORDED instead ([`Deferred::off_inputs`]), and a campaign
+/// of the sweeps returned as the error means no Off request was sent.
+pub(super) fn member_phase(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    channels: &[&SweepChannel],
+    early: Early,
+    progress: Option<&super::monitor::CallerProgress>,
+    defer_off: bool,
+) -> Result<Deferred, VakintError> {
+    let sweep = &settings.rustred_p_sweep;
+    let strict = strict_reducer(settings, reducer);
+    let Early {
+        policies,
+        consulted,
+        taken: early,
+        units: early_units,
+        swept: early_swept,
+    } = early;
+    let mut off: Vec<Selection> = Vec::with_capacity(channels.len());
     let mut parts: Vec<Vec<PReduction>> = Vec::with_capacity(channels.len());
     let mut units = BTreeMap::<(usize, PresentationId), Unit>::new();
     for (index, (prepared, policies)) in channels.iter().zip(&policies).enumerate() {
@@ -991,6 +1051,7 @@ pub(super) fn reduce_channels(
             reductions: Vec::new(),
             refused: Vec::new(),
         };
+        let mut recorded: Selection = Vec::new();
         for policy in [
             RustRedPSweepPolicy::Off,
             RustRedPSweepPolicy::WhenRefused,
@@ -1016,10 +1077,16 @@ pub(super) fn reduce_channels(
             if selection.is_empty() {
                 continue;
             }
+            if defer_off && policy == RustRedPSweepPolicy::Off {
+                // The tables alone ([`route`] of `Off`), deferred: recorded.
+                recorded = selection;
+                continue;
+            }
             let part = route(policy, &strict, reducer, prepared, selection)?;
             tables.reductions.extend(part.reductions);
             tables.refused.extend(part.refused);
         }
+        off.push(recorded);
         parts.push(tables.reductions);
         // The swept keys of a presentation (its `Always` keys and its refused
         // `WhenRefused` keys) are one right-hand side, in the order of the sum.
@@ -1052,12 +1119,85 @@ pub(super) fn reduce_channels(
             parts[channel].push(reduction);
         }
     }
-    let context = library.coefficient_context();
-    let limits = reducer.options.limits.exact_algebra;
-    parts
-        .into_iter()
-        .map(|reductions| Ok(merge(context, reductions, limits)?))
-        .collect()
+    Ok(Deferred { off, parts })
+}
+
+/// A batch after [`member_phase`]: per channel its recorded Off request (the
+/// `Off` selection; empty when the channel has no such key) and its other
+/// parts in the order the policies made them.
+pub(super) struct Deferred {
+    off: Vec<Selection>,
+    parts: Vec<Vec<PReduction>>,
+}
+
+impl Deferred {
+    /// The inputs of channel `index`'s Off request, exactly as the request of
+    /// the tables sends them ([`selected_inputs`] of the `Off` selection:
+    /// presentation by presentation, each in the order of its sum); `None`
+    /// when the channel has no `Off` key. `prepared` is `channels[index]` of
+    /// [`member_phase`].
+    pub(super) fn off_inputs(
+        &self,
+        index: usize,
+        prepared: &SweepChannel,
+    ) -> Option<Vec<(PresentationId, IntegralKey, Coefficient)>> {
+        let selection = &self.off[index];
+        (!selection.is_empty()).then(|| selected_inputs(prepared, selection))
+    }
+
+    /// The top presentations (ascending) and the number of inputs of channel
+    /// `index`'s Off request, without building it; `None` when the channel
+    /// has no `Off` key.
+    pub(super) fn off_shape(&self, index: usize) -> Option<(Vec<u32>, usize)> {
+        let selection = &self.off[index];
+        (!selection.is_empty()).then(|| {
+            let presentations: BTreeSet<u32> = selection
+                .iter()
+                .map(|(presentation, _)| presentation.0)
+                .collect();
+            let inputs = selection.iter().map(|(_, indices)| indices.len()).sum();
+            (presentations.into_iter().collect(), inputs)
+        })
+    }
+
+    /// The reduction of every channel: `off[i]` (the reduction of
+    /// [`Self::off_inputs`] of channel `i`, `None` exactly when it has none)
+    /// first, then the channel's other parts, summed by [`merge`]. The Off
+    /// part was the first part of the loop of the policies, so the sum is the
+    /// one of the undeferred loop.
+    pub(super) fn finish(
+        self,
+        reducer: &ChannelReducer,
+        off: Vec<Option<PReduction>>,
+    ) -> Result<Vec<Option<PReduction>>, VakintError> {
+        if off.len() != self.parts.len()
+            || off
+                .iter()
+                .zip(&self.off)
+                .any(|(result, selection)| result.is_some() == selection.is_empty())
+        {
+            return Err(invalid(format!(
+                "{} Off results for {} channels with {} Off requests",
+                off.iter().flatten().count(),
+                self.parts.len(),
+                self.off
+                    .iter()
+                    .filter(|selection| !selection.is_empty())
+                    .count()
+            ))
+            .into());
+        }
+        let context = reducer.handle.library.coefficient_context();
+        let limits = reducer.options.limits.exact_algebra;
+        self.parts
+            .into_iter()
+            .zip(off)
+            .map(|(others, off)| {
+                let reductions = off.into_iter().chain(others).collect();
+                Ok(merge(context, reductions, limits)?)
+            })
+            .collect()
+    }
 }
 
 /// The keys `indices` of channel `index` on `presentation` (in the order of
@@ -1511,3 +1651,7 @@ fn merge(
 #[cfg(test)]
 #[path = "p_sweep_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "p_sweep_deferred_tests.rs"]
+mod deferred_tests;

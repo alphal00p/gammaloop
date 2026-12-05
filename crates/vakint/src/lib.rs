@@ -2837,7 +2837,7 @@ pub const DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS: f64 = 2.0;
 ///
 /// The struct is `non_exhaustive`: start from [`Default`] and set the fields,
 /// so that a later field does not break the caller.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub struct RustRedPSweepSettings {
     pub policy: RustRedPSweepPolicy,
@@ -2948,6 +2948,56 @@ pub struct RustRedPSweepSettings {
     /// packages and digests where `WhenRefused` keys are refused on the
     /// attempt) differs. Not in the route identity.
     pub package_first: bool,
+    /// The zero-sector drop of stage d) (`false` by default: no key is
+    /// dropped). With it, every input key of a stage-d request
+    /// (`stages::reduce`, `stages::reduce_pool`; the sweep on or off, the
+    /// policy `Off` included) whose sector the p library's census gives the
+    /// fate `Zero` is dropped before any RustRed call; a key without a census
+    /// entry is never dropped. Such a key reduces to nothing (its sector is
+    /// scaleless), so no value changes; the request inputs do (fewer keys,
+    /// and so other request and contribution digests). Each dropped key is
+    /// counted at the census site `route:vakint_p_zero_sector_dropped` and in
+    /// the request's statistics. A request left without inputs is not sent,
+    /// as a channel without inputs. Not in the route identity. The `Debug`
+    /// text shows this field only when it is on, so the text of settings
+    /// without it is the text from before the field existed.
+    pub zero_sector_drop: bool,
+}
+
+/// The derived `Debug` text, with [`RustRedPSweepSettings::zero_sector_drop`]
+/// only when it is on (settings without it keep the text from before that
+/// field: callers record it as their context).
+impl std::fmt::Debug for RustRedPSweepSettings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            policy,
+            cost_limit_core_hours,
+            campaign_directory,
+            accept_uncertified,
+            data,
+            require_data,
+            cache,
+            min_loops,
+            node_policy,
+            package_first,
+            zero_sector_drop,
+        } = self;
+        let mut text = formatter.debug_struct("RustRedPSweepSettings");
+        text.field("policy", policy)
+            .field("cost_limit_core_hours", cost_limit_core_hours)
+            .field("campaign_directory", campaign_directory)
+            .field("accept_uncertified", accept_uncertified)
+            .field("data", data)
+            .field("require_data", require_data)
+            .field("cache", cache)
+            .field("min_loops", min_loops)
+            .field("node_policy", node_policy)
+            .field("package_first", package_first);
+        if *zero_sector_drop {
+            text.field("zero_sector_drop", zero_sector_drop);
+        }
+        text.finish()
+    }
 }
 
 impl Default for RustRedPSweepSettings {
@@ -2963,6 +3013,7 @@ impl Default for RustRedPSweepSettings {
             min_loops: 0,
             node_policy: BTreeMap::new(),
             package_first: false,
+            zero_sector_drop: false,
         }
     }
 }
@@ -11216,6 +11267,7 @@ mod tests {
                 require_data: true,
                 node_policy: BTreeMap::from([(7, RustRedPSweepPolicy::Off)]),
                 package_first: true,
+                zero_sector_drop: true,
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,

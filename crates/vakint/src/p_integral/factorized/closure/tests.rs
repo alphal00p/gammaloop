@@ -4078,6 +4078,7 @@ fn a_closure_call_names_the_packages_of_all_its_records() {
             require_data: false,
             node_policy: Default::default(),
             package_first: false,
+            zero_sector_drop: false,
         };
         settings
     };

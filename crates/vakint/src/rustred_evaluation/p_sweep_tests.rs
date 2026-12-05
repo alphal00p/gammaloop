@@ -47,6 +47,7 @@ fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -
             require_data: false,
             node_policy: Default::default(),
             package_first: false,
+            zero_sector_drop: false,
         },
         ..VakintSettings::default()
     }

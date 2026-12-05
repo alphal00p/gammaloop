@@ -348,15 +348,31 @@ pub(crate) fn drop_zero_sectors(
     view: GateView,
 ) -> (GateView, ZeroSectorCount) {
     let library = &handle.library;
-    let census = library.census();
     drop_zero_sectors_with(view, |key| {
-        let presentation = PresentationId(key.presentation);
-        let forced = library.presentation(presentation).forced_axes();
-        census
-            .sectors
-            .get(&(presentation, support(forced, &key.powers)))
-            .map(|fate| matches!(fate, PSectorFate::Zero))
+        zero_sector_verdict(library, PresentationId(key.presentation), &key.powers)
     })
+}
+
+/// The census verdict on the sector of the key `powers` of `presentation`
+/// (support `raw | forced`, [`support`]): `Some(true)` for the fate `Zero`,
+/// `Some(false)` for any other fate, `None` when the census has no entry
+/// for it (a gap) or the library has no such presentation. The classifier of
+/// [`drop_zero_sectors`] and of stage d)'s zero-sector drop
+/// ([`crate::RustRedPSweepSettings::zero_sector_drop`]).
+pub(crate) fn zero_sector_verdict(
+    library: &rustred::propagator::library::PLibrary,
+    presentation: PresentationId,
+    powers: &[i64],
+) -> Option<bool> {
+    let forced = library
+        .presentations()
+        .get(presentation.0 as usize)?
+        .forced_axes();
+    library
+        .census()
+        .sectors
+        .get(&(presentation, support(forced, powers)))
+        .map(|fate| matches!(fate, PSectorFate::Zero))
 }
 
 /// The schema line of the text form.
