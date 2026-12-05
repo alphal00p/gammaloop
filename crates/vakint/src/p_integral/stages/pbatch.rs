@@ -18,6 +18,7 @@
 //!   result first in its channel's parts, then the channel's own parts);
 //!   anything else is a hard stage error, and vakint never reduces those
 //!   right-hand sides itself.
+//!
 //! Off requests with fewer loops are reduced in the bucket job (today's
 //! requests); one with more loops refuses the call.
 
@@ -194,7 +195,7 @@ fn write_index_once(directory: &Path, index: &serde_json::Value) -> Result<(), S
     if path.exists() {
         return Ok(());
     }
-    let text = serde_json::to_string_pretty(index).map_err(|error| refused(error))? + "\n";
+    let text = serde_json::to_string_pretty(index).map_err(refused)? + "\n";
     let temporary = directory.join(format!(
         "{PBATCH_INDEX_FILE}.tmp.{}.{:?}",
         std::process::id(),
