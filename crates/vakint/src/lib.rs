@@ -124,7 +124,7 @@ pub use rustred_evaluation::{
     PRelationCacheLocation, PRelationCacheSettings, PRelationCacheStatistics, PTerminalRecord,
     VAKINT_CACHE_DIR_VARIABLE,
 };
-pub use rustred_evaluation::{PSweepCampaign, PSweepCampaignUnit};
+pub use rustred_evaluation::{PSweepCampaign, PSweepCampaignUnit, PSweepUnitKind};
 pub use rustred_evaluation::{RustRedEvaluationError, RustRedEvaluationOptions, RustRedMasterMode};
 pub use truncation_guard::{
     MissingMasterOrder, MissingMasterOrders, UnknownMasterCoefficient, UnknownMasterCoefficients,
@@ -2962,11 +2962,45 @@ pub struct RustRedPSweepSettings {
     /// text shows this field only when it is on, so the text of settings
     /// without it is the text from before the field existed.
     pub zero_sector_drop: bool,
+    /// Route (B) of the pooled stage d) for this bucket job (`None` by
+    /// default): its Off requests with exactly [`Self::min_loops`] loops (the
+    /// PACKAGE loop count L of the campaign) go into one PBatch contribution
+    /// in round 1 and are read back from the runner's result in round 2
+    /// (`FORMAT.md` section 9). With it set, stage d) refuses at start a
+    /// `min_loops` of 0, a malformed runner identity and a
+    /// `VAKINT_P_ZERO_PRUNE` other than `off`. The `Debug` text shows this
+    /// field only when it is set.
+    pub pbatch: Option<RustRedPBatch>,
+}
+
+/// The expected runner of route (B) ([`RustRedPSweepSettings::pbatch`]):
+/// round 2 refuses a result written by another runner. Built with
+/// [`Self::new`] (the only way outside vakint).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RustRedPBatch {
+    /// The sha256 (64 lowercase hex) of the deployed runner binary file; a
+    /// result.rpb whose `runner_sha256` line differs is refused.
+    pub runner_sha256: String,
+    /// The full git commit (40 lowercase hex) the runner was built from; a
+    /// result.rpb whose `runner` line differs is refused.
+    pub runner_revision: String,
+}
+
+impl RustRedPBatch {
+    /// The expected runner: its binary's sha256 and its commit.
+    pub fn new(runner_sha256: impl Into<String>, runner_revision: impl Into<String>) -> Self {
+        Self {
+            runner_sha256: runner_sha256.into(),
+            runner_revision: runner_revision.into(),
+        }
+    }
 }
 
 /// The derived `Debug` text, with [`RustRedPSweepSettings::zero_sector_drop`]
-/// only when it is on (settings without it keep the text from before that
-/// field: callers record it as their context).
+/// only when it is on and [`RustRedPSweepSettings::pbatch`] only when it is
+/// set (settings without them keep the text from before those fields:
+/// callers record it as their context).
 impl std::fmt::Debug for RustRedPSweepSettings {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self {
@@ -2981,6 +3015,7 @@ impl std::fmt::Debug for RustRedPSweepSettings {
             node_policy,
             package_first,
             zero_sector_drop,
+            pbatch,
         } = self;
         let mut text = formatter.debug_struct("RustRedPSweepSettings");
         text.field("policy", policy)
@@ -2995,6 +3030,9 @@ impl std::fmt::Debug for RustRedPSweepSettings {
             .field("package_first", package_first);
         if *zero_sector_drop {
             text.field("zero_sector_drop", zero_sector_drop);
+        }
+        if pbatch.is_some() {
+            text.field("pbatch", pbatch);
         }
         text.finish()
     }
@@ -3014,6 +3052,7 @@ impl Default for RustRedPSweepSettings {
             node_policy: BTreeMap::new(),
             package_first: false,
             zero_sector_drop: false,
+            pbatch: None,
         }
     }
 }
@@ -11268,6 +11307,7 @@ mod tests {
                 node_policy: BTreeMap::from([(7, RustRedPSweepPolicy::Off)]),
                 package_first: true,
                 zero_sector_drop: true,
+                pbatch: Some(RustRedPBatch::new("0".repeat(64), "1".repeat(40))),
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,

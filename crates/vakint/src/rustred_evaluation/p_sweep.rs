@@ -37,8 +37,22 @@ use crate::p_integral::ReducedPropagatorValue;
 use crate::p_integral::stages::{ReducedChannel, RustRedRequestStats};
 use crate::{RustRedPSweepPolicy, VakintError, VakintSettings};
 
+/// What a campaign package is ([`PSweepCampaignUnit::kind`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PSweepUnitKind {
+    /// A tangent-sweep package (`spec.json`, `demand.json`; the result goes
+    /// to `result.json`): every unit before route (B).
+    #[default]
+    Sweep,
+    /// A route (B) package (`contribution.rpb`, `pbatch-index.json`; the
+    /// runner's outcomes in `outcome-<k>/`): `contribution_sha256` is the
+    /// sha256 (hex) of `contribution.rpb` as it is on disk.
+    PBatch { contribution_sha256: String },
+}
+
 /// The estimate of a sweep that stays a package, as the caller sees it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `Default` so that a literal can end with `..Default::default()`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PSweepCampaignUnit {
     /// The package directory (`spec.json`, `demand.json`; the result goes to
     /// `result.json`).
@@ -54,6 +68,8 @@ pub struct PSweepCampaignUnit {
     /// found 8 to 16 times too high at three loops and 3 to 4 times too low at
     /// five (`docs/p_integrals.md`, "Measured cost").
     pub estimated_core_seconds: u64,
+    /// A tangent-sweep package or a route (B) package.
+    pub kind: PSweepUnitKind,
 }
 
 /// The typed outcome of a p evaluation whose sweeps cost more than the limit
@@ -1319,6 +1335,7 @@ fn sweep_units(
             right_hand_sides: unit.sums.len(),
             keys: unit.keys(),
             estimated_core_seconds: (package.estimate.core_hours * 3600.0).ceil() as u64,
+            kind: PSweepUnitKind::Sweep,
         });
     }
     if !campaign.is_empty() {

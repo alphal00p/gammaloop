@@ -159,6 +159,7 @@ fn the_debug_text_without_the_zero_sector_drop_is_the_derived_one() {
         ]),
         package_first: true,
         zero_sector_drop: false,
+        pbatch: None,
     };
     for value in [RustRedPSweepSettings::default(), full.clone()] {
         assert!(!value.zero_sector_drop);

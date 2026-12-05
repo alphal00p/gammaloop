@@ -1168,6 +1168,7 @@ mod tests {
             right_hand_sides: 1,
             keys,
             estimated_core_seconds: 3600,
+            ..Default::default()
         }
     }
 

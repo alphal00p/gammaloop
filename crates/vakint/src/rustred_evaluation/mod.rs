@@ -58,6 +58,7 @@ pub mod p_gate;
 pub mod p_handover;
 pub(crate) mod p_integral;
 pub(crate) mod p_lowering;
+pub(crate) mod p_batch;
 pub(crate) mod p_pool;
 #[cfg(test)]
 mod p_reciprocal_review4_tests;
@@ -70,7 +71,7 @@ pub mod p_route;
 pub(crate) mod p_shipped_cache;
 pub(crate) mod p_sweep;
 pub(crate) mod p_sweep_data;
-pub use p_sweep::{PSweepCampaign, PSweepCampaignUnit};
+pub use p_sweep::{PSweepCampaign, PSweepCampaignUnit, PSweepUnitKind};
 #[cfg(test)]
 mod p_shipped_cache_tests;
 pub(crate) mod p_zero;
