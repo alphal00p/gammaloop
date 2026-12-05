@@ -163,7 +163,7 @@ fn uncovered_policy(
 /// `options` of the settings, the library's step cache, the coverage policy
 /// of the settings ([`uncovered_policy`], `Reject` by default), reduced onto
 /// the masters (module documentation).
-fn p_reduction_request<'a>(
+pub(super) fn p_reduction_request<'a>(
     options: &PRequestOptions,
     loops: usize,
     inputs: Vec<(PresentationId, IntegralKey, Coefficient)>,
@@ -3377,7 +3377,9 @@ pub(crate) fn reduce_folded_channels_captured(
         },
     ) in folded
     {
-        let inputs = channel_inputs(
+        // The channel's Off request (V2 of the pooled stage d: without the
+        // sweep, every input of the channel), sent at once here.
+        let mut inputs = channel_inputs(
             context,
             by_basis,
             channel.loops,
@@ -3385,6 +3387,11 @@ pub(crate) fn reduce_folded_channels_captured(
             &epsilon_at_d,
             exact,
         )?;
+        let zero_sector_dropped = drop_zero_sector_inputs(
+            &handle.library,
+            settings.rustred_p_sweep.zero_sector_drop,
+            &mut inputs,
+        );
         if inputs.is_empty() {
             continue;
         }
@@ -3392,68 +3399,151 @@ pub(crate) fn reduce_folded_channels_captured(
         let clock = std::time::Instant::now();
         let reduction = reduce_inputs(&reducer, &channel, inputs, &integrals)?;
         let seconds = clock.elapsed().as_secs_f64();
-        let digest =
-            super::request_dump::p_output_digest(&handle.library, &reduction)["terms_blake3"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-        let PReduction {
-            terms,
-            nonzero_conditions,
-            statistics,
-            outside_certified,
-            relation_cache,
-            ..
-        } = reduction;
-        let terms = terms
-            .into_iter()
-            .map(|term| {
-                Ok(ReducedTerm {
-                    terminal: native_terminal(handle, &term.basis)?,
-                    tag: term.tag.exponents().to_vec(),
-                    coefficient: term.coefficient,
-                })
-            })
-            .collect::<Result<Vec<_>, RustRedEvaluationError>>()?;
-        let work = statistics.work;
-        let progress = &statistics.progress;
-        stats.push(RustRedRequestStats {
-            context: 0,
-            loops: channel.loops,
-            scale_power: channel.scale_power,
-            input_pairs,
-            output_terms: terms.len(),
-            nonzero_conditions: nonzero_conditions.len(),
-            seconds,
-            digest: digest.clone(),
-            cache_hits: work.cache_hits(),
-            rule_applications: work.rule_applications(),
-            coalescing_additions: work.coalescing_additions(),
-            cached_integrals: work.cached_integrals(),
-            cached_coefficient_terms: work.cached_coefficient_terms(),
-            cached_coefficient_bytes: work.cached_coefficient_bytes(),
-            completed_phases: progress.completed_phases,
-            total_phases: progress.total_phases,
-            input_keys: progress.input_keys,
-            peak_frontier_keys: progress.peak_frontier_keys,
-            terminal_keys: progress.terminal_keys,
-            outside_certified: outside_certified.len(),
-            relation_shipped_hits: relation_cache.shipped_hits,
-            relation_cache_hits: relation_cache.cache_hits,
-            relation_misses: relation_cache.misses,
-            relation_inserts: relation_cache.inserts,
-        });
-        reduced.push((
-            channel,
-            ReducedChannel {
-                terms,
-                nonzero_conditions,
+        reduced.push(captured_channel(
+            handle,
+            CapturedRequest {
+                channel,
                 integrals,
-                digest,
+                input_pairs,
+                zero_sector_dropped,
+                seconds,
             },
-        ));
+            reduction,
+            stats,
+        )?);
     }
     Ok(reduced)
+}
+
+/// Stage d)'s zero-sector drop
+/// ([`crate::RustRedPSweepSettings::zero_sector_drop`]): with `on`, the
+/// inputs whose sector the library's census gives the fate `Zero`
+/// ([`super::p_gate::zero_sector_verdict`]) are removed, a key without a
+/// census entry is kept, and each removed key is counted at the census site
+/// `route:vakint_p_zero_sector_dropped`. Returns the number removed. Without
+/// `on` nothing is read or changed (0).
+pub(super) fn drop_zero_sector_inputs(
+    library: &rustred::propagator::library::PLibrary,
+    on: bool,
+    inputs: &mut Vec<(PresentationId, IntegralKey, Coefficient)>,
+) -> usize {
+    drop_zero_sector_inputs_with(on, inputs, |presentation, powers| {
+        super::p_gate::zero_sector_verdict(library, presentation, powers)
+    })
+}
+
+/// [`drop_zero_sector_inputs`] with the verdict `zero` on a key's sector
+/// (`Some(true)`: dropped; `Some(false)` and `None`, a census gap: kept).
+pub(super) fn drop_zero_sector_inputs_with<T>(
+    on: bool,
+    inputs: &mut Vec<(PresentationId, IntegralKey, T)>,
+    mut zero: impl FnMut(PresentationId, &[i64]) -> Option<bool>,
+) -> usize {
+    if !on {
+        return 0;
+    }
+    let before = inputs.len();
+    inputs.retain(|(presentation, key, _)| zero(*presentation, key.powers()) != Some(true));
+    let dropped = before - inputs.len();
+    crate::p_integral::route_census::route_n(
+        crate::p_integral::route_census::Site::ZeroSectorDropped,
+        dropped as u64,
+    );
+    dropped
+}
+
+/// What a captured request record states besides RustRed's reduction
+/// ([`captured_channel`]).
+pub(super) struct CapturedRequest {
+    pub(super) channel: Channel,
+    pub(super) integrals: BTreeSet<String>,
+    /// Nonzero `(key, coefficient)` pairs sent.
+    pub(super) input_pairs: usize,
+    /// Keys the zero-sector drop removed before the request.
+    pub(super) zero_sector_dropped: usize,
+    /// Wall seconds recorded with the request.
+    pub(super) seconds: f64,
+}
+
+/// The captured entry of one channel's reduction (stage d): RustRed's native
+/// output (terminals, tags, coefficients in d, nonzero conditions in order,
+/// the `terms_blake3` digest) and one [`RustRedRequestStats`] appended to
+/// `stats` (its `context` left 0 for the caller). The one assembly of the
+/// sweep-off route, the swept route and the pool.
+pub(super) fn captured_channel(
+    handle: &PLibraryHandle,
+    request: CapturedRequest,
+    reduction: PReduction,
+    stats: &mut Vec<RustRedRequestStats>,
+) -> Result<(Channel, ReducedChannel), VakintError> {
+    let CapturedRequest {
+        channel,
+        integrals,
+        input_pairs,
+        zero_sector_dropped,
+        seconds,
+    } = request;
+    let digest = super::request_dump::p_output_digest(&handle.library, &reduction)["terms_blake3"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let PReduction {
+        terms,
+        nonzero_conditions,
+        statistics,
+        outside_certified,
+        relation_cache,
+        ..
+    } = reduction;
+    let terms = terms
+        .into_iter()
+        .map(|term| {
+            Ok(ReducedTerm {
+                terminal: native_terminal(handle, &term.basis)?,
+                tag: term.tag.exponents().to_vec(),
+                coefficient: term.coefficient,
+            })
+        })
+        .collect::<Result<Vec<_>, RustRedEvaluationError>>()?;
+    let work = statistics.work;
+    let progress = &statistics.progress;
+    stats.push(RustRedRequestStats {
+        context: 0,
+        loops: channel.loops,
+        scale_power: channel.scale_power,
+        input_pairs,
+        output_terms: terms.len(),
+        nonzero_conditions: nonzero_conditions.len(),
+        seconds,
+        digest: digest.clone(),
+        cache_hits: work.cache_hits(),
+        rule_applications: work.rule_applications(),
+        coalescing_additions: work.coalescing_additions(),
+        cached_integrals: work.cached_integrals(),
+        cached_coefficient_terms: work.cached_coefficient_terms(),
+        cached_coefficient_bytes: work.cached_coefficient_bytes(),
+        completed_phases: progress.completed_phases,
+        total_phases: progress.total_phases,
+        input_keys: progress.input_keys,
+        peak_frontier_keys: progress.peak_frontier_keys,
+        terminal_keys: progress.terminal_keys,
+        outside_certified: outside_certified.len(),
+        relation_shipped_hits: relation_cache.shipped_hits,
+        relation_cache_hits: relation_cache.cache_hits,
+        relation_misses: relation_cache.misses,
+        relation_inserts: relation_cache.inserts,
+        zero_sector_dropped,
+        pooled: None,
+    });
+    Ok((
+        channel,
+        ReducedChannel {
+            terms,
+            nonzero_conditions,
+            integrals,
+            digest,
+        },
+    ))
 }
 
 /// The rendered reduction of a captured channel: exactly the `reduced` value

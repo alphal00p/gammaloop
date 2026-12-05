@@ -1,0 +1,689 @@
+//! V6 of the pooled stage d) (lane vkpool1): the in-process pool
+//! ([`super::reduce_pool`]) against stand-alone [`super::reduce`].
+
+#![allow(clippy::result_large_err)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+
+use symbolica::atom::Atom;
+
+use super::{
+    JointDecline, LowerOptions, LoweredCapture, PoolError, PoolMember, PoolOptions, PoolOutcome,
+    PoolRoute, PooledReduce, ReduceOptions, ReduceStats, ReducedCapture, RemnantPolicy, StageError,
+    StageInput, lower, reduce, reduce_pool,
+};
+use crate::p_integral::route_census::{self, Site};
+use crate::p_integral::{DirectClosureInput, MassiveClosure};
+use crate::rustred_evaluation::p_pool::{JointFault, with_joint_fault};
+use crate::utils::vakint_macros::vk_parse;
+use crate::{
+    EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, RustRedEvaluationOptions,
+    RustRedMasterMode, RustRedPSweepCache, RustRedPSweepData, RustRedPSweepPolicy, Vakint,
+    VakintError, VakintSettings,
+};
+
+static VAKINT: LazyLock<Vakint> = LazyLock::new(|| Vakint::new().unwrap());
+
+const BUBBLE: &str = "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1),0,1))";
+const KITE: &str = "topo(prop(1,edge(2,4),k(1),0,1)*prop(2,edge(3,4),k(2),0,1)*prop(3,edge(4,1),k(1)+k(2),0,1)*prop(4,edge(3,2),k(1)+p(1),0,1)*prop(5,edge(1,3),k(1)+k(2)+p(1),0,1))";
+const NESTED: &str = "topo(prop(1,edge(0,3),k(1),0,1)*prop(2,edge(0,1),p(1)-k(1),0,1)*prop(3,edge(3,1),k(2),0,1)*prop(4,edge(3,1),k(1)-k(2),0,1))";
+
+fn parse(text: &str) -> Atom {
+    Vakint::initialize_vakint_symbols();
+    vk_parse!(text).unwrap()
+}
+
+/// RustRed alone (symbolic masters), MSbar, the sweep off.
+fn settings() -> VakintSettings {
+    VakintSettings {
+        evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+            RustRedEvaluationOptions {
+                master_mode: RustRedMasterMode::Symbolic,
+            },
+        )]),
+        integral_normalization_factor: LoopNormalizationFactor::MSbar,
+        n_cores: 1,
+        number_of_terms_in_epsilon_expansion: 5,
+        use_dot_product_notation: true,
+        ..Default::default()
+    }
+}
+
+/// [`settings`] with the sweep by `policy` (inline up to `limit`, hermetic),
+/// its loop floor and package-first rounds.
+fn swept(
+    policy: RustRedPSweepPolicy,
+    limit: f64,
+    directory: Option<&std::path::Path>,
+    min_loops: usize,
+    package_first: bool,
+) -> VakintSettings {
+    let mut settings = settings();
+    let sweep = &mut settings.rustred_p_sweep;
+    sweep.policy = policy;
+    sweep.cost_limit_core_hours = limit;
+    sweep.campaign_directory = directory.map(std::path::Path::to_path_buf);
+    sweep.data = RustRedPSweepData::Disabled;
+    sweep.cache = RustRedPSweepCache::Disabled;
+    sweep.min_loops = min_loops;
+    sweep.package_first = package_first;
+    settings
+}
+
+fn closure(power: i64, mass_squared: &str) -> MassiveClosure {
+    MassiveClosure {
+        momentum: parse("p(1)"),
+        mass_squared: parse(mass_squared),
+        power,
+    }
+}
+
+fn direct(topology: &str, numerator: &str, loops: usize) -> DirectClosureInput {
+    let mut routing = (1..=loops)
+        .map(|i| (parse(&format!("k({i})")), parse(&format!("k({i})"))))
+        .collect::<Vec<_>>();
+    routing.push((parse("p(1)"), parse("p(1)")));
+    DirectClosureInput {
+        topology: parse(topology),
+        routing,
+        numerator: parse(numerator),
+    }
+}
+
+/// Bucket `variant`'s capture: one- and two-loop channels in several
+/// contexts (closures of different power and mass), lowered with `settings`.
+fn bucket(settings: &VakintSettings, variant: usize) -> LoweredCapture {
+    let mass = |name: &str| format!("vkp{variant}{name}");
+    let mut inputs = vec![
+        (
+            closure(1, &mass("a")),
+            direct(KITE, "dot(k(1),p(1))*dot(k(2),k(2))", 2),
+        ),
+        (
+            closure(2, &mass("a")),
+            direct(NESTED, "dot(k(1),k(2))*dot(k(1),p(1))+ε*dot(p(1),p(1))", 2),
+        ),
+        (
+            closure(2, &mass("b")),
+            direct(BUBBLE, "dot(k(1),p(1))^2", 1),
+        ),
+        (
+            closure(3, &mass("b")),
+            direct(BUBBLE, "dot(k(1),k(1))*dot(k(1),p(1))", 1),
+        ),
+    ];
+    if variant % 2 == 1 {
+        inputs.push((
+            closure(1, &mass("a")),
+            direct(KITE, "dot(k(1),k(2))/(3-2*ε)", 2),
+        ));
+    }
+    if variant % 3 == 2 {
+        inputs.push((
+            closure(2, &mass("c")),
+            direct(BUBBLE, "dot(k(1),p(1))^3*dot(p(1),p(1))", 1),
+        ));
+    }
+    let options = LowerOptions {
+        remnant: RemnantPolicy::capture_only(),
+        inputs: super::InputValidity::AllExact,
+        ..LowerOptions::default()
+    };
+    lower(&VAKINT, settings, StageInput::Direct(&inputs), &options)
+        .unwrap()
+        .0
+}
+
+fn vks(capture: &ReducedCapture) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    capture.write(&mut bytes).unwrap();
+    bytes
+}
+
+/// The pool options of the tests: one-loop right-hand sides pooled too.
+fn options(pool: PoolOptions) -> ReduceOptions {
+    ReduceOptions::default().with_pool(pool)
+}
+
+fn pooled() -> PoolOptions {
+    PoolOptions::default().with_min_loops(1)
+}
+
+fn reduced(outcome: &PoolOutcome) -> (&ReducedCapture, &ReduceStats) {
+    match outcome {
+        PoolOutcome::Reduced { capture, stats } => (capture, stats),
+        PoolOutcome::Campaign(error) => panic!("a campaign: {error}"),
+    }
+}
+
+fn run(
+    settings: &VakintSettings,
+    buckets: &[(&str, &LoweredCapture)],
+    pool: PoolOptions,
+) -> Result<PooledReduce, PoolError> {
+    let members: Vec<PoolMember<'_>> = buckets
+        .iter()
+        .map(|&(tag, capture)| PoolMember { tag, capture })
+        .collect();
+    reduce_pool(&VAKINT, settings, &members, &options(pool))
+}
+
+/// Each member equals its stand-alone `reduce` byte for byte (.vks and
+/// fingerprint), and its statistics' JSON has no `pool` key there.
+fn assert_members_equal_singles(
+    settings: &VakintSettings,
+    buckets: &[(&str, &LoweredCapture)],
+    result: &PooledReduce,
+) {
+    assert_eq!(result.members.len(), buckets.len());
+    for ((tag, capture), outcome) in buckets.iter().zip(&result.members) {
+        let (single, single_stats) =
+            reduce(&VAKINT, settings, capture, &ReduceOptions::default()).unwrap();
+        let (pooled, pooled_stats) = reduced(outcome);
+        assert_eq!(vks(pooled), vks(&single), "{tag}: the bytes differ");
+        assert_eq!(pooled.fingerprint(), single.fingerprint(), "{tag}");
+        let json = serde_json::to_string(&single_stats).unwrap();
+        assert!(
+            !json.contains("\"pool\"") && !json.contains("\"pooled\""),
+            "{json}"
+        );
+        let share = pooled_stats.pool.as_ref().expect("a pool share");
+        assert!(
+            share.rhs.iter().map(|rhs| rhs.input_pairs).sum::<usize>() <= pooled_stats.input_pairs,
+            "{tag}: the Off requests are a part of the inputs"
+        );
+        assert_eq!(pooled_stats.input_pairs, single_stats.input_pairs, "{tag}");
+        assert_eq!(pooled_stats.requests, single_stats.requests, "{tag}");
+    }
+}
+
+/// N = 1 (Stage 0): the member equals `reduce` byte for byte, the sweep off
+/// and on (with package-first rounds), and its right-hand sides went through
+/// joint calls.
+#[test]
+fn one_member_equals_reduce_byte_for_byte() {
+    for (name, settings) in [
+        ("sweep off", settings()),
+        (
+            "sweep on, two-loop floor, package first",
+            swept(RustRedPSweepPolicy::Always, f64::INFINITY, None, 2, true),
+        ),
+    ] {
+        let capture = bucket(&settings, 0);
+        route_census::take();
+        let result = run(&settings, &[("bucket:0", &capture)], pooled()).unwrap();
+        let census = route_census::take();
+        eprintln!(
+            "VKPOOL1 N=1 {name}: calls {:?}",
+            result
+                .report
+                .calls
+                .iter()
+                .map(|call| (call.loops, call.rhs.len(), call.route.clone()))
+                .collect::<Vec<_>>()
+        );
+        let (_, stats) = reduced(&result.members[0]);
+        let joint: usize = result
+            .report
+            .calls
+            .iter()
+            .filter(|call| call.route == PoolRoute::Joint)
+            .map(|call| call.rhs.len())
+            .sum();
+        assert!(joint >= 2, "{name}: no joint call");
+        assert_eq!(
+            census.get(Site::PoolJoint.key()).copied().unwrap_or(0),
+            joint as u64,
+            "{name}"
+        );
+        let share = stats.pool.as_ref().unwrap();
+        assert_eq!(
+            share
+                .census
+                .get(Site::PoolJoint.key())
+                .copied()
+                .unwrap_or(0),
+            joint as u64
+        );
+        assert_members_equal_singles(&settings, &[("bucket:0", &capture)], &result);
+    }
+}
+
+/// N = 3 against the singles; the members' census counts add up to the
+/// pool's; every echo names its own member.
+#[test]
+fn three_members_equal_their_singles_and_their_census_adds_up() {
+    let settings = settings();
+    let captures: Vec<LoweredCapture> = (0..3).map(|variant| bucket(&settings, variant)).collect();
+    let buckets: Vec<(&str, &LoweredCapture)> = ["bucket:a", "bucket:b", "bucket:c"]
+        .into_iter()
+        .zip(&captures)
+        .collect();
+    route_census::take();
+    let result = run(&settings, &buckets, pooled()).unwrap();
+    let thread = route_census::take();
+    let mut sum = BTreeMap::<String, u64>::new();
+    for outcome in &result.members {
+        for (key, count) in &reduced(outcome).1.pool.as_ref().unwrap().census {
+            *sum.entry(key.clone()).or_default() += count;
+        }
+    }
+    assert_eq!(sum, result.report.census);
+    assert_eq!(
+        thread
+            .iter()
+            .map(|(key, count)| ((*key).to_owned(), *count))
+            .collect::<BTreeMap<_, _>>(),
+        sum
+    );
+    assert!(result.report.calls.iter().any(|call| {
+        call.rhs
+            .iter()
+            .map(|rhs| rhs.member)
+            .collect::<BTreeSet<_>>()
+            .len()
+            > 1
+    }));
+    for (index, outcome) in result.members.iter().enumerate() {
+        let share = reduced(outcome).1.pool.as_ref().unwrap();
+        assert_eq!(share.member_index, index);
+        assert!(share.rhs.iter().all(|rhs| rhs.tag == buckets[index].0));
+    }
+    assert_members_equal_singles(&settings, &buckets, &result);
+}
+
+/// Two tags of one capture: identical bytes and digests (the tag enters no
+/// capture, digest or request).
+#[test]
+fn two_tags_give_identical_bytes() {
+    let settings = settings();
+    let capture = bucket(&settings, 1);
+    let first = run(&settings, &[("bucket:x", &capture)], pooled()).unwrap();
+    let second = run(&settings, &[("another tag", &capture)], pooled()).unwrap();
+    let (a, _) = reduced(&first.members[0]);
+    let (b, _) = reduced(&second.members[0]);
+    assert_eq!(vks(a), vks(b));
+    assert_eq!(a.fingerprint(), b.fingerprint());
+}
+
+/// Shuffled members: the same calls (right-hand sides by tag, context and
+/// channel, in order).
+#[test]
+fn shuffled_members_give_the_same_calls() {
+    let settings = settings();
+    let captures: Vec<LoweredCapture> = (0..3).map(|variant| bucket(&settings, variant)).collect();
+    let calls = |order: [usize; 3]| {
+        let tags = ["t0", "t1", "t2"];
+        let buckets: Vec<(&str, &LoweredCapture)> = order
+            .iter()
+            .map(|&index| (tags[index], &captures[index]))
+            .collect();
+        run(&settings, &buckets, pooled().with_max_rhs_per_call(3))
+            .unwrap()
+            .report
+            .calls
+            .into_iter()
+            .map(|call| {
+                call.rhs
+                    .into_iter()
+                    .map(|rhs| (rhs.tag, rhs.context, rhs.channel))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(calls([0, 1, 2]), calls([2, 0, 1]));
+}
+
+/// A call of one right-hand side is `reduce`'s request: `_single` per
+/// right-hand side, bytes equal.
+#[test]
+fn a_call_of_one_rhs_is_the_single_request() {
+    let settings = settings();
+    let capture = bucket(&settings, 2);
+    route_census::take();
+    let result = run(
+        &settings,
+        &[("one", &capture)],
+        pooled().with_max_rhs_per_call(1),
+    )
+    .unwrap();
+    let census = route_census::take();
+    assert!(
+        result
+            .report
+            .calls
+            .iter()
+            .all(|call| call.route == PoolRoute::Single)
+    );
+    assert_eq!(
+        census.get(Site::PoolSingle.key()).copied(),
+        Some(result.report.calls.len() as u64)
+    );
+    assert!(!census.contains_key(Site::PoolJoint.key()));
+    assert_members_equal_singles(&settings, &[("one", &capture)], &result);
+}
+
+/// Refused before any work, listing every offender: two headers of other
+/// settings, a repeated tag, an empty pool, request concurrency.
+#[test]
+fn refused_lists_every_offender() {
+    let settings = settings();
+    let good = bucket(&settings, 0);
+    let other = VakintSettings {
+        integral_normalization_factor: LoopNormalizationFactor::GScheme,
+        ..settings.clone()
+    };
+    let bad = bucket(&other, 0);
+    match run(
+        &settings,
+        &[("a", &good), ("b", &bad), ("a", &good), ("c", &bad)],
+        pooled(),
+    ) {
+        Err(PoolError::Refused { pool, members }) => {
+            assert!(pool.is_empty(), "{pool:?}");
+            assert_eq!(
+                members
+                    .iter()
+                    .map(|(index, _, _)| *index)
+                    .collect::<Vec<_>>(),
+                [1, 2, 3]
+            );
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    match run(&settings, &[], pooled()) {
+        Err(PoolError::Refused { pool, members }) => {
+            assert_eq!(pool.len(), 1);
+            assert!(members.is_empty());
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    let mut concurrent = settings.clone();
+    concurrent.p_request_concurrency.max_in_flight = 4;
+    match run(&concurrent, &[("a", &good)], pooled()) {
+        Err(PoolError::Refused { pool, .. }) => assert!(
+            pool.iter()
+                .any(|error| error.to_string().contains("concurrency")),
+            "{pool:?}"
+        ),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// A declined joint call (injected) goes one right-hand side at a time with
+/// the default option, counted `_one_by_one`, accepted under strict, and the
+/// bytes stay those of `reduce`.
+#[test]
+fn a_declined_call_goes_one_by_one_also_under_strict() {
+    let settings = settings();
+    let capture = bucket(&settings, 1);
+    route_census::take();
+    let result = with_joint_fault(JointFault::Decline, || {
+        route_census::in_strict_scope(|| run(&settings, &[("d", &capture)], pooled()))
+    })
+    .unwrap();
+    let census = route_census::take();
+    let one_by_one: usize = result
+        .report
+        .calls
+        .iter()
+        .filter(|call| matches!(call.route, PoolRoute::OneByOne { .. }))
+        .map(|call| call.rhs.len())
+        .sum();
+    assert!(one_by_one >= 2);
+    assert_eq!(
+        census.get(Site::PoolOneByOne.key()).copied(),
+        Some(one_by_one as u64)
+    );
+    assert!(!census.contains_key(Site::PoolJoint.key()));
+    assert_members_equal_singles(&settings, &[("d", &capture)], &result);
+}
+
+/// `JointDecline::Fail`: the decline counts the fallback site per
+/// right-hand side; the call fails, under strict with the strict refusal.
+#[test]
+fn fail_on_decline_counts_the_fallback_and_is_a_call_error() {
+    let settings = settings();
+    let capture = bucket(&settings, 1);
+    let fail = pooled().with_on_joint_decline(JointDecline::Fail);
+    for strict in [false, true] {
+        route_census::take();
+        let outcome = with_joint_fault(JointFault::Decline, || {
+            let _scope = route_census::StrictScope::set(strict);
+            run(&settings, &[("f", &capture)], fail.clone())
+        });
+        let census = route_census::take();
+        match outcome {
+            Err(PoolError::Call {
+                rhs,
+                members,
+                error,
+                ..
+            }) => {
+                assert_eq!(members, [0]);
+                assert_eq!(
+                    census.get(Site::PoolJointDeclined.key()).copied(),
+                    Some(rhs.len() as u64)
+                );
+                let strict_error = matches!(
+                    error,
+                    StageError::Vakint(VakintError::StrictFallback { .. })
+                );
+                assert_eq!(strict_error, strict || route_census::strict(), "{error}");
+            }
+            other => panic!("expected a call error, got {other:?}"),
+        }
+    }
+}
+
+/// An engine error of a joint call (injected) is a call error, not a
+/// one-by-one route.
+#[test]
+fn an_engine_error_is_a_call_error() {
+    let settings = settings();
+    let capture = bucket(&settings, 1);
+    route_census::take();
+    let outcome = with_joint_fault(JointFault::Error, || {
+        run(&settings, &[("e", &capture)], pooled())
+    });
+    let census = route_census::take();
+    assert!(
+        matches!(outcome, Err(PoolError::Call { .. })),
+        "{outcome:?}"
+    );
+    assert!(!census.contains_key(Site::PoolOneByOne.key()));
+}
+
+/// G5: two results swapped (injected after the call) fail the echo.
+#[test]
+fn swapped_results_fail_the_echo() {
+    let settings = settings();
+    let capture = bucket(&settings, 1);
+    let outcome = with_joint_fault(JointFault::SwapResults, || {
+        run(&settings, &[("s", &capture)], pooled())
+    });
+    match outcome {
+        Err(PoolError::Call { error, .. }) => {
+            assert!(error.to_string().contains("echo"), "{error}")
+        }
+        other => panic!("expected an echo failure, got {other:?}"),
+    }
+}
+
+/// A member whose sweep needs packages is a campaign outcome; the others
+/// complete and equal their singles.
+#[test]
+fn a_campaign_member_leaves_the_others_complete() {
+    let directory = tempfile::tempdir().unwrap();
+    // Two-loop channels are swept (limit 0: packages); one-loop ones stay
+    // with the tables below the sweep's floor? No: the floor is 2, so the
+    // one-loop-only member never sweeps.
+    let settings = swept(
+        RustRedPSweepPolicy::Always,
+        0.0,
+        Some(directory.path()),
+        2,
+        true,
+    );
+    let with_two_loops = bucket(&settings, 0);
+    let one_loop_only = {
+        let inputs = vec![
+            (
+                closure(2, "vkpcampb"),
+                direct(BUBBLE, "dot(k(1),p(1))^2", 1),
+            ),
+            (
+                closure(3, "vkpcampb"),
+                direct(BUBBLE, "dot(k(1),k(1))*dot(k(1),p(1))", 1),
+            ),
+        ];
+        let options = LowerOptions {
+            remnant: RemnantPolicy::capture_only(),
+            inputs: super::InputValidity::AllExact,
+            ..LowerOptions::default()
+        };
+        lower(&VAKINT, &settings, StageInput::Direct(&inputs), &options)
+            .unwrap()
+            .0
+    };
+    let result = run(
+        &settings,
+        &[("campaign", &with_two_loops), ("tables", &one_loop_only)],
+        pooled(),
+    )
+    .unwrap();
+    assert!(matches!(result.members[0], PoolOutcome::Campaign(_)));
+    assert!(
+        result
+            .report
+            .calls
+            .iter()
+            .all(|call| call.rhs.iter().all(|rhs| rhs.member == 1))
+    );
+    let (pooled, _) = reduced(&result.members[1]);
+    let (single, _) = reduce(
+        &VAKINT,
+        &settings,
+        &one_loop_only,
+        &ReduceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(vks(pooled), vks(&single));
+}
+
+/// V2: the Off requests a pool records are the requests `reduce` sends
+/// (test recorder `record_sent_requests`): with calls of one right-hand side
+/// the pool sends the same request inputs, the sweep off and on (two-loop
+/// channels swept inline, one-loop channels below the sweep's floor).
+#[test]
+fn the_recorded_off_requests_are_the_requests_reduce_sends() {
+    use crate::rustred_evaluation::p_integral::record_sent_requests;
+    for settings in [
+        settings(),
+        swept(RustRedPSweepPolicy::Always, f64::INFINITY, None, 2, true),
+    ] {
+        let capture = bucket(&settings, 1);
+        let (_, mut single) = record_sent_requests(|| {
+            reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap()
+        });
+        let (_, mut pooled) = record_sent_requests(|| {
+            run(
+                &settings,
+                &[("r", &capture)],
+                pooled().with_max_rhs_per_call(1),
+            )
+            .unwrap()
+        });
+        assert!(!single.is_empty());
+        single.sort();
+        pooled.sort();
+        assert_eq!(pooled, single);
+    }
+}
+
+/// The library nodes of the `loops`-loop keys of `capture` (ascending).
+fn nodes_of(capture: &LoweredCapture, loops: usize) -> Vec<usize> {
+    use crate::rustred_evaluation::p_sweep::{owner_sectors, sector_node};
+    let handle = VAKINT.p_library().unwrap();
+    let library = &handle.library;
+    let owners = owner_sectors(library);
+    let mut nodes = BTreeSet::new();
+    for group in capture.groups.values() {
+        for (channel, folded) in &group.folded {
+            if channel.loops != loops {
+                continue;
+            }
+            for keys in folded.by_basis.values() {
+                for (presentation, powers) in keys.keys() {
+                    if let Some(node) = sector_node(library, &owners, *presentation, powers) {
+                        nodes.insert(node);
+                    }
+                }
+            }
+        }
+    }
+    nodes.into_iter().collect()
+}
+
+/// N = 1 with a node map (the sweep `Always`, one two-loop node `Off`,
+/// another `WhenRefused`, package-first rounds): channels with an Off part
+/// beside swept parts; the member equals `reduce` byte for byte.
+#[test]
+fn one_member_with_a_node_map_equals_reduce_byte_for_byte() {
+    let plain = settings();
+    let capture = bucket(&plain, 3);
+    let nodes = nodes_of(&capture, 2);
+    eprintln!("VKPOOL1 two-loop nodes {nodes:?}");
+    assert!(nodes.len() >= 2, "{nodes:?}");
+    let mut mapped = swept(RustRedPSweepPolicy::Always, f64::INFINITY, None, 0, true);
+    mapped.rustred_p_sweep.node_policy = BTreeMap::from([
+        (nodes[0], RustRedPSweepPolicy::Off),
+        (nodes[1], RustRedPSweepPolicy::WhenRefused),
+    ]);
+    let capture = bucket(&mapped, 3);
+    let result = run(&mapped, &[("mapped", &capture)], pooled()).unwrap();
+    eprintln!(
+        "VKPOOL1 node map: calls {:?}",
+        result
+            .report
+            .calls
+            .iter()
+            .map(|call| (call.loops, call.rhs.len(), call.route.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert!(!result.report.calls.is_empty(), "no Off request");
+    assert_members_equal_singles(&mapped, &[("mapped", &capture)], &result);
+}
+
+/// Error attribution: a member whose own phase fails (its sweep above the
+/// cost limit without a campaign directory) fails the pool as
+/// `PoolError::Member` naming it; nothing is returned for the others.
+#[test]
+fn a_member_phase_error_names_its_member() {
+    // Two-loop channels swept with a limit of 0 and no campaign directory: an
+    // error, not a campaign; one-loop channels stay below the sweep's floor.
+    let settings = swept(RustRedPSweepPolicy::Always, 0.0, None, 2, false);
+    let one_loop_only = {
+        let inputs = vec![(closure(2, "vkpattrb"), direct(BUBBLE, "dot(k(1),p(1))^2", 1))];
+        let options = LowerOptions {
+            remnant: RemnantPolicy::capture_only(),
+            inputs: super::InputValidity::AllExact,
+            ..LowerOptions::default()
+        };
+        lower(&VAKINT, &settings, StageInput::Direct(&inputs), &options)
+            .unwrap()
+            .0
+    };
+    let with_two_loops = bucket(&settings, 0);
+    match run(
+        &settings,
+        &[("fine", &one_loop_only), ("failing", &with_two_loops)],
+        pooled(),
+    ) {
+        Err(PoolError::Member { index, tag, error }) => {
+            assert_eq!((index, tag.as_str()), (1, "failing"), "{error}");
+        }
+        other => panic!("expected a member error, got {other:?}"),
+    }
+}

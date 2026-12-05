@@ -4542,10 +4542,22 @@ impl SeriesCapture {
 
 // ---------------------------------------------------------------- d) + e)
 
-/// Options of stage d) ([`reduce`]); reserved (channel replay, risk R5).
+/// Options of stage d): [`reduce`] has none; [`reduce_pool`] reads
+/// [`Self::pool`]. Start from [`Default`] and use the builders.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
-pub struct ReduceOptions {}
+pub struct ReduceOptions {
+    /// The options of a pool ([`reduce_pool`]); ignored by [`reduce`].
+    pub pool: PoolOptions,
+}
+
+impl ReduceOptions {
+    /// These options with the pool options `pool`.
+    pub fn with_pool(mut self, pool: PoolOptions) -> Self {
+        self.pool = pool;
+        self
+    }
+}
 
 /// The ε order stage e) finalises to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -4644,6 +4656,21 @@ pub struct RustRedRequestStats {
     pub relation_cache_hits: u64,
     pub relation_misses: u64,
     pub relation_inserts: u64,
+    /// Input keys dropped before the request as keys of zero sectors
+    /// ([`crate::RustRedPSweepSettings::zero_sector_drop`]); 0 without the
+    /// drop, and then absent from the JSON (a record keeps its bytes).
+    #[serde(default, skip_serializing_if = "count_is_zero")]
+    pub zero_sector_dropped: usize,
+    /// The index of the pool's joint call ([`PoolReport::calls`]) that
+    /// reduced this request's Off part ([`reduce_pool`]); `None`, and absent
+    /// from the JSON, otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pooled: Option<u32>,
+}
+
+/// Whether a count is 0 (a field written only when it is not).
+fn count_is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// What one stage d) call did (A7 of the design).
@@ -4674,6 +4701,10 @@ pub struct ReduceStats {
     /// before the field existed.
     #[serde(default)]
     pub p_route: String,
+    /// This member's part of a pool ([`reduce_pool`]); `None`, and absent
+    /// from the JSON, for [`reduce`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<PoolShare>,
 }
 
 /// What one stage e) call did (A7 of the design).
@@ -4750,7 +4781,7 @@ pub fn reduce(
     input: &LoweredCapture,
     options: &ReduceOptions,
 ) -> Result<(ReducedCapture, ReduceStats), StageError> {
-    let ReduceOptions {} = options;
+    let ReduceOptions { pool: _ } = options;
     let probe = ResourceProbe::start();
     input
         .header
@@ -4828,30 +4859,15 @@ pub fn reduce(
         for (index, (context, group)) in input.groups.iter().enumerate() {
             if let Some(swept) = &mut swept {
                 let (reduced, requests) = swept[index].take().expect("each context once");
-                stats.channels += group.folded.len();
-                stats.empty_channels += group.folded.len() - reduced.len();
-                for mut request in requests {
-                    request.context = index;
-                    stats.input_pairs += request.input_pairs;
-                    stats.output_terms += request.output_terms;
-                    stats.per_request.push(request);
-                }
-                for (channel, reduced) in reduced {
-                    let Channel {
-                        loops,
-                        head,
-                        scale_power,
-                        coefficient,
-                    } = channel;
-                    entries.push(ReducedEntry {
-                        context: context.clone(),
-                        loops,
-                        head,
-                        scale_power,
-                        spectator: coefficient,
-                        channel: reduced,
-                    });
-                }
+                add_context(
+                    &mut entries,
+                    &mut stats,
+                    index,
+                    context,
+                    group,
+                    reduced,
+                    requests,
+                );
                 continue;
             }
             // Without the sweep (the swept path above takes every context when
@@ -4872,34 +4888,71 @@ pub fn reduce(
             };
             stats.prepare_seconds += last.prepare_seconds;
             stats.library_seconds += last.library_seconds;
-            stats.channels += group.folded.len();
-            stats.empty_channels += group.folded.len() - reduced.len();
-            for mut request in requests {
-                request.context = index;
-                stats.input_pairs += request.input_pairs;
-                stats.output_terms += request.output_terms;
-                stats.per_request.push(request);
-            }
-            for (channel, reduced) in reduced {
-                let Channel {
-                    loops,
-                    head,
-                    scale_power,
-                    coefficient,
-                } = channel;
-                entries.push(ReducedEntry {
-                    context: context.clone(),
-                    loops,
-                    head,
-                    scale_power,
-                    spectator: coefficient,
-                    channel: reduced,
-                });
-            }
+            add_context(
+                &mut entries,
+                &mut stats,
+                index,
+                context,
+                group,
+                reduced,
+                requests,
+            );
         }
     }
     stats.requests = stats.per_request.len();
-    let capture = ReducedCapture {
+    let capture = assemble(input, settings, entries);
+    stats.resources = probe.finish();
+    Ok((capture, stats))
+}
+
+/// One context's stage-d result (`reduced`, `requests`) into the capture's
+/// `entries` and `stats` (the context at `index` of the capture's context
+/// order): the assembly [`reduce`] and [`reduce_pool`] share.
+fn add_context(
+    entries: &mut Vec<ReducedEntry>,
+    stats: &mut ReduceStats,
+    index: usize,
+    context: &TerminalContext,
+    group: &LoweredGroup,
+    reduced: Vec<(Channel, ReducedChannel)>,
+    requests: Vec<RustRedRequestStats>,
+) {
+    stats.channels += group.folded.len();
+    stats.empty_channels += group.folded.len() - reduced.len();
+    for mut request in requests {
+        request.context = index;
+        stats.input_pairs += request.input_pairs;
+        stats.output_terms += request.output_terms;
+        stats.per_request.push(request);
+    }
+    for (channel, reduced) in reduced {
+        let Channel {
+            loops,
+            head,
+            scale_power,
+            coefficient,
+        } = channel;
+        entries.push(ReducedEntry {
+            context: context.clone(),
+            loops,
+            head,
+            scale_power,
+            spectator: coefficient,
+            channel: reduced,
+        });
+    }
+}
+
+/// The reduced capture of `input` with `entries`: its header, the
+/// reduction line of `settings`, its groups' depths, truncations and
+/// witnesses, its remnant, the entries in canonical order. The assembly
+/// [`reduce`] and [`reduce_pool`] share.
+fn assemble(
+    input: &LoweredCapture,
+    settings: &VakintSettings,
+    entries: Vec<ReducedEntry>,
+) -> ReducedCapture {
+    let mut capture = ReducedCapture {
         header: input.header.clone(),
         reduction: reduction_line(settings),
         entries,
@@ -4919,10 +4972,8 @@ pub fn reduce(
             .collect(),
         remnant: input.remnant.clone(),
     };
-    let mut capture = capture;
     capture.sort_entries();
-    stats.resources = probe.finish();
-    Ok((capture, stats))
+    capture
 }
 
 /// The number of additive terms of `value`.
@@ -5729,6 +5780,17 @@ fn publish_bucket(
 }
 
 mod codec;
+
+mod pool;
+pub use pool::{
+    JointDecline, POOL_CAPABILITY, PoolCall, PoolCapability, PoolError, PoolGuards, PoolMember,
+    PoolOptions, PoolOutcome, PoolReport, PoolRhsGuards, PoolRoute, PoolShare, PoolShareRhs,
+    PoolSlot, PooledReduce, reduce_pool,
+};
+
+#[cfg(test)]
+#[path = "stages/pool_tests.rs"]
+mod pool_tests;
 
 #[cfg(test)]
 #[path = "stages/tests.rs"]
