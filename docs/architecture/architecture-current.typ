@@ -612,7 +612,10 @@ coordinate to positive on-shell energy supplies `sigma^r` at derivative order
 CFF comparisons use complete sums with matching energy-contour prescriptions:
 a free odd tadpole is energy divergent, and symmetric CFF versus directed LTD
 already differ in vacuum. The shared generator's thermal extension does not
-change that convention.
+change that convention. Physical-pole selection on generated LTD expressions does
+not differentiate distribution factors, so `select_ltd_residue` rejects variants
+that carry them; medium units remain admissible. Medium amplitudes disable the
+threshold and cross-section cuts that would request such a selection.
 
 Projected local-4D UV children are generated in vacuum mode, with the parent's
 representation and numerator reconstruction. The cograph retains the requested
@@ -747,8 +750,8 @@ With vacuum subtraction enabled, the spinney covering all loop edges is excluded
 before both 4D and 3D counterterm computation, including when bridges remain in the
 graph; there are no separate vacuum-subtraction forest branches.
 Vacuum mode emits a plain unit without a thermal wrapper. Generation validation
-rejects combining vacuum mode with vacuum subtraction and rejects
-`local_uv_cts_from_expanded_4d_integrands` for either medium mode.
+rejects combining vacuum mode with vacuum subtraction. Both medium modes accept
+`local_uv_cts_from_expanded_4d_integrands`, which LTD requires.
 The diagnostic `3Drep build` command forwards the
 configured medium and records it alongside the serialized expression. Its
 model-free standalone eager evaluator rejects thermal expressions because it

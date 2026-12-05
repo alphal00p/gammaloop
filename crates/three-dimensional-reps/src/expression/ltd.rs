@@ -54,6 +54,20 @@ impl<E: Clone, H: Clone> ThreeDExpression<OrientationID, E, H> {
                     .to_owned(),
             ));
         }
+        // Distribution factors depend on on-shell energies that the residue
+        // direction can move, and their derivatives are not expanded here.
+        // Medium units carry no factors and remain admissible.
+        if self
+            .orientations
+            .iter()
+            .flat_map(|orientation| &orientation.variants)
+            .any(|variant| {
+                !variant.thermal_weight.distributions.is_empty()
+                    || !variant.thermal_weight.numerators.is_empty()
+            })
+        {
+            return Err(GenerationError::LtdResidueWithThermalDistributions);
+        }
         let selected_surface = selected_surface.clone().canonical();
         let axes = std::iter::once(&selected_surface)
             .chain(other_selected_surfaces)
@@ -352,7 +366,9 @@ impl<E: Clone, H: Clone> ThreeDExpression<OrientationID, E, H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{surface::LinearSurfaceKind, symbols::numerator_sampling_scale};
+    use crate::{
+        ThermalDistributionFactor, surface::LinearSurfaceKind, symbols::numerator_sampling_scale,
+    };
 
     #[test]
     fn laurent_selection_retains_numerator_and_denominator_jets_exactly() {
@@ -543,6 +559,29 @@ mod tests {
                     .collect()]),
             }],
         });
+        // A medium unit is admissible, while a distribution factor would need
+        // derivatives along the selected residue direction.
+        let mut thermal = source.clone();
+        thermal.orientations[OrientationID(0)].variants[0]
+            .thermal_weight
+            .medium_mode = MediumMode::ThermodynamicEquilibrium;
+        assert!(
+            thermal
+                .select_ltd_residue(&table, &a, std::slice::from_ref(&b), None)
+                .is_ok()
+        );
+        thermal.orientations[OrientationID(0)].variants[0]
+            .thermal_weight
+            .distributions
+            .push(ThermalDistributionFactor {
+                edge_id: EdgeIndex(0),
+                sign: 1,
+                derivative_order: 0,
+            });
+        assert!(matches!(
+            thermal.select_ltd_residue(&table, &a, std::slice::from_ref(&b), None),
+            Err(GenerationError::LtdResidueWithThermalDistributions)
+        ));
         let first = source
             .select_ltd_residue(&table, &a, std::slice::from_ref(&b), None)
             .unwrap()

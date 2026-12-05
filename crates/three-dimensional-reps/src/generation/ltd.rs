@@ -586,11 +586,20 @@ impl DenominatorFactor {
 
 #[cfg(test)]
 mod tests {
+    use symbolica::{
+        atom::{Atom, AtomCore},
+        function, symbol,
+    };
+
     use super::*;
     use crate::NumeratorSamplingScaleMode;
     use crate::{
+        ThermalDistributionCall,
+        expression::AllOrientations,
         generation::generate_3d_expression,
         graph_io::{ParsedGraphInternalEdge, test_graphs},
+        symbols::S,
+        thermal::VACUUM_SUBTRACTION,
     };
 
     fn repeated_cycle(power: usize, signs: &[i32]) -> ParsedGraph {
@@ -976,16 +985,6 @@ mod tests {
 
     #[test]
     fn thermal_ltd_sunset_matches_cff_symbolically() {
-        use symbolica::{
-            atom::{Atom, AtomCore},
-            function, symbol,
-        };
-
-        use crate::{
-            MediumMode, ThermalDistributionCall, expression::AllOrientations, symbols::S,
-            thermal::VACUUM_SUBTRACTION,
-        };
-
         let mut parsed = test_graphs::sunrise_pow4_graph();
         parsed.internal_edges.truncate(3);
         parsed.internal_edges[2].head = 1;
