@@ -771,7 +771,15 @@ complex shell energies.
 Medium warm-up also checks particle/antiparticle chemical potentials for exact opposite
 values and requires zero for self-conjugate particles. It uses current parameter values,
 treating missing or literal-zero assignments as zero; independent external inputs are
-allowed when consistent. Vacuum evaluation does not consume or validate these assignments.
+allowed when consistent. It also requires the signed chemical potentials, including those of
+external legs, to balance at every vertex within a few ulps of their summed magnitudes.
+Both representations keep chemical potentials out of propagators, which is the Matsubara
+result only when each edge's shift can be absorbed into its loop and external energies; a
+violated balance would leave it in the denominators. Balanced potentials also give lines
+sharing a repeated pole the same occupation, so the generators' choice of the edge carrying
+the distribution derivative does not matter. Fermion-number parity at vertices is not
+checked; only unphysical fixtures can merge bosons and fermions into one repeated pole.
+Vacuum evaluation does not consume or validate these assignments.
 Vacuum builders register no thermal distribution functions.
 
 `integrands::process::fermi_surface::FermiSurfaceProduct` localizes zero-temperature

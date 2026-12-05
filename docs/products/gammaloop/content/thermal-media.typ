@@ -93,9 +93,14 @@ bundled models declare no chemical potentials.
 
 For medium evaluation, a particle and its antiparticle must have equal and opposite
 chemical-potential values; a self-conjugate particle must have zero chemical potential.
-Warm-up checks these relations at the current model values, including after parameter updates
-or state reloads. Independent external parameters are allowed when their values satisfy the
-relations.
+Chemical potentials must also be conserved at every vertex, like the charges they couple to:
+the potentials flowing into a vertex, including those of external legs, equal those flowing
+out. Propagators then carry no chemical potential, which enters only the occupations, and
+external energies are ordinary physical energies. A graph whose vertices violate a charge, such
+as a hand-written fixture that ignores the model's interactions, is valid only while that
+charge's chemical potential vanishes. Warm-up checks these relations at the current model values,
+including after parameter updates or state reloads. Independent external parameters are
+allowed when their values satisfy the relations.
 
 With the default `--simplify-model=true`, a restriction card turns every parameter it sets to
 zero into a constant. `sm-default` therefore fixes all five chemical potentials at zero. Import
