@@ -1138,6 +1138,70 @@ pub(super) fn member_phase(
     Ok(Deferred { off, parts })
 }
 
+/// The Off requests [`member_phase`] records for `channels`, known before
+/// any work (V8, `plan_pool`): per channel the keys whose policy is `Off`
+/// (below the loop floor every key), presentation by presentation, each in
+/// the order of its sum. The package-first pass takes `Always` and
+/// `WhenRefused` keys only, so it never changes this selection; per channel
+/// the top presentations (ascending), the number of inputs and the keys.
+#[allow(clippy::type_complexity)]
+pub(super) fn planned_off(
+    settings: &VakintSettings,
+    library: &PLibrary,
+    channels: &[&SweepChannel],
+) -> Vec<Option<(Vec<u32>, usize, Vec<(u32, Vec<i64>)>)>> {
+    let sweep = &settings.rustred_p_sweep;
+    let key_policies = KeyPolicies::new(settings, library);
+    channels
+        .iter()
+        .map(|prepared| {
+            let below_floor = prepared.channel.loops < sweep.min_loops;
+            let mut presentations = BTreeSet::new();
+            let mut keys = Vec::new();
+            for (&presentation, sum) in &prepared.parts {
+                for (key, _) in sum {
+                    if below_floor
+                        || key_policies.policy(presentation, key) == RustRedPSweepPolicy::Off
+                    {
+                        presentations.insert(presentation.0);
+                        keys.push((presentation.0, key.powers().to_vec()));
+                    }
+                }
+            }
+            (!keys.is_empty()).then(|| (presentations.into_iter().collect(), keys.len(), keys))
+        })
+        .collect()
+}
+
+/// The inputs of the Off request [`member_phase`] records for `prepared`,
+/// known before any work (route (B) round 1: a sweep campaign of the member
+/// phase must not lose them): the keys of [`planned_off`]'s selection,
+/// presentation by presentation, each in the order of its sum, exactly as
+/// [`Deferred::off_inputs`] gives them; `None` without such a key.
+pub(super) fn planned_off_inputs(
+    settings: &VakintSettings,
+    library: &PLibrary,
+    prepared: &SweepChannel,
+) -> Option<Vec<(PresentationId, IntegralKey, Coefficient)>> {
+    let below_floor = prepared.channel.loops < settings.rustred_p_sweep.min_loops;
+    let key_policies = KeyPolicies::new(settings, library);
+    let selection: Selection = prepared
+        .parts
+        .iter()
+        .filter_map(|(&presentation, sum)| {
+            let indices: Vec<usize> = (0..sum.len())
+                .filter(|&key| {
+                    below_floor
+                        || key_policies.policy(presentation, &sum[key].0)
+                            == RustRedPSweepPolicy::Off
+                })
+                .collect();
+            (!indices.is_empty()).then_some((presentation, indices))
+        })
+        .collect();
+    (!selection.is_empty()).then(|| selected_inputs(prepared, &selection))
+}
+
 /// A batch after [`member_phase`]: per channel its recorded Off request (the
 /// `Off` selection; empty when the channel has no such key) and its other
 /// parts in the order the policies made them.

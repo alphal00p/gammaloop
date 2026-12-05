@@ -462,7 +462,7 @@ pub(super) fn reduce_one(
 
 /// Keys of `reduction` outside the certified sets of their boxed nodes: a
 /// fallback site per key ([`crate::p_integral::route_census`]).
-fn note_outside_certified(
+pub(super) fn note_outside_certified(
     reduction: &PReduction,
     integrals: &BTreeSet<String>,
 ) -> Result<(), RustRedEvaluationError> {

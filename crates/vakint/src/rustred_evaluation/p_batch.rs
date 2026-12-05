@@ -4,8 +4,9 @@
 //! one PBatch contribution; RustRed's batch runner reduces the contributions;
 //! in round 2 the bucket job reads the runner's result back.
 //!
-//! This first part holds the switch's preconditions ([`pbatch_level`]); the
-//! rounds follow with B7.
+//! This module holds the switch's preconditions ([`pbatch_level`]) and the
+//! contribution's arithmetic; the rounds are `crate::p_integral::stages`'
+//! `pbatch` module.
 
 use super::p_zero::{ZeroPrune, zero_prune};
 use crate::VakintSettings;
@@ -25,9 +26,24 @@ fn lower_hex(text: &str, length: usize) -> bool {
 /// bucket), a runner sha256 that is not 64 lowercase hex, a runner commit
 /// that is not 40 lowercase hex, `VAKINT_P_ZERO_PRUNE` other than `off`
 /// (route (B) takes the zero-sector drop of the settings only).
-#[cfg_attr(not(test), allow(dead_code))] // wired into stage d) by B7
 pub(crate) fn pbatch_level(settings: &VakintSettings) -> Result<Option<usize>, String> {
     pbatch_level_with(settings, zero_prune())
+}
+
+/// The contribution's arithmetic for requests of `loops` loops under
+/// `settings` (the arithmetic of the stand-alone request), or `None` when it
+/// is not one route (B) takes (only the modular ones).
+pub(crate) fn pbatch_arithmetic(
+    settings: &VakintSettings,
+    loops: usize,
+) -> Option<rustred::propagator::batch::PBatchArithmetic> {
+    use rustred::propagator::batch::PBatchArithmetic;
+    use rustred::reduction::OrderedWeightArithmetic;
+    match super::p_integral::request_options(settings).arithmetic_for(loops) {
+        OrderedWeightArithmetic::ModularSampled(..) => Some(PBatchArithmetic::Sampled),
+        OrderedWeightArithmetic::ModularPolynomial(..) => Some(PBatchArithmetic::Polynomial),
+        _ => None,
+    }
 }
 
 fn pbatch_level_with(settings: &VakintSettings, prune: ZeroPrune) -> Result<Option<usize>, String> {

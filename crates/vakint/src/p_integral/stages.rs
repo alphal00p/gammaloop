@@ -4705,6 +4705,10 @@ pub struct ReduceStats {
     /// from the JSON, for [`reduce`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<PoolShare>,
+    /// What route (B) consumed in round 2 ([`crate::RustRedPSweepSettings::pbatch`]);
+    /// `None`, and absent from the JSON, otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pbatch: Option<PBatchShare>,
 }
 
 /// What one stage e) call did (A7 of the design).
@@ -4787,6 +4791,13 @@ pub fn reduce(
         .header
         .check_stage(&StageHeader::of(vakint, settings)?, settings)?;
     check_staged_here(settings)?;
+    // Route (B) (`RustRedPSweepSettings::pbatch`): the start refusals, then
+    // the rounds of `pbatch`.
+    if let Some(level) = crate::rustred_evaluation::p_batch::pbatch_level(settings)
+        .map_err(StageError::Precondition)?
+    {
+        return pbatch::reduce_pbatch(vakint, settings, input, level, probe);
+    }
     let handle = vakint.p_library()?;
     let mut entries = Vec::new();
     let mut stats = ReduceStats {
@@ -5781,11 +5792,19 @@ fn publish_bucket(
 
 mod codec;
 
+mod pbatch;
+pub use pbatch::{PBATCH_INDEX_FILE, PBATCH_INDEX_SCHEMA, PBatchShare, PBatchShareRhs};
+
+#[cfg(test)]
+#[path = "stages/pbatch_tests.rs"]
+mod pbatch_tests;
+
 mod pool;
 pub use pool::{
-    JointDecline, POOL_CAPABILITY, PoolCall, PoolCapability, PoolError, PoolGuards, PoolMember,
+    JointDecline, POOL_CAPABILITY, PlannedPoolCall, PoolCall, PoolCapability, PoolError, PoolGuards,
+    PoolMember, PoolMemoryModel, PoolPlan,
     PoolOptions, PoolOutcome, PoolReport, PoolRhsGuards, PoolRoute, PoolShare, PoolShareRhs,
-    PoolSlot, PooledReduce, reduce_pool,
+    PoolSlot, PooledReduce, plan_pool, reduce_pool,
 };
 
 #[cfg(test)]

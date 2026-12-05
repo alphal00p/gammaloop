@@ -687,3 +687,67 @@ fn a_member_phase_error_names_its_member() {
         other => panic!("expected a member error, got {other:?}"),
     }
 }
+
+/// V8: `plan_pool` gives the calls `reduce_pool` makes (right-hand sides by
+/// tag, context and channel, with their input pairs, in order), the sweep
+/// off and with a node map, from the coefficient fold alone; with a memory
+/// model every call has its floor.
+#[test]
+fn plan_pool_gives_the_calls_of_reduce_pool() {
+    use super::{PoolMemoryModel, PoolSlot, plan_pool};
+    let plain = settings();
+    let nodes = nodes_of(&bucket(&plain, 0), 2);
+    let mut mapped = swept(RustRedPSweepPolicy::Always, f64::INFINITY, None, 0, true);
+    mapped.rustred_p_sweep.node_policy = BTreeMap::from([
+        (nodes[0], RustRedPSweepPolicy::Off),
+        (nodes[1], RustRedPSweepPolicy::WhenRefused),
+    ]);
+    let model = PoolMemoryModel::new(1000, 10, 3, 1);
+    let shape = |rhs: &[PoolSlot]| {
+        rhs.iter()
+            .map(|slot| {
+                (
+                    slot.tag.clone(),
+                    slot.context.clone(),
+                    slot.channel.clone(),
+                    slot.input_pairs,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for settings in [plain, mapped] {
+        let captures: Vec<LoweredCapture> =
+            (0..3).map(|variant| bucket(&settings, variant)).collect();
+        let buckets: Vec<(&str, &LoweredCapture)> =
+            ["a", "b", "c"].into_iter().zip(&captures).collect();
+        let pool = pooled()
+            .with_max_rhs_per_call(4)
+            .with_memory_model(Some(model));
+        let members: Vec<PoolMember<'_>> = buckets
+            .iter()
+            .map(|&(tag, capture)| PoolMember { tag, capture })
+            .collect();
+        let plan = plan_pool(&VAKINT, &settings, &members, &options(pool.clone())).unwrap();
+        let result = run(&settings, &buckets, pool).unwrap();
+        assert!(!plan.calls.is_empty());
+        assert_eq!(
+            plan.calls
+                .iter()
+                .map(|call| (call.loops, shape(&call.rhs)))
+                .collect::<Vec<_>>(),
+            result
+                .report
+                .calls
+                .iter()
+                .map(|call| (call.loops, shape(&call.rhs)))
+                .collect::<Vec<_>>()
+        );
+        for call in &plan.calls {
+            assert!(call.union_keys <= call.input_pairs);
+            assert_eq!(
+                call.resident_floor_bytes,
+                Some(model.floor(call.rhs.len(), call.union_keys, call.input_pairs))
+            );
+        }
+    }
+}

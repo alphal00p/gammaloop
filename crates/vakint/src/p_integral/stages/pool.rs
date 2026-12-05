@@ -130,6 +130,9 @@ pub struct PoolOptions {
     pub min_loops: u8,
     pub guards: PoolGuards,
     pub on_joint_decline: JointDecline,
+    /// The bytes of a joint call's resident floor ([`plan_pool`]); none by
+    /// default (calibrated by measurement, then set by the caller).
+    pub memory_model: Option<PoolMemoryModel>,
 }
 
 impl Default for PoolOptions {
@@ -140,7 +143,43 @@ impl Default for PoolOptions {
             min_loops: 2,
             guards: PoolGuards::Own,
             on_joint_decline: JointDecline::OneByOne,
+            memory_model: None,
         }
+    }
+}
+
+/// The resident floor of one joint call in bytes ([`plan_pool`]):
+/// `base + per_union_key × N + per_rhs_union_key × K × N + per_input_pair ×
+/// P` for K right-hand sides, N distinct keys and P input pairs (the dense
+/// K × N patches and probe inputs of the joint recording are the K × N
+/// term). No default values: the constants come from measurement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PoolMemoryModel {
+    pub base: u64,
+    pub per_union_key: u64,
+    pub per_rhs_union_key: u64,
+    pub per_input_pair: u64,
+}
+
+impl PoolMemoryModel {
+    pub fn new(base: u64, per_union_key: u64, per_rhs_union_key: u64, per_input_pair: u64) -> Self {
+        Self {
+            base,
+            per_union_key,
+            per_rhs_union_key,
+            per_input_pair,
+        }
+    }
+
+    /// The floor of a call of `rhs` right-hand sides, `union_keys` distinct
+    /// keys and `input_pairs` input pairs (saturating).
+    pub fn floor(&self, rhs: usize, union_keys: usize, input_pairs: usize) -> u64 {
+        let (k, n, p) = (rhs as u64, union_keys as u64, input_pairs as u64);
+        self.base
+            .saturating_add(self.per_union_key.saturating_mul(n))
+            .saturating_add(self.per_rhs_union_key.saturating_mul(k).saturating_mul(n))
+            .saturating_add(self.per_input_pair.saturating_mul(p))
     }
 }
 
@@ -168,6 +207,128 @@ impl PoolOptions {
     pub fn with_on_joint_decline(mut self, decline: JointDecline) -> Self {
         self.on_joint_decline = decline;
         self
+    }
+
+    pub fn with_memory_model(mut self, model: Option<PoolMemoryModel>) -> Self {
+        self.memory_model = model;
+        self
+    }
+}
+
+/// The calls [`reduce_pool`] would make ([`plan_pool`]).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PoolPlan {
+    pub calls: Vec<PlannedPoolCall>,
+}
+
+/// One call of a [`PoolPlan`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PlannedPoolCall {
+    pub loops: usize,
+    /// In the order [`reduce_pool`] gives them to the call.
+    pub rhs: Vec<PoolSlot>,
+    /// Distinct `(presentation, powers)` keys of its right-hand sides.
+    pub union_keys: usize,
+    pub input_pairs: usize,
+    pub presentations: Vec<u32>,
+    /// [`PoolMemoryModel::floor`] when the options have a model.
+    pub resident_floor_bytes: Option<u64>,
+}
+
+/// The calls [`reduce_pool`] would make for these members and options (V8),
+/// from the coefficient fold alone (no RustRed work): per call its loop
+/// count, right-hand sides, distinct keys, input pairs, top presentations
+/// and, with [`PoolOptions::memory_model`], its resident floor. A member
+/// whose sweep would need packages is planned as if it had none (its Off
+/// requests are known before its sweeps). Refused as [`reduce_pool`] refuses.
+pub fn plan_pool(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    members: &[PoolMember<'_>],
+    options: &ReduceOptions,
+) -> Result<PoolPlan, PoolError> {
+    let pool = &options.pool;
+    refuse(vakint, settings, members, pool)?;
+    let to_pool = |error: StageError| PoolError::Refused {
+        pool: vec![error],
+        members: Vec::new(),
+    };
+    let handle = vakint.p_library().map_err(|error| to_pool(error.into()))?;
+    let engine =
+        PoolEngine::new(vakint, settings, &handle, false).map_err(|error| to_pool(error.into()))?;
+    let tags: Vec<&str> = members.iter().map(|member| member.tag).collect();
+    let mut slots = Vec::new();
+    let mut keys: Vec<BTreeSet<(u32, Vec<i64>)>> = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        let contexts = member
+            .capture
+            .groups
+            .iter()
+            .map(|(context, group)| (context.canonical(), group.folded.clone()))
+            .collect();
+        let state = engine.prepare(contexts).map_err(|error| PoolError::Member {
+            index,
+            tag: tags[index].to_owned(),
+            error: error.into(),
+        })?;
+        let texts: Vec<String> = member
+            .capture
+            .groups
+            .keys()
+            .map(TerminalContext::canonical)
+            .collect();
+        for (off, own) in engine.planned_slots(&state) {
+            slots.push(Planned {
+                member: index,
+                context: texts[off.context].clone(),
+                channel: channel_key(&off.channel),
+                off,
+            });
+            keys.push(own.into_iter().collect());
+        }
+    }
+    let calls = plan(&slots, &tags, pool, |index| Ok(keys[index].clone()))?;
+    Ok(PoolPlan {
+        calls: calls
+            .into_iter()
+            .map(|(loops, rhs)| {
+                let union: BTreeSet<&(u32, Vec<i64>)> =
+                    rhs.iter().flat_map(|&index| &keys[index]).collect();
+                let input_pairs = rhs.iter().map(|&index| slots[index].off.input_pairs).sum();
+                PlannedPoolCall {
+                    loops,
+                    union_keys: union.len(),
+                    input_pairs,
+                    presentations: union
+                        .iter()
+                        .map(|(presentation, _)| *presentation)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                    resident_floor_bytes: pool
+                        .memory_model
+                        .map(|model| model.floor(rhs.len(), union.len(), input_pairs)),
+                    rhs: rhs
+                        .iter()
+                        .map(|&index| pool_slot(&slots, &tags, index))
+                        .collect(),
+                }
+            })
+            .collect(),
+    })
+}
+
+/// The report's record of the planned right-hand side `index`.
+fn pool_slot(slots: &[Planned], tags: &[&str], index: usize) -> PoolSlot {
+    let slot = &slots[index];
+    PoolSlot {
+        member: slot.member,
+        tag: tags[slot.member].to_owned(),
+        context: slot.context.clone(),
+        channel: slot.channel.clone(),
+        input_pairs: slot.off.input_pairs,
     }
 }
 
@@ -797,6 +958,12 @@ fn refuse(
     let mut offenders = Vec::new();
     if members.is_empty() {
         pool.push(StageError::Precondition("an empty pool".to_owned()));
+    }
+    if settings.rustred_p_sweep.pbatch.is_some() {
+        pool.push(StageError::Precondition(
+            "route (B) (RustRedPSweepSettings::pbatch) is a bucket job's own stage d), never an in-process pool"
+                .to_owned(),
+        ));
     }
     if let Err(error) = check_staged_here(settings) {
         pool.push(error);

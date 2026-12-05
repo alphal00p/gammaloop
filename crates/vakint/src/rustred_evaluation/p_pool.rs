@@ -301,6 +301,85 @@ impl<'h> PoolEngine<'h> {
         }
     }
 
+    /// The member's Off requests as [`Self::off_slots`] will list them after
+    /// its own phase, known after [`Self::prepare`] alone (V8, `plan_pool`):
+    /// the selection depends only on the policies and the loop floor. With
+    /// each request its keys.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn planned_slots(&self, member: &MemberState) -> Vec<(OffSlot, Vec<(u32, Vec<i64>)>)> {
+        match &member.route {
+            Route::Swept { channels, .. } => {
+                let references: Vec<&SweepChannel> =
+                    channels.iter().map(|(_, channel)| channel).collect();
+                p_sweep::planned_off(self.settings, &self.reducer.handle.library, &references)
+                    .into_iter()
+                    .zip(channels)
+                    .enumerate()
+                    .filter_map(|(index, (planned, (context, prepared)))| {
+                        let (presentations, input_pairs, keys) = planned?;
+                        Some((
+                            OffSlot {
+                                slot: index,
+                                context: *context,
+                                channel: prepared.channel.clone(),
+                                presentations,
+                                input_pairs,
+                            },
+                            keys,
+                        ))
+                    })
+                    .collect()
+            }
+            Route::Plain { requests } => self
+                .off_slots(member)
+                .into_iter()
+                .map(|slot| {
+                    let keys = requests[slot.slot]
+                        .inputs
+                        .iter()
+                        .map(|(presentation, key, _)| (presentation.0, key.powers().to_vec()))
+                        .collect();
+                    (slot, keys)
+                })
+                .collect(),
+        }
+    }
+
+    /// The inputs of the member's planned Off request `slot`
+    /// ([`Self::planned_slots`]), known after [`Self::prepare`] alone: the
+    /// inputs its own phase will record (route (B) round 1).
+    pub(crate) fn planned_inputs(&self, member: &MemberState, slot: usize) -> Result<Inputs, VakintError> {
+        match &member.route {
+            Route::Swept { channels, .. } => channels
+                .get(slot)
+                .and_then(|(_, prepared)| {
+                    p_sweep::planned_off_inputs(self.settings, &self.reducer.handle.library, prepared)
+                })
+                .ok_or_else(|| internal("a planned Off request the member does not have")),
+            Route::Plain { requests } => requests
+                .get(slot)
+                .filter(|request| !request.inputs.is_empty())
+                .map(|request| request.inputs.clone())
+                .ok_or_else(|| internal("a planned Off request the member does not have")),
+        }
+    }
+
+    /// The census of keys outside the certified sets of a reduction that did
+    /// not come from a request of this process (route (B) round 2), as a
+    /// request counts its own (a fallback site per key; refused under strict).
+    pub(crate) fn note_outside(
+        &self,
+        reduction: &PReduction,
+        integrals: &BTreeSet<String>,
+    ) -> Result<(), VakintError> {
+        Ok(super::p_integral::note_outside_certified(reduction, integrals)?)
+    }
+
+    /// The p library of the engine.
+    pub(crate) fn library(&self) -> &rustred::propagator::library::PLibrary {
+        &self.reducer.handle.library
+    }
+
     /// The inputs of the member's Off request `slot`, exactly as the request
     /// of `stages::reduce` sends them.
     pub(crate) fn off_inputs(
