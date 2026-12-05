@@ -10,8 +10,8 @@ use symbolica::atom::Atom;
 
 use super::{
     JointDecline, LowerOptions, LoweredCapture, PoolError, PoolMember, PoolOptions, PoolOutcome,
-    PoolRoute, PooledReduce, ReduceOptions, ReduceStats, ReducedCapture, RemnantPolicy, StageError,
-    StageInput, lower, reduce, reduce_pool,
+    PoolRhsGuards, PoolRoute, PooledReduce, ReduceOptions, ReduceStats, ReducedCapture,
+    RemnantPolicy, StageError, StageInput, lower, reduce, reduce_pool,
 };
 use crate::p_integral::route_census::{self, Site};
 use crate::p_integral::{DirectClosureInput, MassiveClosure};
@@ -796,4 +796,121 @@ fn two_members_with_the_same_requests_each_get_their_own() {
     let (second, _) = reduced(&result.members[1]);
     assert_eq!(vks(first), vks(second));
     assert_members_equal_singles(&settings, &buckets, &result);
+}
+
+/// [`settings`] with the in-process memory bound `bound`.
+fn bounded(bound: crate::RustRedPMemoryBound) -> VakintSettings {
+    let mut settings = settings();
+    settings.rustred_p_sweep.memory_bound = Some(bound);
+    settings
+}
+
+/// The terms digest, route and guards of every right-hand side of a pool,
+/// by (tag, context, channel).
+#[allow(clippy::type_complexity)]
+fn rhs_of(result: &PooledReduce) -> BTreeMap<(String, String, String), (String, PoolRhsGuards)> {
+    result
+        .members
+        .iter()
+        .flat_map(|outcome| reduced(outcome).1.pool.as_ref().unwrap().rhs.clone())
+        .map(|rhs| {
+            (
+                (rhs.tag, rhs.context, rhs.channel),
+                (rhs.terms_digest, rhs.guards),
+            )
+        })
+        .collect()
+}
+
+/// BOUND: a key whose own reduction is above the memory bound (RustRed's
+/// test trip: every chunk of a key or more reads as above it) fails its
+/// call with a typed `PoolError::Call` naming the bound, on the joint route
+/// and on the single one (never a member's error); stage d) alone returns
+/// the typed vakint error.
+#[test]
+fn a_key_above_the_memory_bound_fails_its_call_typed() {
+    let bound = crate::RustRedPMemoryBound::from_gib(4096.0).with_test_trip_above_keys(0);
+    let settings = bounded(bound.clone());
+    let captures: Vec<LoweredCapture> = (0..2).map(|variant| bucket(&settings, variant)).collect();
+    let buckets = [("a", &captures[0]), ("b", &captures[1])];
+    for (name, pool) in [
+        ("joint", pooled()),
+        ("single", pooled().with_max_rhs_per_call(1)),
+    ] {
+        match run(&settings, &buckets, pool) {
+            Err(error @ PoolError::Call { .. }) => {
+                let refusal = error.over_bound().expect("an over-bound stop");
+                // The trip is simulated: the refusal names the key and the
+                // bound; its measured memory is the real one (below the bound).
+                assert_eq!(refusal.bound_bytes, bound.bytes, "{name}");
+                assert!(!refusal.powers.is_empty(), "{name}: {refusal:?}");
+                let PoolError::Call { rhs, members, .. } = &error else {
+                    unreachable!()
+                };
+                assert!(!rhs.is_empty() && !members.is_empty(), "{name}");
+            }
+            other => panic!("{name}: expected an over-bound call, got {other:?}"),
+        }
+    }
+    match reduce(&VAKINT, &settings, &captures[0], &ReduceOptions::default()) {
+        Err(StageError::Vakint(VakintError::RustRedEvaluation(error))) => {
+            let refusal = error.chunk_over_bound().expect("the typed refusal");
+            assert_eq!(refusal.bound_bytes, bound.bytes);
+        }
+        other => panic!("expected the typed over-bound error, got {other:?}"),
+    }
+}
+
+/// BOUND: with a bound no test reaches and one key per chunk, every
+/// right-hand side has the terms of the unbounded pool (joint and single
+/// calls); a result summed from several chunks says so in its guards
+/// (`OwnChunkedSorted`), every call records its excess over the bound (none).
+#[test]
+fn a_bound_with_room_keeps_every_term() {
+    let plain = settings();
+    let room = bounded(crate::RustRedPMemoryBound::from_gib(4096.0).with_max_keys(1));
+    let captures: Vec<LoweredCapture> = (0..2).map(|variant| bucket(&plain, variant)).collect();
+    let buckets = [("a", &captures[0]), ("b", &captures[1])];
+    for (name, pool) in [
+        ("joint", pooled()),
+        ("single", pooled().with_max_rhs_per_call(1)),
+    ] {
+        let reference = run(&plain, &buckets, pool.clone()).unwrap();
+        let chunked = run(&room, &buckets, pool).unwrap();
+        let (expected, got) = (rhs_of(&reference), rhs_of(&chunked));
+        assert_eq!(
+            expected.keys().collect::<Vec<_>>(),
+            got.keys().collect::<Vec<_>>(),
+            "{name}"
+        );
+        for (key, (terms, guards)) in &got {
+            assert_eq!(terms, &expected[key].0, "{name}: {key:?}");
+            assert_eq!(expected[key].1, PoolRhsGuards::Own, "{name}: {key:?}");
+            assert!(
+                matches!(guards, PoolRhsGuards::Own | PoolRhsGuards::OwnChunkedSorted),
+                "{name}: {key:?} {guards:?}"
+            );
+        }
+        assert!(
+            got.values()
+                .any(|(_, guards)| *guards == PoolRhsGuards::OwnChunkedSorted),
+            "{name}: no right-hand side was split"
+        );
+        assert!(
+            chunked
+                .report
+                .calls
+                .iter()
+                .all(|call| call.over_bound == Some(0)),
+            "{name}"
+        );
+        assert!(
+            reference
+                .report
+                .calls
+                .iter()
+                .all(|call| call.over_bound.is_none()),
+            "{name}"
+        );
+    }
 }

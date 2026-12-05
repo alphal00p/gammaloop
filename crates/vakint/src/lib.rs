@@ -2971,6 +2971,103 @@ pub struct RustRedPSweepSettings {
     /// `VAKINT_P_ZERO_PRUNE` other than `off`. The `Debug` text shows this
     /// field only when it is set.
     pub pbatch: Option<RustRedPBatch>,
+    /// The in-process memory bound of the p requests (`None` by default:
+    /// vakint sets none, and RustRed's own default applies, which is off
+    /// unless its environment sets one). With it, every p table request of
+    /// these settings (stage d) and the inline path: a channel's request, the
+    /// joint groups of the concurrent plan, the joint calls of
+    /// `stages::reduce_pool`) is RustRed's memory-bounded call with this
+    /// bound, whatever the library or the environment say: its keys are cut
+    /// into chunks that each run under the bound on the process's anonymous
+    /// memory, and the chunks' results are added exactly. A result summed
+    /// from several chunks has the united nonzero conditions of its chunks,
+    /// sorted (a superset of its own conditions), so its value is that of the
+    /// unbounded request and its bytes may differ; a result of one chunk is
+    /// that of the unbounded request. A key whose own reduction exceeds the
+    /// bound fails its request with
+    /// `RustRedEvaluationError::PChunkOverBound`. Not in the route identity.
+    /// The `Debug` text shows this field only when it is set.
+    pub memory_bound: Option<RustRedPMemoryBound>,
+}
+
+/// The in-process memory bound of the p requests
+/// ([`RustRedPSweepSettings::memory_bound`]): RustRed's chunked call (chunk1)
+/// with this bound, the first plan's key cap and sorted united conditions.
+/// Built with [`Self::from_gib`] or [`Self::from_bytes`].
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RustRedPMemoryBound {
+    /// The bound on the process's anonymous resident memory (`RssAnon`, an
+    /// absolute figure, not an increase) while one chunk runs, in bytes.
+    pub bytes: u64,
+    /// At most this many keys per chunk of RustRed's first plan (whole
+    /// groups packed; default RustRed's `PChunking::DEFAULT_MAX_KEYS`).
+    pub max_keys: usize,
+    /// Tests only: a chunk of more than this many keys reads as above the
+    /// bound at its first check.
+    pub(crate) test_trip_above_keys: Option<usize>,
+}
+
+impl RustRedPMemoryBound {
+    /// A bound of `bytes` (at least 1) with RustRed's default key cap.
+    pub fn from_bytes(bytes: u64) -> Self {
+        Self {
+            bytes: bytes.max(1),
+            max_keys: rustred::propagator::chunking::PChunking::DEFAULT_MAX_KEYS,
+            test_trip_above_keys: None,
+        }
+    }
+
+    /// A bound of `gib` GiB (fractional allowed), as RustRed converts it.
+    pub fn from_gib(gib: f64) -> Self {
+        Self::from_bytes(
+            rustred::propagator::chunking::PChunking::with_bound_gib(gib).memory_bound_bytes,
+        )
+    }
+
+    /// The same bound with at most `max_keys` (at least 1) keys per chunk of
+    /// the first plan.
+    pub fn with_max_keys(mut self, max_keys: usize) -> Self {
+        self.max_keys = max_keys.max(1);
+        self
+    }
+
+    /// RustRed's setting: this bound and key cap, no weight cap, sorted
+    /// united conditions, RustRed's default isolation (each chunk in a child
+    /// process on Linux; in this process under vakint's own unit tests, which
+    /// share one process across threads).
+    pub(crate) fn chunking(&self) -> rustred::propagator::chunking::PChunking {
+        use rustred::propagator::chunking::{PChunkGuards, PChunking};
+        let default = PChunking::with_bound_gib(1.0);
+        PChunking {
+            memory_bound_bytes: self.bytes,
+            max_keys: self.max_keys,
+            max_weight: 0.0,
+            guards: PChunkGuards::Sorted,
+            isolate: default.isolate && !cfg!(test),
+            test_trip_above_keys: self.test_trip_above_keys,
+        }
+    }
+
+    /// Tests: chunks of more than `keys` keys read as above the bound.
+    #[cfg(test)]
+    pub(crate) fn with_test_trip_above_keys(mut self, keys: usize) -> Self {
+        self.test_trip_above_keys = Some(keys);
+        self
+    }
+}
+
+/// The derived text of the public fields (the test hook only when set).
+impl std::fmt::Debug for RustRedPMemoryBound {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut text = formatter.debug_struct("RustRedPMemoryBound");
+        text.field("bytes", &self.bytes)
+            .field("max_keys", &self.max_keys);
+        if let Some(keys) = &self.test_trip_above_keys {
+            text.field("test_trip_above_keys", keys);
+        }
+        text.finish()
+    }
 }
 
 /// The expected runner of route (B) ([`RustRedPSweepSettings::pbatch`]):
@@ -2998,9 +3095,10 @@ impl RustRedPBatch {
 }
 
 /// The derived `Debug` text, with [`RustRedPSweepSettings::zero_sector_drop`]
-/// only when it is on and [`RustRedPSweepSettings::pbatch`] only when it is
-/// set (settings without them keep the text from before those fields:
-/// callers record it as their context).
+/// only when it is on, [`RustRedPSweepSettings::pbatch`] and
+/// [`RustRedPSweepSettings::memory_bound`] only when they are set (settings
+/// without them keep the text from before those fields: callers record it as
+/// their context).
 impl std::fmt::Debug for RustRedPSweepSettings {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self {
@@ -3016,6 +3114,7 @@ impl std::fmt::Debug for RustRedPSweepSettings {
             package_first,
             zero_sector_drop,
             pbatch,
+            memory_bound,
         } = self;
         let mut text = formatter.debug_struct("RustRedPSweepSettings");
         text.field("policy", policy)
@@ -3033,6 +3132,9 @@ impl std::fmt::Debug for RustRedPSweepSettings {
         }
         if pbatch.is_some() {
             text.field("pbatch", pbatch);
+        }
+        if memory_bound.is_some() {
+            text.field("memory_bound", memory_bound);
         }
         text.finish()
     }
@@ -3053,6 +3155,7 @@ impl Default for RustRedPSweepSettings {
             package_first: false,
             zero_sector_drop: false,
             pbatch: None,
+            memory_bound: None,
         }
     }
 }
@@ -11308,6 +11411,7 @@ mod tests {
                 package_first: true,
                 zero_sector_drop: true,
                 pbatch: Some(RustRedPBatch::new("0".repeat(64), "1".repeat(40))),
+                memory_bound: Some(RustRedPMemoryBound::from_gib(48.0).with_max_keys(64)),
             },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,

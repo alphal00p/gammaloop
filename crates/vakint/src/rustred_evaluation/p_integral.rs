@@ -32,6 +32,7 @@ use std::sync::Arc;
 use rustred::algebra::{Coefficient, CoefficientContext, ExactAlgebraLimits};
 use rustred::family::IntegralKey;
 use rustred::propagator::PresentationId;
+use rustred::propagator::chunking::PChunking;
 use rustred::propagator::error::PError;
 use rustred::propagator::library::{PBasis, PReduction, PReductionRequest, PUncoveredPolicy};
 use rustred::propagator::presentation::{AffineSlotForm, Presentation};
@@ -96,8 +97,8 @@ pub(crate) fn has_p_data(vakint: &Vakint, loops: usize) -> bool {
 /// the settings (default `modular_polynomial`, the `Z_p(d)` replay, the
 /// fastest up to four loops), the arithmetic of five-loop requests
 /// ([`super::five_loop_ordered_weight_arithmetic`]: `modular_sampled` under
-/// the default selection), the Ordered scheduler on `n_cores` threads and the
-/// native reduction limits.
+/// the default selection), the Ordered scheduler on `n_cores` threads, the
+/// native reduction limits and the memory bound of the settings.
 pub(super) struct PRequestOptions {
     pub arithmetic: OrderedWeightArithmetic,
     pub five_loop_arithmetic: OrderedWeightArithmetic,
@@ -107,6 +108,10 @@ pub(super) struct PRequestOptions {
     pub uncovered: PUncoveredPolicy,
     /// The master mode of the settings' RustRed backend (request dumps).
     pub master_mode: Option<RustRedMasterMode>,
+    /// BOUND: RustRed's chunked call with this setting for every request
+    /// ([`crate::RustRedPSweepSettings::memory_bound`]); `None`: the plain
+    /// calls of before the field (RustRed's own default applies).
+    pub chunking: Option<PChunking>,
 }
 
 impl PRequestOptions {
@@ -134,6 +139,24 @@ pub(super) fn request_options(settings: &VakintSettings) -> PRequestOptions {
         limits: settings.rustred_application_options.reduction_limits,
         uncovered: uncovered_policy(settings.rustred_p_uncovered, master_mode),
         master_mode,
+        chunking: settings
+            .rustred_p_sweep
+            .memory_bound
+            .as_ref()
+            .map(crate::RustRedPMemoryBound::chunking),
+    }
+}
+
+/// BOUND: `library.reduce` of `request`, or RustRed's chunked call with the
+/// settings' bound ([`PRequestOptions::chunking`]).
+pub(super) fn reduce_request(
+    library: &rustred::propagator::library::PLibrary,
+    options: &PRequestOptions,
+    request: PReductionRequest<'_>,
+) -> Result<PReduction, PError> {
+    match options.chunking {
+        Some(chunking) => library.reduce_chunked(request, chunking),
+        None => library.reduce(request),
     }
 }
 
@@ -383,6 +406,10 @@ pub(super) fn reduction_error(
             error: Box::new(error),
             integrals: named_integrals(integrals),
         },
+        PError::ChunkOverBound(_) => RustRedEvaluationError::PChunkOverBound {
+            error: Box::new(error),
+            integrals: named_integrals(integrals),
+        },
         PError::Uncovered { .. } | PError::MissingOwner { .. } => {
             RustRedEvaluationError::Reduction {
                 detail: format!(
@@ -432,7 +459,11 @@ pub(super) fn reduce_one(
             sent.push(request_input_digest(&inputs));
         }
     });
-    let result = library.reduce(p_reduction_request(options, loops, inputs, step_cache));
+    let result = reduce_request(
+        library,
+        options,
+        p_reduction_request(options, loops, inputs, step_cache),
+    );
     if let Ok(reduction) = &result {
         super::p_relations::count_table_steps(reduction.statistics.work.rule_applications() as u64);
     }
@@ -2790,18 +2821,19 @@ pub(crate) fn reduce_folded_channels(
             let reducing = std::time::Instant::now();
             let reduced = {
                 let _math = MathSpan::new();
-                handle
-                    .library
-                    .reduce_channels(
-                        channels,
-                        p_reduction_request(
-                            &reducer.options,
-                            loops,
-                            Vec::new(),
-                            reducer.step_cache.clone(),
-                        ),
-                    )
-                    .map_err(|error| reduction_error(error, &integrals))?
+                let template = p_reduction_request(
+                    &reducer.options,
+                    loops,
+                    Vec::new(),
+                    reducer.step_cache.clone(),
+                );
+                match reducer.options.chunking {
+                    Some(chunking) => handle
+                        .library
+                        .reduce_channels_chunked(channels, template, false, chunking),
+                    None => handle.library.reduce_channels(channels, template),
+                }
+                .map_err(|error| reduction_error(error, &integrals))?
             };
             with_stats(|stats| {
                 stats.library_seconds += reducing.elapsed().as_secs_f64();

@@ -191,6 +191,19 @@ pub enum RustRedEvaluationError {
         error: Box<rustred::propagator::error::PError>,
         integrals: String,
     },
+    /// BOUND: a key of a p request whose own reduction exceeds the in-process
+    /// memory bound ([`crate::RustRedPSweepSettings::memory_bound`]), passed
+    /// through unchanged: `error` is RustRed's
+    /// [`PError::ChunkOverBound`](rustred::propagator::error::PError::ChunkOverBound)
+    /// (the key, the bound, the anonymous memory measured at the stop and at
+    /// the chunk's start); `integrals` names the vakint integrals of the
+    /// request. A refusal of resources (a larger bound may pass), not of the
+    /// key. [`Self::chunk_over_bound`] returns RustRed's refusal.
+    #[error("{error}, reducing the p-integrals {integrals} with the RustRed p library")]
+    PChunkOverBound {
+        error: Box<rustred::propagator::error::PError>,
+        integrals: String,
+    },
     /// The sweep of a p request costs more than
     /// [`crate::RustRedPSweepSettings::cost_limit_core_hours`] and there is no
     /// [`crate::RustRedPSweepSettings::campaign_directory`] for its package:
@@ -307,6 +320,18 @@ impl RustRedEvaluationError {
     pub fn p_refusal(&self) -> Option<&rustred::propagator::error::PError> {
         match self {
             Self::PRefusal { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+
+    /// BOUND: RustRed's refusal behind [`Self::PChunkOverBound`] (the key
+    /// above the memory bound, the bound and the measured anonymous memory).
+    pub fn chunk_over_bound(&self) -> Option<&rustred::propagator::chunking::PChunkRefusal> {
+        match self {
+            Self::PChunkOverBound { error, .. } => match error.as_ref() {
+                rustred::propagator::error::PError::ChunkOverBound(refusal) => Some(refusal),
+                _ => None,
+            },
             _ => None,
         }
     }

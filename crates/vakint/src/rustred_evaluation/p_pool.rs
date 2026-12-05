@@ -380,6 +380,12 @@ impl<'h> PoolEngine<'h> {
         &self.reducer.handle.library
     }
 
+    /// BOUND: whether the settings set a memory bound
+    /// ([`crate::RustRedPSweepSettings::memory_bound`]).
+    pub(crate) fn bounded(&self) -> bool {
+        self.reducer.options.chunking.is_some()
+    }
+
     /// The inputs of the member's Off request `slot`, exactly as the request
     /// of `stages::reduce` sends them.
     pub(crate) fn off_inputs(
@@ -476,12 +482,14 @@ impl<'h> PoolEngine<'h> {
             Some(JointFault::SwapResults | JointFault::CorruptDigest) | None => {}
         }
         let _math = MathSpan::new();
+        let library = &self.reducer.handle.library;
         #[allow(unused_mut)]
-        let mut outcome = self
-            .reducer
-            .handle
-            .library
-            .try_reduce_channels(channels, template, per_input);
+        let mut outcome = match self.reducer.options.chunking {
+            Some(chunking) => {
+                library.try_reduce_channels_chunked(channels, template, per_input, chunking)
+            }
+            None => library.try_reduce_channels(channels, template, per_input),
+        };
         #[cfg(test)]
         if FAULT.with(std::cell::Cell::get) == Some(JointFault::SwapResults)
             && let Ok(PChannelOutcome::Replayed(replay)) = &mut outcome

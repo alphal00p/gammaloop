@@ -160,6 +160,7 @@ fn the_debug_text_without_the_zero_sector_drop_is_the_derived_one() {
         package_first: true,
         zero_sector_drop: false,
         pbatch: None,
+        memory_bound: None,
     };
     for value in [RustRedPSweepSettings::default(), full.clone()] {
         assert!(!value.zero_sector_drop);
@@ -192,6 +193,39 @@ fn the_debug_text_without_the_zero_sector_drop_is_the_derived_one() {
             zero_sector_drop: false,
             ..on.clone()
         }
+    );
+}
+
+/// BOUND, Debug-neutral when unset: settings without a memory bound print
+/// no `memory_bound`; with one it is the last field, with its public fields.
+#[test]
+fn the_debug_text_shows_the_memory_bound_only_when_set() {
+    let settings = format!("{:?}", VakintSettings::default());
+    assert!(!settings.contains("memory_bound"), "{settings}");
+    let on = RustRedPSweepSettings {
+        memory_bound: Some(crate::RustRedPMemoryBound::from_gib(48.0).with_max_keys(64)),
+        ..Default::default()
+    };
+    let plain = format!("{:?}", derived(&on));
+    assert_eq!(
+        format!("{on:?}"),
+        format!(
+            "{}, memory_bound: Some(RustRedPMemoryBound {{ bytes: 51539607552, max_keys: 64 }}) }}",
+            plain.strip_suffix(" }").unwrap()
+        )
+    );
+    let chunking = on.memory_bound.as_ref().unwrap().chunking();
+    assert_eq!(chunking.memory_bound_bytes, 48 << 30);
+    assert_eq!(chunking.max_keys, 64);
+    assert_eq!(
+        chunking.guards,
+        rustred::propagator::chunking::PChunkGuards::Sorted
+    );
+    assert_eq!(chunking.test_trip_above_keys, None);
+    assert_eq!(
+        crate::RustRedPMemoryBound::from_bytes(0).bytes,
+        1,
+        "a bound of at least one byte"
     );
 }
 

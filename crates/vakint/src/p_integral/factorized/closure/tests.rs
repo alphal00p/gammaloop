@@ -4080,6 +4080,7 @@ fn a_closure_call_names_the_packages_of_all_its_records() {
             package_first: false,
             zero_sector_drop: false,
             pbatch: None,
+            memory_bound: None,
         };
         settings
     };
