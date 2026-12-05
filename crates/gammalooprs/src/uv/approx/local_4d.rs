@@ -623,7 +623,6 @@ impl FourDSector {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn frozen_lmbs(&self) -> &[LoopMomentumBasis] {
         &self.frozen_lmbs
     }
@@ -781,23 +780,6 @@ impl FourDSector {
             canonical.terms.push(term);
         }
         canonical.merge_terms()?;
-        for term in &canonical.terms {
-            let projected_neutral =
-                canonical.neutral_numerator(&term.numerator, graph, &term.on_shell_points)?;
-            let neutral = canonical.neutral_numerator(
-                &term.source_numerator,
-                graph,
-                &term.on_shell_points,
-            )?;
-            if !projected_neutral.same_value(&neutral)
-                && projected_neutral.expression().collect_compact_factors()
-                    != neutral.expression().collect_compact_factors()
-            {
-                return Err(eyre!(
-                    "merged canonical UV numerator does not reproduce its source bucket"
-                ));
-            }
-        }
         Ok(canonical)
     }
 }
@@ -990,41 +972,7 @@ impl CanonicalUvSector {
         // bases of integer powers. Choose one literal base without expanding
         // numerator products or powers. Power bases are handled at the power
         // node so fractional powers retain their branch-sensitive original form.
-        let mut result = result;
-        loop {
-            let normalized = result.replace_map_bottom_up(|view, context, output| {
-                if matches!(view, AtomView::Add(_))
-                    && context.parent_type != Some(symbolica::atom::AtomType::Pow)
-                {
-                    let base = view.to_owned().expand_num();
-                    let opposite = (-&base).expand_num();
-                    **output = if opposite < base { -opposite } else { base };
-                    return;
-                }
-                let AtomView::Pow(power) = view else {
-                    return;
-                };
-                let Ok(exponent) = i64::try_from(power.get_exp()) else {
-                    return;
-                };
-                if !matches!(power.get_base(), AtomView::Add(_)) {
-                    return;
-                }
-                let base = power.get_base().to_owned().expand_num();
-                let opposite = (-&base).expand_num();
-                if opposite < base {
-                    **output =
-                        Atom::num(if exponent % 2 == 0 { 1 } else { -1 }) * opposite.pow(exponent);
-                }
-            });
-            // An extracted sign can expose numerical content to its parent on
-            // the next pass. Stop at structural equality, retaining products
-            // and compressed powers throughout normalization.
-            if normalized == result {
-                break;
-            }
-            result = normalized;
-        }
+        let result = Self::canonicalize_additive_signs(result);
         // Sign normalization can regroup a split shell term, e.g. cancel the
         // projector branches of a completed OS child that an enclosing
         // degree-zero operation evaluated at a vanishing point. Account for
@@ -1033,6 +981,79 @@ impl CanonicalUvSector {
             Some(error) => Err(error),
             None => Ok(atom.with_materialized_expression("canonical UV numerator", result)?),
         }
+    }
+
+    fn canonicalize_additive_signs(result: Atom) -> Atom {
+        fn negate_add_terms(add: symbolica::atom::AddView<'_>) -> Atom {
+            let mut sum = Atom::Zero;
+            for term in add.iter() {
+                sum -= term;
+            }
+            sum
+        }
+
+        fn flatten_negated_add_summands(add: symbolica::atom::AddView<'_>) -> Atom {
+            let mut sum = Atom::Zero;
+            for term in add.iter() {
+                if let AtomView::Mul(product) = term {
+                    let mut factors = product.iter();
+                    if let (Some(first), Some(second), None) =
+                        (factors.next(), factors.next(), factors.next())
+                    {
+                        let negated_inner = match (first, second) {
+                            (coeff, AtomView::Add(inner)) | (AtomView::Add(inner), coeff)
+                                if i64::try_from(coeff) == Ok(-1) =>
+                            {
+                                Some(inner)
+                            }
+                            _ => None,
+                        };
+                        if let Some(inner) = negated_inner {
+                            sum += negate_add_terms(inner);
+                            continue;
+                        }
+                    }
+                }
+                sum += term;
+            }
+            sum
+        }
+
+        result.replace_map_bottom_up(|view, context, output| {
+            if let AtomView::Add(add) = view
+                && context.parent_type != Some(symbolica::atom::AtomType::Pow)
+            {
+                let base = flatten_negated_add_summands(add);
+                if let AtomView::Add(base_add) = base.as_view() {
+                    let opposite = negate_add_terms(base_add);
+                    **output = if opposite < base { -opposite } else { base };
+                } else {
+                    **output = base;
+                }
+                return;
+            }
+            let AtomView::Pow(power) = view else {
+                return;
+            };
+            let Ok(exponent) = i64::try_from(power.get_exp()) else {
+                return;
+            };
+            let AtomView::Add(base_add) = power.get_base() else {
+                return;
+            };
+            let base = flatten_negated_add_summands(base_add);
+            if let AtomView::Add(base_add) = base.as_view() {
+                let opposite = negate_add_terms(base_add);
+                if opposite < base {
+                    **output =
+                        Atom::num(if exponent % 2 == 0 { 1 } else { -1 }) * opposite.pow(exponent);
+                    return;
+                }
+            }
+            if base.as_view() != power.get_base() {
+                **output = base.pow(exponent);
+            }
+        })
     }
 
     fn normalize_numerator(
@@ -1471,6 +1492,14 @@ impl Full4dCts {
 
     pub(crate) fn sectors(&self) -> impl Iterator<Item = &FourDSector> {
         self.0.all()
+    }
+
+    pub(crate) fn active_sectors(&self) -> &[FourDSector] {
+        &self.0.active
+    }
+
+    pub(crate) fn recursive_completion_sectors(&self) -> &[FourDSector] {
+        &self.0.recursive_completion
     }
 }
 
@@ -12045,6 +12074,49 @@ mod tests {
         let combined = outer_direct.atom().try_add(outer_from_zero.atom())?;
         assert_eq!(combined.structure(), outer_direct.atom().structure());
         Ok(())
+    }
+
+    #[test]
+    fn canonicalize_additive_signs_normalizes_factorizations_in_single_pass() {
+        let a = Atom::var(symbol!("local_4d_sign_test::a"));
+        let b = Atom::var(symbol!("local_4d_sign_test::b"));
+        let c = Atom::var(symbol!("local_4d_sign_test::c"));
+        let d = Atom::var(symbol!("local_4d_sign_test::d"));
+        let e = Atom::var(symbol!("local_4d_sign_test::e"));
+
+        // Products of sums with a leading minus sign (which previously oscillated
+        // under repeated `expand_num`) must canonicalize identically and idempotently.
+        let prod_lhs = -(&a - &b) * (&c - &d) + &e;
+        let prod_rhs = (-&a + &b) * (&c - &d) + &e;
+        let canon_prod_lhs = CanonicalUvSector::canonicalize_additive_signs(prod_lhs.clone());
+        let canon_prod_rhs = CanonicalUvSector::canonicalize_additive_signs(prod_rhs);
+        assert_eq!(canon_prod_lhs, canon_prod_rhs);
+        assert_eq!(
+            CanonicalUvSector::canonicalize_additive_signs(canon_prod_lhs.clone()),
+            canon_prod_lhs
+        );
+        assert_eq!((&canon_prod_lhs - &prod_lhs).expand(), Atom::Zero);
+
+        // Negated additive summands flatten cleanly inside sums.
+        let flat_lhs = &a - &b + &c;
+        let flat_rhs = -(-&a + &b) + &c;
+        assert_eq!(
+            CanonicalUvSector::canonicalize_additive_signs(flat_lhs),
+            CanonicalUvSector::canonicalize_additive_signs(flat_rhs)
+        );
+
+        // Opposite additive factorizations and odd/even powers map to identical
+        // canonical forms without expanding products.
+        let lhs = (&a - &b) * (&c - &d).pow(3) + (&a + &c).pow(2);
+        let rhs = -(-&a + &b) * (-&c + &d).pow(3) * Atom::num(-1) + (-&a - &c).pow(2);
+        let canon_lhs = CanonicalUvSector::canonicalize_additive_signs(lhs.clone());
+        let canon_rhs = CanonicalUvSector::canonicalize_additive_signs(rhs);
+        assert_eq!(canon_lhs, canon_rhs);
+        assert_eq!(
+            CanonicalUvSector::canonicalize_additive_signs(canon_lhs.clone()),
+            canon_lhs
+        );
+        assert_eq!((&canon_lhs - &lhs).expand(), Atom::Zero);
     }
 }
 

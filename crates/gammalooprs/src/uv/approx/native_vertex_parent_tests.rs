@@ -5833,8 +5833,10 @@ impl QcdMassReference {
                 file.right_call_weights = ?b.call_weights,
                 file.left_prepared_calls = ?a.prepared_calls,
                 file.right_prepared_calls = ?b.prepared_calls,
-                file.left_routed_numerator = %cooking.uncook(a.routed_numerator.expression().as_view()).to_canonical_string(),
-                file.right_routed_numerator = %cooking.uncook(b.routed_numerator.expression().as_view()).to_canonical_string(),
+                file.left_routed_entry = %cooking.uncook(a.routed_entry.expression().as_view()).to_canonical_string(),
+                file.right_routed_entry = %cooking.uncook(b.routed_entry.expression().as_view()).to_canonical_string(),
+                file.left_routed_resnum = %cooking.uncook(a.routed_resnum.expression().as_view()).to_canonical_string(),
+                file.right_routed_resnum = %cooking.uncook(b.routed_resnum.expression().as_view()).to_canonical_string(),
                 original_shared_child_owner = true, registered_binding_certificate_required = true,
                 "Observe the first paired local provenance boundary before comparing full payloads"
             );

@@ -419,6 +419,22 @@ impl IndexedTensor {
         self.partial_engine().collect(filter)?.try_into_indexed()
     }
 
+    pub fn coefficient_list<const N: usize>(
+        &self,
+        filter: TensorCollectFilter<N>,
+    ) -> Result<Vec<(Self, Self)>> {
+        self.partial_engine()
+            .coefficient_list(filter)?
+            .into_iter()
+            .map(|(selected, coefficient)| {
+                Ok((
+                    selected.try_into_indexed()?,
+                    coefficient.try_into_indexed()?,
+                ))
+            })
+            .collect()
+    }
+
     pub fn coefficients_equal<const N: usize>(
         &self,
         right: &Self,

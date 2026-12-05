@@ -1135,6 +1135,8 @@ impl CrossSectionGraphTerm {
         }
 
         let mut integrand = BTreeMap::new();
+        let mut family_cache =
+            crate::integrands::process::evaluators::PreparedNumeratorFamilyCache::default();
         for (&representation, cuts) in &masked_cut_parametric_integrands {
             let representation_started = std::time::Instant::now();
             let mut integrands_for_representation = TiVec::new();
@@ -1150,7 +1152,7 @@ impl CrossSectionGraphTerm {
                     let dual_shape = shape_from_cut_cff_index(cut_cff_index);
 
                     let (evaluator_stack, evaluator_timings) =
-                        EvaluatorStack::from_integrand_with_timings(
+                        EvaluatorStack::from_integrand_with_timings_and_cache(
                             atom,
                             &graph.graph.param_builder,
                             integrand_for_cut_group.integrands.numerators(),
@@ -1159,6 +1161,7 @@ impl CrossSectionGraphTerm {
                                 .then_some((&orientations.raw, &production_orientation_ids)),
                             dual_shape,
                             &settings.generation.evaluator,
+                            Some(&mut family_cache),
                         )
                         .with_context(|| {
                             format!(

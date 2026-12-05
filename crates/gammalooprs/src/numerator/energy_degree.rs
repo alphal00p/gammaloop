@@ -1953,14 +1953,53 @@ impl Graph {
                         }) {
                             continue;
                         }
-                        let mut candidate = lmb.ext_atom(owner, GS.emr_mom, &indices, true);
+                        let mut edge_coefficients = BTreeMap::<EdgeIndex, Rational>::new();
+                        let add_external =
+                            |terms: &mut BTreeMap<EdgeIndex, Rational>,
+                             edge: EdgeIndex,
+                             scale: &Rational| {
+                                for (&ext_edge, sign) in lmb
+                                    .ext_edges
+                                    .iter()
+                                    .zip(lmb.edge_signatures[edge].external.iter())
+                                {
+                                    match sign {
+                                        SignOrZero::Minus => {
+                                            *terms
+                                                .entry(ext_edge)
+                                                .or_insert_with(|| Rational::from(0)) -= scale;
+                                        }
+                                        SignOrZero::Zero => {}
+                                        SignOrZero::Plus => {
+                                            *terms
+                                                .entry(ext_edge)
+                                                .or_insert_with(|| Rational::from(0)) += scale;
+                                        }
+                                    }
+                                }
+                            };
+                        add_external(&mut edge_coefficients, owner, &Rational::from(1));
                         for ((edge, _), coefficient) in selected.iter().zip(coefficients) {
                             if coefficient != 0 {
-                                candidate += Atom::num(coefficient)
-                                    * (GS.emr_mom(*edge, &indices[0])
-                                        - lmb.ext_atom(*edge, GS.emr_mom, &indices, true));
+                                *edge_coefficients
+                                    .entry(*edge)
+                                    .or_insert_with(|| Rational::from(0)) += &coefficient;
+                                add_external(&mut edge_coefficients, *edge, &-coefficient);
                             }
                         }
+                        let candidate = edge_coefficients
+                            .into_iter()
+                            .filter(|(_, coefficient)| *coefficient != 0)
+                            .fold(Atom::Zero, |sum, (edge, coefficient)| {
+                                let term = GS.emr_mom(edge, &indices[0]);
+                                if coefficient == 1 {
+                                    sum + term
+                                } else if coefficient == -1 {
+                                    sum - term
+                                } else {
+                                    sum + Atom::num(coefficient) * term
+                                }
+                            });
                         candidates.insert(candidate);
                         if !optimize {
                             break 'bases;
@@ -2262,6 +2301,7 @@ mod tests {
         finalized_runtime_dot,
         graph::{Graph, LMBext},
         initialisation::test_initialise,
+        momentum::SignOrZero,
         numerator::energy_degree::{
             EnergyCandidateFamily, EnergyPowerAnalysisError, EnergyPowerAnalyzer, EnergyReference,
             EquivalentEnergyCandidates,
@@ -2787,6 +2827,69 @@ mod tests {
                     "all zero-capacity routes must retain the complete factorized external coefficient"
                 );
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn soft_momentum_routing_cancels_shared_external_shifts() -> color_eyre::Result<()> {
+        test_initialise()?;
+        let graph: Graph = finalized_runtime_dot!(digraph shared_external_shift {
+            projector=1
+            edge [num=1 mass=1]
+            node [num=1]
+            in0 [style=invis]
+            in1 [style=invis]
+            out0 [style=invis]
+            out1 [style=invis]
+            in0 -> b [id=0 sink="{ufo_order:0}"]
+            in1 -> b [id=1 sink="{ufo_order:1}"]
+            a -> b [id=2 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:2}"]
+            b -> c [id=3 source="{ufo_order:3}" sink="{ufo_order:0}"]
+            c -> d [id=4 source="{ufo_order:1}" sink="{ufo_order:0}"]
+            d -> a [id=5 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            d -> out0 [id=6 source="{ufo_order:2}"]
+            d -> out1 [id=7 source="{ufo_order:3}"]
+        })?;
+        // Edges 3 and 4 share the exact same two-term external shift (edges 0 and 1).
+        let owner = EdgeIndex(3);
+        let peer = EdgeIndex(4);
+        assert_eq!(
+            graph.loop_momentum_basis.edge_signatures[owner].external,
+            graph.loop_momentum_basis.edge_signatures[peer].external,
+            "fixture edges must share a multi-term external shift"
+        );
+        assert_eq!(
+            graph.loop_momentum_basis.edge_signatures[owner]
+                .external
+                .iter()
+                .filter(|sign| !matches!(sign, SignOrZero::Zero))
+                .count(),
+            2,
+            "fixture shift must contain two external momenta so unexpanded negation would not cancel"
+        );
+        let owner_atom = Atom::num(usize::from(owner));
+        let payload = function!(GS.emr_mom, usize::from(owner));
+        let soft = function!(
+            GS.emr_mom,
+            GS.uv_momentum_provenance_tag(
+                owner_atom.as_view(),
+                UvMomentumProvenanceRole::DenominatorDerivedSoft,
+                payload.as_view(),
+            ),
+            compact_minkowski_vector()
+        );
+        let dot = function!(GS.dot, soft.clone(), soft);
+        let proposals = graph.soft_momentum_routing_proposals(&[dot], [owner, peer], true)?;
+        assert!(!proposals.is_empty());
+        for proposal in proposals {
+            assert_eq!(proposal.len(), 1);
+            let routed = &proposal[0];
+            assert!(
+                !routed.contains(GS.emr_mom(EdgeIndex(0), compact_minkowski_vector()))
+                    && !routed.contains(GS.emr_mom(EdgeIndex(1), compact_minkowski_vector())),
+                "shared external shifts must cancel before entering linear dot(): {routed}"
+            );
         }
         Ok(())
     }

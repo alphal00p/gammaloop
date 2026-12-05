@@ -31,6 +31,7 @@ use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::IndexedStructure;
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, Indeterminate},
+    evaluate::InliningPolicy,
     function,
     id::Replacement,
     symbol,
@@ -391,7 +392,7 @@ impl<'a> FinalIntegrandBuilder<'a> {
                     .position(|candidate| std::ptr::eq(candidate, sector))
                     .expect("the actual sector belongs to this projected input")
             });
-            if sector.coefficient.iter().all(|(_, atom)| atom.is_zero()) {
+            if sector.is_zero() {
                 #[cfg(test)]
                 if let Some(certificate) = self.assembly_certificate {
                     certificate
@@ -415,10 +416,284 @@ impl<'a> FinalIntegrandBuilder<'a> {
             // oracle; they never stand in for hidden energy dependence.
             let family = symbol!("gammalooprs::uv::numerator_family");
             let coefficient = symbol!("gammalooprs::uv::numerator_coefficient"; Scalar);
-            if sector.coefficient.numerators().is_empty() {
+            if sector
+                .factors()
+                .any(|factor| factor.numerators().is_empty())
+            {
                 return Err(eyre::eyre!(
                     "nonzero projected coefficient has no shared numerator family"
                 ));
+            }
+            if !sector.extra_factors.is_empty() {
+                // Multi-factor disjoint wood sector: keep each connected UV
+                // component's numerator family and scalar carrier separate while
+                // planning one consistent outer soft-momentum route across all
+                // factors and `resnum`.
+                let mut per_factor_entries = Vec::with_capacity(sector.factor_count());
+                let mut any_empty = false;
+                for factor in sector.factors() {
+                    let mut surviving = Vec::new();
+                    for entry in factor.numerators() {
+                        let weight_scope = DirectResidueBranches::numerator_scope().1;
+                        let mut weights = BTreeMap::<Atom, Atom>::new();
+                        let carrier =
+                            factor.iter().try_fold(Atom::Zero, |sum, (index, root)| {
+                                if *index != crate::cff::CutCFFIndex::new_all_none() {
+                                    return Err(eyre::eyre!(
+                                        "projected child coefficient has a production cut key"
+                                    ));
+                                }
+                                let carrier = root.replace_map(|view, _, output| {
+                                    if let AtomView::Fun(call) = view
+                                        && call.get_symbol() == family
+                                    {
+                                        if call.get_nargs() > 0
+                                            && call.get(0) == entry.tags[0].as_view()
+                                        {
+                                            let next = weights.len();
+                                            **output = weights
+                                                .entry(view.to_owned())
+                                                .or_insert_with(|| {
+                                                    coefficient.call_args([
+                                                        weight_scope.clone(),
+                                                        Atom::num(next),
+                                                    ])
+                                                })
+                                                .clone();
+                                        } else {
+                                            **output = Atom::Zero;
+                                        }
+                                    }
+                                });
+                                Ok(sum + carrier)
+                            })?;
+                        if !carrier.is_zero() {
+                            surviving.push((entry, carrier, weights));
+                        }
+                    }
+                    if surviving.is_empty() {
+                        any_empty = true;
+                        break;
+                    }
+                    per_factor_entries.push(surviving);
+                }
+                if any_empty {
+                    selector_free.get_or_insert_with(Vec::new);
+                    continue;
+                }
+                let mut combos: Vec<Vec<usize>> = vec![Vec::new()];
+                for entries in &per_factor_entries {
+                    combos = combos
+                        .into_iter()
+                        .flat_map(|prefix| {
+                            (0..entries.len()).map(move |idx| {
+                                let mut next = prefix.clone();
+                                next.push(idx);
+                                next
+                            })
+                        })
+                        .collect();
+                }
+                let factor_count = per_factor_entries.len();
+                for combo in combos {
+                    let mut routing_inputs = Vec::with_capacity(2 * factor_count + 1);
+                    for (factor_idx, &entry_idx) in combo.iter().enumerate() {
+                        routing_inputs.push(
+                            per_factor_entries[factor_idx][entry_idx]
+                                .0
+                                .rhs
+                                .expression()
+                                .clone(),
+                        );
+                    }
+                    routing_inputs.push(resnum.expression().clone());
+                    for (factor_idx, &entry_idx) in combo.iter().enumerate() {
+                        routing_inputs.push(per_factor_entries[factor_idx][entry_idx].1.clone());
+                    }
+                    let (mut routed, localized) = localizer
+                        .projected_cff_from_soft_momentum_proposals(
+                            graph,
+                            current.subgraph(),
+                            &routing_inputs,
+                            active_edges.iter().copied(),
+                            CffGenerationContext::EmbeddedCffFactor,
+                        )?;
+                    let mut routed_carriers = routed.split_off(factor_count + 1);
+                    let routed_resnum = resnum.with_produced_expression(
+                        routed.pop().expect("routing retains the cograph numerator"),
+                    )?;
+                    let mut routed_entries = Vec::with_capacity(factor_count);
+                    for (factor_idx, (&entry_idx, expr)) in
+                        combo.iter().zip(routed.into_iter()).enumerate()
+                    {
+                        let entry = per_factor_entries[factor_idx][entry_idx].0;
+                        routed_entries.push(entry.rhs.with_produced_expression(expr)?);
+                    }
+                    if localized.iter_orientations().next().is_none() {
+                        selector_free.get_or_insert_with(Vec::new);
+                        continue;
+                    }
+                    let localized = DirectResidueBranches::from_transient(
+                        &localized.map(|atom| atom * &fourddenoms),
+                    )?;
+                    let mut prepared_factors = Vec::with_capacity(factor_count);
+                    for (factor_idx, (&entry_idx, routed_entry)) in
+                        combo.iter().zip(routed_entries.iter()).enumerate()
+                    {
+                        let entry = per_factor_entries[factor_idx][entry_idx].0;
+                        let scope = DirectResidueBranches::numerator_scope();
+                        let (rhs, outer_parameters, rows) = localized.prepare_numerator(
+                            localizer.orientation,
+                            graph,
+                            routed_entry,
+                            scope.0,
+                        )?;
+                        let child_parameters = entry
+                            .args
+                            .iter()
+                            .cloned()
+                            .map(Atom::from)
+                            .collect::<Vec<_>>();
+                        let parameters = child_parameters
+                            .iter()
+                            .cloned()
+                            .chain(outer_parameters.iter().cloned())
+                            .collect::<Vec<_>>();
+                        let prepared = Arc::new(FnMapEntry {
+                            lhs: family.call_args(
+                                std::iter::once(scope.1.clone()).chain(parameters.iter().cloned()),
+                            ),
+                            rhs,
+                            args: parameters
+                                .iter()
+                                .cloned()
+                                .map(Indeterminate::try_from)
+                                .collect::<std::result::Result<Vec<_>, _>>()
+                                .map_err(|error| eyre::eyre!(error))?,
+                            tags: vec![scope.1],
+                            inlining: entry.inlining,
+                            is_alias: entry.is_alias,
+                        });
+                        prepared_factors.push((prepared, parameters, rows));
+                    }
+                    let prepared_resnum = if routed_resnum.is_scalar()
+                        && matches!(routed_resnum.expression().as_view(), AtomView::Num(_))
+                    {
+                        None
+                    } else {
+                        let resnum_scope = DirectResidueBranches::numerator_scope();
+                        let (resnum_rhs, resnum_parameters, resnum_rows) = localized
+                            .prepare_numerator(
+                                localizer.orientation,
+                                graph,
+                                &routed_resnum,
+                                resnum_scope.0,
+                            )?;
+                        let resnum_entry = Arc::new(FnMapEntry {
+                            lhs: family.call_args(
+                                std::iter::once(resnum_scope.1.clone())
+                                    .chain(resnum_parameters.iter().cloned()),
+                            ),
+                            rhs: resnum_rhs,
+                            args: resnum_parameters
+                                .iter()
+                                .cloned()
+                                .map(Indeterminate::try_from)
+                                .collect::<std::result::Result<Vec<_>, _>>()
+                                .map_err(|error| eyre::eyre!(error))?,
+                            tags: vec![resnum_scope.1],
+                            inlining: InliningPolicy::Always,
+                            is_alias: false,
+                        });
+                        Some((resnum_entry, resnum_parameters, resnum_rows))
+                    };
+                    for (row_index, (key, integrands)) in localized.iter_keys().enumerate() {
+                        let mut mapped_product = Atom::one();
+                        for (factor_idx, &entry_idx) in combo.iter().enumerate() {
+                            let (entry, _, weights) = &per_factor_entries[factor_idx][entry_idx];
+                            let (prepared, parameters, rows) = &prepared_factors[factor_idx];
+                            let (row_key, outer_arguments) = &rows[row_index];
+                            eyre::ensure!(*key == *row_key, "prepared outer residue order changed");
+                            let replacements = weights
+                                .iter()
+                                .map(|(call, weight)| {
+                                    let AtomView::Fun(call) = call.as_view() else {
+                                        unreachable!()
+                                    };
+                                    let arguments = call
+                                        .iter()
+                                        .skip(entry.tags.len())
+                                        .map(|argument| argument.to_owned())
+                                        .chain(outer_arguments.iter().cloned());
+                                    let call = prepared.lhs.replace_multiple(
+                                        parameters.iter().zip(arguments).map(
+                                            |(parameter, value)| {
+                                                Replacement::new(parameter.to_pattern(), value)
+                                            },
+                                        ),
+                                    );
+                                    Replacement::new(weight.to_pattern(), call)
+                                })
+                                .collect::<Vec<_>>();
+                            let mapped_carrier = key
+                                .map_numerator(
+                                    localizer.orientation,
+                                    graph,
+                                    &routed_carriers[factor_idx],
+                                )?
+                                .replace_multiple(replacements);
+                            mapped_product *= mapped_carrier;
+                        }
+                        let resnum_factor = match &prepared_resnum {
+                            Some((resnum_entry, resnum_parameters, resnum_rows)) => {
+                                let (resnum_row_key, resnum_args) = &resnum_rows[row_index];
+                                eyre::ensure!(
+                                    *key == *resnum_row_key,
+                                    "prepared cograph outer residue order changed"
+                                );
+                                resnum_entry.lhs.replace_multiple(
+                                    resnum_parameters.iter().zip(resnum_args.iter()).map(
+                                        |(parameter, value)| {
+                                            Replacement::new(parameter.to_pattern(), value.clone())
+                                        },
+                                    ),
+                                )
+                            }
+                            None => routed_resnum.expression().clone(),
+                        };
+                        let mapped = integrands
+                            .map(|atom| {
+                                self.marker.prefix(
+                                    &full_graph,
+                                    current.subgraph(),
+                                    &(atom
+                                        * &mapped_product
+                                        * &resnum_factor
+                                        * &sector.frozen_factor),
+                                )
+                            })
+                            .with_numerators(
+                                integrands
+                                    .numerators()
+                                    .iter()
+                                    .cloned()
+                                    .chain(
+                                        prepared_factors
+                                            .iter()
+                                            .map(|(prepared, _, _)| Arc::clone(prepared)),
+                                    )
+                                    .chain(
+                                        prepared_resnum
+                                            .as_ref()
+                                            .map(|(resnum_entry, _, _)| Arc::clone(resnum_entry)),
+                                    ),
+                            )?;
+                        selector_free.get_or_insert_with(Vec::new).push(mapped);
+                    }
+                    // Ensure `routed_carriers` is consumed without unused-mut warnings.
+                    routed_carriers.clear();
+                }
+                continue;
             }
             for entry in sector.coefficient.numerators() {
                 #[cfg(test)]
@@ -481,23 +756,29 @@ impl<'a> FinalIntegrandBuilder<'a> {
                     }
                     continue;
                 }
-                // Plan one product while retaining its two ordinary factors.
-                // The chosen occurrence-local route is replayed separately on
-                // the body and the small scalar carrier, never on expanded rows.
-                let source_numerator = entry.rhs.clone().multiply(resnum.clone())?;
+                // Plan one occurrence-local route for the child body, cograph
+                // numerator, and scalar carrier without fusing the two open-index
+                // tensor families into a single body.
                 let (mut factors, localized) = localizer
                     .projected_cff_from_soft_momentum_proposals(
                         graph,
                         current.subgraph(),
-                        &[source_numerator.expression().clone(), carrier],
+                        &[
+                            entry.rhs.expression().clone(),
+                            resnum.expression().clone(),
+                            carrier,
+                        ],
                         active_edges.iter().copied(),
                         CffGenerationContext::EmbeddedCffFactor,
                     )?;
                 let carrier = factors.pop().expect("routing retains the scalar carrier");
-                let numerator = source_numerator.with_produced_expression(
+                let routed_resnum = resnum.with_produced_expression(
                     factors
                         .pop()
-                        .expect("routing retains the ordinary numerator"),
+                        .expect("routing retains the cograph numerator"),
+                )?;
+                let routed_entry = entry.rhs.with_produced_expression(
+                    factors.pop().expect("routing retains the child numerator"),
                 )?;
                 // A selected cut can exclude every outer source row even
                 // when the child coefficient is nonzero. Its contribution
@@ -538,7 +819,7 @@ impl<'a> FinalIntegrandBuilder<'a> {
                 let (rhs, outer_parameters, rows) = localized.prepare_numerator(
                     localizer.orientation,
                     graph,
-                    &numerator,
+                    &routed_entry,
                     scope.0,
                 )?;
                 let child_parameters = entry
@@ -567,11 +848,42 @@ impl<'a> FinalIntegrandBuilder<'a> {
                     inlining: entry.inlining,
                     is_alias: entry.is_alias,
                 });
+                let prepared_resnum = if routed_resnum.is_scalar()
+                    && matches!(routed_resnum.expression().as_view(), AtomView::Num(_))
+                {
+                    None
+                } else {
+                    let resnum_scope = DirectResidueBranches::numerator_scope();
+                    let (resnum_rhs, resnum_parameters, resnum_rows) = localized
+                        .prepare_numerator(
+                            localizer.orientation,
+                            graph,
+                            &routed_resnum,
+                            resnum_scope.0,
+                        )?;
+                    let resnum_entry = Arc::new(FnMapEntry {
+                        lhs: family.call_args(
+                            std::iter::once(resnum_scope.1.clone())
+                                .chain(resnum_parameters.iter().cloned()),
+                        ),
+                        rhs: resnum_rhs,
+                        args: resnum_parameters
+                            .iter()
+                            .cloned()
+                            .map(Indeterminate::try_from)
+                            .collect::<std::result::Result<Vec<_>, _>>()
+                            .map_err(|error| eyre::eyre!(error))?,
+                        tags: vec![resnum_scope.1],
+                        inlining: InliningPolicy::Always,
+                        is_alias: false,
+                    });
+                    Some((resnum_entry, resnum_parameters, resnum_rows))
+                };
                 // A child's arguments can depend on the entire graph. Bind the
                 // cograph body, child body and carrier with this same outer key
                 // before summing anything; no selector is materialized here.
-                for ((key, integrands), (row_key, outer_arguments)) in
-                    localized.iter_keys().zip(rows)
+                for (row_index, ((key, integrands), (row_key, outer_arguments))) in
+                    localized.iter_keys().zip(rows).enumerate()
                 {
                     eyre::ensure!(*key == row_key, "prepared outer residue order changed");
                     #[cfg(test)]
@@ -602,12 +914,32 @@ impl<'a> FinalIntegrandBuilder<'a> {
                     let mapped_carrier = key
                         .map_numerator(localizer.orientation, graph, &carrier)?
                         .replace_multiple(replacements);
+                    let (resnum_factor, resnum_outer_arguments) = match &prepared_resnum {
+                        Some((resnum_entry, resnum_parameters, resnum_rows)) => {
+                            let (resnum_row_key, resnum_args) = &resnum_rows[row_index];
+                            eyre::ensure!(
+                                *key == *resnum_row_key,
+                                "prepared cograph outer residue order changed"
+                            );
+                            let call = resnum_entry.lhs.replace_multiple(
+                                resnum_parameters.iter().zip(resnum_args.iter()).map(
+                                    |(parameter, value)| {
+                                        Replacement::new(parameter.to_pattern(), value.clone())
+                                    },
+                                ),
+                            );
+                            (call, resnum_args.clone())
+                        }
+                        None => (routed_resnum.expression().clone(), Vec::new()),
+                    };
+                    #[cfg(not(test))]
+                    let _ = resnum_outer_arguments;
                     let mapped = integrands
                         .map(|atom| {
                             self.marker.prefix(
                                 &full_graph,
                                 current.subgraph(),
-                                &(atom * &mapped_carrier * &sector.frozen_factor),
+                                &(atom * &mapped_carrier * &resnum_factor * &sector.frozen_factor),
                             )
                         })
                         .with_numerators(
@@ -615,7 +947,12 @@ impl<'a> FinalIntegrandBuilder<'a> {
                                 .numerators()
                                 .iter()
                                 .cloned()
-                                .chain([Arc::clone(&prepared)]),
+                                .chain(std::iter::once(Arc::clone(&prepared)))
+                                .chain(
+                                    prepared_resnum
+                                        .as_ref()
+                                        .map(|(resnum_entry, _, _)| Arc::clone(resnum_entry)),
+                                ),
                         )?;
                     #[cfg(test)]
                     if let Some(certificate) = self.assembly_certificate {
@@ -631,13 +968,19 @@ impl<'a> FinalIntegrandBuilder<'a> {
                                         sector: sector_ordinal,
                                         child: Arc::clone(entry),
                                         prepared: Arc::clone(&prepared),
-                                        routed_numerator: numerator.clone(),
+                                        prepared_resnum: prepared_resnum
+                                            .as_ref()
+                                            .map(|(resnum_entry, _, _)| Arc::clone(resnum_entry)),
+                                        routed_entry: routed_entry.clone(),
+                                        routed_resnum: routed_resnum.clone(),
                                         routed_carrier: carrier.clone(),
                                         call_weights: weights.clone(),
                                         prepared_calls: prepared_calls.expect(
                                             "an enabled certificate retains actual prepared calls",
                                         ),
                                         outer_arguments,
+                                        resnum_outer_arguments,
+                                        resnum_factor,
                                         frozen_factor: sector.frozen_factor.clone(),
                                         outer: integrands.clone(),
                                         mapped_carrier,
@@ -1456,10 +1799,10 @@ mod tests {
             ..Default::default()
         };
         let builder = FinalIntegrandBuilder::new(localizer, &settings);
-        let local = Projected4dCts::new(vec![Projected4dSector {
-            coefficient: Integrands::from_iter([(CutCFFIndex::new_all_none(), Atom::Zero)]),
-            frozen_factor: Atom::var(GS.numerator_sampling_scale),
-        }]);
+        let local = Projected4dCts::new(vec![Projected4dSector::single(
+            Integrands::from_iter([(CutCFFIndex::new_all_none(), Atom::Zero)]),
+            Atom::var(GS.numerator_sampling_scale),
+        )]);
         let finalized =
             builder.build_projected(&mut graph, &current, &local, &IntegratedCts::root())?;
         assert_eq!(

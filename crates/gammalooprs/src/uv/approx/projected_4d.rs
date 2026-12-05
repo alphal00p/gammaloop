@@ -31,7 +31,7 @@ use crate::{
         approx::{
             direct_3d::DirectResidueBranches,
             local_3d::Localizer,
-            local_4d::{CanonicalUvSector, FourDSector, Local4dCts},
+            local_4d::{CanonicalUvSector, FourDSector, Full4dCts, Local4dCts},
         },
     },
 };
@@ -45,8 +45,47 @@ pub(crate) struct Projected4dCts(Vec<Projected4dSector>);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Projected4dSector {
     pub(crate) coefficient: Integrands,
+    /// Additional independent factors multiplied with `coefficient` during final
+    /// assembly (non-empty for factored disjoint wood products so each connected
+    /// UV component keeps its own open tensor interface and residue rows).
+    pub(crate) extra_factors: Vec<Integrands>,
     /// Completed-loop localizers are multiplied after outer numerator mapping.
     pub(crate) frozen_factor: Atom,
+}
+
+impl Projected4dSector {
+    pub(crate) fn single(coefficient: Integrands, frozen_factor: Atom) -> Self {
+        Self {
+            coefficient,
+            extra_factors: Vec::new(),
+            frozen_factor,
+        }
+    }
+
+    pub(crate) fn from_factors(mut factors: Vec<Integrands>, frozen_factor: Atom) -> Result<Self> {
+        if factors.is_empty() {
+            return Err(eyre!("projected sector requires at least one factor"));
+        }
+        let coefficient = factors.remove(0);
+        Ok(Self {
+            coefficient,
+            extra_factors: factors,
+            frozen_factor,
+        })
+    }
+
+    pub(crate) fn factors(&self) -> impl Iterator<Item = &Integrands> {
+        std::iter::once(&self.coefficient).chain(&self.extra_factors)
+    }
+
+    pub(crate) fn factor_count(&self) -> usize {
+        1 + self.extra_factors.len()
+    }
+
+    pub(crate) fn is_zero(&self) -> bool {
+        self.factors()
+            .any(|factor| factor.iter().all(|(_, atom)| atom.is_zero()))
+    }
 }
 
 impl Projected4dCts {
@@ -60,14 +99,22 @@ impl Projected4dCts {
 
     #[cfg(test)]
     pub(crate) fn map<F: FnMut(&Atom) -> Result<Atom>>(&self, mut f: F) -> Result<Self> {
+        let mut map_factor = |factor: &Integrands| -> Result<Integrands> {
+            factor.fallible_map(&mut f)?.map_numerators(|tensor| {
+                Ok(tensor.with_produced_expression(f(tensor.expression())?)?)
+            })
+        };
         Ok(Self(
             self.0
                 .iter()
                 .map(|sector| {
                     Ok(Projected4dSector {
-                        coefficient: sector.coefficient.fallible_map(&mut f)?.map_numerators(
-                            |tensor| Ok(tensor.with_produced_expression(f(tensor.expression())?)?),
-                        )?,
+                        coefficient: map_factor(&sector.coefficient)?,
+                        extra_factors: sector
+                            .extra_factors
+                            .iter()
+                            .map(&mut map_factor)
+                            .collect::<Result<Vec<_>>>()?,
                         frozen_factor: sector.frozen_factor.clone(),
                     })
                 })
@@ -85,6 +132,7 @@ impl Neg for Projected4dCts {
                 .into_iter()
                 .map(|sector| Projected4dSector {
                     coefficient: -sector.coefficient,
+                    extra_factors: sector.extra_factors,
                     frozen_factor: sector.frozen_factor,
                 })
                 .collect(),
@@ -645,10 +693,10 @@ impl Projected4dApproximation<'_> {
             // only completed recursive factors. Grouping can cancel nonzero
             // sectors with identical bindings. The local contribution is then
             // a typed zero, which needs no child or production energy map.
-            return Ok(Projected4dCts::new(vec![Projected4dSector {
-                coefficient: Integrands::from_iter([(CutCFFIndex::new_all_none(), Atom::Zero)]),
-                frozen_factor: Atom::one(),
-            }]));
+            return Ok(Projected4dCts::new(vec![Projected4dSector::single(
+                Integrands::from_iter([(CutCFFIndex::new_all_none(), Atom::Zero)]),
+                Atom::one(),
+            )]));
         }
         if self.localizer.orientation.orientation_ids()?.is_empty() {
             return Err(eyre!(
@@ -678,10 +726,7 @@ impl Projected4dApproximation<'_> {
                 .localizer
                 .project_factorized_taylor_sector(self.graph, &sector, context)?;
 
-            active_sectors.push(Projected4dSector {
-                coefficient: active,
-                frozen_factor: frozen_localizer,
-            });
+            active_sectors.push(Projected4dSector::single(active, frozen_localizer));
         }
 
         let (cff_hits, cff_misses, cff_evictions, retained_cff_bytes) =
@@ -712,6 +757,185 @@ impl Projected4dApproximation<'_> {
             row_cache_ms = context.numerator_rows.cache_time.as_secs_f64() * 1000.0,
             row_cache_work_ms = (context.numerator_rows.cache_time - row_cache_before).as_secs_f64() * 1000.0,
             "Completed local four-dimensional UV projection"
+        );
+        Ok(Projected4dCts::new(active_sectors))
+    }
+
+    /// Project a disjoint wood product component-by-component without eagerly
+    /// multiplying the connected components' 4D tensors or taking the Cartesian
+    /// product of their residue rows. Each surviving product sector retains one
+    /// independent `Integrands` factor per connected component (either projected
+    /// local or completed recursive).
+    pub(crate) fn project_disjoint_full_products(
+        &mut self,
+        components: &[(&Full4dCts, Option<&Projected4dCts>)],
+        context: &mut Local4dProjectionContext,
+    ) -> Result<Projected4dCts> {
+        let projection_started = Instant::now();
+        if !self.settings.local_uv_cts_from_expanded_4d_integrands {
+            return Err(eyre!(
+                "the typed local-4D child projection is reserved for local counterterms requested from expanded 4D integrands"
+            ));
+        }
+        if !self.localizer.orientation.explicit_orientation_sum_only {
+            return Err(eyre!(
+                "factorized local-4D-derived UV counterterms currently require `explicit_orientation_sum_only = true`; source-local child residues cannot be broadcast into ordinary orientation-local sectors"
+            ));
+        }
+
+        let family_symbol = symbol!("gammalooprs::uv::numerator_family");
+        let mut products: Vec<(Vec<Integrands>, Atom, bool)> =
+            vec![(Vec::new(), Atom::one(), false)];
+
+        for &(full, cached_projected) in components {
+            let mut component_options: Vec<(Projected4dSector, bool)> = Vec::new();
+
+            if !full.active_sectors().is_empty() {
+                if let Some(projected) = cached_projected {
+                    for sector in projected.sectors() {
+                        if !sector.is_zero() {
+                            component_options.push((sector.clone(), true));
+                        }
+                    }
+                } else {
+                    // Group active sectors by identical integration bindings.
+                    let mut grouped: Vec<FourDSector> = Vec::new();
+                    let mut indices = std::collections::HashMap::<_, usize>::new();
+                    for sector in full.active_sectors() {
+                        let key = (&sector.active_components, sector.frozen_lmbs());
+                        if let Some(index) = indices.get(&key).copied() {
+                            grouped[index].atom = grouped[index].atom.try_add(&sector.atom)?;
+                        } else {
+                            indices.insert(key, grouped.len());
+                            grouped.push(sector.clone());
+                        }
+                    }
+                    grouped.retain(|sector| !sector.atom.is_zero());
+                    if !grouped.is_empty()
+                        && self.localizer.orientation.orientation_ids()?.is_empty()
+                    {
+                        return Err(eyre!(
+                            "orientation pattern selects no production energy maps"
+                        ));
+                    }
+                    for sector in grouped {
+                        let sector = context.canonical_projection(sector, self.graph)?;
+                        let frozen_localizer =
+                            sector.frozen_lmbs.iter().fold(Atom::one(), |product, lmb| {
+                                product * GS.localizing_integrand(lmb)
+                            });
+                        let active = self
+                            .localizer
+                            .project_factorized_taylor_sector(self.graph, &sector, context)?;
+                        let projected_sector = Projected4dSector::single(active, frozen_localizer);
+                        if !projected_sector.is_zero() {
+                            component_options.push((projected_sector, true));
+                        }
+                    }
+                }
+            }
+
+            // Group recursive completion sectors by identical frozen LMBs.
+            let mut completed_groups: Vec<(
+                Vec<crate::graph::LoopMomentumBasis>,
+                idenso::tensor::SymbolicTensor<spenso::structure::IndexedStructure>,
+            )> = Vec::new();
+            let mut completed_indices = std::collections::HashMap::<_, usize>::new();
+            for sector in full.recursive_completion_sectors() {
+                if !sector.active_components.is_empty() {
+                    return Err(eyre!(
+                        "recursive completion sector unexpectedly retained active components"
+                    ));
+                }
+                let frozen_lmbs = sector.frozen_lmbs();
+                if let Some(index) = completed_indices.get(frozen_lmbs).copied() {
+                    completed_groups[index].1 = completed_groups[index].1.try_add(&sector.atom)?;
+                } else {
+                    completed_indices.insert(frozen_lmbs.to_vec(), completed_groups.len());
+                    completed_groups.push((frozen_lmbs.to_vec(), sector.atom.clone()));
+                }
+            }
+            for (frozen_lmbs, atom) in completed_groups {
+                if atom.is_zero() {
+                    continue;
+                }
+                let physical_atom = atom
+                    .expression()
+                    .replace(GS.integrated_loop_scale)
+                    .with(Atom::one());
+                let atom = atom.with_algebra_result(physical_atom)?;
+                if atom.is_zero() {
+                    continue;
+                }
+                if atom.expression().contains_symbol(GS.den) {
+                    return Err(eyre!(
+                        "recursive completion sector unexpectedly retained active 4D denominators"
+                    ));
+                }
+                let scope = DirectResidueBranches::numerator_scope().1;
+                let lhs = family_symbol.call_args([scope.clone()]);
+                let entry = Arc::new(FnMapEntry {
+                    lhs: lhs.clone(),
+                    rhs: atom,
+                    args: Vec::new(),
+                    tags: vec![scope],
+                    inlining: symbolica::evaluate::InliningPolicy::Always,
+                    is_alias: false,
+                });
+                let coefficient = Integrands::from_iter([(CutCFFIndex::new_all_none(), lhs)])
+                    .with_numerators(vec![entry])?;
+                let frozen_localizer = frozen_lmbs.iter().fold(Atom::one(), |product, lmb| {
+                    product * GS.localizing_integrand(lmb)
+                });
+                component_options.push((
+                    Projected4dSector::single(coefficient, frozen_localizer),
+                    false,
+                ));
+            }
+
+            products = products
+                .into_iter()
+                .flat_map(|(left_factors, left_frozen, left_active)| {
+                    component_options.iter().map(move |(right, right_active)| {
+                        let mut factors = left_factors.clone();
+                        factors.extend(right.factors().cloned());
+                        (
+                            factors,
+                            &left_frozen * &right.frozen_factor,
+                            left_active || *right_active,
+                        )
+                    })
+                })
+                .collect();
+        }
+
+        let active_sectors = products
+            .into_iter()
+            .filter(|(factors, _, is_active)| *is_active && !factors.is_empty())
+            .map(|(factors, frozen_factor, _)| {
+                Projected4dSector::from_factors(factors, frozen_factor)
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        if active_sectors.is_empty() {
+            return Ok(Projected4dCts::new(vec![Projected4dSector::single(
+                Integrands::from_iter([(CutCFFIndex::new_all_none(), Atom::Zero)]),
+                Atom::one(),
+            )]));
+        }
+        if self.localizer.orientation.orientation_ids()?.is_empty() {
+            return Err(eyre!(
+                "orientation pattern selects no production energy maps"
+            ));
+        }
+
+        debug_tags!(#generation, #uv, #local, #four_d, #profile;
+            stage = "disjoint_local_projection_total",
+            graph = %self.graph.name,
+            components = components.len(),
+            active_sectors = active_sectors.len(),
+            elapsed_ms = projection_started.elapsed().as_secs_f64() * 1000.0,
+            "Completed factored disjoint local four-dimensional UV projection"
         );
         Ok(Projected4dCts::new(active_sectors))
     }
@@ -953,6 +1177,74 @@ mod tests {
                 .assert_physical_family(&mut graph, local, components)
                 .map_err(|error| eyre!("{} {family}: {error:#}", graph.name))?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn disjoint_os_quark_factored_product_preserves_independent_component_interfaces() -> Result<()>
+    {
+        test_initialise()?;
+        let (mut graph, left, right, root) = on_shell_forest_tests::disjoint_quark_fixture()?;
+        let settings = UVgenerationSettings {
+            generate_integrated: false,
+            local_uv_cts_from_expanded_4d_integrands: true,
+            ..Default::default()
+        };
+        let (left_full, right_full, multiplied) = {
+            let ctx = UVCtx::new(&graph, &graph.model, &settings);
+            let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
+            let left_local = uv_limit(&seed, &ctx, &left, &root, &left, &root)?;
+            let right_local = uv_limit(&seed, &ctx, &right, &root, &right, &root)?;
+            let left_full = Full4dCts::from_factorized_local(&left_local);
+            let right_full = Full4dCts::from_factorized_local(&right_local);
+            let multiplied =
+                Local4dCts::from_full_product([left_full.clone(), right_full.clone()])?;
+            (left_full, right_full, multiplied)
+        };
+        let cutset = CutSet::empty(graph.n_hedges());
+        let pattern = OrientationPattern::default();
+        let options = graph.denominator_only_cff_3d_expression_options();
+        use crate::graph::feynman_graph::FeynmanGraph;
+        let canonization = graph.get_esurface_canonization(&graph.loop_momentum_basis);
+        let production =
+            graph.generate_3d_expression_for_integrand(&[], &canonization, &options, None)?;
+        let localizer = Localizer::new(
+            &cutset,
+            OrientationProjection::exact_expression(&production, &options, &pattern, true),
+        );
+        let mut context = Local4dProjectionContext::default();
+        let factored = Projected4dApproximation::new(localizer, &mut graph, &settings)
+            .project_disjoint_full_products(
+                &[(&left_full, None), (&right_full, None)],
+                &mut context,
+            )?;
+        let unfactored = Projected4dApproximation::new(localizer, &mut graph, &settings)
+            .project_local_4d(&multiplied, &mut context)?;
+
+        assert!(!factored.sectors().is_empty());
+        assert!(
+            factored
+                .sectors()
+                .iter()
+                .all(|sector| sector.factor_count() == 2),
+            "disjoint two-component product must retain two independent factors per sector"
+        );
+        let max_slots = |projected: &Projected4dCts| {
+            projected
+                .sectors()
+                .iter()
+                .flat_map(|sector| sector.factors())
+                .flat_map(|factor| factor.numerators())
+                .map(|entry| entry.rhs.structure().logical_slots().len())
+                .max()
+                .unwrap_or(0)
+        };
+        let factored_max_slots = max_slots(&factored);
+        let unfactored_max_slots = max_slots(&unfactored);
+        assert!(
+            factored_max_slots > 0 && factored_max_slots < unfactored_max_slots,
+            "expected factored component interfaces ({factored_max_slots} slots) to stay strictly smaller than the multiplied product ({unfactored_max_slots} slots)"
+        );
         Ok(())
     }
 

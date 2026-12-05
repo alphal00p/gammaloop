@@ -326,6 +326,8 @@ impl AmplitudeGraphTerm {
         );
         let mut original_integrand = BTreeMap::new();
         let mut fermi_surfaces = Vec::new();
+        let mut family_cache =
+            crate::integrands::process::evaluators::PreparedNumeratorFamilyCache::default();
         for (representation, source) in &graph.derived_data.representations {
             let representation_started = std::time::Instant::now();
             let (ids, directions) = &orientation_catalogues[representation];
@@ -386,16 +388,18 @@ impl AmplitudeGraphTerm {
                     }
                 }
             }
-            let (evaluator, mut evaluator_timings) = EvaluatorStack::from_integrand_with_timings(
-                &bulk_integrand,
-                &graph.graph.param_builder,
-                source.all_mighty_integrand.numerators(),
-                *representation,
-                (!settings.generation.requires_complete_orientation_sum())
-                    .then_some((directions.as_slice().as_ref(), ids.as_slice())),
-                None,
-                &settings.generation.evaluator,
-            )?;
+            let (evaluator, mut evaluator_timings) =
+                EvaluatorStack::from_integrand_with_timings_and_cache(
+                    &bulk_integrand,
+                    &graph.graph.param_builder,
+                    source.all_mighty_integrand.numerators(),
+                    *representation,
+                    (!settings.generation.requires_complete_orientation_sum())
+                        .then_some((directions.as_slice().as_ref(), ids.as_slice())),
+                    None,
+                    &settings.generation.evaluator,
+                    Some(&mut family_cache),
+                )?;
             evaluator_timings += fermi_timings;
             stats.record_evaluator_build(
                 *representation,

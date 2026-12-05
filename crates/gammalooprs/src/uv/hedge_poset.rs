@@ -1132,11 +1132,37 @@ impl Forests {
             // Taylor coefficient is kept factorized and final assembly later
             // attaches its untouched outer CFF. It never enters any of the
             // `Direct3dApproximation` replay operations below.
-            let local_4d = self.compute_store.require(operation)?.local_4d(operation)?;
-            Local3DCts::Projected4d(
-                Projected4dApproximation::new(localizer, graph, settings)
-                    .project_local_4d(local_4d, projection_context)?,
-            )
+            if self.graph.is_disjoint_union(node) {
+                let components = self.disconnected_component_nodes(node)?;
+                let mut component_inputs = Vec::with_capacity(components.len());
+                for component in components {
+                    let component_operation = &self.graph[component];
+                    let full = self.recursion_input_4d(component).wrap_err_with(|| {
+                        format!("while loading 4D component {component_operation} for {operation}")
+                    })?;
+                    let cached = self
+                        .compute_store
+                        .require(component_operation)?
+                        .cut(component_operation, cutset)
+                        .ok()
+                        .and_then(|cut| cut.local_3d.projected().ok());
+                    component_inputs.push((full, cached));
+                }
+                let borrowed = component_inputs
+                    .iter()
+                    .map(|(full, cached)| (full, *cached))
+                    .collect::<Vec<_>>();
+                Local3DCts::Projected4d(
+                    Projected4dApproximation::new(localizer, graph, settings)
+                        .project_disjoint_full_products(&borrowed, projection_context)?,
+                )
+            } else {
+                let local_4d = self.compute_store.require(operation)?.local_4d(operation)?;
+                Local3DCts::Projected4d(
+                    Projected4dApproximation::new(localizer, graph, settings)
+                        .project_local_4d(local_4d, projection_context)?,
+                )
+            }
         } else if self.graph.is_disjoint_union(node) {
             // Both direct variants replay the Taylor operators on the complete
             // post-energy-integration CFF. `explicit_orientation_sum_only`
