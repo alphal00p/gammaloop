@@ -3113,21 +3113,51 @@ impl RustRedPMemoryBound {
 /// hook between in-process chunks is mimalloc's `mi_collect(true)` (RustRed's
 /// default, glibc's `malloc_trim`, does not reach mimalloc's heap), so that
 /// a stopped chunk's free memory goes back before the next chunk measures
-/// its room. Registered once, by the first bounded request; process-wide.
+/// its room. Registered once, by the first bounded request; process-wide;
+/// never over a hook registered with [`register_memory_release_hook`].
 fn register_release_hook() {
     #[cfg(all(feature = "mimalloc", not(feature = "external-global-allocator")))]
-    {
-        unsafe extern "C" {
-            fn mi_collect(force: bool);
-        }
-        fn collect() {
-            // SAFETY: mimalloc's documented entry point, linked through the
-            // `mimalloc` dependency of the global allocator.
-            unsafe { mi_collect(true) }
-        }
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| rustred::propagator::chunking::set_release_hook(Some(collect)));
+    RELEASE_HOOK_SET
+        .call_once(|| rustred::propagator::chunking::set_release_hook(Some(mimalloc_collect)));
+}
+
+/// Whether the release hook of the bounded requests was set, by vakint's
+/// own choice ([`register_release_hook`]) or by the caller's
+/// ([`register_memory_release_hook`]).
+static RELEASE_HOOK_SET: std::sync::Once = std::sync::Once::new();
+
+/// mimalloc's `mi_collect(true)`: every heap's free memory back to the
+/// system.
+#[cfg(feature = "mimalloc")]
+fn mimalloc_collect() {
+    unsafe extern "C" {
+        fn mi_collect(force: bool);
     }
+    // SAFETY: mimalloc's documented entry point, linked through the
+    // `mimalloc` dependency.
+    unsafe { mi_collect(true) }
+}
+
+/// BOUND: registers `hook` as the function that returns free memory to the
+/// system between the in-process chunks of a bounded request
+/// ([`RustRedPMemoryBound`]), process-wide, in place of vakint's own choice
+/// (the last registration wins). A binary built with
+/// `external-global-allocator` calls it (or [`register_mimalloc_release_hook`])
+/// before its first bounded request: vakint registers none there, and
+/// RustRed's default, glibc's `malloc_trim(0)`, does not reach another
+/// allocator's heap.
+pub fn register_memory_release_hook(hook: fn()) {
+    RELEASE_HOOK_SET.call_once(|| {});
+    rustred::propagator::chunking::set_release_hook(Some(hook));
+}
+
+/// [`register_memory_release_hook`] with mimalloc's `mi_collect(true)`, for
+/// a binary built with `external-global-allocator` whose global allocator is
+/// or wraps vakint's mimalloc (e.g.
+/// `vakint::alloc_account::Counting<vakint::mimalloc::MiMalloc>`).
+#[cfg(feature = "mimalloc")]
+pub fn register_mimalloc_release_hook() {
+    register_memory_release_hook(mimalloc_collect);
 }
 
 /// The derived text of the public fields (`isolate` and the test hook only when set).

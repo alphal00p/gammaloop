@@ -200,8 +200,21 @@ pub(super) fn reduce_request(
     request: PReductionRequest<'_>,
 ) -> Result<PReduction, PError> {
     match options.chunking {
-        Some(chunking) => library.reduce_chunked(request, chunking),
+        Some(chunking) => library
+            .reduce_chunked(request, chunking)
+            .inspect(|_| count_bounded_call()),
         None => library.reduce(request),
+    }
+}
+
+/// BOUND census: one bounded call of vakint's own that returned, and its
+/// split results, from RustRed's report of the call just made on this thread
+/// (`route:vakint_p_bounded_call`, `route:vakint_p_bounded_split`).
+pub(super) fn count_bounded_call() {
+    use crate::p_integral::route_census::{Site, route, route_n};
+    route(Site::BoundedCall);
+    if let Some(report) = rustred::propagator::chunking::last_report() {
+        route_n(Site::BoundedSplit, report.split.len() as u64);
     }
 }
 
@@ -2878,7 +2891,8 @@ pub(crate) fn reduce_folded_channels(
                 match reducer.options.chunking {
                     Some(chunking) => handle
                         .library
-                        .reduce_channels_chunked(channels, template, false, chunking),
+                        .reduce_channels_chunked(channels, template, false, chunking)
+                        .inspect(|_| count_bounded_call()),
                     None => handle.library.reduce_channels(channels, template),
                 }
                 .map_err(|error| reduction_error(error, &integrals))?

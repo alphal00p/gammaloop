@@ -1396,18 +1396,34 @@ pub(super) fn with_lowering_probe<R>(probe: Box<dyn FnMut()>, f: impl FnOnce() -
 /// ε expansion): deferred to the bucket jobs, so none of them may be counted
 /// INSIDE a capture call (H6, H8a). Classification: lane-sink r7
 /// ACCOUNTING.md (beta `sink_accounting.rs`). Immediate evaluations outside
-/// the capture calls (children Δ) run them as without a request.
+/// the capture calls (children Δ) run them as without a request. Stage d)
+/// also holds vakint's pooled reduction (route (A) in process, route (B)'s
+/// round 2, the zero-sector drop) and the calls under its memory bound
+/// (BOUND), all counted inside `vakint::p_integral::stages::reduce` /
+/// `reduce_pool` only. `route:vakint_finalize_joint` is vakint's key for the
+/// joint finalisation since lane vsr-d (before it,
+/// `fallback:vakint_finalize_joint_expansion`, no longer counted).
 pub const DEFERRED_SITES: &[&str] = &[
     "fallback:vakint_rustred_outside_certified",
     "route:vakint_channel_replay",
     "route:vakint_channel_replay_off_strict",
     "route:vakint_channel_resumed",
-    "fallback:vakint_finalize_joint_expansion",
+    "route:vakint_finalize_joint",
     "route:vakint_finalize_factored",
     "fallback:vakint_series_generic",
     "fallback:vakint_vacuum_alias_lacks_data",
     "fallback:vakint_master_transport_skipped",
     "fallback:vakint_constant_definition_legacy",
+    "fallback:vakint_p_pool_joint",
+    "route:vakint_p_pool",
+    "route:vakint_p_pool_single",
+    "route:vakint_p_pool_one_by_one",
+    "route:vakint_p_batch",
+    "route:vakint_p_batch_single",
+    "route:vakint_p_batch_one_by_one",
+    "route:vakint_p_zero_sector_dropped",
+    "route:vakint_p_bounded_call",
+    "route:vakint_p_bounded_split",
 ];
 
 /// The deferred sites counted between two `route_census::snapshot()`s.

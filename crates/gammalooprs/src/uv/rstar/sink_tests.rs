@@ -1007,6 +1007,27 @@ fn deferred_sites_inside_a_capture_call_are_refused() -> Result<()> {
     )
 }
 
+/// Every deferred site is a key of vakint's census (`route_census::SITES`),
+/// and the pooled stage d) keys and BOUND's keys are deferred.
+#[test]
+fn deferred_sites_are_vakint_census_keys() {
+    let keys: std::collections::BTreeSet<&str> = vakint::p_integral::route_census::SITES
+        .iter()
+        .map(|(key, _)| *key)
+        .collect();
+    for key in sink::DEFERRED_SITES {
+        assert!(keys.contains(key), "{key} is no vakint census key");
+    }
+    for key in keys.iter().filter(|key| {
+        key.contains("vakint_p_pool")
+            || key.contains("vakint_p_batch")
+            || key.contains("vakint_p_bounded")
+            || key.contains("vakint_p_zero_sector")
+    }) {
+        assert!(sink::DEFERRED_SITES.contains(key), "{key} is not deferred");
+    }
+}
+
 // ---------------------------------------------------------------- review 8 finding 6
 
 /// Review 8 finding 6 (`reviews/astra-impl-5-probes/merge/probe.rs`): a

@@ -114,14 +114,20 @@ impl SnapshotPublisher {
     }
 
     pub(super) fn spawn(
-        mut write: impl FnMut(&serde_json::Value, &AtomicBool) -> io::Result<()> + Send + 'static,
+        write: impl FnMut(&serde_json::Value, &AtomicBool) -> io::Result<()> + Send + 'static,
     ) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
         shared.active.store(true, Ordering::Release);
         let worker = Arc::clone(&shared);
+        let share = super::runtime::count_share();
         thread::Builder::new()
             .name("vakint-monitor-publisher".into())
             .spawn(move || {
+                // This thread's share of a monitor count (the publisher of a
+                // monitor's worker): declared first, so dropped after the
+                // writer and the queue, when the thread's work has ended.
+                let _count = share;
+                let (worker, mut write) = (worker, write);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     loop {
                         let document = {
