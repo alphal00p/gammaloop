@@ -32,6 +32,7 @@ use std::sync::Arc;
 use rustred::algebra::{Coefficient, CoefficientContext, ExactAlgebraLimits};
 use rustred::family::IntegralKey;
 use rustred::propagator::PresentationId;
+use rustred::propagator::chunking::PChunking;
 use rustred::propagator::error::PError;
 use rustred::propagator::library::{PBasis, PReduction, PReductionRequest, PUncoveredPolicy};
 use rustred::propagator::presentation::{AffineSlotForm, Presentation};
@@ -96,8 +97,8 @@ pub(crate) fn has_p_data(vakint: &Vakint, loops: usize) -> bool {
 /// the settings (default `modular_polynomial`, the `Z_p(d)` replay, the
 /// fastest up to four loops), the arithmetic of five-loop requests
 /// ([`super::five_loop_ordered_weight_arithmetic`]: `modular_sampled` under
-/// the default selection), the Ordered scheduler on `n_cores` threads and the
-/// native reduction limits.
+/// the default selection), the Ordered scheduler on `n_cores` threads, the
+/// native reduction limits and the memory bound of the settings.
 pub(super) struct PRequestOptions {
     pub arithmetic: OrderedWeightArithmetic,
     pub five_loop_arithmetic: OrderedWeightArithmetic,
@@ -107,6 +108,10 @@ pub(super) struct PRequestOptions {
     pub uncovered: PUncoveredPolicy,
     /// The master mode of the settings' RustRed backend (request dumps).
     pub master_mode: Option<RustRedMasterMode>,
+    /// BOUND: RustRed's chunked call with this setting for every request
+    /// ([`crate::RustRedPSweepSettings::memory_bound`]); `None`: the plain
+    /// calls of before the field (RustRed's own default applies).
+    pub chunking: Option<PChunking>,
 }
 
 impl PRequestOptions {
@@ -134,6 +139,69 @@ pub(super) fn request_options(settings: &VakintSettings) -> PRequestOptions {
         limits: settings.rustred_application_options.reduction_limits,
         uncovered: uncovered_policy(settings.rustred_p_uncovered, master_mode),
         master_mode,
+        chunking: settings
+            .rustred_p_sweep
+            .memory_bound
+            .as_ref()
+            .map(crate::RustRedPMemoryBound::chunking),
+    }
+}
+
+/// BOUND: what vakint refuses before any plan or request of `settings` on
+/// `library`, so that it forks only when its settings ask for it and nothing
+/// else works beside a forked chunk: a memory bound with isolation under
+/// vakint's own request concurrency above one (whether or not a concurrent
+/// plan would be taken; [`RustRedEvaluationError::PBoundIsolationRefused`])
+/// or while a vakint monitor runs
+/// ([`RustRedEvaluationError::PBoundIsolationUnderMonitor`]); a RustRed
+/// chunking of the library in force without a memory bound
+/// ([`RustRedEvaluationError::PChunkingWithoutBound`]).
+pub(crate) fn check_bound(
+    settings: &VakintSettings,
+    library: &rustred::propagator::library::PLibrary,
+) -> Result<(), RustRedEvaluationError> {
+    match &settings.rustred_p_sweep.memory_bound {
+        Some(bound) if bound.isolate => {
+            let in_flight = settings.p_request_concurrency.max_in_flight;
+            if in_flight > 1 {
+                return Err(RustRedEvaluationError::PBoundIsolationRefused {
+                    max_in_flight: in_flight,
+                });
+            }
+            if super::monitor::monitors_active() {
+                return Err(RustRedEvaluationError::PBoundIsolationUnderMonitor);
+            }
+        }
+        Some(_) => {}
+        None => {
+            if library.chunking().is_some() {
+                return Err(RustRedEvaluationError::PChunkingWithoutBound);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`request_options`] of a reduction that sends requests on `library`,
+/// after [`check_bound`].
+pub(super) fn checked_request_options(
+    settings: &VakintSettings,
+    library: &rustred::propagator::library::PLibrary,
+) -> Result<PRequestOptions, RustRedEvaluationError> {
+    check_bound(settings, library)?;
+    Ok(request_options(settings))
+}
+
+/// BOUND: `library.reduce` of `request`, or RustRed's chunked call with the
+/// settings' bound ([`PRequestOptions::chunking`]).
+pub(super) fn reduce_request(
+    library: &rustred::propagator::library::PLibrary,
+    options: &PRequestOptions,
+    request: PReductionRequest<'_>,
+) -> Result<PReduction, PError> {
+    match options.chunking {
+        Some(chunking) => library.reduce_chunked(request, chunking),
+        None => library.reduce(request),
     }
 }
 
@@ -383,6 +451,10 @@ pub(super) fn reduction_error(
             error: Box::new(error),
             integrals: named_integrals(integrals),
         },
+        PError::ChunkOverBound(_) => RustRedEvaluationError::PChunkOverBound {
+            error: Box::new(error),
+            integrals: named_integrals(integrals),
+        },
         PError::Uncovered { .. } | PError::MissingOwner { .. } => {
             RustRedEvaluationError::Reduction {
                 detail: format!(
@@ -432,7 +504,11 @@ pub(super) fn reduce_one(
             sent.push(request_input_digest(&inputs));
         }
     });
-    let result = library.reduce(p_reduction_request(options, loops, inputs, step_cache));
+    let result = reduce_request(
+        library,
+        options,
+        p_reduction_request(options, loops, inputs, step_cache),
+    );
     if let Ok(reduction) = &result {
         super::p_relations::count_table_steps(reduction.statistics.work.rule_applications() as u64);
     }
@@ -462,7 +538,7 @@ pub(super) fn reduce_one(
 
 /// Keys of `reduction` outside the certified sets of their boxed nodes: a
 /// fallback site per key ([`crate::p_integral::route_census`]).
-fn note_outside_certified(
+pub(super) fn note_outside_certified(
     reduction: &PReduction,
     integrals: &BTreeSet<String>,
 ) -> Result<(), RustRedEvaluationError> {
@@ -1967,7 +2043,7 @@ pub(crate) fn reduce_requests_unfolded(
     });
     let reducer = ChannelReducer {
         handle: &handle,
-        options: request_options(settings),
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if channels.is_empty() {
             None
         } else {
@@ -2547,6 +2623,9 @@ pub(crate) fn reduce_folded_channels(
     mode: FoldMode,
     factored: bool,
 ) -> Result<BTreeMap<(usize, Atom), Vec<ReducedPropagatorValue>>, VakintError> {
+    // BOUND: refused before any concurrent plan (each request of a plan runs
+    // with sequential settings).
+    check_bound(settings, &handle.library)?;
     if settings.p_checkpoint_dir.is_none()
         && !(mode == FoldMode::Coefficient && FoldMode::channel_replay())
         && let Some(plan) = super::p_concurrency::request_plan(settings, folded.len())
@@ -2559,7 +2638,7 @@ pub(crate) fn reduce_folded_channels(
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: request_options(settings),
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if folded.is_empty() {
             None
         } else {
@@ -2790,18 +2869,19 @@ pub(crate) fn reduce_folded_channels(
             let reducing = std::time::Instant::now();
             let reduced = {
                 let _math = MathSpan::new();
-                handle
-                    .library
-                    .reduce_channels(
-                        channels,
-                        p_reduction_request(
-                            &reducer.options,
-                            loops,
-                            Vec::new(),
-                            reducer.step_cache.clone(),
-                        ),
-                    )
-                    .map_err(|error| reduction_error(error, &integrals))?
+                let template = p_reduction_request(
+                    &reducer.options,
+                    loops,
+                    Vec::new(),
+                    reducer.step_cache.clone(),
+                );
+                match reducer.options.chunking {
+                    Some(chunking) => handle
+                        .library
+                        .reduce_channels_chunked(channels, template, false, chunking),
+                    None => handle.library.reduce_channels(channels, template),
+                }
+                .map_err(|error| reduction_error(error, &integrals))?
             };
             with_stats(|stats| {
                 stats.library_seconds += reducing.elapsed().as_secs_f64();
@@ -3313,7 +3393,7 @@ pub(crate) fn reduce_contexts_captured(
     let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: request_options(settings),
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if contexts.iter().all(|(_, folded)| folded.is_empty()) {
             None
         } else {
@@ -3348,7 +3428,7 @@ pub(crate) fn reduce_folded_channels_captured(
     let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: request_options(settings),
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if folded.is_empty() {
             None
         } else {
@@ -3624,7 +3704,7 @@ pub(crate) fn direct_reduction_digest(
 ) -> Result<(String, Vec<PBasis>), VakintError> {
     let reducer = ChannelReducer {
         handle,
-        options: request_options(settings),
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: vakint.ordered_step_cache(settings, &handle.cache)?,
         epsilon: crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol),
     };
@@ -3656,7 +3736,7 @@ pub(crate) fn reduce_requests_eager(
     }
     let reducer = ChannelReducer {
         handle: &handle,
-        options: request_options(settings),
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if channels.is_empty() {
             None
         } else {

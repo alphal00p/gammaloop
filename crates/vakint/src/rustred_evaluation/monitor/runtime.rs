@@ -338,6 +338,33 @@ impl CallerPhase<'_> {
     }
 }
 
+/// Monitors whose workers run in this process (BOUND: a memory bound with
+/// isolation forks; a vakint monitor thread works beside the call).
+static ACTIVE_MONITORS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether a vakint monitor's workers run in this process.
+pub(crate) fn monitors_active() -> bool {
+    ACTIVE_MONITORS.load(Ordering::SeqCst) > 0
+}
+
+/// One counted monitor of [`ACTIVE_MONITORS`] while it lives (once started).
+struct ActiveMonitor(bool);
+
+impl ActiveMonitor {
+    fn start(&mut self) {
+        ACTIVE_MONITORS.fetch_add(1, Ordering::SeqCst);
+        self.0 = true;
+    }
+}
+
+impl Drop for ActiveMonitor {
+    fn drop(&mut self) {
+        if self.0 {
+            ACTIVE_MONITORS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 pub(crate) struct MonitorContext {
     handle: Option<MonitorHandle>,
     worker: Option<JoinHandle<()>>,
@@ -470,6 +497,9 @@ impl MonitorContext {
         if !options.enabled() {
             return operation(None, None, None);
         }
+        // Declared before the context, so that it ends after the context's
+        // workers (BOUND: isolation is refused while it counts).
+        let mut counted = ActiveMonitor(false);
         let mut context = Some(if kind == ScopeKind::Api {
             Self::new(options)
         } else {
@@ -479,6 +509,7 @@ impl MonitorContext {
         if handle.is_none() {
             return operation(None, None, None);
         }
+        counted.start();
         let phase_handle = handle.clone();
         let progress = handle.clone().map(|handle| CallerProgress { handle });
         let mut callback = move |envelope: &Envelope<'_>| match &handle {

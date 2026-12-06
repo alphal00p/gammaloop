@@ -227,6 +227,13 @@ slow-timeout = { period = "5m", terminate-after = 2 }
 filter = "binary(p_integral_rustred_full) and test(/four_loop/)"
 slow-timeout = { period = "600s" }
 
+[[profile.ci_gammaloop.overrides]]
+# The ignored four-loop sweep (runs with --run-ignored and a scope 1-4 p library):
+# measured 254 s on both base and the pooled stage-d branch, side by side at
+# loadavg 164-194 (2026-12-05), above the ci profile's 240 s; about twice that.
+filter = "test(=rustred_evaluation::p_sweep::tests::swept_four_loop_top_equals_the_tables)"
+slow-timeout = { period = "260s", terminate-after = 2 }
+
 [[profile.ci.overrides]]
 # In CI, be extra conservative with timeouts
 filter = "test(integration) or test(heavy) or test(memory) or test(large)"

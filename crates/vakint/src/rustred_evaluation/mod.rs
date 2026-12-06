@@ -58,6 +58,7 @@ pub mod p_gate;
 pub mod p_handover;
 pub(crate) mod p_integral;
 pub(crate) mod p_lowering;
+pub(crate) mod p_batch;
 pub(crate) mod p_pool;
 #[cfg(test)]
 mod p_reciprocal_review4_tests;
@@ -70,7 +71,7 @@ pub mod p_route;
 pub(crate) mod p_shipped_cache;
 pub(crate) mod p_sweep;
 pub(crate) mod p_sweep_data;
-pub use p_sweep::{PSweepCampaign, PSweepCampaignUnit};
+pub use p_sweep::{PSweepCampaign, PSweepCampaignUnit, PSweepUnitKind};
 #[cfg(test)]
 mod p_shipped_cache_tests;
 pub(crate) mod p_zero;
@@ -190,6 +191,50 @@ pub enum RustRedEvaluationError {
         error: Box<rustred::propagator::error::PError>,
         integrals: String,
     },
+    /// BOUND: a key of a p request whose own reduction exceeds the in-process
+    /// memory bound ([`crate::RustRedPSweepSettings::memory_bound`]), passed
+    /// through unchanged: `error` is RustRed's
+    /// [`PError::ChunkOverBound`](rustred::propagator::error::PError::ChunkOverBound)
+    /// (the key, the bound, the anonymous memory measured at the stop and at
+    /// the chunk's start); `integrals` names the vakint integrals of the
+    /// request. A refusal of resources (a larger bound may pass), not of the
+    /// key. [`Self::chunk_over_bound`] returns RustRed's refusal.
+    #[error("{error}, reducing the p-integrals {integrals} with the RustRed p library")]
+    PChunkOverBound {
+        error: Box<rustred::propagator::error::PError>,
+        integrals: String,
+    },
+    /// BOUND: a memory bound with isolation
+    /// ([`crate::RustRedPMemoryBound::isolate`]: each chunk in a forked
+    /// child) under vakint's own request concurrency above one: refused
+    /// before any request, since a child forked while another request thread
+    /// holds a lock can wait on it forever.
+    #[error(
+        "the p memory bound with isolation (each chunk in a forked child) is refused with p_request_concurrency above one \
+         (max_in_flight = {max_in_flight}): a child forked while another request thread holds a lock can wait on it forever"
+    )]
+    PBoundIsolationRefused { max_in_flight: usize },
+    /// BOUND: a memory bound with isolation while a vakint monitor runs in
+    /// this process (`evaluate_with_monitor`, `evaluate_integral_with_monitor`,
+    /// `RustRedMonitorScope::run` with monitoring on): its threads write to
+    /// standard error beside the call, so a forked child can wait on their
+    /// lock. Refused before any request.
+    #[error(
+        "the p memory bound with isolation (each chunk in a forked child) is refused while a vakint monitor runs: \
+         its threads work beside the call and a forked child can wait on a lock they hold"
+    )]
+    PBoundIsolationUnderMonitor,
+    /// BOUND: RustRed's chunking is in force for the p library
+    /// (`PLibrary::set_chunking`, or `RUSTRED_P_CHUNK_MEMORY_GB` in the
+    /// environment) without [`crate::RustRedPSweepSettings::memory_bound`]:
+    /// RustRed would chunk every request and, by its default, run each chunk
+    /// in a forked child. vakint forks only when its settings ask for it, so
+    /// this is refused before any request; set `memory_bound` instead.
+    #[error(
+        "RustRed's chunking is on for the p library (PLibrary::set_chunking or RUSTRED_P_CHUNK_MEMORY_GB) without \
+         RustRedPSweepSettings::memory_bound: refused (RustRed would run its chunks in forked children); set memory_bound instead"
+    )]
+    PChunkingWithoutBound,
     /// The sweep of a p request costs more than
     /// [`crate::RustRedPSweepSettings::cost_limit_core_hours`] and there is no
     /// [`crate::RustRedPSweepSettings::campaign_directory`] for its package:
@@ -306,6 +351,18 @@ impl RustRedEvaluationError {
     pub fn p_refusal(&self) -> Option<&rustred::propagator::error::PError> {
         match self {
             Self::PRefusal { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+
+    /// BOUND: RustRed's refusal behind [`Self::PChunkOverBound`] (the key
+    /// above the memory bound, the bound and the measured anonymous memory).
+    pub fn chunk_over_bound(&self) -> Option<&rustred::propagator::chunking::PChunkRefusal> {
+        match self {
+            Self::PChunkOverBound { error, .. } => match error.as_ref() {
+                rustred::propagator::error::PError::ChunkOverBound(refusal) => Some(refusal),
+                _ => None,
+            },
             _ => None,
         }
     }

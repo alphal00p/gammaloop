@@ -10,17 +10,17 @@ use symbolica::atom::Atom;
 
 use super::{
     JointDecline, LowerOptions, LoweredCapture, PoolError, PoolMember, PoolOptions, PoolOutcome,
-    PoolRoute, PooledReduce, ReduceOptions, ReduceStats, ReducedCapture, RemnantPolicy, StageError,
-    StageInput, lower, reduce, reduce_pool,
+    PoolRhsGuards, PoolRoute, PooledReduce, ReduceOptions, ReduceStats, ReducedCapture,
+    RemnantPolicy, StageError, StageInput, lower, reduce, reduce_pool,
 };
 use crate::p_integral::route_census::{self, Site};
 use crate::p_integral::{DirectClosureInput, MassiveClosure};
 use crate::rustred_evaluation::p_pool::{JointFault, with_joint_fault};
 use crate::utils::vakint_macros::vk_parse;
 use crate::{
-    EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, RustRedEvaluationOptions,
-    RustRedMasterMode, RustRedPSweepCache, RustRedPSweepData, RustRedPSweepPolicy, Vakint,
-    VakintError, VakintSettings,
+    EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, PRequestConcurrency,
+    RustRedEvaluationError, RustRedEvaluationOptions, RustRedMasterMode, RustRedPSweepCache,
+    RustRedPSweepData, RustRedPSweepPolicy, Vakint, VakintError, VakintSettings,
 };
 
 static VAKINT: LazyLock<Vakint> = LazyLock::new(|| Vakint::new().unwrap());
@@ -642,7 +642,10 @@ fn one_member_with_a_node_map_equals_reduce_byte_for_byte() {
         (nodes[1], RustRedPSweepPolicy::WhenRefused),
     ]);
     let capture = bucket(&mapped, 3);
+    crate::rustred_evaluation::p_sweep::take_off_first_merges();
     let result = run(&mapped, &[("mapped", &capture)], pooled()).unwrap();
+    let merged = crate::rustred_evaluation::p_sweep::take_off_first_merges();
+    assert!(merged > 0, "no channel merged an Off result before swept parts");
     eprintln!(
         "VKPOOL1 node map: calls {:?}",
         result
@@ -685,5 +688,350 @@ fn a_member_phase_error_names_its_member() {
             assert_eq!((index, tag.as_str()), (1, "failing"), "{error}");
         }
         other => panic!("expected a member error, got {other:?}"),
+    }
+}
+
+/// V8: `plan_pool` gives the calls `reduce_pool` makes (right-hand sides by
+/// tag, context and channel, with their input pairs, in order), the sweep
+/// off and with a node map, from the coefficient fold alone; with a memory
+/// model every call has its floor.
+#[test]
+fn plan_pool_gives_the_calls_of_reduce_pool() {
+    use super::{PoolMemoryModel, PoolSlot, plan_pool};
+    let plain = settings();
+    let nodes = nodes_of(&bucket(&plain, 0), 2);
+    let mut mapped = swept(RustRedPSweepPolicy::Always, f64::INFINITY, None, 0, true);
+    mapped.rustred_p_sweep.node_policy = BTreeMap::from([
+        (nodes[0], RustRedPSweepPolicy::Off),
+        (nodes[1], RustRedPSweepPolicy::WhenRefused),
+    ]);
+    let model = PoolMemoryModel::new(1000, 10, 3, 1);
+    let shape = |rhs: &[PoolSlot]| {
+        rhs.iter()
+            .map(|slot| {
+                (
+                    slot.tag.clone(),
+                    slot.context.clone(),
+                    slot.channel.clone(),
+                    slot.input_pairs,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for settings in [plain, mapped] {
+        let captures: Vec<LoweredCapture> =
+            (0..3).map(|variant| bucket(&settings, variant)).collect();
+        let buckets: Vec<(&str, &LoweredCapture)> =
+            ["a", "b", "c"].into_iter().zip(&captures).collect();
+        let pool = pooled()
+            .with_max_rhs_per_call(4)
+            .with_memory_model(Some(model));
+        let members: Vec<PoolMember<'_>> = buckets
+            .iter()
+            .map(|&(tag, capture)| PoolMember { tag, capture })
+            .collect();
+        let plan = plan_pool(&VAKINT, &settings, &members, &options(pool.clone())).unwrap();
+        let result = run(&settings, &buckets, pool).unwrap();
+        assert!(!plan.calls.is_empty());
+        assert_eq!(
+            plan.calls
+                .iter()
+                .map(|call| (call.loops, shape(&call.rhs)))
+                .collect::<Vec<_>>(),
+            result
+                .report
+                .calls
+                .iter()
+                .map(|call| (call.loops, shape(&call.rhs)))
+                .collect::<Vec<_>>()
+        );
+        for call in &plan.calls {
+            assert!(call.union_keys <= call.input_pairs);
+            assert_eq!(
+                call.resident_floor_bytes,
+                Some(model.floor(call.rhs.len(), call.union_keys, call.input_pairs))
+            );
+        }
+    }
+}
+
+/// The echo: a joint result whose inputs digest alone is wrong (its
+/// position right) fails the call before any `route:vakint_p_pool` is
+/// counted.
+#[test]
+fn a_wrong_inputs_digest_alone_fails_the_echo_before_any_count() {
+    let settings = settings();
+    let capture = bucket(&settings, 1);
+    route_census::take();
+    let outcome = with_joint_fault(JointFault::CorruptDigest, || {
+        run(&settings, &[("d", &capture)], pooled())
+    });
+    let census = route_census::take();
+    match outcome {
+        Err(PoolError::Call { error, .. }) => {
+            assert!(error.to_string().contains("inputs digest"), "{error}")
+        }
+        other => panic!("expected an echo failure, got {other:?}"),
+    }
+    assert!(!census.contains_key(Site::PoolJoint.key()), "{census:?}");
+}
+
+/// Two members with the same requests (one capture under two tags): each
+/// right-hand side is reduced for each member (no de-duplication in
+/// process), a call holds both copies, and both members equal their single.
+#[test]
+fn two_members_with_the_same_requests_each_get_their_own() {
+    let settings = settings();
+    let capture = bucket(&settings, 2);
+    let buckets = [("first", &capture), ("second", &capture)];
+    let result = run(&settings, &buckets, pooled()).unwrap();
+    assert!(result.report.calls.iter().any(|call| {
+        call.rhs.iter().any(|a| {
+            call.rhs.iter().any(|b| {
+                a.tag != b.tag && a.context == b.context && a.channel == b.channel
+            })
+        })
+    }));
+    let (first, _) = reduced(&result.members[0]);
+    let (second, _) = reduced(&result.members[1]);
+    assert_eq!(vks(first), vks(second));
+    assert_members_equal_singles(&settings, &buckets, &result);
+}
+
+/// [`settings`] with the in-process memory bound `bound`.
+fn bounded(bound: crate::RustRedPMemoryBound) -> VakintSettings {
+    let mut settings = settings();
+    settings.rustred_p_sweep.memory_bound = Some(bound);
+    settings
+}
+
+/// The terms digest, route and guards of every right-hand side of a pool,
+/// by (tag, context, channel).
+#[allow(clippy::type_complexity)]
+fn rhs_of(result: &PooledReduce) -> BTreeMap<(String, String, String), (String, PoolRhsGuards)> {
+    result
+        .members
+        .iter()
+        .flat_map(|outcome| reduced(outcome).1.pool.as_ref().unwrap().rhs.clone())
+        .map(|rhs| {
+            (
+                (rhs.tag, rhs.context, rhs.channel),
+                (rhs.terms_digest, rhs.guards),
+            )
+        })
+        .collect()
+}
+
+/// BOUND: a key whose own reduction is above the memory bound (RustRed's
+/// test trip: every chunk of a key or more reads as above it) fails its
+/// call with a typed `PoolError::Call` naming the bound, on the joint route
+/// and on the single one (never a member's error); stage d) alone returns
+/// the typed vakint error.
+#[test]
+fn a_key_above_the_memory_bound_fails_its_call_typed() {
+    let bound = crate::RustRedPMemoryBound::from_gib(4096.0).with_test_trip_above_keys(0);
+    let settings = bounded(bound.clone());
+    let captures: Vec<LoweredCapture> = (0..2).map(|variant| bucket(&settings, variant)).collect();
+    let buckets = [("a", &captures[0]), ("b", &captures[1])];
+    for (name, pool) in [
+        ("joint", pooled()),
+        ("single", pooled().with_max_rhs_per_call(1)),
+    ] {
+        match run(&settings, &buckets, pool) {
+            Err(error @ PoolError::Call { .. }) => {
+                let refusal = error.over_bound().expect("an over-bound stop");
+                // The trip is simulated: the refusal names the key and the
+                // bound; its measured memory is the real one (below the bound).
+                assert_eq!(refusal.bound_bytes, bound.bytes, "{name}");
+                assert!(!refusal.powers.is_empty(), "{name}: {refusal:?}");
+                let PoolError::Call { rhs, members, .. } = &error else {
+                    unreachable!()
+                };
+                assert!(!rhs.is_empty() && !members.is_empty(), "{name}");
+            }
+            other => panic!("{name}: expected an over-bound call, got {other:?}"),
+        }
+    }
+    match reduce(&VAKINT, &settings, &captures[0], &ReduceOptions::default()) {
+        Err(StageError::Vakint(VakintError::RustRedEvaluation(error))) => {
+            let refusal = error.chunk_over_bound().expect("the typed refusal");
+            assert_eq!(refusal.bound_bytes, bound.bytes);
+        }
+        other => panic!("expected the typed over-bound error, got {other:?}"),
+    }
+}
+
+/// BOUND: with a bound no test reaches and one key per chunk, every
+/// right-hand side has the terms of the unbounded pool (joint and single
+/// calls); a result summed from several chunks says so in its guards
+/// (`OwnChunkedSorted`), every call records its excess over the bound (none).
+#[test]
+fn a_bound_with_room_keeps_every_term() {
+    let plain = settings();
+    let room = bounded(crate::RustRedPMemoryBound::from_gib(4096.0).with_max_keys(1));
+    let captures: Vec<LoweredCapture> = (0..2).map(|variant| bucket(&plain, variant)).collect();
+    let buckets = [("a", &captures[0]), ("b", &captures[1])];
+    for (name, pool) in [
+        ("joint", pooled()),
+        ("single", pooled().with_max_rhs_per_call(1)),
+    ] {
+        let reference = run(&plain, &buckets, pool.clone()).unwrap();
+        let chunked = run(&room, &buckets, pool).unwrap();
+        let (expected, got) = (rhs_of(&reference), rhs_of(&chunked));
+        assert_eq!(
+            expected.keys().collect::<Vec<_>>(),
+            got.keys().collect::<Vec<_>>(),
+            "{name}"
+        );
+        for (key, (terms, guards)) in &got {
+            assert_eq!(terms, &expected[key].0, "{name}: {key:?}");
+            assert_eq!(expected[key].1, PoolRhsGuards::Own, "{name}: {key:?}");
+            assert!(
+                matches!(guards, PoolRhsGuards::Own | PoolRhsGuards::OwnChunkedSorted),
+                "{name}: {key:?} {guards:?}"
+            );
+        }
+        assert!(
+            got.values()
+                .any(|(_, guards)| *guards == PoolRhsGuards::OwnChunkedSorted),
+            "{name}: no right-hand side was split"
+        );
+        assert!(
+            chunked
+                .report
+                .calls
+                .iter()
+                .all(|call| call.over_bound == Some(0)),
+            "{name}"
+        );
+        assert!(
+            reference
+                .report
+                .calls
+                .iter()
+                .all(|call| call.over_bound.is_none()),
+            "{name}"
+        );
+    }
+}
+
+/// BOUND: a bound with isolation (each chunk in a forked child) is refused,
+/// typed and before any plan or request, under vakint's own request
+/// concurrency above one (4 in flight) where a concurrent plan is really
+/// taken: stage d) of several requests, and the inline path of ONE closure
+/// with several channels (`evaluate_direct_batch` reduces closure by
+/// closure); and while a vakint monitor runs. The same bound in process runs
+/// concurrently and keeps the terms. Cores: min(available, 4). The plan is
+/// asserted where at least two cores are available and the Symbolica licence
+/// gives them; below two the plan arm is skipped (said in the output); the
+/// refusal is asserted in every case (it does not depend on the plan).
+#[test]
+fn isolation_is_refused_under_request_concurrency() {
+    let cores = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(4);
+    let licensed = symbolica::license::LicenseManager::max_threads(cores) >= 2;
+    let concurrent = |isolate: bool| {
+        let mut settings = bounded(
+            crate::RustRedPMemoryBound::from_gib(4096.0)
+                .with_max_keys(1)
+                .with_isolation(isolate),
+        );
+        settings.n_cores = cores;
+        settings.p_request_concurrency = PRequestConcurrency::in_flight(4);
+        settings
+    };
+    let refused = |error: &VakintError| {
+        matches!(
+            error,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PBoundIsolationRefused {
+                max_in_flight: 4
+            })
+        )
+    };
+    let plan = |settings: &VakintSettings, requests: usize, arm: &str| {
+        let planned =
+            crate::rustred_evaluation::p_concurrency::request_plan(settings, requests).is_some();
+        if cores >= 2 {
+            assert_eq!(planned, licensed, "a concurrent plan {arm}");
+        } else {
+            eprintln!("VKPOOL1 {arm}: {cores} core available, the plan arm is skipped");
+        }
+        eprintln!(
+            "VKPOOL1 isolation refusal {arm}: cores {cores}, licensed {licensed}, plan taken {planned}"
+        );
+    };
+    let forked = concurrent(true);
+    let capture = bucket(&forked, 0);
+    let requests: usize = capture
+        .groups
+        .values()
+        .map(|group| group.folded.len())
+        .sum();
+    assert!(requests >= 2, "{requests}");
+    plan(&forked, requests, "at stage d)");
+    match reduce(&VAKINT, &forked, &capture, &ReduceOptions::default()) {
+        Err(StageError::Vakint(error)) if refused(&error) => {}
+        other => panic!("stage d): expected the isolation refusal, got {other:?}"),
+    }
+    // The inline path: ONE closure whose numerator gives several channels
+    // (scale powers and a non-rational coefficient), counted on its lowering.
+    let inline = vec![(
+        closure(2, "vkpisoa"),
+        direct(
+            BUBBLE,
+            "dot(k(1),p(1))^2+dot(k(1),k(1))+vkpisoc*dot(k(1),p(1))",
+            1,
+        ),
+    )];
+    let lowered = lower(
+        &VAKINT,
+        &forked,
+        StageInput::Direct(&inline),
+        &LowerOptions {
+            remnant: RemnantPolicy::capture_only(),
+            ..LowerOptions::default()
+        },
+    )
+    .unwrap()
+    .0;
+    let channels: usize = lowered
+        .groups
+        .values()
+        .map(|group| group.folded.len())
+        .sum();
+    assert!(channels >= 2, "one closure with {channels} channels");
+    plan(&forked, channels, "inline");
+    match crate::p_integral::MassiveClosure::evaluate_direct_batch(&VAKINT, &forked, &inline) {
+        Err(error) if refused(&error) => {}
+        other => panic!("inline: expected the isolation refusal, got {other:?}"),
+    }
+    // In process the same concurrency runs and keeps the terms.
+    let (in_process, _) = reduce(
+        &VAKINT,
+        &concurrent(false),
+        &capture,
+        &ReduceOptions::default(),
+    )
+    .unwrap();
+    let (plain, _) = reduce(&VAKINT, &settings(), &capture, &ReduceOptions::default()).unwrap();
+    for (a, b) in in_process.entries().iter().zip(plain.entries()) {
+        assert_eq!(a.channel.terms, b.channel.terms);
+    }
+    // While a vakint monitor runs: refused, also one request at a time.
+    let alone = bounded(crate::RustRedPMemoryBound::from_gib(4096.0).with_isolation(true));
+    let snapshot = tempfile::tempdir().unwrap();
+    let options = crate::RustRedMonitorOptions {
+        progress_snapshot: Some(snapshot.path().join("snapshot.json")),
+        ..Default::default()
+    };
+    let monitored = crate::RustRedMonitorScope::run(&options, |_| {
+        reduce(&VAKINT, &alone, &capture, &ReduceOptions::default())
+    });
+    match monitored {
+        Err(StageError::Vakint(VakintError::RustRedEvaluation(
+            RustRedEvaluationError::PBoundIsolationUnderMonitor,
+        ))) => {}
+        other => panic!("monitored: expected the refusal, got {other:?}"),
     }
 }

@@ -5796,10 +5796,11 @@ dependencies = [
 [[package]]
 name = "rustred"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f#ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f"
+source = "git+https://github.com/alphal00p/rustred?rev=09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d#09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d"
 dependencies = [
  "bincode 2.0.1",
  "blake3",
+ "flate2",
  "hashbrown 0.17.1",
  "libc",
  "once_cell",
@@ -5817,7 +5818,7 @@ dependencies = [
 [[package]]
 name = "rustred-app"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f#ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f"
+source = "git+https://github.com/alphal00p/rustred?rev=09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d#09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d"
 dependencies = [
  "bincode 2.0.1",
  "blake3",
@@ -5833,7 +5834,7 @@ dependencies = [
 [[package]]
 name = "rustred-campaign-contract"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f#ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f"
+source = "git+https://github.com/alphal00p/rustred?rev=09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d#09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d"
 dependencies = [
  "blake3",
  "serde",
@@ -5843,12 +5844,12 @@ dependencies = [
 [[package]]
 name = "rustred-order"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f#ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f"
+source = "git+https://github.com/alphal00p/rustred?rev=09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d#09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d"
 
 [[package]]
 name = "rustred-topology"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f#ace60b3004e3a3a1e1ba4df3f363f675d1a2f59f"
+source = "git+https://github.com/alphal00p/rustred?rev=09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d#09ab6ddc3b177d448c0c40bfbbc3f6f01f76b56d"
 dependencies = [
  "graphica",
  "serde",

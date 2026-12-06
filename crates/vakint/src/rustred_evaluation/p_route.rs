@@ -60,12 +60,16 @@ pub struct PRoute {
 }
 
 impl PRoute {
-    /// The defaults with explicit values `orbit` and `staged` of the two
-    /// variables (`None`: unset or empty), read as RustRed reads them.
+    /// The defaults with explicit values `orbit` (trimmed) and `staged`
+    /// (as it is, untrimmed) of the two variables (`None`: unset or empty).
+    /// `staged` is read exactly as RustRed's engine reads it (staged unless
+    /// the value is `0`, `off` or `false`; RustRed c85d3eaf2,
+    /// `route_staged_requested`), so the record line names the transport
+    /// RustRed runs; vakint applies the orbit switch itself.
     fn resolve(orbit: Option<&str>, staged: Option<&str>) -> Self {
         Self {
             orbit_routes: orbit.is_some_and(|v| !matches!(v, "0" | "off" | "no" | "false")),
-            route_staged: staged.is_none_or(|v| matches!(v, "1" | "on" | "true")),
+            route_staged: staged.is_none_or(|v| !matches!(v, "0" | "off" | "false")),
             explicit_orbit_routes: orbit.is_some(),
             explicit_route_staged: staged.is_some(),
         }
@@ -93,9 +97,23 @@ fn explicit(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// An explicit value of `name` as it is (untrimmed: RustRed reads
+/// `RUSTRED_P_ROUTE_STAGED` that way), [`explicit_value`].
+fn explicit_raw(name: &str) -> Option<String> {
+    explicit_value(std::env::var(name).ok())
+}
+
+/// A value that is empty or only white space counts as unset (vakint then
+/// sets its default; RustRed would refuse it); any other value is kept as it
+/// is.
+fn explicit_value(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.trim().is_empty())
+}
+
 /// The route switches of this process, resolved once. The first call sets
-/// `RUSTRED_P_ROUTE_STAGED=1` in this process when the variable is unset (or
-/// empty), so that RustRed's first p engine reads it; vakint calls it before
+/// `RUSTRED_P_ROUTE_STAGED=1` in this process when the variable is unset,
+/// empty or white space only, so that RustRed's first p engine reads it;
+/// vakint calls it before
 /// any p library it opens is used ([`apply`]). A RustRed p engine built in
 /// this process before that call (not through vakint) keeps what it read.
 pub fn p_route() -> PRoute {
@@ -103,7 +121,7 @@ pub fn p_route() -> PRoute {
     *ROUTE.get_or_init(|| {
         let route = PRoute::resolve(
             explicit(RUSTRED_P_ORBIT_ROUTES).as_deref(),
-            explicit(RUSTRED_P_ROUTE_STAGED).as_deref(),
+            explicit_raw(RUSTRED_P_ROUTE_STAGED).as_deref(),
         );
         if !route.explicit_route_staged {
             // SAFETY: once per process (this OnceLock), before RustRed reads
@@ -157,10 +175,27 @@ mod tests {
         for off in ["0", "off", "no", "false"] {
             assert!(!PRoute::resolve(Some(off), None).orbit_routes, "{off}");
         }
-        for on in ["1", "on", "true"] {
-            assert!(PRoute::resolve(None, Some(on)).route_staged, "{on}");
+        // The staged switch reads as RustRed's engine reads it: off only for
+        // exactly 0, off, false (untrimmed, case-sensitive); on otherwise.
+        for off in ["0", "off", "false"] {
+            assert!(!PRoute::resolve(None, Some(off)).route_staged, "{off}");
         }
-        assert!(!PRoute::resolve(None, Some("yes")).route_staged);
+        for on in ["1", "on", "true", "yes", "no", "OFF", "False", " 0", "0 ", "off\n", " "] {
+            assert!(PRoute::resolve(None, Some(on)).route_staged, "{on:?}");
+        }
         assert_eq!(PRoute::resolve(Some("off"), Some("1")).line(), "orbit_routes=off(env) route_staged=1(env)");
+        // Empty or white space only: unset (vakint sets its default `1`);
+        // anything else is kept untrimmed.
+        for unset in ["", " ", "\t", " \n "] {
+            assert_eq!(explicit_value(Some(unset.to_owned())), None, "{unset:?}");
+        }
+        assert_eq!(explicit_value(None), None);
+        for kept in ["0", " 0", "off\n", "1"] {
+            assert_eq!(
+                explicit_value(Some(kept.to_owned())).as_deref(),
+                Some(kept),
+                "{kept:?}"
+            );
+        }
     }
 }

@@ -23,7 +23,7 @@ mod tests;
 #[cfg(feature = "progress-tui")]
 mod tui;
 mod viewer;
-pub(crate) use runtime::{CallerProgress, MonitorContext};
+pub(crate) use runtime::{CallerProgress, MonitorContext, monitors_active};
 pub use runtime::{RustRedMonitorScope, RustRedMonitorWork};
 #[cfg(feature = "symbolica_community_module")]
 pub(crate) use sink::ProgressMetrics;

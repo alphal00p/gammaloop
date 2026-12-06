@@ -16,6 +16,13 @@
 //! member's result equal to its stand-alone [`reduce`](super::reduce) (in value always; in
 //! bytes with `Own` guards and every right-hand side on the joint per-input
 //! or the one-by-one route, references on the same RustRed and library).
+//!
+//! BOUND: with [`crate::RustRedPSweepSettings::memory_bound`] every call of
+//! the pool is RustRed's memory-bounded call (chunk1). A right-hand side whose
+//! result is summed from several chunks gets the united conditions of its
+//! chunks, sorted ([`PoolRhsGuards::OwnChunkedSorted`]: value equal, bytes may
+//! differ); a key above the bound fails its call ([`PoolError::Call`],
+//! [`PoolError::over_bound`]).
 
 // `PoolError` and `PoolOutcome` carry a `StageError` and a member's reduced capture by value (the
 // interface the caller builds on); they are made once per pool or member, never in a loop.
@@ -63,17 +70,44 @@ pub struct PoolCapability {
     /// (`route:vakint_p_pool_one_by_one`, the reason in the pool report);
     /// every other failure fails the call. No unreported route.
     pub reported: bool,
-    /// The in-call memory bound (a `VakintSettings` field mapped to
-    /// RustRed's chunked joint call) is available. `false` in version 1.
+    /// `true` from the pin with chunk1 (`false` in version 1), with two
+    /// meanings: the in-call memory bound is available
+    /// ([`crate::RustRedPSweepSettings::memory_bound`], mapped to RustRed's
+    /// chunked calls), and route (B) round 2 takes the runner's split results
+    /// (`split=1`: refused while this is `false`), recording them
+    /// (`PBatchShareRhs::split`, `cut`).
     pub chunked: bool,
+    /// Version 2: the route (B) files this vakint writes and reads (round 1
+    /// writes the contribution and its index, round 2 consumes the runner's
+    /// result and statistics; `FORMAT.md` section 9).
+    pub pbatch: Option<PBatchSchemas>,
 }
 
-/// The pool capability of this vakint: version 1 (gate 1).
+/// The schema strings of route (B) ([`PoolCapability::pbatch`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PBatchSchemas {
+    pub contribution: &'static str,
+    pub result: &'static str,
+    pub error: &'static str,
+    pub stats: &'static str,
+    pub index: &'static str,
+}
+
+/// The pool capability of this vakint: version 2 (route (B), gate 2), with
+/// the in-call memory bound (`chunked`, chunk1).
 pub const POOL_CAPABILITY: PoolCapability = PoolCapability {
-    version: 1,
+    version: 2,
     per_input: true,
     reported: true,
-    chunked: false,
+    chunked: true,
+    pbatch: Some(PBatchSchemas {
+        contribution: rustred::propagator::batch::P_BATCH_CONTRIBUTION_SCHEMA,
+        result: rustred::propagator::batch::P_BATCH_RESULT_SCHEMA,
+        error: rustred::propagator::batch::P_BATCH_ERROR_SCHEMA,
+        stats: rustred::propagator::batch::P_BATCH_STATS_SCHEMA,
+        index: super::pbatch::PBATCH_INDEX_SCHEMA,
+    }),
 };
 
 // ---------------------------------------------------------------- V1: the pool
@@ -130,6 +164,9 @@ pub struct PoolOptions {
     pub min_loops: u8,
     pub guards: PoolGuards,
     pub on_joint_decline: JointDecline,
+    /// The bytes of a joint call's resident floor ([`plan_pool`]); none by
+    /// default (calibrated by measurement, then set by the caller).
+    pub memory_model: Option<PoolMemoryModel>,
 }
 
 impl Default for PoolOptions {
@@ -140,7 +177,43 @@ impl Default for PoolOptions {
             min_loops: 2,
             guards: PoolGuards::Own,
             on_joint_decline: JointDecline::OneByOne,
+            memory_model: None,
         }
+    }
+}
+
+/// The resident floor of one joint call in bytes ([`plan_pool`]):
+/// `base + per_union_key × N + per_rhs_union_key × K × N + per_input_pair ×
+/// P` for K right-hand sides, N distinct keys and P input pairs (the dense
+/// K × N patches and probe inputs of the joint recording are the K × N
+/// term). No default values: the constants come from measurement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PoolMemoryModel {
+    pub base: u64,
+    pub per_union_key: u64,
+    pub per_rhs_union_key: u64,
+    pub per_input_pair: u64,
+}
+
+impl PoolMemoryModel {
+    pub fn new(base: u64, per_union_key: u64, per_rhs_union_key: u64, per_input_pair: u64) -> Self {
+        Self {
+            base,
+            per_union_key,
+            per_rhs_union_key,
+            per_input_pair,
+        }
+    }
+
+    /// The floor of a call of `rhs` right-hand sides, `union_keys` distinct
+    /// keys and `input_pairs` input pairs (saturating).
+    pub fn floor(&self, rhs: usize, union_keys: usize, input_pairs: usize) -> u64 {
+        let (k, n, p) = (rhs as u64, union_keys as u64, input_pairs as u64);
+        self.base
+            .saturating_add(self.per_union_key.saturating_mul(n))
+            .saturating_add(self.per_rhs_union_key.saturating_mul(k).saturating_mul(n))
+            .saturating_add(self.per_input_pair.saturating_mul(p))
     }
 }
 
@@ -168,6 +241,128 @@ impl PoolOptions {
     pub fn with_on_joint_decline(mut self, decline: JointDecline) -> Self {
         self.on_joint_decline = decline;
         self
+    }
+
+    pub fn with_memory_model(mut self, model: Option<PoolMemoryModel>) -> Self {
+        self.memory_model = model;
+        self
+    }
+}
+
+/// The calls [`reduce_pool`] would make ([`plan_pool`]).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PoolPlan {
+    pub calls: Vec<PlannedPoolCall>,
+}
+
+/// One call of a [`PoolPlan`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PlannedPoolCall {
+    pub loops: usize,
+    /// In the order [`reduce_pool`] gives them to the call.
+    pub rhs: Vec<PoolSlot>,
+    /// Distinct `(presentation, powers)` keys of its right-hand sides.
+    pub union_keys: usize,
+    pub input_pairs: usize,
+    pub presentations: Vec<u32>,
+    /// [`PoolMemoryModel::floor`] when the options have a model.
+    pub resident_floor_bytes: Option<u64>,
+}
+
+/// The calls [`reduce_pool`] would make for these members and options (V8),
+/// from the coefficient fold alone (no RustRed work): per call its loop
+/// count, right-hand sides, distinct keys, input pairs, top presentations
+/// and, with [`PoolOptions::memory_model`], its resident floor. A member
+/// whose sweep would need packages is planned as if it had none (its Off
+/// requests are known before its sweeps). Refused as [`reduce_pool`] refuses.
+pub fn plan_pool(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    members: &[PoolMember<'_>],
+    options: &ReduceOptions,
+) -> Result<PoolPlan, PoolError> {
+    let pool = &options.pool;
+    refuse(vakint, settings, members, pool)?;
+    let to_pool = |error: StageError| PoolError::Refused {
+        pool: vec![error],
+        members: Vec::new(),
+    };
+    let handle = vakint.p_library().map_err(|error| to_pool(error.into()))?;
+    let engine =
+        PoolEngine::new(vakint, settings, &handle, false).map_err(|error| to_pool(error.into()))?;
+    let tags: Vec<&str> = members.iter().map(|member| member.tag).collect();
+    let mut slots = Vec::new();
+    let mut keys: Vec<BTreeSet<(u32, Vec<i64>)>> = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        let contexts = member
+            .capture
+            .groups
+            .iter()
+            .map(|(context, group)| (context.canonical(), group.folded.clone()))
+            .collect();
+        let state = engine.prepare(contexts).map_err(|error| PoolError::Member {
+            index,
+            tag: tags[index].to_owned(),
+            error: error.into(),
+        })?;
+        let texts: Vec<String> = member
+            .capture
+            .groups
+            .keys()
+            .map(TerminalContext::canonical)
+            .collect();
+        for (off, own) in engine.planned_slots(&state) {
+            slots.push(Planned {
+                member: index,
+                context: texts[off.context].clone(),
+                channel: channel_key(&off.channel),
+                off,
+            });
+            keys.push(own.into_iter().collect());
+        }
+    }
+    let calls = plan(&slots, &tags, pool, |index| Ok(keys[index].clone()))?;
+    Ok(PoolPlan {
+        calls: calls
+            .into_iter()
+            .map(|(loops, rhs)| {
+                let union: BTreeSet<&(u32, Vec<i64>)> =
+                    rhs.iter().flat_map(|&index| &keys[index]).collect();
+                let input_pairs = rhs.iter().map(|&index| slots[index].off.input_pairs).sum();
+                PlannedPoolCall {
+                    loops,
+                    union_keys: union.len(),
+                    input_pairs,
+                    presentations: union
+                        .iter()
+                        .map(|(presentation, _)| *presentation)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                    resident_floor_bytes: pool
+                        .memory_model
+                        .map(|model| model.floor(rhs.len(), union.len(), input_pairs)),
+                    rhs: rhs
+                        .iter()
+                        .map(|&index| pool_slot(&slots, &tags, index))
+                        .collect(),
+                }
+            })
+            .collect(),
+    })
+}
+
+/// The report's record of the planned right-hand side `index`.
+fn pool_slot(slots: &[Planned], tags: &[&str], index: usize) -> PoolSlot {
+    let slot = &slots[index];
+    PoolSlot {
+        member: slot.member,
+        tag: tags[slot.member].to_owned(),
+        context: slot.context.clone(),
+        channel: slot.channel.clone(),
+        input_pairs: slot.off.input_pairs,
     }
 }
 
@@ -221,8 +416,9 @@ pub enum PoolError {
         error: StageError,
     },
     /// A shared call failed (an engine error, an echo mismatch, a declined
-    /// call under [`JointDecline::Fail`]); `members` every member with a
-    /// right-hand side in the call.
+    /// call under [`JointDecline::Fail`], a key above the memory bound in
+    /// any request of the call: [`PoolError::over_bound`]); `members` every
+    /// member with a right-hand side in the call.
     #[error("a shared call of {loops} loops ({} right-hand sides; members {members:?}) failed: {error}", rhs.len())]
     Call {
         loops: usize,
@@ -230,6 +426,27 @@ pub enum PoolError {
         members: Vec<usize>,
         error: StageError,
     },
+}
+
+impl PoolError {
+    /// BOUND: the stop of a [`PoolError::Call`] by the memory bound
+    /// ([`crate::RustRedPSweepSettings::memory_bound`]): RustRed's refusal
+    /// (the key whose own reduction exceeds the bound, the bound, the
+    /// anonymous memory measured at the stop and at the chunk's start).
+    pub fn over_bound(&self) -> Option<&rustred::propagator::chunking::PChunkRefusal> {
+        match self {
+            Self::Call { error, .. } => over_bound_of(error),
+            _ => None,
+        }
+    }
+}
+
+/// The over-bound refusal behind a stage error, if any.
+fn over_bound_of(error: &StageError) -> Option<&rustred::propagator::chunking::PChunkRefusal> {
+    match error {
+        StageError::Vakint(VakintError::RustRedEvaluation(error)) => error.chunk_over_bound(),
+        _ => None,
+    }
 }
 
 fn refusals(pool: &[StageError], members: &[(usize, String, StageError)]) -> String {
@@ -279,7 +496,10 @@ pub enum PoolRhsGuards {
     /// Its own, in single-run order.
     #[default]
     Own,
-    /// The united set of a chunked call, sorted (from the chunked pin on).
+    /// Summed from several chunks of a memory-bounded call
+    /// ([`crate::RustRedPSweepSettings::memory_bound`]): the united
+    /// conditions of its chunks (a superset of its own), sorted. Value equal
+    /// to the unbounded result; bytes may differ.
     OwnChunkedSorted,
     /// The call's mixed set ([`PoolGuards::Shared`]).
     Shared,
@@ -295,8 +515,9 @@ pub struct PoolCall {
     pub presentations: Vec<u32>,
     /// Result k answers `rhs[k]`.
     pub rhs: Vec<PoolSlot>,
-    /// Distinct keys of the call (RustRed's count of the joint recording;
-    /// the input pairs of a single request).
+    /// Distinct keys of the call: RustRed's count of the joint recording
+    /// (after its merge) for a joint call that replays, otherwise the
+    /// distinct `(presentation, powers)` keys of the call's inputs.
     pub union_keys: usize,
     pub input_pairs: usize,
     pub route: PoolRoute,
@@ -306,13 +527,18 @@ pub struct PoolCall {
     /// The process's peak anonymous resident memory during the call
     /// (`RssAnon`, sampled every 200 ms).
     pub anon_peak_bytes: Option<u64>,
-    /// The peak above the in-call bound (from the chunked pin on; `None`).
+    /// With a memory bound: the largest excess of a chunk's sampled peak
+    /// over the bound among the call's requests (RustRed's
+    /// `PChunkReport::over_bound_bytes`; such a chunk was halved and redone);
+    /// `None` when no request of the call was chunked.
     pub over_bound: Option<u64>,
     /// RustRed's joint recording and per-input guard pass (wall seconds).
     pub walk_seconds: f64,
     pub guard_seconds: f64,
-    /// `PReduction.statistics` of the joint run (copied into every result
-    /// by RustRed, recorded once here).
+    /// `PReduction.statistics` of the joint run (RustRed copies them into
+    /// every result; they are recorded once here, and the request records of
+    /// the call's right-hand sides carry none, so that sums do not count them
+    /// K times).
     pub rule_applications: usize,
     pub peak_frontier_keys: usize,
     pub terminal_keys: usize,
@@ -362,8 +588,9 @@ pub struct PoolReport {
     /// members.
     pub pool_id: String,
     pub calls: Vec<PoolCall>,
-    /// The census counts of the whole call (equal to the sum of the
-    /// members' shares; for information).
+    /// The census counts of the whole call (for information). Equal to the
+    /// sum of the members' shares when every member is `Reduced`; the own
+    /// phase of a `Campaign` member is counted here and in no share.
     pub census: BTreeMap<String, u64>,
     pub resources: ResourceRecord,
 }
@@ -798,6 +1025,12 @@ fn refuse(
     if members.is_empty() {
         pool.push(StageError::Precondition("an empty pool".to_owned()));
     }
+    if settings.rustred_p_sweep.pbatch.is_some() {
+        pool.push(StageError::Precondition(
+            "route (B) (RustRedPSweepSettings::pbatch) is a bucket job's own stage d), never an in-process pool"
+                .to_owned(),
+        ));
+    }
     if let Err(error) = check_staged_here(settings) {
         pool.push(error);
     }
@@ -855,6 +1088,26 @@ fn refuse(
             pool,
             members: offenders,
         })
+    }
+}
+
+/// What the last RustRed call on this thread split (chunk1), read only under
+/// the settings' bound: whether result `position` is a sum of several
+/// chunks, and the excess over the bound.
+fn chunked(bounded: bool, position: usize) -> (bool, Option<u64>) {
+    match last_report(bounded) {
+        Some(report) => (report.is_split(position), Some(report.over_bound_bytes)),
+        None => (false, None),
+    }
+}
+
+/// RustRed's report of the last chunked call on this thread, under the
+/// settings' bound only.
+fn last_report(bounded: bool) -> Option<rustred::propagator::chunking::PChunkReport> {
+    if bounded {
+        rustred::propagator::chunking::last_report()
+    } else {
+        None
     }
 }
 
@@ -924,39 +1177,75 @@ fn run_call(
     // The inputs of every right-hand side and their digests, before the call.
     let mut inputs = Vec::with_capacity(rhs.len());
     let mut digests = Vec::with_capacity(rhs.len());
+    let mut distinct = BTreeSet::new();
     for &index in rhs {
         let off = engine
             .off_inputs(state(index), slots[index].off.slot)
             .map_err(|error| member_error(index, error))?;
         digests.push(rustred::propagator::library::p_inputs_digest(&off));
+        distinct.extend(
+            off.iter()
+                .map(|(presentation, key, _)| (presentation.0, key.powers().to_vec())),
+        );
         inputs.push(off);
     }
+    // Distinct keys of the call (RustRed's own count replaces it for a
+    // joint call that replays).
+    record.union_keys = distinct.len();
+    drop(distinct);
     let probe = ResourceProbe::start();
     let sampler = AnonSampler::start();
     // One right-hand side alone: the request of `reduce`, also after a
     // declined joint call.
+    // A stop by the memory bound fails the call, as in a joint call.
     let alone = |index: usize,
                  site: Site,
                  census: &mut [BTreeMap<&'static str, u64>],
                  seconds: &mut [(f64, f64)]| {
         let member = slots[index].member;
-        window(&mut census[member], || {
+        let result = window(&mut census[member], || {
             timed(&mut seconds[member], || {
                 route_census::route(site);
-                engine.reduce_alone(state(index), slots[index].off.slot)
+                let result = engine.reduce_alone(state(index), slots[index].off.slot);
+                (result, chunked(engine.bounded(), 0))
             })
-        })
-        .map_err(|error| member_error(index, error))
+        });
+        match result {
+            (Ok((reduction, wall)), chunks) => Ok((reduction, wall, chunks)),
+            (Err(error), _) => {
+                let error = StageError::from(error);
+                Err(if over_bound_of(&error).is_some() {
+                    call_error(error)
+                } else {
+                    PoolError::Member {
+                        index: slots[index].member,
+                        tag: tags[slots[index].member].to_owned(),
+                        error,
+                    }
+                })
+            }
+        }
     };
-    let mut reductions: Vec<(PReduction, f64, Option<u32>)> = Vec::with_capacity(rhs.len());
+    let note_chunks = |record: &mut PoolCall, (_, over): (bool, Option<u64>)| {
+        if let Some(over) = over {
+            record.over_bound = Some(record.over_bound.unwrap_or(0).max(over));
+        }
+    };
+    // (result, seconds, call index if joint, summed from several chunks)
+    let mut reductions: Vec<(PReduction, f64, Option<u32>, bool)> = Vec::with_capacity(rhs.len());
     let route;
     if rhs.len() == 1 {
         drop(inputs);
-        let (reduction, wall) = alone(rhs[0], Site::PoolSingle, census, seconds)?;
-        reductions.push((reduction, wall, None));
+        let (reduction, wall, chunks) = alone(rhs[0], Site::PoolSingle, census, seconds)?;
+        note_chunks(&mut record, chunks);
+        reductions.push((reduction, wall, None, chunks.0));
         route = PoolRoute::Single;
     } else {
         let outcome = engine.try_joint(loops, inputs, pool.guards == PoolGuards::Own);
+        let report = last_report(engine.bounded());
+        if let Some(report) = &report {
+            note_chunks(&mut record, (false, Some(report.over_bound_bytes)));
+        }
         match outcome {
             Ok(PChannelOutcome::Replayed(replay)) => {
                 record.union_keys = replay.union_keys;
@@ -976,7 +1265,8 @@ fn run_call(
                     .sum::<f64>()
                     + replay.walk_seconds
                     + replay.guard_seconds;
-                for (position, result) in replay.results.into_iter().enumerate() {
+                // Every echo is checked before anything is counted.
+                for (position, result) in replay.results.iter().enumerate() {
                     if result.channel != position || result.inputs_digest != digests[position] {
                         return Err(call_error(echo_error(format!(
                             "result {position} echoes channel {} with inputs digest {}, expected {}",
@@ -991,14 +1281,30 @@ fn run_call(
                             result.reduction.dimension
                         ))));
                     }
+                }
+                for (position, mut result) in replay.results.into_iter().enumerate() {
                     if position == 0 {
                         let statistics = &result.reduction.statistics;
                         record.rule_applications = statistics.work.rule_applications();
                         record.peak_frontier_keys = statistics.progress.peak_frontier_keys;
                         record.terminal_keys = statistics.progress.terminal_keys;
                     }
-                    let member = slots[rhs[position]].member;
-                    window(&mut census[member], || route_census::route(Site::PoolJoint));
+                    let index = rhs[position];
+                    let member = slots[index].member;
+                    // RustRed copies the joint run's statistics into every
+                    // result: they are the call's (recorded above), not each
+                    // request's. Keys outside the certified sets (kept by the
+                    // shared-guard mode) are counted as a request counts its
+                    // own, per right-hand side.
+                    result.reduction.statistics = Default::default();
+                    window(&mut census[member], || {
+                        route_census::route(Site::PoolJoint);
+                        engine.note_outside(
+                            &result.reduction,
+                            &engine.integrals(state(index), slots[index].off.slot),
+                        )
+                    })
+                    .map_err(|error| member_error(index, error))?;
                     let share = if total > 0.0 {
                         result.replay_seconds
                             + (replay.walk_seconds + replay.guard_seconds) / rhs.len() as f64
@@ -1006,15 +1312,20 @@ fn run_call(
                         0.0
                     };
                     seconds[member].1 += share;
-                    reductions.push((result.reduction, share, Some(call_index as u32)));
+                    let split = report
+                        .as_ref()
+                        .is_some_and(|report| report.is_split(position));
+                    reductions.push((result.reduction, share, Some(call_index as u32), split));
                 }
                 route = PoolRoute::Joint;
             }
             Ok(PChannelOutcome::Declined { reason }) => match pool.on_joint_decline {
                 JointDecline::OneByOne => {
                     for &index in rhs {
-                        let (reduction, wall) = alone(index, Site::PoolOneByOne, census, seconds)?;
-                        reductions.push((reduction, wall, None));
+                        let (reduction, wall, chunks) =
+                            alone(index, Site::PoolOneByOne, census, seconds)?;
+                        note_chunks(&mut record, chunks);
+                        reductions.push((reduction, wall, None, chunks.0));
                     }
                     route = PoolRoute::OneByOne {
                         reason: reason.to_string(),
@@ -1056,14 +1367,14 @@ fn run_call(
     let resources = probe.finish();
     record.seconds = resources.wall_seconds;
     record.cpu_seconds = resources.process_cpu_seconds;
-    if record.union_keys == 0 {
-        record.union_keys = record.input_pairs;
-    }
-    let guards = match (&route, pool.guards) {
-        (PoolRoute::Joint, PoolGuards::Shared) => PoolRhsGuards::Shared,
-        _ => PoolRhsGuards::Own,
-    };
-    for ((&index, (reduction, wall, pooled)), digest) in rhs.iter().zip(reductions).zip(&digests) {
+    for ((&index, (reduction, wall, pooled, split)), digest) in
+        rhs.iter().zip(reductions).zip(&digests)
+    {
+        let guards = match (&route, pool.guards, split) {
+            (PoolRoute::Joint, PoolGuards::Shared, _) => PoolRhsGuards::Shared,
+            (_, _, true) => PoolRhsGuards::OwnChunkedSorted,
+            _ => PoolRhsGuards::Own,
+        };
         let slot = &slots[index];
         shares[slot.member].push(PoolShareRhs {
             tag: tags[slot.member].to_owned(),
@@ -1094,22 +1405,30 @@ mod tests {
     use super::*;
     use crate::p_integral::route_census::SITES;
 
-    /// CAP v1 as frozen in to-beta/POOLED-KEYS-CAP-20261204.md.
+    /// CAP v2 (`FORMAT.md` 9.6): v1's fields as frozen in
+    /// to-beta/POOLED-KEYS-CAP-20261204.md, version 2, the route (B) schema
+    /// strings and (BOUND, the pin with chunk1) `chunked`.
     #[test]
-    fn the_pool_capability_is_version_one_as_frozen() {
+    fn the_pool_capability_is_version_two_with_the_route_b_schemas() {
         assert_eq!(
             POOL_CAPABILITY,
             PoolCapability {
-                version: 1,
+                version: 2,
                 per_input: true,
                 reported: true,
-                chunked: false,
+                chunked: true,
+                pbatch: Some(PBatchSchemas {
+                    contribution: "rustred.p-batch-contribution.v1",
+                    result: "rustred.p-batch-result.v1",
+                    error: "rustred.p-batch-error.v1",
+                    stats: "rustred.p-batch-stats.v1",
+                    index: "vakint.p-batch-index.v1",
+                }),
             }
         );
-        assert_eq!(
-            format!("{POOL_CAPABILITY:?}"),
-            "PoolCapability { version: 1, per_input: true, reported: true, chunked: false }"
-        );
+        assert!(format!("{POOL_CAPABILITY:?}").starts_with(
+            "PoolCapability { version: 2, per_input: true, reported: true, chunked: true, pbatch: Some("
+        ));
     }
 
     /// KEYS as frozen in to-beta/POOLED-KEYS-CAP-20261204.md: every key of

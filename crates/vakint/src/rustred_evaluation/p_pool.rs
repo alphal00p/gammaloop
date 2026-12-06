@@ -24,8 +24,8 @@ use super::MathSpan;
 use super::p_data::PLibraryHandle;
 use super::p_integral::{
     CapturedRequest, Channel, ChannelReducer, FoldedInputs, PReduceStats, captured_channel,
-    channel_inputs, drop_zero_sector_inputs, epsilon_at_d, p_reduction_request, reduce_inputs,
-    request_options, with_stats,
+    channel_inputs, checked_request_options, drop_zero_sector_inputs, epsilon_at_d,
+    p_reduction_request, reduce_inputs, request_options, with_stats,
 };
 use super::p_sweep::{self, Deferred, Early, SweepChannel};
 use crate::p_integral::stages::{ReducedChannel, RustRedRequestStats};
@@ -119,7 +119,7 @@ impl<'h> PoolEngine<'h> {
         let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
         let reducer = ChannelReducer {
             handle,
-            options: request_options(settings),
+            options: checked_request_options(settings, &handle.library)?,
             step_cache: if any_inputs {
                 vakint.ordered_step_cache(settings, &handle.cache)?
             } else {
@@ -301,6 +301,91 @@ impl<'h> PoolEngine<'h> {
         }
     }
 
+    /// The member's Off requests as [`Self::off_slots`] will list them after
+    /// its own phase, known after [`Self::prepare`] alone (V8, `plan_pool`):
+    /// the selection depends only on the policies and the loop floor. With
+    /// each request its keys.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn planned_slots(&self, member: &MemberState) -> Vec<(OffSlot, Vec<(u32, Vec<i64>)>)> {
+        match &member.route {
+            Route::Swept { channels, .. } => {
+                let references: Vec<&SweepChannel> =
+                    channels.iter().map(|(_, channel)| channel).collect();
+                p_sweep::planned_off(self.settings, &self.reducer.handle.library, &references)
+                    .into_iter()
+                    .zip(channels)
+                    .enumerate()
+                    .filter_map(|(index, (planned, (context, prepared)))| {
+                        let (presentations, input_pairs, keys) = planned?;
+                        Some((
+                            OffSlot {
+                                slot: index,
+                                context: *context,
+                                channel: prepared.channel.clone(),
+                                presentations,
+                                input_pairs,
+                            },
+                            keys,
+                        ))
+                    })
+                    .collect()
+            }
+            Route::Plain { requests } => self
+                .off_slots(member)
+                .into_iter()
+                .map(|slot| {
+                    let keys = requests[slot.slot]
+                        .inputs
+                        .iter()
+                        .map(|(presentation, key, _)| (presentation.0, key.powers().to_vec()))
+                        .collect();
+                    (slot, keys)
+                })
+                .collect(),
+        }
+    }
+
+    /// The inputs of the member's planned Off request `slot`
+    /// ([`Self::planned_slots`]), known after [`Self::prepare`] alone: the
+    /// inputs its own phase will record (route (B) round 1).
+    pub(crate) fn planned_inputs(&self, member: &MemberState, slot: usize) -> Result<Inputs, VakintError> {
+        match &member.route {
+            Route::Swept { channels, .. } => channels
+                .get(slot)
+                .and_then(|(_, prepared)| {
+                    p_sweep::planned_off_inputs(self.settings, &self.reducer.handle.library, prepared)
+                })
+                .ok_or_else(|| internal("a planned Off request the member does not have")),
+            Route::Plain { requests } => requests
+                .get(slot)
+                .filter(|request| !request.inputs.is_empty())
+                .map(|request| request.inputs.clone())
+                .ok_or_else(|| internal("a planned Off request the member does not have")),
+        }
+    }
+
+    /// The census of keys outside the certified sets of a reduction that did
+    /// not come from a request of this process (route (B) round 2), as a
+    /// request counts its own (a fallback site per key; refused under strict).
+    pub(crate) fn note_outside(
+        &self,
+        reduction: &PReduction,
+        integrals: &BTreeSet<String>,
+    ) -> Result<(), VakintError> {
+        Ok(super::p_integral::note_outside_certified(reduction, integrals)?)
+    }
+
+    /// The p library of the engine.
+    pub(crate) fn library(&self) -> &rustred::propagator::library::PLibrary {
+        &self.reducer.handle.library
+    }
+
+    /// BOUND: whether the settings set a memory bound
+    /// ([`crate::RustRedPSweepSettings::memory_bound`]).
+    pub(crate) fn bounded(&self) -> bool {
+        self.reducer.options.chunking.is_some()
+    }
+
     /// The inputs of the member's Off request `slot`, exactly as the request
     /// of `stages::reduce` sends them.
     pub(crate) fn off_inputs(
@@ -394,21 +479,30 @@ impl<'h> PoolEngine<'h> {
             Some(JointFault::Error) => {
                 return Err(PError::Unsupported("an injected engine error".into()));
             }
-            Some(JointFault::SwapResults) | None => {}
+            Some(JointFault::SwapResults | JointFault::CorruptDigest) | None => {}
         }
         let _math = MathSpan::new();
+        let library = &self.reducer.handle.library;
         #[allow(unused_mut)]
-        let mut outcome = self
-            .reducer
-            .handle
-            .library
-            .try_reduce_channels(channels, template, per_input);
+        let mut outcome = match self.reducer.options.chunking {
+            Some(chunking) => {
+                library.try_reduce_channels_chunked(channels, template, per_input, chunking)
+            }
+            None => library.try_reduce_channels(channels, template, per_input),
+        };
         #[cfg(test)]
         if FAULT.with(std::cell::Cell::get) == Some(JointFault::SwapResults)
             && let Ok(PChannelOutcome::Replayed(replay)) = &mut outcome
             && replay.results.len() >= 2
         {
             replay.results.swap(0, 1);
+        }
+        #[cfg(test)]
+        if FAULT.with(std::cell::Cell::get) == Some(JointFault::CorruptDigest)
+            && let Ok(PChannelOutcome::Replayed(replay)) = &mut outcome
+            && let Some(last) = replay.results.last_mut()
+        {
+            last.inputs_digest.0[0] ^= 1;
         }
         if let Ok(PChannelOutcome::Replayed(replay)) = &outcome
             && let Some(first) = replay.results.first()
@@ -546,6 +640,9 @@ pub(crate) enum JointFault {
     Error,
     /// The call is made and its first two results are swapped.
     SwapResults,
+    /// The call is made and the LAST result's inputs digest is changed
+    /// (its position echo stays right).
+    CorruptDigest,
 }
 
 #[cfg(test)]
