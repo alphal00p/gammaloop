@@ -1028,6 +1028,43 @@ fn deferred_sites_are_vakint_census_keys() {
     }
 }
 
+/// g133 (lane wf46): vakint's joint-form finalisation key
+/// `route:vakint_finalize_joint` is not a deferred site, so R2 admits a
+/// capture call in which it is counted, as it has since vakint replaced
+/// `fallback:vakint_finalize_joint_expansion` (lane vsr-d, 26 November);
+/// the stale key is gone from the list. Every listed key (the factored
+/// form, the pooled and bounded stage d) keys among them) counted alone
+/// inside a capture call is refused, naming it.
+#[test]
+fn a_joint_form_finalisation_inside_a_capture_call_passes_r2() -> Result<()> {
+    const JOINT: &str = "route:vakint_finalize_joint";
+    ensure!(!sink::DEFERRED_SITES.contains(&JOINT), "{JOINT} is deferred");
+    ensure!(
+        !sink::DEFERRED_SITES.contains(&"fallback:vakint_finalize_joint_expansion"),
+        "the stale key is still deferred"
+    );
+    ensure!(
+        vakint::p_integral::route_census::SITES.iter().any(|(key, _)| *key == JOINT),
+        "{JOINT} is no vakint census key"
+    );
+    let before: BTreeMap<&'static str, u64> =
+        [(JOINT, 2), ("route:vakint_finalize_factored", 3)].into_iter().collect();
+    let mut after = before.clone();
+    *after.get_mut(JOINT).unwrap() += 1;
+    sink::check_no_deferred_sites_for_tests(&before, &after)?;
+    let first: BTreeMap<&'static str, u64> = [(JOINT, 1)].into_iter().collect();
+    sink::check_no_deferred_sites_for_tests(&BTreeMap::new(), &first)?;
+    for key in sink::DEFERRED_SITES {
+        let mut after = after.clone();
+        *after.entry(*key).or_insert(0) += 1;
+        expect_refusal(
+            sink::check_no_deferred_sites_for_tests(&before, &after),
+            &[*key, "inside the capture call", "R2"],
+        )?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- review 8 finding 6
 
 /// Review 8 finding 6 (`reviews/astra-impl-5-probes/merge/probe.rs`): a

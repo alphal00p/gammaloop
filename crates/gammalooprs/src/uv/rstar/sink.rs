@@ -1400,15 +1400,21 @@ pub(super) fn with_lowering_probe<R>(probe: Box<dyn FnMut()>, f: impl FnOnce() -
 /// also holds vakint's pooled reduction (route (A) in process, route (B)'s
 /// round 2, the zero-sector drop) and the calls under its memory bound
 /// (BOUND), all counted inside `vakint::p_integral::stages::reduce` /
-/// `reduce_pool` only. `route:vakint_finalize_joint` is vakint's key for the
-/// joint finalisation since lane vsr-d (before it,
-/// `fallback:vakint_finalize_joint_expansion`, no longer counted).
+/// `reduce_pool` only. NOT listed: `route:vakint_finalize_joint`, vakint's
+/// key for the joint finalisation since lane vsr-d (merged 26 November).
+/// Until g133 this list held the key it replaced,
+/// `fallback:vakint_finalize_joint_expansion`, which vakint no longer
+/// counts, so R2 has admitted a joint-form finalisation inside a capture
+/// call since that merge; g133 keeps that behaviour (lane wf46, the
+/// coordinator's advice). By reading, a capture call finalises no value
+/// with a spectator: loop-free parts are finalised without one, analytic
+/// and Forcer remnants are refused before they run. Listing it is a
+/// decision of its own.
 pub const DEFERRED_SITES: &[&str] = &[
     "fallback:vakint_rustred_outside_certified",
     "route:vakint_channel_replay",
     "route:vakint_channel_replay_off_strict",
     "route:vakint_channel_resumed",
-    "route:vakint_finalize_joint",
     "route:vakint_finalize_factored",
     "fallback:vakint_series_generic",
     "fallback:vakint_vacuum_alias_lacks_data",
