@@ -916,27 +916,72 @@ fn a_bound_with_room_keeps_every_term() {
 }
 
 /// BOUND: a bound with isolation (each chunk in a forked child) is refused,
-/// typed and before any request, under vakint's own request concurrency
-/// above one; the same bound in process runs there.
+/// typed and before any plan or request, under vakint's own request
+/// concurrency above one where a concurrent plan is really taken (4 cores,
+/// 4 in flight, several requests: stage d) and the inline path), and while a
+/// vakint monitor runs; the same bound in process runs concurrently and keeps
+/// the terms. The plan is asserted where the Symbolica licence gives four
+/// threads; without one the plan is sequential and the refusal is asserted
+/// all the same (it does not depend on the plan).
 #[test]
 fn isolation_is_refused_under_request_concurrency() {
+    let licensed = symbolica::license::LicenseManager::max_threads(4) >= 4;
     let concurrent = |isolate: bool| {
         let mut settings = bounded(
             crate::RustRedPMemoryBound::from_gib(4096.0)
                 .with_max_keys(1)
                 .with_isolation(isolate),
         );
-        settings.p_request_concurrency = PRequestConcurrency::in_flight(2);
+        settings.n_cores = 4;
+        settings.p_request_concurrency = PRequestConcurrency::in_flight(4);
         settings
+    };
+    let refused = |error: &VakintError| {
+        matches!(
+            error,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PBoundIsolationRefused {
+                max_in_flight: 4
+            })
+        )
     };
     let forked = concurrent(true);
     let capture = bucket(&forked, 0);
+    let requests: usize = capture
+        .groups
+        .values()
+        .map(|group| group.folded.len())
+        .sum();
+    assert!(requests >= 2, "{requests}");
+    let planned =
+        crate::rustred_evaluation::p_concurrency::request_plan(&forked, requests).is_some();
+    assert_eq!(planned, licensed, "a concurrent plan at stage d)");
+    eprintln!("VKPOOL1 isolation refusal: licensed {licensed}, stage d) plan taken {planned}");
     match reduce(&VAKINT, &forked, &capture, &ReduceOptions::default()) {
-        Err(StageError::Vakint(VakintError::RustRedEvaluation(
-            RustRedEvaluationError::PBoundIsolationRefused { max_in_flight: 2 },
-        ))) => {}
-        other => panic!("expected the isolation refusal, got {other:?}"),
+        Err(StageError::Vakint(error)) if refused(&error) => {}
+        other => panic!("stage d): expected the isolation refusal, got {other:?}"),
     }
+    // The inline path: the folded channels of several closures.
+    let inputs = vec![
+        (
+            closure(1, "vkpisoa"),
+            direct(KITE, "dot(k(1),p(1))*dot(k(2),k(2))", 2),
+        ),
+        (closure(2, "vkpisoa"), direct(BUBBLE, "dot(k(1),p(1))^2", 1)),
+        (
+            closure(3, "vkpisob"),
+            direct(BUBBLE, "dot(k(1),k(1))*dot(k(1),p(1))", 1),
+        ),
+    ];
+    assert_eq!(
+        crate::rustred_evaluation::p_concurrency::request_plan(&forked, inputs.len()).is_some(),
+        licensed,
+        "a concurrent plan inline"
+    );
+    match crate::p_integral::MassiveClosure::evaluate_direct_batch(&VAKINT, &forked, &inputs) {
+        Err(error) if refused(&error) => {}
+        other => panic!("inline: expected the isolation refusal, got {other:?}"),
+    }
+    // In process the same concurrency runs and keeps the terms.
     let (in_process, _) = reduce(
         &VAKINT,
         &concurrent(false),
@@ -947,5 +992,21 @@ fn isolation_is_refused_under_request_concurrency() {
     let (plain, _) = reduce(&VAKINT, &settings(), &capture, &ReduceOptions::default()).unwrap();
     for (a, b) in in_process.entries().iter().zip(plain.entries()) {
         assert_eq!(a.channel.terms, b.channel.terms);
+    }
+    // While a vakint monitor runs: refused, also one request at a time.
+    let alone = bounded(crate::RustRedPMemoryBound::from_gib(4096.0).with_isolation(true));
+    let snapshot = tempfile::tempdir().unwrap();
+    let options = crate::RustRedMonitorOptions {
+        progress_snapshot: Some(snapshot.path().join("snapshot.json")),
+        ..Default::default()
+    };
+    let monitored = crate::RustRedMonitorScope::run(&options, |_| {
+        reduce(&VAKINT, &alone, &capture, &ReduceOptions::default())
+    });
+    match monitored {
+        Err(StageError::Vakint(VakintError::RustRedEvaluation(
+            RustRedEvaluationError::PBoundIsolationUnderMonitor,
+        ))) => {}
+        other => panic!("monitored: expected the refusal, got {other:?}"),
     }
 }

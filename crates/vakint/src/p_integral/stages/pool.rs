@@ -70,9 +70,12 @@ pub struct PoolCapability {
     /// (`route:vakint_p_pool_one_by_one`, the reason in the pool report);
     /// every other failure fails the call. No unreported route.
     pub reported: bool,
-    /// The in-call memory bound is available
+    /// `true` from the pin with chunk1 (`false` in version 1), with two
+    /// meanings: the in-call memory bound is available
     /// ([`crate::RustRedPSweepSettings::memory_bound`], mapped to RustRed's
-    /// chunked calls): `false` in version 1, `true` from the pin with chunk1.
+    /// chunked calls), and route (B) round 2 takes the runner's split results
+    /// (`split=1`: refused while this is `false`), recording them
+    /// (`PBatchShareRhs::split`, `cut`).
     pub chunked: bool,
     /// Version 2: the route (B) files this vakint writes and reads (round 1
     /// writes the contribution and its index, round 2 consumes the runner's
@@ -289,7 +292,6 @@ pub fn plan_pool(
     let handle = vakint.p_library().map_err(|error| to_pool(error.into()))?;
     let engine =
         PoolEngine::new(vakint, settings, &handle, false).map_err(|error| to_pool(error.into()))?;
-    refuse_unbounded_chunking(&engine).map_err(to_pool)?;
     let tags: Vec<&str> = members.iter().map(|member| member.tag).collect();
     let mut slots = Vec::new();
     let mut keys: Vec<BTreeSet<(u32, Vec<i64>)>> = Vec::new();
@@ -798,7 +800,6 @@ pub fn reduce_pool(
     });
     let engine = PoolEngine::new(vakint, settings, &handle, any_inputs)
         .map_err(|error| to_pool(error.into()))?;
-    refuse_unbounded_chunking(&engine).map_err(to_pool)?;
     let p_route = crate::rustred_evaluation::p_route::record_line(&handle.library);
     let tags: Vec<&str> = members.iter().map(|member| member.tag).collect();
     let pool_id = {
@@ -1088,22 +1089,6 @@ fn refuse(
             members: offenders,
         })
     }
-}
-
-/// A chunking of RustRed in force without the settings' memory bound (the
-/// library's `set_chunking` or `RUSTRED_P_CHUNK_MEMORY_GB`) is refused: its
-/// united conditions may come in chunk order, which depends on measured
-/// memory; a pool takes its bound from
-/// [`crate::RustRedPSweepSettings::memory_bound`] (sorted conditions).
-fn refuse_unbounded_chunking(engine: &PoolEngine<'_>) -> Result<(), StageError> {
-    if !engine.bounded() && engine.library().chunking().is_some() {
-        return Err(StageError::Precondition(
-            "RustRed's chunking is on for the p library (PLibrary::set_chunking or RUSTRED_P_CHUNK_MEMORY_GB) \
-             without a memory bound in the settings; a pool takes its bound from RustRedPSweepSettings::memory_bound"
-                .to_owned(),
-        ));
-    }
-    Ok(())
 }
 
 /// What the last RustRed call on this thread split (chunk1), read only under

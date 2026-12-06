@@ -214,6 +214,27 @@ pub enum RustRedEvaluationError {
          (max_in_flight = {max_in_flight}): a child forked while another request thread holds a lock can wait on it forever"
     )]
     PBoundIsolationRefused { max_in_flight: usize },
+    /// BOUND: a memory bound with isolation while a vakint monitor runs in
+    /// this process (`evaluate_with_monitor`, `evaluate_integral_with_monitor`,
+    /// `RustRedMonitorScope::run` with monitoring on): its threads write to
+    /// standard error beside the call, so a forked child can wait on their
+    /// lock. Refused before any request.
+    #[error(
+        "the p memory bound with isolation (each chunk in a forked child) is refused while a vakint monitor runs: \
+         its threads work beside the call and a forked child can wait on a lock they hold"
+    )]
+    PBoundIsolationUnderMonitor,
+    /// BOUND: RustRed's chunking is in force for the p library
+    /// (`PLibrary::set_chunking`, or `RUSTRED_P_CHUNK_MEMORY_GB` in the
+    /// environment) without [`crate::RustRedPSweepSettings::memory_bound`]:
+    /// RustRed would chunk every request and, by its default, run each chunk
+    /// in a forked child. vakint forks only when its settings ask for it, so
+    /// this is refused before any request; set `memory_bound` instead.
+    #[error(
+        "RustRed's chunking is on for the p library (PLibrary::set_chunking or RUSTRED_P_CHUNK_MEMORY_GB) without \
+         RustRedPSweepSettings::memory_bound: refused (RustRed would run its chunks in forked children); set memory_bound instead"
+    )]
+    PChunkingWithoutBound,
     /// The sweep of a p request costs more than
     /// [`crate::RustRedPSweepSettings::cost_limit_core_hours`] and there is no
     /// [`crate::RustRedPSweepSettings::campaign_directory`] for its package:

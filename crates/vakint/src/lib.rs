@@ -2972,8 +2972,10 @@ pub struct RustRedPSweepSettings {
     /// field only when it is set.
     pub pbatch: Option<RustRedPBatch>,
     /// The in-process memory bound of the p table requests (`None` by
-    /// default: vakint sets none, and RustRed's own default applies, which is
-    /// off unless its environment sets one). With it, every p TABLE request of
+    /// default: vakint sets none; a RustRed chunking in force without it,
+    /// from `PLibrary::set_chunking` or `RUSTRED_P_CHUNK_MEMORY_GB`, is
+    /// refused before any request, `RustRedEvaluationError::PChunkingWithoutBound`,
+    /// since RustRed would run its chunks in forked children). With it, every p TABLE request of
     /// these settings (stage d) and the inline path: a channel's request, the
     /// joint channel groups, the calls of `stages::reduce_pool`) is RustRed's
     /// memory-bounded call with this bound, whatever the library or the
@@ -2983,9 +2985,12 @@ pub struct RustRedPSweepSettings {
     /// result summed from several chunks has the united nonzero conditions of
     /// its chunks, sorted (a superset of its own conditions), so its value is
     /// that of the unbounded request and its bytes may differ; a result of one
-    /// chunk is that of the unbounded request. A key whose own reduction
-    /// exceeds the bound fails its request with
-    /// `RustRedEvaluationError::PChunkOverBound`.
+    /// chunk is that of the unbounded request. A key that cannot be reduced
+    /// within the bound (its own reduction, or the rest of the process,
+    /// leaves no room) fails its request with
+    /// `RustRedEvaluationError::PChunkOverBound` (in a pool: `PoolError::Call`);
+    /// a bound at or below the process's resting anonymous memory therefore
+    /// refuses every bounded request, after a few short attempts.
     ///
     /// The bound is on the anonymous resident memory (`RssAnon`) of the WHOLE
     /// process that runs the chunk: everything else the process holds (other
@@ -2993,7 +2998,8 @@ pub struct RustRedPSweepSettings {
     /// memory a stopped chunk left resident) counts against it, so the bounds
     /// of concurrent requests interact. By default every chunk runs in this
     /// process; [`RustRedPMemoryBound::with_isolation`] runs each in a forked
-    /// child instead (refused under `p_request_concurrency` above one).
+    /// child instead (refused under `p_request_concurrency` above one and
+    /// while a vakint monitor runs).
     ///
     /// Not in the route identity, the stage header or any digest; the
     /// settings' `Debug` text shows this field only when it is set (so keys a
@@ -3019,14 +3025,25 @@ pub struct RustRedPMemoryBound {
     pub max_keys: usize,
     /// Each chunk in a forked child process (`false` by default: in this
     /// process). A child starts from this process's memory and gives all of
-    /// its own back at exit, so a stopped chunk leaves nothing resident here;
-    /// but a child forked while ANOTHER thread of this process holds a lock
-    /// (an allocator, a cache, a file lock) can wait on that lock forever.
-    /// Ask for it only when no other thread works during the call: vakint
-    /// refuses it under `p_request_concurrency` above one
-    /// (`RustRedEvaluationError::PBoundIsolationRefused`), and a program that
-    /// embeds vakint with threads of its own must not ask for it while they
-    /// run.
+    /// its own back at exit, so a chunk it finishes or the bound stops leaves
+    /// nothing resident here. RustRed does not honour it for requests of the
+    /// Retain coverage policy (run in this process) nor for a chunk it reruns
+    /// here (a lost or failed child, a failed fork).
+    ///
+    /// The hazard: a child is a copy of this process with ONE thread. A child
+    /// forked while ANOTHER thread holds a lock (the allocator's, standard
+    /// error's, a cache's) waits on it until RustRed's watchdog stops it
+    /// (SIGTERM after `RUSTRED_P_CHUNK_STALL_SECONDS`, 1800 s by default; the
+    /// chunk then runs here), forever if SIGTERM is handled; and the child
+    /// keeps every file lock it inherited until it ends, so OTHER processes
+    /// wait on those. Ask for it only when no other thread of the process
+    /// works during the call. vakint refuses it, before any request or plan,
+    /// under `p_request_concurrency` above one
+    /// (`RustRedEvaluationError::PBoundIsolationRefused`) and while a vakint
+    /// monitor runs (`RustRedEvaluationError::PBoundIsolationUnderMonitor`).
+    /// It cannot see a program's own threads: a program that embeds vakint
+    /// must not ask for isolation while any thread of its own works, nor run
+    /// two vakint calls with isolation at the same time.
     pub isolate: bool,
     /// Tests only: a chunk of more than this many keys reads as above the
     /// bound at its first check.
@@ -3069,9 +3086,11 @@ impl RustRedPMemoryBound {
 
     /// RustRed's setting: this bound and key cap, no weight cap, sorted
     /// united conditions, chunks in this process unless [`Self::isolate`]
-    /// (never RustRed's environment default, which forks).
+    /// (never RustRed's environment default, which forks). Registers the
+    /// release hook once ([`register_release_hook`]).
     pub(crate) fn chunking(&self) -> rustred::propagator::chunking::PChunking {
         use rustred::propagator::chunking::{PChunkGuards, PChunking};
+        register_release_hook();
         PChunking {
             memory_bound_bytes: self.bytes,
             max_keys: self.max_keys,
@@ -3087,6 +3106,27 @@ impl RustRedPMemoryBound {
     pub(crate) fn with_test_trip_above_keys(mut self, keys: usize) -> Self {
         self.test_trip_above_keys = Some(keys);
         self
+    }
+}
+
+/// BOUND: when vakint's mimalloc is the global allocator, RustRed's release
+/// hook between in-process chunks is mimalloc's `mi_collect(true)` (RustRed's
+/// default, glibc's `malloc_trim`, does not reach mimalloc's heap), so that
+/// a stopped chunk's free memory goes back before the next chunk measures
+/// its room. Registered once, by the first bounded request; process-wide.
+fn register_release_hook() {
+    #[cfg(all(feature = "mimalloc", not(feature = "external-global-allocator")))]
+    {
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        fn collect() {
+            // SAFETY: mimalloc's documented entry point, linked through the
+            // `mimalloc` dependency of the global allocator.
+            unsafe { mi_collect(true) }
+        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| rustred::propagator::chunking::set_release_hook(Some(collect)));
     }
 }
 

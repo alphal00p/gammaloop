@@ -494,6 +494,14 @@ fn route_b_round_two_refuses_files_that_do_not_answer_the_bucket() {
     other.rustred_p_sweep.pbatch = Some(RustRedPBatch::new(runner_sha256(), "f".repeat(40)));
     let text = refusal(round_two(&other));
     assert!(text.contains("runner"), "{text}");
+    // A member Off slot whose inputs differ from its contribution's
+    // right-hand side (RustRed's p_inputs_digest, one bit changed).
+    let text = refusal(super::pbatch::with_off_digest_fault(|| round_two(&on)));
+    assert!(
+        text.contains("differs from its contribution (inputs digest"),
+        "{text}"
+    );
+    round_two(&on).unwrap();
     // MISSING: the only outcome is empty.
     let aside = unit.directory.join("aside");
     std::fs::rename(&outcome, &aside).unwrap();
@@ -552,6 +560,7 @@ fn route_b_takes_a_split_result_and_records_it() {
     let (_, outcome) = reduced_once(&on, &capture, work.path());
     let cut = "c".repeat(64);
     let mut split_tag = String::new();
+    let mut uncut_tag = String::new();
     rewrite(&outcome, |result, stats| {
         // One guard more: the numerator of a term's coefficient (a nonzero
         // polynomial in d; the fixture's results have no guards of their own).
@@ -567,6 +576,13 @@ fn route_b_takes_a_split_result_and_records_it() {
         answer.split = true;
         split_tag = answer.tag.clone();
         stats["rhs"][at]["cut"] = serde_json::Value::String(cut.clone());
+        // A second split result, its guards unchanged, without a cut in
+        // stats.json: recorded with no cut.
+        let other = (0..result.rhs.len())
+            .find(|&i| i != at)
+            .expect("two results");
+        result.rhs[other].split = true;
+        uncut_tag = result.rhs[other].tag.clone();
     });
     let (split, stats) = reduce(&VAKINT, &on, &capture, &ReduceOptions::default()).unwrap();
     let share = stats.pbatch.as_ref().unwrap();
@@ -574,12 +590,17 @@ fn route_b_takes_a_split_result_and_records_it() {
         if rhs.tag == split_tag {
             assert!(rhs.split, "{rhs:?}");
             assert_eq!(rhs.cut.as_deref(), Some(cut.as_str()));
+        } else if rhs.tag == uncut_tag {
+            assert!(rhs.split && rhs.cut.is_none(), "{rhs:?}");
         } else {
             assert!(!rhs.split && rhs.cut.is_none(), "{rhs:?}");
         }
     }
+    // Unsplit entries carry neither key in the JSON.
     let json = serde_json::to_string(share).unwrap();
-    assert_eq!(json.matches("\"split\":true").count(), 1, "{json}");
+    assert_eq!(json.matches("\"split\":true").count(), 2, "{json}");
+    assert_eq!(json.matches("\"split\"").count(), 2, "{json}");
+    assert_eq!(json.matches("\"cut\"").count(), 1, "{json}");
     let (single, _) = reduce(
         &VAKINT,
         &settings(2, None),

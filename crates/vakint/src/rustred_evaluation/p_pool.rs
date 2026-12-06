@@ -119,7 +119,7 @@ impl<'h> PoolEngine<'h> {
         let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
         let reducer = ChannelReducer {
             handle,
-            options: checked_request_options(settings)?,
+            options: checked_request_options(settings, &handle.library)?,
             step_cache: if any_inputs {
                 vakint.ordered_step_cache(settings, &handle.cache)?
             } else {

@@ -4809,6 +4809,9 @@ pub fn reduce(
     {
         let _timing = crate::timing::reduce();
         crate::rustred_evaluation::p_relations::install(settings, handle.relations_root.as_deref());
+        // BOUND: refused before the sweep or any concurrent plan (each
+        // request of a plan runs with sequential settings).
+        rr::check_bound(settings, &handle.library)?;
         // With the sweep on, the contexts go through one call: one package per
         // top presentation across them (one right-hand side per context and
         // channel); a campaign outcome of that call names the packages of all

@@ -147,24 +147,48 @@ pub(super) fn request_options(settings: &VakintSettings) -> PRequestOptions {
     }
 }
 
-/// [`request_options`] of a reduction that sends requests: a memory bound
-/// with isolation is refused when vakint's own request concurrency is above
-/// one ([`RustRedEvaluationError::PBoundIsolationRefused`]).
+/// BOUND: what vakint refuses before any plan or request of `settings` on
+/// `library`, so that it forks only when its settings ask for it and nothing
+/// else works beside a forked chunk: a memory bound with isolation under
+/// vakint's own request concurrency above one (whether or not a concurrent
+/// plan would be taken; [`RustRedEvaluationError::PBoundIsolationRefused`])
+/// or while a vakint monitor runs
+/// ([`RustRedEvaluationError::PBoundIsolationUnderMonitor`]); a RustRed
+/// chunking of the library in force without a memory bound
+/// ([`RustRedEvaluationError::PChunkingWithoutBound`]).
+pub(crate) fn check_bound(
+    settings: &VakintSettings,
+    library: &rustred::propagator::library::PLibrary,
+) -> Result<(), RustRedEvaluationError> {
+    match &settings.rustred_p_sweep.memory_bound {
+        Some(bound) if bound.isolate => {
+            let in_flight = settings.p_request_concurrency.max_in_flight;
+            if in_flight > 1 {
+                return Err(RustRedEvaluationError::PBoundIsolationRefused {
+                    max_in_flight: in_flight,
+                });
+            }
+            if super::monitor::monitors_active() {
+                return Err(RustRedEvaluationError::PBoundIsolationUnderMonitor);
+            }
+        }
+        Some(_) => {}
+        None => {
+            if library.chunking().is_some() {
+                return Err(RustRedEvaluationError::PChunkingWithoutBound);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`request_options`] of a reduction that sends requests on `library`,
+/// after [`check_bound`].
 pub(super) fn checked_request_options(
     settings: &VakintSettings,
+    library: &rustred::propagator::library::PLibrary,
 ) -> Result<PRequestOptions, RustRedEvaluationError> {
-    let in_flight = settings.p_request_concurrency.max_in_flight;
-    if in_flight > 1
-        && settings
-            .rustred_p_sweep
-            .memory_bound
-            .as_ref()
-            .is_some_and(|bound| bound.isolate)
-    {
-        return Err(RustRedEvaluationError::PBoundIsolationRefused {
-            max_in_flight: in_flight,
-        });
-    }
+    check_bound(settings, library)?;
     Ok(request_options(settings))
 }
 
@@ -2019,7 +2043,7 @@ pub(crate) fn reduce_requests_unfolded(
     });
     let reducer = ChannelReducer {
         handle: &handle,
-        options: checked_request_options(settings)?,
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if channels.is_empty() {
             None
         } else {
@@ -2599,6 +2623,9 @@ pub(crate) fn reduce_folded_channels(
     mode: FoldMode,
     factored: bool,
 ) -> Result<BTreeMap<(usize, Atom), Vec<ReducedPropagatorValue>>, VakintError> {
+    // BOUND: refused before any concurrent plan (each request of a plan runs
+    // with sequential settings).
+    check_bound(settings, &handle.library)?;
     if settings.p_checkpoint_dir.is_none()
         && !(mode == FoldMode::Coefficient && FoldMode::channel_replay())
         && let Some(plan) = super::p_concurrency::request_plan(settings, folded.len())
@@ -2611,7 +2638,7 @@ pub(crate) fn reduce_folded_channels(
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: checked_request_options(settings)?,
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if folded.is_empty() {
             None
         } else {
@@ -3366,7 +3393,7 @@ pub(crate) fn reduce_contexts_captured(
     let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: checked_request_options(settings)?,
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if contexts.iter().all(|(_, folded)| folded.is_empty()) {
             None
         } else {
@@ -3401,7 +3428,7 @@ pub(crate) fn reduce_folded_channels_captured(
     let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
         handle,
-        options: checked_request_options(settings)?,
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if folded.is_empty() {
             None
         } else {
@@ -3677,7 +3704,7 @@ pub(crate) fn direct_reduction_digest(
 ) -> Result<(String, Vec<PBasis>), VakintError> {
     let reducer = ChannelReducer {
         handle,
-        options: checked_request_options(settings)?,
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: vakint.ordered_step_cache(settings, &handle.cache)?,
         epsilon: crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol),
     };
@@ -3709,7 +3736,7 @@ pub(crate) fn reduce_requests_eager(
     }
     let reducer = ChannelReducer {
         handle: &handle,
-        options: checked_request_options(settings)?,
+        options: checked_request_options(settings, &handle.library)?,
         step_cache: if channels.is_empty() {
             None
         } else {

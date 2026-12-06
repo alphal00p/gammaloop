@@ -504,6 +504,8 @@ pub(super) fn reduce_pbatch(
                 .remove(&tag)
                 .ok_or_else(|| refused(format!("the member's Off request {tag:?} is not in its contribution")))?;
             let ours = p_inputs_digest(&engine.off_inputs(&state, slot.slot)?);
+            #[cfg(test)]
+            let ours = off_digest_fault(ours);
             if Some(ours) != planned_digest(&planned, &tag) {
                 return Err(refused(format!(
                     "the member's Off request {tag:?} differs from its contribution (inputs digest {})",
@@ -554,6 +556,29 @@ pub(super) fn reduce_pbatch(
     let capture = assemble(input, settings, entries);
     stats.resources = probe.finish();
     Ok((capture, stats))
+}
+
+#[cfg(test)]
+thread_local! {
+    static OFF_DIGEST_FAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: `work` with every member Off-slot digest of round 2 changed in
+/// one bit (the slot then differs from its contribution).
+#[cfg(test)]
+pub(super) fn with_off_digest_fault<T>(work: impl FnOnce() -> T) -> T {
+    OFF_DIGEST_FAULT.with(|fault| fault.set(true));
+    let result = work();
+    OFF_DIGEST_FAULT.with(|fault| fault.set(false));
+    result
+}
+
+#[cfg(test)]
+fn off_digest_fault(mut digest: PInputsDigest) -> PInputsDigest {
+    if OFF_DIGEST_FAULT.with(std::cell::Cell::get) {
+        digest.0[0] ^= 1;
+    }
+    digest
 }
 
 /// RustRed's `p_inputs_digest` of the planned right-hand side `tag`.
