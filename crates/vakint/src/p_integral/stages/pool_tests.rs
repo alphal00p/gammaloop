@@ -917,22 +917,27 @@ fn a_bound_with_room_keeps_every_term() {
 
 /// BOUND: a bound with isolation (each chunk in a forked child) is refused,
 /// typed and before any plan or request, under vakint's own request
-/// concurrency above one where a concurrent plan is really taken (4 cores,
-/// 4 in flight, several requests: stage d) and the inline path), and while a
-/// vakint monitor runs; the same bound in process runs concurrently and keeps
-/// the terms. The plan is asserted where the Symbolica licence gives four
-/// threads; without one the plan is sequential and the refusal is asserted
-/// all the same (it does not depend on the plan).
+/// concurrency above one (4 in flight) where a concurrent plan is really
+/// taken: stage d) of several requests, and the inline path of ONE closure
+/// with several channels (`evaluate_direct_batch` reduces closure by
+/// closure); and while a vakint monitor runs. The same bound in process runs
+/// concurrently and keeps the terms. Cores: min(available, 4). The plan is
+/// asserted where at least two cores are available and the Symbolica licence
+/// gives them; below two the plan arm is skipped (said in the output); the
+/// refusal is asserted in every case (it does not depend on the plan).
 #[test]
 fn isolation_is_refused_under_request_concurrency() {
-    let licensed = symbolica::license::LicenseManager::max_threads(4) >= 4;
+    let cores = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(4);
+    let licensed = symbolica::license::LicenseManager::max_threads(cores) >= 2;
     let concurrent = |isolate: bool| {
         let mut settings = bounded(
             crate::RustRedPMemoryBound::from_gib(4096.0)
                 .with_max_keys(1)
                 .with_isolation(isolate),
         );
-        settings.n_cores = 4;
+        settings.n_cores = cores;
         settings.p_request_concurrency = PRequestConcurrency::in_flight(4);
         settings
     };
@@ -944,6 +949,18 @@ fn isolation_is_refused_under_request_concurrency() {
             })
         )
     };
+    let plan = |settings: &VakintSettings, requests: usize, arm: &str| {
+        let planned =
+            crate::rustred_evaluation::p_concurrency::request_plan(settings, requests).is_some();
+        if cores >= 2 {
+            assert_eq!(planned, licensed, "a concurrent plan {arm}");
+        } else {
+            eprintln!("VKPOOL1 {arm}: {cores} core available, the plan arm is skipped");
+        }
+        eprintln!(
+            "VKPOOL1 isolation refusal {arm}: cores {cores}, licensed {licensed}, plan taken {planned}"
+        );
+    };
     let forked = concurrent(true);
     let capture = bucket(&forked, 0);
     let requests: usize = capture
@@ -952,32 +969,40 @@ fn isolation_is_refused_under_request_concurrency() {
         .map(|group| group.folded.len())
         .sum();
     assert!(requests >= 2, "{requests}");
-    let planned =
-        crate::rustred_evaluation::p_concurrency::request_plan(&forked, requests).is_some();
-    assert_eq!(planned, licensed, "a concurrent plan at stage d)");
-    eprintln!("VKPOOL1 isolation refusal: licensed {licensed}, stage d) plan taken {planned}");
+    plan(&forked, requests, "at stage d)");
     match reduce(&VAKINT, &forked, &capture, &ReduceOptions::default()) {
         Err(StageError::Vakint(error)) if refused(&error) => {}
         other => panic!("stage d): expected the isolation refusal, got {other:?}"),
     }
-    // The inline path: the folded channels of several closures.
-    let inputs = vec![
-        (
-            closure(1, "vkpisoa"),
-            direct(KITE, "dot(k(1),p(1))*dot(k(2),k(2))", 2),
+    // The inline path: ONE closure whose numerator gives several channels
+    // (scale powers and a non-rational coefficient), counted on its lowering.
+    let inline = vec![(
+        closure(2, "vkpisoa"),
+        direct(
+            BUBBLE,
+            "dot(k(1),p(1))^2+dot(k(1),k(1))+vkpisoc*dot(k(1),p(1))",
+            1,
         ),
-        (closure(2, "vkpisoa"), direct(BUBBLE, "dot(k(1),p(1))^2", 1)),
-        (
-            closure(3, "vkpisob"),
-            direct(BUBBLE, "dot(k(1),k(1))*dot(k(1),p(1))", 1),
-        ),
-    ];
-    assert_eq!(
-        crate::rustred_evaluation::p_concurrency::request_plan(&forked, inputs.len()).is_some(),
-        licensed,
-        "a concurrent plan inline"
-    );
-    match crate::p_integral::MassiveClosure::evaluate_direct_batch(&VAKINT, &forked, &inputs) {
+    )];
+    let lowered = lower(
+        &VAKINT,
+        &forked,
+        StageInput::Direct(&inline),
+        &LowerOptions {
+            remnant: RemnantPolicy::capture_only(),
+            ..LowerOptions::default()
+        },
+    )
+    .unwrap()
+    .0;
+    let channels: usize = lowered
+        .groups
+        .values()
+        .map(|group| group.folded.len())
+        .sum();
+    assert!(channels >= 2, "one closure with {channels} channels");
+    plan(&forked, channels, "inline");
+    match crate::p_integral::MassiveClosure::evaluate_direct_batch(&VAKINT, &forked, &inline) {
         Err(error) if refused(&error) => {}
         other => panic!("inline: expected the isolation refusal, got {other:?}"),
     }
