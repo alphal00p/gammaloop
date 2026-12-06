@@ -154,7 +154,7 @@
 <a href=#153 id=153 data-nosnippet>153</a>            }
 <a href=#154 id=154 data-nosnippet>154</a>            <span class="kw">let </span>overall_factor = SymbolicTensor::infer_indexed(g.overall_factor.clone())<span class="question-mark">?</span>;
 <a href=#155 id=155 data-nosnippet>155</a>            <span class="kw">let </span>complete = complete_evaluation_for_this_graph
-<a href=#156 id=156 data-nosnippet>156</a>                .multiply(g.global_prefactor.projector.clone())<span class="question-mark">?
+<a href=#156 id=156 data-nosnippet>156</a>                .multiply(g.global_prefactor.scoped_projector()<span class="question-mark">?</span>)<span class="question-mark">?
 <a href=#157 id=157 data-nosnippet>157</a>                </span>.multiply(overall_factor)<span class="question-mark">?</span>;
 <a href=#158 id=158 data-nosnippet>158</a>            full_evaluation = <span class="prelude-val">Some</span>(<span class="kw">match </span>full_evaluation {
 <a href=#159 id=159 data-nosnippet>159</a>                <span class="prelude-val">Some</span>(sum) =&gt; sum.try_add(<span class="kw-2">&amp;</span>complete)<span class="question-mark">?</span>,
@@ -318,7 +318,7 @@
 <a href=#317 id=317 data-nosnippet>317</a>            <span class="macro">assert_eq!</span>(slot.rep(), Minkowski {}.new_rep(GS.dim).to_lib());
 <a href=#318 id=318 data-nosnippet>318</a>        }
 <a href=#319 id=319 data-nosnippet>319</a>        <span class="macro">assert!</span>(!component.is_zero());
-<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">let </span>closed = component.multiply(graph.graph.global_prefactor.projector.clone())<span class="question-mark">?</span>;
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">let </span>closed = component.multiply(graph.graph.global_prefactor.scoped_projector()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#321 id=321 data-nosnippet>321</a>        <span class="macro">assert!</span>(
 <a href=#322 id=322 data-nosnippet>322</a>            closed.is_scalar(),
 <a href=#323 id=323 data-nosnippet>323</a>            <span class="string">"the declared projector must close both ports"

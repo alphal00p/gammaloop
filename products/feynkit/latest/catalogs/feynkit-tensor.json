@@ -74,7 +74,7 @@
             "source": {
               "identifier": "feynkit_tensor::reduction::TensorReducer",
               "file": "crates/feynkit-tensor/src/reduction.rs",
-              "line": 355,
+              "line": 358,
               "column": 1
             }
           }

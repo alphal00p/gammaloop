@@ -55,6 +55,8 @@ As with <code>TensorReducer</code>, reduction requires at least one integrated v
     expression: <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;&amp;SymbolicTensor&lt;Canonicalized&lt;OrderedStructure&lt;LibraryRep, PartialIndex&lt;AbstractIndex&gt;&gt;&gt;&gt;&gt;,
 ) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/result/enum.Result.html" title="enum core::result::Result">Result</a>&lt;<a class="struct" href="struct.TensorReduction.html" title="struct feynkit::TensorReduction">TensorReduction</a>, <a class="enum" href="enum.TensorReductionError.html" title="enum feynkit::TensorReductionError">TensorReductionError</a>&gt;</h4></section></summary><div class="docblock"><p>Reduce a selected region using an explicitly supplied projector and its
 paired internal momenta; boundary and external-state momenta stay fixed.
+The projector owns the contractions it closes, as scoped by
+[<code>symbols::projector_scope</code>], before it multiplies the selected numerator.
 A supplied expression replaces the selected numerator and projector,
 allowing reduction after tensor contractions or a UV expansion.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="tymethod.reduce_tensor_numerator" class="method"><h4 class="code-header">fn <a href="#tymethod.reduce_tensor_numerator" class="fn">reduce_tensor_numerator</a>(

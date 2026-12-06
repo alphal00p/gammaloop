@@ -396,266 +396,260 @@
 <a href=#395 id=395 data-nosnippet>395</a>
 <a href=#396 id=396 data-nosnippet>396</a>            <span class="kw">if </span>retained_prefactor.is_none() {
 <a href=#397 id=397 data-nosnippet>397</a>                <span class="kw">let </span>overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())<span class="question-mark">?</span>;
-<a href=#398 id=398 data-nosnippet>398</a>                retained_prefactor = <span class="prelude-val">Some</span>(
-<a href=#399 id=399 data-nosnippet>399</a>                    graph
-<a href=#400 id=400 data-nosnippet>400</a>                        .global_prefactor
-<a href=#401 id=401 data-nosnippet>401</a>                        .projector
-<a href=#402 id=402 data-nosnippet>402</a>                        .clone()
-<a href=#403 id=403 data-nosnippet>403</a>                        .multiply(graph.global_prefactor.num.clone())<span class="question-mark">?
-<a href=#404 id=404 data-nosnippet>404</a>                        </span>.multiply(overall)<span class="question-mark">?</span>,
-<a href=#405 id=405 data-nosnippet>405</a>                );
-<a href=#406 id=406 data-nosnippet>406</a>            }
-<a href=#407 id=407 data-nosnippet>407</a>            <span class="kw">let </span>prefactor = retained_prefactor
-<a href=#408 id=408 data-nosnippet>408</a>                .as_ref()
-<a href=#409 id=409 data-nosnippet>409</a>                .expect(<span class="string">"initialized user prefactor"</span>)
-<a href=#410 id=410 data-nosnippet>410</a>                .clone();
-<a href=#411 id=411 data-nosnippet>411</a>            <span class="kw">let </span>cooking = CookSettings::indices()
-<a href=#412 id=412 data-nosnippet>412</a>                .with_mode(CookMode::ReversibleEncoding)
-<a href=#413 id=413 data-nosnippet>413</a>                .with_representation_payloads(<span class="bool-val">true</span>, <span class="bool-val">true</span>);
-<a href=#414 id=414 data-nosnippet>414</a>            <span class="kw">let </span>physical = physical.multiply(prefactor)<span class="question-mark">?</span>;
-<a href=#415 id=415 data-nosnippet>415</a>            <span class="macro">debug_tags!</span>(#generation, #uv, #inspect, #dump;
-<a href=#416 id=416 data-nosnippet>416</a>                log.expression = physical.expression(),
-<a href=#417 id=417 data-nosnippet>417</a>                dod = n.data.spinney.dod,
-<a href=#418 id=418 data-nosnippet>418</a>                <span class="string">"Dumped pole part color simplification input"
-<a href=#419 id=419 data-nosnippet>419</a>            </span>);
-<a href=#420 id=420 data-nosnippet>420</a>            <span class="kw">let </span>reduced = physical
-<a href=#421 id=421 data-nosnippet>421</a>                .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
-<a href=#422 id=422 data-nosnippet>422</a>                    color: <span class="prelude-val">Some</span>(ColorSimplifySettings::default()),
-<a href=#423 id=423 data-nosnippet>423</a>                    ..Default::default()
-<a href=#424 id=424 data-nosnippet>424</a>                })<span class="question-mark">?
-<a href=#425 id=425 data-nosnippet>425</a>                </span>.contract(idenso::tensor::ContractSettings {
-<a href=#426 id=426 data-nosnippet>426</a>                    collect_chains: <span class="bool-val">false</span>,
-<a href=#427 id=427 data-nosnippet>427</a>                    collect_traces: <span class="bool-val">false</span>,
-<a href=#428 id=428 data-nosnippet>428</a>                    ..Default::default()
-<a href=#429 id=429 data-nosnippet>429</a>                })<span class="question-mark">?
-<a href=#430 id=430 data-nosnippet>430</a>                </span>.to_dots()<span class="question-mark">?</span>;
-<a href=#431 id=431 data-nosnippet>431</a>            <span class="kw">let </span>atom = cooking.uncook(reduced.expression().as_view());
-<a href=#432 id=432 data-nosnippet>432</a>
-<a href=#433 id=433 data-nosnippet>433</a>            <span class="macro">debug_tags!</span>(#generation, #uv, #graph, #term;
-<a href=#434 id=434 data-nosnippet>434</a>                forest_term=%
-<a href=#435 id=435 data-nosnippet>435</a>                n.data
-<a href=#436 id=436 data-nosnippet>436</a>                    .simple_approx
-<a href=#437 id=437 data-nosnippet>437</a>                    .as_ref()
-<a href=#438 id=438 data-nosnippet>438</a>                    .unwrap()
-<a href=#439 id=439 data-nosnippet>439</a>                    .expr(<span class="kw-2">&amp;</span>graph.full_filter()),
-<a href=#440 id=440 data-nosnippet>440</a>               expr = % atom.log_print(<span class="prelude-val">None</span>),<span class="string">"Term"
-<a href=#441 id=441 data-nosnippet>441</a>            </span>);
-<a href=#442 id=442 data-nosnippet>442</a>            sum = <span class="prelude-val">Some</span>(<span class="kw">match </span>sum {
-<a href=#443 id=443 data-nosnippet>443</a>                <span class="prelude-val">Some</span>(sum) =&gt; sum.try_add(<span class="kw-2">&amp;</span>reduced)<span class="question-mark">?</span>,
-<a href=#444 id=444 data-nosnippet>444</a>                <span class="prelude-val">None </span>=&gt; reduced,
-<a href=#445 id=445 data-nosnippet>445</a>            });
-<a href=#446 id=446 data-nosnippet>446</a>        }
-<a href=#447 id=447 data-nosnippet>447</a>
-<a href=#448 id=448 data-nosnippet>448</a>        <span class="kw">let </span>sum = <span class="kw">match </span>sum {
-<a href=#449 id=449 data-nosnippet>449</a>            <span class="prelude-val">Some</span>(sum) =&gt; sum,
-<a href=#450 id=450 data-nosnippet>450</a>            <span class="prelude-val">None </span>=&gt; SymbolicTensor::from_produced_indexed_parts(
-<a href=#451 id=451 data-nosnippet>451</a>                Atom::Zero,
-<a href=#452 id=452 data-nosnippet>452</a>                IndexedStructure::identity(OrderedStructure::scalar_structure()),
-<a href=#453 id=453 data-nosnippet>453</a>            )<span class="question-mark">?</span>,
-<a href=#454 id=454 data-nosnippet>454</a>        };
-<a href=#455 id=455 data-nosnippet>455</a>        <span class="kw">let </span>cooking = CookSettings::indices()
-<a href=#456 id=456 data-nosnippet>456</a>            .with_mode(CookMode::ReversibleEncoding)
-<a href=#457 id=457 data-nosnippet>457</a>            .with_representation_payloads(<span class="bool-val">true</span>, <span class="bool-val">true</span>);
-<a href=#458 id=458 data-nosnippet>458</a>        <span class="prelude-val">Ok</span>(RenormalizationPart::legacy(
-<a href=#459 id=459 data-nosnippet>459</a>            cooking
-<a href=#460 id=460 data-nosnippet>460</a>                .uncook(sum.expression().as_view())
-<a href=#461 id=461 data-nosnippet>461</a>                .replace_multiple(<span class="kw-2">&amp;</span>replacements)
-<a href=#462 id=462 data-nosnippet>462</a>                .replace(GS.m_uv_expansion)
-<a href=#463 id=463 data-nosnippet>463</a>                .with(GS.m_uv_vacuum),
-<a href=#464 id=464 data-nosnippet>464</a>            sum.structure().clone(),
-<a href=#465 id=465 data-nosnippet>465</a>        ))
-<a href=#466 id=466 data-nosnippet>466</a>    }
-<a href=#467 id=467 data-nosnippet>467</a>
-<a href=#468 id=468 data-nosnippet>468</a>    <span class="attr">#[debug_instrument(graph = %graph.log_display())]
-<a href=#469 id=469 data-nosnippet>469</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>orientation_parametric_expr(<span class="kw-2">&amp;</span><span class="self">self</span>, graph: <span class="kw-2">&amp;</span>Graph) -&gt; <span class="prelude-ty">Result</span>&lt;FinalIntegrands&gt; {
-<a href=#470 id=470 data-nosnippet>470</a>        <span class="kw">let </span><span class="kw-2">mut </span>sum: <span class="prelude-ty">Option</span>&lt;FinalIntegrands&gt; = <span class="prelude-val">None</span>;
-<a href=#471 id=471 data-nosnippet>471</a>
-<a href=#472 id=472 data-nosnippet>472</a>        <span class="kw">for </span>(<span class="kw">_</span>, n) <span class="kw">in </span><span class="kw-2">&amp;</span><span class="self">self</span>.dag.nodes {
-<a href=#473 id=473 data-nosnippet>473</a>            <span class="macro">debug_tags!</span>(#generation, #uv, #graph, #term;
-<a href=#474 id=474 data-nosnippet>474</a>                dod = %n.data.dod(),
-<a href=#475 id=475 data-nosnippet>475</a>                log.graph = %graph.dot_lmb_of(<span class="kw-2">&amp;</span>n.data.spinney.subgraph,<span class="kw-2">&amp;</span>n.data.spinney.lmb),
-<a href=#476 id=476 data-nosnippet>476</a>                simple = %n.data.simple_display(graph),<span class="string">"Terms"
-<a href=#477 id=477 data-nosnippet>477</a>            </span>);
-<a href=#478 id=478 data-nosnippet>478</a>            <span class="kw">let </span>color = TensorCollectFilter::Reps([
-<a href=#479 id=479 data-nosnippet>479</a>                ColorAdjoint {}.into(),
-<a href=#480 id=480 data-nosnippet>480</a>                ColorFundamental {}.into(),
-<a href=#481 id=481 data-nosnippet>481</a>                ColorSextet {}.into(),
-<a href=#482 id=482 data-nosnippet>482</a>            ]);
-<a href=#483 id=483 data-nosnippet>483</a>            <span class="kw">let </span>terms = n.data.final_integrand(graph)<span class="question-mark">?</span>.collect(color)<span class="question-mark">?</span>;
-<a href=#484 id=484 data-nosnippet>484</a>            sum = <span class="prelude-val">Some</span>(<span class="kw">match </span>sum {
-<a href=#485 id=485 data-nosnippet>485</a>                <span class="prelude-val">Some</span>(sum) =&gt; sum.zip_add([terms]).wrap_err_with(|| {
-<a href=#486 id=486 data-nosnippet>486</a>                    <span class="macro">format!</span>(
-<a href=#487 id=487 data-nosnippet>487</a>                        <span class="string">"while aggregating legacy UV forest term {}"</span>,
-<a href=#488 id=488 data-nosnippet>488</a>                        n.data.simple_display(graph)
-<a href=#489 id=489 data-nosnippet>489</a>                    )
-<a href=#490 id=490 data-nosnippet>490</a>                })<span class="question-mark">?</span>,
-<a href=#491 id=491 data-nosnippet>491</a>                <span class="prelude-val">None </span>=&gt; terms,
-<a href=#492 id=492 data-nosnippet>492</a>            });
-<a href=#493 id=493 data-nosnippet>493</a>        }
-<a href=#494 id=494 data-nosnippet>494</a>
-<a href=#495 id=495 data-nosnippet>495</a>        <span class="kw">let </span>sum = sum.ok_or(<span class="macro">eyre!</span>(<span class="string">"No terms in forest"</span>))<span class="question-mark">?</span>;
-<a href=#496 id=496 data-nosnippet>496</a>        <span class="kw">let </span>split_momentum_replacements = graph
-<a href=#497 id=497 data-nosnippet>497</a>            .iter_edges_of(
-<a href=#498 id=498 data-nosnippet>498</a>                <span class="kw-2">&amp;</span>graph
-<a href=#499 id=499 data-nosnippet>499</a>                    .full_filter()
-<a href=#500 id=500 data-nosnippet>500</a>                    .subtract(<span class="kw-2">&amp;</span>graph.initial_state_cut)
-<a href=#501 id=501 data-nosnippet>501</a>                    .subtract(<span class="kw-2">&amp;</span>graph.tree_edges),
-<a href=#502 id=502 data-nosnippet>502</a>            )
-<a href=#503 id=503 data-nosnippet>503</a>            .filter_map(|(pair, edge_index, <span class="kw">_</span>)| {
-<a href=#504 id=504 data-nosnippet>504</a>                (!<span class="macro">matches!</span>(pair, HedgePair::Unpaired { .. }))
-<a href=#505 id=505 data-nosnippet>505</a>                    .then(|| GS.split_mom_pattern_simple(edge_index))
-<a href=#506 id=506 data-nosnippet>506</a>            })
-<a href=#507 id=507 data-nosnippet>507</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#508 id=508 data-nosnippet>508</a>
-<a href=#509 id=509 data-nosnippet>509</a>        sum.map_expressions(|integrand| {
-<a href=#510 id=510 data-nosnippet>510</a>            <span class="prelude-val">Ok</span>(integrand
-<a href=#511 id=511 data-nosnippet>511</a>                .replace_multiple(<span class="kw-2">&amp;</span>split_momentum_replacements)
-<a href=#512 id=512 data-nosnippet>512</a>                .replace(GS.den(W_.a_, W_.b_, W_.c_, W_.d_))
-<a href=#513 id=513 data-nosnippet>513</a>                .with(W_.d_))
-<a href=#514 id=514 data-nosnippet>514</a>            <span class="comment">// .collect_factors(); Really bad ! Turns
-<a href=#515 id=515 data-nosnippet>515</a>        </span>})
-<a href=#516 id=516 data-nosnippet>516</a>    }
-<a href=#517 id=517 data-nosnippet>517</a>
-<a href=#518 id=518 data-nosnippet>518</a>    <span class="comment">// pub(crate) fn graphs(&amp;self, graph: &amp;Graph) -&gt; String {
-<a href=#519 id=519 data-nosnippet>519</a>    //     let mut out = String::new();
-<a href=#520 id=520 data-nosnippet>520</a>    //     self.dag.nodes.iter().for_each(|(_, a)| {
-<a href=#521 id=521 data-nosnippet>521</a>    //         writeln!(
-<a href=#522 id=522 data-nosnippet>522</a>    //             out,
-<a href=#523 id=523 data-nosnippet>523</a>    //             "//S_{}:\n{}",
-<a href=#524 id=524 data-nosnippet>524</a>    //             a.data.subgraph.string_label(),
-<a href=#525 id=525 data-nosnippet>525</a>    //             a.data.dot(graph)
-<a href=#526 id=526 data-nosnippet>526</a>    //         )
-<a href=#527 id=527 data-nosnippet>527</a>    //         .unwrap()
-<a href=#528 id=528 data-nosnippet>528</a>    //     });
-<a href=#529 id=529 data-nosnippet>529</a>    //     writeln!(
-<a href=#530 id=530 data-nosnippet>530</a>    //         out,
-<a href=#531 id=531 data-nosnippet>531</a>    //         "{}",
-<a href=#532 id=532 data-nosnippet>532</a>    //         self.dag
-<a href=#533 id=533 data-nosnippet>533</a>    //             .to_dot_impl(&amp;|n| format!("label=S_{}", n.data.subgraph.string_label()))
-<a href=#534 id=534 data-nosnippet>534</a>    //     )
-<a href=#535 id=535 data-nosnippet>535</a>    //     .unwrap();
-<a href=#536 id=536 data-nosnippet>536</a>
-<a href=#537 id=537 data-nosnippet>537</a>    //     out
-<a href=#538 id=538 data-nosnippet>538</a>    // }
-<a href=#539 id=539 data-nosnippet>539</a></span>}
-<a href=#540 id=540 data-nosnippet>540</a>
-<a href=#541 id=541 data-nosnippet>541</a><span class="attr">#[cfg(test)]
-<a href=#542 id=542 data-nosnippet>542</a></span><span class="kw">mod </span>tests {
-<a href=#543 id=543 data-nosnippet>543</a>    <span class="kw">use </span>std::sync::Arc;
-<a href=#544 id=544 data-nosnippet>544</a>
-<a href=#545 id=545 data-nosnippet>545</a>    <span class="kw">use </span><span class="kw">super</span>::ParametricIntegrands;
-<a href=#546 id=546 data-nosnippet>546</a>    <span class="kw">use crate</span>::{
-<a href=#547 id=547 data-nosnippet>547</a>        cff::CutCFFIndex, graph::cuts::CutSet, integrands::process::param_builder::FnMapEntry,
-<a href=#548 id=548 data-nosnippet>548</a>        uv::Integrands,
-<a href=#549 id=549 data-nosnippet>549</a>    };
-<a href=#550 id=550 data-nosnippet>550</a>    <span class="kw">use </span>symbolica::{
-<a href=#551 id=551 data-nosnippet>551</a>        atom::{Atom, AtomCore},
-<a href=#552 id=552 data-nosnippet>552</a>        function, symbol,
-<a href=#553 id=553 data-nosnippet>553</a>    };
-<a href=#554 id=554 data-nosnippet>554</a>
-<a href=#555 id=555 data-nosnippet>555</a>    <span class="attr">#[test]
-<a href=#556 id=556 data-nosnippet>556</a>    </span><span class="kw">fn </span>semantic_maps_substitute_shared_bodies_while_prefactors_multiply_roots()
-<a href=#557 id=557 data-nosnippet>557</a>    -&gt; color_eyre::Result&lt;()&gt; {
-<a href=#558 id=558 data-nosnippet>558</a>        <span class="kw">crate</span>::initialisation::test_initialise()<span class="question-mark">?</span>;
-<a href=#559 id=559 data-nosnippet>559</a>        <span class="kw">let </span>family = <span class="macro">symbol!</span>(<span class="string">"gammalooprs::uv::numerator_family"</span>);
-<a href=#560 id=560 data-nosnippet>560</a>        <span class="kw">let </span>parameter = <span class="macro">symbol!</span>(<span class="string">"uv_forest_test::parameter"</span>);
-<a href=#561 id=561 data-nosnippet>561</a>        <span class="kw">let </span>scope = Atom::var(<span class="macro">symbol!</span>(<span class="string">"uv_forest_test::scope"</span>));
-<a href=#562 id=562 data-nosnippet>562</a>        <span class="kw">let </span>coordinate = Atom::var(<span class="macro">symbol!</span>(<span class="string">"uv_forest_test::coordinate"</span>));
-<a href=#563 id=563 data-nosnippet>563</a>        <span class="kw">let </span>definition = Arc::new(FnMapEntry {
-<a href=#564 id=564 data-nosnippet>564</a>            inlining: symbolica::evaluate::InliningPolicy::Always,
-<a href=#565 id=565 data-nosnippet>565</a>            is_alias: <span class="bool-val">false</span>,
-<a href=#566 id=566 data-nosnippet>566</a>            lhs: <span class="macro">function!</span>(family, <span class="kw-2">&amp;</span>scope, parameter),
-<a href=#567 id=567 data-nosnippet>567</a>            rhs: <span class="kw">crate</span>::numerator::AppliedFeynmanRule::new(Atom::var(parameter) + <span class="kw-2">&amp;</span>coordinate)<span class="question-mark">?
-<a href=#568 id=568 data-nosnippet>568</a>                </span>.expr,
-<a href=#569 id=569 data-nosnippet>569</a>            args: <span class="macro">vec!</span>[parameter.into()],
-<a href=#570 id=570 data-nosnippet>570</a>            tags: <span class="macro">vec!</span>[scope.clone()],
-<a href=#571 id=571 data-nosnippet>571</a>        });
-<a href=#572 id=572 data-nosnippet>572</a>        <span class="kw">let </span>cut = CutCFFIndex::new_all_none();
-<a href=#573 id=573 data-nosnippet>573</a>        <span class="kw">let </span>original = ParametricIntegrands {
-<a href=#574 id=574 data-nosnippet>574</a>            fixed_on_shell_spatial_velocity: <span class="prelude-val">Some</span>([<span class="string">"1/4"</span>, <span class="string">"1/2"</span>, <span class="string">"1/2"</span>].map(str::to_owned)),
-<a href=#575 id=575 data-nosnippet>575</a>            integrands: Integrands::from_iter([(cut, <span class="kw-2">&amp;</span>coordinate * <span class="macro">function!</span>(family, <span class="kw-2">&amp;</span>scope, <span class="number">2</span>))])
-<a href=#576 id=576 data-nosnippet>576</a>                .with_numerators([Arc::clone(<span class="kw-2">&amp;</span>definition)])<span class="question-mark">?</span>,
-<a href=#577 id=577 data-nosnippet>577</a>            cuts: CutSet::empty(<span class="number">3</span>),
-<a href=#578 id=578 data-nosnippet>578</a>        };
-<a href=#579 id=579 data-nosnippet>579</a>        <span class="kw">let </span>multiplied = original.clone().map(|atom| Atom::num(<span class="number">3</span>) * atom);
-<a href=#580 id=580 data-nosnippet>580</a>        <span class="macro">assert_eq!</span>(
-<a href=#581 id=581 data-nosnippet>581</a>            multiplied.fixed_on_shell_spatial_velocity,
-<a href=#582 id=582 data-nosnippet>582</a>            original.fixed_on_shell_spatial_velocity
-<a href=#583 id=583 data-nosnippet>583</a>        );
-<a href=#584 id=584 data-nosnippet>584</a>        <span class="macro">assert_eq!</span>(
-<a href=#585 id=585 data-nosnippet>585</a>            original.zero_like().fixed_on_shell_spatial_velocity,
-<a href=#586 id=586 data-nosnippet>586</a>            original.fixed_on_shell_spatial_velocity
-<a href=#587 id=587 data-nosnippet>587</a>        );
-<a href=#588 id=588 data-nosnippet>588</a>        <span class="macro">assert!</span>(Arc::ptr_eq(
-<a href=#589 id=589 data-nosnippet>589</a>            <span class="kw-2">&amp;</span>multiplied.integrands.numerators()[<span class="number">0</span>],
-<a href=#590 id=590 data-nosnippet>590</a>            <span class="kw-2">&amp;</span>definition
-<a href=#591 id=591 data-nosnippet>591</a>        ));
-<a href=#592 id=592 data-nosnippet>592</a>        <span class="macro">assert_eq!</span>(
-<a href=#593 id=593 data-nosnippet>593</a>            multiplied.integrands.resolved()<span class="question-mark">?</span>,
-<a href=#594 id=594 data-nosnippet>594</a>            Integrands::from_iter([(
-<a href=#595 id=595 data-nosnippet>595</a>                cut,
-<a href=#596 id=596 data-nosnippet>596</a>                Atom::num(<span class="number">3</span>) * <span class="kw-2">&amp;</span>coordinate * (Atom::num(<span class="number">2</span>) + <span class="kw-2">&amp;</span>coordinate)
-<a href=#597 id=597 data-nosnippet>597</a>            )])
-<a href=#598 id=598 data-nosnippet>598</a>        );
-<a href=#599 id=599 data-nosnippet>599</a>
-<a href=#600 id=600 data-nosnippet>600</a>        <span class="kw">let </span><span class="kw-2">mut </span>visited = <span class="number">0</span>;
-<a href=#601 id=601 data-nosnippet>601</a>        <span class="kw">let </span>substituted = original.map_expressions(|atom| {
-<a href=#602 id=602 data-nosnippet>602</a>            visited += <span class="number">1</span>;
-<a href=#603 id=603 data-nosnippet>603</a>            <span class="prelude-val">Ok</span>(atom
-<a href=#604 id=604 data-nosnippet>604</a>                .replace(coordinate.to_pattern())
-<a href=#605 id=605 data-nosnippet>605</a>                .with(Atom::num(<span class="number">2</span>) * <span class="kw-2">&amp;</span>coordinate))
-<a href=#606 id=606 data-nosnippet>606</a>        })<span class="question-mark">?</span>;
-<a href=#607 id=607 data-nosnippet>607</a>        <span class="macro">assert_eq!</span>(visited, <span class="number">2</span>, <span class="string">"visit the root and shared body once each"</span>);
-<a href=#608 id=608 data-nosnippet>608</a>        <span class="macro">assert_eq!</span>(substituted.cuts, CutSet::empty(<span class="number">3</span>));
-<a href=#609 id=609 data-nosnippet>609</a>        <span class="macro">assert_eq!</span>(
-<a href=#610 id=610 data-nosnippet>610</a>            substituted.fixed_on_shell_spatial_velocity,
-<a href=#611 id=611 data-nosnippet>611</a>            <span class="prelude-val">Some</span>([<span class="string">"1/4"</span>, <span class="string">"1/2"</span>, <span class="string">"1/2"</span>].map(str::to_owned))
-<a href=#612 id=612 data-nosnippet>612</a>        );
-<a href=#613 id=613 data-nosnippet>613</a>        <span class="macro">assert_eq!</span>(
-<a href=#614 id=614 data-nosnippet>614</a>            substituted.integrands.resolved()<span class="question-mark">?</span>,
-<a href=#615 id=615 data-nosnippet>615</a>            Integrands::from_iter([(
-<a href=#616 id=616 data-nosnippet>616</a>                cut,
-<a href=#617 id=617 data-nosnippet>617</a>                Atom::num(<span class="number">2</span>) * <span class="kw-2">&amp;</span>coordinate * (Atom::num(<span class="number">2</span>) + Atom::num(<span class="number">2</span>) * <span class="kw-2">&amp;</span>coordinate)
-<a href=#618 id=618 data-nosnippet>618</a>            )])
-<a href=#619 id=619 data-nosnippet>619</a>        );
-<a href=#620 id=620 data-nosnippet>620</a>        <span class="prelude-val">Ok</span>(())
-<a href=#621 id=621 data-nosnippet>621</a>    }
-<a href=#622 id=622 data-nosnippet>622</a>
-<a href=#623 id=623 data-nosnippet>623</a>    <span class="attr">#[test]
-<a href=#624 id=624 data-nosnippet>624</a>    </span><span class="kw">fn </span>zero_like_preserves_shape_and_cuts() {
-<a href=#625 id=625 data-nosnippet>625</a>        <span class="kw">let </span>integrands = ParametricIntegrands {
-<a href=#626 id=626 data-nosnippet>626</a>            fixed_on_shell_spatial_velocity: <span class="prelude-val">None</span>,
-<a href=#627 id=627 data-nosnippet>627</a>            integrands: Integrands::from_iter([
-<a href=#628 id=628 data-nosnippet>628</a>                (CutCFFIndex::new_all_none(), Atom::var(<span class="macro">symbol!</span>(<span class="string">"x"</span>))),
-<a href=#629 id=629 data-nosnippet>629</a>                (
-<a href=#630 id=630 data-nosnippet>630</a>                    CutCFFIndex {
-<a href=#631 id=631 data-nosnippet>631</a>                        left_threshold_order: <span class="prelude-val">Some</span>(<span class="number">1</span>),
-<a href=#632 id=632 data-nosnippet>632</a>                        right_threshold_order: <span class="prelude-val">None</span>,
-<a href=#633 id=633 data-nosnippet>633</a>                        lu_cut_order: <span class="prelude-val">None</span>,
-<a href=#634 id=634 data-nosnippet>634</a>                    },
-<a href=#635 id=635 data-nosnippet>635</a>                    Atom::num(<span class="number">7</span>),
-<a href=#636 id=636 data-nosnippet>636</a>                ),
-<a href=#637 id=637 data-nosnippet>637</a>            ]),
-<a href=#638 id=638 data-nosnippet>638</a>            cuts: CutSet::empty(<span class="number">3</span>),
-<a href=#639 id=639 data-nosnippet>639</a>        };
-<a href=#640 id=640 data-nosnippet>640</a>
-<a href=#641 id=641 data-nosnippet>641</a>        <span class="kw">let </span>zeroed = integrands.zero_like();
-<a href=#642 id=642 data-nosnippet>642</a>
-<a href=#643 id=643 data-nosnippet>643</a>        <span class="macro">assert_eq!</span>(
-<a href=#644 id=644 data-nosnippet>644</a>            zeroed.integrands,
-<a href=#645 id=645 data-nosnippet>645</a>            Integrands::from_iter([
-<a href=#646 id=646 data-nosnippet>646</a>                (CutCFFIndex::new_all_none(), Atom::Zero),
-<a href=#647 id=647 data-nosnippet>647</a>                (
-<a href=#648 id=648 data-nosnippet>648</a>                    CutCFFIndex {
-<a href=#649 id=649 data-nosnippet>649</a>                        left_threshold_order: <span class="prelude-val">Some</span>(<span class="number">1</span>),
-<a href=#650 id=650 data-nosnippet>650</a>                        right_threshold_order: <span class="prelude-val">None</span>,
-<a href=#651 id=651 data-nosnippet>651</a>                        lu_cut_order: <span class="prelude-val">None</span>,
-<a href=#652 id=652 data-nosnippet>652</a>                    },
-<a href=#653 id=653 data-nosnippet>653</a>                    Atom::Zero,
-<a href=#654 id=654 data-nosnippet>654</a>                ),
-<a href=#655 id=655 data-nosnippet>655</a>            ]),
-<a href=#656 id=656 data-nosnippet>656</a>        );
-<a href=#657 id=657 data-nosnippet>657</a>        <span class="macro">assert_eq!</span>(zeroed.cuts, CutSet::empty(<span class="number">3</span>));
-<a href=#658 id=658 data-nosnippet>658</a>    }
-<a href=#659 id=659 data-nosnippet>659</a>}
+<a href=#398 id=398 data-nosnippet>398</a>                retained_prefactor =
+<a href=#399 id=399 data-nosnippet>399</a>                    <span class="prelude-val">Some</span>(graph.global_prefactor.scoped_product()<span class="question-mark">?</span>.multiply(overall)<span class="question-mark">?</span>);
+<a href=#400 id=400 data-nosnippet>400</a>            }
+<a href=#401 id=401 data-nosnippet>401</a>            <span class="kw">let </span>prefactor = retained_prefactor
+<a href=#402 id=402 data-nosnippet>402</a>                .as_ref()
+<a href=#403 id=403 data-nosnippet>403</a>                .expect(<span class="string">"initialized user prefactor"</span>)
+<a href=#404 id=404 data-nosnippet>404</a>                .clone();
+<a href=#405 id=405 data-nosnippet>405</a>            <span class="kw">let </span>cooking = CookSettings::indices()
+<a href=#406 id=406 data-nosnippet>406</a>                .with_mode(CookMode::ReversibleEncoding)
+<a href=#407 id=407 data-nosnippet>407</a>                .with_representation_payloads(<span class="bool-val">true</span>, <span class="bool-val">true</span>);
+<a href=#408 id=408 data-nosnippet>408</a>            <span class="kw">let </span>physical = physical.multiply(prefactor)<span class="question-mark">?</span>;
+<a href=#409 id=409 data-nosnippet>409</a>            <span class="macro">debug_tags!</span>(#generation, #uv, #inspect, #dump;
+<a href=#410 id=410 data-nosnippet>410</a>                log.expression = physical.expression(),
+<a href=#411 id=411 data-nosnippet>411</a>                dod = n.data.spinney.dod,
+<a href=#412 id=412 data-nosnippet>412</a>                <span class="string">"Dumped pole part color simplification input"
+<a href=#413 id=413 data-nosnippet>413</a>            </span>);
+<a href=#414 id=414 data-nosnippet>414</a>            <span class="kw">let </span>reduced = physical
+<a href=#415 id=415 data-nosnippet>415</a>                .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
+<a href=#416 id=416 data-nosnippet>416</a>                    color: <span class="prelude-val">Some</span>(ColorSimplifySettings::default()),
+<a href=#417 id=417 data-nosnippet>417</a>                    ..Default::default()
+<a href=#418 id=418 data-nosnippet>418</a>                })<span class="question-mark">?
+<a href=#419 id=419 data-nosnippet>419</a>                </span>.contract(idenso::tensor::ContractSettings {
+<a href=#420 id=420 data-nosnippet>420</a>                    collect_chains: <span class="bool-val">false</span>,
+<a href=#421 id=421 data-nosnippet>421</a>                    collect_traces: <span class="bool-val">false</span>,
+<a href=#422 id=422 data-nosnippet>422</a>                    ..Default::default()
+<a href=#423 id=423 data-nosnippet>423</a>                })<span class="question-mark">?
+<a href=#424 id=424 data-nosnippet>424</a>                </span>.to_dots()<span class="question-mark">?</span>;
+<a href=#425 id=425 data-nosnippet>425</a>            <span class="kw">let </span>atom = cooking.uncook(reduced.expression().as_view());
+<a href=#426 id=426 data-nosnippet>426</a>
+<a href=#427 id=427 data-nosnippet>427</a>            <span class="macro">debug_tags!</span>(#generation, #uv, #graph, #term;
+<a href=#428 id=428 data-nosnippet>428</a>                forest_term=%
+<a href=#429 id=429 data-nosnippet>429</a>                n.data
+<a href=#430 id=430 data-nosnippet>430</a>                    .simple_approx
+<a href=#431 id=431 data-nosnippet>431</a>                    .as_ref()
+<a href=#432 id=432 data-nosnippet>432</a>                    .unwrap()
+<a href=#433 id=433 data-nosnippet>433</a>                    .expr(<span class="kw-2">&amp;</span>graph.full_filter()),
+<a href=#434 id=434 data-nosnippet>434</a>               expr = % atom.log_print(<span class="prelude-val">None</span>),<span class="string">"Term"
+<a href=#435 id=435 data-nosnippet>435</a>            </span>);
+<a href=#436 id=436 data-nosnippet>436</a>            sum = <span class="prelude-val">Some</span>(<span class="kw">match </span>sum {
+<a href=#437 id=437 data-nosnippet>437</a>                <span class="prelude-val">Some</span>(sum) =&gt; sum.try_add(<span class="kw-2">&amp;</span>reduced)<span class="question-mark">?</span>,
+<a href=#438 id=438 data-nosnippet>438</a>                <span class="prelude-val">None </span>=&gt; reduced,
+<a href=#439 id=439 data-nosnippet>439</a>            });
+<a href=#440 id=440 data-nosnippet>440</a>        }
+<a href=#441 id=441 data-nosnippet>441</a>
+<a href=#442 id=442 data-nosnippet>442</a>        <span class="kw">let </span>sum = <span class="kw">match </span>sum {
+<a href=#443 id=443 data-nosnippet>443</a>            <span class="prelude-val">Some</span>(sum) =&gt; sum,
+<a href=#444 id=444 data-nosnippet>444</a>            <span class="prelude-val">None </span>=&gt; SymbolicTensor::from_produced_indexed_parts(
+<a href=#445 id=445 data-nosnippet>445</a>                Atom::Zero,
+<a href=#446 id=446 data-nosnippet>446</a>                IndexedStructure::identity(OrderedStructure::scalar_structure()),
+<a href=#447 id=447 data-nosnippet>447</a>            )<span class="question-mark">?</span>,
+<a href=#448 id=448 data-nosnippet>448</a>        };
+<a href=#449 id=449 data-nosnippet>449</a>        <span class="kw">let </span>cooking = CookSettings::indices()
+<a href=#450 id=450 data-nosnippet>450</a>            .with_mode(CookMode::ReversibleEncoding)
+<a href=#451 id=451 data-nosnippet>451</a>            .with_representation_payloads(<span class="bool-val">true</span>, <span class="bool-val">true</span>);
+<a href=#452 id=452 data-nosnippet>452</a>        <span class="prelude-val">Ok</span>(RenormalizationPart::legacy(
+<a href=#453 id=453 data-nosnippet>453</a>            cooking
+<a href=#454 id=454 data-nosnippet>454</a>                .uncook(sum.expression().as_view())
+<a href=#455 id=455 data-nosnippet>455</a>                .replace_multiple(<span class="kw-2">&amp;</span>replacements)
+<a href=#456 id=456 data-nosnippet>456</a>                .replace(GS.m_uv_expansion)
+<a href=#457 id=457 data-nosnippet>457</a>                .with(GS.m_uv_vacuum),
+<a href=#458 id=458 data-nosnippet>458</a>            sum.structure().clone(),
+<a href=#459 id=459 data-nosnippet>459</a>        ))
+<a href=#460 id=460 data-nosnippet>460</a>    }
+<a href=#461 id=461 data-nosnippet>461</a>
+<a href=#462 id=462 data-nosnippet>462</a>    <span class="attr">#[debug_instrument(graph = %graph.log_display())]
+<a href=#463 id=463 data-nosnippet>463</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>orientation_parametric_expr(<span class="kw-2">&amp;</span><span class="self">self</span>, graph: <span class="kw-2">&amp;</span>Graph) -&gt; <span class="prelude-ty">Result</span>&lt;FinalIntegrands&gt; {
+<a href=#464 id=464 data-nosnippet>464</a>        <span class="kw">let </span><span class="kw-2">mut </span>sum: <span class="prelude-ty">Option</span>&lt;FinalIntegrands&gt; = <span class="prelude-val">None</span>;
+<a href=#465 id=465 data-nosnippet>465</a>
+<a href=#466 id=466 data-nosnippet>466</a>        <span class="kw">for </span>(<span class="kw">_</span>, n) <span class="kw">in </span><span class="kw-2">&amp;</span><span class="self">self</span>.dag.nodes {
+<a href=#467 id=467 data-nosnippet>467</a>            <span class="macro">debug_tags!</span>(#generation, #uv, #graph, #term;
+<a href=#468 id=468 data-nosnippet>468</a>                dod = %n.data.dod(),
+<a href=#469 id=469 data-nosnippet>469</a>                log.graph = %graph.dot_lmb_of(<span class="kw-2">&amp;</span>n.data.spinney.subgraph,<span class="kw-2">&amp;</span>n.data.spinney.lmb),
+<a href=#470 id=470 data-nosnippet>470</a>                simple = %n.data.simple_display(graph),<span class="string">"Terms"
+<a href=#471 id=471 data-nosnippet>471</a>            </span>);
+<a href=#472 id=472 data-nosnippet>472</a>            <span class="kw">let </span>color = TensorCollectFilter::Reps([
+<a href=#473 id=473 data-nosnippet>473</a>                ColorAdjoint {}.into(),
+<a href=#474 id=474 data-nosnippet>474</a>                ColorFundamental {}.into(),
+<a href=#475 id=475 data-nosnippet>475</a>                ColorSextet {}.into(),
+<a href=#476 id=476 data-nosnippet>476</a>            ]);
+<a href=#477 id=477 data-nosnippet>477</a>            <span class="kw">let </span>terms = n.data.final_integrand(graph)<span class="question-mark">?</span>.collect(color)<span class="question-mark">?</span>;
+<a href=#478 id=478 data-nosnippet>478</a>            sum = <span class="prelude-val">Some</span>(<span class="kw">match </span>sum {
+<a href=#479 id=479 data-nosnippet>479</a>                <span class="prelude-val">Some</span>(sum) =&gt; sum.zip_add([terms]).wrap_err_with(|| {
+<a href=#480 id=480 data-nosnippet>480</a>                    <span class="macro">format!</span>(
+<a href=#481 id=481 data-nosnippet>481</a>                        <span class="string">"while aggregating legacy UV forest term {}"</span>,
+<a href=#482 id=482 data-nosnippet>482</a>                        n.data.simple_display(graph)
+<a href=#483 id=483 data-nosnippet>483</a>                    )
+<a href=#484 id=484 data-nosnippet>484</a>                })<span class="question-mark">?</span>,
+<a href=#485 id=485 data-nosnippet>485</a>                <span class="prelude-val">None </span>=&gt; terms,
+<a href=#486 id=486 data-nosnippet>486</a>            });
+<a href=#487 id=487 data-nosnippet>487</a>        }
+<a href=#488 id=488 data-nosnippet>488</a>
+<a href=#489 id=489 data-nosnippet>489</a>        <span class="kw">let </span>sum = sum.ok_or(<span class="macro">eyre!</span>(<span class="string">"No terms in forest"</span>))<span class="question-mark">?</span>;
+<a href=#490 id=490 data-nosnippet>490</a>        <span class="kw">let </span>split_momentum_replacements = graph
+<a href=#491 id=491 data-nosnippet>491</a>            .iter_edges_of(
+<a href=#492 id=492 data-nosnippet>492</a>                <span class="kw-2">&amp;</span>graph
+<a href=#493 id=493 data-nosnippet>493</a>                    .full_filter()
+<a href=#494 id=494 data-nosnippet>494</a>                    .subtract(<span class="kw-2">&amp;</span>graph.initial_state_cut)
+<a href=#495 id=495 data-nosnippet>495</a>                    .subtract(<span class="kw-2">&amp;</span>graph.tree_edges),
+<a href=#496 id=496 data-nosnippet>496</a>            )
+<a href=#497 id=497 data-nosnippet>497</a>            .filter_map(|(pair, edge_index, <span class="kw">_</span>)| {
+<a href=#498 id=498 data-nosnippet>498</a>                (!<span class="macro">matches!</span>(pair, HedgePair::Unpaired { .. }))
+<a href=#499 id=499 data-nosnippet>499</a>                    .then(|| GS.split_mom_pattern_simple(edge_index))
+<a href=#500 id=500 data-nosnippet>500</a>            })
+<a href=#501 id=501 data-nosnippet>501</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#502 id=502 data-nosnippet>502</a>
+<a href=#503 id=503 data-nosnippet>503</a>        sum.map_expressions(|integrand| {
+<a href=#504 id=504 data-nosnippet>504</a>            <span class="prelude-val">Ok</span>(integrand
+<a href=#505 id=505 data-nosnippet>505</a>                .replace_multiple(<span class="kw-2">&amp;</span>split_momentum_replacements)
+<a href=#506 id=506 data-nosnippet>506</a>                .replace(GS.den(W_.a_, W_.b_, W_.c_, W_.d_))
+<a href=#507 id=507 data-nosnippet>507</a>                .with(W_.d_))
+<a href=#508 id=508 data-nosnippet>508</a>            <span class="comment">// .collect_factors(); Really bad ! Turns
+<a href=#509 id=509 data-nosnippet>509</a>        </span>})
+<a href=#510 id=510 data-nosnippet>510</a>    }
+<a href=#511 id=511 data-nosnippet>511</a>
+<a href=#512 id=512 data-nosnippet>512</a>    <span class="comment">// pub(crate) fn graphs(&amp;self, graph: &amp;Graph) -&gt; String {
+<a href=#513 id=513 data-nosnippet>513</a>    //     let mut out = String::new();
+<a href=#514 id=514 data-nosnippet>514</a>    //     self.dag.nodes.iter().for_each(|(_, a)| {
+<a href=#515 id=515 data-nosnippet>515</a>    //         writeln!(
+<a href=#516 id=516 data-nosnippet>516</a>    //             out,
+<a href=#517 id=517 data-nosnippet>517</a>    //             "//S_{}:\n{}",
+<a href=#518 id=518 data-nosnippet>518</a>    //             a.data.subgraph.string_label(),
+<a href=#519 id=519 data-nosnippet>519</a>    //             a.data.dot(graph)
+<a href=#520 id=520 data-nosnippet>520</a>    //         )
+<a href=#521 id=521 data-nosnippet>521</a>    //         .unwrap()
+<a href=#522 id=522 data-nosnippet>522</a>    //     });
+<a href=#523 id=523 data-nosnippet>523</a>    //     writeln!(
+<a href=#524 id=524 data-nosnippet>524</a>    //         out,
+<a href=#525 id=525 data-nosnippet>525</a>    //         "{}",
+<a href=#526 id=526 data-nosnippet>526</a>    //         self.dag
+<a href=#527 id=527 data-nosnippet>527</a>    //             .to_dot_impl(&amp;|n| format!("label=S_{}", n.data.subgraph.string_label()))
+<a href=#528 id=528 data-nosnippet>528</a>    //     )
+<a href=#529 id=529 data-nosnippet>529</a>    //     .unwrap();
+<a href=#530 id=530 data-nosnippet>530</a>
+<a href=#531 id=531 data-nosnippet>531</a>    //     out
+<a href=#532 id=532 data-nosnippet>532</a>    // }
+<a href=#533 id=533 data-nosnippet>533</a></span>}
+<a href=#534 id=534 data-nosnippet>534</a>
+<a href=#535 id=535 data-nosnippet>535</a><span class="attr">#[cfg(test)]
+<a href=#536 id=536 data-nosnippet>536</a></span><span class="kw">mod </span>tests {
+<a href=#537 id=537 data-nosnippet>537</a>    <span class="kw">use </span>std::sync::Arc;
+<a href=#538 id=538 data-nosnippet>538</a>
+<a href=#539 id=539 data-nosnippet>539</a>    <span class="kw">use </span><span class="kw">super</span>::ParametricIntegrands;
+<a href=#540 id=540 data-nosnippet>540</a>    <span class="kw">use crate</span>::{
+<a href=#541 id=541 data-nosnippet>541</a>        cff::CutCFFIndex, graph::cuts::CutSet, integrands::process::param_builder::FnMapEntry,
+<a href=#542 id=542 data-nosnippet>542</a>        uv::Integrands,
+<a href=#543 id=543 data-nosnippet>543</a>    };
+<a href=#544 id=544 data-nosnippet>544</a>    <span class="kw">use </span>symbolica::{
+<a href=#545 id=545 data-nosnippet>545</a>        atom::{Atom, AtomCore},
+<a href=#546 id=546 data-nosnippet>546</a>        function, symbol,
+<a href=#547 id=547 data-nosnippet>547</a>    };
+<a href=#548 id=548 data-nosnippet>548</a>
+<a href=#549 id=549 data-nosnippet>549</a>    <span class="attr">#[test]
+<a href=#550 id=550 data-nosnippet>550</a>    </span><span class="kw">fn </span>semantic_maps_substitute_shared_bodies_while_prefactors_multiply_roots()
+<a href=#551 id=551 data-nosnippet>551</a>    -&gt; color_eyre::Result&lt;()&gt; {
+<a href=#552 id=552 data-nosnippet>552</a>        <span class="kw">crate</span>::initialisation::test_initialise()<span class="question-mark">?</span>;
+<a href=#553 id=553 data-nosnippet>553</a>        <span class="kw">let </span>family = <span class="macro">symbol!</span>(<span class="string">"gammalooprs::uv::numerator_family"</span>);
+<a href=#554 id=554 data-nosnippet>554</a>        <span class="kw">let </span>parameter = <span class="macro">symbol!</span>(<span class="string">"uv_forest_test::parameter"</span>);
+<a href=#555 id=555 data-nosnippet>555</a>        <span class="kw">let </span>scope = Atom::var(<span class="macro">symbol!</span>(<span class="string">"uv_forest_test::scope"</span>));
+<a href=#556 id=556 data-nosnippet>556</a>        <span class="kw">let </span>coordinate = Atom::var(<span class="macro">symbol!</span>(<span class="string">"uv_forest_test::coordinate"</span>));
+<a href=#557 id=557 data-nosnippet>557</a>        <span class="kw">let </span>definition = Arc::new(FnMapEntry {
+<a href=#558 id=558 data-nosnippet>558</a>            inlining: symbolica::evaluate::InliningPolicy::Always,
+<a href=#559 id=559 data-nosnippet>559</a>            is_alias: <span class="bool-val">false</span>,
+<a href=#560 id=560 data-nosnippet>560</a>            lhs: <span class="macro">function!</span>(family, <span class="kw-2">&amp;</span>scope, parameter),
+<a href=#561 id=561 data-nosnippet>561</a>            rhs: <span class="kw">crate</span>::numerator::AppliedFeynmanRule::new(Atom::var(parameter) + <span class="kw-2">&amp;</span>coordinate)<span class="question-mark">?
+<a href=#562 id=562 data-nosnippet>562</a>                </span>.expr,
+<a href=#563 id=563 data-nosnippet>563</a>            args: <span class="macro">vec!</span>[parameter.into()],
+<a href=#564 id=564 data-nosnippet>564</a>            tags: <span class="macro">vec!</span>[scope.clone()],
+<a href=#565 id=565 data-nosnippet>565</a>        });
+<a href=#566 id=566 data-nosnippet>566</a>        <span class="kw">let </span>cut = CutCFFIndex::new_all_none();
+<a href=#567 id=567 data-nosnippet>567</a>        <span class="kw">let </span>original = ParametricIntegrands {
+<a href=#568 id=568 data-nosnippet>568</a>            fixed_on_shell_spatial_velocity: <span class="prelude-val">Some</span>([<span class="string">"1/4"</span>, <span class="string">"1/2"</span>, <span class="string">"1/2"</span>].map(str::to_owned)),
+<a href=#569 id=569 data-nosnippet>569</a>            integrands: Integrands::from_iter([(cut, <span class="kw-2">&amp;</span>coordinate * <span class="macro">function!</span>(family, <span class="kw-2">&amp;</span>scope, <span class="number">2</span>))])
+<a href=#570 id=570 data-nosnippet>570</a>                .with_numerators([Arc::clone(<span class="kw-2">&amp;</span>definition)])<span class="question-mark">?</span>,
+<a href=#571 id=571 data-nosnippet>571</a>            cuts: CutSet::empty(<span class="number">3</span>),
+<a href=#572 id=572 data-nosnippet>572</a>        };
+<a href=#573 id=573 data-nosnippet>573</a>        <span class="kw">let </span>multiplied = original.clone().map(|atom| Atom::num(<span class="number">3</span>) * atom);
+<a href=#574 id=574 data-nosnippet>574</a>        <span class="macro">assert_eq!</span>(
+<a href=#575 id=575 data-nosnippet>575</a>            multiplied.fixed_on_shell_spatial_velocity,
+<a href=#576 id=576 data-nosnippet>576</a>            original.fixed_on_shell_spatial_velocity
+<a href=#577 id=577 data-nosnippet>577</a>        );
+<a href=#578 id=578 data-nosnippet>578</a>        <span class="macro">assert_eq!</span>(
+<a href=#579 id=579 data-nosnippet>579</a>            original.zero_like().fixed_on_shell_spatial_velocity,
+<a href=#580 id=580 data-nosnippet>580</a>            original.fixed_on_shell_spatial_velocity
+<a href=#581 id=581 data-nosnippet>581</a>        );
+<a href=#582 id=582 data-nosnippet>582</a>        <span class="macro">assert!</span>(Arc::ptr_eq(
+<a href=#583 id=583 data-nosnippet>583</a>            <span class="kw-2">&amp;</span>multiplied.integrands.numerators()[<span class="number">0</span>],
+<a href=#584 id=584 data-nosnippet>584</a>            <span class="kw-2">&amp;</span>definition
+<a href=#585 id=585 data-nosnippet>585</a>        ));
+<a href=#586 id=586 data-nosnippet>586</a>        <span class="macro">assert_eq!</span>(
+<a href=#587 id=587 data-nosnippet>587</a>            multiplied.integrands.resolved()<span class="question-mark">?</span>,
+<a href=#588 id=588 data-nosnippet>588</a>            Integrands::from_iter([(
+<a href=#589 id=589 data-nosnippet>589</a>                cut,
+<a href=#590 id=590 data-nosnippet>590</a>                Atom::num(<span class="number">3</span>) * <span class="kw-2">&amp;</span>coordinate * (Atom::num(<span class="number">2</span>) + <span class="kw-2">&amp;</span>coordinate)
+<a href=#591 id=591 data-nosnippet>591</a>            )])
+<a href=#592 id=592 data-nosnippet>592</a>        );
+<a href=#593 id=593 data-nosnippet>593</a>
+<a href=#594 id=594 data-nosnippet>594</a>        <span class="kw">let </span><span class="kw-2">mut </span>visited = <span class="number">0</span>;
+<a href=#595 id=595 data-nosnippet>595</a>        <span class="kw">let </span>substituted = original.map_expressions(|atom| {
+<a href=#596 id=596 data-nosnippet>596</a>            visited += <span class="number">1</span>;
+<a href=#597 id=597 data-nosnippet>597</a>            <span class="prelude-val">Ok</span>(atom
+<a href=#598 id=598 data-nosnippet>598</a>                .replace(coordinate.to_pattern())
+<a href=#599 id=599 data-nosnippet>599</a>                .with(Atom::num(<span class="number">2</span>) * <span class="kw-2">&amp;</span>coordinate))
+<a href=#600 id=600 data-nosnippet>600</a>        })<span class="question-mark">?</span>;
+<a href=#601 id=601 data-nosnippet>601</a>        <span class="macro">assert_eq!</span>(visited, <span class="number">2</span>, <span class="string">"visit the root and shared body once each"</span>);
+<a href=#602 id=602 data-nosnippet>602</a>        <span class="macro">assert_eq!</span>(substituted.cuts, CutSet::empty(<span class="number">3</span>));
+<a href=#603 id=603 data-nosnippet>603</a>        <span class="macro">assert_eq!</span>(
+<a href=#604 id=604 data-nosnippet>604</a>            substituted.fixed_on_shell_spatial_velocity,
+<a href=#605 id=605 data-nosnippet>605</a>            <span class="prelude-val">Some</span>([<span class="string">"1/4"</span>, <span class="string">"1/2"</span>, <span class="string">"1/2"</span>].map(str::to_owned))
+<a href=#606 id=606 data-nosnippet>606</a>        );
+<a href=#607 id=607 data-nosnippet>607</a>        <span class="macro">assert_eq!</span>(
+<a href=#608 id=608 data-nosnippet>608</a>            substituted.integrands.resolved()<span class="question-mark">?</span>,
+<a href=#609 id=609 data-nosnippet>609</a>            Integrands::from_iter([(
+<a href=#610 id=610 data-nosnippet>610</a>                cut,
+<a href=#611 id=611 data-nosnippet>611</a>                Atom::num(<span class="number">2</span>) * <span class="kw-2">&amp;</span>coordinate * (Atom::num(<span class="number">2</span>) + Atom::num(<span class="number">2</span>) * <span class="kw-2">&amp;</span>coordinate)
+<a href=#612 id=612 data-nosnippet>612</a>            )])
+<a href=#613 id=613 data-nosnippet>613</a>        );
+<a href=#614 id=614 data-nosnippet>614</a>        <span class="prelude-val">Ok</span>(())
+<a href=#615 id=615 data-nosnippet>615</a>    }
+<a href=#616 id=616 data-nosnippet>616</a>
+<a href=#617 id=617 data-nosnippet>617</a>    <span class="attr">#[test]
+<a href=#618 id=618 data-nosnippet>618</a>    </span><span class="kw">fn </span>zero_like_preserves_shape_and_cuts() {
+<a href=#619 id=619 data-nosnippet>619</a>        <span class="kw">let </span>integrands = ParametricIntegrands {
+<a href=#620 id=620 data-nosnippet>620</a>            fixed_on_shell_spatial_velocity: <span class="prelude-val">None</span>,
+<a href=#621 id=621 data-nosnippet>621</a>            integrands: Integrands::from_iter([
+<a href=#622 id=622 data-nosnippet>622</a>                (CutCFFIndex::new_all_none(), Atom::var(<span class="macro">symbol!</span>(<span class="string">"x"</span>))),
+<a href=#623 id=623 data-nosnippet>623</a>                (
+<a href=#624 id=624 data-nosnippet>624</a>                    CutCFFIndex {
+<a href=#625 id=625 data-nosnippet>625</a>                        left_threshold_order: <span class="prelude-val">Some</span>(<span class="number">1</span>),
+<a href=#626 id=626 data-nosnippet>626</a>                        right_threshold_order: <span class="prelude-val">None</span>,
+<a href=#627 id=627 data-nosnippet>627</a>                        lu_cut_order: <span class="prelude-val">None</span>,
+<a href=#628 id=628 data-nosnippet>628</a>                    },
+<a href=#629 id=629 data-nosnippet>629</a>                    Atom::num(<span class="number">7</span>),
+<a href=#630 id=630 data-nosnippet>630</a>                ),
+<a href=#631 id=631 data-nosnippet>631</a>            ]),
+<a href=#632 id=632 data-nosnippet>632</a>            cuts: CutSet::empty(<span class="number">3</span>),
+<a href=#633 id=633 data-nosnippet>633</a>        };
+<a href=#634 id=634 data-nosnippet>634</a>
+<a href=#635 id=635 data-nosnippet>635</a>        <span class="kw">let </span>zeroed = integrands.zero_like();
+<a href=#636 id=636 data-nosnippet>636</a>
+<a href=#637 id=637 data-nosnippet>637</a>        <span class="macro">assert_eq!</span>(
+<a href=#638 id=638 data-nosnippet>638</a>            zeroed.integrands,
+<a href=#639 id=639 data-nosnippet>639</a>            Integrands::from_iter([
+<a href=#640 id=640 data-nosnippet>640</a>                (CutCFFIndex::new_all_none(), Atom::Zero),
+<a href=#641 id=641 data-nosnippet>641</a>                (
+<a href=#642 id=642 data-nosnippet>642</a>                    CutCFFIndex {
+<a href=#643 id=643 data-nosnippet>643</a>                        left_threshold_order: <span class="prelude-val">Some</span>(<span class="number">1</span>),
+<a href=#644 id=644 data-nosnippet>644</a>                        right_threshold_order: <span class="prelude-val">None</span>,
+<a href=#645 id=645 data-nosnippet>645</a>                        lu_cut_order: <span class="prelude-val">None</span>,
+<a href=#646 id=646 data-nosnippet>646</a>                    },
+<a href=#647 id=647 data-nosnippet>647</a>                    Atom::Zero,
+<a href=#648 id=648 data-nosnippet>648</a>                ),
+<a href=#649 id=649 data-nosnippet>649</a>            ]),
+<a href=#650 id=650 data-nosnippet>650</a>        );
+<a href=#651 id=651 data-nosnippet>651</a>        <span class="macro">assert_eq!</span>(zeroed.cuts, CutSet::empty(<span class="number">3</span>));
+<a href=#652 id=652 data-nosnippet>652</a>    }
+<a href=#653 id=653 data-nosnippet>653</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

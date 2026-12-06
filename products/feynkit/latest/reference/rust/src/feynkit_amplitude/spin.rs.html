@@ -91,7 +91,7 @@
 <a href=#90 id=90 data-nosnippet>90</a>        })
 <a href=#91 id=91 data-nosnippet>91</a>    }
 <a href=#92 id=92 data-nosnippet>92</a>
-<a href=#93 id=93 data-nosnippet>93</a>    <span class="doccomment">/// Choose an integer or symbolic Lorentz dimension using Spenso's dimension type.
+<a href=#93 id=93 data-nosnippet>93</a>    <span class="doccomment">/// Choose an integer, symbolic or composite Lorentz dimension using Spenso's dimension type.
 <a href=#94 id=94 data-nosnippet>94</a>    ///
 <a href=#95 id=95 data-nosnippet>95</a>    /// Dirac spinor slots retain dimension four. Vector state counts become
 <a href=#96 id=96 data-nosnippet>96</a>    /// `D - 2` for massless particles and `D - 1` for massive particles.
@@ -763,7 +763,7 @@
 <a href=#762 id=762 data-nosnippet>762</a>            <span class="macro">parse!</span>(<span class="string">"2"</span>),
 <a href=#763 id=763 data-nosnippet>763</a>            <span class="macro">parse!</span>(<span class="string">"-1"</span>),
 <a href=#764 id=764 data-nosnippet>764</a>            <span class="macro">parse!</span>(<span class="string">"3/2"</span>),
-<a href=#765 id=765 data-nosnippet>765</a>            <span class="macro">parse!</span>(<span class="string">"D-2"</span>),
+<a href=#765 id=765 data-nosnippet>765</a>            <span class="macro">parse!</span>(<span class="string">"D^(1/2)"</span>),
 <a href=#766 id=766 data-nosnippet>766</a>        ] {
 <a href=#767 id=767 data-nosnippet>767</a>            <span class="macro">assert!</span>(
 <a href=#768 id=768 data-nosnippet>768</a>                SpinSum::new(photon, <span class="kw-2">&amp;</span>model)
@@ -772,85 +772,92 @@
 <a href=#771 id=771 data-nosnippet>771</a>                    .is_err()
 <a href=#772 id=772 data-nosnippet>772</a>            );
 <a href=#773 id=773 data-nosnippet>773</a>        }
-<a href=#774 id=774 data-nosnippet>774</a>        <span class="kw">let </span>tau = model
-<a href=#775 id=775 data-nosnippet>775</a>            .particle_by_id(model.particle_id_by_pdg(<span class="number">15</span>).unwrap())
-<a href=#776 id=776 data-nosnippet>776</a>            .unwrap();
-<a href=#777 id=777 data-nosnippet>777</a>        <span class="kw">let </span>sum = SpinSum::new(tau, <span class="kw-2">&amp;</span>model)
-<a href=#778 id=778 data-nosnippet>778</a>            .unwrap()
-<a href=#779 id=779 data-nosnippet>779</a>            .with_dimension(<span class="kw-2">&amp;</span><span class="macro">parse!</span>(<span class="string">"D"</span>))
-<a href=#780 id=780 data-nosnippet>780</a>            .unwrap();
-<a href=#781 id=781 data-nosnippet>781</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#782 id=782 data-nosnippet>782</a>            sum.expression(<span class="kw-2">&amp;</span>momentum, [<span class="macro">parse!</span>(<span class="string">"i"</span>), <span class="macro">parse!</span>(<span class="string">"j"</span>)], <span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>spin)),
-<a href=#783 id=783 data-nosnippet>783</a>            <span class="prelude-val">Err</span>(SpinSumError::PolarizedDimension)
-<a href=#784 id=784 data-nosnippet>784</a>        ));
-<a href=#785 id=785 data-nosnippet>785</a>        <span class="kw">let </span>unpolarized = sum
-<a href=#786 id=786 data-nosnippet>786</a>            .expression(<span class="kw-2">&amp;</span>momentum, [<span class="macro">parse!</span>(<span class="string">"i"</span>), <span class="macro">parse!</span>(<span class="string">"i"</span>)], <span class="prelude-val">None</span>, <span class="prelude-val">None</span>)
+<a href=#774 id=774 data-nosnippet>774</a>        <span class="comment">// An algebraic composite dimension is a valid symbolic dimension.
+<a href=#775 id=775 data-nosnippet>775</a>        </span><span class="macro">assert!</span>(
+<a href=#776 id=776 data-nosnippet>776</a>            SpinSum::new(photon, <span class="kw-2">&amp;</span>model)
+<a href=#777 id=777 data-nosnippet>777</a>                .unwrap()
+<a href=#778 id=778 data-nosnippet>778</a>                .with_dimension(<span class="kw-2">&amp;</span><span class="macro">parse!</span>(<span class="string">"4-2*eps"</span>))
+<a href=#779 id=779 data-nosnippet>779</a>                .is_ok()
+<a href=#780 id=780 data-nosnippet>780</a>        );
+<a href=#781 id=781 data-nosnippet>781</a>        <span class="kw">let </span>tau = model
+<a href=#782 id=782 data-nosnippet>782</a>            .particle_by_id(model.particle_id_by_pdg(<span class="number">15</span>).unwrap())
+<a href=#783 id=783 data-nosnippet>783</a>            .unwrap();
+<a href=#784 id=784 data-nosnippet>784</a>        <span class="kw">let </span>sum = SpinSum::new(tau, <span class="kw-2">&amp;</span>model)
+<a href=#785 id=785 data-nosnippet>785</a>            .unwrap()
+<a href=#786 id=786 data-nosnippet>786</a>            .with_dimension(<span class="kw-2">&amp;</span><span class="macro">parse!</span>(<span class="string">"D"</span>))
 <a href=#787 id=787 data-nosnippet>787</a>            .unwrap();
-<a href=#788 id=788 data-nosnippet>788</a>        <span class="macro">assert_eq!</span>(
-<a href=#789 id=789 data-nosnippet>789</a>            idenso::tensor::SymbolicTensor::infer((unpolarized).as_atom_view().to_owned())
-<a href=#790 id=790 data-nosnippet>790</a>                .unwrap()
-<a href=#791 id=791 data-nosnippet>791</a>                .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
-<a href=#792 id=792 data-nosnippet>792</a>                    gamma: <span class="prelude-val">Some</span>(idenso::dirac::GammaSimplifySettings::default()),
-<a href=#793 id=793 data-nosnippet>793</a>                    epsilon: <span class="bool-val">true</span>,
-<a href=#794 id=794 data-nosnippet>794</a>                    ..Default::default()
-<a href=#795 id=795 data-nosnippet>795</a>                })
-<a href=#796 id=796 data-nosnippet>796</a>                .unwrap()
-<a href=#797 id=797 data-nosnippet>797</a>                .contract(idenso::tensor::ContractSettings {
-<a href=#798 id=798 data-nosnippet>798</a>                    collect_chains: <span class="bool-val">false</span>,
-<a href=#799 id=799 data-nosnippet>799</a>                    collect_traces: <span class="bool-val">false</span>,
-<a href=#800 id=800 data-nosnippet>800</a>                    ..Default::default()
-<a href=#801 id=801 data-nosnippet>801</a>                })
-<a href=#802 id=802 data-nosnippet>802</a>                .unwrap()
-<a href=#803 id=803 data-nosnippet>803</a>                .into_expression()
-<a href=#804 id=804 data-nosnippet>804</a>                .expand(),
-<a href=#805 id=805 data-nosnippet>805</a>            <span class="number">4 </span>* tau.symbolic_mass(<span class="kw-2">&amp;</span>model)
-<a href=#806 id=806 data-nosnippet>806</a>        );
-<a href=#807 id=807 data-nosnippet>807</a>    }
-<a href=#808 id=808 data-nosnippet>808</a>
-<a href=#809 id=809 data-nosnippet>809</a>    <span class="attr">#[test]
-<a href=#810 id=810 data-nosnippet>810</a>    </span><span class="kw">fn </span>spinor_trace_and_scalar_sum() {
-<a href=#811 id=811 data-nosnippet>811</a>        <span class="kw">let </span>momentum = <span class="macro">spenso::vector_symbol!</span>(<span class="string">"spinor_trace_test::p"</span>).to_atom();
-<a href=#812 id=812 data-nosnippet>812</a>        <span class="kw">let </span>model =
-<a href=#813 id=813 data-nosnippet>813</a>            Model::from_json(<span class="macro">include_str!</span>(<span class="string">"../../feynkit-model/tests/fixtures/sm.json"</span>)).unwrap();
-<a href=#814 id=814 data-nosnippet>814</a>        <span class="kw">for </span>(pdg, expected) <span class="kw">in </span>[(<span class="number">13</span>, <span class="number">4</span>), (-<span class="number">13</span>, -<span class="number">4</span>)] {
-<a href=#815 id=815 data-nosnippet>815</a>            <span class="kw">let </span>particle = model
-<a href=#816 id=816 data-nosnippet>816</a>                .particle_by_id(model.particle_id_by_pdg(pdg).unwrap())
-<a href=#817 id=817 data-nosnippet>817</a>                .unwrap();
-<a href=#818 id=818 data-nosnippet>818</a>            <span class="kw">let </span>projector = SpinSum::new(particle, <span class="kw-2">&amp;</span>model)
-<a href=#819 id=819 data-nosnippet>819</a>                .unwrap()
-<a href=#820 id=820 data-nosnippet>820</a>                .expression(<span class="kw-2">&amp;</span>momentum, [<span class="macro">parse!</span>(<span class="string">"i"</span>), <span class="macro">parse!</span>(<span class="string">"i"</span>)], <span class="prelude-val">None</span>, <span class="prelude-val">None</span>)
-<a href=#821 id=821 data-nosnippet>821</a>                .unwrap();
-<a href=#822 id=822 data-nosnippet>822</a>            <span class="macro">assert_eq!</span>(
-<a href=#823 id=823 data-nosnippet>823</a>                idenso::tensor::SymbolicTensor::infer((projector).as_atom_view().to_owned())
-<a href=#824 id=824 data-nosnippet>824</a>                    .unwrap()
-<a href=#825 id=825 data-nosnippet>825</a>                    .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
-<a href=#826 id=826 data-nosnippet>826</a>                        gamma: <span class="prelude-val">Some</span>(idenso::dirac::GammaSimplifySettings::default()),
-<a href=#827 id=827 data-nosnippet>827</a>                        epsilon: <span class="bool-val">true</span>,
-<a href=#828 id=828 data-nosnippet>828</a>                        ..Default::default()
-<a href=#829 id=829 data-nosnippet>829</a>                    })
-<a href=#830 id=830 data-nosnippet>830</a>                    .unwrap()
-<a href=#831 id=831 data-nosnippet>831</a>                    .contract(idenso::tensor::ContractSettings {
-<a href=#832 id=832 data-nosnippet>832</a>                        collect_chains: <span class="bool-val">false</span>,
-<a href=#833 id=833 data-nosnippet>833</a>                        collect_traces: <span class="bool-val">false</span>,
-<a href=#834 id=834 data-nosnippet>834</a>                        ..Default::default()
-<a href=#835 id=835 data-nosnippet>835</a>                    })
-<a href=#836 id=836 data-nosnippet>836</a>                    .unwrap()
-<a href=#837 id=837 data-nosnippet>837</a>                    .into_expression()
-<a href=#838 id=838 data-nosnippet>838</a>                    .expand(),
-<a href=#839 id=839 data-nosnippet>839</a>                expected * particle.symbolic_mass(<span class="kw-2">&amp;</span>model)
-<a href=#840 id=840 data-nosnippet>840</a>            );
-<a href=#841 id=841 data-nosnippet>841</a>        }
-<a href=#842 id=842 data-nosnippet>842</a>        <span class="kw">let </span>scalar = model
-<a href=#843 id=843 data-nosnippet>843</a>            .particle_by_id(model.particle_id_by_pdg(<span class="number">25</span>).unwrap())
-<a href=#844 id=844 data-nosnippet>844</a>            .unwrap();
-<a href=#845 id=845 data-nosnippet>845</a>        <span class="macro">assert_eq!</span>(
-<a href=#846 id=846 data-nosnippet>846</a>            SpinSum::new(scalar, <span class="kw-2">&amp;</span>model)
-<a href=#847 id=847 data-nosnippet>847</a>                .unwrap()
-<a href=#848 id=848 data-nosnippet>848</a>                .averaged(<span class="bool-val">true</span>)
-<a href=#849 id=849 data-nosnippet>849</a>                .expression(<span class="kw-2">&amp;</span>momentum, [<span class="macro">parse!</span>(<span class="string">"i"</span>), <span class="macro">parse!</span>(<span class="string">"j"</span>)], <span class="prelude-val">None</span>, <span class="prelude-val">None</span>)
-<a href=#850 id=850 data-nosnippet>850</a>                .unwrap(),
-<a href=#851 id=851 data-nosnippet>851</a>            Atom::one()
-<a href=#852 id=852 data-nosnippet>852</a>        );
-<a href=#853 id=853 data-nosnippet>853</a>    }
-<a href=#854 id=854 data-nosnippet>854</a>}
+<a href=#788 id=788 data-nosnippet>788</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#789 id=789 data-nosnippet>789</a>            sum.expression(<span class="kw-2">&amp;</span>momentum, [<span class="macro">parse!</span>(<span class="string">"i"</span>), <span class="macro">parse!</span>(<span class="string">"j"</span>)], <span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>spin)),
+<a href=#790 id=790 data-nosnippet>790</a>            <span class="prelude-val">Err</span>(SpinSumError::PolarizedDimension)
+<a href=#791 id=791 data-nosnippet>791</a>        ));
+<a href=#792 id=792 data-nosnippet>792</a>        <span class="kw">let </span>unpolarized = sum
+<a href=#793 id=793 data-nosnippet>793</a>            .expression(<span class="kw-2">&amp;</span>momentum, [<span class="macro">parse!</span>(<span class="string">"i"</span>), <span class="macro">parse!</span>(<span class="string">"i"</span>)], <span class="prelude-val">None</span>, <span class="prelude-val">None</span>)
+<a href=#794 id=794 data-nosnippet>794</a>            .unwrap();
+<a href=#795 id=795 data-nosnippet>795</a>        <span class="macro">assert_eq!</span>(
+<a href=#796 id=796 data-nosnippet>796</a>            idenso::tensor::SymbolicTensor::infer((unpolarized).as_atom_view().to_owned())
+<a href=#797 id=797 data-nosnippet>797</a>                .unwrap()
+<a href=#798 id=798 data-nosnippet>798</a>                .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
+<a href=#799 id=799 data-nosnippet>799</a>                    gamma: <span class="prelude-val">Some</span>(idenso::dirac::GammaSimplifySettings::default()),
+<a href=#800 id=800 data-nosnippet>800</a>                    epsilon: <span class="bool-val">true</span>,
+<a href=#801 id=801 data-nosnippet>801</a>                    ..Default::default()
+<a href=#802 id=802 data-nosnippet>802</a>                })
+<a href=#803 id=803 data-nosnippet>803</a>                .unwrap()
+<a href=#804 id=804 data-nosnippet>804</a>                .contract(idenso::tensor::ContractSettings {
+<a href=#805 id=805 data-nosnippet>805</a>                    collect_chains: <span class="bool-val">false</span>,
+<a href=#806 id=806 data-nosnippet>806</a>                    collect_traces: <span class="bool-val">false</span>,
+<a href=#807 id=807 data-nosnippet>807</a>                    ..Default::default()
+<a href=#808 id=808 data-nosnippet>808</a>                })
+<a href=#809 id=809 data-nosnippet>809</a>                .unwrap()
+<a href=#810 id=810 data-nosnippet>810</a>                .into_expression()
+<a href=#811 id=811 data-nosnippet>811</a>                .expand(),
+<a href=#812 id=812 data-nosnippet>812</a>            <span class="number">4 </span>* tau.symbolic_mass(<span class="kw-2">&amp;</span>model)
+<a href=#813 id=813 data-nosnippet>813</a>        );
+<a href=#814 id=814 data-nosnippet>814</a>    }
+<a href=#815 id=815 data-nosnippet>815</a>
+<a href=#816 id=816 data-nosnippet>816</a>    <span class="attr">#[test]
+<a href=#817 id=817 data-nosnippet>817</a>    </span><span class="kw">fn </span>spinor_trace_and_scalar_sum() {
+<a href=#818 id=818 data-nosnippet>818</a>        <span class="kw">let </span>momentum = <span class="macro">spenso::vector_symbol!</span>(<span class="string">"spinor_trace_test::p"</span>).to_atom();
+<a href=#819 id=819 data-nosnippet>819</a>        <span class="kw">let </span>model =
+<a href=#820 id=820 data-nosnippet>820</a>            Model::from_json(<span class="macro">include_str!</span>(<span class="string">"../../feynkit-model/tests/fixtures/sm.json"</span>)).unwrap();
+<a href=#821 id=821 data-nosnippet>821</a>        <span class="kw">for </span>(pdg, expected) <span class="kw">in </span>[(<span class="number">13</span>, <span class="number">4</span>), (-<span class="number">13</span>, -<span class="number">4</span>)] {
+<a href=#822 id=822 data-nosnippet>822</a>            <span class="kw">let </span>particle = model
+<a href=#823 id=823 data-nosnippet>823</a>                .particle_by_id(model.particle_id_by_pdg(pdg).unwrap())
+<a href=#824 id=824 data-nosnippet>824</a>                .unwrap();
+<a href=#825 id=825 data-nosnippet>825</a>            <span class="kw">let </span>projector = SpinSum::new(particle, <span class="kw-2">&amp;</span>model)
+<a href=#826 id=826 data-nosnippet>826</a>                .unwrap()
+<a href=#827 id=827 data-nosnippet>827</a>                .expression(<span class="kw-2">&amp;</span>momentum, [<span class="macro">parse!</span>(<span class="string">"i"</span>), <span class="macro">parse!</span>(<span class="string">"i"</span>)], <span class="prelude-val">None</span>, <span class="prelude-val">None</span>)
+<a href=#828 id=828 data-nosnippet>828</a>                .unwrap();
+<a href=#829 id=829 data-nosnippet>829</a>            <span class="macro">assert_eq!</span>(
+<a href=#830 id=830 data-nosnippet>830</a>                idenso::tensor::SymbolicTensor::infer((projector).as_atom_view().to_owned())
+<a href=#831 id=831 data-nosnippet>831</a>                    .unwrap()
+<a href=#832 id=832 data-nosnippet>832</a>                    .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
+<a href=#833 id=833 data-nosnippet>833</a>                        gamma: <span class="prelude-val">Some</span>(idenso::dirac::GammaSimplifySettings::default()),
+<a href=#834 id=834 data-nosnippet>834</a>                        epsilon: <span class="bool-val">true</span>,
+<a href=#835 id=835 data-nosnippet>835</a>                        ..Default::default()
+<a href=#836 id=836 data-nosnippet>836</a>                    })
+<a href=#837 id=837 data-nosnippet>837</a>                    .unwrap()
+<a href=#838 id=838 data-nosnippet>838</a>                    .contract(idenso::tensor::ContractSettings {
+<a href=#839 id=839 data-nosnippet>839</a>                        collect_chains: <span class="bool-val">false</span>,
+<a href=#840 id=840 data-nosnippet>840</a>                        collect_traces: <span class="bool-val">false</span>,
+<a href=#841 id=841 data-nosnippet>841</a>                        ..Default::default()
+<a href=#842 id=842 data-nosnippet>842</a>                    })
+<a href=#843 id=843 data-nosnippet>843</a>                    .unwrap()
+<a href=#844 id=844 data-nosnippet>844</a>                    .into_expression()
+<a href=#845 id=845 data-nosnippet>845</a>                    .expand(),
+<a href=#846 id=846 data-nosnippet>846</a>                expected * particle.symbolic_mass(<span class="kw-2">&amp;</span>model)
+<a href=#847 id=847 data-nosnippet>847</a>            );
+<a href=#848 id=848 data-nosnippet>848</a>        }
+<a href=#849 id=849 data-nosnippet>849</a>        <span class="kw">let </span>scalar = model
+<a href=#850 id=850 data-nosnippet>850</a>            .particle_by_id(model.particle_id_by_pdg(<span class="number">25</span>).unwrap())
+<a href=#851 id=851 data-nosnippet>851</a>            .unwrap();
+<a href=#852 id=852 data-nosnippet>852</a>        <span class="macro">assert_eq!</span>(
+<a href=#853 id=853 data-nosnippet>853</a>            SpinSum::new(scalar, <span class="kw-2">&amp;</span>model)
+<a href=#854 id=854 data-nosnippet>854</a>                .unwrap()
+<a href=#855 id=855 data-nosnippet>855</a>                .averaged(<span class="bool-val">true</span>)
+<a href=#856 id=856 data-nosnippet>856</a>                .expression(<span class="kw-2">&amp;</span>momentum, [<span class="macro">parse!</span>(<span class="string">"i"</span>), <span class="macro">parse!</span>(<span class="string">"j"</span>)], <span class="prelude-val">None</span>, <span class="prelude-val">None</span>)
+<a href=#857 id=857 data-nosnippet>857</a>                .unwrap(),
+<a href=#858 id=858 data-nosnippet>858</a>            Atom::one()
+<a href=#859 id=859 data-nosnippet>859</a>        );
+<a href=#860 id=860 data-nosnippet>860</a>    }
+<a href=#861 id=861 data-nosnippet>861</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Dimension","DimensionError"]};
+window.SIDEBAR_ITEMS = {"enum":["Dimension","DimensionError"],"struct":["CompositeDimension"]};

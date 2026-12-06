@@ -55,7 +55,7 @@
 <a href=#54 id=54 data-nosnippet>54</a>                AtomView::Add(<span class="kw">_</span>) | AtomView::Mul(<span class="kw">_</span>) | AtomView::Pow(<span class="kw">_</span>) =&gt; <span class="bool-val">true</span>,
 <a href=#55 id=55 data-nosnippet>55</a>                AtomView::Fun(function) =&gt; {
 <a href=#56 id=56 data-nosnippet>56</a>                    <span class="kw">let </span>head = function.get_symbol();
-<a href=#57 id=57 data-nosnippet>57</a>                    <span class="kw">if </span>head.is_scalar() {
+<a href=#57 id=57 data-nosnippet>57</a>                    <span class="kw">if </span>SPENSO_TAG.is_scalar_metadata(head) {
 <a href=#58 id=58 data-nosnippet>58</a>                        <span class="kw">continue</span>;
 <a href=#59 id=59 data-nosnippet>59</a>                    }
 <a href=#60 id=60 data-nosnippet>60</a>                    composition::is_composite_head(head, <span class="kw-2">&amp;</span>SPENSO_TAG)
@@ -352,7 +352,7 @@
 <a href=#351 id=351 data-nosnippet>351</a>                .map_admitted_expression(
 <a href=#352 id=352 data-nosnippet>352</a>                    |value| {
 <a href=#353 id=353 data-nosnippet>353</a>                        <span class="kw">if </span><span class="macro">matches!</span>(value, AtomView::Fun(function)
-<a href=#354 id=354 data-nosnippet>354</a>                            <span class="kw">if </span>function.get_symbol().is_scalar())
+<a href=#354 id=354 data-nosnippet>354</a>                            <span class="kw">if </span>SPENSO_TAG.is_scalar_metadata(function.get_symbol()))
 <a href=#355 id=355 data-nosnippet>355</a>                        {
 <a href=#356 id=356 data-nosnippet>356</a>                            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(value.to_owned()));
 <a href=#357 id=357 data-nosnippet>357</a>                        }

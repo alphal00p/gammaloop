@@ -40,7 +40,8 @@ graph; its signatures supply momentum labels and SVG inspection metadata.</p>
     without: <a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.reference.html">&amp;S</a>,
 ) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/result/enum.Result.html" title="enum core::result::Result">Result</a>&lt;SymbolicTensor&lt;Canonicalized&lt;OrderedStructure&lt;LibraryRep, PartialIndex&lt;AbstractIndex&gt;&gt;&gt;&gt;, DiagramError&gt;<div class="where">where
     S: SubGraphLike + SubSetOps,</div></h4></section></summary><div class="docblock"><p>Construct the selected local numerator using the same boundary and
-exclusion rules as GammaLoop. Diagram-wide factors remain separate.</p>
+exclusion rules as GammaLoop. Each fragment owns the contractions it
+closes, as in <a href="struct.FeynmanDiagram.html#method.numerator" title="method feynkit::FeynmanDiagram::numerator"><code>Self::numerator</code></a>. Diagram-wide factors remain separate.</p>
 </div></details><section id="method.denominator_of" class="method"><h4 class="code-header">pub fn <a href="#method.denominator_of" class="fn">denominator_of</a>&lt;S&gt;(
     &amp;self,
     subgraph: <a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.reference.html">&amp;S</a>,
@@ -181,9 +182,11 @@ derivatives, or errors from the scalar series expansion.</p>
 <p>This value is diagnostic only. <a href="struct.FeynmanDiagram.html#method.overall_factor" title="method feynkit::FeynmanDiagram::overall_factor"><code>Self::overall_factor</code></a> is the
 authoritative symbolic weight and may also include grouping or fermion
 signs, so runtime consumers must not apply the symmetry factor again.</p>
-</div></details><section id="method.overall_factor" class="method"><h4 class="code-header">pub fn <a href="#method.overall_factor" class="fn">overall_factor</a>(&amp;self) -&gt; &amp;Atom</h4></section><section id="method.numerator" class="method"><h4 class="code-header">pub fn <a href="#method.numerator" class="fn">numerator</a>(
+</div></details><section id="method.overall_factor" class="method"><h4 class="code-header">pub fn <a href="#method.overall_factor" class="fn">overall_factor</a>(&amp;self) -&gt; &amp;Atom</h4></section><details class="toggle method-toggle" open><summary><section id="method.numerator" class="method"><h4 class="code-header">pub fn <a href="#method.numerator" class="fn">numerator</a>(
     &amp;self,
-) -&gt; &amp;SymbolicTensor&lt;Canonicalized&lt;OrderedStructure&lt;LibraryRep, PartialIndex&lt;AbstractIndex&gt;&gt;&gt;&gt;</h4></section><details class="toggle method-toggle" open><summary><section id="method.with_numerator_fragments" class="method"><h4 class="code-header">pub fn <a href="#method.with_numerator_fragments" class="fn">with_numerator_fragments</a>(
+) -&gt; &amp;SymbolicTensor&lt;Canonicalized&lt;OrderedStructure&lt;LibraryRep, PartialIndex&lt;AbstractIndex&gt;&gt;&gt;&gt;</h4></section></summary><div class="docblock"><p>The product of the local vertex and edge numerator fragments, each
+owning the contractions it closes; see [<code>DiagramVertex::scoped_numerator</code>].</p>
+</div></details><details class="toggle method-toggle" open><summary><section id="method.with_numerator_fragments" class="method"><h4 class="code-header">pub fn <a href="#method.with_numerator_fragments" class="fn">with_numerator_fragments</a>(
     self,
     vertices: impl <a class="trait" href="https://doc.rust-lang.org/1.98.1/core/iter/traits/collect/trait.IntoIterator.html" title="trait core::iter::traits::collect::IntoIterator">IntoIterator</a>&lt;Item = (VertexId, SymbolicTensor&lt;Canonicalized&lt;OrderedStructure&lt;LibraryRep, PartialIndex&lt;AbstractIndex&gt;&gt;&gt;&gt;)&gt;,
     edges: impl <a class="trait" href="https://doc.rust-lang.org/1.98.1/core/iter/traits/collect/trait.IntoIterator.html" title="trait core::iter::traits::collect::IntoIterator">IntoIterator</a>&lt;Item = (EdgeId, SymbolicTensor&lt;Canonicalized&lt;OrderedStructure&lt;LibraryRep, PartialIndex&lt;AbstractIndex&gt;&gt;&gt;&gt;)&gt;,
@@ -395,6 +398,8 @@ As with <code>TensorReducer</code>, reduction requires at least one integrated v
     expression: <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;&amp;SymbolicTensor&lt;Canonicalized&lt;OrderedStructure&lt;LibraryRep, PartialIndex&lt;AbstractIndex&gt;&gt;&gt;&gt;&gt;,
 ) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/result/enum.Result.html" title="enum core::result::Result">Result</a>&lt;<a class="struct" href="struct.TensorReduction.html" title="struct feynkit::TensorReduction">TensorReduction</a>, <a class="enum" href="enum.TensorReductionError.html" title="enum feynkit::TensorReductionError">TensorReductionError</a>&gt;</h4></section></summary><div class='docblock'>Reduce a selected region using an explicitly supplied projector and its
 paired internal momenta; boundary and external-state momenta stay fixed.
+The projector owns the contractions it closes, as scoped by
+[<code>symbols::projector_scope</code>], before it multiplies the selected numerator.
 A supplied expression replaces the selected numerator and projector,
 allowing reduction after tensor contractions or a UV expansion.</div></details><details class="toggle method-toggle" open><summary><section id="method.reduce_tensor_numerator" class="method trait-impl"><a href="#method.reduce_tensor_numerator" class="anchor">§</a><h4 class="code-header">fn <a href="trait.FeynmanDiagramTensorExt.html#tymethod.reduce_tensor_numerator" class="fn">reduce_tensor_numerator</a>(
     &amp;self,

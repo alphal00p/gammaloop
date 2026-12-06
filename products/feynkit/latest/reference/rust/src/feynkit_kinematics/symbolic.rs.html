@@ -112,7 +112,7 @@
 <a href=#111 id=111 data-nosnippet>111</a>        })
 <a href=#112 id=112 data-nosnippet>112</a>    }
 <a href=#113 id=113 data-nosnippet>113</a>
-<a href=#114 id=114 data-nosnippet>114</a>    <span class="doccomment">/// Start with no assumptions in a symbolic or nonnegative integer dimension.
+<a href=#114 id=114 data-nosnippet>114</a>    <span class="doccomment">/// Start with no assumptions in a symbolic, composite or nonnegative integer dimension.
 <a href=#115 id=115 data-nosnippet>115</a>    ///
 <a href=#116 id=116 data-nosnippet>116</a>    /// Use a symbol such as `D` during dimensional regularization, then
 <a href=#117 id=117 data-nosnippet>117</a>    /// substitute `D = 4 - 2 eps` in the contracted result with Symbolica.
@@ -791,7 +791,15 @@
 <a href=#790 id=790 data-nosnippet>790</a>        <span class="macro">assert_eq!</span>(kin.scalar_product(<span class="kw-2">&amp;</span>p, <span class="kw-2">&amp;</span>p).unwrap(), Atom::num(<span class="number">7</span>));
 <a href=#791 id=791 data-nosnippet>791</a>        <span class="kw">let </span>four_dimensional = Kinematics::new().scalar_product(<span class="kw-2">&amp;</span>p, <span class="kw-2">&amp;</span>p).unwrap();
 <a href=#792 id=792 data-nosnippet>792</a>        <span class="macro">assert_eq!</span>(kin.apply(<span class="kw-2">&amp;</span>four_dimensional), four_dimensional);
-<a href=#793 id=793 data-nosnippet>793</a>        <span class="macro">assert!</span>(Kinematics::in_dimension(<span class="kw-2">&amp;</span><span class="macro">parse!</span>(<span class="string">"4-2*eps"</span>)).is_err());
-<a href=#794 id=794 data-nosnippet>794</a>    }
-<a href=#795 id=795 data-nosnippet>795</a>}
+<a href=#793 id=793 data-nosnippet>793</a>        <span class="comment">// A composite algebraic dimension is a dimension of its own, which does
+<a href=#794 id=794 data-nosnippet>794</a>        // not mix with four dimensions either; a function is no dimension.
+<a href=#795 id=795 data-nosnippet>795</a>        </span><span class="kw">let </span>regulated = Kinematics::in_dimension(<span class="kw-2">&amp;</span><span class="macro">parse!</span>(<span class="string">"4-2*eps"</span>))
+<a href=#796 id=796 data-nosnippet>796</a>            .unwrap()
+<a href=#797 id=797 data-nosnippet>797</a>            .with_mass_squared(<span class="kw-2">&amp;</span>p, Atom::num(<span class="number">7</span>))
+<a href=#798 id=798 data-nosnippet>798</a>            .unwrap();
+<a href=#799 id=799 data-nosnippet>799</a>        <span class="macro">assert_eq!</span>(regulated.scalar_product(<span class="kw-2">&amp;</span>p, <span class="kw-2">&amp;</span>p).unwrap(), Atom::num(<span class="number">7</span>));
+<a href=#800 id=800 data-nosnippet>800</a>        <span class="macro">assert_eq!</span>(regulated.apply(<span class="kw-2">&amp;</span>four_dimensional), four_dimensional);
+<a href=#801 id=801 data-nosnippet>801</a>        <span class="macro">assert!</span>(Kinematics::in_dimension(<span class="kw-2">&amp;</span><span class="macro">parse!</span>(<span class="string">"dimension_function(D)"</span>)).is_err());
+<a href=#802 id=802 data-nosnippet>802</a>    }
+<a href=#803 id=803 data-nosnippet>803</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>
