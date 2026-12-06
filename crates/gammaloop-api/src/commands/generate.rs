@@ -1267,12 +1267,19 @@ pub fn parse_spec_with_model(
     Ok(spec)
 }
 
+/// Parse a `--process-spec` string for `import graphs`.
+///
+/// Imported graphs are supplied directly by the caller rather than grouped by
+/// FeynKit, so the process definition records `Grouping::None` (matching
+/// `ProcessDefinition::from_graph_list`) instead of the vacuum generator default.
 pub(crate) fn parse_process_spec_string(
     spec: &str,
     kind: GenerationType,
     model: &Model,
 ) -> Result<ProcessSpec, ParseError> {
-    parse_spec_with_model(&SpecArgs::from_process_spec_string(spec), kind, model)
+    let mut parsed = parse_spec_with_model(&SpecArgs::from_process_spec_string(spec), kind, model)?;
+    parsed.process_definition.grouping = Grouping::None;
+    Ok(parsed)
 }
 
 /// A medium weights each line by its statistics, chemical potential, and
@@ -1347,6 +1354,21 @@ mod tests {
         let mut none = Grouping::None;
         separate_species_in_medium(&mut none, MediumMode::ThermodynamicEquilibrium);
         assert_eq!(none, Grouping::None);
+    }
+
+    #[test]
+    fn parse_process_spec_string_records_ungrouped_for_medium_reuse() {
+        let model = load_generic_model("sm");
+        let parsed =
+            parse_process_spec_string("g > g [{2}] | g u", GenerationType::Amplitude, &model)
+                .expect("process spec should parse");
+        assert_eq!(parsed.process_definition.grouping, Grouping::None);
+        let mut settings = GlobalSettings::default();
+        settings.generation.medium.mode = MediumMode::ThermodynamicEquilibrium;
+        settings
+            .generation
+            .validate_for_grouping(&parsed.process_definition.grouping)
+            .expect("imported graphs with --process-spec must be accepted in thermal modes");
     }
 
     #[test]
@@ -2114,7 +2136,7 @@ enable_thresholds = false
     fn supplied_projector_transports_composite_dimension_slots() {
         let model = utils::load_generic_model("sm");
         let _ = symbol!("gammaloop_api::projector_scalar_weight"; Scalar);
-        let mut args = base_args("a > d d~");
+        let mut args = base_args("a > d d~ [{0}]");
         // Composite dimensions parse as native slots: momentum, metric and
         // `dot` tensor operands move to the UFO frame, scalar functions keep
         // their arguments opaque, and inspecting a dummy slot does not advance
@@ -2133,11 +2155,7 @@ enable_thresholds = false
         let spec = parse_spec_with_model(&args, GenerationType::Amplitude, &model).unwrap();
         let _ = Aind::new_dummy();
         assert_eq!(
-            spec.process_definition
-                .numerators
-                .numerator_prefactor
-                .as_ref()
-                .unwrap(),
+            &spec.process_definition.numerators.prefactor,
             &parse!(
                 "UFO::MT * gammalooprs::Q(0,spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,7)) * \
                  gammalooprs::Q(1,spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,7))"

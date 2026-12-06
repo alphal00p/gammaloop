@@ -1041,42 +1041,69 @@ pub(crate) fn group_diagrams_with_beam_images(
                 sample_source.clone()
             };
             let exact_source = if concrete_canonical_color {
-                let concrete = exact_source
-                    .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
-                    .map_err(&color_error)?;
-                concrete
-                    .map_produced_expression(&HashMap::new(), |node| {
-                        let mapped = node
-                            .replace(CS.nc)
-                            .with(3)
-                            .replace(color_idx!(2, cof!(RS.d_)))
-                            .with(Atom::num(1) / Atom::num(2));
-                        Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
-                    })
-                    .map_err(&color_error)?
+                let mut has_nc_dimension = false;
+                if exact_source.expression().contains_symbol(CS.nc) {
+                    exact_source.expression().as_view().visitor(&mut |atom| {
+                        if has_nc_dimension {
+                            return false;
+                        }
+                        if let AtomView::Fun(function) = atom
+                            && matches!(function.get_nargs(), 1 | 2)
+                            && function.get_symbol().has_tag(&SPENSO_TAG.representation)
+                            && let Some(dim) = function.iter().next()
+                            && (dim.contains_symbol(CS.nc)
+                                || dim
+                                    .get_symbol()
+                                    .and_then(idenso::CookSettings::dimension_payload)
+                                    .is_some_and(|payload| payload.contains_symbol(CS.nc)))
+                        {
+                            has_nc_dimension = true;
+                            return false;
+                        }
+                        true
+                    });
+                }
+                let concrete = if has_nc_dimension {
+                    exact_source
+                        .map_representation_dimensions(|_, dimension| {
+                            dimension.replace(CS.nc).with(3)
+                        })
+                        .map_err(&color_error)?
+                } else {
+                    exact_source
+                };
+                if concrete.expression().contains_symbol(CS.nc)
+                    || concrete.expression().contains_symbol(CS.idx)
+                {
+                    let mapped = concrete
+                        .expression()
+                        .replace(CS.nc)
+                        .with(3)
+                        .replace(color_idx!(2, cof!(RS.d_)))
+                        .with(Atom::num(1) / Atom::num(2));
+                    concrete
+                        .with_produced_expression(mapped)
+                        .map_err(&color_error)?
+                } else {
+                    concrete
+                }
             } else {
                 exact_source
             };
             // Factoring can change which tensor sum anchors the dummy frame.
             // Finish scalar normalization before assigning canonical indices.
             let exact_source = exact_source
-                .map_produced_expression(&HashMap::new(), |node| {
-                    if !matches!(node, AtomView::Add(_)) {
-                        return Ok(None);
-                    }
-                    let mapped = node.collect_numeric_content();
-                    Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
-                })
+                .with_produced_expression(exact_source.expression().replace_map_bottom_up(
+                    |part, _, out| {
+                        if matches!(part, AtomView::Add(_)) {
+                            **out = part.collect_numeric_content();
+                        }
+                    },
+                ))
                 .map_err(&color_error)?;
             let exact_source = if matches!(grouping, Grouping::UpToScalar(_)) {
                 exact_source
-                    .map_produced_expression(&HashMap::new(), |node| {
-                        if !matches!(node, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_)) {
-                            return Ok(None);
-                        }
-                        let mapped = node.collect_factors();
-                        Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
-                    })
+                    .with_checked_expression(exact_source.expression().collect_factors())
                     .map_err(|error| tensor_evaluation_error(diagram, 0, error))?
             } else {
                 exact_source
@@ -2089,6 +2116,17 @@ fn time_direction() -> Symbol {
 /// loop momenta by basis position and external momenta by physical connection,
 /// matching the normalization that historically preceded numerator
 /// comparison.
+fn routing_args_wildcard() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> =
+        LazyLock::new(|| symbol!("feynkit_generator::routing_args___"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+fn external_momentum_tag() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("FeynKit::ExternalMomentum"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
 fn normalize_momentum_routing(
     diagram: &FeynmanDiagram,
     source: &SymbolicTensor<PartialStructure>,
@@ -2101,33 +2139,54 @@ fn normalize_momentum_routing(
     // The spatial part Q3(e, x) = (0, q_e) of an edge momentum is routed and relabelled with
     // it: Q3(e, x) = Q(e, x) - Q(e, cind(0)) n(x), with n the time direction of the sampled
     // components. GammaLoop owns the Q3 symbol, so it is recognised by name.
-    let source = source.map_produced_expression(&HashMap::new(), |term| {
-        let AtomView::Fun(function) = term else {
-            return Ok(None);
-        };
-        if function.get_symbol().get_name() != SPATIAL_MOMENTUM || function.get_nargs() != 2 {
-            return Ok(None);
+    let mut has_spatial_momentum = false;
+    source.expression().as_view().visitor(&mut |atom| {
+        if has_spatial_momentum {
+            return false;
         }
-        let mut arguments = function.iter();
-        let (edge, slot) = (arguments.next(), arguments.next());
-        let (Some(edge), Some(slot)) = (edge, slot) else {
-            return Ok(None);
-        };
-        let momentum = |slot: AtomView<'_>| {
-            FunctionBuilder::new(kinematics_symbols::momentum())
-                .add_arg(edge)
+        if let AtomView::Fun(function) = atom
+            && function.get_nargs() == 2
+            && function.get_symbol().get_name() == SPATIAL_MOMENTUM
+        {
+            has_spatial_momentum = true;
+            return false;
+        }
+        true
+    });
+    let source = if has_spatial_momentum {
+        source.map_produced_expression(&HashMap::new(), |term| {
+            let AtomView::Fun(function) = term else {
+                return Ok(None);
+            };
+            if function.get_symbol().get_name() != SPATIAL_MOMENTUM || function.get_nargs() != 2 {
+                return Ok(None);
+            }
+            let mut arguments = function.iter();
+            let (edge, slot) = (arguments.next(), arguments.next());
+            let (Some(edge), Some(slot)) = (edge, slot) else {
+                return Ok(None);
+            };
+            let momentum = |slot: AtomView<'_>| {
+                FunctionBuilder::new(kinematics_symbols::momentum())
+                    .add_arg(edge)
+                    .add_arg(slot)
+                    .finish()
+            };
+            let time = AIND_SYMBOLS.cind.call_args([0_i64]);
+            let direction = FunctionBuilder::new(time_direction())
+                .add_arg(Atom::Zero)
                 .add_arg(slot)
-                .finish()
-        };
-        let time = AIND_SYMBOLS.cind.call_args([0_i64]);
-        let direction = FunctionBuilder::new(time_direction())
-            .add_arg(Atom::Zero)
-            .add_arg(slot)
-            .finish();
-        Ok::<_, TensorInferenceError>(Some(momentum(slot) - momentum(time.as_view()) * direction))
-    })?;
+                .finish();
+            Ok::<_, TensorInferenceError>(Some(
+                momentum(slot) - momentum(time.as_view()) * direction,
+            ))
+        })?
+    } else {
+        source.clone()
+    };
     let numerator = basis.route_tensor(&source)?;
-    let args = symbol!("feynkit_generator::routing_args___");
+    let args = routing_args_wildcard();
+    let external_momentum_symbol = kinematics_symbols::external_momentum();
     let replacements = basis
         .external_edges
         .iter()
@@ -2135,20 +2194,12 @@ fn normalize_momentum_routing(
         .filter_map(|(slot, edge)| {
             external_connections.get(edge).map(|connection| {
                 Replacement::new(
-                    function!(kinematics_symbols::external_momentum(), slot, args).to_pattern(),
-                    function!(kinematics_symbols::external_momentum(), *connection, args)
-                        .to_pattern(),
+                    function!(external_momentum_symbol, slot, args).to_pattern(),
+                    function!(external_momentum_symbol, *connection, args).to_pattern(),
                 )
             })
         })
         .collect::<Vec<_>>();
-    let numerator = numerator.map_produced_expression(&HashMap::new(), |node| {
-        if !matches!(node, AtomView::Fun(function) if function.get_symbol() == kinematics_symbols::external_momentum()) {
-            return Ok(None);
-        }
-        let mapped = node.replace_multiple(&replacements);
-        Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
-    })?;
     let polarization_symbols = [
         symbols::u(),
         symbols::ubar(),
@@ -2157,12 +2208,18 @@ fn normalize_momentum_routing(
         symbols::epsilon(),
         symbols::epsilonbar(),
     ];
+    let external_tag = external_momentum_tag();
 
     numerator.map_produced_expression(&HashMap::new(), |term| {
         let AtomView::Fun(function) = term else {
             return Ok(None);
         };
-        if polarization_symbols.contains(&function.get_symbol()) && function.get_nargs() == 2 {
+        let head = function.get_symbol();
+        if head == external_momentum_symbol && !replacements.is_empty() {
+            let mapped = term.replace_multiple(&replacements);
+            return Ok::<_, TensorInferenceError>((mapped.as_view() != term).then_some(mapped));
+        }
+        if polarization_symbols.contains(&head) && function.get_nargs() == 2 {
             let mut arguments = function.iter();
             let Some(edge) = arguments.next().and_then(momentum_edge) else {
                 return Ok(None);
@@ -2172,8 +2229,8 @@ fn normalize_momentum_routing(
             };
             let index = arguments.next().expect("polarization arity checked");
             return Ok(Some(
-                FunctionBuilder::new(function.get_symbol())
-                    .add_arg(symbol!("FeynKit::ExternalMomentum").call(*connection as i64))
+                FunctionBuilder::new(head)
+                    .add_arg(external_tag.call(*connection as i64))
                     .add_arg(index)
                     .finish(),
             ));
@@ -3670,18 +3727,7 @@ impl SampleEvaluator {
                 let collect = true;
                 let lorentz = if collect {
                     lorentz
-                        .map_produced_expression(&HashMap::new(), |node| {
-                            if !matches!(
-                                node,
-                                AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_)
-                            ) {
-                                return Ok(None);
-                            }
-                            let mapped = node.collect_factors();
-                            Ok::<_, TensorInferenceError>(
-                                (mapped.as_view() != node).then_some(mapped),
-                            )
-                        })
+                        .with_checked_expression(lorentz.expression().collect_factors())
                         .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
                 } else {
                     lorentz
@@ -12521,7 +12567,7 @@ mod tests {
         let build = |name: &str| {
             let interaction = model.vertex_rule_id("V").unwrap();
             let mut left = DiagramVertex::interaction("left", interaction);
-            left.numerator = closed.clone();
+            left.numerator = Arc::new(closed.clone());
             let mut builder = FixtureBuilder::new(
                 FeynmanDiagram::builder(Arc::clone(&model), name)
                     .numerator_prefactor(closed.clone())
@@ -12542,7 +12588,7 @@ mod tests {
                 DiagramEdge::new(particle(&model, 25), false),
                 leg("out", 1, ExternalState::Outgoing, 1),
             );
-            builder.build()
+            builder.builder.build().unwrap()
         };
 
         for options in [exact_options(), GraphGroupingOptions::default()] {

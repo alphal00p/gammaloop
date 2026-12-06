@@ -38,7 +38,7 @@ mod expression {
             if let Some(&id) = self.atoms.get(atom) {
                 return Some(id);
             }
-            let id = self.push(Term::Expression(atom.clone()));
+            let id = self.push(Term::Expression(atom.clone()), value.clone().unbind());
             self.atoms.insert(atom.clone(), id);
             Some(id)
         }
@@ -102,6 +102,8 @@ pub(crate) struct PayloadKeys<'a, 'py> {
     atoms: HashMap<expression::Atom, u32>,
     tuples: HashMap<Box<[u32]>, u32>,
     terms: Vec<Term>,
+    /// Representative Python key object for each distinct term id.
+    values: Vec<Py<PyAny>>,
     real: Option<Bound<'py, PyAny>>,
 }
 
@@ -122,6 +124,7 @@ impl<'a, 'py> PayloadKeys<'a, 'py> {
             atoms: HashMap::new(),
             tuples: HashMap::new(),
             terms: vec![],
+            values: vec![],
             real: None,
         }
     }
@@ -166,8 +169,9 @@ impl<'a, 'py> PayloadKeys<'a, 'py> {
         }
     }
 
-    fn push(&mut self, term: Term) -> u32 {
+    fn push(&mut self, term: Term, value: Py<PyAny>) -> u32 {
         self.terms.push(term);
+        self.values.push(value);
         self.terms.len() as u32 - 1
     }
 
@@ -188,7 +192,7 @@ impl<'a, 'py> PayloadKeys<'a, 'py> {
             if let Some(&id) = self.tuples.get(&items) {
                 return Ok(id);
             }
-            let id = self.push(Term::Tuple(items.clone()));
+            let id = self.push(Term::Tuple(items.clone()), value.clone().unbind());
             self.tuples.insert(items, id);
             return Ok(id);
         }
@@ -209,7 +213,7 @@ impl<'a, 'py> PayloadKeys<'a, 'py> {
                         hint(element, "comparable")
                     )));
                 }
-                let id = self.push(Term::Object(kind));
+                let id = self.push(Term::Object(kind), value.clone().unbind());
                 objects.set_item(value, id)?;
                 id
             }
@@ -354,6 +358,31 @@ impl<'a, 'py> PayloadKeys<'a, 'py> {
             edges: ranked(keys.edges),
             hedges: ranked(keys.hedges),
         })
+    }
+
+    /// The element keys as ranks together with the Python key value for each rank.
+    pub(crate) fn rank_with_values(
+        &self,
+        keys: ElementKeys<u32>,
+    ) -> PyResult<(ElementKeys<u32>, Vec<Py<PyAny>>)> {
+        let rank = self.ranks()?;
+        let mut by_rank: Vec<Option<Py<PyAny>>> = vec![None; rank.len()];
+        for (term, &r) in rank.iter().enumerate() {
+            by_rank[r as usize] = Some(self.values[term].clone_ref(self.py));
+        }
+        let values = by_rank
+            .into_iter()
+            .map(|value| value.expect("ranks form a bijection over term ids"))
+            .collect();
+        let ranked = |terms: Vec<u32>| terms.into_iter().map(|t| rank[t as usize]).collect();
+        Ok((
+            ElementKeys {
+                nodes: ranked(keys.nodes),
+                edges: ranked(keys.edges),
+                hedges: ranked(keys.hedges),
+            },
+            values,
+        ))
     }
 }
 

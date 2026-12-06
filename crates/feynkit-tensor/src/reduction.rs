@@ -2946,6 +2946,7 @@ mod tests {
         // selector still selects k(0); k(1) remains a native spectator.
         let native = diagram
             .numerator()
+            .unwrap()
             .with_lorentz_dimension(Dimension::try_from(dimension.as_view()).unwrap())
             .unwrap();
         let native_result = diagram

@@ -129,6 +129,8 @@ pub fn hedge_index() -> Symbol {
     *SymbolicaInitLazy::new(&SYMBOL)
 }
 
+const CACHED_FRAGMENT_SCOPES: usize = 64;
+
 /// Scope owning the private indices of the numerator of vertex `node`.
 ///
 /// Vertex and edge numerators, the numerator prefactor and the projector are
@@ -138,6 +140,7 @@ pub fn hedge_index() -> Symbol {
 ///
 /// ```
 /// use feynkit_graph::symbols;
+/// use feynkit_kinematics::symbols as kinematics_symbols;
 /// use idenso::tensor::SymbolicTensor;
 /// use linnet::half_edge::NodeIndex;
 /// use linnet::half_edge::involution::EdgeIndex;
@@ -148,7 +151,8 @@ pub fn hedge_index() -> Symbol {
 /// // Both pieces close a contraction on the same private name.
 /// let slot = Minkowski {}.new_rep(4).to_symbolic([Atom::num(7)]);
 /// let closed = SymbolicTensor::infer(
-///     function!(symbols::momentum(), 1, &slot) * function!(symbols::momentum(), 2, &slot),
+///     function!(kinematics_symbols::momentum(), 1, &slot)
+///         * function!(kinematics_symbols::momentum(), 2, &slot),
 /// )?;
 /// assert!(closed.multiply(&closed).is_err());
 /// let vertex = closed.claim_private_indices(symbols::vertex_numerator_scope(NodeIndex(3)))?;
@@ -156,8 +160,6 @@ pub fn hedge_index() -> Symbol {
 /// assert!(vertex.multiply(&edge)?.is_scalar());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-const CACHED_FRAGMENT_SCOPES: usize = 64;
-
 pub fn vertex_numerator_scope(node: NodeIndex) -> Symbol {
     static SYMBOLS: LazyLock<[Symbol; CACHED_FRAGMENT_SCOPES]> =
         LazyLock::new(|| array::from_fn(|id| symbol!(&format!("gammalooprs::vertex_{id}"))));

@@ -364,9 +364,9 @@ impl PyBridges {
 
 /// Safe directed-line flavour refinement policy; Auto retains exact particle/rule outputs.
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Classes", frozen, from_py_object)]
+#[pyclass(name = "Classes", frozen, eq, hash, from_py_object)]
 #[pyo3(module = "symbolica.community.graph")]
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 #[doc(hidden)]
 pub struct PyClasses(generate::Classes);
 

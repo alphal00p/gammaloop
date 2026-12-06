@@ -2907,14 +2907,18 @@ impl Generator {
                 let template =
                     NumeratorTemplate::admitted(NumeratorInterface::admit(expression, None)?)?;
                 match template {
-                    NumeratorTemplate::Admitted { tensor, labels } => NumeratorTemplate::Admitted {
-                        tensor: Box::new(self.reduce_interaction_momenta(
-                            &tensor,
-                            rule_id,
-                            &instantiation,
-                        )?),
-                        labels,
-                    },
+                    NumeratorTemplate::Admitted { tensor, labels, .. } => {
+                        let reduced =
+                            self.reduce_interaction_momenta(&tensor, rule_id, &instantiation)?;
+                        let external_only_indices = reduced
+                            .has_only_external_factor_indices()
+                            .map_err(DiagramError::from)?;
+                        NumeratorTemplate::Admitted {
+                            tensor: Box::new(reduced),
+                            labels,
+                            external_only_indices,
+                        }
+                    }
                     NumeratorTemplate::Dynamic => NumeratorTemplate::Dynamic,
                 }
             } else {
@@ -12220,7 +12224,7 @@ mod tests {
                 let templates = generator.numerators.interaction_templates.read().unwrap();
                 assert_eq!(templates.len(), 1);
                 let template = Arc::clone(templates.values().next().unwrap());
-                let NumeratorTemplate::Admitted { tensor, labels } = &*template else {
+                let NumeratorTemplate::Admitted { tensor, labels, .. } = &*template else {
                     panic!("complete cancellation must retain shared raw-rule admission");
                 };
                 assert!(tensor.is_zero());

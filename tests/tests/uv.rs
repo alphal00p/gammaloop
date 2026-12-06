@@ -4054,8 +4054,8 @@ fn staged_massive_fermion_os_counterterm_survives_state_reload() -> Result<()> {
     cli.save_state()?;
     let manifest = std::fs::read_to_string(state_path.join("state_manifest.toml"))?;
     assert!(
-        manifest.contains("version = 26"),
-        "expected state manifest version 26, got:\n{manifest}"
+        manifest.contains("version = 27"),
+        "expected state manifest version 27, got:\n{manifest}"
     );
 
     let loaded = StateLoadOption {

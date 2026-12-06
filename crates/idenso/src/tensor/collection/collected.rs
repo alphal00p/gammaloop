@@ -44,6 +44,7 @@ pub(crate) struct CollectedOutput<'a> {
     opaque: Vec<Atom>,
     imaginary_unit: Option<PolyVariable>,
     preserve_sum: Option<fn(AtomView<'_>) -> bool>,
+    basis_variable: Option<fn(AtomView<'_>) -> bool>,
     scalar_sums: HashMap<Atom, CollectedPolynomial>,
     preserved_sums: HashMap<Atom, CollectedPolynomial>,
     variables: Arc<Vec<PolyVariable>>,
@@ -67,6 +68,7 @@ impl<'a> CollectedOutput<'a> {
             opaque: Vec::new(),
             imaginary_unit: None,
             preserve_sum: None,
+            basis_variable: None,
             scalar_sums: HashMap::new(),
             preserved_sums: HashMap::new(),
             variables: Arc::default(),
@@ -81,6 +83,14 @@ impl<'a> CollectedOutput<'a> {
     /// product expansion would discard their fixed-point certificate.
     pub(crate) fn with_preserved_sums(mut self, preserve: fn(AtomView<'_>) -> bool) -> Self {
         self.preserve_sum = Some(preserve);
+        self
+    }
+
+    /// Keep matching scalar variables as main polynomial variables alongside
+    /// tensors, so coefficient collection agrees with domains that emit
+    /// invariant polynomials expanded.
+    pub(crate) fn with_basis_variables(mut self, basis: fn(AtomView<'_>) -> bool) -> Self {
+        self.basis_variable = Some(basis);
         self
     }
 
@@ -494,6 +504,12 @@ impl<'a> CollectedOutput<'a> {
             }
             if (*self.tensors.entry(variable.clone()).or_insert_with(|| {
                 let atom = variable.to_atom();
+                if self
+                    .basis_variable
+                    .is_some_and(|basis| basis(atom.as_view()))
+                {
+                    return Some(true);
+                }
                 self.proofs
                     .admitted_interface(atom.as_view())
                     .or_else(|| ColorAlgebraSimplifier::produced_interface(atom.as_view()))
@@ -664,15 +680,21 @@ impl<'a> CollectedOutput<'a> {
             self.refused = false;
             let coefficient_polynomial = self.polynomial(coefficient.expression.as_view(), true);
             for variable in coefficient_polynomial.variables().iter() {
-                if !matches!(variable, PolyVariable::Temporary(_))
-                    && let Some(interface) = coefficient
-                        .proofs
-                        .admitted_interface(variable.to_atom().as_view())
-                {
-                    self.tensors.insert(
-                        variable.clone(),
-                        Some(!interface.logical_slots().is_empty()),
-                    );
+                if !matches!(variable, PolyVariable::Temporary(_)) {
+                    let atom = variable.to_atom();
+                    if self
+                        .basis_variable
+                        .is_some_and(|basis| basis(atom.as_view()))
+                    {
+                        self.tensors.insert(variable.clone(), Some(true));
+                    } else if let Some(interface) =
+                        coefficient.proofs.admitted_interface(atom.as_view())
+                    {
+                        self.tensors.insert(
+                            variable.clone(),
+                            Some(!interface.logical_slots().is_empty()),
+                        );
+                    }
                 }
             }
             if self.refused {

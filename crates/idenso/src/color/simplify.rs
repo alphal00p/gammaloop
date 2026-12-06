@@ -433,6 +433,16 @@ impl SymbolicTensor<PartialStructure> {
                     value.contains_symbol(CS.f)
                         || value.contains_symbol(CS.d)
                         || value.contains_symbol(CS.t)
+                })
+                // Keep closed colour invariants as basis variables so coefficient
+                // collection agrees with `color_sum_factor` and never pulls
+                // Casimirs back inside a sum multiplying a colour tensor.
+                .with_basis_variables(|value| {
+                    matches!(
+                        value,
+                        AtomView::Fun(function)
+                            if [CS.cas, CS.idx, CS.gram].contains(&function.get_symbol())
+                    )
                 }),
         );
         let certify = settings.one_shot_traces;
@@ -5140,6 +5150,44 @@ mod reconstruction_tests {
             assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
             assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
         }
+    }
+
+    #[test]
+    fn color_collection_does_not_oscillate_with_casimir_sum_distribution() {
+        test_support::test_initialize();
+        let [a, b, c] = adjoint_slots("casimir_oscillation", ["a", "b", "c"]);
+        let ca = crate::color_cas!(2, ColorAdjoint {}.to_symbolic([8]));
+        let ca2 = ca.pow(2);
+        let f_abc = color_f!(&a, &b, &c);
+        let [x, y, z, w] = ["x", "y", "z", "w"]
+            .map(|name| Atom::var(symbol!(&format!("casimir_oscillation::{name}"))));
+        let mu = spenso::mink!(4, 99710);
+        let v1 = spenso::network::tags::SPENSO_TAG
+            .rank_one_tensor_symbol("casimir_oscillation::v1")
+            .call_args([mu.clone()]);
+        let v2 = spenso::network::tags::SPENSO_TAG
+            .rank_one_tensor_symbol("casimir_oscillation::v2")
+            .call_args([mu]);
+        // Mirror the mixed factored + expanded Casimir sum beside an indexed
+        // non-colour spectator that previously alternated between
+        // `color_sum_factor` and `CollectedOutput` indefinitely.
+        let expression =
+            ((&x * &ca2 + &y * &ca2) * &f_abc + &z * &ca2 * &f_abc + &w * &ca2 * &f_abc)
+                * (&v1 + &v2);
+        let source = SymbolicTensor::infer(expression.clone()).unwrap();
+        let simplified = source
+            .simplify_algebra(&AlgebraSettings {
+                color: Some(ColorSimplifySettings::default()),
+                max_passes: Some(8),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            simplified.reduction_status(),
+            ReductionStatus::Complete,
+            "color reduction must converge instead of oscillating"
+        );
+        assert!((simplified.expression() - &expression).expand().is_zero());
     }
 
     #[test]

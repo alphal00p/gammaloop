@@ -30,7 +30,7 @@ use symbolica::parse;
 use symbolica::symbol;
 use typed_index_collections::ti_vec;
 
-use super::{Graph, NumeratorInterface};
+use super::Graph;
 use crate::dot;
 use crate::graph::parse::{IntoGraph, complete_group_parsing};
 use crate::graph::{FeynmanGraph, GraphGroup, GroupId};
@@ -449,7 +449,7 @@ fn graph_pieces_keep_their_private_contractions_apart() {
     let global = dot(GS.emr_mom, 4, 4, &owned(prefactor_scope))
         * dot(GS.emr_mom, 5, 5, &owned(projector_scope));
     let edge = EdgeIndex(3);
-    let cross_section = Graph::import_dot(
+    let cross_section = Graph::from_dot(
         include_str!(
             "../../../../../tests/resources/graphs/ir_safe_thresholds/no_directive_cross_section.dot"
         ),
@@ -553,7 +553,7 @@ fn graph_pieces_keep_their_private_contractions_apart() {
         // product of its scoped fragments, and its runtime conversion and
         // subgraph selections agree with the exported graph.
         let diagram = FeynmanDiagram::from_dot(Arc::clone(&graph.model), &exported).unwrap();
-        assert_eq!(diagram.numerator().expression(), &local);
+        assert_eq!(diagram.numerator().unwrap().expression(), &local);
         assert_native_runtime_parity(&diagram);
         let restored = Graph::from_feynkit(&diagram, None, true).unwrap();
         assert_eq!(
@@ -636,12 +636,12 @@ fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
         a:4 -> b:5 [id=3 particle=scalar_1]
     }}"#
     );
-    let parsed = DotGraph::from_string(&source).unwrap();
+    let parsed: DotGraph = DotGraph::from_string(&source).unwrap();
     assert!(parsed.iter_edges().any(|(hedges, _, _)| matches!(
         hedges,
         HedgePair::Unpaired { hedge, flow: Flow::Sink } if hedge.0 == 0
     )));
-    let graph = Graph::from_compact_model_dot(parsed, &model).unwrap();
+    let graph = Graph::from_dot(&source, &model).unwrap().remove(0);
 
     let dimension = |atom: Atom| Dimension::try_from(atom.as_view()).unwrap();
     let lorentz = Minkowski {}.new_rep(dimension(Atom::var(symbols::dimension()) - Atom::num(1)));
@@ -651,8 +651,8 @@ fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
     let owned =
         |owner: Symbol| function!(AbstractIndex::scope_symbol(), Atom::var(owner), &private);
     let pair = |slot: Atom| {
-        function!(symbols::external_momentum(), 0, &slot)
-            * function!(symbols::external_momentum(), 1, &slot)
+        function!(feynkit_kinematics::symbols::external_momentum(), 0, &slot)
+            * function!(feynkit_kinematics::symbols::external_momentum(), 1, &slot)
     };
     let lorentz_pair = |index: &Atom| pair(lorentz.to_symbolic([index.clone()]));
     let adjoint_pair = |index: &Atom| pair(adjoint.to_symbolic([index.clone()]));
@@ -676,7 +676,13 @@ fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
     let port = lorentz.to_symbolic([Atom::from(Aind::Hedge(incoming.0 as u16, 1))]);
     let native = LibrarySlot::<Aind>::try_from(port.as_view()).unwrap();
     assert!(matches!(native.rep().dim, Dimension::Expr(_)));
-    let ported = |edge: i64| function!(symbols::external_momentum(), edge, &port);
+    let ported = |edge: i64| {
+        function!(
+            feynkit_kinematics::symbols::external_momentum(),
+            edge,
+            &port
+        )
+    };
 
     // Every piece is retained as written. Admission encodes composite
     // dimensions portably, so compare source notation.
@@ -767,7 +773,7 @@ fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
 
     // Runtime DOT keeps the composite slots, shadowed names and owners.
     let exported = graph.dot_serialize(&DotExportSettings::default());
-    let restored = Graph::import_dot(&exported, &model).unwrap().remove(0);
+    let restored = Graph::from_dot(&exported, &model).unwrap().remove(0);
     assert!(restored.global_prefactor.num.same_value(&prefactor.num));
     assert!(
         restored

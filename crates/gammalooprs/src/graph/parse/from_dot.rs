@@ -166,10 +166,16 @@ impl Graph {
         }
         // Uncontracted indices leave no scalar to evaluate; integrand generation would
         // only find out after expanding the whole network.
+        let prefactor = diagram
+            .numerator_prefactor()
+            .claim_private_indices(feynkit_graph::symbols::numerator_prefactor_scope())?;
+        let projector = diagram
+            .projector()
+            .claim_private_indices(feynkit_graph::symbols::projector_scope())?;
         let full_numerator = diagram
             .numerator()?
-            .multiply(diagram.numerator_prefactor())?
-            .multiply(diagram.projector())?;
+            .multiply(&prefactor)?
+            .multiply(&projector)?;
         let external_colour_indices = Self::external_colour_indices(&diagram)?;
         Self::require_contracted_indices(&full_numerator, |slot| {
             external_colour_indices.contains(slot)

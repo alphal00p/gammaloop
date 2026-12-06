@@ -1353,14 +1353,14 @@ mod tests {
         let model = Model::from_json(include_str!(
             "../../../../assets/models/json/scalars/scalars_2p_3p.json"
         ))?;
-        let mut graphs = Graph::import_dot(
+        let mut graphs = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/mass_approach_scalar_self_energy.dot"),
             &model,
         )?;
         let definition =
             ProcessDefinition::from_graph_list(&graphs, GenerationType::CrossSection, &model)?;
         assert_eq!(
-            definition.process.incoming(),
+            definition.request.process().incoming(),
             &[ParticleSelector::Pdg(1001)]
         );
 
@@ -1370,7 +1370,7 @@ mod tests {
             .next()
             .unwrap();
         let replacement = model.particle_id_by_pdg(1002)?;
-        assert_ne!(graph.underlying[incoming].particle(), Some(replacement));
+        assert_ne!(graph.underlying[incoming].particle(), replacement);
         graph.underlying[incoming].particle = PossibleParticle::Particle(replacement);
         let error =
             ProcessDefinition::from_graph_list(&graphs, GenerationType::CrossSection, &model)

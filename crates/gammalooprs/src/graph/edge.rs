@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use feynkit_graph::symbols;
 use idenso::tensor::SymbolicTensor;
-use linnet::half_edge::involution::{Flow, Orientation};
+use linnet::half_edge::involution::{EdgeIndex, Flow, Orientation};
 use linnet::parser::DotEdgeData;
 use spenso::algebra::complex::Complex;
 use spenso::structure::representation::LibraryRep;

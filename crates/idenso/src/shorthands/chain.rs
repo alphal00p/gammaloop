@@ -125,27 +125,39 @@ impl SymbolicTensor<PartialStructure> {
                                 || *old == endpoints[0] && *new == Atom::var(T.chain_in).as_view()
                                 || *old == endpoints[1] && *new == Atom::var(T.chain_out).as_view()
                         });
-                        let mut used = vec![false; arguments.len()];
-                        let ports = source_ports
-                            .iter()
-                            .map(|port| {
-                                arguments
-                                    .iter()
-                                    .enumerate()
-                                    .find(|(position, (old, _))| {
-                                        !used[*position] && *old == port.as_view()
-                                    })
-                                    .map(|(position, (_, new))| {
-                                        used[position] = true;
-                                        (*new).to_owned()
-                                    })
-                            })
-                            .collect::<Option<Vec<_>>>();
-                        if preserved
-                            && let Some(ports) = ports
-                            && let Err(error) = proofs.retain_leaf_ports(template.as_view(), ports)
-                        {
-                            failure = Some(error);
+                        if preserved {
+                            let chain_in = Atom::var(T.chain_in);
+                            let chain_out = Atom::var(T.chain_out);
+                            let mut used = vec![false; source_ports.len()];
+                            let mut ports = Vec::with_capacity(source_ports.len() + 2);
+                            for (old, new) in &arguments {
+                                let lifted_endpoint = (*old == endpoints[0]
+                                    && *new == chain_in.as_view())
+                                    || (*old == endpoints[1] && *new == chain_out.as_view());
+                                if let Some(position) =
+                                    source_ports
+                                        .iter()
+                                        .enumerate()
+                                        .find_map(|(position, port)| {
+                                            (!used[position] && port.as_view() == *old)
+                                                .then_some(position)
+                                        })
+                                {
+                                    used[position] = true;
+                                    ports.push((*new).to_owned());
+                                } else if lifted_endpoint {
+                                    // Un-schoonschipping a compact endpoint vector restores the
+                                    // matrix's channel port (`in`/`out`) that the absorbed vector
+                                    // consumed in `source`.
+                                    ports.push((*new).to_owned());
+                                }
+                            }
+                            if used.iter().all(|&matched| matched)
+                                && let Err(error) =
+                                    proofs.retain_leaf_ports(template.as_view(), ports)
+                            {
+                                failure = Some(error);
+                            }
                         }
                     }
                 }

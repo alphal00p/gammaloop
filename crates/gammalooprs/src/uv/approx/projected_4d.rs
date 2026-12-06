@@ -732,7 +732,7 @@ mod tests {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph ordinary_ltd_taylor {
             graph [projector=1]
-            edge [num=1 mass=1]
+            edge [particle=H num=1 mass=1]
             node [num=1]
             a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
             a -> b [id=1 mass=2 source="{ufo_order:1}" sink="{ufo_order:1}"]

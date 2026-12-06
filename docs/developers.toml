@@ -92,7 +92,11 @@ anchor = "load_state_manifest(&save_path)?"
 # Reviewed 2026-12-02 (pending owner confirmation): rebase onto main (#265) folds
 # version-25 tensor archive v2 (regional interfaces and raw leaf ports) into state
 # version 26; architecture-current documents rejecting states through version 25.
-digest = "a62a8f03efdd5eaef372d9c7c230da9bffc7791b"
+# Reviewed 2026-12-06 (pending owner confirmation): rebase onto main (#366) bumps
+# state manifest version to 27 (combining version-26 tensor archive v3 with staged
+# generation requests and checked graph numerator data); architecture-current
+# documents rejecting states through version 26.
+digest = "e6715eaa9b5be2a34dff12de1532bc4e12f06664"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -452,7 +456,10 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 admitted
 # tensor interfaces always exported on NumeratorInterface::export); staged graph
 # ownership, serialization, and numerator provenance are unchanged.
-digest = "7b73f598552c2d2704fc3da5084e403ffbe28d63"
+# Reviewed 2026-12-06 (pending owner confirmation): rebased onto main (#366 collision-only
+# private index scoping in fragment_numerator, eagerly_scoped_fragment_numerator, and
+# Derived serde_view_with reconstruction); staged graph ownership and provenance are unchanged.
+digest = "7c812b5cca924d15bce99fbc62f9790be49c8be5"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -492,7 +499,10 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # Reviewed 2026-12-01: rebased onto main (#266); GammaLoop DOT import resolves
 # public expression names, graph-local params, and edge-local eid/source/sink
 # shorthands alongside compact one-argument slot normalization.
-digest = "a96426a1ac04860b092d58327cb353acfcce3ca9"
+# Reviewed 2026-12-06 (pending owner confirmation): rebased onto main (#366);
+# from_dot_diagram scopes numerator_prefactor and projector private indices before
+# multiplying the full numerator for index-closure validation.
+digest = "e1cadebe19b8b2226e32266070abb688065e22d4"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"
@@ -644,7 +654,10 @@ anchor = "impl Graph {"
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 resolved_scalars
 # and admitted tensor interfaces in comparison); UV orchestrator forest and projection
 # ownership are unchanged.
-digest = "45ee12a08ef0603f58b20a2f8d06a0173fbf7c5f"
+# No-impact attestation 2026-12-06 (pending owner confirmation): rebased onto main (#366);
+# only import formatting and test fixtures changed relative to main; UV orchestrator runtime
+# behavior is unchanged.
+digest = "f817989654b6577f8ed5250f637ef5d7f997bd27"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -666,7 +679,7 @@ end_anchor = "                coefficient = Atom::from(integrand_vakint).replace
 # Reviewed 2026-12-02: each projected term is cleaned by
 # simplify_projected_tensor_numerator against the integrand as its retained
 # source, without a topology order; the phase ordering is unchanged.
-digest = "3238983d67995d7d6aa6362ce24d527e4a8acabf"
+digest = "91545917258f5bc2d63fba4c22addf4eb7ea350c"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -706,7 +719,7 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # raw-backend wrapper of the former name. Both restore backend dummies with the
 # fallible, topology-free numbering before the retained source tensor
 # materializes the projected numerator.
-digest = "f1687b3f2b4cbb12525aeab566799677f69c4674"
+digest = "321310e204f29b759044a2ac528b28d4d72aecd3"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -850,7 +863,8 @@ anchor = "pub enum ShorthandParsing {"
 # domains retain the ordered fold. Parser admission and factor boundaries
 # are unchanged. Registry validation must use the builder for this workspace.
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
-digest = "6d9fba1d4e81b0251f2b366f300b41054dc6fa0a"
+# Reviewed 2026-12-04: Sibling summands in try_from_add reuse internal contracted shorthand dummy indices while advancing past exposed open positional ports and tracking parser_dummies separately from fresh_index().
+digest = "aa4b1b23e730feb96444a6177ab0fd63df88371e"
 
 [[section.note]]
 id = "schoonschip-network"
@@ -981,7 +995,8 @@ anchor = "pub trait IndexTooling {"
 # published index history; mutated parts must pass finish_parts explicitly.
 # This replaces lazy admission, without changing the adjoint's algebra.
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
-digest = "55c60fc1e5de2165b85a72690ce2a3a52ae49617"
+# Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer and documented the removal of Graphica/Symbolica canonize_tensors delegation; IndexTooling API is unchanged.
+digest = "4c34ffd3f290601a860f7cf2b361d858bccd2012"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1090,7 +1105,8 @@ anchor = "pub struct ParseSettings {"
 # domains retain the ordered fold. Parser admission and factor boundaries
 # are unchanged. Registry validation must use the builder for this workspace.
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
-digest = "6d9fba1d4e81b0251f2b366f300b41054dc6fa0a"
+# Reviewed 2026-12-04: Sibling summands in try_from_add reuse internal contracted shorthand dummy indices while advancing past exposed open positional ports and tracking parser_dummies separately from fresh_index().
+digest = "aa4b1b23e730feb96444a6177ab0fd63df88371e"
 
 [[section.note.scope]]
 path = "crates/spenso/src/symbolic_parallelism.rs"
@@ -1153,7 +1169,8 @@ anchor = "pub trait IndexTooling {"
 # published index history; mutated parts must pass finish_parts explicitly.
 # This replaces lazy admission, without changing the adjoint's algebra.
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
-digest = "55c60fc1e5de2165b85a72690ce2a3a52ae49617"
+# Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer; IndexTooling public API and ownership are unchanged.
+digest = "4c34ffd3f290601a860f7cf2b361d858bccd2012"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1192,7 +1209,7 @@ anchor = "pub struct CookSettings {"
 # No-impact attestation 2026-12-02: merging tag-aware portable dimension names
 # leaves native composite slot dimensions uncooked under index cooking; only
 # explicit dimension cooking encodes them.
-digest = "befefdaafac25d8a8af319233a1a824a7e82212b"
+digest = "656126e8d390fd4f097c20862045b3f2096a2ca5"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/mod.rs"
@@ -1226,7 +1243,8 @@ anchor = "pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractInd
 # deferred collision-only product scoping (claim_private_indices and
 # resolve_private_collisions_between), and expanded compacts surviving temporary
 # dummies in factor-skeleton order; both are documented in the Idenso note.
-digest = "16e19521841a0bdd9cf9eefac77b410d8641a528"
+# No architecture impact 2026-12-04: widened `mod canonicalize` to `pub(crate)` so color simplification reuses the in-crate Linnet tensor canonicalizer; SymbolicTensor public API and ownership are unchanged.
+digest = "e79029d53de93d9f31b0978cb48e753e55833fa8"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/indexed.rs"
@@ -1276,7 +1294,7 @@ end_anchor = "    /// Scope explicit indices"
 # ReductionCache and populated via zero-allocation base-count walks or
 # rank-preserving external-only seeding, folding has_unprotected_indices into
 # claim_private_indices; inference and scoping semantics are unchanged.
-digest = "589829c820dabcb08db960d7ef8bffd90754f63c"
+digest = "8c6a6f8c4c56a437986e4bd15e4666438f77210e"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -1350,7 +1368,7 @@ anchor = "pub struct AlgebraSettings {"
 # Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved frontier
 # and domain observations into tensor work state); planner policies and scheduling are unchanged.
-digest = "28cb23d3da359398984bf772fa0abd6f0cf0c97e"
+digest = "f6a397c2312f78ff18d2f532bbe72c673271f529"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1427,7 +1445,10 @@ anchor = "    fn simplify_product("
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved intrinsic
 # and domain observations into tensor work state and materialized identity history); color
 # identities and completion policies are unchanged.
-digest = "de960c8afa5fec9a80d84b5317803d0463409fae"
+# Reviewed 2026-12-07: simplify_color_parts marks closed colour invariants (cas, idx, gram)
+# as CollectedOutput basis variables so coefficient collection agrees with expanded-invariant
+# emission and avoids alternating with color_sum_factor; color identities and policies unchanged.
+digest = "db200e4a21f5a65a4369b6ff8cd1c95b29b0c0d7"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"
@@ -1446,7 +1467,11 @@ anchor = "pub(crate) struct CollectedOutput"
 # Reviewed 2026-11-30: Preserved scalar sums with integer powers and exact
 # complex phases cancel cumulatively per tensor sector under bounded term and
 # signed-exponent gates, pruning vanished sectors from the emitted polynomial.
-digest = "86361ef33f15a941ef0e2820569254ebf1dd865a"
+# Reviewed 2026-12-07: Added optional with_basis_variables hook so domains that
+# emit expanded invariant polynomials (such as color) keep those scalar invariants
+# as main polynomial variables alongside tensors; polynomial arithmetic and refusal
+# gates are unchanged.
+digest = "9f75d1aee0793f3a44c1d8bd70762cfd88a24190"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection.rs"

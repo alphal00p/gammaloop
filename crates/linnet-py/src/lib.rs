@@ -260,6 +260,8 @@ pub fn canonical_stub(module: &pyo3_stub_gen::generate::Module) -> pyo3_stub_gen
     // so normalize those inventory names to the names registered with Python;
     // module variables such as AUTO and INHERIT are already included.
     for (rust, python) in [
+        ("PyAutomorphism", "Automorphism"),
+        ("PyIsomorphism", "Isomorphism"),
         ("PyDiagramView", "GenerationDiagramView"),
         ("PyDressingView", "DressingView"),
         ("PySkeletonView", "SkeletonView"),

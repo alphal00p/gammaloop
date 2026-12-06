@@ -75,10 +75,11 @@ orders to obtain a `Plan`; `plan.diagrams()` streams `Diagram` objects with `gra
 graphs. Selection callbacks receive borrowed generation views that expire after the callback.
 Linnet callbacks run on the Python thread advancing execution, including during parallel
 native generation. `symbolica.community.graph.Run` has no `thread_safe` parameter.
-`HalfEdge` is a live graph view. Canonicalization and isomorphism compare hashable Python
-keys or Symbolica expressions; use `node_key`, `edge_key`, and `half_edge_key` to map custom
-data to those keys. Canonicalization preserves payload references and drawing metadata,
-which does not affect equivalence.
+`HalfEdge` is a live graph view. Canonicalization and isomorphism (`canonize`,
+`canonical_form`, `is_isomorphic`, `isomorphism_to`, `automorphism_generators`, and
+`canonize_edges`) compare hashable Python keys or Symbolica expressions; use `node_key`,
+`edge_key`, and `half_edge_key` to map custom data to those keys. Canonicalization preserves
+payload references and drawing metadata, which does not affect equivalence.
 
 == Python graph workflows
 

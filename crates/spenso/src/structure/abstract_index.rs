@@ -798,11 +798,23 @@ impl From<usize> for AbstractIndex {
 /// aliases a written index.
 #[cfg(feature = "symbolica")]
 fn dummy_symbol(counter: usize) -> Symbol {
+    use std::cell::RefCell;
+    thread_local! {
+        static DUMMY_SYMBOL_CACHE: RefCell<ahash::AHashMap<usize, Symbol>> =
+            RefCell::new(ahash::AHashMap::new());
+    }
+    if let Some(symbol) = DUMMY_SYMBOL_CACHE.with(|cache| cache.borrow().get(&counter).copied()) {
+        return symbol;
+    }
     let name = format!("d_{counter}");
-    iter::once(name.clone())
+    let symbol = iter::once(name.clone())
         .chain((1..).map(|k| format!("{name}_{k}")))
         .find_map(|spelling| try_symbol!(spelling.as_str(), tag = DUMMY_INDEX_TAG).ok())
-        .expect("an unbounded sequence of spellings contains an undefined one")
+        .expect("an unbounded sequence of spellings contains an undefined one");
+    DUMMY_SYMBOL_CACHE.with(|cache| {
+        cache.borrow_mut().insert(counter, symbol);
+    });
+    symbol
 }
 
 #[cfg(feature = "symbolica")]

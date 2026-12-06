@@ -293,6 +293,101 @@ class AlgorithmsTests(unittest.TestCase):
         graph = g.build(g.node("a", data='<bad "label">'))
         self.assertIn("&lt;bad &quot;label&quot;&gt;", graph.to_mermaid())
 
+    def test_classes_equality_and_hashing(self):
+        self.assertEqual(g.Classes.auto(), g.Classes.auto())
+        self.assertEqual(g.Classes.none(), g.Classes.none())
+        self.assertNotEqual(g.Classes.auto(), g.Classes.none())
+        self.assertEqual(hash(g.Classes.auto()), hash(g.Classes.auto()))
+        self.assertEqual(hash(g.Classes.none()), hash(g.Classes.none()))
+        self.assertEqual(len({g.Classes.auto(), g.Classes.auto(), g.Classes.none()}), 2)
+
+    def test_canonical_form_isomorphism_to_and_automorphism_generators(self):
+        square_a = g.build(
+            g.node("a", data="x"),
+            g.node("b", data="y"),
+            g.node("c", data="x"),
+            g.node("d", data="y"),
+            link("a", "b", data=S("g")),
+            link("b", "c", data=S("g")),
+            link("c", "d", data=S("g")),
+            link("d", "a", data=S("g")),
+        )
+        # Same graph with permuted vertex and edge insertion order.
+        square_b = g.build(
+            g.node("n0", data="y"),
+            g.node("n1", data="x"),
+            g.node("n2", data="y"),
+            g.node("n3", data="x"),
+            link("n1", "n2", data=S("g")),
+            link("n3", "n0", data=S("g")),
+            link("n0", "n1", data=S("g")),
+            link("n2", "n3", data=S("g")),
+        )
+        other = g.build(
+            g.node("a", data="x"),
+            g.node("b", data="x"),
+            g.node("c", data="y"),
+            g.node("d", data="y"),
+            link("a", "b", data=S("g")),
+            link("b", "c", data=S("g")),
+            link("c", "d", data=S("g")),
+            link("d", "a", data=S("g")),
+        )
+
+        # Hashable canonical_form matches isomorphic graphs and separates non-isomorphic ones.
+        form_a = square_a.canonical_form()
+        form_b = square_b.canonical_form()
+        form_other = other.canonical_form()
+        self.assertEqual(form_a, form_b)
+        self.assertEqual(hash(form_a), hash(form_b))
+        self.assertNotEqual(form_a, form_other)
+        self.assertEqual(len({form_a, form_b, form_other}), 2)
+
+        # isomorphism_to returns a valid witness or None.
+        iso = square_a.isomorphism_to(square_b)
+        self.assertIsNotNone(iso)
+        self.assertEqual(iso, square_a.isomorphism_to(square_b))
+        self.assertEqual(hash(iso), hash(square_a.isomorphism_to(square_b)))
+        self.assertIn("Isomorphism(", repr(iso))
+        self.assertEqual(sorted(iso.nodes), list(range(square_a.n_nodes)))
+        self.assertEqual(sorted(iso.edges), list(range(square_a.n_edges)))
+        self.assertEqual(sorted(iso.half_edges), list(range(square_a.n_half_edges)))
+        for old_v, new_v in enumerate(iso.nodes):
+            self.assertEqual(square_a.node(old_v).data, square_b.node(new_v).data)
+        for old_h, new_h in enumerate(iso.half_edges):
+            self.assertEqual(
+                iso.nodes[square_a.half_edge(old_h).node.index],
+                square_b.half_edge(new_h).node.index,
+            )
+            self.assertEqual(
+                iso.edges[square_a.half_edge(old_h).edge.index],
+                square_b.half_edge(new_h).edge.index,
+            )
+        self.assertIsNone(square_a.isomorphism_to(other))
+
+        # automorphism_generators generate the full automorphism group of size canonize()[2].
+        _, _, expected_order, _ = square_a.canonize()
+        gens = square_a.automorphism_generators()
+        self.assertEqual(expected_order, 4)
+        self.assertTrue(len(gens) >= 1)
+        self.assertIn("Automorphism(", repr(gens[0]))
+        self.assertEqual(gens[0], gens[0])
+        self.assertEqual(hash(gens[0]), hash(gens[0]))
+
+        # Close the generated half-edge permutation group and verify its exact order.
+        identity = tuple(range(square_a.n_half_edges))
+        group = {identity}
+        frontier = [identity]
+        gen_perms = [tuple(gen.half_edges) for gen in gens]
+        while frontier:
+            cur = frontier.pop()
+            for gp in gen_perms:
+                nxt = tuple(gp[x] for x in cur)
+                if nxt not in group:
+                    group.add(nxt)
+                    frontier.append(nxt)
+        self.assertEqual(len(group), expected_order)
+
 
 if __name__ == "__main__":
     unittest.main()

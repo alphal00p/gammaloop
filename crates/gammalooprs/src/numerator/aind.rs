@@ -93,25 +93,24 @@ impl Aind {
     /// # Errors
     /// Returns the offending compact slot if its one-based model index overflows.
     pub fn compact_to_model_hedge_slots(expression: &Atom) -> Result<Atom, AindError> {
-        let mut overflow = None;
-        let result = expression.replace_map(|part, _, output| {
-            if let Ok(slot) = LibrarySlot::<Self>::try_from(part)
-                && let Self::Hedge(hedge, local) = slot.aind
-            {
-                if let Some(local) = local.checked_add(1) {
-                    **output = slot
-                        .rep()
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
+        Ok(
+            map_explicit_slots(expression.as_view(), &mut slots, &mut |part, slot| {
+                let PeekAind(Self::Hedge(hedge, local)) = slot.aind else {
+                    return Ok(None);
+                };
+                let local = local
+                    .checked_add(1)
+                    .ok_or_else(|| AindError::CompactSlotOverflow(part.to_owned()))?;
+                Ok(Some(
+                    slot.rep()
                         .slot::<Self, _>(Self::Hedge(hedge, local))
-                        .to_atom();
-                } else {
-                    overflow = Some(part.to_owned());
-                }
-            }
-        });
-        match overflow {
-            Some(slot) => Err(AindError::CompactSlotOverflow(slot)),
-            None => Ok(result),
-        }
+                        .to_atom(),
+                ))
+            })?
+            .unwrap_or_else(|| expression.clone()),
+        )
     }
 
     /// Validate the one-based local slots of a user-supplied model projector.
@@ -141,14 +140,15 @@ impl Aind {
     /// # Errors
     /// Returns the offending represented half-edge slot when its local index is zero.
     pub fn validate_model_projector_slots(expression: AtomView<'_>) -> Result<(), AindError> {
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
         let mut zero_slot = None;
-        expression.visitor(&mut |part| {
-            if let Ok(slot) = LibrarySlot::<Self>::try_from(part)
-                && let Self::Hedge(_, 0) = slot.aind
-            {
+        visit_explicit_slots(expression, &mut slots, &mut |part, slot| {
+            if let PeekAind(Self::Hedge(_, 0)) = slot.aind {
                 zero_slot = Some(part.to_owned());
+                return false;
             }
-            zero_slot.is_none()
+            true
         });
         match zero_slot {
             Some(slot) => Err(AindError::ZeroProjectorSlot(slot)),
@@ -265,19 +265,18 @@ impl CompactSlotSpelling {
     /// Record the spelling of every represented half-edge slot of `expression`.
     /// See [`CompactSlotSpelling`] for an example.
     pub fn record(&mut self, expression: AtomView<'_>) {
-        expression.visitor(&mut |part| {
-            let Ok(slot) = LibrarySlot::<Aind>::try_from(part) else {
-                return true;
-            };
-            if let Aind::Hedge(..) = slot.aind {
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
+        visit_explicit_slots(expression, &mut slots, &mut |part, slot| {
+            if let PeekAind(Aind::Hedge(..)) = slot.aind {
                 let first = match hedge_index_arguments(part) {
                     Some(1) => &mut self.one_argument,
                     Some(_) => &mut self.two_argument,
-                    None => return false,
+                    None => return true,
                 };
                 first.get_or_insert_with(|| part.to_owned());
             }
-            false
+            true
         });
     }
 
@@ -300,14 +299,24 @@ impl CompactSlotSpelling {
     /// Rename every represented one-argument slot `hedge(h)` of `expression` to
     /// `hedge(h, 1)`. See [`CompactSlotSpelling`] for an example.
     pub fn rename(expression: &Atom) -> Atom {
-        expression.replace_map(|part, _, output| {
-            if let Ok(slot) = LibrarySlot::<Aind>::try_from(part)
-                && let Aind::Hedge(hedge, 0) = slot.aind
-                && hedge_index_arguments(part) == Some(1)
-            {
-                **output = slot.rep().slot::<Aind, _>(Aind::Hedge(hedge, 1)).to_atom();
-            }
-        })
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
+        map_explicit_slots::<std::convert::Infallible>(
+            expression.as_view(),
+            &mut slots,
+            &mut |part, slot| {
+                if let PeekAind(Aind::Hedge(hedge, 0)) = slot.aind
+                    && hedge_index_arguments(part) == Some(1)
+                {
+                    return Ok(Some(
+                        slot.rep().slot::<Aind, _>(Aind::Hedge(hedge, 1)).to_atom(),
+                    ));
+                }
+                Ok(None)
+            },
+        )
+        .unwrap_or_else(|never| match never {})
+        .unwrap_or_else(|| expression.clone())
     }
 
     /// Normalize the slots of one self-contained compact expression, such as a
@@ -656,10 +665,64 @@ impl ParseableAind for PeekAind {
     }
 }
 
-fn transport_hedge_slots(
+fn visit_explicit_slots(
     expression: AtomView<'_>,
     slots: &mut SlotMatcher,
-) -> eyre::Result<Option<Atom>> {
+    visit: &mut impl FnMut(AtomView<'_>, LibrarySlot<PeekAind>) -> bool,
+) -> bool {
+    if expression
+        .get_symbol()
+        .is_some_and(|head| SPENSO_TAG.is_scalar_metadata(head))
+    {
+        return true;
+    }
+    if let Ok(slot) = slots.parse::<LibraryRep, PeekAind>(expression) {
+        return visit(expression, slot);
+    }
+    if slots.parse_representation::<LibraryRep>(expression).is_ok() {
+        return true;
+    }
+    match expression {
+        AtomView::Add(sum) => {
+            for term in sum.iter() {
+                if !visit_explicit_slots(term, slots, visit) {
+                    return false;
+                }
+            }
+            true
+        }
+        AtomView::Mul(product) => {
+            for factor in product.iter() {
+                if !visit_explicit_slots(factor, slots, visit) {
+                    return false;
+                }
+            }
+            true
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            visit_explicit_slots(base, slots, visit) && visit_explicit_slots(exponent, slots, visit)
+        }
+        AtomView::Fun(function) => {
+            let symbol = function.get_symbol();
+            for argument in function.iter() {
+                if InterfaceInference::explicit_index_argument(symbol, argument, slots)
+                    && !visit_explicit_slots(argument, slots, visit)
+                {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+fn map_explicit_slots<E>(
+    expression: AtomView<'_>,
+    slots: &mut SlotMatcher,
+    map: &mut impl FnMut(AtomView<'_>, LibrarySlot<PeekAind>) -> Result<Option<Atom>, E>,
+) -> Result<Option<Atom>, E> {
     if expression
         .get_symbol()
         .is_some_and(|head| SPENSO_TAG.is_scalar_metadata(head))
@@ -667,29 +730,19 @@ fn transport_hedge_slots(
         return Ok(None);
     }
     if let Ok(slot) = slots.parse::<LibraryRep, PeekAind>(expression) {
-        let PeekAind(Aind::Hedge(hedge, local)) = slot.aind else {
-            return Ok(None);
-        };
-        let local = local.checked_add(1).ok_or_else(|| {
-            eyre::eyre!("compact half-edge index exceeds the native UFO index range")
-        })?;
-        return Ok(Some(
-            slot.rep()
-                .slot::<Aind, _>(Aind::Hedge(hedge, local))
-                .to_atom(),
-        ));
+        return map(expression, slot);
     }
     if slots.parse_representation::<LibraryRep>(expression).is_ok() {
         return Ok(None);
     }
     let mut children = |children: Vec<AtomView<'_>>,
                         indexed: &dyn Fn(AtomView<'_>, &mut SlotMatcher) -> bool|
-     -> eyre::Result<Option<Vec<Atom>>> {
+     -> Result<Option<Vec<Atom>>, E> {
         let mut changed = false;
         let mut replaced = Vec::with_capacity(children.len());
         for &child in &children {
             if indexed(child, slots)
-                && let Some(mapped) = transport_hedge_slots(child, slots)?
+                && let Some(mapped) = map_explicit_slots(child, slots, map)?
             {
                 changed = true;
                 replaced.push(mapped);
@@ -716,6 +769,25 @@ fn transport_hedge_slots(
         }
         _ => Ok(None),
     }
+}
+
+fn transport_hedge_slots(
+    expression: AtomView<'_>,
+    slots: &mut SlotMatcher,
+) -> eyre::Result<Option<Atom>> {
+    map_explicit_slots(expression, slots, &mut |_, slot| {
+        let PeekAind(Aind::Hedge(hedge, local)) = slot.aind else {
+            return Ok(None);
+        };
+        let local = local.checked_add(1).ok_or_else(|| {
+            eyre::eyre!("compact half-edge index exceeds the native UFO index range")
+        })?;
+        Ok(Some(
+            slot.rep()
+                .slot::<Aind, _>(Aind::Hedge(hedge, local))
+                .to_atom(),
+        ))
+    })
 }
 
 impl TryFrom<AtomView<'_>> for Aind {

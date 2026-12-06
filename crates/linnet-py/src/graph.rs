@@ -1992,6 +1992,10 @@ impl PyGraph {
     }
 
     /// Enumerate all native separating partitions between two disjoint, non-empty node groups.
+    ///
+    /// Returns an empty list if no terminal-rooted partition exists (for example, when the graph
+    /// contains live isolated nodes or components disconnected from both terminal groups).
+    /// Disconnected terminal-rooted components yield a partition with an empty boundary.
     #[pyo3(name = "all_cuts", signature = (source, target))]
     fn py_all_cuts(
         slf: Py<PyGraph>,
@@ -2496,6 +2500,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyHalfEdgeSpec>()?;
     module.add_class::<PyEdgeSpec>()?;
     module.add_class::<PyGraph>()?;
+    algorithms::register(module)?;
     generate::register(module)?;
     module.add_class::<PyNode>()?;
     module.add_class::<PyEdge>()?;

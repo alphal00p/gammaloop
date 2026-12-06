@@ -235,7 +235,7 @@ impl Structure {
 
 /// Whether safe directed-line flavours are assigned in classes before particle refinement.
 /// Undirected fields and fields in non-diagonal or multi-line rules remain distinct.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "bincode", derive(bincode::Encode, bincode::Decode))]
 pub enum Classes {

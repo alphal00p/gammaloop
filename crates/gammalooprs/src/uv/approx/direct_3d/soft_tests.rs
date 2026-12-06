@@ -714,7 +714,7 @@ fn disconnected_finite_counterterms_keep_their_contractions_apart() -> Result<()
     // Two integrated tadpoles as finite effective vertices of one prefix. Each
     // coefficient contracts a Lorentz index that its own integration restored
     // as the same backend dummy.
-    let mut graph: Graph = finalized_runtime_dot!(digraph disconnected_finite_contractions { graph [projector=1]
+    let mut graph: Graph = dot!(digraph disconnected_finite_contractions { graph [projector=1]
         edge [particle="H" num=1];
         node [num=1];
         ext [style=invis];

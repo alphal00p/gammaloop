@@ -3069,6 +3069,10 @@ impl PyFeynmanDiagram {
 
     /// Enumerate separating partitions between disjoint interaction vertex groups.
     ///
+    /// Returns an empty list if no terminal-rooted partition exists (for example, when the graph
+    /// contains live isolated vertices or components disconnected from both terminal groups).
+    /// Disconnected terminal-rooted components yield a partition with an empty boundary.
+    ///
     /// Examples
     /// --------
     /// Using the setup in the ``FeynmanDiagram`` class example:

@@ -805,6 +805,7 @@ mod tests {
     use super::*;
     use idenso::color::CS;
     use idenso::representations::ColorAdjoint;
+    use linnet::half_edge::involution::EdgeIndex;
     use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
     use spenso::structure::dimension::Dimension;
     use spenso::structure::partial::{PartialIndex, PartialStructureExt};
@@ -889,7 +890,9 @@ mod tests {
         }}"#
         );
         let DotDiagram {
-            diagram, source, ..
+            diagram,
+            source_map,
+            ..
         } = FeynmanDiagram::from_compact_dot(
             Arc::clone(&model),
             DotGraph::from_string(&input).unwrap(),
@@ -914,15 +917,15 @@ mod tests {
             )
         };
         let pair = |slot: Atom| {
-            function!(symbols::external_momentum(), 0, &slot)
-                * function!(symbols::external_momentum(), 1, &slot)
+            function!(feynkit_kinematics::symbols::external_momentum(), 0, &slot)
+                * function!(feynkit_kinematics::symbols::external_momentum(), 1, &slot)
         };
         let lorentz_pair = |owner| pair(lorentz.to_symbolic([private(owner)]));
         let adjoint_pair = |owner| pair(adjoint.to_symbolic([private(owner)]));
         let lam = Atom::var(symbol!("UFO::lam"));
         let coupling = Atom::var(symbol!("UFO::SCALAR_COUPLING"));
         let port = function!(
-            symbols::external_momentum(),
+            feynkit_kinematics::symbols::external_momentum(),
             2,
             adjoint.to_symbolic([Atom::num(8)])
         );
@@ -940,7 +943,7 @@ mod tests {
         };
         let (a, vertex_a) = vertex("a");
         let (b, vertex_b) = vertex("b");
-        let edge = EdgeIndex(source.edges()[1].0);
+        let edge = EdgeIndex(source_map.edges()[1].0);
         let edge_ab = &diagram.underlying()[edge].numerator;
         assert_eq!(source_of(&vertex_a.numerator), lorentz_pair(None));
         assert_eq!(source_of(&vertex_b.numerator), adjoint_pair(None));

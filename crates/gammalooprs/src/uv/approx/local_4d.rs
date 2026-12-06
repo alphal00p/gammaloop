@@ -7008,7 +7008,7 @@ mod tests {
     #[test]
     fn integrated_cancelled_components_own_their_private_contractions() -> Result<()> {
         test_initialise()?;
-        let graph: Graph = finalized_runtime_dot!(digraph independent_cancelled_tadpoles { graph [projector=1]
+        let graph: Graph = dot!(digraph independent_cancelled_tadpoles { graph [projector=1]
             edge [particle=H num=1]
             node [num=1]
             ext [style=invis]

@@ -16,6 +16,7 @@ __all__ = [
     "AUTO",
     "Angle",
     "Auto",
+    "Automorphism",
     "Bridges",
     "Classes",
     "Color",
@@ -49,6 +50,7 @@ __all__ = [
     "INHERIT",
     "Inherit",
     "Insets",
+    "Isomorphism",
     "LayoutFrame",
     "LayoutSettings",
     "LayoutStream",
@@ -303,6 +305,25 @@ class Auto:
     def __deepcopy__(self, _memo: typing.Any) -> Auto: ...
 
 @typing.final
+class Automorphism:
+    r"""
+    One automorphism of a graph, expressed as permutations of its node and half-edge indices.
+    """
+    @property
+    def nodes(self) -> builtins.list[builtins.int]:
+        r"""
+        Image of each node index `0..n_nodes`.
+        """
+    @property
+    def half_edges(self) -> builtins.list[builtins.int]:
+        r"""
+        Image of each half-edge index `0..n_half_edges`.
+        """
+    def __eq__(self, other: builtins.object) -> builtins.bool: ...
+    def __hash__(self) -> builtins.int: ...
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class Bridges:
     r"""
     Bridge policy; dangling external legs never count as bridges.
@@ -322,6 +343,8 @@ class Classes:
     r"""
     Safe directed-line flavour refinement policy; Auto retains exact particle/rule outputs.
     """
+    def __eq__(self, other: builtins.object) -> builtins.bool: ...
+    def __hash__(self) -> builtins.int: ...
     @staticmethod
     def auto() -> Classes:
         r"""
@@ -916,6 +939,10 @@ class Graph:
     def all_cuts(self, source: typing.Sequence[builtins.int | builtins.str], target: typing.Sequence[builtins.int | builtins.str]) -> builtins.list[CutPartition]:
         r"""
         Enumerate all native separating partitions between two disjoint, non-empty node groups.
+
+        Returns an empty list if no terminal-rooted partition exists (for example, when the graph
+        contains live isolated nodes or components disconnected from both terminal groups).
+        Disconnected terminal-rooted components yield a partition with an empty boundary.
         """
     def add_node(self, spec: NodeSpec) -> Node:
         r"""
@@ -986,6 +1013,25 @@ class Graph:
         Sort edges by their endpoints and keys, ordered as in `canonize`, while fixing every
         vertex.
         """
+    def canonical_form(self, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> tuple[tuple[builtins.int, ...], tuple[_Key, ...], tuple[_Key, ...], tuple[_Key, ...]]:
+        r"""
+        Hashable canonical words and key tables `(words, node_keys, edge_keys, half_edge_keys)`.
+
+        Equal for isomorphic graphs under the same key functions, without constructing a
+        reordered graph. Key ordering follows the same rules as `canonize`.
+        """
+    def isomorphism_to(self, other: Graph, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> typing.Optional[Isomorphism]:
+        r"""
+        Return an `Isomorphism` mapping `self`'s nodes, edges, and half-edges to `other`'s,
+        or `None` if the graphs are not isomorphic under the given keys.
+        """
+    def automorphism_generators(self, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> builtins.list[Automorphism]:
+        r"""
+        Generating set of automorphisms of the graph under the given keys.
+
+        Each `Automorphism` gives the node and half-edge permutations indexed by `self`'s
+        element indices. The generated subgroup has order `canonize(...)[2]`.
+        """
     def to_mermaid(self) -> builtins.str:
         r"""
         Export a Mermaid flowchart, with escaped display labels and dangling terminals.
@@ -1029,6 +1075,31 @@ class Insets:
     """
     def __repr__(self) -> builtins.str: ...
     def __new__(cls, *, all: _LengthValue = ..., x: _LengthValue = ..., y: _LengthValue = ..., left: _LengthValue = ..., right: _LengthValue = ..., top: _LengthValue = ..., bottom: _LengthValue = ...) -> Insets: ...
+
+@typing.final
+class Isomorphism:
+    r"""
+    An isomorphism between two graphs, mapping each element index of the source graph
+    to its image index in the target graph.
+    """
+    @property
+    def nodes(self) -> builtins.list[builtins.int]:
+        r"""
+        Image in `other` of each node index `0..n_nodes`.
+        """
+    @property
+    def edges(self) -> builtins.list[builtins.int]:
+        r"""
+        Image in `other` of each edge index `0..n_edges`.
+        """
+    @property
+    def half_edges(self) -> builtins.list[builtins.int]:
+        r"""
+        Image in `other` of each half-edge index `0..n_half_edges`.
+        """
+    def __eq__(self, other: builtins.object) -> builtins.bool: ...
+    def __hash__(self) -> builtins.int: ...
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class LayoutFrame:

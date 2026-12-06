@@ -103,6 +103,7 @@ test(=uv::approx::direct_3d::kernel::on_shell_soft_tests::complete_os_in_os_fore
     test(=integrations::scalar_sunrise) or
     test(=test_dis_isr) or
     test(=ym_ggg_zero_color_L3) or
+    test(=xs_qcdqed_addx_canonical_scalar_lr_L3) or
     test(=printed_numerators_do_not_depend_on_threads) or
     test(=classes::mass_selective_vetoes_preserve_physical_content) or
     test(=outputs_do_not_depend_on_index_registration_order_generation_1) or
@@ -182,6 +183,7 @@ filter = '''
 )) or
 (package(feynkit-generator) and (
     test(=xs_sm_eemm_L2) or
+    test(=xs_qcdqed_addx_canonical_scalar_lr_L3) or
     test(=printed_numerators_do_not_depend_on_threads) or
     test(=ids_do_not_depend_on_threads_or_symbol_registration) or
     test(/^outputs_do_not_depend_on_index_registration_order_/) or
@@ -449,6 +451,7 @@ test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross
     test(=integrations::scalar_sunrise) or
     test(=test_dis_isr) or
     test(=ym_ggg_zero_color_L3) or
+    test(=xs_qcdqed_addx_canonical_scalar_lr_L3) or
     test(=printed_numerators_do_not_depend_on_threads) or
     test(=classes::mass_selective_vetoes_preserve_physical_content) or
     test(=outputs_do_not_depend_on_index_registration_order_generation_1) or

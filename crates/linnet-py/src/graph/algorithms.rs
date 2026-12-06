@@ -6,13 +6,91 @@ use super::{
 };
 use linnet::half_edge::EdgeAccessors;
 use pyo3::exceptions::PyOverflowError;
-use pyo3::types::PyAnyMethods;
+use pyo3::prelude::*;
+use pyo3::types::{PyAnyMethods, PyModule, PyTuple};
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// `(edge key, tail half-edge key, head half-edge key, direction)` as dense ranks. For a
 /// paired edge the direction is 0 when undirected and 1 when oriented from tail to head; for a
 /// dangling half-edge (head key 0) it is 0 when undirected, 1 out of and 2 into its node.
 type EdgeKey = (u32, u32, u32, u8);
 type CanonicalGraph = (PyGraph, Vec<usize>, u128, Vec<usize>);
+
+/// One automorphism of a graph, expressed as permutations of its node and half-edge indices.
+#[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
+#[pyclass(name = "Automorphism", frozen, eq, hash, from_py_object)]
+#[pyo3(module = "symbolica.community.graph")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PyAutomorphism {
+    nodes: Vec<usize>,
+    half_edges: Vec<usize>,
+}
+
+#[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[pymethods]
+impl PyAutomorphism {
+    /// Image of each node index `0..n_nodes`.
+    #[getter]
+    fn nodes(&self) -> Vec<usize> {
+        self.nodes.clone()
+    }
+    /// Image of each half-edge index `0..n_half_edges`.
+    #[getter]
+    fn half_edges(&self) -> Vec<usize> {
+        self.half_edges.clone()
+    }
+    fn __repr__(&self) -> String {
+        format!(
+            "Automorphism(nodes={:?}, half_edges={:?})",
+            self.nodes, self.half_edges
+        )
+    }
+}
+
+/// An isomorphism between two graphs, mapping each element index of the source graph
+/// to its image index in the target graph.
+#[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
+#[pyclass(name = "Isomorphism", frozen, eq, hash, from_py_object)]
+#[pyo3(module = "symbolica.community.graph")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PyIsomorphism {
+    nodes: Vec<usize>,
+    edges: Vec<usize>,
+    half_edges: Vec<usize>,
+}
+
+#[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[pymethods]
+impl PyIsomorphism {
+    /// Image in `other` of each node index `0..n_nodes`.
+    #[getter]
+    fn nodes(&self) -> Vec<usize> {
+        self.nodes.clone()
+    }
+    /// Image in `other` of each edge index `0..n_edges`.
+    #[getter]
+    fn edges(&self) -> Vec<usize> {
+        self.edges.clone()
+    }
+    /// Image in `other` of each half-edge index `0..n_half_edges`.
+    #[getter]
+    fn half_edges(&self) -> Vec<usize> {
+        self.half_edges.clone()
+    }
+    fn __repr__(&self) -> String {
+        format!(
+            "Isomorphism(nodes={:?}, edges={:?}, half_edges={:?})",
+            self.nodes, self.edges, self.half_edges
+        )
+    }
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyAutomorphism>()?;
+    module.add_class::<PyIsomorphism>()?;
+    Ok(())
+}
 
 /// An automorphism-group order, which Linnet counts up to `u128::MAX`.
 pub(super) fn automorphism_order(count: Option<u128>) -> PyResult<u128> {
@@ -251,6 +329,115 @@ impl PyGraph {
         let keys = keys.rank(read)?;
         self.check_revision(state.revision)?;
         self.reorder_edges(keys.edge_order(&state.graph, |n| n.0))
+    }
+    /// Hashable canonical words and key tables `(words, node_keys, edge_keys, half_edge_keys)`.
+    ///
+    /// Equal for isomorphic graphs under the same key functions, without constructing a
+    /// reordered graph. Key ordering follows the same rules as `canonize`.
+    #[pyo3(signature=(*, node_key=None, edge_key=None, half_edge_key=None))]
+    #[gen_stub(override_return_type(
+        type_repr = "tuple[tuple[builtins.int, ...], tuple[_Key, ...], tuple[_Key, ...], tuple[_Key, ...]]"
+    ))]
+    fn canonical_form(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] node_key: Option<Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] edge_key: Option<Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] half_edge_key: Option<Bound<'_, PyAny>>,
+    ) -> PyResult<Py<PyTuple>> {
+        let state = self.state_copy(py)?;
+        let mut keys = PayloadKeys::new(
+            py,
+            node_key.as_ref(),
+            edge_key.as_ref(),
+            half_edge_key.as_ref(),
+        );
+        let read = keys.read(&state.graph)?;
+        let (ranked_keys, values) = keys.rank_with_values(read)?;
+        let ranked = ranked_keys.ranked(&state.graph);
+        let form = py.detach(|| ranked.canonical_form_by(|&v| v, |&e| e, |&h| h));
+        let words = PyTuple::new(py, form.words())?;
+        let nodes = PyTuple::new(
+            py,
+            form.node_keys()
+                .iter()
+                .map(|&r| values[r as usize].clone_ref(py)),
+        )?;
+        let edges = PyTuple::new(
+            py,
+            form.edge_keys()
+                .iter()
+                .map(|&r| values[r as usize].clone_ref(py)),
+        )?;
+        let hedges = PyTuple::new(
+            py,
+            form.hedge_keys()
+                .iter()
+                .map(|&r| values[r as usize].clone_ref(py)),
+        )?;
+        Ok(PyTuple::new(py, [words, nodes, edges, hedges])?.unbind())
+    }
+    /// Return an `Isomorphism` mapping `self`'s nodes, edges, and half-edges to `other`'s,
+    /// or `None` if the graphs are not isomorphic under the given keys.
+    #[pyo3(signature=(other, *, node_key=None, edge_key=None, half_edge_key=None))]
+    fn isomorphism_to(
+        &self,
+        py: Python<'_>,
+        other: &Self,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] node_key: Option<Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] edge_key: Option<Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] half_edge_key: Option<Bound<'_, PyAny>>,
+    ) -> PyResult<Option<PyIsomorphism>> {
+        let (a, b) = (self.state_copy(py)?, other.state_copy(py)?);
+        let mut keys = PayloadKeys::new(
+            py,
+            node_key.as_ref(),
+            edge_key.as_ref(),
+            half_edge_key.as_ref(),
+        );
+        let (ka, kb) = (keys.read(&a.graph)?, keys.read(&b.graph)?);
+        let (a_ranked, b_ranked) = (ka.ranked(&a.graph), kb.ranked(&b.graph));
+        let iso = py.detach(|| a_ranked.isomorphism_by(&b_ranked, |&v| v, |&e| e, |&h| h));
+        Ok(iso.map(|iso| PyIsomorphism {
+            nodes: iso.nodes.into_iter().map(|(_, n)| n.0).collect(),
+            edges: iso.edges.into_iter().map(|(_, e)| e.0).collect(),
+            half_edges: iso.hedges.into_iter().map(|(_, h)| h.0).collect(),
+        }))
+    }
+    /// Generating set of automorphisms of the graph under the given keys.
+    ///
+    /// Each `Automorphism` gives the node and half-edge permutations indexed by `self`'s
+    /// element indices. The generated subgroup has order `canonize(...)[2]`.
+    #[pyo3(signature=(*, node_key=None, edge_key=None, half_edge_key=None))]
+    fn automorphism_generators(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] node_key: Option<Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] edge_key: Option<Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "_LabelKey"))] half_edge_key: Option<Bound<'_, PyAny>>,
+    ) -> PyResult<Vec<PyAutomorphism>> {
+        let state = self.state_copy(py)?;
+        let mut keys = PayloadKeys::new(
+            py,
+            node_key.as_ref(),
+            edge_key.as_ref(),
+            half_edge_key.as_ref(),
+        );
+        let read = keys.read(&state.graph)?;
+        let ranked = read.ranked(&state.graph);
+        let n_nodes = state.graph.node_bound();
+        let n_hedges = read.hedges.len();
+        let generators = py.detach(|| {
+            let canonical = ranked.canonize_by(|&v| v, |&e| e, |&h| h);
+            canonical
+                .generators()
+                .map(|auto| PyAutomorphism {
+                    nodes: (0..n_nodes).map(|v| auto.node(NodeIndex(v)).0).collect(),
+                    half_edges: (0..n_hedges).map(|h| auto.hedge(Hedge(h)).0).collect(),
+                })
+                .collect()
+        });
+        Ok(generators)
     }
     /// Export a Mermaid flowchart, with escaped display labels and dangling terminals.
     fn to_mermaid(&self, py: Python<'_>) -> PyResult<String> {

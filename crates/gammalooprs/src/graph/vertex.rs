@@ -1,3 +1,5 @@
+use color_eyre::Result;
+use linnet::half_edge::NodeIndex;
 use linnet::parser::DotVertexData;
 
 use feynkit_graph::symbols;

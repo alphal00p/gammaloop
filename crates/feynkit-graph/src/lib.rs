@@ -913,7 +913,7 @@ impl FeynmanDiagram {
                     .wrap_indices(symbols::vertex_numerator_scope(node), true)
             }))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(SymbolicTensor::multiply_many(&fragments)?)
+        Self::compose_fragments(&fragments)
     }
 
     /// Whether `numerator` has the value of the fragment product `fragments`:
@@ -2987,22 +2987,37 @@ impl FeynmanDiagram {
         let numerator_source = self.numerator_source();
         let edges = self
             .edges()
-            .map(|(_, _, edge)| checked_fragment(&edge.numerator))
+            .map(|(id, _, edge)| {
+                Ok::<_, DiagramError>((EdgeIndex(id.0), checked_fragment(&edge.numerator)?))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let vertices = self
             .vertices()
-            .map(|(_, vertex)| checked_fragment(&vertex.numerator))
+            .map(|(id, vertex)| {
+                Ok::<_, DiagramError>((NodeIndex(id.0), checked_fragment(&vertex.numerator)?))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let source = match numerator_source {
             NumeratorSource::Explicit => NumeratorInterface::checked_source(self.numerator()?)?,
             NumeratorSource::Derived => {
-                let reconstructed =
-                    Self::compose_fragments(edges.iter().chain(&vertices).map(|source| {
+                let scoped_fragments = edges
+                    .iter()
+                    .map(|(edge, source)| {
                         source
                             .reconstructed
                             .as_ref()
                             .expect("checked source admission completed")
-                    }))?;
+                            .claim_private_indices(symbols::edge_numerator_scope(*edge))
+                    })
+                    .chain(vertices.iter().map(|(node, source)| {
+                        source
+                            .reconstructed
+                            .as_ref()
+                            .expect("checked source admission completed")
+                            .claim_private_indices(symbols::vertex_numerator_scope(*node))
+                    }))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let reconstructed = Self::compose_fragments(&scoped_fragments)?;
                 NumeratorInterface::check_source_history(self.numerator()?, &reconstructed)?;
                 let summary = NumeratorInterface::admitted_source(self.numerator()?)?;
                 Self::validate_numerator_summary(
@@ -3031,7 +3046,7 @@ impl FeynmanDiagram {
             vertices: self
                 .vertices()
                 .zip(vertices)
-                .map(|((_, vertex), source)| {
+                .map(|((_, vertex), (_, source))| {
                     let numerator = fragment_text(source.expression);
                     let num_interface = source.interface;
                     DiagramVertexSerde {
@@ -3046,7 +3061,7 @@ impl FeynmanDiagram {
             edges: self
                 .edges()
                 .zip(edges)
-                .map(|((id, endpoints, edge), source)| {
+                .map(|((id, endpoints, edge), (_, source))| {
                     let numerator = fragment_text(source.expression);
                     let num_interface = source.interface;
                     (
@@ -4967,6 +4982,7 @@ mod tests {
             assert!(
                 diagram
                     .numerator()
+                    .unwrap()
                     .same_value(&fragment.scoped_numerator(NodeIndex(vertex.0)).unwrap()),
                 "coefficient {coefficient}, explicit {explicit}"
             );
@@ -4976,11 +4992,16 @@ mod tests {
                 diagram
                     .numerator_of(&graph.full_filter(), &graph.empty_subgraph())
                     .unwrap()
-                    .same_value(diagram.numerator())
+                    .same_value(diagram.numerator().unwrap())
             );
             let restored =
                 FeynmanDiagram::from_dot(diagram.model_arc(), &diagram.to_dot().unwrap()).unwrap();
-            assert!(restored.numerator().same_value(diagram.numerator()));
+            assert!(
+                restored
+                    .numerator()
+                    .unwrap()
+                    .same_value(diagram.numerator().unwrap())
+            );
         }
     }
 
@@ -5811,13 +5832,13 @@ mod tests {
             ["x", "y", "mu"].map(|name| Atom::var(symbol!(&format!("legacy_aggregate::{name}"))));
         let slot = Minkowski {}.new_rep(4).to_symbolic([mu]);
         // The vertex closes a private contraction of its incident momenta.
-        let contraction =
-            function!(symbols::momentum(), 1, &slot) * function!(symbols::momentum(), 2, &slot);
+        let contraction = function!(kinematics_symbols::momentum(), 1, &slot)
+            * function!(kinematics_symbols::momentum(), 2, &slot);
         let factored = (&x + &y) * (&x - &y);
         let diagram = one_loop()
             .with_numerator(NumeratorInterface::admit(&factored * &contraction, None).unwrap())
             .unwrap();
-        let scoped = diagram.serde_view();
+        let scoped = diagram.serde_view().unwrap();
         let dot = diagram.to_dot().unwrap();
         // Every export declares the aggregate's ports alongside its expression.
         let source = |aggregate: Atom| {
@@ -5825,32 +5846,26 @@ mod tests {
                 NumeratorInterface::export(&NumeratorInterface::admit(aggregate, None).unwrap());
             (
                 expression.to_canonical_string(),
-                interface.map(|interface| interface.canonical_ports()),
+                interface.map(|interface| interface.canonical_port_strings()),
             )
         };
         let declared = |interface: &Option<Vec<String>>| {
             let ports = serde_json::to_string(interface.as_ref().unwrap()).unwrap();
-            format!(
-                "num_interface={}",
-                FeynmanDiagram::dot_string(&ports).unwrap()
-            )
+            format!("num_interface={}", dot_value(&ports))
         };
-        // Serialize the diagram with a replacement graph-level aggregate. The
-        // graph attributes precede every fragment's own declaration.
+        // Serialize the diagram as a legacy artifact (without `numerator_source`)
+        // with a replacement graph-level aggregate. The graph attributes precede
+        // every fragment's own declaration.
         let import = |(aggregate, interface): &(String, Option<Vec<String>>)| {
-            let mut data = diagram.serde_view();
+            let mut data = diagram.serde_view().unwrap();
+            data.numerator_source = NumeratorSource::Explicit;
             data.numerator = aggregate.clone();
             data.num_interface = interface.clone();
             let replaced = dot
+                .replacen("numerator_source=\"derived\", ", "", 1)
                 .replacen(
-                    &format!(
-                        "numerator={}",
-                        FeynmanDiagram::dot_string(&scoped.numerator).unwrap()
-                    ),
-                    &format!(
-                        "numerator={}",
-                        FeynmanDiagram::dot_string(aggregate).unwrap()
-                    ),
+                    &format!("numerator={}", dot_value(&scoped.numerator)),
+                    &format!("numerator={}", dot_value(aggregate)),
                     1,
                 )
                 .replacen(&declared(&scoped.num_interface), &declared(interface), 1);
@@ -5874,8 +5889,11 @@ mod tests {
             let restored = restored.unwrap();
             restored.validate().unwrap();
             assert!(
-                FeynmanDiagram::numerators_agree(restored.numerator(), diagram.numerator())
-                    .unwrap()
+                FeynmanDiagram::numerators_agree(
+                    restored.numerator().unwrap(),
+                    diagram.numerator().unwrap(),
+                )
+                .unwrap()
             );
         }
         let eager_contraction = NumeratorInterface::export(
@@ -5897,19 +5915,24 @@ mod tests {
             for restored in import(&legacy) {
                 let restored = restored.unwrap();
                 restored.validate().unwrap();
-                assert!(restored.numerator().same_value(diagram.numerator()));
+                assert!(
+                    restored
+                        .numerator()
+                        .unwrap()
+                        .same_value(diagram.numerator().unwrap())
+                );
                 let graph = restored.underlying();
                 assert!(
                     restored
                         .numerator_of(&graph.full_filter(), &graph.empty_subgraph())
                         .unwrap()
-                        .same_value(restored.numerator())
+                        .same_value(restored.numerator().unwrap())
                 );
             }
         }
         for mismatched in [
             source((factored.expand() + Atom::one()) * &contraction),
-            source(function!(symbols::momentum(), 1, &slot)),
+            source(function!(kinematics_symbols::momentum(), 1, &slot)),
         ] {
             for restored in import(&mismatched) {
                 assert!(matches!(
@@ -5940,9 +5963,15 @@ mod tests {
         )
         .unwrap();
         let repeated = base
-            .with_numerator_fragments([(vertices[0], fragment_0), (vertices[1], fragment_1)], [])
+            .with_numerator_fragments(
+                [
+                    (vertices[0], Arc::new(fragment_0)),
+                    (vertices[1], Arc::new(fragment_1)),
+                ],
+                [],
+            )
             .unwrap();
-        let repeated_scoped = repeated.serde_view();
+        let repeated_scoped = repeated.serde_view().unwrap();
         let repeated_dot = repeated.to_dot().unwrap();
         let reordered_ports = vec![
             port_b.to_canonical_string(),
@@ -5960,19 +5989,15 @@ mod tests {
                 * function!(carrier_2, &port_b)
                 * &eager_contraction)
                 .to_canonical_string();
-            let mut repeated_json = repeated.serde_view();
+            let mut repeated_json = repeated.serde_view().unwrap();
+            repeated_json.numerator_source = NumeratorSource::Explicit;
             repeated_json.numerator = legacy_repeated.clone();
             repeated_json.num_interface = Some(reordered_ports.clone());
             let repeated_dot_replaced = repeated_dot
+                .replacen("numerator_source=\"derived\", ", "", 1)
                 .replacen(
-                    &format!(
-                        "numerator={}",
-                        FeynmanDiagram::dot_string(&repeated_scoped.numerator).unwrap()
-                    ),
-                    &format!(
-                        "numerator={}",
-                        FeynmanDiagram::dot_string(&legacy_repeated).unwrap()
-                    ),
+                    &format!("numerator={}", dot_value(&repeated_scoped.numerator)),
+                    &format!("numerator={}", dot_value(&legacy_repeated)),
                     1,
                 )
                 .replacen(
@@ -5991,15 +6016,16 @@ mod tests {
                 let restored = restored.unwrap();
                 restored.validate().unwrap();
                 assert_eq!(
-                    NumeratorInterface::export(restored.numerator())
+                    NumeratorInterface::export(restored.numerator().unwrap())
                         .1
-                        .map(|interface| interface.canonical_ports()),
+                        .map(|interface| interface.canonical_port_strings()),
                     Some(reordered_ports.clone())
                 );
                 assert!(
                     restored
                         .numerator()
-                        .same_value(&repeated.numerator().permuted(&[2, 0, 1]).unwrap())
+                        .unwrap()
+                        .same_value(&repeated.numerator().unwrap().permuted(&[2, 0, 1]).unwrap())
                 );
             }
         }
