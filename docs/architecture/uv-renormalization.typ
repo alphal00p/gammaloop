@@ -85,12 +85,18 @@ The covariant `Local4dCts` representation retains symbolic Lorentz dimension `d`
 
 GammaLoop invokes Idenso's Dirac algebra before and after tensor projection. Vakint sees the Lorentz slots of opaque spin tensors and performs vacuum tensor projection in `d = 4 - 2 epsilon`. Projection can create new contractions between those slots. GammaLoop must restore and simplify the projected tensors in symbolic `d`, expose their scalar dimension dependence, and only then let Vakint select scalar backend orders and form Laurent coefficients. Merely collecting the resulting gamma chains does not evaluate their contractions. No hidden dimension-dependent trace may be deferred to final four-dimensional numerical assembly. The completed analytic result is expanded before its Laurent coefficients are stored and reinserted into the cograph, so equivalent scalar-master groupings produce the same counterterm. This normalization never expands the cograph.
 
-Restoration reattaches the Minkowski representation to numeric backend labels and symbolic native labels. Only numeric labels acquire the topology-local index chart; native abstract labels retain their source identity. Already represented slots keep their complete interface.
+Restoration reattaches the Minkowski representation to numeric backend labels and symbolic native labels. Numeric backend labels become GammaLoop dummies numbered above every dummy already written in the result, and projector indices follow them; a negative or unrepresentable backend number is rejected before any index is renamed or allocated. Native abstract labels retain their source identity. Already represented slots keep their complete interface.
 
 Before reinsertion, completed internal momentum pairs are contracted and written
-as scalar products. This prevents independent integrated factors from retaining
-the same topology-local dummy label in their later product. Open boundary ports
-remain available to the cograph, and its numerator is not distributed.
+as scalar products. Each integration then claims deferred ownership of its
+remaining private contractions, including those kept only in the index history
+of a cancelled term or of a zero result whose every sector cancels, under its
+own forest node, and graph-numerator factors claim theirs under their producers.
+Non-colliding private contractions stay unscoped across counterterm sums, while
+factorized counterterm and cograph products wrap colliding private slot keys in
+their producer scopes so independent factors never share a dummy label. Open
+boundary ports remain available to the cograph, and its numerator is not
+distributed.
 
 Unresolved closed spin/Lorentz traces and internal contractions between open spin chains must report unsupported dimensional algebra. Retained free tensor slots remain a valid external basis. This avoids implicitly assigning a four-dimensional value to an evanescent operator; Sigma tensors also require a symbolic dimensional implementation before analytic UV use.
 

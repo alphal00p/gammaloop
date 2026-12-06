@@ -2121,9 +2121,12 @@ impl Graph {
         let overall_factor =
             idenso::tensor::SymbolicTensor::infer_indexed(self.overall_factor.clone())
                 .expect("the declared overall factor must have a valid scalar interface");
+        let prefactor = self
+            .global_prefactor
+            .scoped_product()
+            .expect("validated global prefactor must have compatible tensor ports");
         let numerator = numerator
-            .multiply(self.global_prefactor.num.clone())
-            .and_then(|value| value.multiply(self.global_prefactor.projector.clone()))
+            .multiply(prefactor)
             .and_then(|value| value.multiply(overall_factor))
             .expect("the complete numerator must have compatible tensor ports");
         super::AppliedFeynmanRule::from_tensor(numerator)

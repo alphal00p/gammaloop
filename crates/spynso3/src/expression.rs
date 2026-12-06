@@ -7623,11 +7623,14 @@ mod tests {
             ]
             .map(|name| vector(name, &renamed));
             let q2 = vector("expansion_error_q", &renamed);
-            // Either raised term may receive the fresh name, depending on
-            // the process-dependent term order: accept both mirror forms.
-            let binomial = |a: &Atom, b: &Atom| {
-                let (a, b) = (spenso::bracket!(a.clone()), spenso::bracket!(b.clone()));
-                a.clone().pow(2) + Atom::num(2) * &a * &b + b.clone().pow(2)
+            // The cross term separates the colliding pair with one fresh dummy,
+            // while each squared summand compacts back to its non-colliding origin;
+            // accept both mirror assignments of the fresh dummy.
+            let binomial = |first: &Atom, second_origin: &Atom, second_fresh: &Atom| {
+                let first = spenso::bracket!(first.clone());
+                let second_origin = spenso::bracket!(second_origin.clone());
+                let second_fresh = spenso::bracket!(second_fresh.clone());
+                first.clone().pow(2) + Atom::num(2) * &first * &second_fresh + second_origin.pow(2)
             };
             let cases = [
                 (
@@ -7636,8 +7639,8 @@ mod tests {
                     true,
                     false,
                     Some(vec![
-                        binomial(&(&p * &q), &(&r2 * &s2)),
-                        binomial(&(&p2 * &q2), &(&r * &s)),
+                        binomial(&(&p * &q), &(&r * &s), &(&r2 * &s2)),
+                        binomial(&(&r * &s), &(&p * &q), &(&p2 * &q2)),
                     ]),
                 ),
                 ((&op + &oq) * (&op + &or), None, false, false, None),

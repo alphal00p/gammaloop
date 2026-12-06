@@ -357,12 +357,7 @@ impl Graph {
             factor.is_scalar(),
             "the overall graph factor must be scalar"
         );
-        Ok(self
-            .global_prefactor
-            .num
-            .clone()
-            .multiply(self.global_prefactor.projector.clone())?
-            .multiply(factor)?)
+        Ok(self.global_prefactor.scoped_product()?.multiply(factor)?)
     }
 
     pub(crate) fn production_numerator_atom_for_full_3d_expression(&self) -> Atom {

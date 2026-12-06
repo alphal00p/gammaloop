@@ -64,7 +64,7 @@ use crate::{
     subtraction::amplitude_counterterm::AmplitudeCountertermAtom,
     utils::{F, GS, Length, W_},
     uv::{
-        Integrands, RenormalizationPart, UVgenerationSettings, UltravioletGraph,
+        Integrands, PrivateIndexOwner, RenormalizationPart, UVgenerationSettings, UltravioletGraph,
         approx::{
             CutStructure, OrientationProjection,
             integrated::{Integrated, to_vakint_integrand},
@@ -1394,7 +1394,7 @@ impl AmplitudeGraph {
             num.state.expr = num
                 .state
                 .expr
-                .multiply(self.graph.global_prefactor.num.clone())?;
+                .multiply(self.graph.global_prefactor.scoped_num()?)?;
         }
 
         let numerator = num.to_d_dim(GS.dim)?;
@@ -1520,16 +1520,22 @@ impl AmplitudeGraph {
 
             numerical_evaluation.to_atom(vakint_symbol!(true_settings.epsilon_symbol.clone()))
         };
-        let restored = Integrated::restore_numerator(evaluation, 0);
+        let restored = Integrated::restore_numerator(evaluation)?;
         let result = backend_integrand.with_materialized_expression(
             "amplitude backend result restoration",
             cooking.try_cook(restored.as_view())?,
         )?;
-        if source_ports.is_empty() {
-            Ok(result)
+        let result = if source_ports.is_empty() {
+            result
         } else {
-            Ok(result.reindex_interface_ports(&source_ports)?)
+            result.reindex_interface_ports(&source_ports)?
+        };
+        let empty = self.graph.empty_subgraph();
+        PrivateIndexOwner::Integration {
+            current: component.included(),
+            given: &empty,
         }
+        .own(&result)
     }
 
     #[instrument(skip_all, err)]

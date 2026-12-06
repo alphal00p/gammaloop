@@ -1051,6 +1051,9 @@ impl<Aind: AbsInd + DummyAind + ParseableAind, View> ParseState<Aind, View> {
         }
         match value {
             AtomView::Fun(fun) => {
+                if SPENSO_TAG.is_scalar_metadata(fun.get_symbol()) {
+                    return value.to_owned();
+                }
                 let mut arguments = fun
                     .iter()
                     .map(|argument| self.reverse_projector_words(argument, projectors))
@@ -1681,6 +1684,9 @@ impl ChainExpansion {
             AtomView::Var(var) if var.get_symbol() == SPENSO_TAG.chain_in => chain_in.clone(),
             AtomView::Var(var) if var.get_symbol() == SPENSO_TAG.chain_out => chain_out.clone(),
             AtomView::Fun(fun) => {
+                if SPENSO_TAG.is_scalar_metadata(fun.get_symbol()) {
+                    return value.to_owned();
+                }
                 let arguments = fun
                     .iter()
                     .map(|arg| {
@@ -2206,5 +2212,48 @@ mod tests {
             ),
             expected
         );
+    }
+
+    #[test]
+    fn placeholder_replacement_keeps_scalar_metadata_opaque_and_traverses_dot() {
+        let representation = mink4();
+        let input = representation
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(61))
+            .to_atom();
+        let output = representation
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(67))
+            .to_atom();
+        let scalar_meta = symbol!("spenso_test_opaque_scalar_meta"; Scalar);
+        let head = SPENSO_TAG.tensor_symbol("spenso_test_opaque_meta_factor");
+        for wrapper in [scalar_meta, SPENSO_TAG.scalar, SPENSO_TAG.pure_scalar] {
+            let meta = function!(wrapper, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out);
+            let factor = function!(
+                head,
+                &meta,
+                function!(
+                    SPENSO_TAG.dot,
+                    Atom::var(SPENSO_TAG.chain_in),
+                    Atom::var(SPENSO_TAG.chain_out)
+                ),
+                SPENSO_TAG.chain_in,
+                SPENSO_TAG.chain_out
+            );
+            let expected = function!(
+                head,
+                &meta,
+                function!(SPENSO_TAG.dot, &input, &output),
+                &input,
+                &output
+            );
+            assert_eq!(
+                ChainExpansion::replace_placeholders(
+                    factor.as_view(),
+                    &input,
+                    &output,
+                    &mut SlotMatcher::default(),
+                ),
+                expected
+            );
+        }
     }
 }

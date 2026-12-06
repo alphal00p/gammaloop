@@ -306,8 +306,8 @@ metadata with the source's symbolic dimension, leaving scalar evanescent
 coefficients untouched. Fresh projected dummy slots are then checked against
 the existing complete source slots in that unified frame. Allocating before
 this metadata normalization could identify a fresh slot with an already
-reserved source index. Raw numeric backend dummies use the same topology-local
-chart in momentum and metric leaves. Symbolic source labels regain their
+reserved source index. Raw numeric backend dummies become the same GammaLoop
+dummies, numbered above every dummy of the result, in momentum and metric leaves. Symbolic source labels regain their
 representation without changing identity; compact fixed vectors keep their native
 leaves. Only after
 completed dimensional tensor algebra and residual-contraction checks does the
@@ -319,8 +319,7 @@ GammaLoop's vacuum-only `AmplitudeGraph::analytical_evaluation` uses the same
 it and `Integrated::integrate` use `Integrated::protect_numeric_ports` to
 transport explicit numeric public ports to collision-free native labels with
 `reserved_dummies` and `reindex_interface_ports`. Raw numeric backend
-dummies can then acquire their topology-local labels without capturing an
-original public port. Restoration recovers native tensor notation, checks the
+dummies can then be renumbered without capturing an original public port. Restoration recovers native tensor notation, checks the
 result against the retained protected interface, and inverse-transports the
 public labels in their original logical order. A zero result keeps that
 interface; source Lorentz dimension is not silently specialized to four.

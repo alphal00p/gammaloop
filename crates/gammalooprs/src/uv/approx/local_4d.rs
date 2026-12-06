@@ -36,7 +36,7 @@ use crate::{
     numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt, ufo::UFO},
     utils::{GS, W_},
     uv::{
-        ApproximationType, UltravioletGraph,
+        ApproximationType, PrivateIndexOwner, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, integrated::IntegratedCts},
         marker::{UvMarker, UvOperation},
         uv_graph::UVE,
@@ -2553,13 +2553,20 @@ fn grow_factor<S: super::ForestNodeLike>(
     let reduced = current.reduced_subgraph(given);
     let graph = ctx.graph;
 
-    let t_arg = ctx
+    let numerator = ctx
         .graph
         .numerator(&reduced, given.subgraph())?
         .to_d_dim(GS.dim)?
         .color_simplify()?
         .state
         .expr;
+    // Color simplification allocates dummies of its own; scope them before
+    // this factor multiplies the separately reduced child integrands.
+    let t_arg = PrivateIndexOwner::Numerator {
+        reduced: &reduced,
+        without: given.subgraph(),
+    }
+    .own(&numerator)?;
 
     let expression = t_arg.expression() / graph.denominator(&reduced, ctx.model, |_| 1);
     Ok(t_arg.with_algebra_result(expression)?)
@@ -3414,6 +3421,11 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                             &lmb,
                             &ctx.settings.on_shell_velocity()?,
                         )?;
+                        // `grow_factor` already owns this component's numerator,
+                        // and the projector's spinor and Lorentz dummies come
+                        // from the process-wide allocator. Owning this sum would
+                        // also rename the incoming sectors' contractions, in the
+                        // O branch only, so U and O would no longer share them.
                         let on_shell = positive.try_add(&negative)?;
                         // U acts on the completed projected expression, including
                         // the physical mass defining the subtraction point.
@@ -7010,6 +7022,85 @@ mod tests {
                         .all(|value| !value.contains_symbol(GS.m_uv_vacuum))
                 );
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn integrated_cancelled_components_own_their_private_contractions() -> Result<()> {
+        test_initialise()?;
+        let graph: Graph = finalized_runtime_dot!(digraph independent_cancelled_tadpoles { graph [projector=1]
+            edge [particle=H num=1]
+            node [num=1]
+            ext [style=invis]
+            ext -> a:0 [id=0 sink="{ufo_order:0}"]
+            a:1 -> ext [id=1 source="{ufo_order:1}"]
+            a -> a [id=2 lmb_id=0 mass=2 source="{ufo_order:2}" sink="{ufo_order:3}"]
+            a -> a [id=3 lmb_id=1 mass=3 source="{ufo_order:4}" sink="{ufo_order:5}"]
+        })?;
+        let given = root_node(&graph);
+        let settings = UVgenerationSettings {
+            generate_integrated: true,
+            ..Default::default()
+        };
+        let ctx = UVCtx::new(&graph, &graph.model, &settings);
+        let vakint_settings = settings.vakint.true_settings();
+        let integrator = Integrated::new(utils::vakint()?, &vakint_settings);
+        let spin = Bispinor {}
+            .new_rep(4)
+            .to_symbolic([Atom::from(Aind::Dummy(0))]);
+        let lorentz = Minkowski {}
+            .new_rep(GS.dim)
+            .to_symbolic([Atom::from(Aind::Dummy(1))]);
+        // Each tadpole closes the same private names in the trace of one gamma
+        // matrix, which the retained analytic simplification removes, so its
+        // active sector vanishes before integration.
+        let source = |edge: usize| -> Result<SymbolicTensor<IndexedStructure>> {
+            let trace = function!(AGS.gamma, &spin, &spin, &lorentz)
+                * function!(GS.emr_mom, edge, &lorentz);
+            let denominator = function!(
+                GS.den,
+                edge,
+                function!(GS.emr_mom, edge),
+                graph[EdgeIndex(edge)].mass_atom(&graph.model).pow(2)
+            );
+            Ok(AppliedFeynmanRule::new(trace / denominator.pow(2))?.expr)
+        };
+        let sources = [source(2)?, source(3)?];
+        assert!(sources[0].clone().multiply(sources[1].clone()).is_err());
+        let integrate = |edge: usize, source: &SymbolicTensor<IndexedStructure>| {
+            let subgraph = graph.get_edge_subgraph(EdgeIndex(edge));
+            let current = TestNode {
+                lmb: graph.lmb_of(&subgraph),
+                subgraph,
+                dod: 0,
+                scheme: ApproximationType::MUV,
+            };
+            let local = Local4dCts(FourDSectors::new(
+                vec![FourDSector::new(
+                    source.clone(),
+                    vec![(
+                        current.subgraph.clone(),
+                        current.subgraph.clone(),
+                        current.lmb.clone(),
+                    )],
+                    Vec::new(),
+                )],
+                Vec::new(),
+            )?);
+            assert_eq!(local.active_sectors().len(), 1);
+            integrator.run(&local, &ctx, &current, &given, &current, &given)
+        };
+        let components = [integrate(2, &sources[0])?, integrate(3, &sources[1])?];
+        // Both cancelled integrations retain the closed names of their
+        // integrands; each owns them, so the factorized product forms.
+        let product = IntegratedCts::factorized_product(&components, 3)?;
+        for projection in [
+            product.physical_pole()?,
+            product.physical_finite_counterterm()?,
+        ] {
+            assert!(projection.is_zero());
+            assert!(projection.is_scalar());
         }
         Ok(())
     }
