@@ -713,3 +713,115 @@ fn route_b_with_the_sweep_on_equals_reduce() {
         unit.right_hand_sides
     );
 }
+
+/// The environment variable that marks the child process of
+/// [`route_b_round_two_reads_a_stats_json_of_the_batch4_runner`] (its value:
+/// the test's name).
+const CHILD_ENV: &str = "VAKINT_TEST_PBATCH_CHILD";
+
+/// Route (B) round 2 on a `stats.json` that RustRed's runner code (batch 4,
+/// 09ab6ddc3) WROTE, with its new fields: the runner as a library call
+/// (`batch_plan` / `batch_run`, as `rustred p-batch run --memory-gb` runs
+/// it: chunking set on the library, here one key per chunk, sorted guards,
+/// chunks in this process), so that results are split (`rhs[].cut`,
+/// `calls[].cuts`) and every call records the process's `RUSTRED_*`
+/// switches (`calls[].environment`, absent when the process has none).
+/// Round 2 reads it: `reduce`'s terms, each entry's conditions a superset,
+/// and the share records the split results with their cuts. In a child
+/// process of its own: it sets a `RUSTRED_*` variable and chunking on the
+/// test library, both process-wide.
+#[test]
+fn route_b_round_two_reads_a_stats_json_of_the_batch4_runner() {
+    use rustred::propagator::chunking::{PChunkGuards, PChunking};
+    const NAME: &str = "p_integral::stages::pbatch_tests::route_b_round_two_reads_a_stats_json_of_the_batch4_runner";
+    if std::env::var(CHILD_ENV).as_deref() != Ok(NAME) {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--nocapture", "--test-threads", "1"])
+            .env(CHILD_ENV, NAME)
+            .env("RUSTRED_REPLAY_PROGRESS", "0")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "the child process:\n{stdout}\n{stderr}"
+        );
+        return;
+    }
+    let campaign_dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let on = settings(2, Some(campaign_dir.path()));
+    let capture = bucket(&on, true);
+    let unit = campaign(reduce(&VAKINT, &on, &capture, &ReduceOptions::default()).unwrap_err())
+        .units[0]
+        .clone();
+    let library = &VAKINT.p_library().unwrap().library;
+    library.set_chunking(Some(PChunking {
+        max_keys: 1,
+        guards: PChunkGuards::Sorted,
+        isolate: false,
+        ..PChunking::with_bound_gib(4096.0)
+    }));
+    let outcome = run_runner(&unit.directory, &unit.digest, 2, work.path());
+    library.set_chunking(None);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(outcome.join(batch::STATS_FILE)).unwrap()).unwrap();
+    let calls = raw["calls"].as_array().unwrap();
+    assert!(!calls.is_empty());
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["environment"]["RUSTRED_REPLAY_PROGRESS"].as_str() == Some("0")),
+        "every call records the process's RUSTRED_* switches: {calls:?}"
+    );
+    let cuts: Vec<&str> = raw["rhs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry.get("cut").and_then(serde_json::Value::as_str))
+        .collect();
+    assert!(!cuts.is_empty(), "no split result with a cut");
+    // Each call names the cuts of its split results (by right-hand side digest).
+    let named: std::collections::BTreeSet<&str> = calls
+        .iter()
+        .filter_map(|call| call.get("cuts").and_then(serde_json::Value::as_object))
+        .flat_map(|cuts| cuts.values().filter_map(serde_json::Value::as_str))
+        .collect();
+    assert_eq!(
+        named,
+        cuts.iter().copied().collect(),
+        "the calls name the cuts of the split results"
+    );
+    let (pbatch, stats) = reduce(&VAKINT, &on, &capture, &ReduceOptions::default()).unwrap();
+    let share = stats.pbatch.as_ref().unwrap();
+    let recorded: Vec<&str> = share
+        .rhs
+        .iter()
+        .filter_map(|rhs| rhs.cut.as_deref())
+        .collect();
+    assert_eq!(
+        recorded, cuts,
+        "the share records the runner's cuts in order"
+    );
+    assert!(share.rhs.iter().all(|rhs| rhs.split == rhs.cut.is_some()));
+    let (single, _) = reduce(
+        &VAKINT,
+        &settings(2, None),
+        &capture,
+        &ReduceOptions::default(),
+    )
+    .unwrap();
+    let (ours, theirs) = (pbatch.entries(), single.entries());
+    assert_eq!(ours.len(), theirs.len());
+    for (a, b) in ours.iter().zip(theirs) {
+        assert_eq!(a.channel.terms, b.channel.terms);
+        assert!(
+            b.channel
+                .nonzero_conditions
+                .iter()
+                .all(|guard| a.channel.nonzero_conditions.contains(guard)),
+            "the conditions of a split result are a superset"
+        );
+    }
+}

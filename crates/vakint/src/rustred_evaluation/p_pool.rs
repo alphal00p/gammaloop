@@ -485,9 +485,9 @@ impl<'h> PoolEngine<'h> {
         let library = &self.reducer.handle.library;
         #[allow(unused_mut)]
         let mut outcome = match self.reducer.options.chunking {
-            Some(chunking) => {
-                library.try_reduce_channels_chunked(channels, template, per_input, chunking)
-            }
+            Some(chunking) => library
+                .try_reduce_channels_chunked(channels, template, per_input, chunking)
+                .inspect(|_| super::p_integral::count_bounded_call()),
             None => library.try_reduce_channels(channels, template, per_input),
         };
         #[cfg(test)]

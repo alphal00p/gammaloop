@@ -5,7 +5,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -338,31 +338,56 @@ impl CallerPhase<'_> {
     }
 }
 
-/// Monitors whose workers run in this process (BOUND: a memory bound with
-/// isolation forks; a vakint monitor thread works beside the call).
-static ACTIVE_MONITORS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Monitors whose threads run in this process (BOUND: a memory bound with
+/// isolation forks; a vakint monitor's threads work beside the call).
+static ACTIVE_MONITORS: AtomicUsize = AtomicUsize::new(0);
 
-/// Whether a vakint monitor's workers run in this process.
+/// Whether a vakint monitor's threads run in this process.
 pub(crate) fn monitors_active() -> bool {
     ACTIVE_MONITORS.load(Ordering::SeqCst) > 0
 }
 
-/// One counted monitor of [`ACTIVE_MONITORS`] while it lives (once started).
-struct ActiveMonitor(bool);
+/// One counted monitor of [`ACTIVE_MONITORS`], shared by its holders: the
+/// scope (`MonitorContext::run_scoped`), the monitor's worker thread, and
+/// each thread the worker starts (the OS resources sampler, the snapshot
+/// publisher), whose share ends with the thread's work. The count goes back
+/// when the last share is dropped: after the worker was joined, and after a
+/// sampler or publisher left running past its bounded shutdown (never waited
+/// for without a bound) has ended too.
+pub(super) struct MonitorCount(&'static AtomicUsize);
 
-impl ActiveMonitor {
-    fn start(&mut self) {
-        ACTIVE_MONITORS.fetch_add(1, Ordering::SeqCst);
-        self.0 = true;
+impl MonitorCount {
+    fn start() -> Arc<Self> {
+        Self::start_on(&ACTIVE_MONITORS)
+    }
+
+    fn start_on(counter: &'static AtomicUsize) -> Arc<Self> {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Arc::new(Self(counter))
     }
 }
 
-impl Drop for ActiveMonitor {
+impl Drop for MonitorCount {
     fn drop(&mut self) {
-        if self.0 {
-            ACTIVE_MONITORS.fetch_sub(1, Ordering::SeqCst);
-        }
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+thread_local! {
+    /// The share of a monitor's worker thread ([`MonitorCount`]), dropped
+    /// when the thread exits; the threads it starts take theirs from it
+    /// ([`count_share`]).
+    static WORKER_COUNT: std::cell::RefCell<Option<Arc<MonitorCount>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A share of the monitor count for a thread that a monitor's worker thread
+/// starts (`None` on any other thread).
+pub(super) fn count_share() -> Option<Arc<MonitorCount>> {
+    WORKER_COUNT
+        .try_with(|share| share.borrow().clone())
+        .ok()
+        .flatten()
 }
 
 pub(crate) struct MonitorContext {
@@ -497,19 +522,22 @@ impl MonitorContext {
         if !options.enabled() {
             return operation(None, None, None);
         }
-        // Declared before the context, so that it ends after the context's
-        // workers (BOUND: isolation is refused while it counts).
-        let mut counted = ActiveMonitor(false);
+        // Counted from before the monitor's threads start until the last of
+        // them has ended (BOUND: isolation is refused while it counts;
+        // [`MonitorCount`]). Declared before the context, so that the
+        // scope's share ends after the context's worker was joined.
+        let counted = MonitorCount::start();
         let mut context = Some(if kind == ScopeKind::Api {
-            Self::new(options)
+            Self::new(options, Arc::clone(&counted))
         } else {
-            Self::new_scoped(options, kind)
+            Self::new_scoped(options, kind, Arc::clone(&counted))
         });
         let handle = context.as_ref().and_then(|context| context.handle.clone());
         if handle.is_none() {
+            drop(context);
+            drop(counted);
             return operation(None, None, None);
         }
-        counted.start();
         let phase_handle = handle.clone();
         let progress = handle.clone().map(|handle| CallerProgress { handle });
         let mut callback = move |envelope: &Envelope<'_>| match &handle {
@@ -597,11 +625,15 @@ impl MonitorContext {
         }
     }
 
-    fn new(options: &RustRedMonitorOptions) -> Self {
-        Self::new_scoped(options, ScopeKind::Api)
+    fn new(options: &RustRedMonitorOptions, count: Arc<MonitorCount>) -> Self {
+        Self::new_scoped(options, ScopeKind::Api, count)
     }
 
-    fn new_scoped(options: &RustRedMonitorOptions, kind: ScopeKind) -> Self {
+    fn new_scoped(
+        options: &RustRedMonitorOptions,
+        kind: ScopeKind,
+        count: Arc<MonitorCount>,
+    ) -> Self {
         let shared = Arc::new(if kind == ScopeKind::Api {
             Shared::new()
         } else {
@@ -618,6 +650,9 @@ impl MonitorContext {
         match thread::Builder::new()
             .name("vakint-monitor".into())
             .spawn(move || {
+                // The worker's share of the monitor count, held until this
+                // thread exits; the threads it starts take theirs from it.
+                WORKER_COUNT.with(|share| *share.borrow_mut() = Some(count));
                 let worker_state = Arc::clone(&worker_shared);
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     worker(worker_state, receiver, options)
@@ -1196,7 +1231,8 @@ pub(super) struct ResourceTask {
     stopped: Arc<AtomicBool>,
     #[cfg(any(feature = "progress-tui", test))]
     binding: Arc<OnceLock<u64>>,
-    _worker: JoinHandle<()>,
+    /// The sampler thread, joined when the task is dropped.
+    worker: Option<JoinHandle<()>>,
 }
 
 /// The snapshot reader can authenticate a target without retaining its sampler.
@@ -1259,9 +1295,14 @@ impl ResourceTask {
         let output = Arc::clone(&latest);
         let stop = Arc::clone(&stopped);
         let identity = Arc::clone(&binding);
+        let share = count_share();
         let worker = thread::Builder::new()
             .name("vakint-monitor-resources".into())
             .spawn(move || {
+                // This thread's share of the monitor count: declared first,
+                // so dropped after everything else the thread holds.
+                let _count = share;
+                let (output, stop, identity, guard) = (output, stop, identity, guard);
                 let mut sampler = if attachment {
                     ResourceSampler::unbound(pid)
                 } else {
@@ -1280,7 +1321,15 @@ impl ResourceTask {
                     if let Ok(mut latest) = output.try_lock() {
                         *latest = Some((sample, sampled_at));
                     }
-                    thread::sleep(interval);
+                    // Until the next sample; the stop wakes it early (drop).
+                    let next = Instant::now() + interval;
+                    while !stop.load(Ordering::Acquire) {
+                        let now = Instant::now();
+                        if now >= next {
+                            break;
+                        }
+                        thread::park_timeout(next - now);
+                    }
                 }
             })?;
         Ok(Self {
@@ -1288,7 +1337,7 @@ impl ResourceTask {
             stopped,
             #[cfg(any(feature = "progress-tui", test))]
             binding,
-            _worker: worker,
+            worker: Some(worker),
         })
     }
 
@@ -1298,8 +1347,23 @@ impl ResourceTask {
 }
 
 impl Drop for ResourceTask {
+    /// Stops the sampler, wakes it and joins it. A sample in progress (an OS
+    /// or guard-file read) gets a short allowance, never an unbounded wait:
+    /// a blocked read cannot hold the monitor's end. A sampler still running
+    /// after it is left to end, and keeps its share of the monitor count
+    /// ([`MonitorCount`]) until it does.
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
+            let deadline = Instant::now() + Duration::from_millis(100);
+            while !worker.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
+            if worker.is_finished() {
+                let _ = worker.join();
+            }
+        }
     }
 }
 
@@ -1689,6 +1753,76 @@ impl GuardBinding<'_> {
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    /// BOUND follow-up (the monitor's tail): the monitor count lasts until
+    /// the threads a monitor's worker starts have ended. The resources
+    /// sampler holds a share while it runs; dropping its task stops, wakes
+    /// (an interval of an hour) and joins it, so its share is gone at once.
+    /// The snapshot publisher holds a share until its thread ends; the
+    /// worker's share goes with its thread. A counter of the test's own, so
+    /// that no other test sees a monitor.
+    #[test]
+    fn the_monitor_count_lasts_until_the_threads_it_started_have_ended() {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let count = MonitorCount::start_on(&COUNTER);
+        let worker_share = Arc::clone(&count);
+        let probe = Arc::clone(&count);
+        thread::spawn(move || {
+            assert!(
+                count_share().is_none(),
+                "a thread that is no monitor worker"
+            );
+            WORKER_COUNT.with(|share| *share.borrow_mut() = Some(worker_share));
+            // the test's own, the probe's, the worker's
+            assert_eq!(Arc::strong_count(&probe), 3);
+            let task = ResourceTask::new(
+                std::process::id(),
+                None,
+                Duration::from_secs(3600),
+                Instant::now(),
+            )
+            .unwrap();
+            assert_eq!(Arc::strong_count(&probe), 4, "the sampler's share");
+            // Its first sample taken, the sampler waits for the next one.
+            let sampling = Instant::now();
+            while task.take().is_none() && sampling.elapsed() < Duration::from_secs(30) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let stopping = Instant::now();
+            drop(task);
+            assert!(
+                stopping.elapsed() < Duration::from_secs(1),
+                "the sampler was woken"
+            );
+            assert_eq!(Arc::strong_count(&probe), 3, "the sampler was joined");
+            let publisher =
+                super::super::publication::SnapshotPublisher::spawn(|_, _| Ok(())).unwrap();
+            assert_eq!(Arc::strong_count(&probe), 4, "the publisher's share");
+            publisher.publish(serde_json::json!({"probe": 1}));
+            assert_eq!(publisher.finish(), None);
+            drop(publisher);
+            let ending = Instant::now();
+            while Arc::strong_count(&probe) > 3 && ending.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(
+                Arc::strong_count(&probe),
+                3,
+                "the publisher's share ended with it"
+            );
+            drop(probe);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(
+            Arc::strong_count(&count),
+            1,
+            "the worker's share went with its thread"
+        );
+        assert_eq!(COUNTER.load(Ordering::SeqCst), 1);
+        drop(count);
+        assert_eq!(COUNTER.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn ordered_batch_counters_survive_nested_phases_and_failures_without_native_clock_updates() {

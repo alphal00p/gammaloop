@@ -20,6 +20,16 @@
 //!     `VKV_LOOPS` (default 5), `VKV_EPS_TERMS` (default 4); writes
 //!     `value\t<value>`.
 //!
+//!     **Caveat: the raw path expects terms reduced onto the TERMINALS**, as
+//!     `p5l_library`'s reduce files are (`onto_masters = false`). Terms
+//!     reduced ONTO THE MASTERS (`onto_masters = true`: vakint's own requests,
+//!     the sum times `(ε G(1,1))^-L`) fed in directly finalise to the value
+//!     times `(ε G(1,1))^-L`, L = `VKV_LOOPS`. Comparisons of two sides that
+//!     both carry the factor still agree; the absolute value is not vakint's.
+//!     Undo the factor in the input first (pbatch1, build 2: their converter
+//!     `l6terms_to_p5l.py --undo-onto-masters L`, checked 15 / 15 through this
+//!     tool).
+//!
 //!   `VKV_PLANT=1` plants a defect in the INPUT before finalising: the first
 //!   term's coefficient doubled (a capture: the first entry's first term, its
 //!   terms digest recomputed; a p5l text: the first `<terminal> : <coefficient>`

@@ -921,16 +921,19 @@ fn a_bound_with_room_keeps_every_term() {
 /// taken: stage d) of several requests, and the inline path of ONE closure
 /// with several channels (`evaluate_direct_batch` reduces closure by
 /// closure); and while a vakint monitor runs. The same bound in process runs
-/// concurrently and keeps the terms. Cores: min(available, 4). The plan is
-/// asserted where at least two cores are available and the Symbolica licence
-/// gives them; below two the plan arm is skipped (said in the output); the
-/// refusal is asserted in every case (it does not depend on the plan).
+/// concurrently and keeps the terms. Cores: min(available, 4) where the
+/// Symbolica licence gives at least two of them, otherwise ONE (without a
+/// licence Symbolica refuses more threads, `InvalidNCores`). The concurrent
+/// plan is asserted on two or more cores; on one core the plan arm is skipped
+/// (said in the output). The refusals are asserted in every case: they depend
+/// on the request concurrency only, not on the cores or the plan.
 #[test]
 fn isolation_is_refused_under_request_concurrency() {
-    let cores = std::thread::available_parallelism()
+    let available = std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
         .min(4);
-    let licensed = symbolica::license::LicenseManager::max_threads(cores) >= 2;
+    let licensed = symbolica::license::LicenseManager::max_threads(available) >= 2;
+    let cores = if licensed { available } else { 1 };
     let concurrent = |isolate: bool| {
         let mut settings = bounded(
             crate::RustRedPMemoryBound::from_gib(4096.0)
@@ -953,12 +956,14 @@ fn isolation_is_refused_under_request_concurrency() {
         let planned =
             crate::rustred_evaluation::p_concurrency::request_plan(settings, requests).is_some();
         if cores >= 2 {
-            assert_eq!(planned, licensed, "a concurrent plan {arm}");
+            assert!(planned, "a concurrent plan {arm}");
         } else {
-            eprintln!("VKPOOL1 {arm}: {cores} core available, the plan arm is skipped");
+            eprintln!(
+                "VKPOOL1 {arm}: one core (available {available}, licensed {licensed}), the plan arm is skipped"
+            );
         }
         eprintln!(
-            "VKPOOL1 isolation refusal {arm}: cores {cores}, licensed {licensed}, plan taken {planned}"
+            "VKPOOL1 isolation refusal {arm}: cores {cores} of {available}, licensed {licensed}, plan taken {planned}"
         );
     };
     let forked = concurrent(true);
@@ -1034,4 +1039,102 @@ fn isolation_is_refused_under_request_concurrency() {
         ))) => {}
         other => panic!("monitored: expected the refusal, got {other:?}"),
     }
+}
+
+/// BOUND follow-up: vakint's own bounded calls and their split results are
+/// census sites (`route:vakint_p_bounded_call`, `route:vakint_p_bounded_split`),
+/// counted for a pool and for stage d) alone: none without a bound; with one
+/// key per chunk, at least one call per pool call and at least one split
+/// result per right-hand side whose guards say it was split; with the
+/// default key cap (a call within the caps is one chunk), calls and no split.
+/// Each site is the one its assertions see: they fail with it removed.
+#[test]
+fn bounded_calls_and_their_splits_are_counted() {
+    let plain = settings();
+    let captures: Vec<LoweredCapture> = (0..2).map(|variant| bucket(&plain, variant)).collect();
+    let check = || {
+        let buckets = [("a", &captures[0]), ("b", &captures[1])];
+        // (pool calls, pool splits, split right-hand sides, pool calls
+        // recorded, stage d) calls, stage d) splits)
+        let counted = |settings: &VakintSettings| {
+            route_census::take();
+            let pool = run(settings, &buckets, pooled()).unwrap();
+            let in_pool = route_census::take();
+            reduce(&VAKINT, settings, &captures[0], &ReduceOptions::default()).unwrap();
+            let in_reduce = route_census::take();
+            let site = |counts: &BTreeMap<&'static str, u64>, site: Site| {
+                counts.get(site.key()).copied().unwrap_or(0)
+            };
+            let split_rhs = rhs_of(&pool)
+                .values()
+                .filter(|(_, guards)| *guards == PoolRhsGuards::OwnChunkedSorted)
+                .count() as u64;
+            (
+                site(&in_pool, Site::BoundedCall),
+                site(&in_pool, Site::BoundedSplit),
+                split_rhs,
+                pool.report.calls.len() as u64,
+                site(&in_reduce, Site::BoundedCall),
+                site(&in_reduce, Site::BoundedSplit),
+            )
+        };
+        let (calls, splits, split_rhs, _, reduce_calls, reduce_splits) = counted(&plain);
+        assert_eq!(
+            (calls, splits, split_rhs, reduce_calls, reduce_splits),
+            (0, 0, 0, 0, 0)
+        );
+        let one_key = bounded(crate::RustRedPMemoryBound::from_gib(4096.0).with_max_keys(1));
+        let (calls, splits, split_rhs, recorded, reduce_calls, reduce_splits) = counted(&one_key);
+        eprintln!(
+            "VKPOOL1 one key per chunk: pool {calls} bounded calls ({recorded} recorded), {splits} split results \
+             ({split_rhs} split right-hand sides); stage d) {reduce_calls} calls, {reduce_splits} split results"
+        );
+        assert!(calls >= recorded && recorded > 0);
+        assert!(split_rhs > 0 && splits >= split_rhs);
+        assert!(reduce_calls > 0 && reduce_splits > 0);
+        let default_cap = bounded(crate::RustRedPMemoryBound::from_gib(4096.0));
+        let (calls, splits, split_rhs, recorded, reduce_calls, reduce_splits) =
+            counted(&default_cap);
+        eprintln!(
+            "VKPOOL1 default key cap: pool {calls} bounded calls ({recorded} recorded), {splits} split results; \
+             stage d) {reduce_calls} calls, {reduce_splits} split results"
+        );
+        assert!(calls >= recorded && recorded > 0 && reduce_calls > 0);
+        assert_eq!((splits, split_rhs, reduce_splits), (0, 0, 0));
+    };
+    check();
+    for site in [Site::BoundedCall, Site::BoundedSplit] {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            route_census::with_site_removed(site, check)
+        }));
+        route_census::take();
+        assert!(
+            outcome.is_err(),
+            "{site:?}: the test passes with the site removed"
+        );
+    }
+}
+
+/// BOUND follow-up: a hook registered with `register_memory_release_hook` is
+/// the one RustRed calls between the in-process chunks of a bounded request,
+/// and vakint's own registration (at the first bounded request) does not
+/// replace it. The test's hook forwards to vakint's own choice where it has
+/// one (mimalloc's collect), so other tests of the process see no change.
+#[test]
+fn a_registered_release_hook_runs_between_chunks() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn hook() {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        #[cfg(all(feature = "mimalloc", not(feature = "external-global-allocator")))]
+        crate::mimalloc_collect();
+    }
+    crate::register_memory_release_hook(hook);
+    let capture = bucket(&settings(), 0);
+    let before = CALLS.load(Ordering::SeqCst);
+    let one_key = bounded(crate::RustRedPMemoryBound::from_gib(4096.0).with_max_keys(1));
+    reduce(&VAKINT, &one_key, &capture, &ReduceOptions::default()).unwrap();
+    let calls = CALLS.load(Ordering::SeqCst) - before;
+    eprintln!("VKPOOL1 release hook: {calls} calls in one bounded stage d)");
+    assert!(calls > 0);
 }
