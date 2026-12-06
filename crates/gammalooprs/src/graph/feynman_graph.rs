@@ -1,5 +1,5 @@
 use crate::model::{ParticleIdGammaLoopExt, PropagatorIdGammaLoopExt};
-use std::{borrow::Borrow, ops::Deref};
+use std::{borrow::Borrow, collections::BTreeMap, ops::Deref};
 
 use itertools::Itertools;
 use linnet::half_edge::{
@@ -206,37 +206,39 @@ impl Graph {
                 self.name
             ));
         }
+        let mu_value = |potential: Option<&Atom>,
+                        edge_id: EdgeIndex|
+         -> eyre::Result<Complex<F<f64>>> {
+            let mu = match potential {
+                Some(atom) => parameters
+                    .pairs
+                    .model_parameters
+                    .params
+                    .iter()
+                    .zip(parameters.model_values())
+                    .find_map(|(parameter, value)| (parameter == atom).then_some(*value))
+                    .ok_or_else(|| {
+                        eyre::eyre!(
+                            "Thermal graph '{}' has no value for chemical potential {atom} on edge {edge_id}",
+                            self.name
+                        )
+                    })?,
+                None => Complex::new_re(F(0.0)),
+            };
+            if !mu.im.is_zero() || !mu.re.0.is_finite() {
+                return Err(eyre::eyre!(
+                    "Thermal graph '{}' requires a finite real chemical potential on edge {edge_id}; got {mu}",
+                    self.name
+                ));
+            }
+            Ok(mu)
+        };
         for (_, edge_id, edge) in self.iter_loop_edges() {
             if edge.data.is_dummy {
                 continue;
             }
             let chemical_potential = edge.data.chemical_potential_atom(graph_model);
-            let mu_value = |potential: Option<&Atom>| -> eyre::Result<Complex<F<f64>>> {
-                let mu = match potential {
-                    Some(atom) => parameters
-                        .pairs
-                        .model_parameters
-                        .params
-                        .iter()
-                        .zip(parameters.model_values())
-                        .find_map(|(parameter, value)| (parameter == atom).then_some(*value))
-                        .ok_or_else(|| {
-                            eyre::eyre!(
-                                "Thermal graph '{}' has no value for chemical potential {atom} on edge {edge_id}",
-                                self.name
-                            )
-                        })?,
-                    None => Complex::new_re(F(0.0)),
-                };
-                if !mu.im.is_zero() || !mu.re.0.is_finite() {
-                    return Err(eyre::eyre!(
-                        "Thermal graph '{}' requires a finite real chemical potential on edge {edge_id}; got {mu}",
-                        self.name
-                    ));
-                }
-                Ok(mu)
-            };
-            let mu = mu_value(chemical_potential.as_ref())?;
+            let mu = mu_value(chemical_potential.as_ref(), edge_id)?;
             // Reversing an edge conjugates its label and flips its orientation.
             // The occupation's E - sigma * mu must describe the same state.
             if let Some(particle) = edge.data.particle() {
@@ -252,8 +254,10 @@ impl Graph {
                     }
                 } else {
                     let antiparticle = PossibleParticle::from(particle.antiparticle);
-                    let anti_mu =
-                        mu_value(antiparticle.chemical_potential_atom(graph_model).as_ref())?;
+                    let anti_mu = mu_value(
+                        antiparticle.chemical_potential_atom(graph_model).as_ref(),
+                        edge_id,
+                    )?;
                     if anti_mu.re != -mu.re {
                         return Err(eyre::eyre!(
                             "Thermal graph '{}' requires opposite chemical potentials for particle '{}' and antiparticle '{}' on edge {edge_id}; got {mu} and {anti_mu}",
@@ -304,6 +308,54 @@ impl Graph {
                     self.name,
                     mu.re,
                     mass.re
+                ));
+            }
+        }
+        // Propagators omit chemical potentials only because they flow like the
+        // conserved charges they couple to: each edge's shift is then absorbed
+        // into its loop and external energies, and only the occupations keep it.
+        // A vertex breaking this flow leaves mu in the denominators, which neither
+        // representation includes, and it can separate the occupations of lines
+        // that generation merges into one repeated pole. External legs take part,
+        // so supplied external energies remain physical energies.
+        let mut vertex_flows = BTreeMap::<NodeIndex, (f64, f64, Vec<EdgeIndex>)>::new();
+        for (pair, edge_id, edge) in self.underlying.iter_edges() {
+            if edge.data.is_dummy {
+                continue;
+            }
+            let mu = mu_value(
+                edge.data.chemical_potential_atom(graph_model).as_ref(),
+                edge_id,
+            )?
+            .re
+            .0;
+            let (source, sink) = match pair {
+                HedgePair::Paired { source, sink } | HedgePair::Split { source, sink, .. } => {
+                    (Some(source), Some(sink))
+                }
+                HedgePair::Unpaired { hedge, flow } => match flow {
+                    Flow::Source => (Some(hedge), None),
+                    Flow::Sink => (None, Some(hedge)),
+                },
+            };
+            for (hedge, sign) in [(source, -1.0), (sink, 1.0)] {
+                if let Some(hedge) = hedge {
+                    let (net, scale, edges) = vertex_flows
+                        .entry(self.underlying.node_id(hedge))
+                        .or_default();
+                    *net += sign * mu;
+                    *scale += mu.abs();
+                    edges.push(edge_id);
+                }
+            }
+        }
+        // Derived chemical potentials such as muB/3 do not cancel exactly in
+        // binary64, so compare with a few ulps of the summed magnitudes.
+        for (vertex, (net, scale, edges)) in vertex_flows {
+            if net.abs() > 64.0 * f64::EPSILON * scale {
+                return Err(eyre::eyre!(
+                    "Thermal graph '{}' requires chemical potentials conserved at every vertex, like the charges they couple to; vertex {vertex} with edges {edges:?} has net chemical-potential inflow {net}",
+                    self.name
                 ));
             }
         }
@@ -1454,6 +1506,179 @@ mod tests {
                                 .to_string()
                                 .contains("zero chemical potential for self-conjugate"),
                             "{error}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn thermal_chemical_potentials_are_conserved_at_every_vertex() -> eyre::Result<()> {
+        test_initialise()?;
+        let mut model = load_generic_model("sm");
+        let fixture = |source: &str, model: &Model| -> eyre::Result<Graph> {
+            Graph::unit_numerator_fixtures(source, model).map(|mut graphs| {
+                assert_eq!(graphs.len(), 1);
+                graphs.remove(0)
+            })
+        };
+        // Equal masses and routing merge both lines into one repeated pole,
+        // whose single occupation is consistent only for equal potentials.
+        let mut flavour_cycle = fixture(
+            r#"digraph flavour_cycle {
+                node [num=1]; edge [num=1];
+                A -> B [id=0 particle="d" mass=0];
+                B -> A [id=1 particle="ve" mass=0];
+            }"#,
+            &model,
+        )?;
+        // External legs take part in the balance at their vertices.
+        let charged_bubble = |outgoing: &str| {
+            fixture(
+                &format!(
+                    r#"digraph charged_bubble_{outgoing} {{
+                    ext [style=invis]; A [num=1]; B [num=1]; edge [num=1];
+                    ext -> A [id=0 particle="d"];
+                    A -> B [id=1 particle="d" mass=0];
+                    A -> B [id=2 particle="H"];
+                    B -> ext [id=3 particle="{outgoing}"];
+                }}"#
+                ),
+                &model,
+            )
+        };
+        let mut graphs = [
+            (flavour_cycle.clone(), false),
+            (charged_bubble("d")?, true),
+            (charged_bubble("ve")?, false),
+        ];
+        for mode in [
+            MediumMode::ThermodynamicEquilibrium,
+            MediumMode::ZeroTemperatureEquilibrium,
+        ] {
+            // 0.1 + 0.2 differs from 0.3 by one ulp and must still balance.
+            for (mud, muve) in [(0.0, 0.0), (3.0, 3.0), (0.1 + 0.2, 0.3), (3.0, 0.0)] {
+                model.set_fixture_values([
+                    ("mud", Complex::new_re(F(mud))),
+                    ("minus_mud", Complex::new_re(F(-mud))),
+                    ("muve", Complex::new_re(F(muve))),
+                    ("minus_muve", Complex::new_re(F(-muve))),
+                ])?;
+                for (graph, always_conserved) in &mut graphs {
+                    graph.set_medium_mode(mode)?;
+                    graph.param_builder.update_model_values(&model)?;
+                    let result = graph.validate_medium_parameters(&model, 1.0);
+                    let conserved = *always_conserved || (mud - muve).abs() < 1e-12;
+                    assert_eq!(
+                        result.is_ok(),
+                        conserved,
+                        "{}, {mode:?}, mud={mud}, muve={muve}: {result:?}",
+                        graph.name
+                    );
+                    if let Err(error) = result {
+                        assert!(
+                            error.to_string().contains("conserved at every vertex"),
+                            "{error}"
+                        );
+                    }
+                }
+            }
+        }
+        // Vacuum evaluation consumes no chemical potentials.
+        flavour_cycle.set_medium_mode(MediumMode::Vacuum)?;
+        flavour_cycle.param_builder.update_model_values(&model)?;
+        flavour_cycle.validate_medium_parameters(&model, 1.0)?;
+        Ok(())
+    }
+
+    #[test]
+    fn finite_temperature_occupations_differentiate_under_hyper_dual_evaluation() -> eyre::Result<()>
+    {
+        use crate::integrands::process::param_builder::ParamBuilderGraph;
+        use symbolica::{
+            domains::{dual::HyperDual, float::Complex as SymComplex, rational::Rational},
+            prelude::Dualizer,
+        };
+
+        test_initialise()?;
+        let model = load_generic_model("sm");
+        let graph: Graph = Graph::unit_numerator_fixtures(
+            r#"digraph occupation_derivatives {
+                node [num=1]; edge [num=1];
+                A -> A [id=0 particle="b"];
+                A -> A [id=1 particle="G+"];
+            }"#,
+            &model,
+        )
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1);
+            graphs.remove(0)
+        })?;
+        let energy = Atom::var(symbol!("occupation_derivative_energy"));
+        let parameter = |name: &str| {
+            Atom::from(crate::model::UFOSymbol::from(
+                model.get_parameter(name).name.as_str(),
+            ))
+        };
+        // Selected residues leave occupations to the runtime's radial
+        // hyper-dual derivative. Every explicit order must vectorize, and its
+        // Taylor coefficients must match the next explicit orders. With
+        // mu_b = 5/6 and mu_G = 1/2, the energy 3/4 lies inside the b Fermi sea.
+        let evaluator = |edge: usize, order: usize, orientation: i64| -> eyre::Result<_> {
+            let call = ThermalDistributionCall::atom(edge as i64, order as i64, 1, 1, orientation);
+            let body = graph.make_thermal_distributions_explicit(
+                &model,
+                &call,
+                MediumMode::ThermodynamicEquilibrium,
+                graph.iter_edge_ids(),
+            )?;
+            Ok(model
+                .apply_parameter_replacement_rules(&body)
+                .replace(parameter("muB"))
+                .with(Atom::num(3))
+                .replace(parameter("muQ"))
+                .with(Atom::num((1, 2)))
+                .replace(Atom::var(GS.inverse_temperature))
+                .with(Atom::num((4, 5)))
+                .replace(ose_atom_from_index(EdgeIndex(edge)))
+                .with(energy.clone())
+                .evaluator(std::slice::from_ref(&energy))
+                .build()
+                .unwrap())
+        };
+        let dualizer = Dualizer::new(
+            HyperDual::<SymComplex<Rational>>::new(
+                crate::utils::hyperdual_utils::simple_n_deriv_shape(2),
+            ),
+            vec![],
+        );
+        for (edge, orientation) in itertools::iproduct!([0, 1], [-1, 1]) {
+            let mut real = (0..=4)
+                .map(|order| {
+                    evaluator(edge, order, orientation)
+                        .map(|evaluator| evaluator.map_coeff(&|c| c.re.to_f64()))
+                })
+                .collect::<eyre::Result<Vec<_>>>()?;
+            for order in 0..=2 {
+                let mut dual = evaluator(edge, order, orientation)?
+                    .vectorize(&dualizer)
+                    .unwrap()
+                    .map_coeff(&|c| c.re.to_f64());
+                for value in [0.75, 2.5] {
+                    let mut actual = [0.; 3];
+                    dual.evaluate(&[value, 1., 0.], &mut actual);
+                    let expected = [
+                        real[order].evaluate_single(&[value]),
+                        real[order + 1].evaluate_single(&[value]),
+                        real[order + 2].evaluate_single(&[value]) / 2.,
+                    ];
+                    for (actual, expected) in actual.into_iter().zip(expected) {
+                        assert!(
+                            (actual - expected).abs() <= 1e-12 * expected.abs().max(1.),
+                            "edge {edge}, orientation {orientation}, order {order}, \
+                             energy {value}: {actual} != {expected}"
                         );
                     }
                 }

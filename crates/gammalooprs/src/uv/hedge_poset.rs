@@ -2402,7 +2402,7 @@ mod tests {
             settings::global::MediumMode,
         };
         use symbolica::atom::AtomView;
-        use three_dimensional_reps::thermal::OCCUPATION_FORM;
+        use three_dimensional_reps::{RepresentationMode, thermal::OCCUPATION_FORM};
         test_initialise()?;
         let graphs: Vec<Graph> = Graph::unit_numerator_fixtures(
             stringify!(
@@ -2424,17 +2424,27 @@ mod tests {
                 MediumMode::ThermodynamicEquilibrium,
                 MediumMode::ZeroTemperatureEquilibrium,
             ] {
-                for generate_integrated in [false, true] {
-                    let mut settings = GenerationSettings::default();
+                for ((representation, project_local_4d), generate_integrated) in itertools::iproduct!(
+                    [
+                        (RepresentationMode::Cff, false),
+                        (RepresentationMode::Cff, true),
+                        (RepresentationMode::Ltd, true),
+                    ],
+                    [false, true]
+                ) {
+                    let mut settings = GenerationSettings {
+                        three_dimensional_representations: vec![representation],
+                        explicit_orientation_sum_only: true,
+                        ..Default::default()
+                    };
                     settings.medium.mode = medium;
                     settings.medium.vacuum_subtraction = true;
                     settings.uv.softct = false;
                     settings.uv.generate_integrated = generate_integrated;
+                    settings.uv.local_uv_cts_from_expanded_4d_integrands = project_local_4d;
                     let mut graph = graph.clone();
-                    let options = graph.production_3d_expression_options(
-                        &settings,
-                        three_dimensional_reps::RepresentationMode::Cff,
-                    )?;
+                    let options =
+                        graph.production_3d_expression_options(&settings, representation)?;
                     let contract =
                         graph.paired_edges(&graph.tree_edges.subtract(&graph.initial_state_cut));
                     let production = graph
@@ -2518,7 +2528,7 @@ mod tests {
                                     SoftEnergyAlgebra::default().scalar_zero(&coefficient)?;
                                 assert!(
                                     matches!(certificate, EnergyZeroOutcome::Zero(_)),
-                                    "{}: {medium:?}, integrated={generate_integrated}, residue={late_key:?}, occupation={occupation}: {certificate:?}: {coefficient}",
+                                    "{}: {medium:?}, {representation:?}, projected_4d={project_local_4d}, integrated={generate_integrated}, residue={late_key:?}, occupation={occupation}: {certificate:?}: {coefficient}",
                                     graph.name
                                 );
                             }

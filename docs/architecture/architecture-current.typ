@@ -587,10 +587,54 @@ complete residue summation, including when
 the same build also contains CFF. Generation and runtime reject orientation
 filters, orientation Monte Carlo and individual-orientation inspection or
 profiling for these builds. CFF-only orientation-local operation remains available.
-LTD supports only `medium.mode = "vacuum"` without vacuum subtraction.
-Finite-temperature and finite-density requests, including mixed CFF/LTD lists,
-fail before process mutation or representation generation. Runtime validation uses
-the persisted graph medium, independently of later global-settings changes.
+Both representations support vacuum, finite-temperature, and zero-temperature
+dense amplitudes. Medium modes allow optional vacuum subtraction. LTD always
+requires projected local-4D UV, while CFF also supports direct local-3D UV.
+Runtime validation uses the persisted graph medium, independently of later
+global-settings changes.
+
+The shared representation generator also supports thermal LTD. It retains every
+vacuum residue basis and contour coefficient, reflects each cut pole through both
+signs, and attaches one distribution factor per cut edge. If the vacuum pole has
+sign `rho` and the reflected physical pole has sign `sigma`, the factor is
+`N(edge, 0, t, rho*sigma, sigma)`. Thus an unchanged pole carries its vacuum
+weight plus the occupation, while a reflected pole carries only the occupation;
+the occupation has the existing Bose/Fermi sign. Uncut quadratic denominators
+are even in their own on-shell energies, so no additional distribution belongs
+to them. Zero occupation recovers the original vacuum LTD residue sum.
+
+At a raised cut pole, the residue product rule distributes derivatives among the
+graph numerator, rational denominators, and thermal weight. Numerator derivatives
+keep the existing exact polynomial samples; distribution derivatives are analytic
+and use the physical pole energy. Their conversion from the signed residue
+coordinate to positive on-shell energy supplies `sigma^r` at derivative order
+`r`. Temperature, chemical potential, and pole direction remain fixed.
+CFF comparisons use complete sums with matching energy-contour prescriptions:
+a free odd tadpole is energy divergent, and symmetric CFF versus directed LTD
+already differ in vacuum. The shared generator's thermal extension does not
+change that convention.
+
+Physical-pole selection on generated LTD expressions, `select_ltd_residue`, keeps
+thermal weights as unexpanded factors of every Laurent coefficient, as CFF
+selection does. Those coefficients then vary along the residue direction when an
+occupation's on-shell energy moves with it. The physical residue is unchanged:
+any split into smooth coefficients over powers of the selected surface gives the
+same residue, because raised-order coefficients are differentiated afterwards
+along the radial coordinate. Finite-temperature occupations are smooth there.
+Zero-temperature occupation steps are not: differentiating them pointwise would
+drop their Fermi-surface delta functions, so raised poles that carry them are
+rejected. Medium amplitudes still disable the threshold and cross-section cuts
+that request such a selection. Thermal cross sections also need medium cut rules
+and cut weights that GammaLoop does not have.
+
+Projected local-4D UV children are generated in vacuum mode, with the parent's
+representation and numerator reconstruction. The cograph retains the requested
+medium. Integrated UV coefficients are also vacuum quantities. Vacuum subtraction
+therefore acts on the medium-dependent cograph, and full-observable UV spinneys
+are omitted. Zero-temperature derivative factors in either representation use
+the production Fermi-surface localization described below. The diagnostic
+`3drep build` command also forwards both equilibrium modes to either generator;
+its symbolic output does not apply production UV or vacuum subtraction.
 
 Ordinary LTD determines complete affine loop-energy maps without CFF capacity
 analysis. Raised propagators use exact polynomial sampling with numerator-degree
@@ -716,8 +760,8 @@ With vacuum subtraction enabled, the spinney covering all loop edges is excluded
 before both 4D and 3D counterterm computation, including when bridges remain in the
 graph; there are no separate vacuum-subtraction forest branches.
 Vacuum mode emits a plain unit without a thermal wrapper. Generation validation
-rejects combining vacuum mode with vacuum subtraction and rejects
-`local_uv_cts_from_expanded_4d_integrands` for either medium mode.
+rejects combining vacuum mode with vacuum subtraction. Both medium modes accept
+`local_uv_cts_from_expanded_4d_integrands`, which LTD requires.
 The diagnostic `3Drep build` command forwards the
 configured medium and records it alongside the serialized expression. Its
 model-free standalone eager evaluator rejects thermal expressions because it
@@ -737,16 +781,23 @@ complex shell energies.
 Medium warm-up also checks particle/antiparticle chemical potentials for exact opposite
 values and requires zero for self-conjugate particles. It uses current parameter values,
 treating missing or literal-zero assignments as zero; independent external inputs are
-allowed when consistent. Vacuum evaluation does not consume or validate these assignments.
+allowed when consistent. It also requires the signed chemical potentials, including those of
+external legs, to balance at every vertex within a few ulps of their summed magnitudes.
+Both representations keep chemical potentials out of propagators, which is the Matsubara
+result only when each edge's shift can be absorbed into its loop and external energies; a
+violated balance would leave it in the denominators. Balanced potentials also give lines
+sharing a repeated pole the same occupation, so the generators' choice of the edge carrying
+the distribution derivative does not matter. Fermion-number parity at vertices is not
+checked; only unphysical fixtures can merge bosons and fermions into one repeated pole.
+Vacuum evaluation does not consume or validate these assignments.
 Vacuum builders register no thermal distribution functions.
 
 `integrands::process::fermi_surface::FermiSurfaceProduct` localizes zero-temperature
 distribution derivatives. Production amplitude evaluation separates these
 distributions from the completed UV-subtracted expression before compiling
-numerical evaluators. Each positive-order
-thermal factor belongs to an independent cyclic chain: a derivative of order
-`r` represents `delta^(r-1)(E - sigma*mu)`, while the CFF coefficient retains its
-existing cyclic-chain sign and factorial. The constructor checks the selected
+numerical evaluators. A derivative of order `r` represents
+`delta^(r-1)(E - sigma*mu)`, while the smooth coefficient retains the originating
+CFF cyclic-chain or LTD residue sign and factorial. The constructor checks the selected
 edge routing and chooses a loop basis containing one momentum per factor.
 Repeated or dependent constraints within a product are malformed expressions;
 fixed external shifts do not make dependent loop directions independent.
@@ -780,7 +831,10 @@ and threshold subtraction remain rejected by the existing settings validation.
 Production sector extraction collects the tagged thermal functions while
 retaining factorized smooth coefficients and shared numerator definitions.
 It runs after vacuum subtraction and both local and integrated UV contributions
-have been assembled. Parametric orientation branches select the complete residue
+have been assembled. Projected local-4D UV terms reach it in the same uncut
+scalar expression. Sectors belong to their originating representation, so runtime CFF/LTD
+selection adds only that representation's localized contributions.
+Parametric orientation branches select the complete residue
 key before fixing orientation signs; explicit orientation sums are extracted
 once. Each parametric sector compiles only its originating orientation, with
 local evaluator index zero mapped to that orientation's production residue-map ID.
@@ -1667,7 +1721,10 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 25` currently).
+- State format is versioned with `state_manifest.toml` (`version = 26` currently).
+- Version 26 records the originating representation for each amplitude Fermi-surface
+  evaluator. Earlier generated states must be regenerated before symbolic import
+  because the positional binary layout changed.
 - Version 25 stores authoritative regional interfaces and raw leaf ports in
   Idenso tensor archive v2. The manifest check rejects full states through
   version 24 before model parsing, Symbolica import or process decoding.

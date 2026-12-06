@@ -1861,7 +1861,9 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // velocities and axis-angle rotations to the shared-model graph layout.
 // States from both version-23 branches require regeneration.
 // Version 25 stores regional tensor interfaces and raw leaf ports in tensor archive v2.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 25;
+// Version 26 records the representation owning each localized Fermi evaluator.
+// Earlier amplitude layouts must be regenerated rather than decoded without it.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 26;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -72,7 +72,10 @@ anchor = "load_state_manifest(&save_path)?"
 # Reviewed 2026-11-30. Full state version 25 persists authoritative tensor
 # leaf and regional port metadata across saved payloads and requires
 # regeneration of version-24 and earlier states; standalone formats stay unchanged.
-digest = "335a0218f8733b5da0d850627b62031cb18dcbcc"
+# Reviewed 2026-12-05. Full state version 26 persists the representation owning
+# each Fermi evaluator; architecture-current.typ records the changed layout and
+# required regeneration. Standalone formats stay unchanged.
+digest = "eaa82de21d7298038aadd05a0d0c536b7ef96049"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -398,7 +401,12 @@ anchor = "pub(super) fn build(mut self) -> Result<GeneratedThreeDExpression> {"
 # and exact affine maps without constructing CFF. Only repeated poles request
 # polynomial sampling bounds; scalar denominator derivatives and exact numerator
 # stencils retain the full physical map and source normalization described in the note.
-digest = "332be3cb8d30ffef3eee00376a29b48246d0aeeb"
+# Reviewed 2026-12-05. Medium modes reflect each vacuum residue's cut poles and
+# attach one distribution factor per cut edge; raised poles add analytic
+# distribution derivatives. architecture-current.typ records the thermal extension.
+# No-impact attestation 2026-12-05: test imports moved to module scope; the
+# builder and its residue construction are unchanged.
+digest = "28293f026d28a50112e0b6736f27578c5c5bdf61"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/expression/ltd.rs"
@@ -408,7 +416,10 @@ anchor = "    pub fn select_ltd_residue("
 # fixed, expands scalar Laurent factors and samples opaque numerator maps exactly.
 # Raised poles require bounds when numerator energies vary. This owner uses LTD
 # denominators directly; the architecture note compares complete physical residues.
-digest = "ccbd32fabd88c87ebf421dbef01d767862b88b2d"
+# Reviewed 2026-12-06. Thermal weights stay unexpanded coefficient factors and
+# rely on the consumer's radial derivative of raised coefficients; raised poles
+# reject zero-temperature occupations, as architecture-current.typ records.
+digest = "eaa82bc2a6f3c7c3cf15cbd141bb1581a8cf4f78"
 
 [[section.note]]
 id = "integration-dashboard"
@@ -526,7 +537,10 @@ anchor = "impl Graph {"
 # checks described in the UV note.
 # Reviewed 2026-11-28. Both UV entry points validate that the graph is bound
 # to the supplied model before constructing the same OS forest operators.
-digest = "68750df6334bbf81fdd23fe6bdbeb596c8106663"
+# Reviewed 2026-12-05. Equilibrium media allow projected local-4D UV in either
+# representation; shared validation still rejects LTD with direct 3D UV. The UV
+# note records vacuum UV children and medium-dependent cographs.
+digest = "81fbb392bda0992e542f93bfb537215e6a29cf57"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
