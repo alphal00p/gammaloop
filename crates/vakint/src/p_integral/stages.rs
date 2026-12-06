@@ -5815,6 +5815,10 @@ pub use pool::{
 mod pool_tests;
 
 #[cfg(test)]
+#[path = "stages/value_tool_tests.rs"]
+mod value_tool_tests;
+
+#[cfg(test)]
 #[path = "stages/tests.rs"]
 mod tests;
 
