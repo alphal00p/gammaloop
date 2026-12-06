@@ -1637,7 +1637,9 @@ impl SpensoTags {
     /// `dot` is scalar-valued, but its operands must still be validated and
     /// materialized by the tensor parser.
     pub fn is_scalar_metadata(&self, symbol: Symbol) -> bool {
-        symbol.is_scalar() && symbol != self.dot
+        (symbol.is_scalar() && symbol != self.dot)
+            || symbol == self.scalar
+            || symbol == self.pure_scalar
     }
 
     fn print_chain_factor(value: AtomView<'_>, opt: &PrintOptions) -> Option<String> {

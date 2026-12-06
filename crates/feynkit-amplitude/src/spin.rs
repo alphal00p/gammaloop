@@ -90,7 +90,7 @@ impl SpinSum {
         })
     }
 
-    /// Choose an integer or symbolic Lorentz dimension using Spenso's dimension type.
+    /// Choose an integer, symbolic or composite Lorentz dimension using Spenso's dimension type.
     ///
     /// Dirac spinor slots retain dimension four. Vector state counts become
     /// `D - 2` for massless particles and `D - 1` for massive particles.
@@ -762,7 +762,7 @@ mod tests {
             parse!("2"),
             parse!("-1"),
             parse!("3/2"),
-            parse!("D-2"),
+            parse!("D^(1/2)"),
         ] {
             assert!(
                 SpinSum::new(photon, &model)
@@ -771,6 +771,13 @@ mod tests {
                     .is_err()
             );
         }
+        // An algebraic composite dimension is a valid symbolic dimension.
+        assert!(
+            SpinSum::new(photon, &model)
+                .unwrap()
+                .with_dimension(&parse!("4-2*eps"))
+                .is_ok()
+        );
         let tau = model
             .particle_by_id(model.particle_id_by_pdg(15).unwrap())
             .unwrap();

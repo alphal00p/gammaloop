@@ -1,21 +1,20 @@
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use linnet::half_edge::{
-    NodeIndex,
-    involution::{EdgeIndex, Hedge},
+use idenso::tensor::inference::InterfaceInference;
+use linnet::half_edge::NodeIndex;
+use linnet::half_edge::involution::{EdgeIndex, Hedge};
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::abstract_index::{AbstractIndex, ScopedIndex};
+use spenso::structure::representation::LibraryRep;
+use spenso::structure::slot::{
+    AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotError, SlotMatcher,
 };
-use spenso::{
-    structure::{
-        representation::LibrarySlot,
-        slot::{AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotError},
-    },
-    utils::{to_subscript, to_superscript},
-};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, Symbol, representation::FunView},
-    coefficient::CoefficientView,
-    function, symbol,
-};
+use spenso::utils::{to_subscript, to_superscript};
+use symbolica::atom::representation::FunView;
+use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol};
+use symbolica::coefficient::CoefficientView;
+use symbolica::{function, symbol};
 use thiserror::Error;
 
 use crate::utils::GS;
@@ -42,35 +41,114 @@ pub enum Aind {
     Hedge(u16, u16),
     Edge(u16, u16),
     Vertex(u16, u16),
-    UVTerm(u16, u16),
     Symbol(Symbol),
     Dummy(usize),
+    /// A private index owned by the producer that its scope names.
+    ///
+    /// Independently written graph pieces reuse dummy names. A producer whose
+    /// output is multiplied with other pieces wraps its closed contractions in
+    /// its own scope, so that no product contracts unrelated slots.
+    Scoped(ScopedIndex),
 }
 
 impl Aind {
-    /// Transport represented GammaLoop half-edge slots into the native UFO frame.
-    /// Scalar literals, momentum owners and other index kinds retain their meaning.
+    /// Transport represented GammaLoop half-edge slots into the native UFO frame,
+    /// respecting [`InterfaceInference::explicit_index_argument`] so scalar
+    /// function arguments and tensor metadata stay opaque, while inspecting
+    /// slots without advancing the dummy allocator.
+    ///
+    /// ```
+    /// use gammalooprs::initialisation::initialise;
+    /// use gammalooprs::numerator::aind::Aind;
+    /// use symbolica::parse;
+    ///
+    /// initialise()?;
+    /// let input = parse!(
+    ///     "gammalooprs::weight(spenso::mink(gammalooprs::dim - 1, gammalooprs::hedge(0))) * \
+    ///      gammalooprs::Q(0, spenso::mink(gammalooprs::dim - 1, gammalooprs::hedge(0)))"
+    /// );
+    /// let expected = parse!(
+    ///     "gammalooprs::weight(spenso::mink(gammalooprs::dim - 1, gammalooprs::hedge(0))) * \
+    ///      gammalooprs::Q(0, spenso::mink(gammalooprs::dim - 1, gammalooprs::hedge(0, 1)))"
+    /// );
+    /// assert_eq!(Aind::native_hedge_slots(&input)?, expected);
+    /// # Ok::<(), color_eyre::eyre::Report>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a represented compact half-edge local index overflows
+    /// `u16` when shifted to the one-based UFO frame.
     pub fn native_hedge_slots(expression: &Atom) -> eyre::Result<Atom> {
-        let mut overflow = false;
-        let result = expression.replace_map(|part, _, output| {
-            if let Ok(slot) = LibrarySlot::<Self>::try_from(part)
-                && let Self::Hedge(hedge, local) = slot.aind
-            {
-                if let Some(local) = local.checked_add(1) {
-                    **output = slot
-                        .rep()
-                        .slot::<Self, _>(Self::Hedge(hedge, local))
-                        .to_atom();
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
+        Ok(transport_hedge_slots(expression.as_view(), &mut slots)?
+            .unwrap_or_else(|| expression.clone()))
+    }
+
+    /// Parse an index as [`TryFrom`] does, without reserving a parsed dummy in
+    /// the process-wide allocator, so inspection never changes later allocations.
+    pub(crate) fn peek(view: AtomView<'_>) -> Result<Self, AindError> {
+        match view {
+            AtomView::Var(v) => Ok(Aind::Symbol(v.get_symbol())),
+            AtomView::Num(n) => match n.get_coeff_view() {
+                CoefficientView::Natural(n, 1, _, _) => Ok(Aind::Normal(
+                    usize::try_from(n).map_err(|e| AindError::NotIndex(e.to_string()))?,
+                )),
+                _ => Err(AindError::NotNatural),
+            },
+            AtomView::Fun(f) => {
+                let symbol = f.get_symbol();
+                if symbol == AbstractIndex::scope_symbol() {
+                    match AbstractIndex::try_from(view)
+                        .map_err(|error| AindError::NotIndex(error.to_string()))?
+                    {
+                        AbstractIndex::Scoped(scoped) => Ok(Aind::Scoped(scoped)),
+                        index => Err(AindError::NotIndex(format!(
+                            "{index} is not a scoped index"
+                        ))),
+                    }
+                } else if symbol == GS.dummyaind || symbol == symbol!("dummy") {
+                    peek_dummy_aind(f)
+                } else if symbol == GS.edgeaind || symbol == symbol!("edge") {
+                    let (i, j) = parse_u16_aind_pair(f, "edge")?;
+                    Ok(Aind::Edge(i, j))
+                } else if symbol == GS.hedgeaind || symbol == symbol!("hedge") {
+                    let (i, j) = parse_u16_aind_pair(f, "hedge")?;
+                    Ok(Aind::Hedge(i, j))
+                } else if symbol == GS.vertexaind {
+                    let (i, j) = parse_u16_aind_pair(f, "vertex")?;
+                    Ok(Aind::Vertex(i, j))
                 } else {
-                    overflow = true;
+                    Err(AindError::NotIndex(format!(
+                        "Invalid index {}",
+                        f.as_view()
+                    )))
                 }
             }
+
+            _ => Err(AindError::NotIndex(view.to_string())),
+        }
+    }
+
+    /// One past the largest dummy number written in `atom`, or zero if none
+    /// occurs, counting dummies inside scoped indices as well.
+    ///
+    /// Every number from the result upwards is free in `atom`, so callers may
+    /// offset it by any natural number. Inspection does not advance the
+    /// process-wide dummy allocator.
+    pub(crate) fn next_free_dummy(atom: &Atom) -> usize {
+        let mut next = 0;
+        atom.visitor(&mut |view| {
+            if let AtomView::Fun(function) = view
+                && function.get_symbol() == GS.dummyaind
+                && let Ok(Aind::Dummy(number)) = peek_dummy_aind(function)
+            {
+                next = next.max(number.saturating_add(1));
+            }
+            true
         });
-        eyre::ensure!(
-            !overflow,
-            "compact half-edge index exceeds the native UFO index range"
-        );
-        Ok(result)
+        next
     }
 }
 
@@ -97,20 +175,42 @@ impl NewAind for Hedge {
 
 impl AbsInd for Aind {}
 
+/// Allocate the next dummy from `counter`, which must stay within the `i64`
+/// range that a written `dummy(n)` index can hold.
+///
+/// # Panics
+///
+/// Panics once every representable dummy number has been allocated or parsed,
+/// instead of reusing one.
+fn allocate_dummy_from(counter: &AtomicUsize) -> Aind {
+    let index = counter
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            i64::try_from(current).ok()?;
+            current.checked_add(1)
+        })
+        .expect("dummy index counter exhausted representable range");
+    crate::debug_tags!(#generation, #inspect;
+        aind_dummy = true,
+        stage = "aind_new_dummy",
+        dummy_index = index,
+        "Aind dummy allocated"
+    );
+    Aind::Dummy(index)
+}
+
+/// Reserve the parsed dummy `index` and every number below it.
+fn record_parsed_dummy(counter: &AtomicUsize, index: usize) {
+    counter.fetch_max(index.saturating_add(1), Ordering::Relaxed);
+}
+
 impl DummyAind for Aind {
     fn new_dummy() -> Self {
-        let index = DUMMYCOUNTER.fetch_add(1, Ordering::Relaxed);
-        crate::debug_tags!(#generation, #inspect;
-            aind_dummy = true,
-            stage = "aind_new_dummy",
-            dummy_index = index,
-            "Aind dummy allocated"
-        );
-        Aind::Dummy(index)
+        allocate_dummy_from(&DUMMYCOUNTER)
     }
 
+    /// Scoped indices are the private contractions of their producer.
     fn is_dummy(&self) -> bool {
-        matches!(self, Aind::Dummy(_))
+        matches!(self, Aind::Dummy(_) | Aind::Scoped(_))
     }
 
     fn new_dummy_at(i: usize) -> Self {
@@ -130,8 +230,8 @@ impl ParseableAind for Aind {
     }
 }
 
-impl std::fmt::Display for Aind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Aind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Aind::Symbol(v) => {
                 if f.sign_minus() {
@@ -218,25 +318,7 @@ impl std::fmt::Display for Aind {
                     write!(f, "d{}", v)
                 }
             }
-            Aind::UVTerm(i, j) => {
-                if f.sign_minus() {
-                    write!(
-                        f,
-                        "u{}.{}",
-                        to_subscript(*i as isize),
-                        to_subscript(*j as isize)
-                    )
-                } else if f.sign_plus() {
-                    write!(
-                        f,
-                        "u{}'{}",
-                        to_superscript(*i as isize),
-                        to_superscript(*j as isize)
-                    )
-                } else {
-                    write!(f, "u{}-{}", i, j)
-                }
-            }
+            Aind::Scoped(scoped) => Display::fmt(&AbstractIndex::Scoped(*scoped), f),
         }
     }
 }
@@ -253,13 +335,7 @@ impl From<Aind> for Atom {
             Aind::Symbol(s) => Atom::var(s),
             Aind::Dummy(i) => function!(GS.dummyaind, i as i64),
             Aind::Normal(i) => Atom::num(i as i64),
-            Aind::UVTerm(i, j) => {
-                if j != 0 {
-                    function!(GS.uvaind, i as i64, j as i64)
-                } else {
-                    function!(GS.uvaind, i as i64)
-                }
-            }
+            Aind::Scoped(scoped) => Atom::from(AbstractIndex::Scoped(scoped)),
             Aind::Edge(i, j) => {
                 if j != 0 {
                     function!(GS.edgeaind, i as i64, j as i64)
@@ -284,9 +360,9 @@ impl From<Aind> for Atom {
         }
     }
 }
-impl<'a> From<Aind> for symbolica::atom::AtomOrView<'a> {
+impl<'a> From<Aind> for AtomOrView<'a> {
     fn from(value: Aind) -> Self {
-        symbolica::atom::AtomOrView::Atom(Atom::from(value))
+        AtomOrView::Atom(Atom::from(value))
     }
 }
 
@@ -316,7 +392,8 @@ fn parse_natural_i64(arg: AtomView<'_>) -> Result<i64, AindError> {
     }
 }
 
-fn parse_dummy_aind(f: FunView<'_>) -> Result<Aind, AindError> {
+/// Parse a `dummy(n)` index without reserving it in [`DUMMYCOUNTER`].
+fn peek_dummy_aind(f: FunView<'_>) -> Result<Aind, AindError> {
     if f.get_nargs() != 1 {
         return Err(AindError::ParsingError(format!(
             "Incorrect number of arguments to dummy:{}",
@@ -326,13 +403,6 @@ fn parse_dummy_aind(f: FunView<'_>) -> Result<Aind, AindError> {
 
     let i = parse_natural_i64(f.iter().next().unwrap())?;
     let i = usize::try_from(i).map_err(|e| AindError::NotIndex(e.to_string()))?;
-    DUMMYCOUNTER.fetch_max(i + 1, Ordering::Relaxed);
-    crate::debug_tags!(#generation, #inspect;
-        aind_dummy = true,
-        stage = "aind_parse_dummy",
-        dummy_index = i,
-        "Aind dummy parsed"
-    );
     Ok(Aind::Dummy(i))
 }
 
@@ -354,67 +424,136 @@ fn parse_u16_aind_pair(f: FunView<'_>, name: &str) -> Result<(u16, u16), AindErr
     Ok((i, j))
 }
 
+/// Non-reserving index view for syntax inspection before tensor admission.
+#[derive(Copy, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+struct PeekAind(Aind);
+
+impl Display for PeekAind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&self.0, f)
+    }
+}
+
+impl AbsInd for PeekAind {}
+
+impl ParseableAind for PeekAind {
+    type Error = AindError;
+
+    fn from_view(view: AtomView<'_>) -> Result<Self, Self::Error> {
+        Aind::peek(view).map(Self)
+    }
+
+    fn to_atom(&self) -> Atom {
+        self.0.to_atom()
+    }
+}
+
+fn transport_hedge_slots(
+    expression: AtomView<'_>,
+    slots: &mut SlotMatcher,
+) -> eyre::Result<Option<Atom>> {
+    if expression
+        .get_symbol()
+        .is_some_and(|head| SPENSO_TAG.is_scalar_metadata(head))
+    {
+        return Ok(None);
+    }
+    if let Ok(slot) = slots.parse::<LibraryRep, PeekAind>(expression) {
+        let PeekAind(Aind::Hedge(hedge, local)) = slot.aind else {
+            return Ok(None);
+        };
+        let local = local.checked_add(1).ok_or_else(|| {
+            eyre::eyre!("compact half-edge index exceeds the native UFO index range")
+        })?;
+        return Ok(Some(
+            slot.rep()
+                .slot::<Aind, _>(Aind::Hedge(hedge, local))
+                .to_atom(),
+        ));
+    }
+    if slots.parse_representation::<LibraryRep>(expression).is_ok() {
+        return Ok(None);
+    }
+    let mut children = |children: Vec<AtomView<'_>>,
+                        indexed: &dyn Fn(AtomView<'_>, &mut SlotMatcher) -> bool|
+     -> eyre::Result<Option<Vec<Atom>>> {
+        let mut changed = false;
+        let mut replaced = Vec::with_capacity(children.len());
+        for &child in &children {
+            if indexed(child, slots)
+                && let Some(mapped) = transport_hedge_slots(child, slots)?
+            {
+                changed = true;
+                replaced.push(mapped);
+            } else {
+                replaced.push(child.to_owned());
+            }
+        }
+        Ok(changed.then_some(replaced))
+    };
+    let all = |_: AtomView<'_>, _: &mut SlotMatcher| true;
+    match expression {
+        AtomView::Add(sum) => Ok(children(sum.iter().collect(), &all)?.map(Atom::add_many)),
+        AtomView::Mul(product) => Ok(children(product.iter().collect(), &all)?.map(Atom::mul_many)),
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            Ok(children(vec![base, exponent], &all)?.map(|parts| parts[0].pow(&parts[1])))
+        }
+        AtomView::Fun(function) => {
+            let symbol = function.get_symbol();
+            Ok(children(function.iter().collect(), &|argument, slots| {
+                InterfaceInference::explicit_index_argument(symbol, argument, slots)
+            })?
+            .map(|arguments| FunctionBuilder::new(symbol).add_args(&arguments).finish()))
+        }
+        _ => Ok(None),
+    }
+}
+
 impl TryFrom<AtomView<'_>> for Aind {
     type Error = AindError;
 
+    /// Parse an index, reserving a parsed dummy so allocation never reuses it.
+    /// Scoped indices own their names and reserve nothing.
     fn try_from(view: AtomView<'_>) -> Result<Self, Self::Error> {
-        match view {
-            AtomView::Var(v) => Ok(Aind::Symbol(v.get_symbol())),
-            AtomView::Num(n) => match n.get_coeff_view() {
-                CoefficientView::Natural(n, 1, _, _) => Ok(Aind::Normal(
-                    usize::try_from(n).map_err(|e| AindError::NotIndex(e.to_string()))?,
-                )),
-                _ => Err(AindError::NotNatural),
-            },
-            AtomView::Fun(f) => {
-                let symbol = f.get_symbol();
-                if symbol == GS.dummyaind || symbol == symbol!("dummy") {
-                    parse_dummy_aind(f)
-                } else if symbol == GS.edgeaind || symbol == symbol!("edge") {
-                    let (i, j) = parse_u16_aind_pair(f, "edge")?;
-                    Ok(Aind::Edge(i, j))
-                } else if symbol == GS.hedgeaind || symbol == symbol!("hedge") {
-                    let (i, j) = parse_u16_aind_pair(f, "hedge")?;
-                    Ok(Aind::Hedge(i, j))
-                } else if symbol == GS.vertexaind {
-                    let (i, j) = parse_u16_aind_pair(f, "vertex")?;
-                    Ok(Aind::Vertex(i, j))
-                } else if symbol == GS.uvaind {
-                    let (i, j) = parse_u16_aind_pair(f, "uv")?;
-                    Ok(Aind::UVTerm(i, j))
-                } else {
-                    Err(AindError::NotIndex(format!(
-                        "Invalid index {}",
-                        f.as_view()
-                    )))
-                }
-            }
-
-            _ => Err(AindError::NotIndex(view.to_string())),
+        let index = Self::peek(view)?;
+        if let Aind::Dummy(i) = index {
+            record_parsed_dummy(&DUMMYCOUNTER, i);
+            crate::debug_tags!(#generation, #inspect;
+                aind_dummy = true,
+                stage = "aind_parse_dummy",
+                dummy_index = i,
+                "Aind dummy parsed"
+            );
         }
+        Ok(index)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use idenso::{
-        CookMode, CookSettings,
-        dirac::AGS,
-        tensor::ContractSettings,
-        tensor::{SymbolicNetParse, SymbolicTensor},
-    };
-    use spenso::{
-        network::parsing::{ParseSettings, ShadowedStructure, StructureFromAtom},
-        structure::TensorStructure,
-    };
-    use symbolica::{
-        atom::{Atom, AtomCore},
-        function, parse_lit, symbol,
-    };
+    use idenso::dirac::AGS;
+    use idenso::representations::{Bispinor, ColorFundamental};
+    use idenso::tensor::{ContractSettings, SymbolicNetParse, SymbolicTensor};
+    use idenso::{CookMode, CookSettings, IndexTooling};
+    use spenso::network::parsing::{ParseSettings, ShadowedStructure, StructureFromAtom};
+    use spenso::structure::TensorStructure;
+    use spenso::structure::dimension::Dimension;
+    use spenso::structure::representation::{LibrarySlot, Minkowski, RepName};
+    use symbolica::atom::{Atom, AtomCore};
+    use symbolica::{function, parse_lit, symbol};
 
-    use crate::initialisation::initialise;
+    use crate::initialisation::{self, initialise};
 
     use super::*;
+
+    fn scoped_dummy(scope: &str, number: i64) -> Atom {
+        function!(
+            AbstractIndex::scope_symbol(),
+            Atom::var(symbol!(scope)),
+            function!(GS.dummyaind, number)
+        )
+    }
 
     #[test]
     fn parses_gammaloop_owned_aind_symbols() {
@@ -428,13 +567,111 @@ mod tests {
             (Aind::Hedge(3, 4), function!(GS.hedgeaind, 3i64, 4i64)),
             (Aind::Vertex(5, 0), function!(GS.vertexaind, 5i64)),
             (Aind::Vertex(5, 6), function!(GS.vertexaind, 5i64, 6i64)),
-            (Aind::UVTerm(7, 0), function!(GS.uvaind, 7i64)),
-            (Aind::UVTerm(7, 8), function!(GS.uvaind, 7i64, 8i64)),
         ];
 
         for (expected, atom) in cases {
             assert_eq!(Aind::try_from(atom.as_view()).unwrap(), expected);
+            assert_eq!(Aind::peek(atom.as_view()).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn scoped_indices_round_trip_without_reserving_their_dummies() {
+        initialise().unwrap();
+
+        // Far beyond any dummy that other tests in this process allocate.
+        let number = 1_000_000_000_000_000;
+        let atom = scoped_dummy("aind_test::round_trip", number);
+        let scoped = Aind::try_from(atom.as_view()).unwrap();
+        assert!(matches!(scoped, Aind::Scoped(_)));
+        assert!(scoped.is_dummy());
+        assert_eq!(scoped.to_atom(), atom);
+        assert_eq!(Aind::peek(atom.as_view()).unwrap(), scoped);
+        assert_ne!(
+            scoped,
+            Aind::try_from(scoped_dummy("aind_test::other", number).as_view()).unwrap()
+        );
+        assert!(DUMMYCOUNTER.load(Ordering::Relaxed) < number as usize);
+
+        let slot = Minkowski {}.new_rep(4).to_symbolic([atom.clone()]);
+        let parsed = LibrarySlot::<Aind>::try_from(slot.as_view()).unwrap();
+        assert_eq!(parsed.aind, scoped);
+        assert!(
+            Aind::try_from(function!(AbstractIndex::scope_symbol(), number).as_view()).is_err()
+        );
+    }
+
+    #[test]
+    fn scoped_dummies_canonize_as_dummies() {
+        initialise().unwrap();
+
+        let slashed = |index: Atom| {
+            let mu = Minkowski {}.new_rep(4).to_symbolic([index]);
+            function!(GS.emr_mom, 1, &mu)
+                * function!(
+                    AGS.gamma,
+                    Bispinor {}
+                        .new_rep(4)
+                        .to_symbolic([Aind::Hedge(0, 0).to_atom()]),
+                    Bispinor {}
+                        .new_rep(4)
+                        .to_symbolic([Aind::Hedge(1, 0).to_atom()]),
+                    mu
+                )
+        };
+        assert_eq!(
+            slashed(scoped_dummy("aind_test::canonical", 3))
+                .canonize(Aind::Dummy)
+                .unwrap(),
+            slashed(Aind::Dummy(5).to_atom())
+                .canonize(Aind::Dummy)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn next_free_dummy_inspects_without_allocating() {
+        initialise().unwrap();
+
+        let mink = |index: Atom| Minkowski {}.new_rep(4).to_symbolic([index]);
+        let atom = function!(
+            symbol!("aind_test::free_dummy"),
+            mink(Aind::Dummy(3).to_atom())
+        ) * function!(
+            symbol!("aind_test::scoped_free_dummy"),
+            mink(scoped_dummy("aind_test::free_scope", 9))
+        ) * mink(Aind::Hedge(12, 0).to_atom());
+        assert_eq!(Aind::next_free_dummy(&atom), 10);
+        assert_eq!(Aind::next_free_dummy(&Atom::one()), 0);
+        let maximum = function!(GS.dummyaind, i64::MAX);
+        assert_eq!(Aind::next_free_dummy(&maximum), i64::MAX as usize + 1);
+    }
+
+    #[test]
+    fn dummy_allocation_reaches_the_last_representable_index() {
+        let counter = AtomicUsize::new(0);
+        record_parsed_dummy(&counter, (i64::MAX - 2) as usize);
+        assert_eq!(
+            allocate_dummy_from(&counter),
+            Aind::Dummy((i64::MAX - 1) as usize)
+        );
+        assert_eq!(
+            allocate_dummy_from(&counter),
+            Aind::Dummy(i64::MAX as usize)
+        );
+        record_parsed_dummy(&counter, usize::MAX);
+        assert_eq!(counter.load(Ordering::Relaxed), usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "dummy index counter exhausted representable range")]
+    fn parsed_maximum_dummy_exhausts_counter_instead_of_reusing_it() {
+        let counter = AtomicUsize::new(0);
+        let penultimate = (i64::MAX - 1) as usize;
+        let maximum = i64::MAX as usize;
+        record_parsed_dummy(&counter, penultimate);
+        record_parsed_dummy(&counter, maximum);
+        let _ = allocate_dummy_from(&counter);
     }
 
     #[test]
@@ -507,5 +744,79 @@ mod tests {
             Err(e) => println!("Error parsing structure: {}", e),
         }
         // assert_eq!(structure.to_string(), "s₁₂");
+    }
+
+    #[test]
+    fn native_hedge_slots_leaves_scalar_functions_opaque_and_does_not_reserve_dummies() {
+        initialisation::initialise().unwrap();
+
+        let dim = Dimension::try_from((Atom::var(GS.dim) - Atom::num(1)).as_view()).unwrap();
+        let lorentz = Minkowski {}.new_rep(dim);
+        let fundamental = ColorFundamental {}.new_rep(dim);
+        let source_slot = lorentz.to_symbolic([Aind::Hedge(0, 0).to_atom()]);
+        let native_slot = lorentz.to_symbolic([Aind::Hedge(0, 1).to_atom()]);
+        let weight = symbol!("aind_test::weight");
+        let scalar_weight = symbol!("aind_test::scalar_weight"; Scalar);
+
+        // Scalar function calls and non-index metadata arguments stay opaque,
+        // while momentum ports (including inside `spenso::dot`) move to the
+        // one-based frame.
+        let opaque = function!(weight, &source_slot) * function!(scalar_weight, &source_slot);
+        let dot_source = function!(
+            SPENSO_TAG.dot,
+            function!(GS.emr_mom, 1i64, &source_slot),
+            function!(GS.emr_mom, 2i64, &source_slot)
+        );
+        let dot_native = function!(
+            SPENSO_TAG.dot,
+            function!(GS.emr_mom, 1i64, &native_slot),
+            function!(GS.emr_mom, 2i64, &native_slot)
+        );
+        let expression = &opaque
+            * &dot_source
+            * function!(GS.emr_mom, function!(weight, &source_slot), &source_slot);
+        let expected = &opaque
+            * &dot_native
+            * function!(GS.emr_mom, function!(weight, &source_slot), &native_slot);
+        assert_eq!(Aind::native_hedge_slots(&expression).unwrap(), expected);
+
+        // Standalone declared ports, including dualized slots, also move.
+        let dual_source = fundamental
+            .dual()
+            .to_symbolic([Aind::Hedge(2, 0).to_atom()]);
+        let dual_native = fundamental
+            .dual()
+            .to_symbolic([Aind::Hedge(2, 1).to_atom()]);
+        assert_eq!(Aind::native_hedge_slots(&dual_source).unwrap(), dual_native);
+
+        // Explicit contractions closed inside `spenso::dot` also scope to their
+        // producer instead of keeping their raw index unscoped.
+        let dot_scope = symbol!("aind_test::dot_scope");
+        let dot_private = lorentz.to_symbolic([Aind::Dummy(0).to_atom()]);
+        let dot_owned = lorentz.to_symbolic([scoped_dummy("aind_test::dot_scope", 0)]);
+        let scoped_dot = SymbolicTensor::infer_indexed(function!(
+            SPENSO_TAG.dot,
+            function!(GS.emr_mom, 1i64, &dot_private),
+            function!(GS.emr_mom, 2i64, &dot_private)
+        ))
+        .unwrap()
+        .wrap_indices(dot_scope, true)
+        .unwrap();
+        assert_eq!(
+            scoped_dot.expression(),
+            &function!(
+                SPENSO_TAG.dot,
+                function!(GS.emr_mom, 1i64, &dot_owned),
+                function!(GS.emr_mom, 2i64, &dot_owned)
+            )
+        );
+
+        // Reserving `i64::MAX` would exhaust the allocator; inspection leaves
+        // `Aind::new_dummy` usable even under concurrent test allocations.
+        let max_dummy = lorentz.to_symbolic([function!(GS.dummyaind, i64::MAX)]);
+        let dummy_term = function!(GS.emr_mom, 0i64, &max_dummy);
+        assert_eq!(Aind::native_hedge_slots(&dummy_term).unwrap(), dummy_term);
+        assert!(DUMMYCOUNTER.load(Ordering::Relaxed) < i64::MAX as usize);
+        let _ = Aind::new_dummy();
     }
 }

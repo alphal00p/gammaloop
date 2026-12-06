@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Neg,
@@ -531,8 +532,42 @@ impl DirectResidueBranches {
         if factor.is_scalar() && matches!(factor.expression().as_view(), AtomView::Num(_)) {
             return Ok(self.map(|atom| atom * factor.expression()));
         }
-        let (rhs, parameters, rows) =
+        let (mut rhs, parameters, rows) =
             self.prepare_numerator(orientation, graph, factor, scope.0)?;
+        let mut existing_defs: BTreeMap<Atom, Arc<NumeratorDefinition>> = BTreeMap::new();
+        for (_, integrands) in self.iter_keys() {
+            for existing in integrands.numerators() {
+                existing_defs
+                    .entry(existing.lhs.clone())
+                    .or_insert_with(|| Arc::clone(existing));
+            }
+        }
+        let mut updated_existing: BTreeMap<Atom, Arc<NumeratorDefinition>> = BTreeMap::new();
+        if !existing_defs.is_empty() {
+            let existing_list = existing_defs.values().cloned().collect::<Vec<_>>();
+            let existing_refs = existing_list.iter().map(|def| &def.rhs).collect::<Vec<_>>();
+            let (resolved_left, mut resolved_right) =
+                SymbolicTensor::resolve_private_collisions_between(&existing_refs, &[&rhs])?;
+            for (def, resolved) in existing_list.iter().zip(resolved_left) {
+                if let Cow::Owned(new_rhs) = resolved {
+                    updated_existing.insert(
+                        def.lhs.clone(),
+                        Arc::new(FnMapEntry {
+                            rhs: new_rhs,
+                            ..def.as_ref().clone()
+                        }),
+                    );
+                }
+            }
+            let new_rhs = match resolved_right.pop() {
+                Some(Cow::Owned(updated_rhs)) => Some(updated_rhs),
+                _ => None,
+            };
+            drop(resolved_right);
+            if let Some(updated_rhs) = new_rhs {
+                rhs = updated_rhs;
+            }
+        }
         let lhs = symbol!("gammalooprs::uv::numerator_family")
             .call_args(std::iter::once(scope.1.clone()).chain(parameters.iter().cloned()));
         let entry = Arc::new(FnMapEntry {
@@ -569,7 +604,12 @@ impl DirectResidueBranches {
                             integrands
                                 .numerators()
                                 .iter()
-                                .cloned()
+                                .map(|def| {
+                                    updated_existing
+                                        .get(&def.lhs)
+                                        .cloned()
+                                        .unwrap_or_else(|| Arc::clone(def))
+                                })
                                 .chain([Arc::clone(&entry)]),
                         )?,
                     ))

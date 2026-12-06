@@ -1,12 +1,18 @@
-//! Original numerator occurrences remain distinct under raised-pole sampling.
+//! Source owners stay distinct: original numerator occurrences under raised-pole
+//! sampling, and the private contractions of disjoint on-shell components.
 
 use super::*;
-use crate::{
-    graph::FeynmanGraph,
-    initialisation::test_initialise,
-    settings::global::OrientationPattern,
-    uv::approx::{OrientationProjection, local_4d::on_shell_forest_tests::nested_quark_fixture},
+use crate::graph::FeynmanGraph;
+use crate::graph::parse::NumeratorInterface;
+use crate::initialisation::test_initialise;
+use crate::settings::global::OrientationPattern;
+use crate::uv::approx::local_4d::on_shell_forest_tests::{
+    disjoint_quark_fixture, nested_quark_fixture,
 };
+use crate::uv::approx::local_4d::{Full4dCts, Local4dCts, uv_limit};
+use crate::uv::approx::{OrientationProjection, Rooted};
+use idenso::tensor::AlgebraSettings;
+use spenso::structure::abstract_index::{AbstractIndex, DUMMY_INDEX_TAG};
 
 #[test]
 fn complete_os_parent_keeps_raised_quark_numerator_occurrences() -> Result<()> {
@@ -121,5 +127,164 @@ fn complete_os_parent_keeps_raised_quark_numerator_occurrences() -> Result<()> {
         distinct_contact,
         "the actual raised channel must sample e2/e5 independently even at equal physical energies"
     );
+    Ok(())
+}
+
+/// The dummies of `tensor` that no producer scope owns, GammaLoop's and
+/// Spenso's alike. A scoped index owns everything it wraps.
+fn unowned_dummies(tensor: &SymbolicTensor<IndexedStructure>) -> BTreeSet<Atom> {
+    let mut unowned = BTreeSet::new();
+    NumeratorInterface::export(tensor).0.visitor(&mut |view| {
+        let dummy = match view {
+            AtomView::Fun(function) if function.get_symbol() == AbstractIndex::scope_symbol() => {
+                return false;
+            }
+            AtomView::Fun(function) => function.get_symbol() == GS.dummyaind,
+            AtomView::Var(variable) => variable.get_symbol().has_tag(DUMMY_INDEX_TAG),
+            _ => false,
+        };
+        if dummy {
+            unowned.insert(view.to_owned());
+        }
+        !dummy
+    });
+    unowned
+}
+
+/// Disjoint O factors multiply in both lanes: `disjoint_on_shell_source`
+/// takes the product of their direct coefficients, and
+/// `Local4dCts::from_full_product` composes their local-4D operations. Each
+/// component's projector closes a spinor and, off rest, a Lorentz dummy.
+#[test]
+fn disjoint_os_components_own_their_private_contractions() -> Result<()> {
+    test_initialise()?;
+    let (graph, left, right, root) = disjoint_quark_fixture()?;
+    let settings = UVgenerationSettings {
+        generate_integrated: false,
+        on_shell_subtraction_velocity: ["5/4", "1/4", "1/2", "1/2"].map(str::to_owned),
+        ..Default::default()
+    };
+    let velocity = settings.on_shell_velocity()?;
+    let components = [&left, &right];
+    // Each branch is a sum that closes its own terms, so a product keeps
+    // shared private names apart only until it is distributed. Its admitted
+    // expansion rejects a name that two factors close.
+    let distributed = |left: &SymbolicTensor<IndexedStructure>,
+                       right: &SymbolicTensor<IndexedStructure>|
+     -> Result<SymbolicTensor<IndexedStructure>> {
+        let product = left.clone().multiply(right.clone())?;
+        let expanded = NumeratorInterface::export(&product).0.expand();
+        Ok(NumeratorInterface::admit(expanded, None)?.try_into_indexed()?)
+    };
+
+    // Separate reductions can allocate the same private names. Give the
+    // right component's unowned projector the left one's dummies: their
+    // product is then ambiguous until each component owns its contractions.
+    let [left_raw, right_raw] = components.map(|component| -> Result<_> {
+        let numerator = graph
+            .numerator(&component.reduced_subgraph(&root), root.subgraph())?
+            .state
+            .expr
+            .simplify_algebra(&AlgebraSettings {
+                color: Some(ColorSimplifySettings::default()),
+                ..Default::default()
+            })?;
+        let [positive, _] = graph.on_shell_branches(
+            &graph.model,
+            &numerator,
+            component.subgraph(),
+            component.lmb(),
+            &velocity,
+        )?;
+        Ok(positive)
+    });
+    let (left_raw, right_raw) = (left_raw?, right_raw?);
+    let left_dummies = unowned_dummies(&left_raw);
+    let right_dummies = unowned_dummies(&right_raw);
+    assert_eq!(left_dummies.len(), 2);
+    assert_eq!(right_dummies.len(), 2);
+    let renaming = right_dummies
+        .iter()
+        .zip(&left_dummies)
+        .map(|(right, left)| Replacement::new(right.to_pattern(), left.to_pattern()))
+        .collect::<Vec<_>>();
+    let shared = NumeratorInterface::export(&right_raw)
+        .0
+        .replace_multiple(&renaming);
+    let right_raw = NumeratorInterface::admit(shared, None)?.try_into_indexed()?;
+    assert!(distributed(&left_raw, &right_raw).is_err());
+    let [left_owned, right_owned] =
+        [(&left, &left_raw), (&right, &right_raw)].map(|(component, branch)| {
+            PrivateIndexOwner::Numerator {
+                reduced: &component.reduced_subgraph(&root),
+                without: root.subgraph(),
+            }
+            .own(branch)
+        });
+    let owned = distributed(&left_owned?, &right_owned?)?;
+    assert!(unowned_dummies(&owned).is_empty());
+    assert_eq!(owned.rank(), left_raw.rank() + right_raw.rank());
+
+    // The direct preparation claims every dummy of its O branches: already-distinct
+    // projector dummies stay unscoped, while colliding private dummies scope apart.
+    let [left_direct, right_direct] = components.map(|component| {
+        DirectOnShellPreparation::new(&graph, component, &root, component.lmb(), velocity.clone())
+    });
+    let (left_direct, right_direct) = (left_direct?, right_direct?);
+    for left_branch in &left_direct.branches {
+        for right_branch in &right_direct.branches {
+            let left_unowned = unowned_dummies(left_branch);
+            let right_unowned = unowned_dummies(right_branch);
+            assert!(!left_unowned.is_empty());
+            assert_eq!(left_unowned.len(), right_unowned.len());
+            assert!(left_unowned.is_disjoint(&right_unowned));
+            let product = distributed(left_branch, right_branch)?;
+            assert_eq!(
+                unowned_dummies(&product),
+                left_unowned
+                    .union(&right_unowned)
+                    .cloned()
+                    .collect::<BTreeSet<_>>()
+            );
+            assert_eq!(product.rank(), left_raw.rank() + right_raw.rank());
+
+            let collide_map = right_unowned
+                .iter()
+                .zip(&left_unowned)
+                .map(|(from, to)| Replacement::new(from.to_pattern(), to.to_pattern()))
+                .collect::<Vec<_>>();
+            let right_colliding = PrivateIndexOwner::Numerator {
+                reduced: &right.reduced_subgraph(&root),
+                without: root.subgraph(),
+            }
+            .own(
+                &NumeratorInterface::admit(
+                    NumeratorInterface::export(right_branch)
+                        .0
+                        .replace_multiple(&collide_map),
+                    None,
+                )?
+                .try_into_indexed()?,
+            )?;
+            let collided = distributed(left_branch, &right_colliding)?;
+            assert!(unowned_dummies(&collided).is_empty());
+            assert_eq!(collided.rank(), left_raw.rank() + right_raw.rank());
+        }
+    }
+    // The local-4D operation keeps its incoming names in both branches; only
+    // the projector's process-wide dummies stay unowned, and no two
+    // insertions share them.
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
+    let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
+    let [left_local, right_local] =
+        components.map(|component| uv_limit(&seed, &ctx, component, &root, component, &root));
+    let (left_local, right_local) = (left_local?, right_local?);
+    let projector_dummies = unowned_dummies(left_local.atom());
+    assert!(!projector_dummies.is_empty());
+    assert!(projector_dummies.is_disjoint(&unowned_dummies(right_local.atom())));
+    Local4dCts::from_full_product([
+        Full4dCts::from_factorized_local(&left_local),
+        Full4dCts::from_factorized_local(&right_local),
+    ])?;
     Ok(())
 }

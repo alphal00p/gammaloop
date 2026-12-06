@@ -805,7 +805,7 @@ impl<'a> ComparableExpr<'a> {
         let left = self.normalized()?;
         let right = other.normalized()?;
 
-        // Backend-local topology labels may differ on contracted indices.
+        // Separately scoped producers may label contracted indices differently.
         if left.collect_factors() == right.collect_factors() {
             return Ok(true);
         }
@@ -848,10 +848,11 @@ mod tests {
     };
     use idenso::{bis, gamma};
     use linnet::half_edge::{involution::EdgeIndex, subgraph::SubSetLike};
+    use spenso::structure::abstract_index::AbstractIndex;
     use spenso::{chain, mink};
     use std::collections::BTreeSet;
     use symbolica::evaluate::InliningPolicy;
-    use symbolica::symbol;
+    use symbolica::{function, symbol};
 
     use crate::integrands::process::param_builder::FnMapEntry;
 
@@ -860,7 +861,15 @@ mod tests {
         crate::initialisation::test_initialise().unwrap();
         let spectator = symbolica::parse!("2*(compare_a+compare_b)*(compare_c+compare_d)");
         let expression = |topology| {
-            let contracted = mink!(4, Atom::from(Aind::UVTerm(topology, 2)));
+            let scope = symbol!(&format!("orchestrator_test::topology_{topology}"));
+            let contracted = mink!(
+                4,
+                function!(
+                    AbstractIndex::scope_symbol(),
+                    Atom::var(scope),
+                    Atom::from(Aind::Dummy(2))
+                )
+            );
             let fixed = mink!(4, Atom::from(Aind::Edge(2, 1)));
             let start = bis!(4, Atom::from(Aind::Hedge(0, 0)));
             let end = bis!(4, Atom::from(Aind::Hedge(1, 0)));
@@ -911,7 +920,15 @@ mod tests {
             .with_representation_payloads(true, true);
         let start = bis!(4, Atom::from(Aind::Hedge(0, 0)));
         let end = bis!(4, Atom::from(Aind::Hedge(1, 0)));
-        let index = mink!(4, Atom::from(Aind::UVTerm(0, 2)));
+        // An integration's private contraction, owned by its producer scope.
+        let index = mink!(
+            4,
+            function!(
+                AbstractIndex::scope_symbol(),
+                Atom::var(symbol!("orchestrator_test::retained_family_scope")),
+                Atom::from(Aind::Dummy(2))
+            )
+        );
         let raw = chain!(start, end, gamma!(index.clone()))
             * crate::utils::GS.emr_vec(EdgeIndex::from(0), index);
         let parameter = symbol!("compare_retained_parameter");

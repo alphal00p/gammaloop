@@ -1,9 +1,11 @@
 use super::*;
+use crate::tensor::{AlgebraSettings, ContractSettings};
 use crate::{
     coad,
     shorthands::{UndoShorthands, chain::Chain},
 };
 use insta::assert_snapshot;
+use spenso::network::library::symbolic::ETS;
 use spenso::{antisym, g, mink, shadowing::IntoAtom, structure::representation::RepName};
 use symbolica::{function, symbol};
 
@@ -44,6 +46,8 @@ fn closed_quartic_invariants_with_two_structure_constants() {
     let result = simplify_formal_color(&source, settings);
     assert_eq!(result.expand(), expected.expand());
     assert_eq!(simplify_formal_color(&result, settings), result);
+    // Native composite dimensions need no cooking to reach the same invariant.
+    assert_eq!(canonical_native_color(source.clone()), expected.expand());
     assert_eq!(
         result
             .replace(n.to_pattern())
@@ -1592,6 +1596,93 @@ fn four_generator_trace_terminal() {
     );
 
     assert_snapshot!(crate::tensor::SymbolicTensor::infer((expr).as_atom_view().to_owned()).unwrap().simplify_algebra(&crate::tensor::AlgebraSettings { color: Some(crate::color::ColorSimplifySettings::default()), ..Default::default() }).unwrap().contract(crate::tensor::ContractSettings { collect_chains: false, collect_traces: false, ..Default::default() }).unwrap().into_expression().to_bare_ordered_string(), @"(𝑖/2)*f(coad(dA,a),coad(dA,b),coad(dA,d_0))*trace(cof(Nc),sym(t(coad(dA,c),in,out),t(coad(dA,d),in,out),t(coad(dA,d_0),in,out)))+(𝑖/2)*f(coad(dA,c),coad(dA,d),coad(dA,d_0))*trace(cof(Nc),sym(t(coad(dA,a),in,out),t(coad(dA,b),in,out),t(coad(dA,d_0),in,out)))+-1/3*chain(coad(dA,c),coad(dA,d),f(coad(dA,b),in,out),f(coad(dA,a),in,out))*idx(2,cof(Nc))+1/6*chain(coad(dA,c),coad(dA,d),f(coad(dA,a),in,out),f(coad(dA,b),in,out))*idx(2,cof(Nc))+trace(cof(Nc),sym(t(coad(dA,a),in,out),t(coad(dA,b),in,out),t(coad(dA,c),in,out),t(coad(dA,d),in,out)))");
+}
+
+/// The adjoint slot `label` in the native SU(Nc) dimension `Nc^2 - 1`.
+fn native_adjoint(label: &str) -> Atom {
+    ColorAdjoint {}.to_symbolic([
+        Atom::var(CS.nc).pow(2) - Atom::one(),
+        Atom::var(symbol!(&format!("powered_trace::{label}"))),
+    ])
+}
+
+/// The fundamental trace of the generators `T^label`, in native SU(Nc) dimensions.
+fn native_trace(labels: &[&str]) -> Atom {
+    trace!(
+        ColorFundamental {}.to_symbolic([Atom::var(CS.nc)]);
+        labels
+            .iter()
+            .map(|label| color_t!(native_adjoint(label)))
+            .collect::<Vec<_>>()
+    )
+}
+
+/// Reduce the color algebra of an uncooked expression and canonically relabel
+/// its dummies, so that equal tensors compare equal.
+fn canonical_native_color(expression: Atom) -> Atom {
+    SymbolicTensor::infer(expression)
+        .unwrap()
+        .simplify_algebra(&AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            ..Default::default()
+        })
+        .unwrap()
+        .contract(ContractSettings {
+            collect_chains: false,
+            collect_traces: false,
+            ..Default::default()
+        })
+        .unwrap()
+        .canonize()
+        .unwrap()
+        .into_expression()
+        .expand()
+}
+
+#[test]
+fn powered_generator_traces_close_each_copy_on_its_own_dummies() {
+    test_initialize();
+    for (labels, copy) in [
+        (&["a", "b", "c", "d"][..], &["e", "f", "g", "h"][..]),
+        (
+            &["a", "b", "c", "d", "e"][..],
+            &["f", "g", "h", "i", "j"][..],
+        ),
+    ] {
+        // Each copy of a squared trace decomposes on dummies of its own. An
+        // explicit second copy, closed on the first by metrics, is the same scalar.
+        let explicit = labels.iter().zip(copy).fold(
+            native_trace(labels) * native_trace(copy),
+            |product, (label, copied)| {
+                product * function!(ETS.metric, native_adjoint(label), native_adjoint(copied))
+            },
+        );
+        assert_eq!(
+            canonical_native_color(native_trace(labels).pow(2)),
+            canonical_native_color(explicit),
+            "{labels:?}"
+        );
+    }
+
+    // A closed trace is a scalar: its powers, including the reciprocal, reduce
+    // one copy without exposing its dummies to the enclosing power.
+    let closed = native_trace(&["a", "b", "a", "b"]);
+    let value = canonical_native_color(closed.clone());
+    let at_three = |expression: Atom| expression.replace(CS.nc).with(Atom::num(3));
+    for power in [
+        closed.pow(-1),
+        closed.pow(2),
+        (Atom::one() + &closed).pow(2),
+    ] {
+        let expected = power.replace(closed.to_pattern()).with(value.to_pattern());
+        assert_eq!(
+            at_three(canonical_native_color(power)),
+            at_three(expected),
+            "{closed}"
+        );
+    }
+    // An open trace has no reciprocal tensor.
+    assert!(SymbolicTensor::infer(native_trace(&["a", "b", "c", "d"]).pow(-1)).is_err());
 }
 
 // FORM's repository includes a valgrind-oriented size-5 port of color.h's

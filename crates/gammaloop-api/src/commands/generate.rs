@@ -2217,9 +2217,10 @@ mod tests {
     use gammalooprs::graph::Graph;
     use gammalooprs::initialisation::test_initialise;
     use gammalooprs::processes::{DotExportSettings, ProcessCollection};
-    use gammalooprs::utils::load_generic_model;
+    use gammalooprs::utils::{self, load_generic_model};
+    use spenso::structure::slot::DummyAind;
     use std::time::Duration;
-    use symbolica::parse;
+    use symbolica::{parse, symbol};
 
     #[test]
     fn thermal_xs_generation_is_rejected_before_changing_processes() -> Result<()> {
@@ -2896,6 +2897,50 @@ mod tests {
             parse_spec_with_model(&args, GenerationType::Amplitude, &model),
             Err(ParseError::InvalidNumeratorPrefactor(_))
         ));
+    }
+
+    #[test]
+    fn supplied_projector_transports_composite_dimension_slots() {
+        let model = utils::load_generic_model("sm");
+        let _ = symbol!("gammaloop_api::projector_scalar_weight"; Scalar);
+        let mut args = base_args("a > d d~");
+        // Composite dimensions parse as native slots: momentum, metric and
+        // `dot` tensor operands move to the UFO frame, scalar functions keep
+        // their arguments opaque, and inspecting a dummy slot does not advance
+        // the allocator.
+        args.global_prefactor_projector = Some(format!(
+            "weight(mink(dim - 2*eps,hedge(0))) * \
+                 projector_scalar_weight(mink(dim - 2*eps,hedge(0))) * \
+                 dot(Q(0,mink(dim - 2*eps,hedge(3))),Q(1,mink(dim - 2*eps,hedge(3)))) * \
+                 ϵ(0,mink(dim - 2*eps,hedge(0))) * \
+                 g(cof(Nc,hedge(1)),cof(Nc,hedge(2))) * \
+                 Q(0,mink(dim - 2*eps,gammalooprs::dummy({})))",
+            i64::MAX
+        ));
+        args.global_prefactor_num =
+            Some("MT * Q(0,mink(dim - 2*eps,7)) * Q(1,mink(dim - 2*eps,7))".into());
+        let spec = parse_spec_with_model(&args, GenerationType::Amplitude, &model).unwrap();
+        let _ = Aind::new_dummy();
+        let options = serde_json::to_value(&spec.process_definition.generation_options).unwrap();
+        assert_eq!(
+            parse!(options["numerator_prefactor"].as_str().unwrap()),
+            parse!(
+                "UFO::MT * gammalooprs::Q(0,spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,7)) * \
+                 gammalooprs::Q(1,spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,7))"
+            ),
+        );
+        assert_eq!(
+            parse!(options["projector"].as_str().unwrap()),
+            parse!(&format!(
+                "gammaloop_api::weight(spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,gammalooprs::hedge(0))) * \
+                 gammaloop_api::projector_scalar_weight(spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,gammalooprs::hedge(0))) * \
+                 spenso::dot(gammalooprs::Q(0,spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,gammalooprs::hedge(3,1))),gammalooprs::Q(1,spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,gammalooprs::hedge(3,1)))) * \
+                 gammalooprs::ϵ(0,spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,gammalooprs::hedge(0,1))) * \
+                 spenso::g(spenso::cof(spenso::Nc,gammalooprs::hedge(1,1)),spenso::cof(spenso::Nc,gammalooprs::hedge(2,1))) * \
+                 gammalooprs::Q(0,spenso::mink(gammalooprs::dim-2*gammaloop_api::eps,gammalooprs::dummy({})))",
+                i64::MAX
+            )),
+        );
     }
 
     #[test]

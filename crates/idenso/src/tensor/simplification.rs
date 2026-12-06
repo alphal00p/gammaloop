@@ -2,7 +2,7 @@
 //! Only changed regions are reconsidered. Arithmetic expansion and explicit
 //! notation undo remain separate APIs.
 
-use super::inference::TensorInferenceError;
+use super::inference::{FactorIndexKeys, TensorInferenceError};
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
 use crate::{
@@ -126,6 +126,7 @@ type CachedGraph = Result<Arc<PlanningNetwork<Atom>>, String>;
 pub(crate) struct ReductionCache {
     pub(crate) intrinsic: OnceLock<bool>,
     pub(crate) rewrite: OnceLock<bool>,
+    pub(crate) factor_keys: OnceLock<Arc<FactorIndexKeys>>,
     state: OnceLock<Box<ReductionState>>,
 }
 
