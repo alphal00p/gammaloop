@@ -399,9 +399,9 @@ pub enum GenerationError {
     )]
     LtdResidueRequiresEnergyBounds,
     #[error(
-        "LTD pole selection cannot differentiate thermal distribution factors; select poles of vacuum expressions only"
+        "raised LTD poles cannot carry zero-temperature occupations: differentiating their steps would drop the Fermi-surface delta functions"
     )]
-    LtdResidueWithThermalDistributions,
+    LtdRaisedResidueWithZeroTemperatureOccupations,
     #[error(
         "LTD with repeated propagators requires explicit numerator energy-degree bounds; use an empty list for a scalar numerator"
     )]

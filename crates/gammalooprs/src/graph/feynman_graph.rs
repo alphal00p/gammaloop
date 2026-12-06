@@ -1594,6 +1594,100 @@ mod tests {
     }
 
     #[test]
+    fn finite_temperature_occupations_differentiate_under_hyper_dual_evaluation() -> eyre::Result<()>
+    {
+        use crate::integrands::process::param_builder::ParamBuilderGraph;
+        use symbolica::{
+            domains::{dual::HyperDual, float::Complex as SymComplex, rational::Rational},
+            prelude::Dualizer,
+        };
+
+        test_initialise()?;
+        let model = load_generic_model("sm");
+        let graph: Graph = Graph::unit_numerator_fixtures(
+            r#"digraph occupation_derivatives {
+                node [num=1]; edge [num=1];
+                A -> A [id=0 particle="b"];
+                A -> A [id=1 particle="G+"];
+            }"#,
+            &model,
+        )
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1);
+            graphs.remove(0)
+        })?;
+        let energy = Atom::var(symbol!("occupation_derivative_energy"));
+        let parameter = |name: &str| {
+            Atom::from(crate::model::UFOSymbol::from(
+                model.get_parameter(name).name.as_str(),
+            ))
+        };
+        // Selected residues leave occupations to the runtime's radial
+        // hyper-dual derivative. Every explicit order must vectorize, and its
+        // Taylor coefficients must match the next explicit orders. With
+        // mu_b = 5/6 and mu_G = 1/2, the energy 3/4 lies inside the b Fermi sea.
+        let evaluator = |edge: usize, order: usize, orientation: i64| -> eyre::Result<_> {
+            let call = ThermalDistributionCall::atom(edge as i64, order as i64, 1, 1, orientation);
+            let body = graph.make_thermal_distributions_explicit(
+                &model,
+                &call,
+                MediumMode::ThermodynamicEquilibrium,
+                graph.iter_edge_ids(),
+            )?;
+            Ok(model
+                .apply_parameter_replacement_rules(&body)
+                .replace(parameter("muB"))
+                .with(Atom::num(3))
+                .replace(parameter("muQ"))
+                .with(Atom::num((1, 2)))
+                .replace(Atom::var(GS.inverse_temperature))
+                .with(Atom::num((4, 5)))
+                .replace(ose_atom_from_index(EdgeIndex(edge)))
+                .with(energy.clone())
+                .evaluator(std::slice::from_ref(&energy))
+                .build()
+                .unwrap())
+        };
+        let dualizer = Dualizer::new(
+            HyperDual::<SymComplex<Rational>>::new(
+                crate::utils::hyperdual_utils::simple_n_deriv_shape(2),
+            ),
+            vec![],
+        );
+        for (edge, orientation) in itertools::iproduct!([0, 1], [-1, 1]) {
+            let mut real = (0..=4)
+                .map(|order| {
+                    evaluator(edge, order, orientation)
+                        .map(|evaluator| evaluator.map_coeff(&|c| c.re.to_f64()))
+                })
+                .collect::<eyre::Result<Vec<_>>>()?;
+            for order in 0..=2 {
+                let mut dual = evaluator(edge, order, orientation)?
+                    .vectorize(&dualizer)
+                    .unwrap()
+                    .map_coeff(&|c| c.re.to_f64());
+                for value in [0.75, 2.5] {
+                    let mut actual = [0.; 3];
+                    dual.evaluate(&[value, 1., 0.], &mut actual);
+                    let expected = [
+                        real[order].evaluate_single(&[value]),
+                        real[order + 1].evaluate_single(&[value]),
+                        real[order + 2].evaluate_single(&[value]) / 2.,
+                    ];
+                    for (actual, expected) in actual.into_iter().zip(expected) {
+                        assert!(
+                            (actual - expected).abs() <= 1e-12 * expected.abs().max(1.),
+                            "edge {edge}, orientation {orientation}, order {order}, \
+                             energy {value}: {actual} != {expected}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn thermal_denominators_reject_poles_that_coincide_at_runtime() -> eyre::Result<()> {
         use crate::cff::surface::HybridSurfaceID;
         use crate::momentum::FourMomentum;

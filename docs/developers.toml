@@ -416,10 +416,10 @@ anchor = "    pub fn select_ltd_residue("
 # fixed, expands scalar Laurent factors and samples opaque numerator maps exactly.
 # Raised poles require bounds when numerator energies vary. This owner uses LTD
 # denominators directly; the architecture note compares complete physical residues.
-# Reviewed 2026-12-05. Selection rejects variants carrying thermal distribution
-# factors, whose derivatives along the residue direction it does not expand;
-# medium units remain admissible, as architecture-current.typ records.
-digest = "23109eb6078af1fa808eb5b65d3ee84a897b5530"
+# Reviewed 2026-12-06. Thermal weights stay unexpanded coefficient factors and
+# rely on the consumer's radial derivative of raised coefficients; raised poles
+# reject zero-temperature occupations, as architecture-current.typ records.
+digest = "eaa82bc2a6f3c7c3cf15cbd141bb1581a8cf4f78"
 
 [[section.note]]
 id = "integration-dashboard"

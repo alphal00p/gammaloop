@@ -612,10 +612,20 @@ coordinate to positive on-shell energy supplies `sigma^r` at derivative order
 CFF comparisons use complete sums with matching energy-contour prescriptions:
 a free odd tadpole is energy divergent, and symmetric CFF versus directed LTD
 already differ in vacuum. The shared generator's thermal extension does not
-change that convention. Physical-pole selection on generated LTD expressions does
-not differentiate distribution factors, so `select_ltd_residue` rejects variants
-that carry them; medium units remain admissible. Medium amplitudes disable the
-threshold and cross-section cuts that would request such a selection.
+change that convention.
+
+Physical-pole selection on generated LTD expressions, `select_ltd_residue`, keeps
+thermal weights as unexpanded factors of every Laurent coefficient, as CFF
+selection does. Those coefficients then vary along the residue direction when an
+occupation's on-shell energy moves with it. The physical residue is unchanged:
+any split into smooth coefficients over powers of the selected surface gives the
+same residue, because raised-order coefficients are differentiated afterwards
+along the radial coordinate. Finite-temperature occupations are smooth there.
+Zero-temperature occupation steps are not: differentiating them pointwise would
+drop their Fermi-surface delta functions, so raised poles that carry them are
+rejected. Medium amplitudes still disable the threshold and cross-section cuts
+that request such a selection. Thermal cross sections also need medium cut rules
+and cut weights that GammaLoop does not have.
 
 Projected local-4D UV children are generated in vacuum mode, with the parent's
 representation and numerator reconstruction. The cograph retains the requested

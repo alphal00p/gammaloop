@@ -39,6 +39,14 @@ impl<E: Clone, H: Clone> ThreeDExpression<OrientationID, E, H> {
     /// fixed, so mixed pole orders use the existing radial derivative contract.
     /// Bounds index edge-map slots first, followed by loop-map slots; `None`
     /// means unknown, whereas `Some(&[])` certifies energy independence.
+    ///
+    /// Thermal weights stay unexpanded factors of every coefficient, so
+    /// coefficients that carry occupations are not constant along the
+    /// residue direction. The physical residue is unchanged, because the
+    /// consumer differentiates raised-order coefficients along its own radial
+    /// coordinate and finite-temperature occupations are smooth there.
+    /// Zero-temperature occupation steps would lose their Fermi-surface
+    /// delta functions in that derivative, so raised poles reject them.
     pub fn select_ltd_residue(
         &self,
         surface_expressions: &BTreeMap<HybridSurfaceID, LinearEnergyExpr>,
@@ -53,20 +61,6 @@ impl<E: Clone, H: Clone> ThreeDExpression<OrientationID, E, H> {
                 "residual four-dimensional denominators must be resolved before pole selection"
                     .to_owned(),
             ));
-        }
-        // Distribution factors depend on on-shell energies that the residue
-        // direction can move, and their derivatives are not expanded here.
-        // Medium units carry no factors and remain admissible.
-        if self
-            .orientations
-            .iter()
-            .flat_map(|orientation| &orientation.variants)
-            .any(|variant| {
-                !variant.thermal_weight.distributions.is_empty()
-                    || !variant.thermal_weight.numerators.is_empty()
-            })
-        {
-            return Err(GenerationError::LtdResidueWithThermalDistributions);
         }
         let selected_surface = selected_surface.clone().canonical();
         let axes = std::iter::once(&selected_surface)
@@ -243,6 +237,16 @@ impl<E: Clone, H: Clone> ThreeDExpression<OrientationID, E, H> {
                         continue;
                     }
                     let pole_order = pole_order as usize;
+                    let thermal_weight = &variant.thermal_weight;
+                    if pole_order > 1
+                        && thermal_weight.medium_mode == MediumMode::ZeroTemperatureEquilibrium
+                        && !(thermal_weight.distributions.is_empty()
+                            && thermal_weight.numerators.is_empty())
+                    {
+                        return Err(
+                            GenerationError::LtdRaisedResidueWithZeroTemperatureOccupations,
+                        );
+                    }
                     if pole_order > 1
                         && energy_degree_bounds.is_none()
                         && numerator_slopes.iter().any(|slope| !slope.is_zero())
@@ -559,29 +563,50 @@ mod tests {
                     .collect()]),
             }],
         });
-        // A medium unit is admissible, while a distribution factor would need
-        // derivatives along the selected residue direction.
-        let mut thermal = source.clone();
-        thermal.orientations[OrientationID(0)].variants[0]
-            .thermal_weight
-            .medium_mode = MediumMode::ThermodynamicEquilibrium;
-        assert!(
-            thermal
-                .select_ltd_residue(&table, &a, std::slice::from_ref(&b), None)
-                .is_ok()
-        );
-        thermal.orientations[OrientationID(0)].variants[0]
-            .thermal_weight
-            .distributions
-            .push(ThermalDistributionFactor {
+        // Occupations ride along unexpanded on the simple pole in `a` and on
+        // the double pole in `b` that it leaves behind. Only zero-temperature
+        // steps are rejected at the double pole.
+        for medium_mode in [
+            MediumMode::ThermodynamicEquilibrium,
+            MediumMode::ZeroTemperatureEquilibrium,
+        ] {
+            let mut thermal = source.clone();
+            let weight = &mut thermal.orientations[OrientationID(0)].variants[0].thermal_weight;
+            weight.medium_mode = medium_mode;
+            weight.distributions.push(ThermalDistributionFactor {
                 edge_id: EdgeIndex(0),
                 sign: 1,
                 derivative_order: 0,
             });
-        assert!(matches!(
-            thermal.select_ltd_residue(&table, &a, std::slice::from_ref(&b), None),
-            Err(GenerationError::LtdResidueWithThermalDistributions)
-        ));
+            let weight = weight.clone();
+            let first = thermal
+                .select_ltd_residue(&table, &a, std::slice::from_ref(&b), None)
+                .unwrap()
+                .remove(0);
+            let table = first
+                .surfaces
+                .linear_surface_cache
+                .iter_enumerated()
+                .map(|(id, surface)| (HybridSurfaceID::Linear(id), surface.expression.clone()))
+                .collect();
+            let second = first.select_ltd_residue(&table, &b, std::slice::from_ref(&a), Some(&[]));
+            if medium_mode.is_finite_temperature() {
+                let second = second.unwrap();
+                assert_eq!(second.len(), 2);
+                assert!(
+                    std::iter::once(&first)
+                        .chain(&second)
+                        .flat_map(|expression| &expression.orientations)
+                        .flat_map(|orientation| &orientation.variants)
+                        .all(|variant| variant.thermal_weight == weight)
+                );
+            } else {
+                assert!(matches!(
+                    second,
+                    Err(GenerationError::LtdRaisedResidueWithZeroTemperatureOccupations)
+                ));
+            }
+        }
         let first = source
             .select_ltd_residue(&table, &a, std::slice::from_ref(&b), None)
             .unwrap()
