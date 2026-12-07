@@ -539,7 +539,8 @@ in {
       value = {
         package = "packages.${system}.nix-ci-check-${name}";
         inherit system;
-        in-repo = true;
+        in-repo = false;
+        skip-if-already-passed = true;
         # Keep the legacy repository key available to branches on older Symbolica.
         secrets = ["SYMBOLICA_LICENSE_SIGNED"];
       };

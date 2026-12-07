@@ -180,123 +180,138 @@
   ];
   test = {
     alphal00p-docs = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-alphal00p-docs";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-doctest = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-doctest";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-browser = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-browser";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-clinnet = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-clinnet";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-core = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-core";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-docs = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-docs";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-feynkit = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-feynkit";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-integration-1 = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-1";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-integration-2 = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-2";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-integration-3 = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-3";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-integration-4 = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-4";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-linnet = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-linnet";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-python-api = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-python-api";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-spenso = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-spenso";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
     gammaloop-nextest-vakint = {
-      in-repo = true;
+      in-repo = false;
       package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-vakint";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];
+      skip-if-already-passed = true;
       system = "x86_64-linux";
     };
   };
