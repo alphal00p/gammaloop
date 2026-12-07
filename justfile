@@ -184,6 +184,10 @@ docs-svg-assets-check:
     trap 'rm -rf -- "$output"' EXIT
     bash scripts/render-docs-svg-assets.sh "$output" --check
 
+# Compile the Kurvst and Linnest examples and manuals with the packaged plugins.
+docs-typst-examples-check:
+    bash scripts/check-docs-typst-examples.sh
+
 # Build one product documentation site, or all registered sites.
 docs-site PRODUCT="all" CHANNEL="latest" SNAPSHOT_TAG="" OUTPUT="target/alphal00p-docs":
     #!/usr/bin/env bash
@@ -271,6 +275,7 @@ docs-check:
     cargo test --locked -p alphal00p-docs-examples
     cargo run --locked -p alphal00p-docs-builder -- check
     just docs-svg-assets-check
+    just docs-typst-examples-check
     just docs-linnet-graph-check
 
 # Render the front-page tour to target/showcase/ (needs Node, Playwright's Chromium, and ffmpeg).

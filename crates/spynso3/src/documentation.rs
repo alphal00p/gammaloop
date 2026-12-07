@@ -12,7 +12,9 @@ Returns
 tuple of Slot or Representation
     Indexed or unresolved axes, respectively. Component coordinates and methods
     taking axis positions use this order. It follows construction and explicit
-    permute_axes() calls; structure.axes instead gives the canonical signature.
+    permute_axes() calls. Named sums use the canonical order of structure.axes,
+    which depends on the session's symbol registration order. Use permute_axes()
+    to select a fixed component order.
 
 Examples
 --------

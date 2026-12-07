@@ -80,6 +80,9 @@ pub(crate) fn themed_svg(svg: String) -> String {
             ));
         }
     }
+    if svg.contains("class=\"linnet-math-label\"") {
+        styles.push_str(".feynkit-diagram-svg .linnet-math-label{color:var(--feynkit-ink)}");
+    }
     // Explicit notebook themes override the browser preference for saved SVGs.
     // The interactive renderer mirrors an accessible iframe parent's theme onto
     // the SVG itself, so the same palette also applies inside notebook frames.

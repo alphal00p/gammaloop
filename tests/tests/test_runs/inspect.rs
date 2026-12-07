@@ -2998,3 +2998,76 @@ fn dgse_imported_spinors_reproduce_reference_value() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn scalar_box_thresholds_are_independent_of_external_edge_ids() -> Result<()> {
+    let state_path = get_tests_workspace_path().join("scalar_box_threshold_external_order");
+    let mut cli = get_test_cli(None, state_path, None, true)?;
+    run_commands(
+        &mut cli,
+        &[
+            "import model scalars-default.json",
+            "set global kv global.generation.evaluator.compile=false global.generation.threshold_subtraction.enable_thresholds=true global.generation.threshold_subtraction.check_esurface_at_generation=false",
+            r#"set default-runtime string '
+[kinematics]
+e_cm = 4.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, -1.0], [2.0, 1.2, 0.5, 0.3], "dependent"]
+helicities = [0, 0, 0, 0]
+[subtraction]
+disable_threshold_subtraction = false
+[sampling]
+graphs = "monte_carlo"
+orientations = "summed"
+lmb_multichanneling = false
+'"#,
+        ],
+    )?;
+    // Keep the internal loop basis fixed so the inspect point denotes the same momentum.
+    let mut inspect = |process: &str, [a, b, c, d]: [u8; 4]| -> Result<Complex<f64>> {
+        let path = cli.cli_settings.state.folder.join(format!("{process}.dot"));
+        fs::write(
+            &path,
+            format!(
+                r#"digraph scalar_box {{
+                    num=1; overall_factor=1; node [num=1]; ext [style=invis];
+                    ext -> A:1 [particle="scalar_0" id={a}];
+                    ext -> B:2 [particle="scalar_0" id={b}];
+                    C:3 -> ext [particle="scalar_0" id={c}];
+                    D:0 -> ext [particle="scalar_0" id={d}];
+                    A -> B [particle="scalar_1" id=4 lmb_id=0];
+                    B -> C [particle="scalar_1" id=5];
+                    C -> D [particle="scalar_1" id=6];
+                    D -> A [particle="scalar_1" id=7];
+                }}"#
+            ),
+        )?;
+        cli.run_command(&format!(
+            r#"import graphs "{}" -p {process}"#,
+            path.display()
+        ))?;
+        cli.run_command(&format!("generate existing -p {process}"))?;
+        let (_, value) = Inspect {
+            process: Some(ProcessRef::Unqualified(process.to_owned())),
+            point: vec![0.0623, 0.0341, -0.0862],
+            momentum_space: true,
+            graph_id: Some(0),
+            ..Default::default()
+        }
+        .run(&mut cli)?;
+        Ok(value)
+    };
+    let compact = inspect("compact", [0, 1, 2, 3])?;
+    let control = inspect("port_order", [1, 2, 3, 0])?;
+    // At this point the box generated without threshold counterterms is -0.00017762245i.
+    assert_complex_approx_eq(
+        control,
+        Complex::new(0.0, 0.006622086709323197),
+        "port-ordered scalar box above threshold",
+    );
+    assert_complex_approx_eq(compact, control, "scalar box above threshold");
+    clean_test(&cli.cli_settings.state.folder);
+    Ok(())
+}

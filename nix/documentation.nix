@@ -309,6 +309,28 @@ let
     "tests/resources/graphs/uv_tests/epem_a_bbx.dot"
   ];
 
+  docsTypstExamples = pkgs.runCommand "alphal00p-docs-typst-examples" {
+    nativeBuildInputs = [ docsTypst ];
+    TYPST_FONT_PATHS = docsFontPath;
+    TYPST_PACKAGE_CACHE_PATH = "${docsTypst}/lib/typst/packages";
+    src = lib.fileset.toSource {
+      root = workspaceRoot;
+      fileset = lib.fileset.unions [
+        (workspaceRoot + "/scripts/check-docs-typst-examples.sh")
+        (lib.fileset.fileFilter (file: file.hasExt "typ") (workspaceRoot + "/crates/kurvst/typst"))
+        (lib.fileset.fileFilter (file: file.hasExt "typ") (workspaceRoot + "/crates/linnest/typst"))
+      ];
+    };
+  } ''
+    cp -R "$src"/. .
+    chmod -R u+w crates
+    plugin=${self.packages.${pkgs.stdenv.hostPlatform.system}.linnest-wasm}
+    cp "$plugin/linnest.wasm" "$plugin/ec-layout.wasm" crates/linnest/typst/
+    cp "$plugin/kurvst.wasm" crates/kurvst/typst/
+    bash scripts/check-docs-typst-examples.sh
+    touch "$out"
+  '';
+
   docsSvgAssets = pkgs.runCommand "alphal00p-docs-svg-assets" {
     nativeBuildInputs = [ docsTypst ];
     TYPST_FONT_PATHS = docsFontPath;
@@ -869,6 +891,7 @@ let
       pkgs.python313
     ];
     buildPhaseCargoCommand = ''
+      test -f ${docsTypstExamples}
       docs_first="$TMPDIR/alphal00p-docs-first"
       docs_snapshot="$TMPDIR/alphal00p-docs-snapshot"
       GITHUB_REF_NAME=main ALPHAL00P_DOCS_CHANNEL=latest ALPHAL00P_DOCS_SNAPSHOT_TAG="" \
@@ -1097,6 +1120,7 @@ in
 {
   inherit
     docsSvgAssets
+    docsTypstExamples
     docsTypst
     docsFontPath
     linnetPython

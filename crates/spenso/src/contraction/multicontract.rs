@@ -34,6 +34,11 @@ use super::{ContractableWith, ContractionError, MultiContract, MultiContractInte
 /// right-hand matched axes with the left-hand order, which permuted left
 /// fibers must apply inversely. The two coincide only for involutions, so a
 /// direct use is wrong once three or more matched axes form a longer cycle.
+/// For canonical structures with one dualizable representation, this happens
+/// exactly when the left operand's matched base and dual counts are both
+/// nonzero and unequal (e.g. two base and one dual, but not two of each).
+/// Canonically ordered self-dual slots require no reordering. In noncanonical
+/// structures, even self-dual slots can form longer cycles.
 pub(crate) fn matched_left_fibers<I: TensorStructure>(
     left: &I,
     right: &I,

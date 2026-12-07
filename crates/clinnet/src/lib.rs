@@ -317,6 +317,7 @@ impl TypstRenderer {
             .arg(prepared.root());
         self.run_typst(
             &mut command,
+            output,
             &format!("rendering {}", output.display()),
             Some(RenderContext {
                 input: &prepared.dot_path,
@@ -458,6 +459,7 @@ impl TypstRenderer {
             .arg(root);
         self.run_typst(
             &mut command,
+            output,
             &format!("compiling template {}", output.display()),
             None,
         )
@@ -666,9 +668,16 @@ impl TypstRenderer {
     fn run_typst(
         &self,
         command: &mut Command,
+        output_path: &Path,
         description: &str,
         context: Option<RenderContext<'_>>,
     ) -> Result<()> {
+        if output_path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+        {
+            command.args(["--input", "linnest-identity-targets=true"]);
+        }
         let output = command
             .output()
             .with_context(|| format!("failed to run typst while {description}"))?;
@@ -845,7 +854,7 @@ mod tests {
         fs::write(
             &executable,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo 'typst 0.15.0'\nelse\n  [ \"$1\" = \"compile\" ] || exit 2\n  for arg in \"$@\"; do\n    [ \"$arg\" = \"--input\" ] && exit 3\n  done\n  cp \"$2\" '{}'\n  printf '<svg>rendered</svg>' > \"$3\"\nfi\n",
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo 'typst 0.15.0'\nelse\n  [ \"$1\" = \"compile\" ] || exit 2\n  [ \"$#\" = 7 ] && [ \"$6\" = \"--input\" ] && [ \"$7\" = \"linnest-identity-targets=true\" ] || exit 3\n  cp \"$2\" '{}'\n  printf '<svg>rendered</svg>' > \"$3\"\nfi\n",
                 captured.display()
             ),
         )
@@ -1099,6 +1108,9 @@ mod tests {
             .to_svg(&TypstRenderRequest::new(dot, config))
             .unwrap();
         assert!(svg.contains("<svg"));
+        for kind in ["node", "edge", "halfedge"] {
+            assert!(svg.contains(&format!("#linnet-{kind}-")));
+        }
 
         let templates = base.join(DEFAULT_TEMPLATE_SUBDIR);
         let assertions = templates.join("generic-assertions.typ");

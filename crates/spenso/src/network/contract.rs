@@ -3005,8 +3005,19 @@ where
         Aind: AbsInd,
     {
         let mut product = ProductContraction::from_operation(graph, operation)?;
-        product.contract_one_by_degree_in_place::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            executor, graph, lib, ignored,
-        )
+        let paired = product
+            .contract_one_by_degree_in_place::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
+                executor, graph, lib, ignored,
+            )?;
+        if paired && product.operands.len() > 1 {
+            return Ok(true);
+        }
+        // Preserve single-pair steps while operands remain. Once no pair is
+        // available, finish the residual unary or scalar product.
+        product
+            .contract_scalars_in_place::<LT, T, L, Sc, FK, Store>(
+                executor, graph, operation, lib, ignored,
+            )
+            .map(|progress| paired || progress.made_progress())
     }
 }

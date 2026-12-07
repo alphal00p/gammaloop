@@ -1315,9 +1315,6 @@ impl<'a> Render<'a> {
             return None;
         };
         let mut body = self.factors(factors)?;
-        if self.settings.parens {
-            body = Self::fence(body, "[", "]");
-        }
         let mut columns = Vec::new();
         let mut labels = [None, None];
         let open = self.open_columns(&[*start, *end])?;
@@ -1343,7 +1340,13 @@ impl<'a> Render<'a> {
                 labels[position] = Some(self.visual(endpoint, &self.child_state())?);
             }
         }
-        body = self.attachment(body, &columns);
+        // Only compact vector endpoints supply both a label and a port column.
+        if !(labels.iter().all(Option::is_some) && columns.len() == 2) {
+            if self.settings.parens {
+                body = Self::fence(body, "[", "]");
+            }
+            body = self.attachment(body, &columns);
+        }
         body = Self::ports(body, labels[0].as_slice(), labels[1].as_slice());
         Some(if state.in_exp_base { group(body) } else { body })
     }
@@ -2316,6 +2319,16 @@ mod tests {
             !html.contains("<mi>in</mi>") && !html.contains("<mi>out</mi>"),
             "{html}"
         );
+        let left = function!(vector_symbol!("scoped_mathml::bra"), mink!(4));
+        let right = function!(vector_symbol!("scoped_mathml::ket"), mink!(4));
+        let saturated = function!(SPENSO_TAG.chain, &left, &right, &factor, &reversed);
+        let html = scoped(&saturated, &options);
+        for marker in ["<mo>⟨</mo>", "<mo>⟩</mo>", "<mi>mu</mi>", "<mi>nu</mi>"] {
+            assert!(html.contains(marker), "{html}");
+        }
+        for marker in ["<mo>[</mo>", "<mo>]</mo>", "■", "●"] {
+            assert!(!html.contains(marker), "{html}");
+        }
         let trace = function!(
             SPENSO_TAG.trace,
             mink!(4),

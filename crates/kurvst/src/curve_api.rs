@@ -2015,26 +2015,30 @@ impl PathTrimmer {
         }
     }
 
+    fn measure(&self, accuracy: f64) -> (Vec<f64>, f64) {
+        let lengths: Vec<_> = self
+            .segments
+            .iter()
+            .map(|segment| segment.arclen(accuracy))
+            .collect();
+        let total = lengths.iter().sum();
+        (lengths, total)
+    }
+
     pub fn trim(&self, start_outset: f64, end_outset: f64) -> Result<Vec<PathSeg>, String> {
         if start_outset == 0.0 && end_outset == 0.0 {
             return Ok(self.segments.clone());
         }
-        let (lengths, length) = self.lengths.get_or_init(|| {
-            let lengths: Vec<_> = self
-                .segments
-                .iter()
-                .map(|segment| segment.arclen(self.accuracy))
-                .collect();
-            let length = lengths.iter().sum();
-            (lengths, length)
-        });
+        let (lengths, length) = self.lengths.get_or_init(|| self.measure(self.accuracy));
         let length = *length;
         if length <= f64::EPSILON {
             return Ok(self.segments.clone());
         }
-        let (start_outset, end_outset) = fit_outsets_to_length(start_outset, end_outset, length);
-        let visible_start = start_outset;
-        let visible_end = length - end_outset;
+        let window_bounds = |length| {
+            let (start, end) = fit_outsets_to_length(start_outset, end_outset, length);
+            (start, length - end)
+        };
+        let (visible_start, visible_end) = window_bounds(length);
         if visible_end <= visible_start {
             return Err("path trim distances leave no visible path".to_string());
         }
@@ -2044,13 +2048,25 @@ impl PathTrimmer {
         // ends to one curve parameter. Resolve such windows at their own width
         // only when nothing survives, so every path that trims at the path
         // accuracy keeps exactly its previous output.
-        let trimmed = if trimmed.is_empty() {
-            self.window(lengths, visible_start, visible_end, |width| {
-                self.accuracy.min(width / 4.0)
-            })
-        } else {
-            trimmed
-        };
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+        let trimmed = self.window(lengths, visible_start, visible_end, |width| {
+            self.accuracy.min(width / 4.0)
+        });
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+        // Coarse segment lengths can place both boundaries past the end of
+        // the finely measured curve. Refit the original outsets using the
+        // same accuracy for the lengths and their inverses. Divide the error
+        // budget across segments so it stays below the shortest fitted window.
+        let accuracy = self
+            .accuracy
+            .min(length * MIN_VISIBLE_FRACTION / (4.0 * self.segments.len() as f64));
+        let (lengths, length) = self.measure(accuracy);
+        let (start, end) = window_bounds(length);
+        let trimmed = self.window(&lengths, start, end, |_| accuracy);
         if trimmed.is_empty() {
             return Err("path trimming produced no visible path".to_string());
         }
@@ -2101,9 +2117,11 @@ impl PathTrimmer {
     }
 }
 
+const MIN_VISIBLE_FRACTION: f64 = 1e-9;
+
 fn fit_outsets_to_length(start_outset: f64, end_outset: f64, length: f64) -> (f64, f64) {
     let total = start_outset + end_outset;
-    let max_total = length * (1.0 - 1e-9);
+    let max_total = length * (1.0 - MIN_VISIBLE_FRACTION);
     if total > max_total && total > 0.0 {
         let scale = max_total / total;
         (start_outset * scale, end_outset * scale)
@@ -2897,6 +2915,19 @@ mod tests {
         curved.curve_to((a, b), (3.0 - b, a), (3.0, 0.0));
         let trimmed = PathTrimmer::new(curved.segments(), 1e-3).trim(20.0, 30.0);
         assert!(trimmed.is_ok_and(|segments| !segments.is_empty()));
+    }
+
+    #[test]
+    fn short_trim_refits_outsets_when_the_coarse_length_overshoots() {
+        let mut path = BezPath::new();
+        path.move_to((0.0, 0.0));
+        path.curve_to((-0.001, 0.0), (0.0, 0.0), (0.001, 0.0));
+        let trimmer = PathTrimmer::new(path.segments(), 1e-3);
+        let trimmed = trimmer.trim(0.001832, 0.000002).unwrap();
+        let kept: f64 = trimmed.iter().map(|s| s.arclen(1e-15)).sum();
+        let fine_length: f64 = path.segments().map(|s| s.arclen(1e-15)).sum();
+        let expected = fine_length * MIN_VISIBLE_FRACTION;
+        assert!((kept - expected).abs() < expected / 4.0, "kept {kept}");
     }
 
     #[test]

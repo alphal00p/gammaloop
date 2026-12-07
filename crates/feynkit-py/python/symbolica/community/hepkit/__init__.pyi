@@ -9726,7 +9726,8 @@ class Process:
         symmetrize_left_right : bool, optional
             Identify cross-section graphs related by exchanging amplitude sides.
         symmetrize_external_fermions : bool, optional
-            Include amplitude fermions in enabled external-state symmetry classes.
+            Include amplitude fermions and ghosts (anticommuting legs) in enabled
+            external-state symmetry classes.
         threads : int or None, optional
             Number of worker threads; None uses the generator default.
         max_vertices : int or None, optional
@@ -9844,7 +9845,8 @@ class Process:
         symmetrize_left_right : bool, optional
             Identify cross-section graphs related by exchanging amplitude sides.
         symmetrize_external_fermions : bool, optional
-            Include amplitude fermions in enabled external-state symmetry classes.
+            Include amplitude fermions and ghosts (anticommuting legs) in enabled
+            external-state symmetry classes.
         threads : int or None, optional
             Number of worker threads; None uses the generator default.
         max_vertices : int or None, optional
@@ -9963,7 +9965,8 @@ class Process:
         symmetrize_left_right : bool, optional
             Identify cross-section graphs related by exchanging amplitude sides.
         symmetrize_external_fermions : bool, optional
-            Include amplitude fermions in enabled external-state symmetry classes.
+            Include amplitude fermions and ghosts (anticommuting legs) in enabled
+            external-state symmetry classes.
         threads : int or None, optional
             Number of worker threads; None uses the generator default.
         max_vertices : int or None, optional

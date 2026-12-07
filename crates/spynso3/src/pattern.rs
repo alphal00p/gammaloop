@@ -12,6 +12,7 @@ use idenso::{
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
+    types::PyString,
 };
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::{PyStubType, TypeInfo, derive::*};
@@ -398,8 +399,10 @@ impl PortPattern {
     /// rep : Representation
     ///     Representation, including its dimension and duality. Its dimension
     ///     may be a wildcard symbol.
-    /// index : scalar expression, optional
+    /// index : str or scalar expression, optional
     ///     Exact index or wildcard. Omit it to match representation-only syntax.
+    ///     A string uses the same namespace as S(label). To share a string label
+    ///     with Representation(label), use a qualified name such as "axes::mu".
     ///
     /// Returns
     /// -------
@@ -417,9 +420,28 @@ impl PortPattern {
     fn exact(
         py: Python<'_>,
         rep: &SpensoRepresentation,
-        index: Option<ConvertibleToExpression>,
+        #[gen_stub(override_type(type_repr = "typing.Optional[_ScalarInput]", imports = ("typing",)))]
+        index: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Py<Self>> {
-        let index = index.map(|value| value.to_expression().expr);
+        let index = index
+            .map(|value| {
+                if let Ok(label) = value.cast::<PyString>() {
+                    if label == ";" {
+                        return Err(PyValueError::new_err("separator cannot be an index"));
+                    }
+                    Ok(py
+                        .get_type::<PythonExpression>()
+                        .call_method1("symbol", (label,))?
+                        .extract::<PythonExpression>()?
+                        .expr)
+                } else {
+                    Ok(value
+                        .extract::<ConvertibleToExpression>()?
+                        .to_expression()
+                        .expr)
+                }
+            })
+            .transpose()?;
         Self::from_atom(py, rep.representation.to_symbolic(index))
     }
 
@@ -1540,6 +1562,16 @@ mod tests {
                 },
             )?;
             let port_type = py.get_type::<PortPattern>();
+            let globals = PyDict::new(py);
+            globals.set_item("rep", &representation)?;
+            globals.set_item("PortPattern", &port_type)?;
+            globals.set_item("S", py.get_type::<PythonExpression>().getattr("symbol")?)?;
+            py.run(c"
+for namespace in ('python', 'pattern_index_namespace'):
+    SYMBOLICA_NAMESPACE = namespace
+    assert PortPattern.exact(rep, 'mu') == PortPattern.exact(rep, S('mu'))
+    assert PortPattern.exact(rep, 'qualified::mu') == rep('qualified::mu').to_expression()
+", Some(&globals), None)?;
             let exact = port_type.call_method1("exact", (representation, index.clone()))?;
             let any = port_type.call_method1(
                 "any",

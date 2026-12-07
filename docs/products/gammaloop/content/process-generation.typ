@@ -54,6 +54,10 @@ the flags supported by your installed version.
 Amplitudes can also be generated in an equilibrium medium; see
 #link("guides/thermal-and-dense-media/")[thermal and dense media].
 
+Diagram generation uses one worker by default. To use eight workers, run
+`set global kv global.n_cores.feyngen=8` before `generate amp` or `generate xs`.
+A positive worker count takes precedence over `RAYON_NUM_THREADS`.
+
 == Process specification grammar
 
 Process specifications accept `to` or `>` between space-separated initial and final states.

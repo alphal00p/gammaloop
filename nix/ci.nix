@@ -336,9 +336,11 @@
       "packages.${system}.workspaceBuildArtifacts" = ["packages.${system}.cargoArtifacts"];
       "checks.${system}.gammaloop-nextest-binaries" = nextestBinaryChecks;
       "packages.${system}.linnest-wasm" = ["packages.${system}.linnestWasmCargoArtifacts"];
+      "packages.${system}.alphal00p-docs-typst-examples" = ["packages.${system}.linnest-wasm"];
       "checks.${system}.linnest-wasm" = ["packages.${system}.linnest-wasm"];
       "packages.${system}.gammaloop-llvm-coverage" = ["packages.${system}.gammaloop"];
       "packages.${system}.nix-ci-check-alphal00p-docs" = [
+        "packages.${system}.alphal00p-docs-typst-examples"
         "packages.${system}.gammaloop-render-data"
         "packages.${system}.notebook-host-wheel"
       ] ++ (if useStaticCargoDyndrv then [

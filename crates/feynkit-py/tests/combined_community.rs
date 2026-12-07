@@ -28,6 +28,24 @@ const MODEL_JSON: &str = include_str!("fixtures/scalars_2p_3p.json");
 const SPENSO_WRAPPER: &str = "from ..tensor_native import *\n\ninitialize_module()\n";
 
 #[test]
+fn external_binding_records_feynkit_citations() {
+    FeynkitModule::record_usage();
+    assert!(
+        FeynkitModule::get_citations()
+            .iter()
+            .any(|citation| citation.id == "https://github.com/alphal00p/gammaloop#feynkit")
+    );
+
+    FeynkitModule::record_tensor_usage();
+    assert!(
+        FeynkitModule::get_citations()
+            .iter()
+            .any(|citation| citation.id == "arXiv:0903.5143")
+    );
+    assert!(!SpensoModule::get_citations().is_empty());
+}
+
+#[test]
 fn squared_amplitude_tensor_pager() {
     Python::initialize();
     Python::attach(|py| -> PyResult<()> {
@@ -203,8 +221,12 @@ for owner in (network, diagram):
     request = view.measurement_request()
     assert request["labels"]
     snapshot = external_metrics_snapshot(view)
-    assert "<math" in snapshot.to_svg()
-    assert view.measured().to_svg() == snapshot.to_svg()
+    svg = snapshot.to_svg()
+    assert "<math" in svg
+    assert view.measured().to_svg() == svg
+    if owner is diagram:
+        assert 'class="linnet-math-label"' in svg
+        assert ".linnet-math-label{color:var(--feynkit-ink)}" in svg
 assert "typst" not in sys.modules
 "#,
             Some(&locals),

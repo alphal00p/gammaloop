@@ -138,9 +138,23 @@ pub(crate) enum ReferencePageCache<'a> {
     Reuse(&'a Path),
 }
 
+enum CatalogExporter<'a> {
+    Prebuilt(&'a Path),
+    Private(TempPath),
+}
+
+impl AsRef<Path> for CatalogExporter<'_> {
+    fn as_ref(&self) -> &Path {
+        match self {
+            Self::Prebuilt(path) => path,
+            Self::Private(path) => path.as_ref(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ComponentCatalogSource<'a> {
-    Generate(&'a Path),
+    Generate { root: &'a Path, exporter: &'a Path },
     Reuse(&'a Path),
 }
 
@@ -787,9 +801,10 @@ impl SiteBuilder {
         let catalogs = TempDirBuilder::new()
             .prefix("alphal00p-catalog-check-")
             .tempdir_in(target)?;
-        for warning in
-            self.check_with_catalogs(ComponentCatalogSource::Generate(catalogs.path()))?
-        {
+        for warning in self.check_with_catalogs(ComponentCatalogSource::Generate {
+            root: catalogs.path(),
+            exporter: self.catalog_exporter()?.as_ref(),
+        })? {
             eprintln!("warning: {warning}");
         }
         Ok(())
@@ -1956,15 +1971,17 @@ impl SiteBuilder {
             .tempdir_in(target)?;
         let component_catalogs = match catalog_cache {
             ComponentCatalogCache::Temporary => {
-                self.check_with_catalogs(ComponentCatalogSource::Generate(
-                    generated_catalogs.path(),
-                ))?;
+                self.check_with_catalogs(ComponentCatalogSource::Generate {
+                    root: generated_catalogs.path(),
+                    exporter: self.catalog_exporter()?.as_ref(),
+                })?;
                 generated_catalogs.path()
             }
             ComponentCatalogCache::Refresh(cache) => {
-                self.check_with_catalogs(ComponentCatalogSource::Generate(
-                    generated_catalogs.path(),
-                ))?;
+                self.check_with_catalogs(ComponentCatalogSource::Generate {
+                    root: generated_catalogs.path(),
+                    exporter: self.catalog_exporter()?.as_ref(),
+                })?;
                 replace_cached_tree(generated_catalogs.path(), cache)?;
                 cache
             }
@@ -2767,7 +2784,10 @@ impl SiteBuilder {
             product,
             language,
             component,
-            ComponentCatalogSource::Generate(temporary.path()),
+            ComponentCatalogSource::Generate {
+                root: temporary.path(),
+                exporter: self.catalog_exporter()?.as_ref(),
+            },
         )
     }
 
@@ -2779,14 +2799,16 @@ impl SiteBuilder {
         catalogs: ComponentCatalogSource<'_>,
     ) -> Result<DocCatalog> {
         let root = match catalogs {
-            ComponentCatalogSource::Generate(root) | ComponentCatalogSource::Reuse(root) => root,
+            ComponentCatalogSource::Generate { root, .. } | ComponentCatalogSource::Reuse(root) => {
+                root
+            }
         };
         let output = root
             .join(&product.id)
             .join(format!("{}.json", component.id));
-        if matches!(catalogs, ComponentCatalogSource::Generate(_)) {
+        if let ComponentCatalogSource::Generate { exporter, .. } = catalogs {
             fs::create_dir_all(output.parent().context("catalog has no parent")?)?;
-            self.export_component_catalog(product, language, component, &output)?;
+            self.export_component_catalog(exporter, product, language, component, &output)?;
         }
         serde_json::from_slice(&fs::read(&output)?)
             .wrap_err_with(|| format!("failed to merge isolated catalog {}", component.id))
@@ -2794,6 +2816,7 @@ impl SiteBuilder {
 
     fn export_component_catalog(
         &self,
+        exporter: &Path,
         product: &ProductConfig,
         language: ApiLanguage,
         component: &ComponentConfig,
@@ -2805,14 +2828,6 @@ impl SiteBuilder {
             _ => {
                 bail!("unsupported component catalog language {language:?}");
             }
-        };
-        // A Cargo-built exporter needs a private copy because Cargo can replace it.
-        let private_exporter;
-        let exporter = if let Some(prebuilt) = self.prebuilt_catalog_exporter.as_deref() {
-            prebuilt
-        } else {
-            private_exporter = self.catalog_exporter()?;
-            private_exporter.as_ref()
         };
         let mut command = Command::new(exporter);
         command.current_dir(&self.root).args([
@@ -2863,7 +2878,7 @@ impl SiteBuilder {
         Ok(())
     }
 
-    /// Builds the isolated catalog exporter and returns a private copy of it.
+    /// Borrows the prebuilt exporter or builds a private copy for this catalog pass.
     ///
     /// Cargo refreshes the exporter in the shared target directory on every
     /// build, even when it is up to date, so concurrent runs (parallel tests or
@@ -2871,7 +2886,11 @@ impl SiteBuilder {
     /// happen under an exclusive lock on the target directory; the caller
     /// executes the copy after the lock is released. The copy is removed when
     /// the returned path drops.
-    fn catalog_exporter(&self) -> Result<TempPath> {
+    fn catalog_exporter(&self) -> Result<CatalogExporter<'_>> {
+        if let Some(path) = self.prebuilt_catalog_exporter.as_deref() {
+            return Ok(CatalogExporter::Prebuilt(path));
+        }
+
         let target = env::var_os("CARGO_TARGET_DIR").map_or_else(
             || self.root.join("target"),
             |directory| self.root.join(directory),
@@ -2930,7 +2949,7 @@ impl SiteBuilder {
             format!("failed to copy catalog exporter {}", executable.display())
         })?;
         drop(lock);
-        Ok(copy)
+        Ok(CatalogExporter::Private(copy))
     }
 
     /// Runs a freshly written private executable.
@@ -3007,7 +3026,7 @@ impl SiteBuilder {
             let page_title = typst_string(&format!("{} · {}", product.title, page.title));
             page_imports.push_str(&format!("#import \"/{page_source}\" as chapter{index}\n"));
             page_documents.push_str(&format!(
-                "#document(\"{}index.html\", title: [{page_title}])[#chapter{index}.{}]\n",
+                "#document(\"{}index.html\", format: \"html\", title: [{page_title}])[#chapter{index}.{}]\n",
                 page.route, page.symbol
             ));
         }
@@ -4650,7 +4669,7 @@ impl SiteBuilder {
         let mut documents = String::new();
         for (index, note) in notes.iter().enumerate() {
             documents.push_str(&format!(
-                "#document(\"note-{index}.html\", title: [#raw(\"{}\")])[#include \"/{}\"]\n",
+                "#document(\"note-{index}.html\", format: \"html\", title: [#raw(\"{}\")])[#include \"/{}\"]\n",
                 typst_string(&note.title),
                 typst_string(&note.source.to_string_lossy().replace('\\', "/")),
             ));
@@ -10255,6 +10274,7 @@ mod tests {
 
     fn generated_component_catalogs(builder: &SiteBuilder, product: &ProductConfig) -> TempDir {
         let catalogs = tempfile::tempdir().unwrap();
+        let exporter = builder.catalog_exporter().unwrap();
         for (language, component) in product
             .rust_components
             .iter()
@@ -10271,7 +10291,10 @@ mod tests {
                     product,
                     language,
                     component,
-                    ComponentCatalogSource::Generate(catalogs.path()),
+                    ComponentCatalogSource::Generate {
+                        root: catalogs.path(),
+                        exporter: exporter.as_ref(),
+                    },
                 )
                 .unwrap();
         }
@@ -13096,10 +13119,14 @@ mod tests {
         scope.digest = "42446349c33c38def204961159a7530e81db9dbc".to_owned();
 
         let catalogs = tempfile::tempdir().unwrap();
+        let exporter = builder.catalog_exporter().unwrap();
         for (outside, catalog_source) in [
             (
                 "original",
-                ComponentCatalogSource::Generate(catalogs.path()),
+                ComponentCatalogSource::Generate {
+                    root: catalogs.path(),
+                    exporter: exporter.as_ref(),
+                },
             ),
             (
                 "unrelated edit",

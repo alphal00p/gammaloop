@@ -276,12 +276,16 @@ def export_graph(cargo, dyndrv, host, profile, contexts):
                 )
                 subprocess.run([spec["prepare"]], cwd=context_root, check=True)
             if manifest_args or "prepare" in spec:
+                # Prepared workspace contexts can enable optional dependencies
+                # through their synthetic test feature anchor.
+                features = ["--all-features"] if "prepare" in spec else []
                 context_metadata = json_command(
                     cargo,
                     "metadata",
                     "--format-version",
                     "1",
                     "--offline",
+                    *features,
                     *manifest_args,
                     cwd=context_root,
                     env=context_env,

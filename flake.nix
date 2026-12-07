@@ -382,6 +382,7 @@
           "gammaloop-ufo-python-runtime" = nextestUfoPython;
           "gammaloop-render-data" = symbolicaRenderData;
           "alphal00p-docs-svg-assets" = workspace.docsSvgAssets;
+          "alphal00p-docs-typst-examples" = workspace.docsTypstExamples;
           "alphal00p-docs-pages" = alphal00pDocsPages;
           "alphal00p-docs-snapshot-fixture" = alphal00pDocsSnapshotFixture;
           "alphal00p-docs-notebooks" = workspace.alphal00pDocsNotebooks;
