@@ -1,4 +1,4 @@
-//! Phase-quenched pressure differences at the completed thermal-weight boundary.
+//! Phase-quenched differences at the completed thermal-weight boundary.
 
 use std::collections::BTreeMap;
 
@@ -16,9 +16,9 @@ use crate::uv::uv_graph::UVE;
 
 #[derive(Debug, Error)]
 pub(crate) enum PhaseQuenchedDifferenceError {
-    #[error("Phase quenching requires a connected vacuum graph; found {components} components")]
+    #[error("Phase quenching requires a connected graph; found {components} components")]
     DisconnectedGraph { components: usize },
-    #[error("Phase quenching requires a vacuum graph; edge {edge} is not internal")]
+    #[error("Phase quenching allows only neutral bosonic external legs; edge {edge} is not one")]
     ExternalEdge { edge: EdgeIndex },
     #[error("Phase quenching supports Dirac quarks; edge {edge} is another fermion")]
     UnsupportedFermion { edge: EdgeIndex },
@@ -58,7 +58,8 @@ pub(crate) struct PhaseQuenchedDifference {
 }
 
 impl PhaseQuenchedDifference {
-    /// Validate a connected vacuum graph and identify its closed Dirac-quark loops.
+    /// Validate a connected graph with only neutral bosonic external legs and identify
+    /// its closed Dirac-quark loops.
     pub(crate) fn new(graph: &Graph) -> Result<Self, PhaseQuenchedDifferenceError> {
         let model = &*graph.model;
         let components = graph.count_connected_components(&graph.full_filter());
@@ -69,8 +70,18 @@ impl PhaseQuenchedDifference {
         let mut quarks: SuBitGraph = graph.empty_subgraph();
         let mut edge_loops = BTreeMap::new();
         for (pair, edge, data) in graph.underlying.iter_edges() {
-            if !matches!(pair, HedgePair::Paired { .. }) {
-                return Err(PhaseQuenchedDifferenceError::ExternalEdge { edge });
+            match pair {
+                HedgePair::Paired { .. } => {}
+                // External legs carry no thermal weight. A quark leg would open
+                // a quark line and a charged leg would carry chemical-potential
+                // flow, so only neutral bosons may leave the graph.
+                HedgePair::Unpaired { .. }
+                    if !data.data.is_fermion(model)
+                        && data.data.chemical_potential_atom(model).is_none() =>
+                {
+                    continue;
+                }
+                _ => return Err(PhaseQuenchedDifferenceError::ExternalEdge { edge }),
             }
             edge_loops.insert(edge, None);
             if data.data.is_fermion(model) {
@@ -154,8 +165,9 @@ impl PhaseQuenchedDifference {
 
     /// Replace each completed weight by `P_PQ(W) - W`, preserving its wrapper.
     ///
-    /// This is the `p_PQ - p_QCD` convention. Apply exactly once to each newly
-    /// generated CFF: the difference satisfies `D² = -D`, not idempotence.
+    /// This is the phase-quenched minus QCD convention, `p_PQ - p_QCD` for vacuum
+    /// graphs. Apply exactly once to each newly generated CFF: the difference
+    /// satisfies `D² = -D`, not idempotence.
     /// Expansion is confined to weights; the graph numerator stays factorized.
     ///
     /// Partial hard-edge vacuum replacement commutes with every loop sign
@@ -516,6 +528,75 @@ mod tests {
             projection.edge_loops[&EdgeIndex(2)]
         );
         assert_eq!(projection.edge_loops[&EdgeIndex(4)], None);
+        Ok(())
+    }
+
+    #[test]
+    fn neutral_external_legs_keep_independent_quark_loops() -> EyreResult<()> {
+        initialisation::test_initialise()?;
+        let model = utils::load_generic_model("sm");
+        // A gluon self-energy: the external gluon enters a u triangle and
+        // leaves a d triangle, and two internal gluons join the triangles.
+        let graph = unit_graph(
+            r#"
+            digraph gluon_self_energy {
+                node [num=1]; edge [num=1];
+                incoming [style=invis]; outgoing [style=invis];
+                incoming -> A [id=0 particle="g"];
+                B -> outgoing [id=1 particle="g"];
+                A -> C [id=2 particle="u"];
+                C -> E [id=3 particle="u"];
+                E -> A [id=4 particle="u"];
+                B -> D [id=5 particle="d"];
+                D -> F [id=6 particle="d"];
+                F -> B [id=7 particle="d"];
+                C -> D [id=8 particle="g"];
+                E -> F [id=9 particle="g"];
+            }
+        "#,
+            &model,
+        )?;
+        let projection = PhaseQuenchedDifference::new(&graph)?;
+        assert_eq!(projection.loop_count, 2);
+        let loop_of = |edge| projection.edge_loops[&EdgeIndex(edge)];
+        assert!(loop_of(2).is_some());
+        assert!([3, 4].map(loop_of).iter().all(|&group| group == loop_of(2)));
+        assert!([6, 7].map(loop_of).iter().all(|&group| group == loop_of(5)));
+        assert_ne!(loop_of(2), loop_of(5));
+        assert_eq!([loop_of(8), loop_of(9)], [None, None]);
+        // External legs carry no thermal weight, so a distribution on one is
+        // rejected rather than silently treated as sign independent.
+        assert!(!projection.edge_loops.contains_key(&EdgeIndex(0)));
+        assert!(matches!(
+            projection.apply(&wrap(distribution(0, 0, 1, 1))),
+            Err(PhaseQuenchedDifferenceError::UnknownEdge { edge: EdgeIndex(0) }),
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_quark_and_charged_external_legs() -> EyreResult<()> {
+        initialisation::test_initialise()?;
+        let model = utils::load_generic_model("sm");
+        for particle in ["d", "W+"] {
+            let graph = unit_graph(
+                &format!(
+                    r#"digraph external_leg {{ node [num=1]; edge [num=1];
+                        incoming [style=invis]; outgoing [style=invis];
+                        incoming -> A [id=0 particle="{particle}"];
+                        A -> outgoing [id=1 particle="{particle}"];
+                        A -> A [id=2 particle="g"]; }}"#
+                ),
+                &model,
+            )?;
+            assert!(
+                matches!(
+                    PhaseQuenchedDifference::new(&graph),
+                    Err(PhaseQuenchedDifferenceError::ExternalEdge { .. }),
+                ),
+                "{particle} external legs must be rejected"
+            );
+        }
         Ok(())
     }
 

@@ -1360,9 +1360,10 @@ pub struct MediumSettings {
     /// requires a non-vacuum mode.
     #[serde(skip_serializing_if = "is_false")]
     pub vacuum_subtraction: bool,
-    /// Generate the phase-quenched minus QCD pressure contribution by independently averaging
-    /// the chemical-potential sign of each closed quark loop; requires a non-vacuum mode.
-    /// The generated amplitude retains the usual Minkowski pressure conversion.
+    /// Generate the phase-quenched minus QCD difference by independently averaging the
+    /// chemical-potential sign of each closed quark loop; requires a non-vacuum mode.
+    /// External legs must be neutral bosons. For vacuum graphs this is the contribution
+    /// to `p_PQ - p_QCD`, with the usual Minkowski pressure conversion.
     #[serde(skip_serializing_if = "is_false")]
     pub phase_quenched_difference: bool,
 }

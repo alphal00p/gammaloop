@@ -145,10 +145,11 @@ uncertainty preserved. The maintained
 #source-link("examples/cli/eos/cool_qm/NLO/cool_qm_eos_NLO.toml", label: "NLO cold quark matter run card")
 integrates such a contribution.
 
-== Phase-quenched pressure difference
+== Phase-quenched difference
 
 Set `global.generation.medium.phase_quenched_difference = true` to generate a connected QCD
-vacuum graph's contribution to $Delta p = p_"PQ" - p_"QCD"$:
+graph's phase-quenched minus QCD contribution. For a vacuum graph this is its contribution to
+$Delta p = p_"PQ" - p_"QCD"$:
 
 // docs-example: syntax
 ```toml
@@ -167,11 +168,16 @@ value. All propagators in one quark loop share its sign; distinct loops have ind
 even when they have the same flavor. Flipping the common model parameter `muB` does not perform
 this operation.
 
+Graphs may also have neutral bosonic external legs, such as the external gluons of a gluon
+self-energy. External legs carry no thermal weight and do not affect the loop signs. Quark and
+charged external legs are rejected: a quark leg would open a quark line, and a charged leg would
+carry chemical-potential flow.
+
 The transformation is applied at the vacuum-subtraction stage and is included in both local 3D
 UV counterterms and integrated UV counterterms. It already cancels the vacuum contribution, so
-`vacuum_subtraction = true` may be combined with it but is redundant. The generated amplitude
-retains the Minkowski convention described above: convert it to $Delta p$ with the same factor
-$-i$.
+`vacuum_subtraction = true` may be combined with it but is redundant. For vacuum graphs, the
+generated amplitude retains the Minkowski convention described above: convert it to $Delta p$
+with the same factor $-i$.
 
 Soft and threshold subtraction remain unavailable in medium modes. Even at zero temperature,
 this representation can contain spurious non-integrable singularities requiring subtraction.
