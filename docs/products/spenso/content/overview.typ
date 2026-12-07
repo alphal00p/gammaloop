@@ -1,4 +1,4 @@
-#import "../../shared.typ": callout, boundary, developer-link, product-link
+#import "../../shared.typ": boundary, developer-link, product-link
 
 #let overview = [
 #context if target() == "html" {
@@ -11,13 +11,6 @@ Spenso represents and evaluates tensors with abstract indices. It separates a te
 structure—representations, slots, dimensions, names, and index order—from its stored data.
 Dense and sparse storage, symbolic and parametric values, automatic index matching, and
 network execution build on that separation.
-
-#callout("Two questions, two layers", [
-  Tensor structure answers “which indices and representations does this object carry?” Tensor
-  data answers “which values occupy that structure?” Contraction first matches compatible
-  slots, then combines data. Keep these phases distinct when diagnosing a shape, duality, or
-  contraction error.
-])
 
 == Choose a task
 
@@ -45,6 +38,11 @@ The core package supports three related levels of work:
 - dense, sparse, numeric, symbolic, and parametric tensors attach data to those structures;
 - tensor networks represent a collection of tensors and choose an execution or contraction
   strategy.
+
+Tensor structure answers “which indices and representations does this object carry?” Tensor
+data answers “which values occupy that structure?” Contraction first matches compatible
+slots, then combines data. Keep these phases distinct when diagnosing a shape, duality, or
+contraction error.
 
 Networks can be assembled directly. With the `symbolica` feature, they can also be inferred
 from Symbolica expressions whose functions carry recognizable tensor structure. Parsing is not

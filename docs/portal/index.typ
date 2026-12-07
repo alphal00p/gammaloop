@@ -1,67 +1,64 @@
 #import "shared.typ": *
 #import "components.typ": *
 
-#let topic-entry(topic) = topic-card(topic.id)[
+#let library-title(id) = registry.product.find(product => product.id == id).title
+
+#let topic-entry(topic, index) = topic-card(
+  topic,
+  index,
+  topic.products.map(library-title),
+)[
   === #topic.title
 
   #topic.summary
 
   #topic-links(topic.title)[
-    #link(page-link(topic.guide))[Read the guide #arrow(symbol: "→")]
-    #link(page-link(topic.examples))[Examples #arrow(symbol: "→")]
-  ]
-  #topic-libraries[
-    #for (index, id) in topic.products.enumerate() {
-      let product = registry.product.find(product => product.id == id)
-      if index > 0 { [ · ] }
-      link(product-root(id))[#product.title]
-    }
+    #link(page-link(topic.guide))[#topic.guide.label]
+    #link(page-link(topic.examples))[#topic.examples.label]
   ]
 ]
 
 #let landing = [
-  #landing-hero(landing-art(portal.graphs))[
-    #kicker[The #el("span", class: "keep-alpha", attrs: (style: "text-transform: none"))[α]Loop collaboration]
-
+  #landing-hero(hero-slice-pile())[
     = #portal.title
 
     #hero-lede[#portal.summary]
 
-    #portal.libraries_summary
-
     #hero-actions[
       #button("#examples", [Explore the examples #arrow(symbol: "→")], primary: true)
       #button("libraries/", [Browse the libraries #arrow(symbol: "→")])
+      #button("https://alphal00p.github.io/gammabench/ci-history/", [Benchmarks #arrow()])
     ]
   ]
+  #package-strip(registry.product.map(product => (
+    id: product.id,
+    title: product.title,
+    href: product-root(product.id),
+  )))
   #topic-section[
     #topic-heading[
       #anchored-heading(2, "topics-title")[Work through a calculation]
     ]
     #topic-grid[
-      #for topic in portal.topic { topic-entry(topic) }
+      #for (index, topic) in portal.topic.enumerate() { topic-entry(topic, index) }
     ]
   ]
-  #region(class: "portal-section portal-research", id: "research", labelled-by: "research-title")[
-    #section-header[
-      #anchored-heading(2, "research-title")[Local Unitarity]
-    ]
+  #region(class: "portal-section portal-research portal-research-compact", id: "research", labelled-by: "research-title")[
     #about-origin[
       #about-origin-copy[
+        #anchored-heading(2, "research-title")[Local Unitarity]
+
         Our research develops a shared numerical representation for perturbative
         cross-section calculations, with local cancellation of infrared singularities.
 
         #navigation("Local Unitarity research")[
-          #button("about/", [About the research #arrow(symbol: "→")])
+          #button("about/", [How Local Unitarity works #arrow(symbol: "→")])
           #button("publications/", [Publications #arrow(symbol: "→")])
         ]
       ]
-      #about-equation(
-        "assets/about-double-triangle-light.svg",
-        "assets/about-double-triangle-dark.svg",
+      #research-equation(
         "assets/about-local-unitarity-equation-light.svg",
         "assets/about-local-unitarity-equation-dark.svg",
-        [Real and virtual contributions share one numerical representation.],
       )
     ]
   ]
@@ -83,16 +80,11 @@
       ]
     }
   ]
-  #library-note[
-    FeynKit is a collection of tools for perturbative quantum field theory.
-    Use its crates independently, alongside Linnet and Spenso, or together in GammaLoop.
-    #link("libraries/")[Browse the libraries and API references #arrow(symbol: "→")]
-  ]
   #tour-section[
     #topic-heading[
-      #anchored-heading(2, "tour-title")[See GammaLoop run]
+      #anchored-heading(2, "tour-title")[GammaLoop workflow walkthrough]
 
-      An animated walk through process generation, numerical integration, and the Rust and Python APIs. The commands are real; the terminal output is illustrative.
+      Illustrative terminal output.
     ]
     #tour-frame("Animated tour of GammaLoop", "assets/showcase-hard-boiled.mp3")
     #tour-credit[

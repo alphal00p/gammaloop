@@ -21,6 +21,11 @@ render() {
     local source=$1
     local destination=$2
     local theme=${3-light}
+    local inputs=()
+    local input
+    for input in "${@:4}"; do
+        inputs+=(--input "$input")
+    done
     mkdir -p "$(dirname -- "$destination")"
     typst compile \
         --root "$repo_root" \
@@ -28,6 +33,7 @@ render() {
         --creation-timestamp 0 \
         --input "theme=$theme" \
         --input linnest-identity-targets=true \
+        "${inputs[@]}" \
         "$repo_root/$source" \
         "$destination"
     grep -Fq '<svg' "$destination"
@@ -81,6 +87,17 @@ for source in \
     done
 done
 
+# One Linnest Cut Explorer frame per Cutkosky cut of the double triangle.
+for cut in 0 1 2 3; do
+    for theme in light dark; do
+        queue_render \
+            docs/assets/typst/about/double-triangle-cut.typ \
+            "$output_root/docs/assets/about-double-triangle-cut-$cut-$theme.svg" \
+            "$theme" \
+            "cut=$cut"
+    done
+done
+
 queue_render \
     docs/assets/typst/marks/local-unitarity.typ \
     "$output_root/docs/assets/local-unitarity-light.svg" \
@@ -121,7 +138,7 @@ generated=(
     "$output_root"/docs/assets/spensologo.svg
     "$output_root"/assets/gammalooplogo*.svg
 )
-test "${#generated[@]}" -eq 34
+test "${#generated[@]}" -eq 42
 
 if [[ ${2-} == --check ]]; then
     (

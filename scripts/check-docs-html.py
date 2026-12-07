@@ -493,10 +493,10 @@ def progressive_navigation_errors(root: Path) -> list[str]:
     ):
         errors.append("the no-JS global menu button is not hidden")
 
-    contextual_css = css_media_body(css, "82rem")
+    contextual_css = css_media_body(css, "74rem")
     if contextual_css is None:
         errors.append(
-            "site.css has no complete max-width: 82rem contextual navigation rules"
+            "site.css has no complete max-width: 74rem contextual navigation rules"
         )
     elif not re.search(r"\.docs-inline-toc\s*\{[^}]*display:\s*block", contextual_css):
         errors.append(

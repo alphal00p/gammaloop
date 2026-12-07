@@ -1,4 +1,4 @@
-#import "../../shared.typ": callout, developer-link, product-link
+#import "../../shared.typ": developer-link, product-link
 
 #let overview = [
 #context if target() == "html" {
@@ -10,14 +10,10 @@
 Idenso is the symbolic identity and simplification layer for tensors encoded in the form that
 Spenso can parse from Symbolica expressions. It provides representation symbols, index
 tooling, reversible “cooking” of subexpressions, selected-sector collection, and identities for Dirac,
-metric, epsilon, and color algebra.
-
-#callout("Symbolic, not component expansion", [
-  Idenso rewrites abstract tensor expressions. Typed `collect` selects representation families
-  while preserving unrelated factors; it does not turn tensors into dense arrays
-  of components. Concrete tensor storage and network execution belong to
-  #product-link("spenso", label: "Spenso").
-])
+metric, epsilon, and color algebra. These are symbolic rewrites of abstract tensor
+expressions: typed `collect` selects representation families while preserving unrelated
+factors, and never expands tensors into dense arrays of components. Concrete tensor storage
+and network execution belong to #product-link("spenso", label: "Spenso").
 
 == Choose a task
 

@@ -12,9 +12,9 @@ Generate all four-loop one-particle-irreducible gluon propagator graphs in QCD w
     "aria-label": "FeynKit: Four-loop gluon propagator numerators",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This notebook needs JavaScript and this documentation build's notebook assets.
-      Open the #source-link("examples/notebooks/feynkit/05_four_loop_numerator_marimo.py", label: "notebook source")
-      to run the same example locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("examples/notebooks/feynkit/05_four_loop_numerator_marimo.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {

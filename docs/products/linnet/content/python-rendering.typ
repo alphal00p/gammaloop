@@ -8,10 +8,8 @@ uses a document-processing workflow to explore the default drawing, layout selec
 styles computed from application data. Begin with the #link("quickstart/python/")[Python
 quickstart] for installation and basic graph queries.
 
-The notebook below loads automatically when it comes into view. Python and Linnet
-run through WebAssembly; the browser measures MathML labels for native graph drawing.
-The first visit downloads their dependencies;
-no local Python installation or notebook server is needed.
+The notebook below loads automatically when it comes into view. The first run downloads
+Python and the example packages.
 
 == Try the rendering API
 
@@ -26,9 +24,9 @@ selectors and run the affected cell with its play button.
     "aria-label": "Linnet Python rendering notebook",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This interactive notebook requires JavaScript and this documentation build's notebook
-      assets. The #source-link("crates/linnet-py/examples/rendering_api.py", label: "rendering notebook source")
-      is also available to run locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("crates/linnet-py/examples/rendering_api.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {
