@@ -1041,7 +1041,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::import::model::ImportModel",
               "file": "crates/gammaloop-api/src/commands/import/model.rs",
-              "line": 30,
+              "line": 32,
               "column": 1
             }
           },

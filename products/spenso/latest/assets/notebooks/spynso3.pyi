@@ -1330,8 +1330,10 @@ class PortPattern(Expression):
         rep : Representation
             Representation, including its dimension and duality. Its dimension
             may be a wildcard symbol.
-        index : scalar expression, optional
+        index : str or scalar expression, optional
             Exact index or wildcard. Omit it to match representation-only syntax.
+            A string uses the same namespace as S(label). To share a string label
+            with Representation(label), use a qualified name such as "axes::mu".
 
         Returns
         -------
@@ -2426,7 +2428,9 @@ class Tensor:
         tuple of Slot or Representation
             Indexed or unresolved axes, respectively. Component coordinates and methods
             taking axis positions use this order. It follows construction and explicit
-            permute_axes() calls; structure.axes instead gives the canonical signature.
+            permute_axes() calls. Named sums use the canonical order of structure.axes,
+            which depends on the session's symbol registration order. Use permute_axes()
+            to select a fixed component order.
 
         Examples
         --------
@@ -3938,7 +3942,9 @@ class TensorExpression(Expression):
         tuple of Slot or Representation
             Indexed or unresolved axes, respectively. Component coordinates and methods
             taking axis positions use this order. It follows construction and explicit
-            permute_axes() calls; structure.axes instead gives the canonical signature.
+            permute_axes() calls. Named sums use the canonical order of structure.axes,
+            which depends on the session's symbol registration order. Use permute_axes()
+            to select a fixed component order.
 
         Examples
         --------
@@ -7846,7 +7852,9 @@ class TensorName:
         Returns
         -------
         TensorName
-            A callable name for constructing symbolic tensors.
+            A callable name for constructing symbolic tensors. Call it with typed slots to
+            build a TensorExpression. Calling to_expression() on the name gives a raw
+            Symbolica expression.
 
         Examples
         --------
@@ -7855,6 +7863,9 @@ class TensorName:
         >>> vector = J(Representation.euc(3))
         >>> vector.rank
         1
+        >>> i = Representation.euc(3)("i")
+        >>> (J(i) * J(i)).contract().to_dots().rank
+        0
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -8253,7 +8264,9 @@ class TensorNetwork:
         tuple of Slot or Representation
             Indexed or unresolved axes, respectively. Component coordinates and methods
             taking axis positions use this order. It follows construction and explicit
-            permute_axes() calls; structure.axes instead gives the canonical signature.
+            permute_axes() calls. Named sums use the canonical order of structure.axes,
+            which depends on the session's symbol registration order. Use permute_axes()
+            to select a fixed component order.
 
         Examples
         --------
@@ -10427,7 +10440,8 @@ class TensorStructure:
         Free axes in canonical representation/index order.
 
         The signature is independent of argument order, factor order, and summand
-        order. It describes the whole expression as an opaque tensor. Component
+        order. Named index labels follow Symbolica's process-wide registration order,
+        so a fresh session can produce a different signature. Component
         coordinates belong to the tensor's current view, not to this signature.
 
         Returns

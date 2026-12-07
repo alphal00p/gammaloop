@@ -70,7 +70,10 @@
               {
                 "name": "canonize",
                 "kind": "method",
-                "docs": null,
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Canonically relabel contracted indices by their syntax, including index\narguments of untagged function calls. Use the typed tensor canonizer\nwhen untagged calls represent opaque scalar data."
+                },
                 "signature": "fn canonize < Aind : AbsInd + ParseableAind + DummyAind >\n(& self, new_dummy : impl FnMut(usize) -> Aind,) -> Result < Atom,\nCanonicalizationError >;",
                 "default": null,
                 "members": []

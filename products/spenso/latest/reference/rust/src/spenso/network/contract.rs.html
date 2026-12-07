@@ -3006,9 +3006,20 @@
 <a href=#3005 id=3005 data-nosnippet>3005</a>        Aind: AbsInd,
 <a href=#3006 id=3006 data-nosnippet>3006</a>    {
 <a href=#3007 id=3007 data-nosnippet>3007</a>        <span class="kw">let </span><span class="kw-2">mut </span>product = ProductContraction::from_operation(graph, operation)<span class="question-mark">?</span>;
-<a href=#3008 id=3008 data-nosnippet>3008</a>        product.contract_one_by_degree_in_place::&lt;D, <span class="bool-val">false</span>, LT, T, L, Sc, CStrat, COpt, FK, Store&gt;(
-<a href=#3009 id=3009 data-nosnippet>3009</a>            executor, graph, lib, ignored,
-<a href=#3010 id=3010 data-nosnippet>3010</a>        )
-<a href=#3011 id=3011 data-nosnippet>3011</a>    }
-<a href=#3012 id=3012 data-nosnippet>3012</a>}
+<a href=#3008 id=3008 data-nosnippet>3008</a>        <span class="kw">let </span>paired = product
+<a href=#3009 id=3009 data-nosnippet>3009</a>            .contract_one_by_degree_in_place::&lt;D, <span class="bool-val">false</span>, LT, T, L, Sc, CStrat, COpt, FK, Store&gt;(
+<a href=#3010 id=3010 data-nosnippet>3010</a>                executor, graph, lib, ignored,
+<a href=#3011 id=3011 data-nosnippet>3011</a>            )<span class="question-mark">?</span>;
+<a href=#3012 id=3012 data-nosnippet>3012</a>        <span class="kw">if </span>paired &amp;&amp; product.operands.len() &gt; <span class="number">1 </span>{
+<a href=#3013 id=3013 data-nosnippet>3013</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">true</span>);
+<a href=#3014 id=3014 data-nosnippet>3014</a>        }
+<a href=#3015 id=3015 data-nosnippet>3015</a>        <span class="comment">// Preserve single-pair steps while operands remain. Once no pair is
+<a href=#3016 id=3016 data-nosnippet>3016</a>        // available, finish the residual unary or scalar product.
+<a href=#3017 id=3017 data-nosnippet>3017</a>        </span>product
+<a href=#3018 id=3018 data-nosnippet>3018</a>            .contract_scalars_in_place::&lt;LT, T, L, Sc, FK, Store&gt;(
+<a href=#3019 id=3019 data-nosnippet>3019</a>                executor, graph, operation, lib, ignored,
+<a href=#3020 id=3020 data-nosnippet>3020</a>            )
+<a href=#3021 id=3021 data-nosnippet>3021</a>            .map(|progress| paired || progress.made_progress())
+<a href=#3022 id=3022 data-nosnippet>3022</a>    }
+<a href=#3023 id=3023 data-nosnippet>3023</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

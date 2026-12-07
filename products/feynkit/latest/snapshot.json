@@ -4,8 +4,8 @@
   "title": "FeynKit",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "7f570a0752a1c2cfb2aed9073ee361823563206b",
-  "git_timestamp": 1796588369,
+  "git_commit": "dd25fff4cfa3deec76cf811a17be2b2f05ebf5e5",
+  "git_timestamp": 1796653834,
   "route": "/products/feynkit/latest/",
   "components": [
     {

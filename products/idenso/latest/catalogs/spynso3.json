@@ -1519,7 +1519,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Match one specific representation and optionally an index.\n\nParameters\n----------\nrep : Representation\n    Representation, including its dimension and duality. Its dimension\n    may be a wildcard symbol.\nindex : scalar expression, optional\n    Exact index or wildcard. Omit it to match representation-only syntax.\n\nReturns\n-------\nPortPattern\n    Symbolica expression for a typed port or a stripped representation.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName\n>>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S(\"D_\", \"i_\", \"j_\", \"mu_\", \"nu_\", \"a_\", \"b_\", \"c_\")\n>>> port = PortPattern.exact(Representation.euc(3), i_)"
+                  "body": "Match one specific representation and optionally an index.\n\nParameters\n----------\nrep : Representation\n    Representation, including its dimension and duality. Its dimension\n    may be a wildcard symbol.\nindex : str or scalar expression, optional\n    Exact index or wildcard. Omit it to match representation-only syntax.\n    A string uses the same namespace as S(label). To share a string label\n    with Representation(label), use a qualified name such as \"axes::mu\".\n\nReturns\n-------\nPortPattern\n    Symbolica expression for a typed port or a stripped representation.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName\n>>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S(\"D_\", \"i_\", \"j_\", \"mu_\", \"nu_\", \"a_\", \"b_\", \"c_\")\n>>> port = PortPattern.exact(Representation.euc(3), i_)"
                 },
                 "signature": "def exact(rep: Representation, index: Optional[_ScalarInput] = None) -> PortPattern:",
                 "default": null,
@@ -1540,7 +1540,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Exact index or wildcard. Omit it to match representation-only syntax."
+                      "body": "Exact index or wildcard. Omit it to match representation-only syntax. A string uses the same namespace as S(label). To share a string label with Representation(label), use a qualified name such as \"axes::mu\"."
                     },
                     "signature": "Optional[_ScalarInput]",
                     "default": "None",
@@ -1771,7 +1771,7 @@
             "source": {
               "identifier": "spynso3::ReductionStatus",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1433,
+              "line": 1435,
               "column": 1
             }
           },
@@ -2330,7 +2330,7 @@
             "source": {
               "identifier": "spynso3::Representation",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1467,
+              "line": 1469,
               "column": 1
             }
           },
@@ -2473,7 +2473,7 @@
             "source": {
               "identifier": "spynso3::RepresentationName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1976,
+              "line": 1978,
               "column": 1
             }
           },
@@ -2691,7 +2691,7 @@
             "source": {
               "identifier": "spynso3::Slot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2100,
+              "line": 2102,
               "column": 1
             }
           },
@@ -2764,7 +2764,7 @@
             "source": {
               "identifier": "spynso3::SymbolicParallelism",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2265,
+              "line": 2267,
               "column": 1
             }
           },
@@ -2849,7 +2849,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "External axes in the current component and port-position order.\n\nReturns\n-------\ntuple of Slot or Representation\n    Indexed or unresolved axes, respectively. Component coordinates and methods\n    taking axis positions use this order. It follows construction and explicit\n    permute_axes() calls; structure.axes instead gives the canonical signature.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> r = Representation.euc(3)\n>>> A = TensorName(\"A\")(r(\"j\"), r(\"i\"))\n>>> A.axes == (r(\"j\"), r(\"i\"))\nTrue\n>>> A.permute_axes([1, 0]).axes == A.axes[::-1]\nTrue"
+                  "body": "External axes in the current component and port-position order.\n\nReturns\n-------\ntuple of Slot or Representation\n    Indexed or unresolved axes, respectively. Component coordinates and methods\n    taking axis positions use this order. It follows construction and explicit\n    permute_axes() calls. Named sums use the canonical order of structure.axes,\n    which depends on the session's symbol registration order. Use permute_axes()\n    to select a fixed component order.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> r = Representation.euc(3)\n>>> A = TensorName(\"A\")(r(\"j\"), r(\"i\"))\n>>> A.axes == (r(\"j\"), r(\"i\"))\nTrue\n>>> A.permute_axes([1, 0]).axes == A.axes[::-1]\nTrue"
                 },
                 "signature": "def axes(self) -> tuple[Slot | Representation, ...]:",
                 "default": null,
@@ -4178,7 +4178,7 @@
             "source": {
               "identifier": "spynso3::Tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2297,
+              "line": 2299,
               "column": 1
             }
           },
@@ -4525,7 +4525,7 @@
             "source": {
               "identifier": "spynso3::TensorEvaluator",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 3774,
+              "line": 3778,
               "column": 1
             }
           },
@@ -4588,7 +4588,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "External axes in the current component and port-position order.\n\nReturns\n-------\ntuple of Slot or Representation\n    Indexed or unresolved axes, respectively. Component coordinates and methods\n    taking axis positions use this order. It follows construction and explicit\n    permute_axes() calls; structure.axes instead gives the canonical signature.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> r = Representation.euc(3)\n>>> A = TensorName(\"A\")(r(\"j\"), r(\"i\"))\n>>> A.axes == (r(\"j\"), r(\"i\"))\nTrue\n>>> A.permute_axes([1, 0]).axes == A.axes[::-1]\nTrue"
+                  "body": "External axes in the current component and port-position order.\n\nReturns\n-------\ntuple of Slot or Representation\n    Indexed or unresolved axes, respectively. Component coordinates and methods\n    taking axis positions use this order. It follows construction and explicit\n    permute_axes() calls. Named sums use the canonical order of structure.axes,\n    which depends on the session's symbol registration order. Use permute_axes()\n    to select a fixed component order.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> r = Representation.euc(3)\n>>> A = TensorName(\"A\")(r(\"j\"), r(\"i\"))\n>>> A.axes == (r(\"j\"), r(\"i\"))\nTrue\n>>> A.permute_axes([1, 0]).axes == A.axes[::-1]\nTrue"
                 },
                 "signature": "def axes(self) -> tuple[Slot | Representation, ...]:",
                 "default": null,
@@ -7769,7 +7769,7 @@
             "source": {
               "identifier": "spynso3::TensorExpression",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 3842,
+              "line": 3846,
               "column": 1
             }
           },
@@ -7854,7 +7854,7 @@
             "source": {
               "identifier": "spynso3::TensorFunctionLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7161,
+              "line": 7167,
               "column": 1
             }
           },
@@ -8170,7 +8170,7 @@
             "source": {
               "identifier": "spynso3::TensorLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7232,
+              "line": 7238,
               "column": 1
             }
           },
@@ -8437,7 +8437,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Register a tensor function with exactly one axis.\n\nParameters\n----------\nname : str\n    Symbolica function name. Passing only a previously registered name\n    reuses its attributes and printers.\nis_symmetric, is_antisymmetric, is_cyclesymmetric : bool, optional\n    Symmetry of the function arguments under all permutations, signed\n    permutations, or cyclic rotations. These affect scalar arguments as\n    well as index arguments. Repeated arguments in an antisymmetric call\n    make that call zero.\nis_linear : bool, optional\n    Distribute the function over sums in its arguments.\nis_flat : bool, optional\n    Flatten nested calls with the same head.\nis_scalar : bool, optional\n    Declare calls scalar for Symbolica's algebra. Do not use True for a\n    tensor head with free indices.\nis_real, is_integer, is_positive : bool, optional\n    Assumptions used by Symbolica for the registered symbol.\ntags : sequence of str, optional\n    Additional Symbolica tags; Spenso's required tags are included automatically.\naliases : sequence of str, optional\n    Additional names for the same Symbolica symbol.\nnormalization : Transformer or callable, optional\n    Normalize a newly constructed call. A callable receives an Expression\n    and returns its normalized Expression; tensor interfaces must remain valid.\nprint : dict of str to str or callable, optional\n    A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the\n    displayed tensor name. Plain, LaTeX and Typst values are bounded display\n    text without math delimiters, for example {\"typst\": \"overline(J)\"}.\n    MathML accepts a bounded presentation subset with validated attributes;\n    executable markup, namespaces and unknown entities raise ValueError.\n    Notation is process-local and is not saved with expressions. Equal\n    re-registration succeeds; conflicting notation raises ValueError.\n    Spenso adds arguments and indices.\n    A callable uses Symbolica's print callback convention and replaces\n    the complete display; returning None selects the standard display.\nderivative, series, eval : callable, optional\n    Symbolica callbacks for differentiation, series expansion, and numerical\n    evaluation. Their arguments and results follow ``symbolica.S``.\ndata : object, optional\n    Symbolica user data attached to the symbol, such as a dict, list, or bytes.\n\nReturns\n-------\nTensorName\n    A callable name for constructing symbolic tensors.\n\nExamples\n--------\n>>> from symbolica.community.tensor import TensorName, Representation\n>>> J = TensorName.vector(\"Jbar_vector\", print={\"typst\": \"overline(J)\"})\n>>> vector = J(Representation.euc(3))\n>>> vector.rank\n1"
+                  "body": "Register a tensor function with exactly one axis.\n\nParameters\n----------\nname : str\n    Symbolica function name. Passing only a previously registered name\n    reuses its attributes and printers.\nis_symmetric, is_antisymmetric, is_cyclesymmetric : bool, optional\n    Symmetry of the function arguments under all permutations, signed\n    permutations, or cyclic rotations. These affect scalar arguments as\n    well as index arguments. Repeated arguments in an antisymmetric call\n    make that call zero.\nis_linear : bool, optional\n    Distribute the function over sums in its arguments.\nis_flat : bool, optional\n    Flatten nested calls with the same head.\nis_scalar : bool, optional\n    Declare calls scalar for Symbolica's algebra. Do not use True for a\n    tensor head with free indices.\nis_real, is_integer, is_positive : bool, optional\n    Assumptions used by Symbolica for the registered symbol.\ntags : sequence of str, optional\n    Additional Symbolica tags; Spenso's required tags are included automatically.\naliases : sequence of str, optional\n    Additional names for the same Symbolica symbol.\nnormalization : Transformer or callable, optional\n    Normalize a newly constructed call. A callable receives an Expression\n    and returns its normalized Expression; tensor interfaces must remain valid.\nprint : dict of str to str or callable, optional\n    A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the\n    displayed tensor name. Plain, LaTeX and Typst values are bounded display\n    text without math delimiters, for example {\"typst\": \"overline(J)\"}.\n    MathML accepts a bounded presentation subset with validated attributes;\n    executable markup, namespaces and unknown entities raise ValueError.\n    Notation is process-local and is not saved with expressions. Equal\n    re-registration succeeds; conflicting notation raises ValueError.\n    Spenso adds arguments and indices.\n    A callable uses Symbolica's print callback convention and replaces\n    the complete display; returning None selects the standard display.\nderivative, series, eval : callable, optional\n    Symbolica callbacks for differentiation, series expansion, and numerical\n    evaluation. Their arguments and results follow ``symbolica.S``.\ndata : object, optional\n    Symbolica user data attached to the symbol, such as a dict, list, or bytes.\n\nReturns\n-------\nTensorName\n    A callable name for constructing symbolic tensors. Call it with typed slots to\n    build a TensorExpression. Calling to_expression() on the name gives a raw\n    Symbolica expression.\n\nExamples\n--------\n>>> from symbolica.community.tensor import TensorName, Representation\n>>> J = TensorName.vector(\"Jbar_vector\", print={\"typst\": \"overline(J)\"})\n>>> vector = J(Representation.euc(3))\n>>> vector.rank\n1\n>>> i = Representation.euc(3)(\"i\")\n>>> (J(i) * J(i)).contract().to_dots().rank\n0"
                 },
                 "signature": "def vector(name: str, *, is_symmetric: Optional[bool] = None, is_antisymmetric: Optional[bool] = None, is_cyclesymmetric: Optional[bool] = None, is_linear: Optional[bool] = None, is_flat: Optional[bool] = None, is_scalar: Optional[bool] = None, is_real: Optional[bool] = None, is_integer: Optional[bool] = None, is_positive: Optional[bool] = None, tags: Optional[Sequence[str]] = None, aliases: Optional[Sequence[str]] = None, normalization: Optional[symbolica.core.Transformer | Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: Optional[dict[str, str] | Callable[..., str | None]] = None, derivative: Optional[Any] = None, series: Optional[Any] = None, eval: Optional[Any] = None, data: Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:",
                 "default": null,
@@ -8865,7 +8865,7 @@
             "source": {
               "identifier": "spynso3::TensorName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7715,
+              "line": 7721,
               "column": 1
             }
           },
@@ -8895,7 +8895,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "External axes in the current component and port-position order.\n\nReturns\n-------\ntuple of Slot or Representation\n    Indexed or unresolved axes, respectively. Component coordinates and methods\n    taking axis positions use this order. It follows construction and explicit\n    permute_axes() calls; structure.axes instead gives the canonical signature.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> r = Representation.euc(3)\n>>> A = TensorName(\"A\")(r(\"j\"), r(\"i\"))\n>>> A.axes == (r(\"j\"), r(\"i\"))\nTrue\n>>> A.permute_axes([1, 0]).axes == A.axes[::-1]\nTrue"
+                  "body": "External axes in the current component and port-position order.\n\nReturns\n-------\ntuple of Slot or Representation\n    Indexed or unresolved axes, respectively. Component coordinates and methods\n    taking axis positions use this order. It follows construction and explicit\n    permute_axes() calls. Named sums use the canonical order of structure.axes,\n    which depends on the session's symbol registration order. Use permute_axes()\n    to select a fixed component order.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> r = Representation.euc(3)\n>>> A = TensorName(\"A\")(r(\"j\"), r(\"i\"))\n>>> A.axes == (r(\"j\"), r(\"i\"))\nTrue\n>>> A.permute_axes([1, 0]).axes == A.axes[::-1]\nTrue"
                 },
                 "signature": "def axes(self) -> tuple[Slot | Representation, ...]:",
                 "default": null,
@@ -10224,7 +10224,7 @@
             "source": {
               "identifier": "spynso3::TensorNetwork",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 8224,
+              "line": 8235,
               "column": 1
             }
           },
@@ -11215,7 +11215,7 @@
             "source": {
               "identifier": "spynso3::TensorPattern",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 9730,
+              "line": 9743,
               "column": 1
             }
           },
@@ -11311,7 +11311,7 @@
             "source": {
               "identifier": "spynso3::TensorRule",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10332,
+              "line": 10345,
               "column": 1
             }
           },
@@ -11341,7 +11341,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Free axes in canonical representation/index order.\n\nThe signature is independent of argument order, factor order, and summand\norder. It describes the whole expression as an opaque tensor. Component\ncoordinates belong to the tensor's current view, not to this signature.\n\nReturns\n-------\ntuple of Slot or Representation\n    Labeled and unresolved axes, respectively.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(3)\n>>> A = TensorName(\"A\")(space, space)\n>>> A.structure.axes == (space, space)\nTrue"
+                  "body": "Free axes in canonical representation/index order.\n\nThe signature is independent of argument order, factor order, and summand\norder. Named index labels follow Symbolica's process-wide registration order,\nso a fresh session can produce a different signature. Component\ncoordinates belong to the tensor's current view, not to this signature.\n\nReturns\n-------\ntuple of Slot or Representation\n    Labeled and unresolved axes, respectively.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(3)\n>>> A = TensorName(\"A\")(space, space)\n>>> A.structure.axes == (space, space)\nTrue"
                 },
                 "signature": "def axes(self) -> tuple[Slot | Representation, ...]:",
                 "default": null,
@@ -11488,7 +11488,7 @@
             "source": {
               "identifier": "spynso3::TensorStructure",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10404,
+              "line": 10417,
               "column": 1
             }
           },
@@ -11516,7 +11516,7 @@
             "source": {
               "identifier": "spynso3::_AutoIndex",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10609,
+              "line": 10623,
               "column": 1
             }
           },
@@ -11544,7 +11544,7 @@
             "source": {
               "identifier": "spynso3::Nc",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10633,
+              "line": 10647,
               "column": 1
             }
           },
@@ -11572,7 +11572,7 @@
             "source": {
               "identifier": "spynso3::as_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10648,
+              "line": 10662,
               "column": 1
             }
           },
@@ -11793,7 +11793,7 @@
             "source": {
               "identifier": "spynso3::chain",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10676,
+              "line": 10690,
               "column": 1
             }
           },
@@ -11924,7 +11924,7 @@
             "source": {
               "identifier": "spynso3::dot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10812,
+              "line": 10826,
               "column": 1
             }
           },
@@ -11952,7 +11952,7 @@
             "source": {
               "identifier": "spynso3::format_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10904,
+              "line": 10918,
               "column": 1
             }
           },
@@ -11980,7 +11980,7 @@
             "source": {
               "identifier": "spynso3::formatted",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10937,
+              "line": 10951,
               "column": 1
             }
           },
@@ -12008,7 +12008,7 @@
             "source": {
               "identifier": "spynso3::load_math_font",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10978,
+              "line": 10992,
               "column": 1
             }
           },
@@ -12036,7 +12036,7 @@
             "source": {
               "identifier": "spynso3::set_symbolica_rayon_enabled",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11002,
+              "line": 11016,
               "column": 1
             }
           },
@@ -12064,7 +12064,7 @@
             "source": {
               "identifier": "spynso3::to_html",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11028,
+              "line": 11042,
               "column": 1
             }
           },
@@ -12092,7 +12092,7 @@
             "source": {
               "identifier": "spynso3::to_svg",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11070,
+              "line": 11084,
               "column": 1
             }
           },
@@ -12120,7 +12120,7 @@
             "source": {
               "identifier": "spynso3::to_typst",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11112,
+              "line": 11126,
               "column": 1
             }
           },
@@ -12148,7 +12148,7 @@
             "source": {
               "identifier": "spynso3::to_typst_project",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11147,
+              "line": 11161,
               "column": 1
             }
           },
@@ -12325,7 +12325,7 @@
             "source": {
               "identifier": "spynso3::trace",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11188,
+              "line": 11202,
               "column": 1
             }
           }
