@@ -471,9 +471,10 @@ changes to archive handling. Stable publication outputs depend on the artifacts,
 not the commit. Runners retain the archives and runtime inputs needed to execute
 their selected tests. The local upload command selects static checks, runtime
 runners and compiled producers; runtime results are not cacheable Nix checks.
-Building or substituting these outputs is preparation only. Every NixCI run
-executes the selected runtime suite using those inputs and requires its success.
-Test groups are scheduled and reported independently.
+Building or substituting these outputs is preparation only. NixCI `test` jobs
+run with `in-repo = false` and `skip-if-already-passed = true`, so NixCI skips
+unchanged runner derivations that already passed and executes only suites whose
+inputs changed. Test groups are scheduled and reported independently.
 
 The local upload command keeps all selected outputs rooted through temporary
 result links until cache publication finishes. The command removes those links
