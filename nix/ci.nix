@@ -511,7 +511,7 @@ in {
       (if useStaticCargoDyndrv then "packages.${system}.notebook-host-wheel" else "packages.${system}.crane-ci-prebuild")
       "packages.${system}.gammaloop"
       "packages.${system}.gammaloop-python-module"
-      "checks.${system}.gammaloop-nextest-binaries"
+      "legacyPackages.${system}.gammaloop-nextest-binaries"
     ];
     githubMaxNarBytes = 8 * 1024 * 1024 * 1024;
   };

@@ -2009,7 +2009,12 @@ anchor = "ci-checks-and-upload:"
 # repeated -p flags matching just test and just test-cargo; ci.typ documents
 # multi-crate selection, while CI checks, uploads and runtime producer
 # boundaries are unchanged.
-digest = "a677a626111eefe2bed9b48e02b9914f7220c4c1"
+# No architecture impact 2026-12-07: doc-nix, coverage-nix, and build-deps-nix
+# resolve gammaloop-doc, gammaloop-llvm-coverage, and cargoArtifacts via
+# unqualified flake installables (.#<name>) after moving unscheduled internal
+# outputs from packages/checks to legacyPackages; CI checks, uploads, and
+# runtime producer boundaries are unchanged.
+digest = "023fab8ef348690fc24b463e4bca73f60e64069b"
 
 [[section.note]]
 id = "nix-crane-cache-reuse"
