@@ -15,6 +15,13 @@ spec.loader.exec_module(cells)
 
 
 class DocumentationCellsTest(unittest.TestCase):
+    def test_authored_contexts_cover_current_documentation_cells(self):
+        root = Path(__file__).resolve().parents[1]
+        contexts = tomllib.loads((root / "docs/documentation-cells.toml").read_text())[
+            "cell"
+        ]
+        cells.validate_contexts(cells.inventory(root), contexts)
+
     def test_illustration_preview_opt_in_preserves_authored_source(self):
         root = Path(__file__).resolve().parents[1]
         contexts = tomllib.loads((root / "docs/documentation-cells.toml").read_text())[

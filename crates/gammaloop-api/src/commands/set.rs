@@ -12,6 +12,7 @@ use figment::Figment;
 use gammalooprs::model::{ModelGammaLoopExt, ParameterNature, UFOSymbol};
 use gammalooprs::processes::ProcessCollection;
 use gammalooprs::settings::RuntimeSettings;
+use gammalooprs::settings::runtime::SamplingSettingsParser;
 use gammalooprs::utils::F;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -1060,11 +1061,7 @@ fn merge_runtime_settings_input(
     // Normalize aliases before merging with serialized settings: Serde only sees
     // one spelling per field, even when the stored value uses the canonical name.
     if let Some(FigmentValue::Dict(_, sampling)) = updates.get_mut("sampling") {
-        for (alias, canonical) in [
-            ("lmb_multichanneling", "sampling_multichanneling"),
-            ("lmb_channels", "sampling_channels"),
-            ("lmb_channel_weight", "sampling_channel_weight"),
-        ] {
+        for (alias, canonical) in SamplingSettingsParser::FIELD_ALIASES {
             if let Some(value) = sampling.remove(alias) {
                 if sampling.contains_key(canonical) {
                     return Err(eyre!(
@@ -1098,7 +1095,7 @@ fn normalize_runtime_quantities(settings: &mut RuntimeSettings) -> Result<()> {
     settings.quantities = std::mem::take(&mut settings.quantities)
         .into_iter()
         .map(|(name, quantity)| quantity.try_normalized().map(|quantity| (name, quantity)))
-        .collect::<Result<_>>()?;
+        .collect::<Result<_, _>>()?;
     Ok(())
 }
 

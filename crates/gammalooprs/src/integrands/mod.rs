@@ -6,12 +6,14 @@ use crate::integrands::process::{EvaluationTarget, ProcessIntegrand};
 use crate::integrands::process::{amplitude, cross_section};
 use crate::model::Model;
 use crate::observables::{
-    ObservableAccumulatorBundle, ObservableFileFormat, ObservableSnapshotBundle,
+    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableFileFormat,
+    ObservableSnapshotBundle,
 };
 use crate::settings::runtime::IntegratorSettings;
 use crate::utils::F;
 #[cfg(test)]
 use crate::{is_interrupted, settings::RuntimeSettings};
+use std::borrow::Cow;
 
 use color_eyre::Result;
 use enum_dispatch::enum_dispatch;
@@ -177,9 +179,9 @@ impl Integrand {
         }
     }
 
-    pub fn observable_accumulator_bundle(&self) -> Option<ObservableAccumulatorBundle> {
+    pub fn take_observable_delta(&mut self) -> Option<ObservableBatchDelta> {
         match self {
-            Integrand::ProcessIntegrand(integrand) => integrand.observable_accumulator_bundle(),
+            Integrand::ProcessIntegrand(integrand) => integrand.take_observable_delta(),
             #[cfg(test)]
             Integrand::TestProbe(_) => None,
         }
@@ -196,6 +198,16 @@ impl Integrand {
     pub fn observable_snapshot_bundle(&self) -> Option<ObservableSnapshotBundle> {
         match self {
             Integrand::ProcessIntegrand(integrand) => integrand.observable_snapshot_bundle(),
+            #[cfg(test)]
+            Integrand::TestProbe(_) => None,
+        }
+    }
+
+    pub(crate) fn observable_accumulator_view(
+        &self,
+    ) -> Option<Cow<'_, ObservableAccumulatorBundle>> {
+        match self {
+            Integrand::ProcessIntegrand(integrand) => integrand.observable_accumulator_view(),
             #[cfg(test)]
             Integrand::TestProbe(_) => None,
         }

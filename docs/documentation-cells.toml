@@ -2,11 +2,45 @@
 
 [cell."docs/products/feynkit/content/api.typ:1"]
 depends = []
+setup = '''
+import json
+
+from symbolica.community import hepkit as hep
+
+settings = {
+    "quantities": {"pt": {"type": "particle", "pdgs": [1], "quantity": "PT"}},
+    "observables": {
+        "pt": {
+            "quantity": "pt",
+            "x_min": 0,
+            "x_max": 10,
+            "n_bins": 4,
+            "covariance": {"type": "full"},
+        }
+    },
+}
+worker = hep.ObservableAccumulator(json.dumps(settings))
+receiver = hep.ObservableBundle(worker.definition_json())
+weight = 1.0
+left_complete_groups = [
+    [hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])]
+]
+right_complete_groups = [
+    [hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1], (-0.5, 0.0))]
+]
+'''
 
 [cell."docs/products/feynkit/content/api.typ:2"]
 depends = ["docs/products/feynkit/content/api.typ:1"]
+setup = "snapshot = receiver.snapshot()"
 
 [cell."docs/products/feynkit/content/api.typ:3"]
+depends = []
+
+[cell."docs/products/feynkit/content/api.typ:4"]
+depends = ["docs/products/feynkit/content/api.typ:3"]
+
+[cell."docs/products/feynkit/content/api.typ:5"]
 depends = []
 setup = "from symbolica import Expression\nfrom symbolica.community.hepkit import CutPropagator"
 
@@ -48,7 +82,7 @@ depends = []
 depends = []
 
 [cell."docs/products/feynkit/content/notebooks.typ:1"]
-depends = ["docs/products/feynkit/content/api.typ:1"]
+depends = ["docs/products/feynkit/content/api.typ:3"]
 
 [cell."docs/products/feynkit/content/notebooks.typ:2"]
 depends = ["docs/products/feynkit/content/notebooks.typ:1"]
@@ -75,7 +109,7 @@ depends = ["docs/products/feynkit/content/quickstart-python.typ:1"]
 depends = []
 
 [cell."docs/products/feynkit/content/showcase-cff.typ:1"]
-depends = ["docs/products/feynkit/content/api.typ:1"]
+depends = ["docs/products/feynkit/content/api.typ:3"]
 
 [cell."docs/products/feynkit/content/tensor-reduction.typ:1"]
 depends = []
@@ -138,15 +172,21 @@ reason = "Requires the user-provided models/sm UFO model and derived diagram/amp
 reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
 
 [cell."docs/products/gammaloop/content/api.typ:1"]
-reason = "Requires native GammaLoopAPI and its generated evaluator/state files; the browser Symbolica host does not contain gammaloop."
+reason = "Requires native StateMetadataReader and a saved GammaLoop state; the browser Symbolica host does not contain gammaloop."
 
 [cell."docs/products/gammaloop/content/api.typ:2"]
-reason = "Requires native GammaLoop HistogramAccumulator; the pinned browser Symbolica host does not register gammaloop."
+reason = "Requires native GammaLoopAPI and its generated evaluator/state files; the browser Symbolica host does not contain gammaloop."
 
 [cell."docs/products/gammaloop/content/api.typ:3"]
 reason = "Requires native GammaLoopAPI and its generated evaluator/state files; the browser Symbolica host does not contain gammaloop."
 
 [cell."docs/products/gammaloop/content/api.typ:4"]
+reason = "Requires native GammaLoop HistogramAccumulator; the pinned browser Symbolica host does not register gammaloop."
+
+[cell."docs/products/gammaloop/content/api.typ:5"]
+reason = "Requires native GammaLoopAPI and its generated evaluator/state files; the browser Symbolica host does not contain gammaloop."
+
+[cell."docs/products/gammaloop/content/api.typ:6"]
 reason = "Requires native GammaLoopAPI and its generated evaluator/state files; the browser Symbolica host does not contain gammaloop."
 
 [cell."docs/products/gammaloop/content/events.typ:1"]

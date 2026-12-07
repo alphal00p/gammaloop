@@ -1,0 +1,1216 @@
+//! Named quantity, selector, and histogram configuration schemas.
+
+use crate::projections;
+use crate::quantities::ResolvedQuantityComputation;
+use crate::{CovarianceMode, LocalSmoothing, ObservableError, ObservableScalar, Result};
+use bincode_trait_derive::{Decode, Encode};
+use feynkit_kinematics::{FourMomentum, JetAlgorithm};
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::result::Result as StdResult;
+use symbolica_utils::serde_defaults;
+use symbolica_utils::serde_defaults::IsDefault;
+
+pub type QuantitiesSettings = BTreeMap<String, QuantitySettings>;
+pub type ObservablesSettings = BTreeMap<String, ObservableSettings>;
+pub type SelectorsSettings = BTreeMap<String, SelectorSettings>;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct HistogramProcessInfo {
+    pub graph_names: Vec<String>,
+    pub graph_to_group_id: Vec<usize>,
+    pub graph_group_master_names: Vec<String>,
+    pub orientation_labels_by_group: Vec<Vec<String>>,
+    pub sampling_channel_labels_by_group: Vec<Vec<String>>,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EntrySelection {
+    #[default]
+    All,
+    LeadingOnly,
+    NthOnly,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectorReduction {
+    #[default]
+    AnyInRange,
+    AllInRange,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservableValueTransform {
+    #[default]
+    Identity,
+    Log10,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservablePhase {
+    #[default]
+    Real,
+    Imag,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+pub enum ObservableFileFormat {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "hwu", alias = "HwU")]
+    Hwu,
+    #[default]
+    #[serde(rename = "json")]
+    Json,
+}
+
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+pub enum FilterQuantity {
+    #[serde(rename = "E")]
+    Energy,
+    #[serde(rename = "CosTheta")]
+    CosThetaP,
+    #[serde(rename = "PT")]
+    PT,
+    #[serde(rename = "y")]
+    Rapidity,
+    #[serde(rename = "eta")]
+    PseudoRapidity,
+    #[serde(rename = "Px")]
+    Px,
+    #[serde(rename = "Py")]
+    Py,
+    #[serde(rename = "Pz")]
+    Pz,
+    #[serde(rename = "Mass")]
+    Mass,
+}
+
+impl FilterQuantity {
+    pub(crate) fn setting_name(&self) -> &'static str {
+        match self {
+            FilterQuantity::Energy => "E",
+            FilterQuantity::CosThetaP => "CosTheta",
+            FilterQuantity::PT => "PT",
+            FilterQuantity::Rapidity => "y",
+            FilterQuantity::PseudoRapidity => "eta",
+            FilterQuantity::Px => "Px",
+            FilterQuantity::Py => "Py",
+            FilterQuantity::Pz => "Pz",
+            FilterQuantity::Mass => "Mass",
+        }
+    }
+
+    pub(crate) fn project_momentum<Scalar: ObservableScalar>(
+        &self,
+        momentum: &FourMomentum<Scalar>,
+        incoming_beam: Option<&FourMomentum<Scalar>>,
+    ) -> Option<Scalar> {
+        match self {
+            FilterQuantity::Energy => Some(momentum.temporal.value.clone()),
+            FilterQuantity::CosThetaP => incoming_beam.map(|beam| {
+                let beam_spatial = beam.spatial.clone();
+                let momentum_spatial = momentum.spatial.clone();
+                beam_spatial.dot(&momentum_spatial)
+                    / (beam_spatial.norm() * momentum_spatial.norm())
+            }),
+            FilterQuantity::PT => Some(momentum.pt()),
+            FilterQuantity::Rapidity => Some(momentum.rapidity()),
+            FilterQuantity::PseudoRapidity => Some(projections::pseudorapidity(momentum)),
+            FilterQuantity::Px => Some(momentum.spatial.px.clone()),
+            FilterQuantity::Py => Some(momentum.spatial.py.clone()),
+            FilterQuantity::Pz => Some(momentum.spatial.pz.clone()),
+            FilterQuantity::Mass => Some(momentum.mass_squared().norm().sqrt()),
+        }
+    }
+}
+
+impl fmt::Display for FilterQuantity {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.setting_name())
+    }
+}
+
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+pub enum QuantityOrdering {
+    #[serde(rename = "PT")]
+    PT,
+    #[serde(rename = "Energy")]
+    Energy,
+    #[serde(rename = "AbsRapidity")]
+    AbsRapidity,
+    #[serde(rename = "Quantity")]
+    Quantity,
+}
+
+impl QuantityOrdering {
+    pub(crate) fn setting_name(&self) -> &'static str {
+        match self {
+            QuantityOrdering::PT => "PT",
+            QuantityOrdering::Energy => "Energy",
+            QuantityOrdering::AbsRapidity => "AbsRapidity",
+            QuantityOrdering::Quantity => "Quantity",
+        }
+    }
+
+    pub(crate) fn scalar_sort_key<Scalar: ObservableScalar>(
+        &self,
+        momentum: &FourMomentum<Scalar>,
+        quantity_value: &Scalar,
+    ) -> Scalar {
+        match self {
+            QuantityOrdering::PT => momentum.pt(),
+            QuantityOrdering::Energy => momentum.temporal.value.clone(),
+            QuantityOrdering::AbsRapidity => momentum.rapidity().norm(),
+            QuantityOrdering::Quantity => quantity_value.clone(),
+        }
+    }
+}
+
+impl fmt::Display for QuantityOrdering {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.setting_name())
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+pub enum QuantityOrder {
+    #[serde(rename = "Ascending")]
+    Ascending,
+    #[default]
+    #[serde(rename = "Descending")]
+    Descending,
+}
+
+impl QuantityOrder {
+    pub(crate) fn setting_name(&self) -> &'static str {
+        match self {
+            QuantityOrder::Ascending => "Ascending",
+            QuantityOrder::Descending => "Descending",
+        }
+    }
+}
+
+impl fmt::Display for QuantityOrder {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.setting_name())
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum QuantityComputation {
+    #[default]
+    Scalar,
+    Count,
+    Pair,
+}
+
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+pub enum PairQuantity {
+    #[serde(rename = "DeltaR")]
+    DeltaR,
+}
+
+impl PairQuantity {
+    pub(crate) fn setting_name(&self) -> &'static str {
+        match self {
+            PairQuantity::DeltaR => "DeltaR",
+        }
+    }
+
+    pub(crate) fn project_momenta<Scalar: ObservableScalar>(
+        &self,
+        left: &FourMomentum<Scalar>,
+        right: &FourMomentum<Scalar>,
+    ) -> Scalar {
+        match self {
+            PairQuantity::DeltaR => projections::delta_r(left, right),
+        }
+    }
+}
+
+impl fmt::Display for PairQuantity {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.setting_name())
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PairingMode {
+    #[default]
+    AllPairs,
+}
+
+impl PairingMode {
+    pub(crate) fn setting_name(&self) -> &'static str {
+        match self {
+            PairingMode::AllPairs => "all_pairs",
+        }
+    }
+}
+
+impl fmt::Display for PairingMode {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.setting_name())
+    }
+}
+
+fn filter_quantity_completion_example() -> FilterQuantity {
+    FilterQuantity::PT
+}
+
+fn pair_quantity_completion_example() -> PairQuantity {
+    PairQuantity::DeltaR
+}
+
+fn pairing_mode_completion_example() -> PairingMode {
+    PairingMode::AllPairs
+}
+
+fn quantity_ordering_completion_example() -> QuantityOrdering {
+    QuantityOrdering::Quantity
+}
+
+fn quantity_order_completion_example() -> QuantityOrder {
+    QuantityOrder::Descending
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum QuantitySourceKind {
+    Particle,
+    Jet,
+}
+
+impl QuantitySourceKind {
+    fn default_scalar_ordering(self) -> QuantityOrdering {
+        match self {
+            QuantitySourceKind::Particle => QuantityOrdering::Quantity,
+            QuantitySourceKind::Jet => QuantityOrdering::PT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(default, deny_unknown_fields)]
+pub struct QuantityComputationSettings {
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Quantity computation mode: scalar projection per object, exact object count, or pairwise quantity."
+    )]
+    pub computation: QuantityComputation,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Per-object scalar quantity used when computation = \"scalar\".",
+        example = filter_quantity_completion_example()
+    )]
+    pub quantity: Option<FilterQuantity>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Pairwise quantity used when computation = \"pair\".",
+        example = pair_quantity_completion_example()
+    )]
+    pub pair_quantity: Option<PairQuantity>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Pairing strategy used when computation = \"pair\".",
+        example = pairing_mode_completion_example()
+    )]
+    pub pairing: Option<PairingMode>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Ordering key used before entry_selection. Particle scalar quantities default to Quantity, jet scalar quantities default to PT, and pair quantities default to Quantity.",
+        example = quantity_ordering_completion_example()
+    )]
+    pub ordering: Option<QuantityOrdering>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Sorting direction applied together with ordering.",
+        example = quantity_order_completion_example()
+    )]
+    pub order: QuantityOrder,
+}
+
+impl QuantityComputationSettings {
+    pub fn scalar(quantity: FilterQuantity) -> Self {
+        Self {
+            computation: QuantityComputation::Scalar,
+            quantity: Some(quantity),
+            pair_quantity: None,
+            pairing: None,
+            ordering: None,
+            order: QuantityOrder::Descending,
+        }
+    }
+
+    fn try_normalized_for_source(&self, source: QuantitySourceKind) -> Result<Self> {
+        match self.computation {
+            QuantityComputation::Scalar => Ok(Self {
+                computation: QuantityComputation::Scalar,
+                quantity: Some(self.quantity.unwrap_or(FilterQuantity::PT)),
+                pair_quantity: None,
+                pairing: None,
+                ordering: Some(self.ordering.unwrap_or(source.default_scalar_ordering())),
+                order: self.order,
+            }),
+            QuantityComputation::Count => Ok(Self {
+                computation: QuantityComputation::Count,
+                quantity: None,
+                pair_quantity: None,
+                pairing: None,
+                ordering: None,
+                order: QuantityOrder::Descending,
+            }),
+            QuantityComputation::Pair => {
+                let ordering = self.ordering.unwrap_or(QuantityOrdering::Quantity);
+                if ordering != QuantityOrdering::Quantity {
+                    return Err(ObservableError::InvalidDefinition(format!(
+                        "Pair quantities only support ordering=Quantity, got ordering={ordering}"
+                    )));
+                }
+
+                Ok(Self {
+                    computation: QuantityComputation::Pair,
+                    quantity: None,
+                    pair_quantity: Some(self.pair_quantity.unwrap_or(PairQuantity::DeltaR)),
+                    pairing: Some(self.pairing.unwrap_or_default()),
+                    ordering: Some(QuantityOrdering::Quantity),
+                    order: self.order,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn resolve_for_source(
+        &self,
+        source: QuantitySourceKind,
+    ) -> Result<ResolvedQuantityComputation> {
+        let normalized = self.try_normalized_for_source(source)?;
+        match normalized.computation {
+            QuantityComputation::Scalar => Ok(ResolvedQuantityComputation::Scalar {
+                quantity: normalized.quantity.unwrap(),
+                ordering: normalized.ordering.unwrap(),
+                order: normalized.order,
+            }),
+            QuantityComputation::Count => Ok(ResolvedQuantityComputation::Count),
+            QuantityComputation::Pair => Ok(ResolvedQuantityComputation::Pair {
+                quantity: normalized.pair_quantity.unwrap(),
+                pairing: normalized.pairing.unwrap(),
+                order: normalized.order,
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(default, deny_unknown_fields)]
+pub struct JetClusteringSettings {
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    pub algorithm: JetAlgorithm,
+    #[serde(skip_serializing_if = "serde_defaults::is_float::<0>")]
+    pub dR: f64,
+    #[serde(skip_serializing_if = "serde_defaults::is_float::<0>")]
+    pub min_jpt: f64,
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Optional list of PDG IDs allowed to be clustered. Use null for caller-supplied defaults, or a compact list like [-1,1,21,82] in CLI key-value assignments.",
+        example = clustered_pdgs_completion_example()
+    )]
+    pub clustered_pdgs: Option<Vec<isize>>,
+}
+
+fn clustered_pdgs_completion_example() -> Option<Vec<isize>> {
+    Some(vec![-1, 1, 21, 82])
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct ResolvedJetClusteringSettings {
+    pub(crate) algorithm: JetAlgorithm,
+    pub(crate) d_r: f64,
+    pub(crate) min_jpt: f64,
+    pub(crate) clustered_pdgs: Vec<isize>,
+}
+
+impl JetClusteringSettings {
+    pub(crate) fn resolve(
+        &self,
+        default_clustered_pdgs: Option<&[isize]>,
+    ) -> Result<ResolvedJetClusteringSettings> {
+        if !self.min_jpt.is_finite() || self.min_jpt < 0.0 {
+            return Err(ObservableError::InvalidDefinition(
+                "minimum jet transverse momentum must be finite and nonnegative".to_string(),
+            ));
+        }
+        Ok(ResolvedJetClusteringSettings {
+            algorithm: self.algorithm,
+            d_r: self.dR,
+            min_jpt: self.min_jpt,
+            clustered_pdgs: self.resolve_clustered_pdgs(default_clustered_pdgs)?,
+        })
+    }
+
+    pub(crate) fn resolve_clustered_pdgs(
+        &self,
+        default_clustered_pdgs: Option<&[isize]>,
+    ) -> Result<Vec<isize>> {
+        let clustered_pdgs = match &self.clustered_pdgs {
+            Some(clustered_pdgs) => clustered_pdgs.clone(),
+            None => default_clustered_pdgs.ok_or_else(|| {
+                ObservableError::InvalidDefinition("Cannot resolve default clustered_pdgs without defaults. Provide default clustered PDGs or set clustered_pdgs explicitly.".to_string())
+            })?.to_vec(),
+        };
+        Ok(Self::normalize_clustered_pdgs(clustered_pdgs))
+    }
+
+    fn normalize_clustered_pdgs(mut clustered_pdgs: Vec<isize>) -> Vec<isize> {
+        clustered_pdgs.sort_unstable();
+        clustered_pdgs.dedup();
+        clustered_pdgs
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(deny_unknown_fields)]
+pub struct ParticleQuantitySettings {
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub pdgs: Vec<isize>,
+    #[serde(flatten)]
+    pub computation: QuantityComputationSettings,
+}
+
+impl ParticleQuantitySettings {
+    fn try_normalized(&self) -> Result<Self> {
+        Ok(Self {
+            pdgs: self.pdgs.clone(),
+            computation: self
+                .computation
+                .try_normalized_for_source(QuantitySourceKind::Particle)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(deny_unknown_fields)]
+pub struct JetQuantitySettings {
+    #[serde(flatten)]
+    pub clustering: JetClusteringSettings,
+    #[serde(flatten)]
+    pub computation: QuantityComputationSettings,
+}
+
+impl JetQuantitySettings {
+    fn try_normalized(&self) -> Result<Self> {
+        Ok(Self {
+            clustering: self.clustering.clone(),
+            computation: self
+                .computation
+                .try_normalized_for_source(QuantitySourceKind::Jet)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+pub enum QuantitySettings {
+    Particle(ParticleQuantitySettings),
+    Jet(JetQuantitySettings),
+    AFB {},
+    Integral {},
+    GraphId {},
+    GraphGroupId {},
+    OrientationId {},
+    SamplingChannelId {},
+}
+
+impl QuantitySettings {
+    pub fn try_normalized(&self) -> Result<Self> {
+        match self {
+            QuantitySettings::Particle(settings) => {
+                Ok(QuantitySettings::Particle(settings.try_normalized()?))
+            }
+            QuantitySettings::Jet(settings) => {
+                Ok(QuantitySettings::Jet(settings.try_normalized()?))
+            }
+            QuantitySettings::AFB {} => Ok(QuantitySettings::AFB {}),
+            QuantitySettings::Integral {} => Ok(QuantitySettings::Integral {}),
+            QuantitySettings::GraphId {} => Ok(QuantitySettings::GraphId {}),
+            QuantitySettings::GraphGroupId {} => Ok(QuantitySettings::GraphGroupId {}),
+            QuantitySettings::OrientationId {} => Ok(QuantitySettings::OrientationId {}),
+            QuantitySettings::SamplingChannelId {} => Ok(QuantitySettings::SamplingChannelId {}),
+        }
+    }
+
+    pub fn normalized(&self) -> Self {
+        self.try_normalized()
+            .expect("quantity settings should normalize successfully")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(deny_unknown_fields)]
+pub struct ValueRangeSelectorSettings {
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(description = "Optional lower bound. Use null to disable the lower cut.")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(description = "Optional upper bound. Use null to disable the upper cut.")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_default_selector_reduction")]
+    pub reduction: SelectorReduction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(deny_unknown_fields)]
+pub struct DiscreteRangeSelectorSettings {
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(description = "Optional inclusive lower bound. Use null to disable.")]
+    pub min: Option<isize>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(description = "Optional inclusive upper bound. Use null to disable.")]
+    pub max: Option<isize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(deny_unknown_fields)]
+pub struct CountRangeSelectorSettings {
+    pub min_count: usize,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    pub max_count: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[serde(tag = "selector", rename_all = "snake_case")]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+pub enum SelectorDefinitionSettings {
+    ValueRange(ValueRangeSelectorSettings),
+    DiscreteRange(DiscreteRangeSelectorSettings),
+    CountRange(CountRangeSelectorSettings),
+}
+
+#[derive(Debug, Clone, Encode, Decode, PartialEq)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+pub struct SelectorSettings {
+    pub quantity: String,
+    pub active: bool,
+    pub entry_selection: EntrySelection,
+    pub entry_index: usize,
+    pub selector: SelectorDefinitionSettings,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum ValueRangeSelectorSerdeTag {
+    ValueRange,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum DiscreteRangeSelectorSerdeTag {
+    DiscreteRange,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum CountRangeSelectorSerdeTag {
+    CountRange,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValueRangeSelectorSettingsSerde {
+    quantity: String,
+    #[serde(
+        default = "default_true",
+        skip_serializing_if = "serde_defaults::is_true"
+    )]
+    active: bool,
+    #[serde(default, skip_serializing_if = "is_default_entry_selection")]
+    entry_selection: EntrySelection,
+    #[serde(default, skip_serializing_if = "is_default_entry_index")]
+    entry_index: usize,
+    selector: ValueRangeSelectorSerdeTag,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    min: Option<f64>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    max: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_default_selector_reduction")]
+    reduction: SelectorReduction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DiscreteRangeSelectorSettingsSerde {
+    quantity: String,
+    #[serde(
+        default = "default_true",
+        skip_serializing_if = "serde_defaults::is_true"
+    )]
+    active: bool,
+    #[serde(default, skip_serializing_if = "is_default_entry_selection")]
+    entry_selection: EntrySelection,
+    #[serde(default, skip_serializing_if = "is_default_entry_index")]
+    entry_index: usize,
+    selector: DiscreteRangeSelectorSerdeTag,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    min: Option<isize>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    max: Option<isize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CountRangeSelectorSettingsSerde {
+    quantity: String,
+    #[serde(
+        default = "default_true",
+        skip_serializing_if = "serde_defaults::is_true"
+    )]
+    active: bool,
+    #[serde(default, skip_serializing_if = "is_default_entry_selection")]
+    entry_selection: EntrySelection,
+    #[serde(default, skip_serializing_if = "is_default_entry_index")]
+    entry_index: usize,
+    selector: CountRangeSelectorSerdeTag,
+    min_count: usize,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    max_count: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[allow(clippy::enum_variant_names)]
+#[serde(untagged)]
+enum SelectorSettingsSerde {
+    ValueRange(ValueRangeSelectorSettingsSerde),
+    DiscreteRange(DiscreteRangeSelectorSettingsSerde),
+    CountRange(CountRangeSelectorSettingsSerde),
+}
+
+impl JsonSchema for SelectorSettings {
+    fn schema_name() -> Cow<'static, str> {
+        "SelectorSettings".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        <SelectorSettingsSerde as JsonSchema>::json_schema(generator)
+    }
+}
+
+impl Serialize for SelectorSettings {
+    fn serialize<S>(&self, serializer: S) -> StdResult<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match &self.selector {
+            SelectorDefinitionSettings::ValueRange(selector) => ValueRangeSelectorSettingsSerde {
+                quantity: self.quantity.clone(),
+                active: self.active,
+                entry_selection: self.entry_selection,
+                entry_index: self.entry_index,
+                selector: ValueRangeSelectorSerdeTag::ValueRange,
+                min: selector.min,
+                max: selector.max,
+                reduction: selector.reduction,
+            }
+            .serialize(serializer),
+            SelectorDefinitionSettings::DiscreteRange(selector) => {
+                DiscreteRangeSelectorSettingsSerde {
+                    quantity: self.quantity.clone(),
+                    active: self.active,
+                    entry_selection: self.entry_selection,
+                    entry_index: self.entry_index,
+                    selector: DiscreteRangeSelectorSerdeTag::DiscreteRange,
+                    min: selector.min,
+                    max: selector.max,
+                }
+                .serialize(serializer)
+            }
+            SelectorDefinitionSettings::CountRange(selector) => CountRangeSelectorSettingsSerde {
+                quantity: self.quantity.clone(),
+                active: self.active,
+                entry_selection: self.entry_selection,
+                entry_index: self.entry_index,
+                selector: CountRangeSelectorSerdeTag::CountRange,
+                min_count: selector.min_count,
+                max_count: selector.max_count,
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SelectorSettings {
+    fn deserialize<D>(deserializer: D) -> StdResult<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let settings = SelectorSettingsSerde::deserialize(deserializer)?;
+        Ok(match settings {
+            SelectorSettingsSerde::ValueRange(settings) => SelectorSettings {
+                quantity: settings.quantity,
+                active: settings.active,
+                entry_selection: settings.entry_selection,
+                entry_index: settings.entry_index,
+                selector: SelectorDefinitionSettings::ValueRange(ValueRangeSelectorSettings {
+                    min: settings.min,
+                    max: settings.max,
+                    reduction: settings.reduction,
+                }),
+            },
+            SelectorSettingsSerde::DiscreteRange(settings) => SelectorSettings {
+                quantity: settings.quantity,
+                active: settings.active,
+                entry_selection: settings.entry_selection,
+                entry_index: settings.entry_index,
+                selector: SelectorDefinitionSettings::DiscreteRange(
+                    DiscreteRangeSelectorSettings {
+                        min: settings.min,
+                        max: settings.max,
+                    },
+                ),
+            },
+            SelectorSettingsSerde::CountRange(settings) => SelectorSettings {
+                quantity: settings.quantity,
+                active: settings.active,
+                entry_selection: settings.entry_selection,
+                entry_index: settings.entry_index,
+                selector: SelectorDefinitionSettings::CountRange(CountRangeSelectorSettings {
+                    min_count: settings.min_count,
+                    max_count: settings.max_count,
+                }),
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(default, deny_unknown_fields)]
+pub struct ContinuousHistogramSettings {
+    #[serde(skip_serializing_if = "serde_defaults::is_float::<0>")]
+    pub x_min: f64,
+    #[serde(skip_serializing_if = "serde_defaults::is_float::<0>")]
+    pub x_max: f64,
+    #[serde(skip_serializing_if = "serde_defaults::is_usize::<0>")]
+    pub n_bins: usize,
+    #[serde(skip_serializing_if = "serde_defaults::is_false")]
+    pub log_x_axis: bool,
+    #[serde(
+        default = "default_true",
+        skip_serializing_if = "serde_defaults::is_true"
+    )]
+    pub log_y_axis: bool,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Optional histogram title. Defaults to the observable name when omitted."
+    )]
+    pub title: Option<String>,
+    #[serde(
+        default = "default_histogram_type_description",
+        skip_serializing_if = "is_default_histogram_type_description"
+    )]
+    #[schemars(description = "HwU TYPE description written after TYPE@ in the histogram header.")]
+    pub type_description: String,
+}
+
+impl Default for ContinuousHistogramSettings {
+    fn default() -> Self {
+        Self {
+            x_min: 0.0,
+            x_max: 0.0,
+            n_bins: 0,
+            log_x_axis: false,
+            log_y_axis: true,
+            title: None,
+            type_description: default_histogram_type_description(),
+        }
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+pub enum DiscreteBinOrdering {
+    #[default]
+    AscendingBinId,
+    ValueDescending,
+    AbsValueDescending,
+}
+
+impl DiscreteBinOrdering {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AscendingBinId => "ascending_bin_id",
+            Self::ValueDescending => "value_descending",
+            Self::AbsValueDescending => "abs_value_descending",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DiscreteBinDomainSettings {
+    ExplicitRange { min: isize, max: isize },
+    SingleBin,
+    GraphIds,
+    GraphGroupIds,
+    OrientationIds,
+    SamplingChannelIds,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DiscreteBinLabelsSettings {
+    Custom { labels: Vec<String> },
+    BinId,
+    GraphName,
+    GraphGroupMasterName,
+    Orientation,
+    SamplingChannelEdgeIds,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[serde(default, deny_unknown_fields)]
+pub struct DiscreteHistogramSettings {
+    pub domain: DiscreteBinDomainSettings,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    pub ordering: DiscreteBinOrdering,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    pub labels: Option<DiscreteBinLabelsSettings>,
+    #[serde(
+        default = "default_true",
+        skip_serializing_if = "serde_defaults::is_true"
+    )]
+    pub log_y_axis: bool,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Optional histogram title. Defaults to the observable name when omitted."
+    )]
+    pub title: Option<String>,
+    #[serde(
+        default = "default_histogram_type_description",
+        skip_serializing_if = "is_default_histogram_type_description"
+    )]
+    #[schemars(description = "HwU TYPE description written after TYPE@ in the histogram header.")]
+    pub type_description: String,
+}
+
+impl Default for DiscreteHistogramSettings {
+    fn default() -> Self {
+        Self {
+            domain: DiscreteBinDomainSettings::SingleBin,
+            ordering: DiscreteBinOrdering::AscendingBinId,
+            labels: None,
+            log_y_axis: true,
+            title: None,
+            type_description: default_histogram_type_description(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[allow(non_snake_case)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+pub enum HistogramSettings {
+    Continuous(ContinuousHistogramSettings),
+    Discrete(DiscreteHistogramSettings),
+}
+
+impl Default for HistogramSettings {
+    fn default() -> Self {
+        Self::Continuous(ContinuousHistogramSettings::default())
+    }
+}
+
+#[derive(Debug, Clone, Encode, Decode, PartialEq)]
+#[allow(non_snake_case)]
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+pub struct ObservableSettings {
+    pub covariance: CovarianceMode,
+    pub local_smoothing: Option<LocalSmoothing>,
+    pub quantity: String,
+    pub selections: Vec<String>,
+    pub entry_selection: EntrySelection,
+    pub entry_index: usize,
+    pub value_transform: ObservableValueTransform,
+    pub phase: ObservablePhase,
+    /// Preserve the group-local opposite-sign adjacent-bin averaging policy.
+    /// Distances are normalized by bin width and compared inclusively. Each fill
+    /// participates once at most; None or nonpositive values disable pairing.
+    pub misbinning_max_normalized_distance: Option<f64>,
+    pub histogram: HistogramSettings,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum HistogramKindSerde {
+    #[default]
+    Continuous,
+    Discrete,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ObservableSettingsSerde {
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    covariance: CovarianceMode,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    local_smoothing: Option<LocalSmoothing>,
+    quantity: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    selections: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_default_entry_selection")]
+    entry_selection: EntrySelection,
+    #[serde(default, skip_serializing_if = "is_default_entry_index")]
+    entry_index: usize,
+    #[serde(default, skip_serializing_if = "is_default_value_transform")]
+    value_transform: ObservableValueTransform,
+    #[serde(default, skip_serializing_if = "is_default_observable_phase")]
+    phase: ObservablePhase,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    misbinning_max_normalized_distance: Option<f64>,
+    #[serde(default)]
+    kind: Option<HistogramKindSerde>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    x_min: Option<f64>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    x_max: Option<f64>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    n_bins: Option<usize>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    log_x_axis: Option<bool>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    log_y_axis: Option<bool>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    title: Option<String>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    type_description: Option<String>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    domain: Option<DiscreteBinDomainSettings>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    ordering: Option<DiscreteBinOrdering>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    labels: Option<DiscreteBinLabelsSettings>,
+}
+
+impl JsonSchema for ObservableSettings {
+    fn schema_name() -> Cow<'static, str> {
+        "ObservableSettings".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        <ObservableSettingsSerde as JsonSchema>::json_schema(generator)
+    }
+}
+
+impl Serialize for ObservableSettings {
+    fn serialize<S>(&self, serializer: S) -> StdResult<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut raw = ObservableSettingsSerde {
+            covariance: self.covariance,
+            local_smoothing: self.local_smoothing,
+            quantity: self.quantity.clone(),
+            selections: self.selections.clone(),
+            entry_selection: self.entry_selection,
+            entry_index: self.entry_index,
+            value_transform: self.value_transform,
+            phase: self.phase,
+            misbinning_max_normalized_distance: self.misbinning_max_normalized_distance,
+            kind: None,
+            x_min: None,
+            x_max: None,
+            n_bins: None,
+            log_x_axis: None,
+            log_y_axis: None,
+            title: None,
+            type_description: None,
+            domain: None,
+            ordering: None,
+            labels: None,
+        };
+        match &self.histogram {
+            HistogramSettings::Continuous(histogram) => {
+                raw.kind = Some(HistogramKindSerde::Continuous);
+                raw.x_min = Some(histogram.x_min);
+                raw.x_max = Some(histogram.x_max);
+                raw.n_bins = Some(histogram.n_bins);
+                raw.log_x_axis = Some(histogram.log_x_axis);
+                raw.log_y_axis = Some(histogram.log_y_axis);
+                raw.title = histogram.title.clone();
+                raw.type_description = Some(histogram.type_description.clone());
+            }
+            HistogramSettings::Discrete(histogram) => {
+                raw.kind = Some(HistogramKindSerde::Discrete);
+                raw.log_y_axis = Some(histogram.log_y_axis);
+                raw.title = histogram.title.clone();
+                raw.type_description = Some(histogram.type_description.clone());
+                raw.domain = Some(histogram.domain.clone());
+                raw.ordering = Some(histogram.ordering);
+                raw.labels = histogram.labels.clone();
+            }
+        }
+        raw.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ObservableSettings {
+    fn deserialize<D>(deserializer: D) -> StdResult<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = ObservableSettingsSerde::deserialize(deserializer)?;
+        let inferred_kind = raw.kind.unwrap_or_else(|| {
+            if raw.domain.is_some() || raw.ordering.is_some() || raw.labels.is_some() {
+                HistogramKindSerde::Discrete
+            } else {
+                HistogramKindSerde::Continuous
+            }
+        });
+        let histogram = match inferred_kind {
+            HistogramKindSerde::Continuous => {
+                if raw.domain.is_some() || raw.ordering.is_some() || raw.labels.is_some() {
+                    return Err(serde::de::Error::custom(
+                        "continuous observables cannot specify discrete histogram fields",
+                    ));
+                }
+                HistogramSettings::Continuous(ContinuousHistogramSettings {
+                    x_min: raw.x_min.unwrap_or_default(),
+                    x_max: raw.x_max.unwrap_or_default(),
+                    n_bins: raw.n_bins.unwrap_or_default(),
+                    log_x_axis: raw.log_x_axis.unwrap_or(false),
+                    log_y_axis: raw.log_y_axis.unwrap_or(true),
+                    title: raw.title,
+                    type_description: raw
+                        .type_description
+                        .unwrap_or_else(default_histogram_type_description),
+                })
+            }
+            HistogramKindSerde::Discrete => {
+                if raw.x_min.is_some()
+                    || raw.x_max.is_some()
+                    || raw.n_bins.is_some()
+                    || raw.log_x_axis.is_some()
+                {
+                    return Err(serde::de::Error::custom(
+                        "discrete observables cannot specify continuous histogram fields",
+                    ));
+                }
+                HistogramSettings::Discrete(DiscreteHistogramSettings {
+                    domain: raw.domain.unwrap_or(DiscreteBinDomainSettings::SingleBin),
+                    ordering: raw.ordering.unwrap_or_default(),
+                    labels: raw.labels,
+                    log_y_axis: raw.log_y_axis.unwrap_or(true),
+                    title: raw.title,
+                    type_description: raw
+                        .type_description
+                        .unwrap_or_else(default_histogram_type_description),
+                })
+            }
+        };
+        Ok(ObservableSettings {
+            covariance: raw.covariance,
+            local_smoothing: raw.local_smoothing,
+            quantity: raw.quantity,
+            selections: raw.selections,
+            entry_selection: raw.entry_selection,
+            entry_index: raw.entry_index,
+            value_transform: raw.value_transform,
+            phase: raw.phase,
+            misbinning_max_normalized_distance: raw.misbinning_max_normalized_distance,
+            histogram,
+        })
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_histogram_type_description() -> String {
+    "AL".to_string()
+}
+
+fn is_default_histogram_type_description(value: &String) -> bool {
+    serde_defaults::show_defaults_helper(value == &default_histogram_type_description())
+}
+
+fn is_default_entry_selection(selection: &EntrySelection) -> bool {
+    serde_defaults::show_defaults_helper(selection == &EntrySelection::All)
+}
+
+fn is_default_entry_index(index: &usize) -> bool {
+    serde_defaults::show_defaults_helper(*index == 0)
+}
+
+fn is_default_selector_reduction(reduction: &SelectorReduction) -> bool {
+    serde_defaults::show_defaults_helper(reduction == &SelectorReduction::AnyInRange)
+}
+
+fn is_default_value_transform(transform: &ObservableValueTransform) -> bool {
+    serde_defaults::show_defaults_helper(transform == &ObservableValueTransform::Identity)
+}
+
+fn is_default_observable_phase(phase: &ObservablePhase) -> bool {
+    serde_defaults::show_defaults_helper(phase == &ObservablePhase::Real)
+}
+
+/// Named definitions compiled independently of any event generator or integrator.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct EventProcessingSettings {
+    pub quantities: QuantitiesSettings,
+    pub selectors: SelectorsSettings,
+    pub observables: ObservablesSettings,
+}

@@ -226,7 +226,11 @@ pub(crate) fn fenced_examples(docs: &str) -> Vec<(String, String)> {
         }
         let code = code.join("\n").trim().to_owned();
         if !code.is_empty() {
-            examples.push((language.trim().to_owned(), code));
+            let language = match language.trim() {
+                "" => "rust",
+                language => language,
+            };
+            examples.push((language.to_owned(), code));
         }
     }
     examples
@@ -256,16 +260,16 @@ pub(crate) fn string_assignment(target: &str, field: &str, value: Option<&str>) 
 
 #[cfg(test)]
 mod tests {
-    use super::{fenced_examples, first_sentence};
+    use crate::args;
 
     #[test]
     fn extracts_first_prose_sentence() {
         assert_eq!(
-            first_sentence("A complete sentence. More #emph[markup]."),
+            args::first_sentence("A complete sentence. More #emph[markup]."),
             "A complete sentence."
         );
         assert_eq!(
-            first_sentence("= Heading\n\nThe useful sentence. Another."),
+            args::first_sentence("= Heading\n\nThe useful sentence. Another."),
             "The useful sentence."
         );
     }
@@ -273,8 +277,19 @@ mod tests {
     #[test]
     fn extracts_fenced_examples_in_order() {
         assert_eq!(
-            fenced_examples("Example.\n\n```rust\nlet answer = 42;\n```"),
+            args::fenced_examples("Example.\n\n```rust\nlet answer = 42;\n```"),
             vec![("rust".to_owned(), "let answer = 42;".to_owned())]
+        );
+    }
+
+    #[test]
+    fn untagged_rustdoc_fences_default_to_rust() {
+        assert_eq!(
+            args::fenced_examples("```\nlet answer = 42;\n```\n```text\nnot Rust\n```"),
+            vec![
+                ("rust".to_owned(), "let answer = 42;".to_owned()),
+                ("text".to_owned(), "not Rust".to_owned()),
+            ]
         );
     }
 }

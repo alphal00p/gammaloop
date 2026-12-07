@@ -116,6 +116,15 @@ mod annotated_scopes {
     )]
     mod feynkit_kinematics {}
 
+    /// Compiles event analysis into sparse workers and independent statistical accumulators.
+    /// See #link("reference/rust/")[full Rustdoc] for this component.
+    #[alphal00p_docs::scope(
+        id = "feynkit-observables",
+        title = "feynkit-observables supported API",
+        format = "typst"
+    )]
+    mod feynkit_observables {}
+
     /// Carries model-aware diagrams, momentum routing, and symbolic numerators.
     /// See #link("reference/rust/")[full Rustdoc] for this component.
     #[alphal00p_docs::scope(
@@ -175,6 +184,7 @@ mod annotated_scopes {
             "feynkit-model" => Some(__alphal00p_docs_scope_feynkit_model()),
             "feynkit-ufo" => Some(__alphal00p_docs_scope_feynkit_ufo()),
             "feynkit-kinematics" => Some(__alphal00p_docs_scope_feynkit_kinematics()),
+            "feynkit-observables" => Some(__alphal00p_docs_scope_feynkit_observables()),
             "feynkit-graph" => Some(__alphal00p_docs_scope_feynkit_graph()),
             "feynkit-amplitude" => Some(__alphal00p_docs_scope_feynkit_amplitude()),
             "feynkit-generator" => Some(__alphal00p_docs_scope_feynkit_generator()),
@@ -392,6 +402,7 @@ fn rust_examples(component: &str) -> Result<&'static [RustExampleSpec]> {
         "feynkit-model" => Ok(FEYNKIT_MODEL),
         "feynkit-ufo" => Ok(FEYNKIT_UFO),
         "feynkit-kinematics" => Ok(FEYNKIT_KINEMATICS),
+        "feynkit-observables" => Ok(FEYNKIT_OBSERVABLES),
         "feynkit-graph" => Ok(FEYNKIT_GRAPH),
         "feynkit-amplitude" => Ok(FEYNKIT_AMPLITUDE),
         "feynkit-generator" => Ok(FEYNKIT_GENERATOR),
@@ -429,6 +440,12 @@ const FEYNKIT_GRAPH: &[RustExampleSpec] = &[example!(
     "FeynmanDiagram",
     "rust",
     "use feynkit_graph::FeynmanDiagram;\nfn round_trip(diagram: &FeynmanDiagram) -> Result<FeynmanDiagram, feynkit_graph::DiagramError> {\n    FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json()?)\n}"
+)];
+
+const FEYNKIT_OBSERVABLES: &[RustExampleSpec] = &[example!(
+    "ObservableBundleDefinition",
+    "rust",
+    "use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};\nlet definition = ObservableBundleDefinition::new(&EventProcessingSettings::default())?;\nlet mut worker = definition.worker();\nlet mut accumulator = definition.accumulator();\nworker.accumulate_sample(&Vec::new(), &1.0_f64)?;\nlet delta = worker.take_delta();\nassert_eq!(delta.sample_count(), 1);\naccumulator.merge_delta(&delta)?;"
 )];
 
 const FEYNKIT_AMPLITUDE: &[RustExampleSpec] = &[example!(
@@ -524,7 +541,7 @@ const GAMMALOOPRS: &[RustExampleSpec] = &[
     example!(
         "HistogramSnapshot::rebin",
         "rust",
-        "let accumulator = gammalooprs::observables::HistogramAccumulatorState::continuous(\"energy\".into(), \"weighted events\".into(), gammalooprs::observables::ObservablePhase::Real, gammalooprs::observables::ObservableValueTransform::Identity, 0.0, 4.0, false, false, 4); let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
+        "let mut accumulator = gammalooprs::observables::HistogramAccumulatorState::continuous(\"energy\".into(), \"weighted events\".into(), gammalooprs::observables::ObservablePhase::Real, gammalooprs::observables::ObservableValueTransform::Identity, 0.0, 4.0, false, false, 4); accumulator.configure_statistics(gammalooprs::observables::CovarianceMode::Full, None)?; let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
     ),
     example!(
         "HistogramAccumulatorState",
@@ -1175,6 +1192,7 @@ mod tests {
             "feynkit-model",
             "feynkit-ufo",
             "feynkit-kinematics",
+            "feynkit-observables",
             "feynkit-graph",
             "feynkit-generator",
             "feynkit-cff",

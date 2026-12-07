@@ -32,6 +32,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo"
     ],
@@ -80,6 +81,11 @@
       "linnet",
       "symbolica-notation"
     ],
+    "feynkit-observables": [
+      "feynkit-kinematics",
+      "spenso",
+      "symbolica-utils"
+    ],
     "feynkit-py": [
       "feynkit-amplitude",
       "feynkit-cff",
@@ -87,6 +93,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
       "idenso",
@@ -126,6 +133,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "gammaloop-api",
       "gammaloop-workspace-hack",
       "gammalooprs",
@@ -149,6 +157,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "idenso",
@@ -270,6 +279,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": []
     },
@@ -340,6 +350,13 @@
       "linnet": [],
       "symbolica-notation": []
     },
+    "feynkit-observables": {
+      "feynkit-kinematics": [],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-utils": []
+    },
     "feynkit-py": {
       "feynkit-amplitude": [],
       "feynkit-cff": [],
@@ -349,6 +366,7 @@
       ],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": [],
       "idenso": [],
@@ -408,6 +426,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "gammaloop-api": [],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
@@ -440,6 +459,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "gammaloop-tracing-filter": [
         "symbolica"
       ],
@@ -575,6 +595,7 @@
     "feynkit-graph": "crates/feynkit-graph",
     "feynkit-kinematics": "crates/feynkit-kinematics",
     "feynkit-model": "crates/feynkit-model",
+    "feynkit-observables": "crates/feynkit-observables",
     "feynkit-py": "crates/feynkit-py",
     "feynkit-tensor": "crates/feynkit-tensor",
     "feynkit-ufo": "crates/feynkit-ufo",
@@ -615,6 +636,7 @@
     "feynkit-graph",
     "feynkit-kinematics",
     "feynkit-model",
+    "feynkit-observables",
     "feynkit-py",
     "feynkit-tensor",
     "feynkit-ufo",
@@ -667,6 +689,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "gammaloop-workspace-hack",
       "idenso",
@@ -742,6 +765,15 @@
       "linnet",
       "symbolica-notation"
     ],
+    "feynkit-observables": [
+      "feynkit-kinematics",
+      "gammaloop-workspace-hack",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
     "feynkit-py": [
       "feynkit-amplitude",
       "feynkit-cff",
@@ -749,6 +781,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
       "gammaloop-workspace-hack",
@@ -791,6 +824,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
       "gammaloop-tracing-filter",
@@ -814,6 +848,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "gammaloop-api",
       "gammaloop-tracing-filter",
@@ -848,6 +883,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -969,6 +1005,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
       "gammaloop-api",
@@ -999,6 +1036,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "gammaloop-workspace-hack",
       "idenso",
@@ -1074,6 +1112,15 @@
       "linnet",
       "symbolica-notation"
     ],
+    "feynkit-observables": [
+      "feynkit-kinematics",
+      "gammaloop-workspace-hack",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
     "feynkit-py": [
       "feynkit-amplitude",
       "feynkit-cff",
@@ -1081,6 +1128,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
       "gammaloop-workspace-hack",
@@ -1123,6 +1171,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
       "gammaloop-tracing-filter",
@@ -1146,6 +1195,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "gammaloop-api",
       "gammaloop-tracing-filter",
@@ -1180,6 +1230,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -1287,6 +1338,7 @@
     "feynkit-graph",
     "feynkit-kinematics",
     "feynkit-model",
+    "feynkit-observables",
     "feynkit-py",
     "feynkit-tensor",
     "feynkit-ufo",
@@ -1316,6 +1368,7 @@
     "feynkit-graph",
     "feynkit-kinematics",
     "feynkit-model",
+    "feynkit-observables",
     "feynkit-py",
     "feynkit-tensor",
     "feynkit-ufo",
@@ -1357,6 +1410,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
       "gammaloop-api",
@@ -1387,6 +1441,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo"
     ],
@@ -1436,6 +1491,11 @@
       "linnet",
       "symbolica-notation"
     ],
+    "feynkit-observables": [
+      "feynkit-kinematics",
+      "spenso",
+      "symbolica-utils"
+    ],
     "feynkit-py": [
       "feynkit-amplitude",
       "feynkit-cff",
@@ -1443,6 +1503,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
       "idenso",
@@ -1483,6 +1544,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "gammaloop-api",
       "gammaloop-workspace-hack",
       "gammalooprs",
@@ -1506,6 +1568,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-observables",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "idenso",
@@ -1605,6 +1668,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": [],
       "gammaloop-api": [],
@@ -1658,6 +1722,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": []
     },
@@ -1729,6 +1794,13 @@
       "linnet": [],
       "symbolica-notation": []
     },
+    "feynkit-observables": {
+      "feynkit-kinematics": [],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-utils": []
+    },
     "feynkit-py": {
       "feynkit-amplitude": [],
       "feynkit-cff": [],
@@ -1738,6 +1810,7 @@
       ],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": [],
       "idenso": [],
@@ -1798,6 +1871,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "gammaloop-api": [],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
@@ -1830,6 +1904,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-observables": [],
       "gammaloop-tracing-filter": [
         "symbolica"
       ],

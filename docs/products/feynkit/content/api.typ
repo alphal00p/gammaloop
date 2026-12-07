@@ -4,7 +4,7 @@
 = Rust and Python interfaces
 
 #catalog-contract(
-  rust-scope: "feynkit, feynkit-model, feynkit-ufo, feynkit-kinematics, feynkit-graph, feynkit-amplitude, feynkit-generator, feynkit-cff, feynkit-tensor",
+  rust-scope: "feynkit, feynkit-model, feynkit-ufo, feynkit-kinematics, feynkit-observables, feynkit-graph, feynkit-amplitude, feynkit-generator, feynkit-cff, feynkit-tensor",
   python-scope: "symbolica.community.hepkit",
 )
 
@@ -17,6 +17,9 @@
   interpreter and `ufo_model_loader`.
 - #link("reference/rust/feynkit_kinematics/")[`feynkit-kinematics`] owns momenta, transformations,
   signatures, helicities, symbolic scalar products, Mandelstam substitutions, and generalized-kt clustering.
+- #link("reference/rust/feynkit_observables/")[`feynkit-observables`] owns producer-neutral
+  events, quantity/selector definitions, clustering preparation, correlated histogram statistics,
+  snapshots, merging, rebinning, and independent-estimate combination.
 - #link("reference/rust/feynkit_graph/")[`feynkit-graph`] owns finalized diagrams, cuts, routing,
   serialization, integral-family bases, and Linnest source output.
 - #link("reference/rust/feynkit_amplitude/")[`feynkit-amplitude`] owns coherent symbolic amplitudes,
@@ -49,6 +52,416 @@ Use the #link("quickstart/python/")[quickstart] for an installed host or the
 #link("guides/community-host/")[community-host guide] when packaging the module. The Python
 adapter does not publish a standalone wheel. Exception classes keep model, generation, graph,
 amplitude, CFF, kinematics, and tensor-reduction failures distinguishable.
+
+== Standalone event analysis
+
+`feynkit::observables` is a feature-gated facade over `feynkit-observables`.
+`Event<Scalar>` uses canonical `FourMomentum<Scalar>` objects, PDG lists, complex weights,
+and optional categorical metadata. `QuantityEvaluator` evaluates quantities without a
+histogram. `EventProcessingRuntime` compiles `EventProcessingSettings` without GammaLoop
+settings, a model, or an integrand. Supply jet PDGs explicitly or pass application-resolved
+defaults through `from_settings_with_context`; process-specific histogram labels are optional.
+
+Apply active global selectors with `process_event` while collecting events. Then call
+`accumulate_sample` once with all retained groups from one independent draw and the complete
+outer coefficient. Zero coefficients count as attempts without fills. Observable-specific
+selectors still run during accumulation. Clustering caches are local to the evaluator call,
+so deserialized events and events reused with different definitions require no preparation.
+Quantities and weight multiplication retain the input scalar precision; histogram storage
+and persisted numeric settings remain explicit binary64 boundaries.
+
+`misbinning_max_normalized_distance` retains its original behavior: within each group,
+opposite-sign nonzero contributions in adjacent in-range bins are considered in increasing
+normalized-distance order, with stable ties. Each contribution participates at most once;
+both paired weights become their arithmetic mean. Underflow and overflow are excluded.
+The threshold comparison remains inclusive, and the existing disable/eligibility rules and
+mitigation counters are unchanged. This extraction does not correct or reinterpret the policy.
+
+=== Covariance, smoothing, and rebinning
+
+Each observable accepts `covariance = { type = "none" | "full" | "banded" | "dyadic" }`.
+`none` is the default. `banded` also requires `max_bin_distance`, measured in ascending
+original-bin indices, not display order. `full` records all pairs including underflow and
+overflow. `dyadic` records squared sums on an aligned binary hierarchy, with an incomplete
+last block when the bin count is not a power of two; it is not a full covariance matrix.
+All modes record marginal moments and the inclusive integral, with and without flows.
+
+`local_smoothing = { lambda = 0.125 }` selects fixed nearest-neighbour smoothing with a
+coefficient in $[0, 1/4]$. It acts on complete per-sample bin sums before any statistical
+moments are recorded. Reflecting boundaries conserve the in-range integral and leave
+flows untouched. It cannot be combined with legacy mitigation or used on discrete bins.
+Entry counters retain their original, unsmoothed interpretation. Smoothing changes the
+observable definition; its uncertainty does not include bias relative to a sharp histogram.
+
+`HistogramSnapshot.rebin(factor)`, `rebin_at(boundary_indices)`, and `rebin_to_edges(edges)`
+return fresh analysis snapshots. They merge existing continuous bins, preserve the full
+range, and never infer sub-bin information. Missing cross moments produce a typed error
+rather than an independence assumption. Full recording supports arbitrary aligned
+coarsening; banded recording supports groups whose required pairs are all available;
+dyadic recording supports stored aligned blocks. Repeated coarsening retains the remaining
+coverage instead of reinterpreting the original distance. The original grid size is retained
+as provenance: matching output edges do not make differently smoothed source grids compatible.
+Every mode can merge the entire
+in-range histogram using its directly accumulated total moment. Discrete category grouping
+is not yet supported. Derived snapshots cannot be restored as live accumulators.
+
+`variance`, `covariance`, `integral`, and `integral_including_flows` expose uncertainties
+of estimated sample means. Bin indices follow snapshot display order, with indices $B$
+and $B+1$ representing the two flow bins. `statistical_status` separates marginal-error
+availability, recording mode, estimator provenance, and rebinning history. It does not
+certify convergence or absence of systematic bias. Insufficient or invalid moments are
+not reported as trustworthy zero uncertainties; the legacy scalar `error` accessor
+returns NaN when no valid uncertainty is available.
+
+`ObservableSettings.estimate_memory(resolved_discrete_bins)` is an explicit, allocation-free
+query for one definition. No estimate is computed or printed during ordinary accumulation.
+The returned per-accumulator estimate excludes variable event buffers, labels, clustering,
+allocator overhead, and spare capacity. Process-dependent discrete domains need a supplied
+resolved bin count. Independently accumulated populations must still be combined as
+independent estimates, not pooled as though they shared one sampling distribution.
+Rust campaigns use `IndependentEstimateLayout` and `IndependentEstimateAccumulator`.
+They retain normalized estimate covariances and integral variances, not a fictitious pooled
+sample count. The previous Rust presentation-only `sum_independent_estimates` API has been
+removed. Python retains that method and its existing bin-wise dictionary shape through a
+binding-layer adapter; rebin each population before using that Python presentation result.
+
+==== Mutable independent estimates
+
+Construct a fixed layout with `IndependentEstimateLayout::from_snapshots`. Its union of
+requested covariance and dyadic/range coverage is explicit; it does not change worker recording
+policies. Observable names identify members, while titles and labels are presentation. Bound
+snapshots additionally check resolved quantity, selector and clustering semantics. Unbound
+snapshots cannot prove common physical meaning or units: the caller must assert them. Source
+grid size and estimator provenance are retained, including legacy mitigation and local smoothing.
+
+`layout.contribution(snapshot, coefficient)` normalizes each population by its own sample count.
+Means scale by the signed coefficient and estimate covariances by its square. An external
+estimator, such as a sum of stratum estimates, can instead provide `NormalizedHistogram` values
+through `contribution_from_estimates`; its vectors follow the layout's canonical ordering.
+Discrete bin IDs, not display positions, define that ordering.
+
+`layout.into_accumulator()` creates an empty aggregate. `add_contribution`, `remove_contribution`
+and `replace_contribution` are checked and failure-atomic across the whole bundle. The exclusive
+`prepare_update` guard supports application coordination without cloning the aggregate; dropping
+it does not commit. The aggregate retains no per-child histogram collection. A campaign can
+persist one inactive-child baseline, clone it once for publication, and add active children
+sequentially. The application owns membership, exact old source/coefficient retention, retries,
+independence assertions, revision fencing and transactional publication.
+
+Each statistic retains contributor availability. Missing histograms and insufficient samples
+are unknown, not measured zeros. Removing an unknown contribution can restore availability.
+A zero coefficient has exactly zero numerical effect, without inventing source presence or
+sample counts. An aggregate with no contributors reports absent estimates. Bin means, covariances,
+integrals and fresh `rebin_at` results retain supported statistical information. The aggregate's
+rebinning descriptor reflects currently available exact coverage. Unknown covariance never
+silently becomes zero; adding target coverage later requires rebuilding from sources.
+
+Compensated addition/subtraction records a conservative arithmetic roundoff bound, separately
+from Monte Carlo uncertainty. Tiny negative variance residuals within that bound are treated as
+zero; material inconsistency returns an error. Bounds exclude input rounding and conditioning
+of raw moment centering. They do not promise bitwise inversion or arbitrarily long cancellation
+churn. Inspect the bound, and rebuild sequentially when it is too large for the application.
+Versioned aggregate checkpoints retain compensation and availability; unsupported versions error.
+The crate cannot verify contribution membership from moments alone.
+
+==== Publication and raw updates
+
+`ObservableSample::new` consumes already weighted, sorted bin contributions without a Serde
+round trip. `ObservableSample::validate` checks them without allocations or moment formation;
+single-input `combine_same_draw` is not a validation shortcut. Same-draw combination remains
+necessary for actual fragments before squaring. Zero/empty contributions still count as draws.
+
+`snapshot_view` serializes pending-inclusive raw statistics without copying bin or covariance
+arrays. Full JSON agrees with owned snapshots. `selected_snapshot_view` visits only sorted,
+requested names and is explicitly incomplete: it cannot serve as a recovery checkpoint.
+`statistics_view` omits the definition and writes a versioned reference plus statistics.
+Deserialize `ObservableStatisticsSnapshot` and call `restore(existing_definition)` to reuse the
+validated shared definition without recompiling quantities or clustering. For non-human-readable
+codecs use this statistics-only format, not flattened settings/definition JSON representations.
+Borrowed views require synchronous serialization or application-owned immutable generations.
+
+`EventProcessingRuntime.accumulator_view()` borrows committed receiving statistics when no
+draws are pending. Otherwise its owned view includes both committed and pending data without
+flushing or draining the worker. `HistogramAccumulatorState.approximate_weighted_median_position`
+inspects the same positive-weight median as a snapshot, including pending values, without
+allocating a snapshot. `examples/internal_pipeline_benchmark.rs` compares diagnostic raw
+merges and repeated versus borrowed publication, excluding physics, filesystem and UI costs.
+
+`prepare_merge_accumulator` and `prepare_merge_snapshot` pool independent raw draws with
+bundle-atomic preflight, without copying the source histogram arrays. `merge_scaled_delta`
+applies first/second-moment scaling but preserves counts; it copies only the sparse input delta.
+`remove_delta` and `prepare_remove_delta` subtract original moments and additive diagnostics,
+including pending state and empty attempts. Negative scaling is not subtraction. Raw removal
+allows negative second-moment residuals only within 32 machine epsilons times the larger operand;
+inconsistent remaining moments or count underflow error without mutation. Rebuild on precision loss.
+None of these operations subtract maxima or top-k diagnostics.
+
+Binary sample/delta `write_to` methods stream into caller-owned buffers or writers. A writer
+failure can leave partial bytes but does not change statistical state. Compression and transport
+framing outside this envelope belong to the application. `total_sample_count` and per-bin total
+accessors include pending values without flushing. `pending_storage_usage` explicitly reports
+moment payloads and dense spare capacity; sparse tree-node, allocator and event-scratch overhead
+are excluded, and no memory estimate is printed automatically.
+
+`examples/pipeline_benchmark.rs` separates construction, validation, accumulation, raw receiving,
+normalization, independent add/remove, snapshot serialization and binary encoding. Its timings
+exclude GammaBoard conversion, compression, database work, networking and browser costs.
+
+The shared Python host exposes `ObservableEvent`, `ObservableQuantity`, `ObservableEntry`,
+`ObservableAccumulator`, and `ObservableSnapshot` through `symbolica.community.hepkit`.
+These adapters use the existing double-precision Python `FourMomentum` objects and accept
+the Rust definition schemas as JSON. Raw snapshot JSON can be merged or restored without
+loading a GammaLoop process. Definition, coefficient, and snapshot failures raise `ObservableError`.
+`ObservableSnapshot` exposes named-histogram rebinning, covariance, integral, and statistical
+status queries; `ObservableAccumulator.estimate_memory` accepts a single definition as JSON.
+
+=== Sparse workers and receiving bundles
+
+`ObservableBundleDefinition` compiles quantities, selectors, resolved histogram layouts, and
+statistical policies once. `definition.histograms()` exposes the resolved metadata without
+allocating bin statistics. Definitions can be serialized separately from accumulated results;
+their fingerprint covers the resolved program and the versioned accumulation contract.
+
+Create `definition.worker()` for each evaluation worker and `definition.accumulator()` for the
+receiver. Workers share immutable definitions, keep sample-local scratch and sparse pending
+moments initially, and do not eagerly allocate full covariance matrices. `EventProcessingRuntime` is the worker
+owner; its existing serial convenience methods use the same statistical kernel.
+
+```rust
+use feynkit_observables::{
+    EventGroupList, EventProcessingSettings, ObservableBundleDefinition,
+    ObservableAccumulationError, ObservableSnapshotBundle,
+};
+
+fn accumulate_draws(
+    settings: &EventProcessingSettings,
+    draws: impl IntoIterator<Item = (EventGroupList<f64>, f64)>,
+) -> Result<ObservableSnapshotBundle, ObservableAccumulationError> {
+    let definition = ObservableBundleDefinition::new(settings)?;
+    let mut receiver = definition.accumulator();
+    let mut worker = definition.worker();
+
+    for (event_groups, coefficient) in draws {
+        worker.accumulate_sample(&event_groups, &coefficient)?;
+    }
+    receiver.merge_delta(&worker.take_delta())?;
+    Ok(receiver.snapshot_bundle())
+}
+```
+
+Global selectors still apply when collecting retained events. `prepare_sample` instead returns
+one `ObservableSample` without updating worker statistics. Its sparse bins already include
+the outer weight, group-local legacy mitigation, complete-sample aggregation, and optional
+smoothing. Pass it to `receiver.accumulate_sample` or `worker.accumulate_contribution`, once,
+without applying any of those transformations again.
+
+`take_delta` moves only pending statistics into an `ObservableBatchDelta` and clears the batch.
+It never resends committed checkpoints. Deltas carry one attempted-sample count, numeric
+observable/bin identifiers, touched marginal and cross moments, dyadic node moments, inclusive
+moments, and diagnostics. Empty or zero-weight draws still count. Zero weight sums do not
+remove nonzero second moments or entry counters. Missing entries mean zero raw moments only
+inside the declared recording policy, not zero centered covariance or known independence.
+The wire payload is Serde-compatible, including binary codecs; full snapshots are not the
+worker transport format.
+
+Individual histogram accumulators and snapshots also support Serde/Bincode checkpoints,
+including pending moments, covariance coverage, and estimator provenance. Their JSON metadata
+keeps its tagged representation; binary checkpoints use enum discriminants instead. This
+does not change definition identities or the versioned sparse-delta transport format.
+
+Both worker reducers and receiving bundles validate definition identity, supported moment
+indices, ordering, finite values, and counter/moment overflow before applying a batch. Workers
+can merge deltas into a reduction tree. `pending_sample_count` and `pending_moment_count` let
+the caller choose bounded flush intervals; long batches can become dense. Full recording still
+requires up to quadratic work in the number of bins touched by an individual sample. Dyadic
+updates visit only ancestors of touched bins rather than scanning the complete hierarchy.
+
+Pending storage adapts independently for marginal, cross, and dyadic moments. At 75% occupancy
+of a family's configured slots it changes from a sorted map to indexed storage. Incoming dense
+batches can select indexed storage before insertion. This is a bounded-memory CPU heuristic,
+not a wire-size threshold: dense marginal bins never trigger an empty full-covariance matrix.
+Promotion preserves zero-valued touched entries and reduction order. Draining resets storage
+to sparse, and the output remains the same sorted sparse delta, with unchanged definition IDs
+and binary format. The worker never constructs full histogram snapshots for this optimization.
+
+Keep one receiving `ObservableAccumulatorBundle` alive in a pooled aggregator; merge deltas
+into it and request snapshots only for reporting or checkpoints. Repeatedly cloning a snapshot,
+restoring an accumulator and snapshotting it again adds work over the entire layout even when
+the incoming batch touches one bin. If input-only validation is needed, Rust callers can use
+`delta.validate(&definition)` without constructing a temporary worker. This checks the payload,
+not arithmetic overflow against the receiver's accumulated state.
+
+Rust callers coordinating numerical and observable results can use
+`receiver.prepare_merge_delta(&delta)`: it validates once and returns a borrowed preparation.
+Call `commit()` after the other checks succeed, or drop it to leave observables unchanged.
+Exclusive access to the receiver prevents a stale validation result. GammaLoop's distributed
+master uses this operation, avoiding its former preflight-plus-merge double validation.
+This does not make external updates, retry handling, or storage transactions automatic.
+
+==== Dense transport and pooled reduction
+
+Returning full snapshots at high occupancy is not recommended: they repeat definitions,
+labels and checkpoint state. A future adaptive wire format should instead encode the same
+batch sufficient statistics as sparse entries or dense numeric arrays, independently per
+moment family. Such a protocol extension is not implemented here; all current public payloads
+remain sparse and require no negotiation changes.
+
+Choose a wire representation from actual occupied entries and encoded bytes at flush time,
+not solely from the nominal bin count or expected draws. In-memory element sizes are not the
+binary-codec sizes: indices and counters use variable-length integers. For example, with
+one-byte counters and three-byte bin indices, marginal records use about 21 bytes versus
+18 bytes without the index, so a dense payload only wins above roughly 86% occupancy.
+Full cross moments with two three-byte indices use about 14 bytes versus 8 bytes dense,
+giving a roughly 57% threshold. Headers, masks, compression and actual counts change these
+figures; they are illustrations, not stable defaults. A measured minimum saving should cover
+conversion cost. The internal 75% storage threshold is deliberately a different policy.
+
+Workers and intermediate reducers should negotiate the definition and supported wire version
+once. Each reducer accepts either representation, accumulates into its local storage, then
+chooses its outgoing representation independently: the union of many sparse worker batches
+can be dense. The final receiver stays persistent. Keep exact batch identity, attempt counts,
+iteration/stratum boundaries and deduplication outside either encoding. Never choose coverage
+from observed zeros, infer pair occupancy from marginal occupancy, or change the user's
+covariance policy to enable a smaller payload. Same-draw assembly still precedes moment formation.
+
+The standalone `merge_benchmark` example compares receiver merges, the former double preflight,
+worker reduction, full-snapshot merging, snapshot reconstruction, validation and binary transport
+over four occupancy levels and all covariance modes. Build it with
+`just build feynkit-observables --example merge_benchmark`. Its CSV timings are synthetic
+warm-process microbenchmarks, not end-to-end distributed integration throughput; setup and
+event evaluation are excluded. Full-snapshot merging is the current standalone implementation,
+not a reconstruction of a historical GammaLoop binary, and does not provide the same overflow
+preflight as delta merging.
+
+==== Draw identity and Python transport
+
+The caller owns scheduling, transport, batch/retry identifiers, and separation of statistical
+populations. A delta must be delivered exactly once. If multiple workers evaluate parts of
+one correlated draw, call `definition.combine_same_draw(parts)` on their prepared contributions,
+then accumulate that result once. This sums bin weights before squaring or forming cross moments;
+it neither reapplies weights nor repeats smoothing. Even an empty collection represents one
+empty draw when accumulated. Inputs are validated without first squaring them, so individually
+large, cancelling contributions do not prematurely overflow their second moments.
+
+Each part must contain complete legacy-mitigation groups. Lost pairings from a split group cannot
+be reconstructed from binned contributions. Fixed linear smoothing commutes with combining parts,
+up to floating-point rounding. The caller establishes draw identity and prevents duplicates;
+the method name is an explicit statistical operation, not automatic inference from graph IDs.
+Independent draws instead use delta merging. Arbitrary batching does not promise bitwise equality.
+
+The Python host exposes `ObservableSample`, `ObservableBatchDelta`, and `ObservableBundle`.
+An `ObservableAccumulator` acts as a sparse worker: export `definition_json()`, prepare samples
+or accumulate events, and call `take_delta()`. Instantiate `ObservableBundle(definition_json)`
+on the receiving side. `ObservableAccumulator.from_definition_json` accepts definitions exported
+by GammaLoop as well, without requiring GammaLoop in the standalone worker environment.
+The explicit memory estimate describes fixed receiving storage; data-dependent worker scratch
+and pending sparse moments are excluded.
+
+`ObservableBatchDelta.to_bytes()` / `from_bytes()` and the corresponding `ObservableSample`
+methods use one shared binary codec in Rust, FeynKit Python, and GammaLoop Python. The format
+has a payload-kind/version header and a versioned statistical payload; wrong kinds, unsupported
+versions, truncation, and trailing bytes are rejected. Definition identity and statistical
+structure are validated on combination or accumulation. Send the compiled definition separately;
+binary payloads do not contain it. JSON remains available for inspection.
+
+```python
+left = worker.prepare_sample(left_complete_groups, coefficient=weight)
+right = worker.prepare_sample(right_complete_groups, coefficient=weight)
+received = hep.ObservableSample.from_bytes(right.to_bytes())
+complete = worker.combine_same_draw([left, received])
+worker.accumulate_contribution(complete)
+receiver.merge_delta(hep.ObservableBatchDelta.from_bytes(worker.take_delta().to_bytes()))
+```
+
+=== Known limitations and future work
+
+The following is an implementation backlog, not a description of available APIs.
+
+- Custom quantities or precomputed entries should enter the same compiled-definition and sparse
+  sample pipeline. Low-level histogram filling already exists, but configured quantities currently
+  come from a closed set. Extensions must preserve definition identity and worker validation.
+- Initial histogram definitions should support explicit nonuniform bin edges. Also add discrete
+  category grouping and bin-width-normalized density views; current rebinning only coarsens
+  existing continuous bins.
+- Derived analysis should support normalized distributions, ratios, efficiencies, and asymmetries
+  with the necessary covariance propagation. Deterministic rescaling is not normalization by an
+  estimated integral. Nonlinear error propagation must state its approximation and handle invalid
+  or near-zero denominators explicitly; signed weights do not imply binomial counting statistics.
+- Optional cross-observable covariance should cover explicitly requested pairs or blocks. Current
+  `full` coverage is within one histogram, not across every observable in the bundle. An optional
+  bin-to-total cross moment could support normalized-bin marginal errors with linear storage;
+  it would not supply the full covariance of the normalized distribution.
+- Python parity with the Rust mutable independent-estimate and borrowed-publication APIs is
+  deferred. The Python `sum_independent_estimates` result retains only bin-wise estimates and errors.
+- Numerical hardening should include cancellation and reduction-order stress tests, compensated
+  sums, and investigation of sparse-compatible stable moment accumulation. Ordinary raw second
+  moments can lose accuracy when centering nearly equal large numbers. Statistical availability
+  does not certify numerical conditioning or Monte Carlo convergence.
+- Later extensions include multidimensional histograms, profiles, and named weight variations.
+  Reuse quantity evaluation and clustering for weight variations where their definitions permit it.
+
+==== Pooling samples versus adding independent estimates
+
+Identical bin definitions do not determine the statistical operation. Independent batches of
+fully weighted draws estimating the same target can pool sample counts, weight sums, squared
+sums, and recorded cross products. Different importance-sampling proposals alone do not imply
+different targets.
+
+Independently integrated additive components instead retain their separate sample counts: add
+each component's mean and the variance of that mean. Their covariance matrices, where recorded,
+also add. Pooling the raw counts would average the component contributions instead of summing
+them. Graph groups are an example only when integrated separately with independent draws;
+group identity itself does not imply independence. Groups evaluated at a shared Monte Carlo
+point must be combined within that draw before moments are formed. A group randomly selected
+with its inverse selection-probability weight can instead constitute a draw estimating the total.
+
+=== Discover supported rebinnings
+
+`HistogramSnapshot.rebinning_descriptor()` describes supported merges on the current grid.
+Its Rust `check_boundaries` method and strict `rebin_at` share the same eligibility decision.
+`uniform_factors()` discovers supported equal-size groups without constructing histograms.
+Unsupported merged ranges produce `ObservableError::UnsupportedRebinning`; malformed boundaries
+and unsupported histogram kinds remain definition errors. Direct unavailable covariance queries
+still produce `MissingCovariance`.
+
+The descriptor represents supported contiguous merge ranges using current bin-boundary indices. A complete
+rebinning partitions the full range into supported ranges. Equivalently, boundaries are vertices
+and each permitted merge is a forward transition; a path from zero to the bin count describes
+one valid rebinning. Its canonical representation consists of a per-start contiguous end limit
+and sorted, unique extra aggregate ranges, rather than exponentially many partitions.
+A list of individually permitted boundary positions is insufficient because
+validity depends on which boundaries are consecutive.
+
+For an original continuous histogram:
+- Full covariance permits every coarsening at existing edges.
+- Banded distance `d` permits groups of at most `d + 1` consecutive bins, plus the complete
+  in-range merge whose second moment is recorded separately.
+- Dyadic recording permits stored aligned blocks, including clipped final blocks, and individual
+  bins; arbitrary unions of those blocks require additional cross moments.
+- No cross-bin recording permits the unchanged binning and the complete in-range merge.
+
+The descriptor uses actual retained moment coverage, including aggregate and total
+moments, not just the original covariance-mode setting. Repeated rebinning changes that coverage.
+Missing covariance is never inferred from observed zeros. Flow bins remain unchanged and discrete
+category grouping is reported as unsupported.
+
+In FeynKit Python, obtain it with `snapshot.rebinning_descriptor(name)`; in GammaLoop Python,
+use `histogram.rebinning_descriptor()`. Both expose `bin_count`, `supported`,
+`contiguous_end_limits`, `aggregate_ranges`, `uniform_factors()`, `allows(boundaries)`,
+`rejection_reason(boundaries)`, and `to_json()`. `rejection_reason` returns `None` for a supported
+partition and a diagnostic otherwise. Bin coordinates on the source histogram provide physical
+edges. Structural support is distinct from insufficient samples, invalid numerical moments,
+and estimator bias; the descriptor does not certify those properties.
+
+```python
+options = snapshot.rebinning_descriptor("pt")
+factors = options.uniform_factors()
+boundaries = [0, options.bin_count]
+if options.allows(boundaries):
+    coarse = snapshot.rebin_at("pt", boundaries)
+else:
+    print(options.rejection_reason(boundaries))
+```
 
 == Three-dimensional energy representations
 

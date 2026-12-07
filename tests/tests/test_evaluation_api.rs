@@ -1,11 +1,23 @@
+use feynkit_observables::ObservableBundleDefinition;
+use gammaloop_api::commands::evaluate_samples;
+use gammaloop_api::commands::observables::ObservableBundleRequest;
+use gammaloop_integration_tests::SERIAL_TEST_LOCK;
+use gammalooprs::integrands::HasIntegrand;
 use gammalooprs::integrands::evaluation::{
     BatchSampleEvaluationResult, PreciseEvaluationResultOutput,
 };
+use gammalooprs::integrands::process::{EvaluationTarget, GaussianReferenceFunction};
 use gammalooprs::observables::{EventProcessingRuntime, ObservableSnapshotBundle};
+use gammalooprs::settings::runtime::StabilityLevelSetting;
+use gammalooprs::utils::F;
+use spenso::algebra::algebraic_traits::IsZero;
+use spenso::algebra::complex::Complex;
+use std::slice;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
+use symbolica::numerical_integration::Sample;
 
 use color_eyre::Result;
 use feynkit_model::Model;
@@ -1019,6 +1031,318 @@ fn lu_rust_generated_events_follow_graph_grouping_and_cut_ids() -> Result<()> {
 }
 
 #[test]
+fn lu_rust_out_of_range_samples_are_zero_without_events() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let mut cli = setup_sm_differential_lu_cli("lu_rust_out_of_range_samples")?;
+    configure_jet_quantities(&mut cli)?;
+    add_jet_observables(&mut cli)?;
+    cli.run_command(
+        "set process kv general.generate_events=true stability.escalate_if_exact_zero=true",
+    )?;
+    let point = default_xspace_point(&cli)?;
+    let baseline =
+        evaluate_x_samples_with_weights(&mut cli, slice::from_ref(&point), Some(&[3.0]))?;
+    let mut points = vec![point.clone()];
+    for coordinate_index in 0..point.len() {
+        for value in [-1.0, -0.0, 0.0, 1.0, 2.0] {
+            let mut outside = point.clone();
+            outside[coordinate_index] = value;
+            points.push(outside);
+        }
+    }
+    points.push(point.clone());
+    let weights = vec![3.0; points.len()];
+    let results = evaluate_x_samples_with_weights(&mut cli, &points, Some(&weights))?;
+    assert_eq!(results.samples.len(), points.len());
+    for (index, sample) in results.samples.iter().enumerate() {
+        assert_eq!(sample.evaluation.integrator_weight, F(3.0));
+        if index == 0 || index == points.len() - 1 {
+            assert_eq!(
+                sample.evaluation.integrand_result,
+                baseline.samples[0].evaluation.integrand_result
+            );
+            assert!(!sample.evaluation.event_groups.is_empty());
+        } else {
+            assert_eq!(sample.evaluation.integrand_result, Complex::new_zero());
+            assert_eq!(
+                sample.evaluation.absolute_integrand_result,
+                Some(Complex::new_zero())
+            );
+            assert_eq!(sample.evaluation.parameterization_jacobian, Some(F(1.0)));
+            assert!(sample.evaluation.event_groups.is_empty());
+            let metadata = metadata(sample);
+            assert!(!metadata.is_nan);
+            assert!(metadata.stability_results.is_empty());
+            assert_eq!(metadata.parameterization_time, Duration::ZERO);
+            assert_eq!(metadata.integrand_evaluation_time, Duration::ZERO);
+            assert_eq!(metadata.event_processing_time, Duration::ZERO);
+            assert_eq!(metadata.generated_event_count, 0);
+            assert_eq!(metadata.accepted_event_count, 0);
+        }
+    }
+    let observables = accumulate_results(&mut cli, &results)?;
+    let baseline_observables = accumulate_results(&mut cli, &baseline)?;
+    for (name, histogram) in &observables.histograms {
+        assert_eq!(histogram.sample_count, points.len());
+        let expected = 2.0 * histogram_total_sum_weights(&baseline_observables.histograms[name]);
+        let actual = histogram_total_sum_weights(histogram);
+        assert!((actual - expected).abs() <= 1.0e-12 * expected.abs().max(1.0));
+    }
+
+    let array = Array2::from_shape_vec((1, point.len()), points[1].clone())?;
+    let request = EvaluateSamples {
+        process_id: None,
+        integrand_name: None,
+        use_arb_prec: false,
+        minimal_output: false,
+        return_generated_events: None,
+        momentum_space: false,
+        points: array.view(),
+        integrator_weights: None,
+        discrete_dims: None,
+        graph_names: None,
+        orientations: None,
+    };
+    let single = evaluate_samples::evaluate_sample(&mut cli.state, &request)?;
+    assert_eq!(
+        single.sample.evaluation.integrand_result,
+        Complex::new_zero()
+    );
+    assert_eq!(
+        single.sample.evaluation.absolute_integrand_result,
+        Some(Complex::new_zero())
+    );
+    let precise = evaluate_x_samples_precise(&mut cli, &points[1..3])?;
+    assert_eq!(precise.samples.len(), 2);
+    for sample in precise.samples {
+        let PreciseEvaluationResultOutput::Arb(result) = sample.evaluation else {
+            panic!("forced Arb zero must preserve the precision contract");
+        };
+        assert!(result.integrand_result.is_zero());
+        assert_eq!(
+            result.absolute_integrand_result.as_ref(),
+            Some(&result.integrand_result)
+        );
+        assert!(result.event_groups.is_empty());
+        assert!(
+            result
+                .evaluation_metadata
+                .unwrap()
+                .stability_results
+                .is_empty()
+        );
+    }
+    for value in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+        for coordinate_index in [0, point.len() - 1] {
+            let mut invalid = points[1].clone();
+            invalid[coordinate_index] = value;
+            let error = evaluate_x_samples(&mut cli, slice::from_ref(&invalid)).unwrap_err();
+            assert!(error.to_string().contains("must be finite"));
+            let mixed = [points[1].clone(), point.clone(), invalid];
+            assert!(evaluate_x_samples(&mut cli, &mixed).is_err());
+            assert!(evaluate_x_samples_precise(&mut cli, &mixed).is_err());
+            let invalid_points = Array2::from_shape_vec(
+                (mixed.len(), point.len()),
+                mixed.into_iter().flatten().collect(),
+            )?;
+            let invalid_request = EvaluateSamples {
+                points: invalid_points.view(),
+                ..request.clone()
+            };
+            assert!(invalid_request.run_observables(&mut cli.state).is_err());
+        }
+    }
+    let reference = GaussianReferenceFunction::centered(1.0, point.len() / 3)?;
+    let (process_id, name) = cli.state.find_integrand_ref(None, None)?;
+    let model = cli.state.resolve_model_for_integrand(process_id, &name)?;
+    let integrand = cli
+        .state
+        .process_list
+        .get_integrand_mut(process_id, &name)?;
+    integrand.get_mut_settings().stability.levels = vec![StabilityLevelSetting::default_quad()];
+    integrand.warm_up(&model)?;
+    let outside = Sample::Continuous(F(3.0), points[1].iter().copied().map(F).collect());
+    let precise =
+        integrand.evaluate_sample_precise(&outside, &model, F(3.0), false, Complex::new_zero())?;
+    let PreciseEvaluationResultOutput::Quad(result) = precise.into_output(false) else {
+        panic!("zero must preserve the configured Quad precision");
+    };
+    assert!(result.integrand_result.is_zero());
+    assert_eq!(
+        result.absolute_integrand_result.as_ref(),
+        Some(&result.integrand_result)
+    );
+    let single =
+        integrand.evaluate_sample(&outside, &model, F(3.0), 1, false, Complex::new_zero())?;
+    assert_eq!(single.integrand_result, Complex::new_zero());
+    let report =
+        integrand.evaluate_reference_coordinates(&points[1..points.len() - 1], &reference)?;
+    assert_eq!(report.finite_sample_count, points.len() - 2);
+    assert_eq!(report.normalization, 0.0);
+    assert_eq!(report.second_moment, 0.0);
+    for value in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+        let mut invalid = points[1].clone();
+        invalid[point.len() - 1] = value;
+        assert!(
+            integrand
+                .evaluate_reference_coordinates(slice::from_ref(&invalid), &reference)
+                .is_err()
+        );
+        assert!(
+            integrand
+                .evaluate_reference_discrete_coordinates(&[], slice::from_ref(&invalid), &reference)
+                .is_err()
+        );
+    }
+    let reference_batch = integrand.evaluate_samples_raw(
+        EvaluationTarget::Reference(&reference),
+        slice::from_ref(&outside),
+        1,
+        false,
+        false,
+        Complex::new_zero(),
+    )?;
+    assert_eq!(
+        reference_batch.samples[0].integrand_result,
+        Complex::new_zero()
+    );
+    assert_eq!(
+        reference_batch.samples[0].absolute_integrand_result,
+        Some(Complex::new_zero())
+    );
+    let unexpected_discrete = Sample::Discrete(F(3.0), 0, Some(Box::new(outside)));
+    assert!(
+        integrand
+            .evaluate_sample(
+                &unexpected_discrete,
+                &model,
+                F(3.0),
+                1,
+                false,
+                Complex::new_zero()
+            )
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn lu_rust_out_of_range_samples_reject_invalid_discrete_input() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let mut cli = setup_sm_differential_lu_cli("lu_rust_out_of_range_discrete_input")?;
+    cli.run_command(
+        r#"set process string '
+[sampling]
+graphs = "monte_carlo"
+orientations = "monte_carlo"
+sampling_multichanneling = true
+sampling_channels = "monte_carlo"
+'"#,
+    )?;
+    let mut point = default_xspace_point(&cli)?;
+    point[0] = 0.0;
+    let invalid_selections = [
+        vec![],
+        vec![0],
+        vec![0, 0],
+        vec![0, 0, 0, 0],
+        vec![usize::MAX, 0, 0],
+        vec![0, usize::MAX, 0],
+        vec![0, 0, usize::MAX],
+    ];
+    for selection in &invalid_selections {
+        assert!(
+            evaluate_x_samples_with_discrete_dims(
+                &mut cli,
+                slice::from_ref(&point),
+                slice::from_ref(selection)
+            )
+            .is_err()
+        );
+        let points = Array2::from_shape_vec((1, point.len()), point.clone())?;
+        let discrete_dims = Array2::from_shape_vec((1, selection.len()), selection.clone())?;
+        assert!(
+            EvaluateSamples {
+                process_id: None,
+                integrand_name: None,
+                use_arb_prec: false,
+                minimal_output: true,
+                return_generated_events: None,
+                momentum_space: false,
+                points: points.view(),
+                integrator_weights: None,
+                discrete_dims: Some(discrete_dims.view()),
+                graph_names: None,
+                orientations: None,
+            }
+            .run_observables(&mut cli.state)
+            .is_err()
+        );
+    }
+    let (process_id, name) = cli.state.find_integrand_ref(None, None)?;
+    let model = cli.state.resolve_model_for_integrand(process_id, &name)?;
+    let integrand = cli
+        .state
+        .process_list
+        .get_integrand_mut(process_id, &name)?;
+    integrand.warm_up(&model)?;
+    let coordinates = point.iter().copied().map(F).collect::<Vec<_>>();
+    let valid = Sample::Uniform(F(2.0), vec![0, 0, 0], coordinates.clone());
+    let result =
+        integrand.evaluate_sample(&valid, &model, F(2.0), 1, false, Complex::new_zero())?;
+    assert_eq!(result.integrand_result, Complex::new_zero());
+    assert_eq!(result.integrator_weight, F(2.0));
+    for selection in invalid_selections {
+        let uniform = Sample::Uniform(F(2.0), selection.clone(), coordinates.clone());
+        let mut nested = Sample::Continuous(F(2.0), coordinates.clone());
+        for index in selection.into_iter().rev() {
+            nested = Sample::Discrete(F(2.0), index, Some(Box::new(nested)));
+        }
+        for invalid in [uniform, nested] {
+            assert!(
+                integrand
+                    .evaluate_sample(&invalid, &model, F(2.0), 1, false, Complex::new_zero())
+                    .is_err()
+            );
+            assert!(
+                integrand
+                    .evaluate_samples_raw(
+                        EvaluationTarget::Physical(&model),
+                        slice::from_ref(&invalid),
+                        1,
+                        false,
+                        false,
+                        Complex::new_zero()
+                    )
+                    .is_err()
+            );
+            assert!(
+                integrand
+                    .evaluate_samples_precise_raw(
+                        &model,
+                        slice::from_ref(&invalid),
+                        true,
+                        Complex::new_zero()
+                    )
+                    .is_err()
+            );
+        }
+    }
+    for invalid in [
+        Sample::Discrete(F(1.0), 0, None),
+        Sample::Uniform(F(1.0), vec![0, 0, 0], vec![F(0.0)]),
+        Sample::Discrete(F(1.0), usize::MAX, Some(Box::new(valid))),
+    ] {
+        assert!(
+            integrand
+                .evaluate_sample(&invalid, &model, F(1.0), 1, false, Complex::new_zero())
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn lu_rust_precise_evaluate_samples_returns_precision_tagged_results() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     let mut cli = setup_sm_differential_lu_cli("lu_rust_precise_evaluate_samples")?;
@@ -1338,6 +1662,111 @@ fn lu_rust_xspace_integrator_weights_scale_observable_histograms() -> Result<()>
         3.0 * unit_total
     );
 
+    let definition_request = ObservableBundleRequest::default();
+    let definition = definition_request.definition(&mut weighted_cli.state)?;
+    let mut receiver = definition_request.instantiate(&mut weighted_cli.state)?;
+    let mut expected = observable_accumulator(&mut weighted_cli)?;
+    assert!(
+        receiver
+            .snapshot_bundle()
+            .histograms
+            .values()
+            .all(|histogram| histogram.sample_count == 0)
+    );
+    let mut sparse_points = point.clone();
+    sparse_points.extend(vec![0.0; point.len()]);
+    let sparse_points = Array2::from_shape_vec((2, point.len()), sparse_points)?;
+    let sparse_weights = Array1::from_vec(vec![3.0, 2.0]);
+    let mut sparse_request = EvaluateSamples {
+        process_id: None,
+        integrand_name: None,
+        use_arb_prec: false,
+        minimal_output: true,
+        return_generated_events: Some(false),
+        momentum_space: false,
+        points: sparse_points.view(),
+        integrator_weights: Some(sparse_weights.view()),
+        discrete_dims: None,
+        graph_names: None,
+        orientations: None,
+    };
+    let sparse = sparse_request.run_with_observables(&mut weighted_cli.state)?;
+    let delta = sparse_request.run_observables(&mut weighted_cli.state)?;
+    assert_eq!(
+        serde_json::to_value(&delta)?,
+        serde_json::to_value(&sparse.observables)?
+    );
+    assert_eq!(sparse.observables.sample_count(), 2);
+    assert!(
+        sparse
+            .evaluation
+            .samples
+            .iter()
+            .all(|sample| sample.evaluation.event_groups.is_empty())
+    );
+    assert_eq!(
+        sparse.evaluation.samples[1].evaluation.integrand_result,
+        Complex::new_zero()
+    );
+    receiver.merge_delta(&sparse.observables)?;
+    for sample in &weighted_results.samples {
+        expected.accumulate_sample(
+            &sample.evaluation.event_groups,
+            &sample.evaluation.integrator_weight,
+        )?;
+    }
+    expected.accumulate_sample(&Default::default(), &F(2.0))?;
+    assert_eq!(receiver.snapshot_bundle(), expected.snapshot_bundle());
+    let exported = serde_json::to_string(&definition)?;
+    let imported: ObservableBundleDefinition = serde_json::from_str(&exported)?;
+    assert_eq!(definition.id(), imported.id());
+
+    let single_points = Array2::from_shape_vec((1, point.len()), point)?;
+    sparse_request.points = single_points.view();
+    sparse_request.integrator_weights = None;
+    assert_eq!(
+        sparse_request
+            .run_observables(&mut weighted_cli.state)?
+            .sample_count(),
+        1
+    );
+    let zero_weights = Array1::from_vec(vec![0.0]);
+    sparse_request.integrator_weights = Some(zero_weights.view());
+    let zero = sparse_request.run_observables(&mut weighted_cli.state)?;
+    let mut zero_receiver = definition.accumulator();
+    zero_receiver.merge_delta(&zero)?;
+    for histogram in zero_receiver.snapshot_bundle().histograms.values() {
+        assert_eq!(histogram.sample_count, 1);
+        assert_eq!(histogram_total_sum_weights(histogram), 0.0);
+    }
+    let empty_points = Array2::zeros((0, single_points.ncols()));
+    sparse_request.points = empty_points.view();
+    sparse_request.integrator_weights = None;
+    assert_eq!(
+        sparse_request
+            .run_observables(&mut weighted_cli.state)?
+            .sample_count(),
+        0
+    );
+    sparse_request.return_generated_events = Some(true);
+    assert!(
+        sparse_request
+            .run_observables(&mut weighted_cli.state)
+            .is_err()
+    );
+
+    let momentum_point = default_momentum_space_point(&weighted_cli)?;
+    let momentum_points = Array2::from_shape_vec((1, momentum_point.len()), momentum_point)?;
+    sparse_request.points = momentum_points.view();
+    sparse_request.momentum_space = true;
+    sparse_request.return_generated_events = Some(false);
+    let combined = sparse_request.run_with_observables(&mut weighted_cli.state)?;
+    let delta = sparse_request.run_observables(&mut weighted_cli.state)?;
+    assert_eq!(
+        serde_json::to_value(&delta)?,
+        serde_json::to_value(&combined.observables)?
+    );
+
     Ok(())
 }
 
@@ -1357,7 +1786,7 @@ fn lu_rust_default_clustered_pdgs_match_explicit_massless_qcd_list() -> Result<(
     explicit_cli.run_command("set process kv general.generate_events=true")?;
     configure_jet_quantities_with_clustered_pdgs(
         &mut explicit_cli,
-        Some("[-4, -3, -2, -1, 1, 2, 3, 4, 21]"),
+        Some("[-9000005, -4, -3, -2, -1, 1, 2, 3, 4, 21, 9000005]"),
     )?;
     add_jet_observables(&mut explicit_cli)?;
 
@@ -1368,6 +1797,76 @@ fn lu_rust_default_clustered_pdgs_match_explicit_massless_qcd_list() -> Result<(
         accumulate_results(&mut explicit_cli, &explicit_results)?
     );
 
+    Ok(())
+}
+
+#[test]
+fn lu_rust_momentum_space_rejects_nonfinite_inputs_before_preparation() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let mut cli = setup_sm_differential_lu_cli("lu_rust_momentum_space_nonfinite_inputs")?;
+    let point = default_momentum_space_point(&cli)?;
+    for disable_subtraction in [false, true] {
+        cli.run_command(&format!(
+            "set process kv subtraction.disable_threshold_subtraction={disable_subtraction}"
+        ))?;
+        for coordinate_index in 0..point.len() {
+            for value in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+                let mut invalid = point.clone();
+                invalid[coordinate_index] = value;
+                let error = evaluate_momentum_sample(&mut cli, &invalid).unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("Momentum-space coordinates must be finite")
+                );
+                let batch = Array2::from_shape_vec(
+                    (2, point.len()),
+                    invalid.into_iter().chain(point.iter().copied()).collect(),
+                )?;
+                let request = EvaluateSamples {
+                    process_id: None,
+                    integrand_name: None,
+                    use_arb_prec: false,
+                    minimal_output: false,
+                    return_generated_events: None,
+                    momentum_space: true,
+                    points: batch.view(),
+                    integrator_weights: None,
+                    discrete_dims: None,
+                    graph_names: None,
+                    orientations: None,
+                };
+                let error =
+                    evaluate_samples::evaluate_samples(&mut cli.state, &request).unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("Momentum-space coordinates must be finite")
+                );
+                assert!(request.run_observables(&mut cli.state).is_err());
+                let precise = EvaluateSamplesPrecise {
+                    process_id: None,
+                    integrand_name: None,
+                    use_arb_prec: true,
+                    minimal_output: false,
+                    return_generated_events: None,
+                    momentum_space: true,
+                    points: batch.view(),
+                    integrator_weights: None,
+                    discrete_dims: None,
+                    graph_names: None,
+                    orientations: None,
+                };
+                let error = evaluate_samples::evaluate_samples_precise(&mut cli.state, &precise)
+                    .unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("Momentum-space coordinates must be finite")
+                );
+            }
+        }
+    }
     Ok(())
 }
 

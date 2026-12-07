@@ -1,5 +1,8 @@
+use bincode::config;
+use bincode::serde as bincode_serde;
 use color_eyre::Result;
 use gammaloop_integration_tests::{clean_test, get_tests_workspace_path};
+use gammalooprs::integrate::EventOutput;
 use gammalooprs::{
     integrands::evaluation::GraphEvaluationResult,
     momentum::{Energy, FourMomentum, ThreeMomentum},
@@ -91,7 +94,6 @@ fn make_multi_event(
             weights,
             threshold_counterterms: None,
         },
-        derived_observable_data: Default::default(),
     }
 }
 
@@ -143,6 +145,8 @@ fn runtime_settings() -> RuntimeSettings {
             value_transform: ObservableValueTransform::Identity,
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
+            covariance: Default::default(),
+            local_smoothing: None,
             histogram: continuous_histogram(0.0, 1.0, 2),
         },
     );
@@ -157,6 +161,8 @@ fn runtime_settings() -> RuntimeSettings {
             value_transform: ObservableValueTransform::Identity,
             phase: ObservablePhase::Imag,
             misbinning_max_normalized_distance: None,
+            covariance: Default::default(),
+            local_smoothing: None,
             histogram: continuous_histogram(0.0, 1.0, 2),
         },
     );
@@ -201,6 +207,8 @@ fn jet_count_runtime_settings(with_misbinning: bool) -> RuntimeSettings {
             value_transform: ObservableValueTransform::Identity,
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: with_misbinning.then_some(0.1),
+            covariance: Default::default(),
+            local_smoothing: None,
             histogram: discrete_histogram(0, 6),
         },
     );
@@ -225,6 +233,8 @@ fn insert_histogram_observable(
             value_transform: ObservableValueTransform::Identity,
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
+            covariance: Default::default(),
+            local_smoothing: None,
             histogram: continuous_histogram(x_min, x_max, n_bins),
         },
     );
@@ -464,6 +474,8 @@ fn leading_particle_quantity_runtime_settings(
             value_transform: ObservableValueTransform::Identity,
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
+            covariance: Default::default(),
+            local_smoothing: None,
             histogram: continuous_histogram(x_min, x_max, n_bins),
         },
     );
@@ -489,6 +501,8 @@ fn leading_pair_quantity_runtime_settings(order: QuantityOrder) -> RuntimeSettin
             value_transform: ObservableValueTransform::Identity,
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
+            covariance: Default::default(),
+            local_smoothing: None,
             histogram: continuous_histogram(0.0, 6.0, 6),
         },
     );
@@ -711,6 +725,19 @@ fn event_processing_runtime_merges_worker_results_and_batch_histograms() -> Resu
     );
 
     let mut master = EventProcessingRuntime::from_settings(&settings)?;
+    let mut same_draw = master.cleared_observable_clone();
+    let left_part = same_draw.prepare_sample(&singleton_groups(left_event.clone()), &F(1.0))?;
+    let right_part = same_draw.prepare_sample(&singleton_groups(right_event.clone()), &F(1.0))?;
+    let combined = same_draw
+        .definition()
+        .combine_same_draw([&left_part, &right_part])?;
+    same_draw.accumulate_contribution(&combined)?;
+    let combined_delta = same_draw.take_delta();
+    assert_eq!(combined_delta.sample_count(), 1);
+    let mut complete_groups = singleton_groups(left_event.clone());
+    complete_groups.push_singleton(right_event.clone());
+    same_draw.accumulate_sample(&complete_groups, &F(1.0))?;
+    assert_eq!(combined_delta, same_draw.take_delta());
     master.accumulate_sample(&singleton_groups(left_event.clone()), &F(1.0))?;
 
     let mut worker = master.cleared_observable_clone();
@@ -736,8 +763,17 @@ fn event_processing_runtime_merges_worker_results_and_batch_histograms() -> Resu
     batch_master.accumulate_sample(&singleton_groups(left_event), &F(1.0))?;
     let mut batch_worker = batch_master.cleared_observable_clone();
     batch_worker.accumulate_sample(&singleton_groups(right_event), &F(1.0))?;
-    let mut bundle = batch_worker.accumulator_bundle();
-    batch_master.merge_accumulator_bundle(&mut bundle)?;
+    let bundle = batch_worker.take_delta();
+    let wire =
+        bincode_serde::encode_to_vec(EventOutput::Histogram { delta: bundle }, config::standard())?;
+    let (event_output, consumed): (EventOutput, usize) =
+        bincode_serde::decode_from_slice(&wire, config::standard())?;
+    assert_eq!(consumed, wire.len());
+    let EventOutput::Histogram { delta } = event_output else {
+        panic!("expected sparse histogram output");
+    };
+    assert_eq!(delta.sample_count(), 1);
+    batch_master.merge_delta(&delta)?;
     batch_master.update_results(0);
 
     let batch_snapshot = batch_master.snapshot_bundle();
@@ -1027,6 +1063,8 @@ fn leading_only_uses_pt_for_default_jet_ordering() -> Result<()> {
             value_transform: ObservableValueTransform::Identity,
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
+            covariance: Default::default(),
+            local_smoothing: None,
             histogram: continuous_histogram(0.0, 3.0, 6),
         },
     );

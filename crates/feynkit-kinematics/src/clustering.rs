@@ -1,12 +1,27 @@
 use std::{cmp::Ordering, collections::BTreeSet};
 
+use bincode_trait_derive::{Decode, Encode};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{FourMomentum, KinematicScalar, momentum::wrapped_delta_phi};
 
 /// Generalized-kt exponent choices supported by FastJet's standard algorithms.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    Encode,
+    Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum JetAlgorithm {
     /// `p = 1`: soft particles cluster first.
@@ -174,6 +189,14 @@ pub struct Jet<T> {
 }
 
 impl<T: KinematicScalar> Jet<T> {
+    /// Construct an unrecombined jet with one original constituent index.
+    pub fn from_momentum(index: usize, momentum: FourMomentum<T>) -> Self {
+        Self {
+            momentum,
+            constituents: vec![index],
+        }
+    }
+
     /// Transverse momentum.
     pub fn pt(&self) -> T {
         self.momentum.pt()

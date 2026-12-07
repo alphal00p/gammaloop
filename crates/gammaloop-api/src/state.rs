@@ -1,3 +1,4 @@
+use crate::state_metadata::{StateMetadata, StateMetadataReader, StateReadGuard, StateWriteGuard};
 #[cfg(test)]
 use gammalooprs::integrands::process::EvaluationTarget;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -3509,16 +3510,26 @@ impl State {
         process_id: Option<usize>,
         integrand_name: Option<String>,
     ) -> Result<Vec<GeneratedGraphReport>> {
+        let folder = folder.as_ref();
+        let publication = folder
+            .join(STATE_MANIFEST_FILE)
+            .is_file()
+            .then(|| StateWriteGuard::begin(folder))
+            .transpose()?;
         let compile_pool = rayon::ThreadPoolBuilder::new()
             .num_threads(global_settings.n_cores.compile)
             .build()?;
-        self.process_list.compile(
+        let reports = self.process_list.compile(
             folder,
             override_existing,
             process_id,
             integrand_name,
             &compile_pool,
-        )
+        )?;
+        if let Some(publication) = publication {
+            publication.invalidate()?;
+        }
+        Ok(reports)
     }
 
     pub fn generation_summary(
@@ -3769,7 +3780,7 @@ impl State {
     /// have a recorded generation point, and its current settings with the
     /// session model and card must be exactly at that point. Without a record
     /// the state cannot be verified as unchanged, so it is refused.
-    fn ensure_generation_points_kept(&self) -> Result<()> {
+    pub(crate) fn ensure_generation_points_kept(&self) -> Result<()> {
         for (process_id, process) in self.process_list.processes.iter().enumerate() {
             let folder = &process.definition.folder_name;
             for name in process.collection.get_integrand_names() {
@@ -4051,6 +4062,25 @@ impl State {
         trace_logs_filename: Option<String>,
         selection: Option<&ProcessLoadSelection>,
     ) -> Result<Self> {
+        Self::load_selected_at_revision(save_path, model_path, trace_logs_filename, selection, None)
+    }
+
+    fn load_selected_at_revision(
+        save_path: PathBuf,
+        model_path: Option<PathBuf>,
+        trace_logs_filename: Option<String>,
+        selection: Option<&ProcessLoadSelection>,
+        expected_revision: Option<&str>,
+    ) -> Result<Self> {
+        let revision_guard = StateReadGuard::acquire(&save_path)?;
+        if let Some(expected_revision) = expected_revision {
+            let reader = StateMetadataReader::read_under_lease(&revision_guard)?;
+            if reader.metadata().revision != expected_revision {
+                return Err(eyre!(
+                    "Saved-state revision changed since metadata inspection"
+                ));
+            }
+        }
         Model::with_parameter_display_transaction(|| {
             // let root_folder = root_folder.join("gammaloop_state");
             let manifest = load_state_manifest(&save_path)?;
@@ -4144,12 +4174,20 @@ impl State {
         settings: &GlobalSettings,
     ) -> Result<()> {
         fs::create_dir_all(root_folder)?;
+        let publication = root_folder
+            .join(STATE_MANIFEST_FILE)
+            .is_file()
+            .then(|| StateWriteGuard::begin(root_folder))
+            .transpose()?;
 
         let compile_pool = rayon::ThreadPoolBuilder::new()
             .num_threads(settings.n_cores.compile)
             .build()?;
         self.process_list
             .compile(root_folder, override_compiled, None, None, &compile_pool)?;
+        if let Some(publication) = publication {
+            publication.invalidate()?;
+        }
         Ok(())
     }
 
@@ -4198,6 +4236,16 @@ impl State {
         override_state_file: bool,
         strict: bool,
     ) -> Result<()> {
+        self.save_with_publication(root_folder, override_state_file, strict, |_| Ok(()))
+    }
+
+    pub(crate) fn save_with_publication(
+        &mut self,
+        root_folder: &Path,
+        override_state_file: bool,
+        strict: bool,
+        additional_files: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<()> {
         self.ensure_graphs_match_model()?;
 
         // let root_folder = root_folder.join("gammaloop_state");
@@ -4239,10 +4287,13 @@ impl State {
             }
         }
 
+        fs::create_dir_all(&selected_root_folder)?;
+        let publication = StateWriteGuard::acquire(&selected_root_folder)?;
         if selected_root_folder.join(STATE_MANIFEST_FILE).exists() {
             load_state_manifest(&selected_root_folder)?;
         }
-        fs::create_dir_all(&selected_root_folder)?;
+        let metadata = StateMetadata::capture(self, CURRENT_STATE_MANIFEST_VERSION)?;
+        publication.start_mutation()?;
 
         let mut state_file =
         // info!("Hi");
@@ -4262,7 +4313,23 @@ impl State {
             override_state_file,
         )?;
         save_state_manifest(&selected_root_folder)?;
+        additional_files(&selected_root_folder)?;
+        publication.publish(metadata)?;
         Ok(())
+    }
+
+    /// Load the same revision previously inspected through metadata, under a shared lease.
+    /// Unlike metadata inspection, this imports symbolic state and decodes integrands.
+    /// See [`StateMetadataReader`] for the inexpensive first stage.
+    ///
+    /// # Errors
+    /// Rejects changed or incomplete revisions before loading any program.
+    pub fn load_at_revision(
+        save_path: PathBuf,
+        expected_revision: &str,
+        selection: Option<&ProcessLoadSelection>,
+    ) -> Result<Self> {
+        Self::load_selected_at_revision(save_path, None, None, selection, Some(expected_revision))
     }
 }
 
@@ -4270,6 +4337,9 @@ impl State {
 mod tests {
     use std::fs;
     use std::process::Command;
+    use crate::state_metadata::{DescribeRequest, MetadataError};
+    use gammalooprs::settings::runtime::SamplingSettings;
+    use serde_json::json;
 
     use crate::commands::generate::ProcessArgs;
     use crate::commands::set::{KvPair, ModelSetValue};
@@ -4516,6 +4586,86 @@ mod tests {
                 && !transcript.contains("Imported symbol linnet::S_"),
             "{transcript}"
         );
+    }
+
+    #[test]
+    fn saved_metadata_matches_generated_domain_without_loading_payloads() -> Result<()> {
+        let _guard = LOG_TEST_MUTEX
+            .lock()
+            .expect("test log mutex must not be poisoned");
+        let mut state = build_generated_scalar_bubble_state_with_external_backend();
+        let folder = tempdir()?;
+        state.save(folder.path(), true, false)?;
+        let reader = StateMetadataReader::open(folder.path())?;
+        reader.verify_integrity()?;
+        for sampling in [
+            json!({"graphs":"summed"}),
+            json!({"graphs":"monte_carlo"}),
+            json!({"graphs":"monte_carlo", "sampling_multichanneling":true, "sampling_channels":"monte_carlo"}),
+            json!({"graphs":"monte_carlo", "coordinate_system":"hyperspherical_flat"}),
+        ] {
+            let description = reader.describe_integrand(&DescribeRequest {
+                overrides: json!({"sampling":sampling}),
+                ..Default::default()
+            })?;
+            let integrand = state.process_list.processes[0].get_integrand_mut("default")?;
+            integrand.get_mut_settings().sampling = serde_json::from_value::<SamplingSettings>(
+                description.effective_settings["sampling"].clone(),
+            )?;
+            for branch in &description.domain.branches {
+                let mut discrete = Vec::new();
+                if let Some(group) = branch.evaluation_group {
+                    discrete.push(group);
+                }
+                if branch.orientation_count.is_some() {
+                    discrete.push(0);
+                }
+                if branch.channel_count.is_some() {
+                    discrete.push(0);
+                }
+                assert_eq!(
+                    description.domain.dimension(&discrete)?,
+                    integrand.expected_x_space_dimension(&discrete)?
+                );
+            }
+        }
+        let program = folder
+            .path()
+            .join(&reader.metadata().processes[0].integrands[0].program_file);
+        fs::write(program, b"deliberately invalid program")?;
+        assert!(reader
+            .describe_integrand(&DescribeRequest::default())
+            .is_ok());
+        assert!(matches!(
+            reader.verify_integrity(),
+            Err(MetadataError::ArtifactChanged(_))
+        ));
+        let failure = state.save_with_publication(folder.path(), true, false, |root| {
+            fs::write(root.join(DEFAULT_RUNTIME_SETTINGS_FILENAME), "[general]\n")?;
+            Err(eyre!("injected failure after payload writes"))
+        });
+        assert!(failure.is_err());
+        assert!(matches!(
+            StateMetadataReader::open(folder.path()),
+            Err(MetadataError::IncompleteSave)
+        ));
+        state.save_with_publication(folder.path(), true, false, |root| {
+            fs::write(
+                root.join(DEFAULT_RUNTIME_SETTINGS_FILENAME),
+                "[general]\ngenerate_events = true\n",
+            )?;
+            Ok(())
+        })?;
+        let reader = StateMetadataReader::open(folder.path())?;
+        let configuration_bytes = fs::read(folder.path().join(DEFAULT_RUNTIME_SETTINGS_FILENAME))?;
+        assert_eq!(
+            reader.metadata().artifacts[DEFAULT_RUNTIME_SETTINGS_FILENAME].content_id,
+            blake3::hash(&configuration_bytes).to_hex().as_str()
+        );
+        assert!(
+            State::load_at_revision(folder.path().to_path_buf(), "wrong-revision", None).is_err()
+        );
+        Ok(())
     }
 
     fn build_generated_scalar_bubble_state_with_external_backend() -> State {

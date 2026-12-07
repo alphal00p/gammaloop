@@ -1,3 +1,5 @@
+pub mod serde_defaults;
+
 use std::fmt::{Debug, Display};
 
 use itertools::Itertools;

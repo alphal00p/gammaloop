@@ -37,7 +37,8 @@ use crate::integrands::process::GaussianReferenceFunction;
 use crate::integrands::process::{GraphTerm, ProcessIntegrand};
 use crate::model::{Model, SerializableInputParamCard};
 use crate::observables::{
-    EventGroupList, ObservableAccumulatorBundle, ObservableFileFormat, ObservableSnapshotBundle,
+    EventGroupList, ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBundleDefinition,
+    ObservableFileFormat,
 };
 use crate::settings::IntegratorSettings;
 use crate::settings::RuntimeSettings;
@@ -68,7 +69,9 @@ use status_update::{
     evaluate_target_accuracy,
 };
 use std::fs;
-use std::io::Write;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::iter;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -180,10 +183,9 @@ pub struct IntegrationWorkspaceManifest {
 }
 
 impl IntegrationWorkspaceManifest {
-    // Version 3 records physical absolute contributions before distinct
-    // sampling-channel points are summed. Version 4 fingerprints only the
-    // selected graph groups. Older workspaces cannot resume.
-    pub const CURRENT_VERSION: u32 = 4;
+    /// Version 5 combines selected-group fingerprints and centered observable
+    /// statistics. Both independently published version-4 layouts require restart.
+    pub const CURRENT_VERSION: u32 = 5;
 
     /// A missing descriptor requests physics. Resume never silently changes that
     /// request into acceptance, and an unknown reporting convention cannot reuse grids.
@@ -2145,9 +2147,8 @@ impl CoreIterationState {
                     }
                     batch_evaluation_time += evaluation_start.elapsed();
                     total_sample_evaluations += raw_batch.samples.len();
-                    batch_stats = batch_stats.merged(&raw_batch.statistics);
-                    self.slot_stats[slot_index] =
-                        self.slot_stats[slot_index].merged(&raw_batch.statistics);
+                    batch_stats.merge_in_place(&raw_batch.statistics);
+                    self.slot_stats[slot_index].merge_in_place(&raw_batch.statistics);
                     slot_results.push(raw_batch.samples);
                 }
 
@@ -2273,9 +2274,8 @@ impl CoreIterationState {
                     }
                     batch_evaluation_time += evaluation_start.elapsed();
                     total_sample_evaluations += raw_batch.samples.len();
-                    batch_stats = batch_stats.merged(&raw_batch.statistics);
-                    self.slot_stats[slot_index] =
-                        self.slot_stats[slot_index].merged(&raw_batch.statistics);
+                    batch_stats.merge_in_place(&raw_batch.statistics);
+                    self.slot_stats[slot_index].merge_in_place(&raw_batch.statistics);
 
                     for (sample, result) in samples.iter().zip(raw_batch.samples.iter()) {
                         self.slot_integrands[slot_index].process_evaluation_result(result)?;
@@ -2341,7 +2341,7 @@ impl CoreIterationState {
 
         self.remaining_points -= processed_points;
         self.completed_points += processed_points;
-        self.stats = self.stats.merged(&batch_stats);
+        self.stats.merge_in_place(&batch_stats);
         self.stats.add_integrator_overhead(
             chunk_start.elapsed().saturating_sub(batch_evaluation_time),
             total_sample_evaluations,
@@ -2438,7 +2438,7 @@ fn apply_iteration_core_states(
     let n_slots = integration_state.slot_metas.len();
 
     for core_state in core_states {
-        integration_state.stats = integration_state.stats.merged(&core_state.stats);
+        integration_state.stats.merge_in_place(&core_state.stats);
         for (integral, core_integral) in integration_state
             .all_integrals
             .iter_mut()
@@ -2451,7 +2451,7 @@ fn apply_iteration_core_states(
             .iter_mut()
             .zip(core_state.slot_stats.iter())
         {
-            *slot_stats = slot_stats.merged(core_slot_stats);
+            slot_stats.merge_in_place(core_slot_stats);
         }
     }
 
@@ -3142,9 +3142,12 @@ where
         );
 
         // merge runtime state per slot into the owner core
-        let (owner_core_slice, other_cores) = worker_states.split_at_mut(1);
-        let owner_core = &mut owner_core_slice[0].slot_integrands;
-        for other_core in other_cores {
+        let mut remaining_cores = worker_states.into_iter();
+        let mut owner_core = remaining_cores
+            .next()
+            .expect("integration has at least one worker core")
+            .slot_integrands;
+        for mut other_core in remaining_cores {
             for (owner_slot, other_slot) in owner_core
                 .iter_mut()
                 .zip(other_core.slot_integrands.iter_mut())
@@ -3152,8 +3155,8 @@ where
                 owner_slot.merge_runtime_results(other_slot)?;
             }
         }
-        for (slot, integrand) in slots.iter_mut().zip(owner_core.iter()) {
-            slot.integrand = integrand.clone();
+        for (slot, integrand) in slots.iter_mut().zip(owner_core) {
+            slot.integrand = integrand;
         }
 
         // Update observable accumulators, persist authoritative resume state, then refresh
@@ -3165,9 +3168,12 @@ where
 
         if let Some(ref workspace_path) = workspace {
             for (slot_index, slot) in slots.iter().enumerate() {
+                let Some(bundle) = slot.integrand.observable_accumulator_view() else {
+                    continue;
+                };
                 write_observable_resume_state(
-                    &slot.integrand,
-                    Some(workspace_path.as_path()),
+                    &bundle,
+                    workspace_path.as_path(),
                     &integration_state.slot_metas[slot_index],
                     integration_state.iter,
                     output_control,
@@ -3188,14 +3194,21 @@ where
         }
 
         for (slot_index, slot) in slots.iter().enumerate() {
-            let workspace_path = workspace
-                .as_deref()
-                .map(|root| slot_workspace_path(root, &integration_state.slot_metas[slot_index]));
-            emitted_latest_observable_paths[slot_index] =
-                write_latest_observables_output(&slot.integrand, workspace_path.as_deref())?;
-            write_observable_snapshot_archive(
-                &slot.integrand,
-                workspace_path.as_deref(),
+            let Some(workspace_path) = workspace.as_deref() else {
+                continue;
+            };
+            let formats = user_facing_observables_output_formats(&slot.integrand);
+            if formats.is_empty() {
+                continue;
+            }
+            let Some(bundle) = slot.integrand.observable_accumulator_view() else {
+                continue;
+            };
+            emitted_latest_observable_paths[slot_index] = write_observable_outputs(
+                &bundle,
+                &formats,
+                workspace_path,
+                &integration_state.slot_metas[slot_index],
                 integration_state.iter,
                 output_control,
             )?;
@@ -3402,7 +3415,7 @@ fn generate_integrand_output(
 
 /// Process events into histograms or event lists, as specified by the user.
 fn generate_event_output(
-    integrand: &Integrand,
+    integrand: &mut Integrand,
     evaluation_results: Vec<EvaluationResult>,
     event_output_settings: EventOutputSettings,
     _settings: &RuntimeSettings,
@@ -3423,8 +3436,8 @@ fn generate_event_output(
             EventOutput::EventList { event_groups }
         }
         EventOutputSettings::Histogram => integrand
-            .observable_accumulator_bundle()
-            .map(|histograms| EventOutput::Histogram { histograms })
+            .take_observable_delta()
+            .map(|delta| EventOutput::Histogram { delta })
             .unwrap_or(EventOutput::None),
     }
 }
@@ -3544,26 +3557,7 @@ fn user_facing_observables_output_formats(integrand: &Integrand) -> Vec<Observab
         .resolved_formats()
 }
 
-#[allow(clippy::infallible_destructuring_match)]
-fn user_facing_observables_output_enabled(integrand: &Integrand) -> bool {
-    let process_integrand = match integrand {
-        Integrand::ProcessIntegrand(process_integrand) => process_integrand,
-        #[cfg(test)]
-        Integrand::TestProbe(_) => return false,
-    };
-    if !integrand.has_observables() {
-        return false;
-    }
-
-    !process_integrand
-        .get_settings()
-        .integrator
-        .observables_output
-        .resolved_formats()
-        .is_empty()
-}
-
-fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+fn write_atomic(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| Report::msg("Atomic write target is missing a parent directory"))?;
@@ -3574,76 +3568,78 @@ fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
             .and_then(|ext| ext.to_str())
             .unwrap_or("tmp")
     ));
-    fs::write(&tmp_path, bytes)?;
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+    let result = write(&tmp_path).and_then(|()| Ok(fs::rename(&tmp_path, path)?));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    result
+}
+
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(path, |temporary| Ok(fs::write(temporary, bytes)?))
+}
+
+fn copy_atomic_file(source: &Path, destination: &Path) -> Result<()> {
+    write_atomic(destination, |temporary| {
+        fs::copy(source, temporary)?;
+        Ok(())
+    })
 }
 
 fn write_atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    write_atomic_bytes(path, &serde_json::to_vec_pretty(value)?)
+    write_atomic(path, |temporary| {
+        let mut writer = BufWriter::new(File::create(temporary)?);
+        serde_json::to_writer_pretty(&mut writer, value)?;
+        writer.flush()?;
+        Ok(())
+    })
 }
 
 fn write_observable_resume_state(
-    integrand: &Integrand,
-    workspace: Option<&Path>,
+    bundle: &ObservableAccumulatorBundle,
+    workspace: &Path,
     slot_meta: &SlotMeta,
     iter: usize,
     output_control: WorkspaceSnapshotControl,
-) -> Result<Option<PathBuf>> {
-    let Some(bundle) = integrand.observable_snapshot_bundle() else {
-        return Ok(None);
-    };
-    let Some(workspace) = workspace else {
-        return Ok(None);
-    };
+) -> Result<()> {
     let latest_path = latest_observable_resume_state_path(workspace, slot_meta);
-    write_atomic_json(&latest_path, &bundle)?;
+    write_atomic_json(&latest_path, &bundle.snapshot_view())?;
     if output_control.write_iteration_archives {
         let archived_path = archived_observable_resume_state_path(workspace, slot_meta, iter);
-        write_atomic_json(&archived_path, &bundle)?;
+        copy_atomic_file(&latest_path, &archived_path)?;
     }
-    Ok(Some(latest_path))
-}
-
-fn write_observable_snapshot_archive(
-    integrand: &Integrand,
-    workspace: Option<&Path>,
-    iter: usize,
-    output_control: WorkspaceSnapshotControl,
-) -> Result<()> {
-    if !user_facing_observables_output_enabled(integrand) {
-        return Ok(());
-    }
-    if !output_control.write_iteration_archives {
-        return Ok(());
-    }
-    let Some(workspace) = workspace else {
-        return Ok(());
-    };
-
-    for format in user_facing_observables_output_formats(integrand) {
-        let path = archived_observable_output_path(workspace, format, iter);
-        integrand.write_observable_snapshots(&path, format)?;
-    }
-
     Ok(())
 }
 
-fn write_latest_observables_output(
-    integrand: &Integrand,
-    workspace: Option<&Path>,
+fn write_observable_outputs(
+    bundle: &ObservableAccumulatorBundle,
+    formats: &[ObservableFileFormat],
+    workspace: &Path,
+    slot_meta: &SlotMeta,
+    iter: usize,
+    output_control: WorkspaceSnapshotControl,
 ) -> Result<Vec<PathBuf>> {
-    if !user_facing_observables_output_enabled(integrand) {
-        return Ok(Vec::new());
-    }
-    let Some(workspace) = workspace else {
-        return Ok(Vec::new());
-    };
-
+    let slot_workspace = slot_workspace_path(workspace, slot_meta);
+    let resume_state = latest_observable_resume_state_path(workspace, slot_meta);
     let mut emitted_paths = Vec::new();
-    for format in user_facing_observables_output_formats(integrand) {
-        let path = latest_observable_output_path(workspace, format);
-        integrand.write_observable_snapshots(&path, format)?;
+    for &format in formats {
+        if format == ObservableFileFormat::None {
+            continue;
+        }
+        let path = latest_observable_output_path(&slot_workspace, format);
+        match format {
+            ObservableFileFormat::Json => copy_atomic_file(&resume_state, &path)?,
+            ObservableFileFormat::Hwu => write_atomic(&path, |temporary| {
+                Ok(bundle.snapshot_bundle().write_hwu_file(temporary)?)
+            })?,
+            ObservableFileFormat::None => unreachable!("disabled output was filtered"),
+        }
+        if output_control.write_iteration_archives {
+            copy_atomic_file(
+                &path,
+                &archived_observable_output_path(&slot_workspace, format, iter),
+            )?;
+        }
         emitted_paths.push(path);
     }
 
@@ -3651,20 +3647,16 @@ fn write_latest_observables_output(
 }
 
 fn write_numerical_stability_snapshot(
-    bundle: &ObservableSnapshotBundle,
+    bundle: &ObservableAccumulatorBundle,
     path: &Path,
     format: ObservableFileFormat,
 ) -> Result<()> {
     match format {
         ObservableFileFormat::None => Ok(()),
-        ObservableFileFormat::Json => write_atomic_json(path, bundle),
-        ObservableFileFormat::Hwu => {
-            let parent = path
-                .parent()
-                .ok_or_else(|| Report::msg("Numerical stability output is missing a parent"))?;
-            fs::create_dir_all(parent)?;
-            bundle.write_hwu_file(path)
-        }
+        ObservableFileFormat::Json => write_atomic_json(path, &bundle.snapshot_view()),
+        ObservableFileFormat::Hwu => write_atomic(path, |temporary| {
+            Ok(bundle.snapshot_bundle().write_hwu_file(temporary)?)
+        }),
     }
 }
 
@@ -3678,33 +3670,19 @@ fn write_numerical_stability_outputs(
     };
 
     let mut emitted_paths = Vec::new();
-    let mut scopes = vec![(
-        "global".to_string(),
-        integration_state
-            .stats
-            .numerical_stability_snapshot()
-            .as_observable_snapshot_bundle(),
-    )];
-    scopes.extend(
+    let scopes = iter::once(("global".to_string(), &integration_state.stats)).chain(
         integration_state
             .slot_metas
             .iter()
             .zip(integration_state.slot_stats.iter())
-            .map(|(slot_meta, stats)| {
-                (
-                    slot_meta.key(),
-                    stats
-                        .numerical_stability_snapshot()
-                        .as_observable_snapshot_bundle(),
-                )
-            }),
+            .map(|(slot_meta, stats)| (slot_meta.key(), stats)),
     );
 
-    for (scope, bundle) in scopes {
+    for (scope, stats) in scopes {
+        let bundle = stats.numerical_stability().bundle();
         for format in [ObservableFileFormat::Json, ObservableFileFormat::Hwu] {
             let latest_path = numerical_stability_output_path(workspace, &scope, format, None);
-            write_numerical_stability_snapshot(&bundle, &latest_path, format)?;
-            emitted_paths.push(latest_path);
+            write_numerical_stability_snapshot(bundle, &latest_path, format)?;
             if output_control.write_iteration_archives {
                 let archive_path = numerical_stability_output_path(
                     workspace,
@@ -3712,8 +3690,9 @@ fn write_numerical_stability_outputs(
                     format,
                     Some(integration_state.iter),
                 );
-                write_numerical_stability_snapshot(&bundle, &archive_path, format)?;
+                copy_atomic_file(&latest_path, &archive_path)?;
             }
+            emitted_paths.push(latest_path);
         }
     }
 
@@ -3916,9 +3895,10 @@ fn evaluate_sample_list(
 
     let (evaluation_results, meta_data_statistics) = evaluation_results_per_core.into_iter().fold(
         (Vec::new(), StatisticsCounter::new_empty()),
-        |(mut all_results, stats), (results, worker_stats, _)| {
+        |(mut all_results, mut stats), (results, worker_stats, _)| {
             all_results.extend(results);
-            (all_results, stats.merged(&worker_stats))
+            stats.merge_in_place(&worker_stats);
+            (all_results, stats)
         },
     );
 
@@ -3954,12 +3934,8 @@ pub enum BatchIntegrateOutput {
 #[derive(Serialize, Deserialize)]
 pub enum EventOutput {
     None,
-    EventList {
-        event_groups: EventGroupList,
-    },
-    Histogram {
-        histograms: ObservableAccumulatorBundle,
-    },
+    EventList { event_groups: EventGroupList },
+    Histogram { delta: ObservableBatchDelta },
 }
 
 /// The result of evaluating a batch of points
@@ -4045,14 +4021,18 @@ pub struct MasterNode {
 }
 
 impl MasterNode {
-    pub(crate) fn new(grid: Grid<F<f64>>, integrator_settings: IntegratorSettings) -> Self {
+    pub(crate) fn new(
+        grid: Grid<F<f64>>,
+        integrator_settings: IntegratorSettings,
+        observables: Option<&ObservableBundleDefinition>,
+    ) -> Self {
         MasterNode {
             grid,
             integrator_settings,
             master_accumulator_im: StatisticsAccumulator::new(),
             master_accumulator_re: StatisticsAccumulator::new(),
             statistics: StatisticsCounter::new_empty(),
-            observable_accumulators: None,
+            observable_accumulators: observables.map(ObservableBundleDefinition::accumulator),
             event_groups: EventGroupList::default(),
             current_iter: 0,
         }
@@ -4114,7 +4094,7 @@ impl MasterNode {
 
     /// Update the metadata statistics with the data from another set of metadata statistics.
     fn update_metadata_statistics(&mut self, statistics: StatisticsCounter) {
-        self.statistics = self.statistics.merged(&statistics);
+        self.statistics.merge_in_place(&statistics);
     }
 
     /// Finish the current iteration. This should be called after all jobs have been processed.
@@ -4195,37 +4175,46 @@ impl MasterNode {
 
     /// Process the output of a batch job.
     pub(crate) fn process_batch_output(&mut self, output: BatchResult) -> Result<(), String> {
-        self.update_metadata_statistics(output.statistics);
+        let mut observable_accumulators = self.observable_accumulators.take();
+        let result = (|| {
+            let observable_merge = if let EventOutput::Histogram { delta } = &output.event_data {
+                Some(
+                    observable_accumulators
+                        .as_mut()
+                        .ok_or_else(|| {
+                            "initialize the master observable bundle before receiving deltas"
+                                .to_string()
+                        })?
+                        .prepare_merge_delta(delta)
+                        .map_err(|error| error.to_string())?,
+                )
+            } else {
+                None
+            };
+            self.update_metadata_statistics(output.statistics);
 
-        match output.integrand_data {
-            BatchIntegrateOutput::Default(results, samples) => {
-                self.update_accumuators_with_samples(&samples, &results);
-                self.update_grid_with_samples(&samples, &results)?;
-            }
-            BatchIntegrateOutput::Accumulator(accumulators, grid) => {
-                let (real_accumulator, imag_accumulator) = *accumulators;
-                self.update_accumulators_with_accumulators(real_accumulator, imag_accumulator);
-                self.update_grid_with_grid(&grid)?;
-            }
-        }
-
-        match output.event_data {
-            EventOutput::None => {}
-            EventOutput::EventList { mut event_groups } => {
-                self.event_groups.append(&mut event_groups);
-            }
-            EventOutput::Histogram { mut histograms } => {
-                if let Some(existing) = self.observable_accumulators.as_mut() {
-                    existing
-                        .merge_samples(&mut histograms)
-                        .map_err(|err| err.to_string())?;
-                } else {
-                    self.observable_accumulators = Some(histograms);
+            match output.integrand_data {
+                BatchIntegrateOutput::Default(results, samples) => {
+                    self.update_accumuators_with_samples(&samples, &results);
+                    self.update_grid_with_samples(&samples, &results)?;
+                }
+                BatchIntegrateOutput::Accumulator(accumulators, grid) => {
+                    let (real_accumulator, imag_accumulator) = *accumulators;
+                    self.update_accumulators_with_accumulators(real_accumulator, imag_accumulator);
+                    self.update_grid_with_grid(&grid)?;
                 }
             }
-        }
 
-        Ok(())
+            if let Some(merge) = observable_merge {
+                merge.commit();
+            }
+            if let EventOutput::EventList { mut event_groups } = output.event_data {
+                self.event_groups.append(&mut event_groups);
+            }
+            Ok(())
+        })();
+        self.observable_accumulators = observable_accumulators;
+        result
     }
 
     /// Display the current status of the integration. Usually called after each iteration.
@@ -4460,11 +4449,231 @@ fn render_integral_result(
 mod tests {
     use super::*;
     use crate::integrands::TestProbeIntegrand;
+    use crate::observables::ObservableSnapshotBundle;
     use colored::control;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use feynkit_observables::EventProcessingSettings;
+    use std::env;
     use std::fs;
+    use std::process;
+    use std::time::{SystemTime, UNIX_EPOCH};
     use symbolica::numerical_integration::ContinuousGrid;
+
+    #[test]
+    fn observable_publication_preserves_bytes_archives_and_resume_format() {
+        let workspace = env::temp_dir().join(format!(
+            "gammaloop_observable_publication_{}_{}",
+            process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let settings: EventProcessingSettings = serde_json::from_str(
+            r#"{
+            "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+            "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 2.0, "n_bins": 4,
+                "covariance": {"type": "full"}}}
+        }"#,
+        )
+        .unwrap();
+        let mut bundle = ObservableBundleDefinition::new(&settings)
+            .unwrap()
+            .accumulator();
+        bundle
+            .histograms
+            .get_mut("x")
+            .unwrap()
+            .fill_continuous_sample(&[(0.25, 2.0), (1.25, -1.0), (-1.0, 3.0)])
+            .unwrap();
+        let expected_json = serde_json::to_vec_pretty(&bundle.snapshot_bundle()).unwrap();
+        let slot_meta = SlotMeta {
+            process_name: "process".into(),
+            integrand_name: "integrand".into(),
+        };
+        let archives = WorkspaceSnapshotControl {
+            write_iteration_archives: true,
+        };
+        write_observable_resume_state(&bundle, &workspace, &slot_meta, 1, archives).unwrap();
+        let emitted = write_observable_outputs(
+            &bundle,
+            &[ObservableFileFormat::Json, ObservableFileFormat::Hwu],
+            &workspace,
+            &slot_meta,
+            1,
+            archives,
+        )
+        .unwrap();
+        let slot_workspace = slot_workspace_path(&workspace, &slot_meta);
+        assert_eq!(
+            emitted,
+            [
+                latest_observable_output_path(&slot_workspace, ObservableFileFormat::Json),
+                latest_observable_output_path(&slot_workspace, ObservableFileFormat::Hwu)
+            ]
+        );
+        for path in [
+            latest_observable_resume_state_path(&workspace, &slot_meta),
+            archived_observable_resume_state_path(&workspace, &slot_meta, 1),
+            latest_observable_output_path(&slot_workspace, ObservableFileFormat::Json),
+            archived_observable_output_path(&slot_workspace, ObservableFileFormat::Json, 1),
+        ] {
+            assert_eq!(fs::read(&path).unwrap(), expected_json);
+            let restored = ObservableSnapshotBundle::from_json_file(&path)
+                .unwrap()
+                .into_accumulator_bundle()
+                .unwrap();
+            assert_eq!(restored.snapshot_bundle(), bundle.snapshot_bundle());
+        }
+        let reference_hwu = workspace.join("reference.hwu");
+        bundle
+            .snapshot_bundle()
+            .write_hwu_file(&reference_hwu)
+            .unwrap();
+        let expected_hwu = fs::read(reference_hwu).unwrap();
+        assert_eq!(fs::read(&emitted[1]).unwrap(), expected_hwu);
+        assert_eq!(
+            fs::read(archived_observable_output_path(
+                &slot_workspace,
+                ObservableFileFormat::Hwu,
+                1
+            ))
+            .unwrap(),
+            expected_hwu
+        );
+        bundle
+            .histograms
+            .get_mut("x")
+            .unwrap()
+            .fill_continuous_sample(&[(0.25, -4.0)])
+            .unwrap();
+        write_observable_resume_state(
+            &bundle,
+            &workspace,
+            &slot_meta,
+            2,
+            WorkspaceSnapshotControl::default(),
+        )
+        .unwrap();
+        write_observable_outputs(
+            &bundle,
+            &[ObservableFileFormat::Json],
+            &workspace,
+            &slot_meta,
+            2,
+            WorkspaceSnapshotControl::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(archived_observable_resume_state_path(
+                &workspace, &slot_meta, 1
+            ))
+            .unwrap(),
+            expected_json
+        );
+        assert_eq!(
+            fs::read(archived_observable_output_path(
+                &slot_workspace,
+                ObservableFileFormat::Json,
+                1
+            ))
+            .unwrap(),
+            expected_json
+        );
+        assert_ne!(fs::read(&emitted[0]).unwrap(), expected_json);
+        let missing = workspace.join("disabled");
+        assert!(
+            write_observable_outputs(&bundle, &[], &missing, &slot_meta, 2, archives)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!missing.exists());
+        fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn atomic_observable_publication_failure_preserves_previous_file() {
+        let directory = env::temp_dir().join(format!(
+            "gammaloop_observable_atomic_{}_{}",
+            process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = directory.join("latest.json");
+        write_atomic_bytes(&path, b"previous checkpoint").unwrap();
+        assert!(
+            write_atomic(&path, |temporary| {
+                fs::write(temporary, b"partial replacement")?;
+                Err(Report::msg("injected publication failure"))
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"previous checkpoint");
+        assert!(!path.with_extension("json.tmp").exists());
+        assert!(copy_atomic_file(&directory.join("missing.json"), &path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"previous checkpoint");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn master_observable_merge_preflights_and_restores_receiver_on_grid_failure() {
+        let settings: EventProcessingSettings = serde_json::from_value(serde_json::json!({
+            "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+            "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 1.0, "n_bins": 4}}
+        }))
+        .unwrap();
+        let definition = ObservableBundleDefinition::new(&settings).unwrap();
+        let mut worker = definition.worker();
+        worker.accumulate_sample(&Vec::new(), &1.0_f64).unwrap();
+        let delta = worker.take_delta();
+        let grid = Grid::Continuous(ContinuousGrid::new(1, 8, 10, None, false).unwrap());
+        let mut master = MasterNode::new(grid, IntegratorSettings::default(), Some(&definition));
+        let incompatible_grid =
+            Grid::Continuous(ContinuousGrid::new(2, 8, 10, None, false).unwrap());
+        let failure = BatchResult {
+            statistics: StatisticsCounter::new_empty(),
+            integrand_data: BatchIntegrateOutput::Accumulator(
+                Box::new((StatisticsAccumulator::new(), StatisticsAccumulator::new())),
+                Box::new(incompatible_grid),
+            ),
+            event_data: EventOutput::Histogram {
+                delta: delta.clone(),
+            },
+        };
+        let before = master
+            .observable_accumulators
+            .as_ref()
+            .unwrap()
+            .snapshot_bundle();
+        assert!(master.process_batch_output(failure).is_err());
+        assert_eq!(
+            master
+                .observable_accumulators
+                .as_ref()
+                .unwrap()
+                .snapshot_bundle(),
+            before
+        );
+        let success = BatchResult {
+            statistics: StatisticsCounter::new_empty(),
+            integrand_data: BatchIntegrateOutput::Default(Vec::new(), Vec::new()),
+            event_data: EventOutput::Histogram { delta },
+        };
+        master.process_batch_output(success).unwrap();
+        assert_eq!(
+            master
+                .observable_accumulators
+                .as_ref()
+                .unwrap()
+                .snapshot_bundle()
+                .histograms["x"]
+                .sample_count,
+            1
+        );
+    }
 
     fn integration_workspace_manifest(version: Option<u32>) -> IntegrationWorkspaceManifest {
         let mut manifest = serde_json::json!({
@@ -4494,7 +4703,7 @@ mod tests {
         assert!(unversioned_error.contains("unversioned"));
         assert!(unversioned_error.contains("--restart"));
 
-        for older in [1, IntegrationWorkspaceManifest::CURRENT_VERSION - 1] {
+        for older in [1, 2, 3, 4] {
             let old = integration_workspace_manifest(Some(older));
             let old_error = old.validate_version().unwrap_err().to_string();
             assert!(old_error.contains(&format!("older format version {older}")));

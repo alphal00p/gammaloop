@@ -36,9 +36,13 @@ a calculation can combine several of them.
 
 #boundary("Where FeynKit ends", [
   FeynKit returns reusable models, finalized diagrams, and symbolic results. It does not own a
-  GammaLoop state, numerical integration, event accumulation, or a complete scattering
+  GammaLoop state, numerical integration, event generation, or a complete scattering
   calculation. #product-link("gammaloop", label: "GammaLoop") supplies those application layers.
 ])
+
+The standalone `feynkit-observables` crate owns event quantities, selectors, and
+correlated histogram accumulation. It accepts caller-supplied weighted events and
+explicit sampling coefficients; it does not generate events or drive an integrator.
 
 == Shared representations
 
