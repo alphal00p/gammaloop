@@ -7,7 +7,9 @@ let
   measured = (builtins.getFlake subject).packages.${system};
   pkgs = harness.inputs.nixpkgs.legacyPackages.${system};
   docsPkgs = harness.inputs.nixpkgs-docs.legacyPackages.${system};
-  python = harness.packages.${system}.notebook-performance-dependencies;
+  python =
+    harness.legacyPackages.${system}.notebook-performance-dependencies
+      or harness.packages.${system}.notebook-performance-dependencies;
   browsers = docsPkgs.playwright-driver.browsers.override {
     withChromium = false;
     withFirefox = false;

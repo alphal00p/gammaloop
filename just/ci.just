@@ -8,7 +8,7 @@ fmt-check-nix:
 
 # Build documentation via Nix (same as CI)
 doc-nix:
-    nix build .#checks.$(nix eval --impure --raw --expr 'builtins.currentSystem').gammaloop-doc
+    nix build .#gammaloop-doc
 
 # Run doctests via Nix (same as CI)
 doctest-nix:
@@ -37,7 +37,7 @@ test-nix-runner:
 
 # Generate coverage report via Nix
 coverage-nix:
-    nix build .#packages.$(nix eval --impure --raw --expr 'builtins.currentSystem').gammaloop-llvm-coverage
+    nix build .#gammaloop-llvm-coverage
 
 # Run all CI checks locally (same as CI)
 ci-checks: clippy-nix fmt-check-nix ci-graph-check doctest-nix test-nix-all
@@ -139,7 +139,7 @@ ci-report MANIFEST OUTPUT_DIR:
 
 # Prepare the native CI dependency artifacts in the Nix store.
 build-deps-nix:
-    nix build .#packages.$(nix eval --impure --raw --expr 'builtins.currentSystem').cargoArtifacts
+    nix build .#cargoArtifacts
 
 # Read-only artifact inspection; the launcher may bootstrap pinned inspection tools.
 ci-upload-preview scope="both":

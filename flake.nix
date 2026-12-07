@@ -356,24 +356,58 @@
           // lib.optionalAttrs (rustFlags != null) {
             RUSTFLAGS = rustFlags;
           });
+      allNonLicensedChecks =
+        (builtins.removeAttrs allChecks workspace.licensedCheckNames)
+        // {gammaloop-guppy-workspace-graph = developmentDispatchCheck;};
+      extraCheckNames = [
+        "alphal00p-docs-watch"
+        "gammaloop"
+        "gammaloop-check"
+        "gammaloop-doc"
+        "gammaloop-nextest-binaries"
+        "linnest-wasm"
+      ];
+      # Aggregate runners stay in legacyPackages so nix-ci-eval only walks
+      # scheduled CI checks while `nix run .#nix-ci-check-gammaloop-nextest`
+      # still resolves automatically.
+      aggregateImpureCheckRunnerNames = [
+        "nix-ci-check-gammaloop-nextest"
+        "nix-ci-check-gammaloop-nextest-integration"
+      ];
+      cranePackageOutputsSet =
+        {
+          "crane-ci-prebuild" = cargoArtifacts;
+          cargoArtifacts = nixCiArtifactBarrier "cargo-artifacts" cargoArtifacts;
+          cargoCheckArtifacts = nixCiArtifactBarrier "cargo-check-artifacts" cargoCheckArtifacts;
+          gammaloopApiPackageArtifacts =
+            nixCiArtifactBarrier "gammaloop-api-package-artifacts" gammaloopApiPackageArtifacts;
+        }
+        // cranePackageDependencyOutputs
+        // cranePackageOutputs
+        // craneTestDependencyOutputs
+        // craneTestBinaryPackageOutputs
+        // nextestContextualTestOutputs;
     in {
       lib.cachePublication =
         (import ./nix/ci.nix {
           inherit system;
           workspaceGraph = builtins.fromJSON (builtins.readFile ./nix/ci-workspace-graph.json);
         }).publication;
-      checks =
-        (builtins.removeAttrs allChecks workspace.licensedCheckNames)
-        // {gammaloop-guppy-workspace-graph = developmentDispatchCheck;};
+      # Keep only CI-scheduled checks at top-level `checks.${system}` so
+      # nix-ci-eval does not evaluate unscheduled checks on every push.
+      # `hydraJobs` and `hydraJobsMain` still come from `allChecks` directly,
+      # and non-scheduled checks remain buildable via `legacyPackages.${system}`.
+      checks = builtins.removeAttrs allNonLicensedChecks extraCheckNames;
 
       hydraJobs = hestiaChecks;
 
       hydraJobsMain = mainTestChecks;
 
+      # Keep `packages.${system}` focused on user-facing CLIs, CI `onlyBuild`
+      # jobs, and workflow/docs-referenced outputs so `nix-ci-eval` avoids
+      # evaluating 240+ dev-only and legacy Crane attributes on x86_64-linux.
       packages =
         {
-          development-tools = developmentTools;
-          development-python-tools = developmentPythonTools;
           default = gammaloop-cli;
           clinnet = clinnet-cli;
           gammaloop = gammaloop-cli;
@@ -381,65 +415,76 @@
           "gammaloop-python-module" = nixCiArtifactBarrier "gammaloop-python-module" gammaloop-python-module;
           "gammaloop-ufo-python-runtime" = nextestUfoPython;
           "gammaloop-render-data" = symbolicaRenderData;
-          "alphal00p-docs-svg-assets" = workspace.docsSvgAssets;
           "alphal00p-docs-typst-examples" = workspace.docsTypstExamples;
           "alphal00p-docs-pages" = alphal00pDocsPages;
           "alphal00p-docs-snapshot-fixture" = alphal00pDocsSnapshotFixture;
-          "alphal00p-docs-notebooks" = workspace.alphal00pDocsNotebooks;
-          "alphal00p-docs-cells" = workspace.alphal00pDocsCells;
-          "test-documentation-cells" = workspace.alphal00pDocsCellsTest;
-          "profile-notebook-startup" = workspace.alphal00pDocsNotebookProfile;
           "alphal00p-docs-publication" = workspace.alphal00pDocsPublication;
-          "notebook-wasm-toolchain" = notebookWasmToolchain;
-          "notebook-wasm-deps" = notebookWasm.notebookWasmDeps;
           "notebook-wasm-wheel" = notebookWasm.notebookWasmWheel;
           "notebook-ufo-wheel" = workspace.notebookUfoWheel;
           "notebook-host-wheel" = notebookHost.wheel;
-          "notebook-performance-dependencies" = workspace.notebookPerformancePython;
-          "test-native-notebook-examples" = workspace.alphal00pDocsNativeNotebooks;
           "test-notebook-examples" = import ./nix/notebook-tests.nix {
             inherit pkgs;
             alphal00pDocsNotebooks = workspace.alphal00pDocsNotebooks;
             notebookWasmWheel = notebookWasm.notebookWasmWheel;
             notebookUfoWheel = workspace.notebookUfoWheel;
           };
-          "ci-workspace-graph-json" = guppyWorkspaceGraphJson;
-          "nix-ci-config" = nixCiConfiguration;
           inherit linnest-wasm;
           linnestWasmCargoArtifacts =
             nixCiArtifactBarrier "linnest-wasm-cargo-artifacts" linnestWasmCargoArtifacts;
-          "crane-ci-prebuild" = cargoArtifacts;
-          cargoArtifacts = nixCiArtifactBarrier "cargo-artifacts" cargoArtifacts;
-          cargoCheckArtifacts = nixCiArtifactBarrier "cargo-check-artifacts" cargoCheckArtifacts;
-          ci-compiler-state = ciCompilerState;
-          gammaloopApiPackageArtifacts =
-            nixCiArtifactBarrier "gammaloop-api-package-artifacts" gammaloopApiPackageArtifacts;
-          inherit workspaceBuildArtifacts;
           "nix-ci-passed" = nixCiPassed;
         }
-        // lib.optionalAttrs (system != "x86_64-linux") {
-          "alphal00p-docs-cargo-artifacts" = alphal00pDocsCargoArtifacts;
-        }
-        // lib.optionalAttrs (system == "x86_64-linux") {
-          "dyndrv-ci-gammaloop" = workspace.dyndrvCiCli;
-          "dyndrv-ci-gammaloop-python-module" = workspace.dyndrvCiPythonModule;
-          "dyndrv-ci-notebook-host-wheel" = (notebookHostFor workspace.dyndrvCiNotebookLibrary).wheel;
-          "dyndrv-ci-graph-json" = workspace.dyndrvCiGraphJson;
-          "dyndrv-ci-shared-units" = workspace.dyndrvCiSharedUnits;
-          "gammaloop-os-mass-reference-runtime" = osMassReferenceLauncher;
-        }
-        // lib.optionalAttrs (system == "x86_64-linux") (
-          lib.mapAttrs' (group: value: lib.nameValuePair "dyndrv-ci-nextest-binaries-${group}" value.archives) workspace.dyndrvNextestGroups
-          // lib.mapAttrs' (group: value: lib.nameValuePair "dyndrv-ci-nextest-${group}" value.runner) workspace.dyndrvNextestGroups
+        // lib.optionalAttrs (system != "x86_64-linux") (
+          {
+            "alphal00p-docs-cargo-artifacts" = alphal00pDocsCargoArtifacts;
+          }
+          // cranePackageOutputsSet
         )
-        // cranePackageDependencyOutputs
-        // cranePackageOutputs
-        // craneTestDependencyOutputs
-        // craneTestBinaryPackageOutputs
-        // nextestContextualTestOutputs
+        // lib.optionalAttrs (system == "x86_64-linux") {
+          "dyndrv-ci-shared-units" = workspace.dyndrvCiSharedUnits;
+        }
+        // builtins.removeAttrs impureCheckRunnerPackages aggregateImpureCheckRunnerNames;
+
+      # Internal, local-dev, and legacy Crane outputs live in `legacyPackages`
+      # so `nix build .#<name>` and `nix run .#<name>` keep resolving them
+      # without forcing `nix-ci-eval` to evaluate them on every push.
+      legacyPackages =
+        {
+          development-tools = developmentTools;
+          development-python-tools = developmentPythonTools;
+          "alphal00p-docs-svg-assets" = workspace.docsSvgAssets;
+          "alphal00p-docs-notebooks" = workspace.alphal00pDocsNotebooks;
+          "alphal00p-docs-cells" = workspace.alphal00pDocsCells;
+          "test-documentation-cells" = workspace.alphal00pDocsCellsTest;
+          "profile-notebook-startup" = workspace.alphal00pDocsNotebookProfile;
+          "notebook-wasm-toolchain" = notebookWasmToolchain;
+          "notebook-wasm-deps" = notebookWasm.notebookWasmDeps;
+          "notebook-performance-dependencies" = workspace.notebookPerformancePython;
+          "test-native-notebook-examples" = workspace.alphal00pDocsNativeNotebooks;
+          "ci-workspace-graph-json" = guppyWorkspaceGraphJson;
+          "nix-ci-config" = nixCiConfiguration;
+          ci-compiler-state = ciCompilerState;
+          inherit workspaceBuildArtifacts;
+          alphal00p-docs-watch = allNonLicensedChecks.alphal00p-docs-watch;
+          gammaloop-check = allNonLicensedChecks.gammaloop-check;
+          gammaloop-doc = allNonLicensedChecks.gammaloop-doc;
+          gammaloop-nextest-binaries = allNonLicensedChecks.gammaloop-nextest-binaries;
+          linnest-wasm-check = allNonLicensedChecks.linnest-wasm;
+        }
+        // lib.genAttrs aggregateImpureCheckRunnerNames (name: impureCheckRunnerPackages.${name})
+        // lib.optionalAttrs (system == "x86_64-linux") (
+          {
+            "dyndrv-ci-gammaloop" = workspace.dyndrvCiCli;
+            "dyndrv-ci-gammaloop-python-module" = workspace.dyndrvCiPythonModule;
+            "dyndrv-ci-notebook-host-wheel" = (notebookHostFor workspace.dyndrvCiNotebookLibrary).wheel;
+            "dyndrv-ci-graph-json" = workspace.dyndrvCiGraphJson;
+            "gammaloop-os-mass-reference-runtime" = osMassReferenceLauncher;
+          }
+          // lib.mapAttrs' (group: value: lib.nameValuePair "dyndrv-ci-nextest-binaries-${group}" value.archives) workspace.dyndrvNextestGroups
+          // lib.mapAttrs' (group: value: lib.nameValuePair "dyndrv-ci-nextest-${group}" value.runner) workspace.dyndrvNextestGroups
+          // cranePackageOutputsSet
+        )
         // testWorkspace.nextestCrateChecks
         // lib.mapAttrs' (name: value: lib.nameValuePair "development-${name}" value) development
-        // impureCheckRunnerPackages
         // lib.optionalAttrs (!pkgs.stdenv.hostPlatform.isDarwin) {
           gammaloop-llvm-coverage = craneLib.cargoLlvmCov (commonArgs
             // {
