@@ -1500,7 +1500,7 @@ impl Integrate {
             .zip(integration_state.slot_metas.iter())
         {
             debug_assert_eq!(slot.slot_meta, *slot_meta);
-            if integrand.observable_snapshot_bundle().is_none() {
+            if !integrand.has_observables() {
                 continue;
             }
 

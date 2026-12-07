@@ -15,6 +15,8 @@ let
     "cargo"
     "clippy"
     "llvm-tools"
+    "rust-analyzer"
+    "rust-src"
     "rust-std"
     "rustc"
     "rustfmt"

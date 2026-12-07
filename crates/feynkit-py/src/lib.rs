@@ -13,6 +13,7 @@ mod integrals;
 mod kinematics;
 mod ltd;
 mod model;
+mod observables;
 mod progress;
 mod render_settings;
 mod sector_decomposition;
@@ -234,6 +235,7 @@ pub fn initialize_feynkit(module: &Bound<'_, PyModule>) -> PyResult<()> {
     graph::register(module)?;
     generation::register(module)?;
     kinematics::register(module)?;
+    observables::register(module)?;
     cff::register(module)?;
     module.add_class::<PyLtdRepresentation>()?;
     module.add_class::<PyLtdResidue>()?;

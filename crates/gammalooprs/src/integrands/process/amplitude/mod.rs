@@ -2194,6 +2194,10 @@ impl GraphTerm for AmplitudeGraphTerm {
             .expect("Tropical sampler should be set.")
     }
 
+    fn has_tropical_sampler(&self) -> bool {
+        self.tropical_sampler.is_some()
+    }
+
     fn get_mut_param_builder(&mut self) -> &mut ParamBuilder<f64> {
         &mut self.param_builder
     }
@@ -2501,7 +2505,7 @@ impl AmplitudeIntegrand {
             .unwrap_or(ActiveF64Backend::Eager)
     }
 
-    fn for_each_generic_evaluator_mut(
+    pub(super) fn for_each_generic_evaluator_mut(
         &mut self,
         mut f: impl FnMut(&mut crate::integrands::process::GenericEvaluator) -> Result<()>,
     ) -> Result<()> {

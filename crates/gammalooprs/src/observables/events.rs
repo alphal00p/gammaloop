@@ -1,7 +1,9 @@
-use super::clustering::ClusteringResult;
 use crate::momentum::{FourMomentum, Rotation};
 use crate::utils::{F, FloatLike, into_complex_ff64};
 use colored::Colorize;
+use feynkit_kinematics::FourMomentum as ObservableMomentum;
+use feynkit_observables::Event as ObservableEvent;
+use feynkit_observables::EventMetadata;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeStruct};
 use smallvec::SmallVec;
 use spenso::algebra::complex::Complex;
@@ -27,33 +29,6 @@ pub struct CutInfo {
 pub type Event = GenericEvent<f64>;
 pub type EventGroup = GenericEventGroup<f64>;
 pub type EventGroupList = GenericEventGroupList<f64>;
-
-#[derive(Default, Debug, Clone)]
-pub struct GenericDerivedEventData<T: FloatLike> {
-    pub clustered_jets: Vec<Option<ClusteringResult<T>>>,
-}
-
-impl<T: FloatLike> GenericDerivedEventData<T> {
-    pub fn to_f64(&self) -> GenericDerivedEventData<f64> {
-        GenericDerivedEventData {
-            clustered_jets: self
-                .clustered_jets
-                .iter()
-                .map(|result| result.as_ref().map(ClusteringResult::to_f64))
-                .collect(),
-        }
-    }
-
-    pub fn from_f64(data: &GenericDerivedEventData<f64>) -> Self {
-        GenericDerivedEventData {
-            clustered_jets: data
-                .clustered_jets
-                .iter()
-                .map(|result| result.as_ref().map(ClusteringResult::from_f64))
-                .collect(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AdditionalWeightKey {
@@ -400,11 +375,39 @@ pub struct GenericEvent<T: FloatLike> {
     pub weight: Complex<F<T>>,
     // Contains additional partial weights for future use to do post-processing reweighting.
     pub additional_weights: GenericAdditionalWeightInfo<T>,
-    #[serde(skip)]
-    pub derived_observable_data: GenericDerivedEventData<T>,
 }
 
 impl<T: FloatLike> GenericEvent<T> {
+    /// Translate kinematics once at the observable-processing boundary.
+    pub fn to_observable_event(&self) -> ObservableEvent<F<T>> {
+        ObservableEvent {
+            incoming: self
+                .kinematic_configuration
+                .0
+                .iter()
+                .map(observable_momentum)
+                .collect(),
+            outgoing: self
+                .kinematic_configuration
+                .1
+                .iter()
+                .map(observable_momentum)
+                .collect(),
+            incoming_pdgs: self.cut_info.particle_pdgs.0.to_vec(),
+            outgoing_pdgs: self.cut_info.particle_pdgs.1.to_vec(),
+            weight: self.weight.clone(),
+            metadata: EventMetadata {
+                graph_id: Some(self.cut_info.graph_id as isize),
+                graph_group_id: self.cut_info.graph_group_id.map(|value| value as isize),
+                orientation_id: self.cut_info.orientation_id.map(|value| value as isize),
+                sampling_channel_id: self
+                    .cut_info
+                    .sampling_channel_id
+                    .map(|value| value as isize),
+            },
+        }
+    }
+
     /// Scale the event and its addable threshold decomposition through the same normalization
     /// boundary. The detailed path is made authoritative so its sum equals the stored event.
     pub(crate) fn apply_multiplicative_factor(&mut self, factor: &Complex<F<T>>) {
@@ -426,24 +429,6 @@ impl<T: FloatLike> GenericEvent<T> {
         for momentum in self.kinematic_configuration.1.iter_mut() {
             *momentum = rotation.inverse_rotate_four(momentum);
         }
-
-        // Any cached clustering belongs to the rotated frame and must be recomputed.
-        self.derived_observable_data = GenericDerivedEventData::default();
-    }
-
-    pub fn ensure_clustering_slots(&mut self, n_clusterings: usize) {
-        if self.derived_observable_data.clustered_jets.len() < n_clusterings {
-            self.derived_observable_data
-                .clustered_jets
-                .resize_with(n_clusterings, || None);
-        }
-    }
-
-    pub fn cached_clustering(&self, handle: usize) -> Option<&ClusteringResult<T>> {
-        self.derived_observable_data
-            .clustered_jets
-            .get(handle)
-            .and_then(|result| result.as_ref())
     }
 
     pub fn to_f64(&self) -> Event {
@@ -463,7 +448,6 @@ impl<T: FloatLike> GenericEvent<T> {
             cut_info: self.cut_info.clone(),
             weight: into_complex_ff64(&self.weight),
             additional_weights: self.additional_weights.to_f64(),
-            derived_observable_data: self.derived_observable_data.to_f64(),
         }
     }
 
@@ -486,9 +470,6 @@ impl<T: FloatLike> GenericEvent<T> {
             cut_info: event.cut_info.clone(),
             weight: Complex::new(F::from_ff64(event.weight.re), F::from_ff64(event.weight.im)),
             additional_weights: GenericAdditionalWeightInfo::from_f64(&event.additional_weights),
-            derived_observable_data: GenericDerivedEventData::from_f64(
-                &event.derived_observable_data,
-            ),
         }
     }
 }
@@ -1019,6 +1000,17 @@ impl<T: FloatLike> fmt::Display for GenericEventGroupList<T> {
         }
         Ok(())
     }
+}
+
+fn observable_momentum<Scalar: FloatLike>(
+    momentum: &FourMomentum<F<Scalar>>,
+) -> ObservableMomentum<F<Scalar>> {
+    ObservableMomentum::from_args(
+        momentum.temporal.value.clone(),
+        momentum.spatial.px.clone(),
+        momentum.spatial.py.clone(),
+        momentum.spatial.pz.clone(),
+    )
 }
 
 #[cfg(test)]

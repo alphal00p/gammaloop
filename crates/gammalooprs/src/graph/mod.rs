@@ -721,9 +721,9 @@ impl Graph {
         subgraph
     }
 
-    pub(crate) fn iter_loop_edges(
-        &self,
-    ) -> impl Iterator<Item = (HedgePair, EdgeIndex, EdgeData<&Edge>)> {
+    /// Edges carrying at least one loop-momentum component in the stored routing.
+    /// Saved-state domain metadata uses this same tropical edge count as evaluation.
+    pub fn iter_loop_edges(&self) -> impl Iterator<Item = (HedgePair, EdgeIndex, EdgeData<&Edge>)> {
         self.underlying.iter_edges().filter(|(_, edge_index, _)| {
             self.loop_momentum_basis.edge_signatures[*edge_index]
                 .internal

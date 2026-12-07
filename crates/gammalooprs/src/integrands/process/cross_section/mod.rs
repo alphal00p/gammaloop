@@ -254,7 +254,7 @@ impl CrossSectionIntegrand {
             .unwrap_or(ActiveF64Backend::Eager)
     }
 
-    fn for_each_generic_evaluator_mut(
+    pub(super) fn for_each_generic_evaluator_mut(
         &mut self,
         mut f: impl FnMut(&mut crate::integrands::process::GenericEvaluator) -> Result<()>,
     ) -> Result<()> {
@@ -3694,6 +3694,10 @@ impl GraphTerm for CrossSectionGraphTerm {
         unimplemented!(
             "Don't know how to generate subgraph table for forward scattering graphs yet"
         )
+    }
+
+    fn has_tropical_sampler(&self) -> bool {
+        false
     }
 
     fn get_real_mass_vector(&self) -> Result<EdgeVec<Option<F<f64>>>> {

@@ -24,6 +24,8 @@ pub use feynkit_graph as graph;
 pub use feynkit_kinematics as kinematics;
 #[cfg(feature = "model")]
 pub use feynkit_model as model;
+#[cfg(feature = "observables")]
+pub use feynkit_observables as observables;
 #[cfg(feature = "tensor")]
 pub use feynkit_tensor as tensor;
 #[cfg(feature = "ufo")]

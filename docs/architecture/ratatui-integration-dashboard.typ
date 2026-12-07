@@ -101,6 +101,9 @@ but it is not an API or freshness authority.
 == Raised-energy integration updates
 
 The numerical-stability panel includes the median and processed percentage for each precision.
+These summaries read pending-inclusive counts and medians directly from the receiving histograms;
+rendering them does not allocate histogram snapshots. Diagnostic merges operate on raw bundles,
+while preserving the existing checkpoint fields and renderer-neutral status values.
 The startup message lists the configured precision and representation at every stability level.
 Per-sample records retain each attempt separately, including consecutive Double/LTD and
 Double/CFF attempts; dashboard histograms continue to aggregate by precision.

@@ -11,6 +11,7 @@ feynkit.workspace = true
 feynkit-model.workspace = true
 feynkit-ufo.workspace = true
 feynkit-kinematics.workspace = true
+feynkit-observables.workspace = true
 feynkit-graph.workspace = true
 feynkit-generator.workspace = true
 feynkit-cff.workspace = true

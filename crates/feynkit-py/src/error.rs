@@ -127,6 +127,17 @@ pub(crate) fn kinematics(error: impl std::fmt::Display) -> PyErr {
 }
 
 define_exception!(
+    ObservableError,
+    FeynkitError,
+    pyo3_stub_gen::TypeInfo::unqualified("FeynkitError"),
+    "Invalid observable definitions, sample coefficients, or incompatible histogram snapshots.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.ObservableAccumulator(\"invalid JSON\")\n... except hep.ObservableError as error:\n...     message = str(error)"
+);
+
+pub(crate) fn observable(error: impl std::fmt::Display) -> PyErr {
+    ObservableError::new_err(error.to_string())
+}
+
+define_exception!(
     IntegralFamilyError,
     FeynkitError,
     pyo3_stub_gen::TypeInfo::unqualified("FeynkitError"),
@@ -155,6 +166,7 @@ pub(crate) fn register(module: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3:
     module.add("GenerationError", py.get_type::<GenerationError>())?;
     module.add("CffError", py.get_type::<CffError>())?;
     module.add("KinematicsError", py.get_type::<KinematicsError>())?;
+    module.add("ObservableError", py.get_type::<ObservableError>())?;
     module.add("IntegralFamilyError", py.get_type::<IntegralFamilyError>())?;
     module.add(
         "TensorReductionError",

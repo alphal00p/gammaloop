@@ -3087,7 +3087,7 @@ impl GenericEvaluator {
         self.activate_eager();
     }
 
-    fn is_eager_only(&self) -> bool {
+    pub(super) fn is_eager_only(&self) -> bool {
         matches!(self.backend_policy, EvaluatorBackendPolicy::EagerOnly)
     }
 

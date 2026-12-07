@@ -1761,6 +1761,16 @@ impl SamplingSettingsParser {
     }
 }
 
+impl SamplingSettingsParser {
+    /// Legacy runtime-card keys normalized before merging overrides into canonical settings.
+    /// Serde accepts the same aliases when parsing a complete card.
+    pub const FIELD_ALIASES: [(&str, &str); 3] = [
+        ("lmb_multichanneling", "sampling_multichanneling"),
+        ("lmb_channels", "sampling_channels"),
+        ("lmb_channel_weight", "sampling_channel_weight"),
+    ];
+}
+
 impl Default for SamplingSettingsParser {
     fn default() -> Self {
         Self {

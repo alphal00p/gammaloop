@@ -682,6 +682,20 @@ pub enum SamplingCatalogueEntry {
     Named(ResolvedNamedSamplingChannel),
 }
 
+impl SamplingCatalogueEntry {
+    /// Stable categorical label shared by observable and metadata descriptions.
+    /// See [`super::SamplingCatalogueInputs`] for a resolved-label example.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Lmb {
+                basis_id, edges, ..
+            } => format!("lmb[{basis_id}] {edges:?}"),
+            Self::Surface { edges, .. } => format!("surface:{edges:?}"),
+            Self::Named(channel) => channel.name.clone(),
+        }
+    }
+}
+
 /// Graph-scoped, deterministically ordered channel catalogue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SamplingChannelCatalogue {
@@ -2941,6 +2955,10 @@ pub enum SamplingSelectionError {
     EmptyGraphName,
     EmptySelector,
     UnknownPreset(String),
+    InvalidBasisId {
+        graph: String,
+        basis_id: usize,
+    },
     InvalidSelector {
         selector: String,
         error: String,
@@ -2993,6 +3011,10 @@ impl fmt::Display for SamplingSelectionError {
             Self::UnknownPreset(preset) => write!(
                 formatter,
                 "unknown sampling channel preset `{preset}`; expected auto:lmb, auto:optimized_lmb or auto:surfaces"
+            ),
+            Self::InvalidBasisId { graph, basis_id } => write!(
+                formatter,
+                "sampling LMB basis ID {basis_id} is out of range for graph '{graph}'"
             ),
             Self::InvalidSelector { selector, error } => {
                 write!(formatter, "invalid sampling selector `{selector}`: {error}")

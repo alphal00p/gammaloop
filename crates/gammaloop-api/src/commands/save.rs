@@ -401,21 +401,16 @@ impl SaveState {
         global_settings
             .ensure_write_target_outside_active_state(&selected_root_folder, "save state")?;
 
-        state.save(&selected_root_folder, true, false)?;
-
-        let _serialize_commands_guard = SerializeCommandsAsStringsGuard::new(
-            self.try_strings.unwrap_or(global_settings.try_strings),
-        );
-        run_history.save_toml(&selected_root_folder, true, false)?;
-
-        let _show_defaults_guard = ShowDefaultsGuard::new(true);
-        default_runtime_settings.to_file(
-            selected_root_folder.join(DEFAULT_RUNTIME_SETTINGS_FILENAME),
-            true,
-        )?;
-        global_settings.to_file(selected_root_folder.join(GLOBAL_SETTINGS_FILENAME), true)?;
-
-        Ok(())
+        state.save_with_publication(&selected_root_folder, true, false, |root| {
+            let _serialize_commands_guard = SerializeCommandsAsStringsGuard::new(
+                self.try_strings.unwrap_or(global_settings.try_strings),
+            );
+            run_history.save_toml(root, true, false)?;
+            let _show_defaults_guard = ShowDefaultsGuard::new(true);
+            default_runtime_settings.to_file(root.join(DEFAULT_RUNTIME_SETTINGS_FILENAME), true)?;
+            global_settings.to_file(root.join(GLOBAL_SETTINGS_FILENAME), true)?;
+            Ok(())
+        })
     }
 }
 
