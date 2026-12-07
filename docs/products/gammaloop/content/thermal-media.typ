@@ -147,8 +147,8 @@ integrates such a contribution.
 
 == Phase-quenched difference
 
-Set `global.generation.medium.phase_quenched_difference = true` to generate a connected QCD
-graph's phase-quenched minus QCD contribution. For a vacuum graph this is its contribution to
+Set `global.generation.medium.phase_quenched_difference = true` to generate a connected graph's
+phase-quenched minus unquenched contribution. For a QCD vacuum graph this is its contribution to
 $Delta p = p_"PQ" - p_"QCD"$:
 
 // docs-example: syntax
@@ -168,10 +168,27 @@ value. All propagators in one quark loop share its sign; distinct loops have ind
 even when they have the same flavor. Flipping the common model parameter `muB` does not perform
 this operation.
 
-Graphs may also have neutral bosonic external legs, such as the external gluons of a gluon
-self-energy. External legs carry no thermal weight and do not affect the loop signs. Quark and
-charged external legs are rejected: a quark leg would open a quark line, and a charged leg would
-carry chemical-potential flow.
+Generation checks the graph's particle content:
+
+- every fermion must be a colour-triplet Dirac fermion. Other fermions, including leptons, are
+  rejected even at zero chemical potential;
+- quark lines must form closed loops that keep their flavor at every vertex, so W and charged
+  Goldstone bosons cannot attach to a quark;
+- no boson may carry an adjustable chemical potential. A restriction-fixed `ZERO` assignment
+  counts as none;
+- external legs must be such bosons, for example the gluons of a gluon self-energy. External
+  legs carry no thermal weight and do not affect the loop signs. Electric charge itself is not
+  checked: the default `sm-thermal` restriction fixes `muQ` to zero, so W bosons pass as
+  external legs there.
+
+Averaging each loop over the sign of its chemical potential reproduces phase quenching, the
+replacement of the quark determinant by its absolute value, when
+$det D(mu)^* = det D(-mu)$. This holds when the Euclidean quark Dirac operator is
+$gamma_5$-hermitian: vector couplings to real gauge fields, such as gluons and photons, and
+scalar masses and Yukawa couplings. Axial-vector and pseudoscalar couplings, such as those of the
+Z boson and the neutral Goldstone boson, break this relation. Generation accepts such graphs and
+computes the same loop-sign average, but the result is then not established as a phase-quenched
+contribution. QCD graphs are the validated case.
 
 The transformation is applied at the vacuum-subtraction stage and is included in both local 3D
 UV counterterms and integrated UV counterterms. It already cancels the vacuum contribution, so

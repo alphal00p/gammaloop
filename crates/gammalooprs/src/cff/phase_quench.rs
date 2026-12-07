@@ -18,7 +18,9 @@ use crate::uv::uv_graph::UVE;
 pub(crate) enum PhaseQuenchedDifferenceError {
     #[error("Phase quenching requires a connected graph; found {components} components")]
     DisconnectedGraph { components: usize },
-    #[error("Phase quenching allows only neutral bosonic external legs; edge {edge} is not one")]
+    #[error(
+        "Phase quenching allows only external bosons without an adjustable chemical potential; edge {edge} is not one"
+    )]
     ExternalEdge { edge: EdgeIndex },
     #[error("Phase quenching supports Dirac quarks; edge {edge} is another fermion")]
     UnsupportedFermion { edge: EdgeIndex },
@@ -58,8 +60,12 @@ pub(crate) struct PhaseQuenchedDifference {
 }
 
 impl PhaseQuenchedDifference {
-    /// Validate a connected graph with only neutral bosonic external legs and identify
-    /// its closed Dirac-quark loops.
+    /// Validate a connected graph whose external legs are bosons without an adjustable
+    /// chemical potential and identify its closed Dirac-quark loops.
+    ///
+    /// Only particle content is checked. The loop-sign average is phase quenching
+    /// when the quark Dirac operator is gamma5-hermitian (vector and scalar
+    /// couplings); axial and pseudoscalar couplings are accepted unchanged.
     pub(crate) fn new(graph: &Graph) -> Result<Self, PhaseQuenchedDifferenceError> {
         let model = &*graph.model;
         let components = graph.count_connected_components(&graph.full_filter());
@@ -73,8 +79,9 @@ impl PhaseQuenchedDifference {
             match pair {
                 HedgePair::Paired { .. } => {}
                 // External legs carry no thermal weight. A quark leg would open
-                // a quark line and a charged leg would carry chemical-potential
-                // flow, so only neutral bosons may leave the graph.
+                // a quark line and a leg with an adjustable chemical potential
+                // would carry its flow out of the graph. Electric charge itself
+                // is not checked.
                 HedgePair::Unpaired { .. }
                     if !data.data.is_fermion(model)
                         && data.data.chemical_potential_atom(model).is_none() =>
@@ -165,8 +172,8 @@ impl PhaseQuenchedDifference {
 
     /// Replace each completed weight by `P_PQ(W) - W`, preserving its wrapper.
     ///
-    /// This is the phase-quenched minus QCD convention, `p_PQ - p_QCD` for vacuum
-    /// graphs. Apply exactly once to each newly generated CFF: the difference
+    /// This is the phase-quenched minus unquenched convention, `p_PQ - p_QCD` for
+    /// QCD vacuum graphs. Apply exactly once to each newly generated CFF: the difference
     /// satisfies `D² = -D`, not idempotence.
     /// Expansion is confined to weights; the graph numerator stays factorized.
     ///
@@ -575,8 +582,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_quark_and_charged_external_legs() -> EyreResult<()> {
+    fn rejects_quark_and_potential_carrying_external_legs() -> EyreResult<()> {
         initialisation::test_initialise()?;
+        // The generic model keeps muQ, so W+ carries an adjustable potential.
         let model = utils::load_generic_model("sm");
         for particle in ["d", "W+"] {
             let graph = unit_graph(

@@ -17808,7 +17808,7 @@
     {
       "path": "cli.global.generation.medium.phase_quenched_difference",
       "value_type": "boolean",
-      "description": "Generate the phase-quenched minus QCD difference by independently averaging the\nchemical-potential sign of each closed quark loop; requires a non-vacuum mode.\nExternal legs must be neutral bosons. For vacuum graphs this is the contribution\nto `p_PQ - p_QCD`, with the usual Minkowski pressure conversion.",
+      "description": "Generate the phase-quenched minus unquenched difference by independently averaging\nthe chemical-potential sign of each closed quark loop; requires a non-vacuum mode.\nEvery fermion must lie on a closed quark loop, and no boson, including the external\nlegs, may carry an adjustable chemical potential. Phase quenching needs vector or\nscalar quark couplings; axial and pseudoscalar ones (Z, G0) are accepted but\nunestablished. For QCD vacuum graphs this is the contribution to `p_PQ - p_QCD`,\nwith the usual Minkowski pressure conversion.",
       "required": false,
       "default": false,
       "possible_values": []
