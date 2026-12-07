@@ -122,6 +122,11 @@ pub struct ObservableSectorSettings {
     /// Point at which the sector of a threshold counterterm is classified.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub counterterm_sector: ObservableSectorLocalization,
+    /// Optional name of a configured observable under `[observables.<name>]` whose bin and
+    /// weight-sign classification partitions the observable sectors in a single run. When unset,
+    /// the active `[selectors]` define one binary pass/fail sector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partition_observable: Option<String>,
 }
 
 /// Point at which the observable sector of a threshold counterterm is classified.
@@ -260,6 +265,67 @@ impl IntegralUnit {
     }
 }
 
+/// Antithetic spatial symmetry averaged over the loop momenta of each x-space sample
+/// while keeping external momenta fixed.
+///
+/// Every orthogonal spatial transformation `R in O(3)` has `|det R| = 1`, so replacing
+/// `f(k)` by `(1 / 2) [f(k) + f(R k)]` preserves the exact integral of the total integrand
+/// and every observable bin while cancelling parity-even or reflection-even variance within
+/// each sample (for example, recoil spikes across `cos(theta) = 0` in forward-backward
+/// asymmetries).
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[derive(
+    Debug,
+    Default,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Deserialize,
+    Serialize,
+    Encode,
+    Decode,
+    JsonSchema,
+)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AntitheticLoopSymmetry {
+    /// Evaluate only the sampled loop momenta `k`.
+    #[default]
+    None,
+    /// Average `k` with spatial inversion `-k` (`(-kx, -ky, -kz)`).
+    SpatialParity,
+    /// Average `k` with reflection across the `yz` plane `(-kx, ky, kz)`.
+    ReflectX,
+    /// Average `k` with reflection across the `xz` plane `(kx, -ky, kz)`.
+    ReflectY,
+    /// Average `k` with reflection across the `xy` plane `(kx, ky, -kz)`.
+    ReflectZ,
+    /// Average `k` with a 180-degree rotation about the `x` axis `(kx, -ky, -kz)`.
+    RotatePiX,
+    /// Average `k` with a 180-degree rotation about the `y` axis `(-kx, ky, -kz)`.
+    RotatePiY,
+    /// Average `k` with a 180-degree rotation about the `z` axis `(-kx, -ky, kz)`.
+    RotatePiZ,
+}
+
+impl AntitheticLoopSymmetry {
+    /// Component signs `(sx, sy, sz)` applied to each loop 3-momentum `(px, py, pz)`.
+    #[must_use]
+    pub const fn component_signs(self) -> [i8; 3] {
+        match self {
+            Self::None => [1, 1, 1],
+            Self::SpatialParity => [-1, -1, -1],
+            Self::ReflectX => [-1, 1, 1],
+            Self::ReflectY => [1, -1, 1],
+            Self::ReflectZ => [1, 1, -1],
+            Self::RotatePiX => [1, -1, -1],
+            Self::RotatePiY => [-1, 1, -1],
+            Self::RotatePiZ => [-1, -1, 1],
+        }
+    }
+}
+
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
 #[derive(Debug, Clone, Deserialize, Serialize, Encode, Decode, PartialEq, JsonSchema)]
 #[trait_decode(trait= GammaLoopContext)]
@@ -311,6 +377,10 @@ pub struct GeneralSettings {
     /// Persist every configured additional weight on each generated event.
     #[serde(skip_serializing_if = "is_false")]
     pub store_additional_weights_in_event: bool,
+    /// Antithetic spatial symmetry averaged over the loop momenta of each x-space sample
+    /// while keeping external momenta fixed.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub antithetic_loop_symmetry: AntitheticLoopSymmetry,
 }
 
 impl Default for GeneralSettings {
@@ -331,6 +401,7 @@ impl Default for GeneralSettings {
             disable_flux_factor: false,
             generate_events: false,
             store_additional_weights_in_event: false,
+            antithetic_loop_symmetry: AntitheticLoopSymmetry::None,
         }
     }
 }

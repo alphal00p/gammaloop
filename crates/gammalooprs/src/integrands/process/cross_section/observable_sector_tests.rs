@@ -17,6 +17,7 @@ use crate::integrands::process::{
 };
 use crate::model::Model;
 use crate::momentum::ThreeMomentum;
+use crate::observables::EventProcessingRuntime;
 use crate::processes::{CrossSection, ProcessDefinition};
 use crate::settings::global::GenerationSettings;
 use crate::settings::runtime::{ObservableSectorLocalization, StabilityLevelSetting};
@@ -25,6 +26,12 @@ use crate::utils::{F, load_generic_model};
 
 const EPEM_TTX_DOT: &str = include_str!(
     "../../../../../../tests/resources/graphs/observable_sectors/epem_a_ttx_double_triangle.dot"
+);
+const EPEM_TTX_NNLO_LADDER_DOT: &str = include_str!(
+    "../../../../../../tests/resources/graphs/observable_sectors/epem_a_ttx_nnlo_ladder.dot"
+);
+const EPEM_TTX_NNLO_SELF_ENERGY_DOT: &str = include_str!(
+    "../../../../../../tests/resources/graphs/observable_sectors/epem_a_ttx_nnlo_self_energy.dot"
 );
 const PAPER_DOUBLE_TRIANGLE_DOT: &str =
     include_str!("../../../../../../tests/resources/graphs/paper_figure_b1_double_triangle.dot");
@@ -66,6 +73,8 @@ enum Observable {
     Forward,
     /// `cos theta_t < 0`.
     Backward,
+    /// `p_t^z > 0` (usable for a virtual photon at rest where `beam.spatial == 0`).
+    ForwardPz,
     /// `|cos theta_T| < 1/sqrt(2)` for the thrust axis `T` against the `z` axis. For at most
     /// three massless partons `T` points along the hardest one, so the selector requires
     /// `|eta| < artanh(1/sqrt(2))` for its pseudo-rapidity.
@@ -94,6 +103,19 @@ entry_selection = "leading_only"
             Self::Inclusive => String::new(),
             Self::Forward => top_cos_theta("min = 0.0"),
             Self::Backward => top_cos_theta("max = 0.0"),
+            Self::ForwardPz => r#"
+[quantities.top_pz]
+type = "particle"
+pdgs = [6]
+quantity = "Pz"
+
+[selectors.top_hemisphere]
+quantity = "top_pz"
+selector = "value_range"
+entry_selection = "leading_only"
+min = 0.0
+"#
+            .to_string(),
             Self::CentralThrust => format!(
                 r#"
 [quantities.hardest_parton_eta]
@@ -270,12 +292,7 @@ impl Fixture {
         self.try_configure(observable, subtraction).unwrap();
     }
 
-    fn try_configure(
-        &mut self,
-        observable: Observable,
-        subtraction: Subtraction,
-    ) -> eyre::Result<()> {
-        let settings = runtime_settings(self.beams, observable, subtraction);
+    fn try_configure_raw(&mut self, settings: RuntimeSettings) -> eyre::Result<()> {
         let model = self.model.clone();
         let ProcessIntegrand::CrossSection(integrand) = self.integrand() else {
             panic!("a cross section builds a cross-section integrand");
@@ -284,17 +301,76 @@ impl Fixture {
         integrand.warm_up(&model)
     }
 
+    /// Evaluate at `loop_momenta` and accumulate the emitted event group into a fresh
+    /// `EventProcessingRuntime`, returning `(integrand_re, bin_means)` for `observable_name`.
+    fn evaluate_observable_bins(
+        &mut self,
+        loop_momenta: &[[f64; 3]],
+        observable_name: &str,
+        use_arb_prec: bool,
+    ) -> (f64, Vec<f64>) {
+        let input = MomentumSpaceEvaluationInput {
+            loop_momenta: loop_momenta
+                .iter()
+                .map(|[x, y, z]| ThreeMomentum::new(F(*x), F(*y), F(*z)))
+                .collect(),
+            integrator_weight: F(1.0),
+            graph_id: Some(0),
+            group_id: None,
+            orientation: None,
+            channel_id: None,
+        };
+        let model = self.model.clone();
+        let settings = {
+            let ProcessIntegrand::CrossSection(integrand) = self.integrand() else {
+                panic!("a cross section builds a cross-section integrand");
+            };
+            integrand.settings.clone()
+        };
+        let result = self
+            .integrand()
+            .evaluate_momentum_configuration(&model, &input, use_arb_prec)
+            .unwrap();
+        assert!(
+            !result.evaluation_metadata.is_nan,
+            "evaluation failed: {:?}",
+            result.evaluation_metadata.threshold_counterterm_error
+        );
+        let mut runtime = EventProcessingRuntime::from_settings(&settings).unwrap();
+        runtime
+            .accumulate_sample(&result.event_groups, &F(1.0))
+            .unwrap();
+        runtime.update_results(1);
+        let bundle = runtime.snapshot_bundle();
+        let histogram = &bundle.histograms[observable_name];
+        let bins = histogram
+            .bins
+            .iter()
+            .map(|bin| bin.sum_weights)
+            .collect::<Vec<_>>();
+        (result.integrand_result.re.0, bins)
+    }
+
+    fn try_configure(
+        &mut self,
+        observable: Observable,
+        subtraction: Subtraction,
+    ) -> eyre::Result<()> {
+        let settings = runtime_settings(self.beams, observable, subtraction);
+        self.try_configure_raw(settings)
+    }
+
     /// Evaluate in double precision at spatial loop momenta given in loop-basis order.
     fn evaluate(&mut self, loop_momenta: [[f64; 3]; 2]) -> Evaluation {
-        self.evaluate_in(loop_momenta, false)
+        self.evaluate_slice(&loop_momenta, false)
     }
 
     /// Evaluate in arbitrary precision, which resolves the cancellations of infrared limits.
     fn evaluate_precise(&mut self, loop_momenta: [[f64; 3]; 2]) -> Evaluation {
-        self.evaluate_in(loop_momenta, true)
+        self.evaluate_slice(&loop_momenta, true)
     }
 
-    fn evaluate_in(&mut self, loop_momenta: [[f64; 3]; 2], use_arb_prec: bool) -> Evaluation {
+    fn evaluate_slice(&mut self, loop_momenta: &[[f64; 3]], use_arb_prec: bool) -> Evaluation {
         let input = MomentumSpaceEvaluationInput {
             loop_momenta: loop_momenta
                 .iter()
@@ -940,4 +1016,639 @@ fn sectors_require_counterterms_for_thresholds_that_are_cuts() {
     );
     // Without sectors the integrand keeps its usual, counterterm-free behaviour.
     fixture.configure(Observable::Forward, Subtraction::Static);
+}
+
+#[test]
+fn nnlo_ladder_requires_and_uses_reduced_variants_and_iterated_sector_weights() {
+    let mut base_generation = generation_settings();
+    base_generation.uv.subtract_uv = false;
+    base_generation.uv.softct = false;
+
+    // Without generate_observable_sector_variants, the 2-loop side cuts ({2,7}, {4,5}) only
+    // have 2-loop subspaces and cannot host the 1-loop G^o_{K_b} subtractions.
+    let mut missing_variants = Fixture::build_with(
+        EPEM_TTX_NNLO_LADDER_DOT,
+        Beams::VirtualPhoton,
+        base_generation.clone(),
+    );
+    let err = missing_variants
+        .try_configure(Observable::ForwardPz, Subtraction::Sectors(None))
+        .unwrap_err();
+    assert!(
+        format!("{err:?}").contains("whose loops differ from the generated counterterm space"),
+        "expected UnsupportedSubtractionSpace, got: {err:?}"
+    );
+
+    // Enabling automatic observable-sector variant generation emits the 1-loop reduced-graph
+    // variants alongside the default 2-loop variants and unblocks iterated L x R sectors.
+    let mut generation = base_generation;
+    generation
+        .threshold_subtraction
+        .generate_observable_sector_variants = true;
+    let mut fixture =
+        Fixture::build_with(EPEM_TTX_NNLO_LADDER_DOT, Beams::VirtualPhoton, generation);
+
+    // Soft limit of the left gluon K0 = lambda * K0_hat while K1 and K2 are hard and all cuts
+    // stay in the forward hemisphere: both Inclusive and Forward sectors suppress every pinched
+    // single and iterated counterterm, keeping integrable 1/lambda scaling (while Static blows up
+    // as 1/lambda^2), and Sectors(None) agrees with ProjectedSectors.
+    // Note: edge 7 (lmb_id=2) flows into photon_left and edge 2 (top) flows out, so p_t = +K2
+    // on {2,7}, p_t = K2 + K0 on {3,6}, and p_t = K2 + K0 + K1 on {4,5}.
+    let top_fwd = [0.6 * SCALE, 0.0, 0.8 * SCALE];
+    let k0_dir = [0.25 * SCALE, 0.35 * SCALE, 0.15 * SCALE];
+    let k1_hard = [0.15 * SCALE, -0.2 * SCALE, 0.05 * SCALE];
+    let soft_point = |lambda: f64| [scale(k0_dir, lambda), k1_hard, top_fwd];
+    const SOFT_LAMBDAS: [f64; 3] = [1e-2, 1e-3, 1e-4];
+
+    for observable in [Observable::Inclusive, Observable::ForwardPz] {
+        let mut scans = Vec::new();
+        for subtraction in [
+            Subtraction::Sectors(None),
+            Subtraction::ProjectedSectors,
+            Subtraction::Static,
+            Subtraction::None,
+        ] {
+            fixture.configure(observable, subtraction);
+            let ray = SOFT_LAMBDAS
+                .iter()
+                .map(|&lambda| {
+                    (
+                        lambda,
+                        fixture.evaluate_slice(&soft_point(lambda), true).value.re.0,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let slope = log_log_slope(&ray);
+            println!(
+                "  NNLO soft {observable:?} {subtraction:?}: Re w = {} slope {slope:.4}",
+                scientific(&ray.iter().map(|(_, value)| *value).collect::<Vec<_>>())
+            );
+            scans.push((subtraction, ray, slope));
+        }
+        let sectors_vals = scans[0].1.iter().map(|(_, v)| *v).collect::<Vec<_>>();
+        let projected_vals = scans[1].1.iter().map(|(_, v)| *v).collect::<Vec<_>>();
+        if observable == Observable::Inclusive {
+            assert_agree(&sectors_vals, &projected_vals);
+        }
+        assert!(
+            (scans[0].2 + 1.0).abs() < 0.08
+                && (scans[1].2 + 1.0).abs() < 0.08
+                && (scans[3].2 + 1.0).abs() < 0.08,
+            "NNLO {observable:?} soft scaling should stay integrable (~ -1), got sectors={}, projected={}, none={}",
+            scans[0].2,
+            scans[1].2,
+            scans[3].2
+        );
+        assert!(
+            scans[2].2 < -1.8,
+            "NNLO {observable:?} static subtraction should diverge quadratically (~ -2), got {}",
+            scans[2].2
+        );
+    }
+
+    // Hard threshold crossing where the middle (L=1, R=1) t t~ cut {3, 6} is in the Forward
+    // hemisphere while both outer t t~ cuts {2, 7} (left) and {4, 5} (right) are in the Backward
+    // hemisphere — activating single left, single right, and iterated (LL/LI/IL/II) weights.
+    let top_mid = [0.6 * SCALE, 0.0, 0.8 * SCALE]; // p_t_z = +0.8*SCALE (Forward)
+    let top_left_bwd = [0.6 * SCALE, 0.0, -0.8 * SCALE]; // p_t_z = -0.8*SCALE (Backward)
+    let top_right_bwd = [0.3 * SCALE, 0.5 * SCALE, -0.7 * SCALE]; // p_t_z = -0.7*SCALE (Backward)
+    let hard_mid_point = |delta: f64| {
+        let k2 = scale(top_left_bwd, 1.0 + delta);
+        let k0 = add(top_mid, scale(k2, -1.0));
+        let k1 = add(top_right_bwd, scale(top_mid, -1.0));
+        [k0, k1, k2]
+    };
+
+    const DELTAS: [f64; 4] = [1e-2, 1e-3, 1e-4, 1e-5];
+    let mut scans = Vec::new();
+    for subtraction in [
+        Subtraction::Sectors(None),
+        Subtraction::ProjectedSectors,
+        Subtraction::None,
+    ] {
+        fixture.configure(Observable::ForwardPz, subtraction);
+        let scaled = DELTAS
+            .iter()
+            .map(|&delta| {
+                delta
+                    * fixture
+                        .evaluate_slice(&hard_mid_point(delta), false)
+                        .value
+                        .re
+                        .0
+            })
+            .collect::<Vec<_>>();
+        println!(
+            "  NNLO Forward {subtraction:?}: delta * Re w = {}",
+            scientific(&scaled)
+        );
+        scans.push((subtraction, scaled));
+    }
+    let unsub_pole = scans[2].1[3];
+    assert!(
+        unsub_pole.abs() > 0.0 && (scans[2].1[2] - unsub_pole).abs() < 1e-2 * unsub_pole.abs(),
+        "unsubtracted NNLO hard threshold must approach a nonzero pole residue: {:?}",
+        scans[2].1
+    );
+    for (subtraction, scaled) in &scans[..2] {
+        assert!(
+            scaled[3].abs() < 1e-3 * unsub_pole.abs() && (scaled[3] / scaled[1]).abs() < 0.03,
+            "{subtraction:?} left a hard threshold pole on NNLO ladder: {scaled:?}"
+        );
+    }
+
+    // Simultaneous left + right hard threshold crossing on the middle (L=1, R=1) cut {3, 6}:
+    // both {2, 7} and {4, 5} approach E_{3,6} at distance delta, producing a 1/delta^2 double pole
+    // that only cancels when the iterated L x R counterterm carries the exact sector weight.
+    let top_right_bwd_eq = [0.0, 0.6 * SCALE, -0.8 * SCALE]; // |p| = SCALE, Backward
+    let double_hard_point = |delta: f64| {
+        let k2 = scale(top_left_bwd, 1.0 + delta);
+        let k0 = add(top_mid, scale(k2, -1.0));
+        let k1 = add(
+            scale(top_right_bwd_eq, 1.0 + 1.3 * delta),
+            scale(top_mid, -1.0),
+        );
+        [k0, k1, k2]
+    };
+    let mut double_scans = Vec::new();
+    for subtraction in [
+        Subtraction::Sectors(None),
+        Subtraction::ProjectedSectors,
+        Subtraction::None,
+    ] {
+        fixture.configure(Observable::ForwardPz, subtraction);
+        let scaled = DELTAS
+            .iter()
+            .map(|&delta| {
+                delta
+                    * delta
+                    * fixture
+                        .evaluate_slice(&double_hard_point(delta), false)
+                        .value
+                        .re
+                        .0
+            })
+            .collect::<Vec<_>>();
+        println!(
+            "  NNLO Forward double-threshold {subtraction:?}: delta^2 * Re w = {}",
+            scientific(&scaled)
+        );
+        double_scans.push((subtraction, scaled));
+    }
+    let unsub_double_pole = double_scans[2].1[3];
+    assert!(
+        unsub_double_pole.abs() > 0.0
+            && (double_scans[2].1[2] - unsub_double_pole).abs() < 2e-2 * unsub_double_pole.abs(),
+        "unsubtracted NNLO double threshold must approach a nonzero 1/delta^2 residue: {:?}",
+        double_scans[2].1
+    );
+    for (subtraction, scaled) in &double_scans[..2] {
+        assert!(
+            scaled[3].abs() < 1e-5 * unsub_double_pole.abs(),
+            "{subtraction:?} left a double threshold pole on NNLO ladder: {scaled:?}"
+        );
+    }
+}
+
+#[test]
+fn partition_observable_forward_backward_cancels_poles_and_matches_single_hemispheres() {
+    let mut fixture = Fixture::build(EPEM_TTX_DOT, Beams::ElectronPositron);
+
+    let afb_runtime = |localization: Option<ObservableSectorLocalization>| {
+        let mut runtime: RuntimeSettings = toml::from_str(&format!(
+            r#"
+[kinematics]
+e_cm = {E_CM}
+
+[kinematics.externals]
+type = "constant"
+
+[kinematics.externals.data]
+{kinematics}
+
+[general]
+evaluator_method = "SingleParametric"
+mu_r = {E_CM}
+m_uv = {E_CM}
+generate_events = true
+
+[quantities.afb_q]
+type = "afb"
+beam_pdg = 11
+pdgs = [6]
+
+[observables.afb]
+quantity = "afb_q"
+kind = "discrete"
+domain = {{ type = "explicit_range", min = -1, max = 1 }}
+"#,
+            kinematics = Beams::ElectronPositron.kinematics(),
+        ))
+        .unwrap();
+        runtime.stability.rotation_axis.clear();
+        runtime.stability.levels = vec![StabilityLevelSetting::default_double()];
+        match localization {
+            Some(loc) => {
+                runtime.subtraction.observable_sectors.enabled = true;
+                runtime.subtraction.observable_sectors.counterterm_sector = loc;
+                runtime.subtraction.observable_sectors.partition_observable =
+                    Some("afb".to_string());
+            }
+            None => runtime.subtraction.disable_threshold_subtraction = true,
+        }
+        runtime
+    };
+
+    // Unknown partition_observable must fail warmup loudly.
+    let mut bad_runtime = afb_runtime(Some(ObservableSectorLocalization::Sample));
+    bad_runtime
+        .subtraction
+        .observable_sectors
+        .partition_observable = Some("nonexistent".to_string());
+    let err = fixture.try_configure_raw(bad_runtime).unwrap_err();
+    assert!(
+        format!("{err:?}").contains("nonexistent"),
+        "expected UnknownPartitionObservable, got: {err:?}"
+    );
+
+    const DELTAS: [f64; 4] = [1e-2, 1e-3, 1e-4, 1e-5];
+    for (loc, standalone_sub) in [
+        (
+            ObservableSectorLocalization::Sample,
+            Subtraction::Sectors(None),
+        ),
+        (
+            ObservableSectorLocalization::Counterterm,
+            Subtraction::ProjectedSectors,
+        ),
+    ] {
+        // Standalone Forward and Backward runs at delta = 1e-4.
+        fixture.configure(Observable::Forward, standalone_sub);
+        let standalone_fwd = fixture.evaluate(hard_threshold_point(1e-4)).value.re.0;
+        fixture.configure(Observable::Backward, standalone_sub);
+        let standalone_bwd = fixture.evaluate(hard_threshold_point(1e-4)).value.re.0;
+
+        // Single correlated run partitioned by [observables.afb].
+        fixture.try_configure_raw(afb_runtime(Some(loc))).unwrap();
+        let mut fwd_scaled = Vec::new();
+        let mut bwd_scaled = Vec::new();
+        let mut sgn_scaled = Vec::new();
+        for &delta in &DELTAS {
+            let (total, bins) =
+                fixture.evaluate_observable_bins(&hard_threshold_point(delta), "afb", false);
+            assert_eq!(bins.len(), 3);
+            // AscendingBinId order: -1 = Backward, 0 = Signed (F - B), +1 = Forward.
+            let (bwd, sgn, fwd) = (bins[0], bins[1], bins[2]);
+            assert_agree(&[sgn], &[fwd - bwd]);
+            assert_agree(&[total], &[fwd + bwd]);
+            if (delta - 1e-4).abs() < 1e-12 {
+                assert_agree(&[fwd], &[standalone_fwd]);
+                assert_agree(&[bwd], &[standalone_bwd]);
+            }
+            fwd_scaled.push(delta * fwd);
+            bwd_scaled.push(delta * bwd);
+            sgn_scaled.push(delta * sgn);
+        }
+        println!(
+            "  AFB partition {loc:?} delta * [F, B, F-B] at 1e-5 = [{:.3e}, {:.3e}, {:.3e}]",
+            fwd_scaled[3], bwd_scaled[3], sgn_scaled[3]
+        );
+        for (label, scaled) in [("F", &fwd_scaled), ("B", &bwd_scaled), ("F-B", &sgn_scaled)] {
+            assert!(
+                (scaled[3] / scaled[1]).abs() < 0.02,
+                "AFB partition {loc:?} left a 1/delta pole in {label}: {scaled:?}"
+            );
+        }
+
+        // Soft gluon limit (all cuts Forward): F and F-B stay integrable (~ -1), B == 0.
+        const SOFT_LAMBDAS: [f64; 3] = [1e-2, 1e-3, 1e-4];
+        let mut f_ray = Vec::new();
+        for &lambda in &SOFT_LAMBDAS {
+            let (_, bins) =
+                fixture.evaluate_observable_bins(&soft_gluon_point(lambda), "afb", true);
+            let (bwd, sgn, fwd) = (bins[0], bins[1], bins[2]);
+            assert_eq!(bwd, 0.0);
+            assert_agree(&[fwd], &[sgn]);
+            f_ray.push((lambda, fwd));
+        }
+        let slope_f = log_log_slope(&f_ray);
+        assert!(
+            (slope_f + 1.0).abs() < 0.05,
+            "AFB partition {loc:?} soft scaling should stay integrable (~ -1), got {slope_f}"
+        );
+    }
+}
+
+#[test]
+fn partition_observable_continuous_histogram_splits_same_hemisphere_bins() {
+    let mut fixture = Fixture::build(EPEM_TTX_DOT, Beams::ElectronPositron);
+
+    // 4-bin continuous CosTheta histogram on [-1.0, 1.0]: bin 2 = [0.0, 0.5], bin 3 = [0.5, 1.0].
+    let hist_runtime = |localization: Option<ObservableSectorLocalization>| {
+        let mut runtime: RuntimeSettings = toml::from_str(&format!(
+            r#"
+[kinematics]
+e_cm = {E_CM}
+
+[kinematics.externals]
+type = "constant"
+
+[kinematics.externals.data]
+{kinematics}
+
+[general]
+evaluator_method = "SingleParametric"
+mu_r = {E_CM}
+m_uv = {E_CM}
+generate_events = true
+
+[quantities.top_cos_theta]
+type = "particle"
+pdgs = [6]
+quantity = "CosTheta"
+
+[observables.cos_theta_hist]
+quantity = "top_cos_theta"
+entry_selection = "leading_only"
+kind = "continuous"
+x_min = -1.0
+x_max = 1.0
+n_bins = 4
+"#,
+            kinematics = Beams::ElectronPositron.kinematics(),
+        ))
+        .unwrap();
+        runtime.stability.rotation_axis.clear();
+        runtime.stability.levels = vec![StabilityLevelSetting::default_double()];
+        match localization {
+            Some(loc) => {
+                runtime.subtraction.observable_sectors.enabled = true;
+                runtime.subtraction.observable_sectors.counterterm_sector = loc;
+                runtime.subtraction.observable_sectors.partition_observable =
+                    Some("cos_theta_hist".to_string());
+            }
+            None => runtime.subtraction.disable_threshold_subtraction = true,
+        }
+        runtime
+    };
+
+    // Left t t~ has cos_theta = +0.8 (bin 3), right t t~ has cos_theta = +0.2 (bin 2):
+    // BOTH are in the Forward hemisphere, yet in DIFFERENT continuous histogram bins!
+    let top_bin2_dir = [(1.0_f64 - 0.04).sqrt() * SCALE, 0.0, -0.2 * SCALE];
+    let same_hemisphere_diff_bin = |delta: f64| {
+        let top_right = scale(top_bin2_dir, 1.0 + delta);
+        [add(top_right, scale(TOP_LEFT, -1.0)), TOP_LEFT]
+    };
+
+    const DELTAS: [f64; 4] = [1e-2, 1e-3, 1e-4, 1e-5];
+    fixture.try_configure_raw(hist_runtime(None)).unwrap();
+    let unsub_bin3: Vec<f64> = DELTAS
+        .iter()
+        .map(|&delta| {
+            let (_, bins) = fixture.evaluate_observable_bins(
+                &same_hemisphere_diff_bin(delta),
+                "cos_theta_hist",
+                false,
+            );
+            delta * bins[3]
+        })
+        .collect();
+    let pole = unsub_bin3[3];
+    assert!(
+        pole.abs() > 0.0 && (unsub_bin3[2] - pole).abs() < 1e-2 * pole.abs(),
+        "unsubtracted continuous histogram bin 3 must have a 1/delta pole: {unsub_bin3:?}"
+    );
+
+    for loc in [
+        ObservableSectorLocalization::Sample,
+        ObservableSectorLocalization::Counterterm,
+    ] {
+        fixture.try_configure_raw(hist_runtime(Some(loc))).unwrap();
+        let mut bin2_scaled = Vec::new();
+        let mut bin3_scaled = Vec::new();
+        for &delta in &DELTAS {
+            let (_, bins) = fixture.evaluate_observable_bins(
+                &same_hemisphere_diff_bin(delta),
+                "cos_theta_hist",
+                false,
+            );
+            assert_eq!(bins.len(), 4);
+            assert_eq!(bins[0], 0.0);
+            assert_eq!(bins[1], 0.0);
+            bin2_scaled.push(delta * bins[2]);
+            bin3_scaled.push(delta * bins[3]);
+        }
+        println!(
+            "  CosTheta 4-bin {loc:?}: delta * bin2 = {}, delta * bin3 = {}",
+            scientific(&bin2_scaled),
+            scientific(&bin3_scaled)
+        );
+        assert!(
+            bin3_scaled[3].abs() < 1e-3 * pole.abs()
+                && (bin3_scaled[3] / bin3_scaled[1]).abs() < 0.02,
+            "continuous histogram partition {loc:?} left a pole in bin 3: {bin3_scaled:?}"
+        );
+        assert!(
+            bin2_scaled[3].abs() < 1e-3 * pole.abs()
+                && (bin2_scaled[3] / bin2_scaled[1]).abs() < 0.02,
+            "continuous histogram partition {loc:?} left a pole in bin 2: {bin2_scaled:?}"
+        );
+    }
+}
+
+#[test]
+fn nnlo_self_energy_merged_raised_cut_group_uses_dual_sector_weights() {
+    let mut generation = generation_settings();
+    generation.uv.subtract_uv = false;
+    generation.uv.softct = false;
+    generation
+        .threshold_subtraction
+        .generate_observable_sector_variants = true;
+
+    let mut fixture = Fixture::build_with(
+        EPEM_TTX_NNLO_SELF_ENERGY_DOT,
+        Beams::VirtualPhoton,
+        generation,
+    );
+
+    // Confirm the fixture actually has a merged 2-cut group with raised LU pole order 2.
+    let has_merged_raised = fixture.cross_section.supergraphs[0]
+        .derived_data
+        .cut_group_data
+        .cut_groups
+        .iter()
+        .any(|group| group.cuts.len() > 1 && group.related_esurface_group.max_occurence >= 2);
+    assert!(
+        has_merged_raised,
+        "fixture must contain a merged cut group with raised LU pole order >= 2"
+    );
+
+    // Hard threshold crossing where the merged raised order-2 group {{2, 7}, {4, 7}} is ForwardPz
+    // (p_t = K2, z > 0) while the rightmost t t~ cut {5, 6} is Backward (p_t = K2 + K1, z < 0)
+    // and the self-energy bubble loop momentum K0 is generic hard.
+    let k0_hard = [0.22 * SCALE, -0.31 * SCALE, 0.17 * SCALE];
+    let top_fwd = [0.6 * SCALE, 0.0, 0.8 * SCALE];
+    let top_bwd = [0.6 * SCALE, 0.0, -0.8 * SCALE];
+    let hard_raised_point = |delta: f64| {
+        let top_right = scale(top_bwd, 1.0 + delta);
+        let k1 = add(top_right, scale(top_fwd, -1.0));
+        [k0_hard, k1, top_fwd]
+    };
+
+    const DELTAS: [f64; 4] = [1e-2, 1e-3, 1e-4, 1e-5];
+    let mut scans = Vec::new();
+    for subtraction in [
+        Subtraction::Sectors(None),
+        Subtraction::ProjectedSectors,
+        Subtraction::None,
+    ] {
+        fixture.configure(Observable::ForwardPz, subtraction);
+        // Use arbitrary precision so the 10-order-of-magnitude 1/delta^2 + 1/delta cancellation
+        // stays free of f64 roundoff down to delta = 1e-5.
+        let values = DELTAS
+            .iter()
+            .map(|&delta| {
+                fixture
+                    .evaluate_slice(&hard_raised_point(delta), true)
+                    .value
+                    .re
+                    .0
+            })
+            .collect::<Vec<_>>();
+        let scaled_1 = DELTAS
+            .iter()
+            .zip(&values)
+            .map(|(&delta, &w)| delta * w)
+            .collect::<Vec<_>>();
+        let scaled_2 = DELTAS
+            .iter()
+            .zip(&values)
+            .map(|(&delta, &w)| delta * delta * w)
+            .collect::<Vec<_>>();
+        println!(
+            "  NNLO self-energy raised-LU ForwardPz {subtraction:?}: delta * Re w = {}, delta^2 * Re w = {}",
+            scientific(&scaled_1),
+            scientific(&scaled_2),
+        );
+        scans.push((subtraction, scaled_1, scaled_2));
+    }
+    // The raised order-2 LU residue differentiates 1/eta(t), producing a 1/delta^2 double pole
+    // when unsubtracted. Both the 1/delta^2 leading pole and the 1/delta subleading pole (which
+    // requires the HyperDual derivative W'(t) of Eq. (5)) must cancel, leaving a finite O(1)
+    // integrand (delta * Re w ~ O(delta)).
+    let unsub_double_pole = scans[2].2[3];
+    assert!(
+        unsub_double_pole.abs() > 0.0
+            && (scans[2].2[2] - unsub_double_pole).abs() < 2e-2 * unsub_double_pole.abs(),
+        "unsubtracted NNLO self-energy hard threshold must keep a 1/delta^2 pole: {:?}",
+        scans[2].2
+    );
+    for (subtraction, scaled_1, scaled_2) in &scans[..2] {
+        assert!(
+            scaled_2[3].abs() < 1e-6 * unsub_double_pole.abs(),
+            "{subtraction:?} left a 1/delta^2 pole on raised LU cut group: {scaled_2:?}"
+        );
+        assert!(
+            (scaled_1[3] / scaled_1[1]).abs() < 0.02,
+            "{subtraction:?} left a subleading 1/delta pole on raised LU cut group (missing W'(t)): {scaled_1:?}"
+        );
+    }
+}
+
+#[test]
+fn unified_orientation_sum_cancels_poles_and_preserves_soft_scaling() {
+    let mut generation = generation_settings();
+    generation.explicit_orientation_sum_only = true;
+    generation.evaluator.summed_function_map = true;
+    generation
+        .threshold_subtraction
+        .generate_observable_sector_variants = true;
+
+    let mut fixture = Fixture::build_with(EPEM_TTX_DOT, Beams::ElectronPositron, generation);
+
+    let afb_runtime = |loc: ObservableSectorLocalization| {
+        let mut runtime: RuntimeSettings = toml::from_str(&format!(
+            r#"
+[kinematics]
+e_cm = {E_CM}
+
+[kinematics.externals]
+type = "constant"
+
+[kinematics.externals.data]
+{kinematics}
+
+[general]
+evaluator_method = "SummedFunctionMap"
+mu_r = {E_CM}
+m_uv = {E_CM}
+generate_events = false
+
+[quantities.afb_q]
+type = "afb"
+beam_pdg = 11
+pdgs = [6]
+
+[observables.afb]
+quantity = "afb_q"
+kind = "discrete"
+domain = {{ type = "explicit_range", min = -1, max = 1 }}
+"#,
+            kinematics = Beams::ElectronPositron.kinematics(),
+        ))
+        .unwrap();
+        // Keep rotation stability checks active to exercise non-identity rotations under
+        // partition_observable!
+        runtime.subtraction.observable_sectors.enabled = true;
+        runtime.subtraction.observable_sectors.counterterm_sector = loc;
+        runtime.subtraction.observable_sectors.partition_observable = Some("afb".to_string());
+        runtime
+    };
+
+    const DELTAS: [f64; 4] = [1e-2, 1e-3, 1e-4, 1e-5];
+    for loc in [
+        ObservableSectorLocalization::Sample,
+        ObservableSectorLocalization::Counterterm,
+    ] {
+        fixture.try_configure_raw(afb_runtime(loc)).unwrap();
+        let mut fwd_scaled = Vec::new();
+        let mut bwd_scaled = Vec::new();
+        let mut sgn_scaled = Vec::new();
+        for &delta in &DELTAS {
+            let (total, bins) =
+                fixture.evaluate_observable_bins(&hard_threshold_point(delta), "afb", false);
+            assert_eq!(bins.len(), 3);
+            let (bwd, sgn, fwd) = (bins[0], bins[1], bins[2]);
+            assert_agree(&[sgn], &[fwd - bwd]);
+            assert_agree(&[total], &[fwd + bwd]);
+            fwd_scaled.push(delta * fwd);
+            bwd_scaled.push(delta * bwd);
+            sgn_scaled.push(delta * sgn);
+        }
+        println!(
+            "  Unified SummedFunctionMap AFB {loc:?} delta * [F, B, F-B] at 1e-5 = [{:.3e}, {:.3e}, {:.3e}]",
+            fwd_scaled[3], bwd_scaled[3], sgn_scaled[3]
+        );
+        for (label, scaled) in [("F", &fwd_scaled), ("B", &bwd_scaled), ("F-B", &sgn_scaled)] {
+            assert!(
+                (scaled[3] / scaled[1]).abs() < 0.02,
+                "unified SummedFunctionMap AFB {loc:?} left a pole in {label}: {scaled:?}"
+            );
+        }
+
+        const SOFT_LAMBDAS: [f64; 3] = [1e-2, 1e-3, 1e-4];
+        let mut f_ray = Vec::new();
+        for &lambda in &SOFT_LAMBDAS {
+            let (_, bins) =
+                fixture.evaluate_observable_bins(&soft_gluon_point(lambda), "afb", true);
+            assert_eq!(bins[0], 0.0);
+            assert_agree(&[bins[2]], &[bins[1]]);
+            f_ray.push((lambda, bins[2]));
+        }
+        let slope_f = log_log_slope(&f_ray);
+        assert!(
+            (slope_f + 1.0).abs() < 0.05,
+            "unified SummedFunctionMap AFB {loc:?} soft scaling should stay integrable (~ -1), got {slope_f}"
+        );
+    }
 }

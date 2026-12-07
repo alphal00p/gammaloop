@@ -1,0 +1,23 @@
+digraph gamma_ttx_nnlo_ladder {
+  // NNLO gamma* -> t t~ (g)(g) planar two-gluon ladder (same cut & threshold
+  // topology as GL103). Loop 0 = left gluon (edge 8, K0), Loop 1 = right gluon
+  // (edge 9, K1), Loop 2 = left t~ line (edge 7, K2).
+  // The t t~ cuts {2, 7} (L=0,R=2), {3, 6} (L=1,R=1), {4, 5} (L=2,R=0) have
+  // iterated left-right thresholds on {3, 6} and require 1-loop reduced-graph
+  // G^o_{K_b} variants on {2, 7} and {4, 5}.
+  final_state = "t,t~|t,t~,g|t,t~,g,g"
+  projector = "spenso::g(spenso::mink(4,gammalooprs::hedge(0)),spenso::mink(4,gammalooprs::hedge(1)))"
+  ext [style=invis]
+
+  ext -> photon_left:0 [id=0 particle=a is_cut="1"]
+  photon_right:1 -> ext [id=1 particle=a is_cut="1"]
+
+  photon_left:2 -> g1_upper:3 [id=2 particle=t]
+  g1_upper:4 -> g2_upper:5 [id=3 particle=t]
+  g2_upper:6 -> photon_right:7 [id=4 particle=t]
+  photon_right:8 -> g2_lower:9 [id=5 particle=t]
+  g2_lower:10 -> g1_lower:11 [id=6 particle=t]
+  g1_lower:12 -> photon_left:13 [id=7 particle=t lmb_id=2]
+  g1_lower:14 -> g1_upper:15 [id=8 dir=none particle=g lmb_id=0]
+  g2_lower:16 -> g2_upper:17 [id=9 dir=none particle=g lmb_id=1]
+}

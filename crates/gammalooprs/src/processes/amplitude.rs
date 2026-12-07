@@ -56,7 +56,7 @@ use crate::{
         ResolvedThresholdCountertermAssociation, ResolvedThresholdCountertermVariant,
         ResolvedThresholdCounterterms, SingleThresholdPieces, StandaloneExportSettings,
         ThresholdCountertermOrigin, ThresholdCountertermSide, ThresholdCountertermVariantId,
-        build_derivative_structure_atom, params_for_derivative_order,
+        cross_section::CrossSectionGraph,
     },
     settings::{
         GlobalSettings, RuntimeSettings, global::OrientationPattern, runtime::LockedRuntimeSettings,
@@ -2786,54 +2786,7 @@ fn threshold_counterterm_helper_atoms(
     order: u8,
     loop_number: usize,
 ) -> (SingleThresholdPieces<Atom>, Atom) {
-    let loop_3 = loop_number as i64 * 3;
-
-    let laurent_coeff_indices = (1..=order).map(|i| -(i as i8));
-
-    let mut laurent_coeffs = laurent_coeff_indices.map(|laurent_coeff_index| {
-        build_derivative_structure_atom(order, laurent_coeff_index)
-            .replace(GS.rescale_star)
-            .with(GS.radius_star_left)
-    });
-
-    let i = Atom::i();
-
-    let radius = Atom::var(GS.radius_left);
-    let radius_star = Atom::var(GS.radius_star_left);
-    let uv_damp_plus = Atom::var(GS.uv_damp_plus_left);
-    let uv_damp_minus = Atom::var(GS.uv_damp_minus_left);
-    let hfunction = Atom::var(GS.hfunction_left_th);
-
-    let delta_r_plus = &radius - &radius_star;
-    let delta_r_minus = -&radius - &radius_star;
-
-    let jacobian_ratio = (Atom::one() / &radius).pow(loop_3 - 1);
-
-    let local_prefactor =
-        &jacobian_ratio * (uv_damp_plus / &delta_r_plus + uv_damp_minus / &delta_r_minus);
-
-    let integrated_prefactor = -i * Atom::var(GS.pi) * &jacobian_ratio * hfunction;
-
-    let leading_laurent_coeff = laurent_coeffs.next().unwrap();
-    let mut raised_local = Atom::Zero;
-
-    for pow in 2..=order {
-        raised_local += laurent_coeffs.next().unwrap()
-            * &jacobian_ratio
-            * (Atom::one() / delta_r_plus.pow(pow as i64)
-                + Atom::one() / delta_r_minus.pow(pow as i64));
-    }
-
-    let local = local_prefactor.clone() * &leading_laurent_coeff + &raised_local;
-    let integrated = integrated_prefactor.clone() * &leading_laurent_coeff;
-    // Keep the no-directive helper structurally identical to the historical single-output lane.
-    let legacy = (local_prefactor + integrated_prefactor) * leading_laurent_coeff + raised_local;
-
-    debug!(
-        "Threshold counterterm helper atoms for order {} and loop number {}: local={}, integrated={}, legacy={}",
-        order, loop_number, local, integrated, legacy,
-    );
-    (SingleThresholdPieces { local, integrated }, legacy)
+    CrossSectionGraph::single_th_prefactor_helper_atoms(order, loop_number, false, true)
 }
 
 enum ThresholdCountertermHelperOutputs {
@@ -2857,23 +2810,7 @@ fn build_threshold_counterterm_helper(
         }
     };
     let fn_map = FunctionMap::default();
-
-    let mut params = params_for_derivative_order(order)
-        .into_iter()
-        .map(|param| param.replace(GS.rescale_star).with(GS.radius_star_left))
-        .collect_vec();
-
-    let radius = Atom::var(GS.radius_left);
-    let radius_star = Atom::var(GS.radius_star_left);
-    let uv_damp_plus = Atom::var(GS.uv_damp_plus_left);
-    let uv_damp_minus = Atom::var(GS.uv_damp_minus_left);
-    let hfunction = Atom::var(GS.hfunction_left_th);
-
-    params.push(radius);
-    params.push(radius_star);
-    params.push(uv_damp_plus);
-    params.push(uv_damp_minus);
-    params.push(hfunction);
+    let params = CrossSectionGraph::single_th_prefactor_helper_params(order, false);
 
     GenericEvaluator::new_from_raw_params(
         atoms,

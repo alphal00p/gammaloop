@@ -3255,6 +3255,39 @@ impl EventProcessingRuntime {
         !self.observables.is_empty()
     }
 
+    pub(crate) fn has_observable(&self, name: &str) -> bool {
+        self.observables.contains_key(name)
+    }
+
+    /// Classify an already-prepared event (global selectors already passed and clustering
+    /// populated) into its partition cell under the named observable.
+    pub(crate) fn classify_prepared_event_for_partition<T: FloatLike>(
+        &self,
+        event: &GenericEvent<T>,
+        observable_name: &str,
+    ) -> Result<Option<ObservablePartitionKey>> {
+        let observable = self.observables.get(observable_name).ok_or_else(|| {
+            eyre!(
+                "Observable-sector partition_observable '{}' is not configured under [observables]",
+                observable_name
+            )
+        })?;
+        Ok(observable.classify_event(event))
+    }
+
+    /// Run global selectors, prepare any required clustering, and classify `event` into its
+    /// partition cell under the named observable without filling any histogram.
+    pub(crate) fn classify_event_for_partition<T: FloatLike>(
+        &mut self,
+        event: &mut GenericEvent<T>,
+        observable_name: &str,
+    ) -> Result<Option<ObservablePartitionKey>> {
+        if !self.process_event_internal(event, true) {
+            return Ok(None);
+        }
+        self.classify_prepared_event_for_partition(event, observable_name)
+    }
+
     fn process_event_internal<T: FloatLike>(
         &mut self,
         event: &mut GenericEvent<T>,
@@ -3457,6 +3490,7 @@ pub struct HistogramObservable {
     pending_contributions: Vec<PendingBinContribution>,
     candidate_pairs: Vec<(f64, usize, usize)>,
     used_contributions: Vec<bool>,
+    group_net_weights: Vec<f64>,
     grouped_contributions: Vec<GroupBinContribution>,
     grouped_underflow: GroupBinContribution,
     grouped_overflow: GroupBinContribution,
@@ -3564,6 +3598,7 @@ impl HistogramObservable {
             pending_contributions: Vec::with_capacity(16),
             candidate_pairs: Vec::with_capacity(16),
             used_contributions: Vec::with_capacity(16),
+            group_net_weights: vec![0.0; n_bins],
             grouped_contributions: vec![GroupBinContribution::default(); n_bins],
             grouped_underflow: GroupBinContribution::default(),
             grouped_overflow: GroupBinContribution::default(),
@@ -3666,45 +3701,54 @@ impl HistogramObservable {
             return;
         };
 
-        if self.pending_contributions.len() < 2 || self.state.bins.len() < 2 || max_distance <= 0.0
-        {
+        let n_bins = self.state.bins.len();
+        if self.pending_contributions.len() < 2 || n_bins < 2 || max_distance <= 0.0 {
             return;
         }
 
-        let bin_width = (self.state.x_max - self.state.x_min) / self.state.bins.len() as f64;
+        let bin_width = (self.state.x_max - self.state.x_min) / n_bins as f64;
         if !bin_width.is_finite() || bin_width <= 0.0 {
             return;
         }
 
+        self.group_net_weights.resize(n_bins, 0.0);
+        self.group_net_weights.fill(0.0);
+        for contribution in &self.pending_contributions {
+            self.group_net_weights[contribution.bin_index] += contribution.projected_weight;
+        }
+
+        // Collect opposite-sign entries straddling an adjacent bin boundary within `max_distance`,
+        // normalized so the first index belongs to `b` and the second to `b + 1`.
         self.candidate_pairs.clear();
         for i in 0..self.pending_contributions.len() {
+            let ci = &self.pending_contributions[i];
+            if ci.projected_weight == 0.0 {
+                continue;
+            }
             for j in (i + 1)..self.pending_contributions.len() {
-                if self.pending_contributions[i].projected_weight == 0.0
-                    || self.pending_contributions[j].projected_weight == 0.0
-                {
-                    continue;
-                }
-                if self.pending_contributions[i].projected_weight.signum()
-                    == self.pending_contributions[j].projected_weight.signum()
-                {
-                    continue;
-                }
-                if self.pending_contributions[i]
-                    .bin_index
-                    .abs_diff(self.pending_contributions[j].bin_index)
-                    != 1
+                let cj = &self.pending_contributions[j];
+                if cj.projected_weight == 0.0
+                    || ci.projected_weight.signum() == cj.projected_weight.signum()
+                    || ci.bin_index.abs_diff(cj.bin_index) != 1
                 {
                     continue;
                 }
 
-                let normalized_distance = (self.pending_contributions[i].value
-                    - self.pending_contributions[j].value)
-                    .abs()
-                    / bin_width;
+                let normalized_distance = (ci.value - cj.value).abs() / bin_width;
                 if normalized_distance <= max_distance {
-                    self.candidate_pairs.push((normalized_distance, i, j));
+                    let (left_idx, right_idx) = if ci.bin_index < cj.bin_index {
+                        (i, j)
+                    } else {
+                        (j, i)
+                    };
+                    self.candidate_pairs
+                        .push((normalized_distance, left_idx, right_idx));
                 }
             }
+        }
+
+        if self.candidate_pairs.is_empty() {
+            return;
         }
 
         self.candidate_pairs
@@ -3713,23 +3757,59 @@ impl HistogramObservable {
                 None => Ordering::Greater,
             });
 
+        // Mitigate at most once per adjacent bin boundary `(b, b + 1)`, bounded by both the net
+        // bin weights (never tearing apart in-bin bare + counterterm cancellations) and the net
+        // boundary-strip weights (never smearing bulk weights away from the boundary).
+        let strip = max_distance * bin_width;
         self.used_contributions.clear();
-        self.used_contributions
-            .resize(self.pending_contributions.len(), false);
-        for (_, i, j) in self.candidate_pairs.iter().copied() {
-            if self.used_contributions[i] || self.used_contributions[j] {
+        self.used_contributions.resize(n_bins - 1, false);
+        for (_, left_idx, right_idx) in self.candidate_pairs.iter().copied() {
+            let b = self.pending_contributions[left_idx].bin_index;
+            if self.used_contributions[b] {
+                continue;
+            }
+            self.used_contributions[b] = true;
+
+            let w_left = self.group_net_weights[b];
+            let w_right = self.group_net_weights[b + 1];
+            if w_left == 0.0 || w_right == 0.0 || w_left.signum() == w_right.signum() {
                 continue;
             }
 
-            let averaged_weight = 0.5
-                * (self.pending_contributions[i].projected_weight
-                    + self.pending_contributions[j].projected_weight);
-            self.pending_contributions[i].projected_weight = averaged_weight;
-            self.pending_contributions[j].projected_weight = averaged_weight;
-            self.pending_contributions[i].mitigated = true;
-            self.pending_contributions[j].mitigated = true;
-            self.used_contributions[i] = true;
-            self.used_contributions[j] = true;
+            let x_edge = self.state.x_min + (b + 1) as f64 * bin_width;
+            let mut edge_left = 0.0_f64;
+            let mut edge_right = 0.0_f64;
+            for contribution in &self.pending_contributions {
+                if contribution.bin_index == b && (x_edge - contribution.value).abs() <= strip {
+                    edge_left += contribution.projected_weight;
+                } else if contribution.bin_index == b + 1
+                    && (contribution.value - x_edge).abs() <= strip
+                {
+                    edge_right += contribution.projected_weight;
+                }
+            }
+
+            if edge_left * w_left <= 0.0 || edge_right * w_right <= 0.0 {
+                continue;
+            }
+
+            let u_left = w_left.abs().min(edge_left.abs());
+            let u_right = w_right.abs().min(edge_right.abs());
+            let transfer_mag = u_left.min(u_right);
+            if transfer_mag <= 0.0 {
+                continue;
+            }
+
+            // Transfers exactly the matched boundary-localized opposite-sign magnitude:
+            // preserves `w_left + w_right` identically and strictly contracts `|w_left|`,
+            // `|w_right|`, and `|w_left - w_right|`.
+            let delta = w_left.signum() * transfer_mag;
+            self.pending_contributions[left_idx].projected_weight -= delta;
+            self.pending_contributions[right_idx].projected_weight += delta;
+            self.pending_contributions[left_idx].mitigated = true;
+            self.pending_contributions[right_idx].mitigated = true;
+            self.group_net_weights[b] -= delta;
+            self.group_net_weights[b + 1] += delta;
             self.state.statistics.register_mitigated_pair();
         }
     }
@@ -4369,6 +4449,7 @@ impl Observables {
                 ),
                 candidate_pairs: Vec::with_capacity(observable.candidate_pairs.capacity()),
                 used_contributions: Vec::with_capacity(observable.used_contributions.capacity()),
+                group_net_weights: vec![0.0; observable.group_net_weights.len()],
                 grouped_contributions: vec![
                     GroupBinContribution::default();
                     observable.grouped_contributions.len()
@@ -4400,9 +4481,89 @@ impl Observables {
             Observables::Histogram(observable) => observable.state.merge_samples(other),
         }
     }
+
+    pub(crate) fn classify_event<T: FloatLike>(
+        &self,
+        event: &GenericEvent<T>,
+    ) -> Option<ObservablePartitionKey> {
+        match self {
+            Observables::Histogram(observable) => observable.classify_event(event),
+        }
+    }
+}
+
+/// Canonical bin-and-weight-sign signature of an event under one configured observable.
+///
+/// Two cuts producing the same `ObservablePartitionKey` belong to the same observable sector.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ObservablePartitionKey {
+    entries: SmallVec<[(HistogramBinPosition, i8, i8); 4]>,
+}
+
+fn scalar_sign<T: FloatLike>(value: &F<T>) -> i8 {
+    let v = value.clone().into_ff64().0;
+    if v > 0.0 {
+        1
+    } else if v < 0.0 {
+        -1
+    } else {
+        0
+    }
 }
 
 impl HistogramObservable {
+    fn classify_event<T: FloatLike>(
+        &self,
+        event: &GenericEvent<T>,
+    ) -> Option<ObservablePartitionKey> {
+        if self
+            .selections
+            .iter()
+            .any(|selector| !selector.passes_prepared_event(event))
+        {
+            return None;
+        }
+        let entries = self.definition.process_event(event);
+        let mut key_entries: SmallVec<[(HistogramBinPosition, i8, i8); 4]> = SmallVec::new();
+        for entry in apply_entry_selection(&entries, self.entry_selection, self.entry_index) {
+            let bin_position = match &entry.coordinate {
+                ObservableCoordinate::Continuous(entry_value) => {
+                    let transformed_value =
+                        transform_value(entry_value, self.state.value_transform);
+                    let value = transformed_value.into_ff64().0;
+                    if !value.is_finite() {
+                        return None;
+                    }
+                    histogram_bin_position(
+                        value,
+                        self.state.x_min,
+                        self.state.x_max,
+                        self.state.bins.len(),
+                    )?
+                }
+                ObservableCoordinate::Discrete(bin_id) => histogram_bin_position_discrete(
+                    *bin_id,
+                    self.state
+                        .discrete_min_bin_id
+                        .expect("discrete histogram missing min bin id"),
+                    self.state.bins.len(),
+                ),
+            };
+            key_entries.push((
+                bin_position,
+                scalar_sign(&entry.weight_modifier.re),
+                scalar_sign(&entry.weight_modifier.im),
+            ));
+        }
+        if key_entries.is_empty() {
+            return None;
+        }
+        key_entries.sort_unstable();
+        Some(ObservablePartitionKey {
+            entries: key_entries,
+        })
+    }
+
     fn restore_snapshot(&mut self, snapshot: &HistogramSnapshot) -> Result<()> {
         let restored_state = snapshot.clone().into_accumulator_state();
         self.state.ensure_compatible(&restored_state)?;
@@ -4419,7 +4580,7 @@ impl HistogramObservable {
     }
 }
 
-#[derive(Debug, Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Clone, Copy, Eq, Ord, PartialEq, PartialOrd, Hash)]
 enum HistogramBinPosition {
     Underflow,
     Overflow,
@@ -5059,5 +5220,223 @@ max = 0
         .unwrap_err();
 
         assert!(err.to_string().contains("must be non-negative"));
+    }
+
+    #[test]
+    fn misbinning_mitigation_preserves_in_bin_bare_ct_cancellation_and_mitigates_net_edge_spikes() {
+        use super::{
+            CompiledClusteringRegistry, EntrySelection, FilterQuantity, HistogramObservable,
+            HistogramObservableConfig, ObservableDefinition, ParticleQuantitySettings,
+            PendingBinContribution, QuantityComputationSettings,
+        };
+
+        let mut clustering = CompiledClusteringRegistry::default();
+        let quantities = BTreeMap::from([(
+            "b_cos_theta".to_string(),
+            QuantitySettings::Particle(ParticleQuantitySettings {
+                pdgs: vec![5],
+                computation: QuantityComputationSettings::scalar(FilterQuantity::CosThetaP),
+            }),
+        )]);
+        let settings = ObservableSettings {
+            quantity: "b_cos_theta".to_string(),
+            selections: vec![],
+            entry_selection: EntrySelection::All,
+            entry_index: 0,
+            value_transform: ObservableValueTransform::Identity,
+            phase: ObservablePhase::Real,
+            misbinning_max_normalized_distance: Some(0.01),
+            histogram: HistogramSettings::Continuous(ContinuousHistogramSettings {
+                x_min: -1.0,
+                x_max: 1.0,
+                n_bins: 2,
+                log_x_axis: false,
+                log_y_axis: false,
+                title: Some("b_hemispheres".to_string()),
+                type_description: "AL".to_string(),
+            }),
+        };
+        let definition =
+            ObservableDefinition::from_settings(&quantities["b_cos_theta"], &mut clustering, None)
+                .unwrap();
+
+        let make_obs = || {
+            HistogramObservable::new(HistogramObservableConfig {
+                definition: definition.clone(),
+                selections: vec![],
+                quantities: &quantities,
+                quantity_settings: &quantities["b_cos_theta"],
+                observable_name: "b_hemispheres",
+                settings: &settings,
+                selector_settings: &BTreeMap::new(),
+                process_info: None,
+            })
+            .unwrap()
+        };
+
+        // 1. Bare+CT in-bin cancellation must NOT be torn apart when bare sits near cos_theta = 0
+        //    and its counterterm sits farther inside the same bin.
+        let mut obs = make_obs();
+        obs.pending_contributions = vec![
+            // Bin 1 (F): bare (+1e10 near 0) + CT (-1e10 at +0.3) -> net 0
+            PendingBinContribution {
+                value: 1.0e-4,
+                bin_index: 1,
+                projected_weight: 1.0e10,
+                mitigated: false,
+            },
+            PendingBinContribution {
+                value: 0.3,
+                bin_index: 1,
+                projected_weight: -1.0e10,
+                mitigated: false,
+            },
+            // Bin 0 (B): bare (-1e10 near 0) + CT (+1e10 at -0.3) -> net 0
+            PendingBinContribution {
+                value: -1.0e-4,
+                bin_index: 0,
+                projected_weight: -1.0e10,
+                mitigated: false,
+            },
+            PendingBinContribution {
+                value: -0.3,
+                bin_index: 0,
+                projected_weight: 1.0e10,
+                mitigated: false,
+            },
+        ];
+        obs.mitigate_group_misbinning();
+        let net_b: f64 = obs
+            .pending_contributions
+            .iter()
+            .filter(|c| c.bin_index == 0)
+            .map(|c| c.projected_weight)
+            .sum();
+        let net_f: f64 = obs
+            .pending_contributions
+            .iter()
+            .filter(|c| c.bin_index == 1)
+            .map(|c| c.projected_weight)
+            .sum();
+        assert_eq!(net_b, 0.0);
+        assert_eq!(net_f, 0.0);
+        assert_eq!(obs.snapshot().statistics.mitigated_pair_count, 0);
+
+        // 2. True IR misbinning spike (+1e10 in F, -1e10 in B near 0) alongside finite bulk
+        //    weights (+50 in F, -30 in B) must annihilate the spike while keeping bulk exact.
+        let mut obs = make_obs();
+        obs.pending_contributions = vec![
+            PendingBinContribution {
+                value: 1.0e-4,
+                bin_index: 1,
+                projected_weight: 1.0e10,
+                mitigated: false,
+            },
+            PendingBinContribution {
+                value: 0.5,
+                bin_index: 1,
+                projected_weight: 50.0,
+                mitigated: false,
+            },
+            PendingBinContribution {
+                value: -1.0e-4,
+                bin_index: 0,
+                projected_weight: -1.0e10,
+                mitigated: false,
+            },
+            PendingBinContribution {
+                value: -0.5,
+                bin_index: 0,
+                projected_weight: -30.0,
+                mitigated: false,
+            },
+        ];
+        obs.mitigate_group_misbinning();
+        let net_b: f64 = obs
+            .pending_contributions
+            .iter()
+            .filter(|c| c.bin_index == 0)
+            .map(|c| c.projected_weight)
+            .sum();
+        let net_f: f64 = obs
+            .pending_contributions
+            .iter()
+            .filter(|c| c.bin_index == 1)
+            .map(|c| c.projected_weight)
+            .sum();
+        assert!((net_f - 50.0).abs() < 1.0e-6, "net_f={net_f}");
+        assert!((net_b - (-30.0)).abs() < 1.0e-6, "net_b={net_b}");
+        assert_eq!(obs.snapshot().statistics.mitigated_pair_count, 1);
+
+        // 3. N-to-M boundary cancellation (+2e8 in F vs two -1e8 cuts in B) must cancel completely.
+        let mut obs = make_obs();
+        obs.pending_contributions = vec![
+            PendingBinContribution {
+                value: 2.0e-4,
+                bin_index: 1,
+                projected_weight: 2.0e8,
+                mitigated: false,
+            },
+            PendingBinContribution {
+                value: -1.0e-4,
+                bin_index: 0,
+                projected_weight: -1.0e8,
+                mitigated: false,
+            },
+            PendingBinContribution {
+                value: -3.0e-4,
+                bin_index: 0,
+                projected_weight: -1.0e8,
+                mitigated: false,
+            },
+        ];
+        obs.mitigate_group_misbinning();
+        let net_b: f64 = obs
+            .pending_contributions
+            .iter()
+            .filter(|c| c.bin_index == 0)
+            .map(|c| c.projected_weight)
+            .sum();
+        let net_f: f64 = obs
+            .pending_contributions
+            .iter()
+            .filter(|c| c.bin_index == 1)
+            .map(|c| c.projected_weight)
+            .sum();
+        assert!(net_f.abs() < 1.0e-6, "net_f={net_f}");
+        assert!(net_b.abs() < 1.0e-6, "net_b={net_b}");
+        assert_eq!(obs.snapshot().statistics.mitigated_pair_count, 1);
+
+        // 4. Unpaired huge spike (+1e8 in F, only -10 in B) must NOT spill 5e7 into B.
+        let mut obs = make_obs();
+        obs.pending_contributions = vec![
+            PendingBinContribution {
+                value: 1.0e-4,
+                bin_index: 1,
+                projected_weight: 1.0e8,
+                mitigated: false,
+            },
+            PendingBinContribution {
+                value: -1.0e-4,
+                bin_index: 0,
+                projected_weight: -10.0,
+                mitigated: false,
+            },
+        ];
+        obs.mitigate_group_misbinning();
+        let net_b: f64 = obs
+            .pending_contributions
+            .iter()
+            .filter(|c| c.bin_index == 0)
+            .map(|c| c.projected_weight)
+            .sum();
+        let net_f: f64 = obs
+            .pending_contributions
+            .iter()
+            .filter(|c| c.bin_index == 1)
+            .map(|c| c.projected_weight)
+            .sum();
+        assert!((net_b - 0.0).abs() < 1.0e-6, "net_b={net_b}");
+        assert!((net_f - (1.0e8 - 10.0)).abs() < 1.0e-6, "net_f={net_f}");
     }
 }

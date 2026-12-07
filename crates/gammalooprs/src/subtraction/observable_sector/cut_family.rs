@@ -180,6 +180,28 @@ impl CutFamily {
         graph: &HedgeGraph<E, V, H, N>,
         cuts: impl IntoIterator<Item = CutSides<'a>>,
     ) -> Result<Self, CutFamilyError> {
+        Self::build(graph, cuts, true)
+    }
+
+    /// Order and validate the forward-flowing cuts of one CFF orientation as a cut poset under
+    /// initial-state side inclusion (`a.left ⊂ b.left`).
+    ///
+    /// At two loops and beyond, a single acyclic orientation can support multiple CFF terms whose
+    /// cuts cross each other. Crossing cuts never co-occur in the same CFF denominator product
+    /// (so neither is a threshold of the other) and are ordered topologically by `left.n_included()`.
+    /// Duplicate (coinciding) cuts are still rejected.
+    pub(crate) fn try_new_poset<'a, E, V, H, N: NodeStorageOps<NodeData = V>>(
+        graph: &HedgeGraph<E, V, H, N>,
+        cuts: impl IntoIterator<Item = CutSides<'a>>,
+    ) -> Result<Self, CutFamilyError> {
+        Self::build(graph, cuts, false)
+    }
+
+    fn build<'a, E, V, H, N: NodeStorageOps<NodeData = V>>(
+        graph: &HedgeGraph<E, V, H, N>,
+        cuts: impl IntoIterator<Item = CutSides<'a>>,
+        require_chain: bool,
+    ) -> Result<Self, CutFamilyError> {
         let cuts = cuts.into_iter().collect::<Vec<_>>();
         let Some(first) = cuts.first() else {
             return Err(CutFamilyError::Empty);
@@ -207,13 +229,26 @@ impl CutFamily {
 
         let mut order = (0..cuts.len()).collect::<Vec<_>>();
         order.sort_by_key(|&input| cuts[input].left.n_included());
-        for pair in order.windows(2) {
-            let (inner, outer) = (cuts[pair[0]].left, cuts[pair[1]].left);
-            if inner == outer || !outer.includes(inner) {
-                return Err(CutFamilyError::NotCrossFree {
-                    first: pair[0].min(pair[1]),
-                    second: pair[0].max(pair[1]),
-                });
+        if require_chain {
+            for pair in order.windows(2) {
+                let (inner, outer) = (cuts[pair[0]].left, cuts[pair[1]].left);
+                if inner == outer || !outer.includes(inner) {
+                    return Err(CutFamilyError::NotCrossFree {
+                        first: pair[0].min(pair[1]),
+                        second: pair[0].max(pair[1]),
+                    });
+                }
+            }
+        } else {
+            for i in 0..order.len() {
+                for j in (i + 1)..order.len() {
+                    if cuts[order[i]].left == cuts[order[j]].left {
+                        return Err(CutFamilyError::NotCrossFree {
+                            first: order[i].min(order[j]),
+                            second: order[i].max(order[j]),
+                        });
+                    }
+                }
             }
         }
 
@@ -327,24 +362,44 @@ impl CutFamily {
         &self,
         graph: &HedgeGraph<E, V, H, N>,
     ) -> Result<(), CutFamilyError> {
-        let first = self
-            .left_sides
-            .first()
-            .expect("a validated family is non-empty");
-        let last = self
-            .left_sides
-            .last()
-            .expect("a validated family is non-empty");
-        let between = last.subtract(first);
-        let external = between.included_iter().any(|hedge| {
-            graph
-                .iter_crown(graph.node_id(hedge))
-                .any(|other| !self.universe.includes(&other) || graph.inv(other) == other)
-        });
-        if external {
-            return Err(CutFamilyError::ExternalBetweenCuts);
+        for earlier in self.all_cuts().iter() {
+            for later in self.all_cuts().iter() {
+                if !self.precedes(earlier, later) {
+                    continue;
+                }
+                let between = self.left_sides[later].subtract(&self.left_sides[earlier]);
+                let external = between.included_iter().any(|hedge| {
+                    graph
+                        .iter_crown(graph.node_id(hedge))
+                        .any(|other| !self.universe.includes(&other) || graph.inv(other) == other)
+                });
+                if external {
+                    return Err(CutFamilyError::ExternalBetweenCuts);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Whether `earlier` lies strictly on the initial-state side of `later` (`earlier.left ⊂ later.left`).
+    #[must_use]
+    pub fn precedes(&self, earlier: FamilyCutId, later: FamilyCutId) -> bool {
+        earlier != later && self.left_sides[later].includes(&self.left_sides[earlier])
+    }
+
+    /// Whether `first` and `second` are comparable in the cut partial order (either coincides or
+    /// one lies strictly on the initial-state side of the other).
+    #[must_use]
+    pub fn are_comparable(&self, first: FamilyCutId, second: FamilyCutId) -> bool {
+        first == second || self.precedes(first, second) || self.precedes(second, first)
+    }
+
+    /// Subset of `cuts` comparable to `cut` (equals `cuts` whenever the family is a strict chain).
+    #[must_use]
+    pub fn comparable_subset(&self, cuts: CutMask, cut: FamilyCutId) -> CutMask {
+        cuts.iter()
+            .filter(|&other| self.are_comparable(other, cut))
+            .collect()
     }
 
     /// The number of cuts in the family.
@@ -400,7 +455,13 @@ impl CutFamily {
         second: FamilyCutId,
     ) -> Vec<SubProcess> {
         assert_ne!(first, second, "sub-processes need two distinct cuts");
-        let (earlier, later) = (first.min(second), first.max(second));
+        let (earlier, later) = if self.precedes(first, second) {
+            (first, second)
+        } else if self.precedes(second, first) {
+            (second, first)
+        } else {
+            return Vec::new();
+        };
         let earlier_left = &self.left_sides[earlier];
         let sandwich = self.left_sides[later].subtract(earlier_left);
 
@@ -471,10 +532,23 @@ impl CutFamily {
         graph: &HedgeGraph<E, V, H, N>,
         cuts: CutMask,
     ) -> ReducedGraph {
-        let mut reduced = self.universe.clone();
+        let mut deleted: SuBitGraph = graph.empty_subgraph();
         for cut in cuts.iter() {
-            reduced.subtract_with(&self.cut_hedges[cut]);
+            deleted.union_with(&self.cut_hedges[cut]);
         }
+        self.reduced_graph_excluding(graph, cuts, &deleted)
+    }
+
+    /// The reduced graphs `G_J` and `G^o_J` after deleting an explicit set of cut half-edges
+    /// (used for merged cut groups whose residue fixes every member cut's edges).
+    #[must_use]
+    pub(crate) fn reduced_graph_excluding<E, V, H, N: NodeStorageOps<NodeData = V>>(
+        &self,
+        graph: &HedgeGraph<E, V, H, N>,
+        cuts: CutMask,
+        deleted_hedges: &SuBitGraph,
+    ) -> ReducedGraph {
+        let reduced = self.universe.subtract(deleted_hedges);
         let bridges = graph.bridges_of(&reduced);
         let one_particle_irreducible = reduced.subtract(&bridges);
         let loop_count = graph.cyclotomatic_number(&one_particle_irreducible);

@@ -36,7 +36,10 @@ use crate::{
     },
     utils::{
         self, F, FloatLike, GS,
-        hyperdual_utils::{DualOrNot, new_constant, simple_n_deriv_shape},
+        hyperdual_utils::{
+            DualOrNot, extract_t_derivatives, mixed_derivative_shape, new_constant,
+            simple_n_deriv_shape,
+        },
     },
 };
 
@@ -154,6 +157,30 @@ fn evaluate_local_ct_envelopes<T: FloatLike>(
         .into()
 }
 
+fn evaluate_local_ct_envelope_dual<T: FloatLike>(
+    radius: &HyperDual<F<T>>,
+    radius_star: &HyperDual<F<T>>,
+    e_cm: &F<T>,
+    settings: &LocalCounterTermSettings,
+    soft_scale: Option<&F<T>>,
+) -> HyperDual<F<T>> {
+    let inverse_e_cm = new_constant(radius, &e_cm.inv());
+    let uv_damper = evaluate_uv_damper_dual(radius, radius_star, e_cm, &settings.uv_localisation);
+    match soft_scale {
+        Some(soft_scale) => {
+            let soft_pinch_damping = &settings.soft_pinch_damping;
+            uv_damper
+                * utils::pinch_dampening_function_dual(
+                    &(soft_scale / e_cm),
+                    &((radius.clone() - radius_star.clone()) * inverse_e_cm),
+                    soft_pinch_damping_powers(soft_pinch_damping),
+                    soft_pinch_damping.multiplier,
+                )
+        }
+        None => uv_damper,
+    }
+}
+
 fn evaluate_local_ct_envelopes_dual<T: FloatLike>(
     radius: &HyperDual<F<T>>,
     radius_star: &HyperDual<F<T>>,
@@ -162,26 +189,157 @@ fn evaluate_local_ct_envelopes_dual<T: FloatLike>(
     soft_scale: Option<&F<T>>,
 ) -> (HyperDual<F<T>>, HyperDual<F<T>>) {
     let mirror_radius = -radius.clone();
-    let inverse_e_cm = new_constant(radius, &e_cm.inv());
-    [radius, &mirror_radius]
-        .map(|radius| {
-            let uv_damper =
-                evaluate_uv_damper_dual(radius, radius_star, e_cm, &settings.uv_localisation);
-            match soft_scale {
-                Some(soft_scale) => {
-                    let soft_pinch_damping = &settings.soft_pinch_damping;
-                    uv_damper
-                        * utils::pinch_dampening_function_dual(
-                            &(soft_scale / e_cm),
-                            &((radius.clone() - radius_star.clone()) * inverse_e_cm.clone()),
-                            soft_pinch_damping_powers(soft_pinch_damping),
-                            soft_pinch_damping.multiplier,
-                        )
-                }
-                None => uv_damper,
+    (
+        evaluate_local_ct_envelope_dual(radius, radius_star, e_cm, settings, soft_scale),
+        evaluate_local_ct_envelope_dual(&mirror_radius, radius_star, e_cm, settings, soft_scale),
+    )
+}
+
+/// Evaluate the local CT envelope and its radial derivatives `[D(dx), D'(dx), ..., D^(k)(dx)]`
+/// at `dx_+ = r - r_star` and `dx_- = -r - r_star`, holding `r_star` fixed.
+///
+/// Used for raised threshold poles (`order >= 2`) via the zero-Hadamard-finite-part
+/// total-derivative kernel `K_p(dx) = (-1)^(p-1)/(p-1)! * d^(p-1)/d(dx)^(p-1) [D(dx) / dx]`.
+pub(crate) fn evaluate_local_ct_envelope_jets<T: FloatLike>(
+    radius: &F<T>,
+    radius_star: &F<T>,
+    e_cm: &F<T>,
+    settings: &LocalCounterTermSettings,
+    soft_scale: Option<&F<T>>,
+    max_derivative_order: usize,
+) -> (Vec<F<T>>, Vec<F<T>>) {
+    if max_derivative_order == 0 {
+        let (plus, minus) =
+            evaluate_local_ct_envelopes(radius, radius_star, e_cm, settings, soft_scale);
+        return (vec![plus], vec![minus]);
+    }
+
+    let shape = HyperDual::<F<T>>::new(simple_n_deriv_shape(max_derivative_order));
+    let dual_radius_star = new_constant(&shape, radius_star);
+    let eval_branch = |delta_r: F<T>| {
+        let dual_radius = dual_radius_star.clone() + shape.variable(0, delta_r);
+        let envelope = evaluate_local_ct_envelope_dual(
+            &dual_radius,
+            &dual_radius_star,
+            e_cm,
+            settings,
+            soft_scale,
+        );
+        extract_t_derivatives(envelope)
+    };
+    let plus = eval_branch(radius - radius_star);
+    let minus = eval_branch(-radius.clone() - radius_star);
+    (plus, minus)
+}
+
+/// Plus- and minus-branch local-counterterm envelope derivative jets in the LU cut variable `t`.
+pub(crate) type DualEnvelopeJetPair<T> = (Vec<HyperDual<F<T>>>, Vec<HyperDual<F<T>>>);
+
+/// Evaluate `[D(dx(t)), D'(dx(t)), ..., D^(k)(dx(t))]` as 1D `HyperDual` jets in the LU cut
+/// variable `t`, differentiating `D` with respect to `dx` at fixed `r_star(t)`.
+pub(crate) fn evaluate_local_ct_envelope_jets_dual<T: FloatLike>(
+    radius_t: &HyperDual<F<T>>,
+    radius_star_t: &HyperDual<F<T>>,
+    e_cm: &F<T>,
+    settings: &LocalCounterTermSettings,
+    soft_scale: Option<&F<T>>,
+    max_derivative_order: usize,
+) -> DualEnvelopeJetPair<T> {
+    if max_derivative_order == 0 {
+        let (plus, minus) =
+            evaluate_local_ct_envelopes_dual(radius_t, radius_star_t, e_cm, settings, soft_scale);
+        return (vec![plus], vec![minus]);
+    }
+
+    let lu_order = radius_t.values.len() - 1;
+    let zero = radius_t.values[0].zero();
+    let one = radius_t.values[0].one();
+    let shape_2d = mixed_derivative_shape(&[lu_order, max_derivative_order]);
+    let shape_t = simple_n_deriv_shape(lu_order);
+
+    let mut rstar_2d = HyperDual::<F<T>>::new(shape_2d.clone());
+    for (slot, orders) in rstar_2d.values.iter_mut().zip(&shape_2d) {
+        *slot = if orders[1] == 0 {
+            radius_star_t.values[orders[0]].clone()
+        } else {
+            zero.clone()
+        };
+    }
+
+    let eval_branch = |delta_r_t: HyperDual<F<T>>| {
+        let mut delta_r_2d = HyperDual::<F<T>>::new(shape_2d.clone());
+        for (slot, orders) in delta_r_2d.values.iter_mut().zip(&shape_2d) {
+            *slot = match (orders[0], orders[1]) {
+                (it, 0) => delta_r_t.values[it].clone(),
+                (0, 1) => one.clone(),
+                _ => zero.clone(),
+            };
+        }
+        let radius_2d = rstar_2d.clone() + delta_r_2d;
+        let env_2d =
+            evaluate_local_ct_envelope_dual(&radius_2d, &rstar_2d, e_cm, settings, soft_scale);
+
+        let mut jets = Vec::with_capacity(max_derivative_order + 1);
+        let mut ix_factorial = one.clone();
+        for ix in 0..=max_derivative_order {
+            if ix > 0 {
+                ix_factorial = &ix_factorial * zero.from_usize(ix);
             }
-        })
-        .into()
+            let mut jet_t = HyperDual::<F<T>>::new(shape_t.clone());
+            for (orders, value) in shape_2d.iter().zip(&env_2d.values) {
+                if orders[1] == ix {
+                    jet_t.values[orders[0]] = value.clone() * &ix_factorial;
+                }
+            }
+            jets.push(jet_t);
+        }
+        jets
+    };
+
+    let plus = eval_branch(radius_t.clone() - radius_star_t.clone());
+    let minus = eval_branch(-radius_t.clone() - radius_star_t.clone());
+    (plus, minus)
+}
+
+/// Symbolic parameter atom for the `derivative_order`-th radial derivative of the local CT
+/// envelope on the left or right threshold (`+` or `-` mirror branch).
+pub(crate) fn local_ct_envelope_atom(
+    is_on_right: bool,
+    is_minus: bool,
+    derivative_order: usize,
+) -> Atom {
+    let symbol = match (is_on_right, is_minus) {
+        (false, false) => GS.uv_damp_plus_left,
+        (false, true) => GS.uv_damp_minus_left,
+        (true, false) => GS.uv_damp_plus_right,
+        (true, true) => GS.uv_damp_minus_right,
+    };
+    if derivative_order == 0 {
+        Atom::var(symbol)
+    } else {
+        function!(symbol, Atom::num(derivative_order as i64))
+    }
+}
+
+/// Symbolic zero-Hadamard-finite-part damped kernel for a pole of order `pole_order >= 1`:
+/// `K_p(dx) = (-1)^(p-1)/(p-1)! * d^(p-1)/d(dx)^(p-1) [D(dx) / dx]`
+/// `        = sum_{j=0}^{p-1} (-1)^j / j! * D^(j)(dx) / dx^(p - j)`.
+pub(crate) fn local_pole_kernel_atom(delta_r: &Atom, dampers: &[Atom], pole_order: usize) -> Atom {
+    debug_assert!(pole_order >= 1 && dampers.len() >= pole_order);
+    let mut kernel = Atom::zero();
+    let mut factorial: i64 = 1;
+    for (deriv_order, damper) in dampers.iter().take(pole_order).enumerate() {
+        if deriv_order > 0 {
+            factorial *= deriv_order as i64;
+        }
+        let coeff = if deriv_order % 2 == 0 {
+            Atom::num((1, factorial))
+        } else {
+            Atom::num((-1, factorial))
+        };
+        kernel += coeff * damper / delta_r.pow((pole_order - deriv_order) as i64);
+    }
+    kernel
 }
 
 /// `(p, 2q)`: the radial exponent is even by construction.
@@ -878,6 +1036,274 @@ mod tests {
                     "{loop_count} loops, r_star={radius_star}: PV={integral}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn raised_pole_damped_local_helpers_vanish_outside_sliver_and_have_zero_hadamard_integral() {
+        crate::initialisation::test_initialise().unwrap();
+        let settings = LocalCounterTermSettings {
+            uv_localisation: UVLocalisationSettings {
+                smooth_sliver: true,
+                sliver_width: 1.5,
+                gaussian_width: 0.8,
+                dynamic_width: false,
+                force_uv_dampers_to_one: false,
+            },
+            soft_pinch_damping: SoftPinchDampingSettings {
+                enabled: true,
+                scale_power: 2,
+                radial_power: 2,
+                multiplier: 1.0,
+            },
+        };
+        let zero_sliver_settings = LocalCounterTermSettings {
+            uv_localisation: UVLocalisationSettings {
+                sliver_width: 0.0,
+                ..settings.uv_localisation.clone()
+            },
+            ..settings.clone()
+        };
+
+        for order in [2_u8, 3] {
+            let (pieces, _) =
+                CrossSectionGraph::single_th_prefactor_helper_atoms(order, 1, false, false);
+            let mut helper = GenericEvaluator::new_from_raw_params(
+                [pieces.local],
+                &CrossSectionGraph::single_th_prefactor_helper_params(order, false),
+                &FunctionMap::new(),
+                vec![],
+                OptimizationSettings::default(),
+                None,
+                &EvaluatorSettings::default(),
+            )
+            .unwrap()
+            .into_eager_only();
+
+            let make_params =
+                |radius: F<f64>, radius_star: F<f64>, plus_jet: &[F<f64>], minus_jet: &[F<f64>]| {
+                    // Pure pole f(r*) = 1, f'(r*) = ... = 0; eta(r) = r - r* => eta'(r*) = 1, higher = 0.
+                    let mut params = Vec::new();
+                    params.push(Complex::new_re(F(1.0)));
+                    for _ in 1..order {
+                        params.push(Complex::new_re(F(0.0)));
+                    }
+                    params.push(Complex::new_re(F(1.0)));
+                    for _ in 1..order {
+                        params.push(Complex::new_re(F(0.0)));
+                    }
+                    params.push(Complex::new_re(radius));
+                    params.push(Complex::new_re(radius_star));
+                    for value in plus_jet {
+                        params.push(Complex::new_re(*value));
+                    }
+                    for value in minus_jet {
+                        params.push(Complex::new_re(*value));
+                    }
+                    params.push(Complex::new_re(F(0.0)));
+                    params
+                };
+
+            // Outside sliver (including sliver_width = 0.0), raised local CT must vanish identically.
+            let (zero_plus, zero_minus) = evaluate_local_ct_envelope_jets(
+                &F(1.3_f64),
+                &F(1.0_f64),
+                &F(1.0_f64),
+                &zero_sliver_settings,
+                Some(&F(0.5_f64)),
+                (order - 1) as usize,
+            );
+            let zero_val = f64::get_evaluator_single(&mut helper)(&make_params(
+                F(1.3),
+                F(1.0),
+                &zero_plus,
+                &zero_minus,
+            ));
+            assert_eq!(zero_val.re.0, 0.0, "order {order} with sliver_width=0");
+
+            // Check Hadamard finite part of r^(3L-1) * K_order(r-r*) + K_order(-r-r*) = 0
+            // by integrating on |r - r*| > eps and subtracting the singular boundary piece
+            // (2/eps for order=2; 0 for odd order=3).
+            let radius_star = 0.7_f64;
+            let eps = 0.1_f64;
+            let soft_scale = F(0.4_f64);
+            let r_max = radius_star + settings.uv_localisation.sliver_width;
+            // Composite Simpson's rule (4th-order) resolves the 1/eps^2 and 1/eps^3 tails to ~1e-11.
+            let integrate_interval = |a: f64, b: f64, helper: &mut GenericEvaluator| {
+                let n = 4096_usize;
+                let h = (b - a) / n as f64;
+                let mut eval_at = |x: f64| {
+                    let r = F(x);
+                    let (plus, minus) = evaluate_local_ct_envelope_jets(
+                        &r,
+                        &F(radius_star),
+                        &F(1.0),
+                        &settings,
+                        Some(&soft_scale),
+                        (order - 1) as usize,
+                    );
+                    let val = f64::get_evaluator_single(helper)(&make_params(
+                        r,
+                        F(radius_star),
+                        &plus,
+                        &minus,
+                    ));
+                    val.re.0 * r.0.powi(2)
+                };
+                let mut sum = eval_at(a) + eval_at(b);
+                for i in 1..n {
+                    let weight = if i % 2 == 0 { 2.0 } else { 4.0 };
+                    sum += weight * eval_at(a + i as f64 * h);
+                }
+                sum * (h / 3.0)
+            };
+            let raw_integral = integrate_interval(1.0e-12, radius_star - 2.0 * eps, &mut helper)
+                + integrate_interval(radius_star - 2.0 * eps, radius_star - eps, &mut helper)
+                + integrate_interval(radius_star + eps, radius_star + 2.0 * eps, &mut helper)
+                + integrate_interval(radius_star + 2.0 * eps, r_max, &mut helper);
+            // For order 2: int_{0..inf \ [r*-eps, r*+eps]} [K_2(r-r*) + K_2(-r-r*)] dr
+            //   = 2 D(eps)/eps - int_{r*-eps}^{r*+eps} K_2(-r-r*) dr
+            //   = 2 D(eps)/eps - [D(2r*-eps)/(2r*-eps) - D(2r*+eps)/(2r*+eps)].
+            // For order 3: K_3 is odd, so int_{0..inf \ [r*-eps, r*+eps]} = -int_{r*-eps}^{r*+eps} K_3(-r-r*) dr
+            //   = (1/2)[K_2_antideriv] = -[ (D(x)/x^2 - D'(x)/x)/2 ]_{x=-(2r*+eps)}^{-(2r*-eps)}.
+            let expected_cut_value = if order == 2 {
+                let (d_eps, _) = evaluate_local_ct_envelope_jets(
+                    &F(radius_star + eps),
+                    &F(radius_star),
+                    &F(1.0),
+                    &settings,
+                    Some(&soft_scale),
+                    0,
+                );
+                let (d_m_lo, _) = evaluate_local_ct_envelope_jets(
+                    &F(radius_star + (2.0 * radius_star - eps)),
+                    &F(radius_star),
+                    &F(1.0),
+                    &settings,
+                    Some(&soft_scale),
+                    0,
+                );
+                let (d_m_hi, _) = evaluate_local_ct_envelope_jets(
+                    &F(radius_star + (2.0 * radius_star + eps)),
+                    &F(radius_star),
+                    &F(1.0),
+                    &settings,
+                    Some(&soft_scale),
+                    0,
+                );
+                let mirror_gap = d_m_lo[0].0 / (2.0 * radius_star - eps)
+                    - d_m_hi[0].0 / (2.0 * radius_star + eps);
+                2.0 * d_eps[0].0 / eps - mirror_gap
+            } else {
+                // K_3(x) = (1/2) d/dx [ -K_2(x) ] = (1/2) d/dx [ D'(x)/x - D(x)/x^2 ],
+                // so int_{a}^{b} K_3(-r-r*) dr = int_{-(b+r*)}^{-(a+r*)} K_3(x) dx.
+                let k2_even = |x: f64| {
+                    let (j, _) = evaluate_local_ct_envelope_jets(
+                        &F(radius_star + x),
+                        &F(radius_star),
+                        &F(1.0),
+                        &settings,
+                        Some(&soft_scale),
+                        1,
+                    );
+                    j[0].0 / (x * x) - j[1].0 / x
+                };
+                let x_lo = 2.0 * radius_star - eps;
+                let x_hi = 2.0 * radius_star + eps;
+                // K_2(-x) = K_2(x), and -K_2(x)/2 evaluated from -x_hi to -x_lo:
+                0.5 * (k2_even(x_lo) - k2_even(x_hi))
+            };
+            assert!(
+                (raw_integral - expected_cut_value).abs() < 1.0e-8,
+                "order {order}: raw={raw_integral}, expected={expected_cut_value}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_ct_envelope_jets_dual_matches_finite_differences_in_r_and_t() {
+        let settings = LocalCounterTermSettings {
+            uv_localisation: UVLocalisationSettings {
+                smooth_sliver: true,
+                sliver_width: 1.5,
+                gaussian_width: 0.7,
+                dynamic_width: true,
+                force_uv_dampers_to_one: false,
+            },
+            soft_pinch_damping: SoftPinchDampingSettings {
+                enabled: true,
+                scale_power: 2,
+                radial_power: 1,
+                multiplier: 1.3,
+            },
+        };
+        let e_cm = F(1.2_f64);
+        let soft_scale = F(0.35_f64);
+        let r0 = 1.15_f64;
+        let dr_dt = 0.4_f64;
+        let rs0 = 0.85_f64;
+        let drs_dt = -0.25_f64;
+
+        let shape_t = HyperDual::<F<f64>>::new(simple_n_deriv_shape(1));
+        let r_t = new_from_values(&shape_t, &[F(r0), F(dr_dt)]);
+        let rs_t = new_from_values(&shape_t, &[F(rs0), F(drs_dt)]);
+        let (plus_jets, minus_jets) = evaluate_local_ct_envelope_jets_dual(
+            &r_t,
+            &rs_t,
+            &e_cm,
+            &settings,
+            Some(&soft_scale),
+            2,
+        );
+
+        let dt = 1.0e-6_f64;
+        let (plus_hi, minus_hi) = evaluate_local_ct_envelope_jets(
+            &F(r0 + dr_dt * dt),
+            &F(rs0 + drs_dt * dt),
+            &e_cm,
+            &settings,
+            Some(&soft_scale),
+            2,
+        );
+        let (plus_lo, minus_lo) = evaluate_local_ct_envelope_jets(
+            &F(r0 - dr_dt * dt),
+            &F(rs0 - drs_dt * dt),
+            &e_cm,
+            &settings,
+            Some(&soft_scale),
+            2,
+        );
+        let (plus_mid, minus_mid) = evaluate_local_ct_envelope_jets(
+            &F(r0),
+            &F(rs0),
+            &e_cm,
+            &settings,
+            Some(&soft_scale),
+            2,
+        );
+        for order in 0..=2 {
+            assert!(
+                (plus_jets[order].values[0].0 - plus_mid[order].0).abs() < 1.0e-12,
+                "plus order {order} value mismatch"
+            );
+            assert!(
+                (minus_jets[order].values[0].0 - minus_mid[order].0).abs() < 1.0e-12,
+                "minus order {order} value mismatch"
+            );
+            let fd_plus = (plus_hi[order].0 - plus_lo[order].0) / (2.0 * dt);
+            let fd_minus = (minus_hi[order].0 - minus_lo[order].0) / (2.0 * dt);
+            assert!(
+                (plus_jets[order].values[1].0 - fd_plus).abs() < 1.0e-6,
+                "plus order {order} d/dt mismatch: {} vs {}",
+                plus_jets[order].values[1].0,
+                fd_plus
+            );
+            assert!(
+                (minus_jets[order].values[1].0 - fd_minus).abs() < 1.0e-6,
+                "minus order {order} d/dt mismatch: {} vs {}",
+                minus_jets[order].values[1].0,
+                fd_minus
+            );
         }
     }
 

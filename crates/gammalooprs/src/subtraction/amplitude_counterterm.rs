@@ -51,7 +51,7 @@ use crate::{
     },
     settings::{GlobalSettings, RuntimeSettings},
     subtraction::{
-        evaluate_integrated_ct_normalisation, evaluate_uv_damper,
+        evaluate_integrated_ct_normalisation, evaluate_local_ct_envelope_jets,
         overlap::{
             OverlapGroup, OverlapInput, OverlapStructure, SingleGraphOverlapData,
             find_maximal_overlap,
@@ -2148,20 +2148,35 @@ fn evaluate_generalized_rstar<T: FloatLike>(
 ) -> Result<EvaluatedAmplitudeThreshold<T>> {
     let radius_star = &solution.solution;
     let e_cm = F::from_f64(settings.kinematics.e_cm);
-    let uv_settings = &settings.subtraction.local_ct_settings.uv_localisation;
+    let local_ct_settings = &settings.subtraction.local_ct_settings;
     let integrated_settings = &settings.subtraction.integrated_ct_settings;
-    let uv_damp_plus = evaluate_uv_damper(radius, radius_star, &e_cm, uv_settings);
-    let uv_damp_minus = evaluate_uv_damper(&-radius, radius_star, &e_cm, uv_settings);
+    let evaluator_stacks = ct_evaluator
+        .evaluator_stacks
+        .get_mut(&representation)
+        .ok_or_else(|| {
+            eyre!("Amplitude threshold counterterm has no {representation} evaluator")
+        })?;
+    let max_order_index = evaluator_stacks
+        .keys()
+        .filter_map(|index| index.left_threshold_order)
+        .max()
+        .unwrap_or(1)
+        - 1;
+    let (uv_damp_plus_jet, uv_damp_minus_jet) = evaluate_local_ct_envelope_jets(
+        radius,
+        radius_star,
+        &e_cm,
+        local_ct_settings,
+        None,
+        max_order_index,
+    );
+    let uv_damp_plus = &uv_damp_plus_jet[0];
+    let uv_damp_minus = &uv_damp_minus_jet[0];
     let h_function =
         evaluate_integrated_ct_normalisation(radius, radius_star, &e_cm, integrated_settings);
     let mut evaluation = EvaluatedAmplitudeThreshold::new(root_sample.zero(), record_components);
 
-    for (cut_cff_index, evaluator_stack) in ct_evaluator
-        .evaluator_stacks
-        .get_mut(&representation)
-        .ok_or_else(|| {
-        eyre!("Amplitude threshold counterterm has no {representation} evaluator")
-    })? {
+    for (cut_cff_index, evaluator_stack) in evaluator_stacks {
         let order_index = cut_cff_index.left_threshold_order.unwrap() - 1;
         let (sample_for_order_in_common_lmb, threshold_params) = if order_index == 0 {
             (
@@ -2174,6 +2189,8 @@ fn evaluate_generalized_rstar<T: FloatLike>(
                     ),
                     uv_damp_plus: DualOrNot::NonDual(uv_damp_plus.clone()),
                     uv_damp_minus: DualOrNot::NonDual(uv_damp_minus.clone()),
+                    uv_damp_plus_derivatives: Vec::new(),
+                    uv_damp_minus_derivatives: Vec::new(),
                     h_function: DualOrNot::NonDual(h_function.clone()),
                 },
             )
@@ -2201,8 +2218,10 @@ fn evaluate_generalized_rstar<T: FloatLike>(
                         &dual_radius_star,
                         &solution.derivative_at_solution,
                     )),
-                    uv_damp_plus: DualOrNot::Dual(new_constant(&dual_radius_star, &uv_damp_plus)),
-                    uv_damp_minus: DualOrNot::Dual(new_constant(&dual_radius_star, &uv_damp_minus)),
+                    uv_damp_plus: DualOrNot::Dual(new_constant(&dual_radius_star, uv_damp_plus)),
+                    uv_damp_minus: DualOrNot::Dual(new_constant(&dual_radius_star, uv_damp_minus)),
+                    uv_damp_plus_derivatives: Vec::new(),
+                    uv_damp_minus_derivatives: Vec::new(),
                     h_function: DualOrNot::Dual(new_constant(&dual_radius_star, &h_function)),
                 },
             )
@@ -2283,8 +2302,12 @@ fn evaluate_generalized_rstar<T: FloatLike>(
         }
         helper_params.push(Complex::new_re(radius.clone()));
         helper_params.push(Complex::new_re(radius_star.clone()));
-        helper_params.push(Complex::new_re(uv_damp_plus.clone()));
-        helper_params.push(Complex::new_re(uv_damp_minus.clone()));
+        for value in uv_damp_plus_jet.iter().take(order_index + 1) {
+            helper_params.push(Complex::new_re(value.clone()));
+        }
+        for value in uv_damp_minus_jet.iter().take(order_index + 1) {
+            helper_params.push(Complex::new_re(value.clone()));
+        }
         helper_params.push(Complex::new_re(h_function.clone()));
 
         let mut pieces = evaluate_evaluator(
@@ -2703,16 +2726,31 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
 
         let radius_star = self.rstar_solution.solution.solution.clone();
         let e_cm = &ct_builder.e_cm;
-        let settings = &ct_builder
-            .settings
-            .subtraction
-            .local_ct_settings
-            .uv_localisation;
+        let local_ct_settings = &ct_builder.settings.subtraction.local_ct_settings;
 
         let integrated_settings = &ct_builder.settings.subtraction.integrated_ct_settings;
 
-        let uv_damp_plus = evaluate_uv_damper(&radius, &radius_star, e_cm, settings);
-        let uv_damp_minus = evaluate_uv_damper(&-&radius, &radius_star, e_cm, settings);
+        let max_order_index = ct_evaluator
+            .evaluator_stacks
+            .get(&representation)
+            .ok_or_else(|| {
+                eyre!("Amplitude threshold counterterm has no {representation} evaluator")
+            })?
+            .keys()
+            .filter_map(|index| index.left_threshold_order)
+            .max()
+            .unwrap_or(1)
+            - 1;
+        let (uv_damp_plus_jet, uv_damp_minus_jet) = evaluate_local_ct_envelope_jets(
+            &radius,
+            &radius_star,
+            e_cm,
+            local_ct_settings,
+            None,
+            max_order_index,
+        );
+        let uv_damp_plus = &uv_damp_plus_jet[0];
+        let uv_damp_minus = &uv_damp_minus_jet[0];
 
         debug!("uv_damp_plus: {:?}", uv_damp_plus);
         debug!("uv_damp_minus: {:?}", uv_damp_minus);
@@ -2813,6 +2851,8 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
                         ),
                         uv_damp_plus: DualOrNot::NonDual(uv_damp_plus.clone()),
                         uv_damp_minus: DualOrNot::NonDual(uv_damp_minus.clone()),
+                        uv_damp_plus_derivatives: Vec::new(),
+                        uv_damp_minus_derivatives: Vec::new(),
                         h_function: DualOrNot::NonDual(h_function.clone()),
                     },
                 )
@@ -2855,12 +2895,14 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
                         )),
                         uv_damp_plus: DualOrNot::Dual(new_constant(
                             &dual_radius_star,
-                            &uv_damp_plus,
+                            uv_damp_plus,
                         )),
                         uv_damp_minus: DualOrNot::Dual(new_constant(
                             &dual_radius_star,
-                            &uv_damp_minus,
+                            uv_damp_minus,
                         )),
+                        uv_damp_plus_derivatives: Vec::new(),
+                        uv_damp_minus_derivatives: Vec::new(),
                         h_function: DualOrNot::Dual(new_constant(&dual_radius_star, &h_function)),
                     },
                 )
@@ -3081,8 +3123,12 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
 
             params_for_pass_two.push(Complex::new_re(radius.clone()));
             params_for_pass_two.push(Complex::new_re(radius_star.clone()));
-            params_for_pass_two.push(Complex::new_re(uv_damp_plus.clone()));
-            params_for_pass_two.push(Complex::new_re(uv_damp_minus.clone()));
+            for value in uv_damp_plus_jet.iter().take(order_index + 1) {
+                params_for_pass_two.push(Complex::new_re(value.clone()));
+            }
+            for value in uv_damp_minus_jet.iter().take(order_index + 1) {
+                params_for_pass_two.push(Complex::new_re(value.clone()));
+            }
             params_for_pass_two.push(Complex::new_re(h_function.clone()));
 
             let pass_two_result = if split_helpers {

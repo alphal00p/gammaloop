@@ -1920,7 +1920,17 @@ impl Esurface {
         };
 
         let shift_vector_sq = (&graph_vector + &other_part).norm_squared();
-        let invariant_margin = &shift_part * &shift_part - &shift_vector_sq - &mass_sum * &mass_sum;
+        let min_energy_sq = Self::subspace_disconnected_min_energy_squared(
+            &subspace_energy_indices,
+            loop_moms,
+            external_moms,
+            subspace,
+            lmb,
+            real_mass_vector,
+            e_cm,
+        )
+        .unwrap_or_else(|| &shift_vector_sq + &mass_sum * &mass_sum);
+        let invariant_margin = &shift_part * &shift_part - &min_energy_sq;
         let classification = Self::classify_invariant_margin(
             &shift_part,
             invariant_margin,
@@ -1930,16 +1940,245 @@ impl Esurface {
 
         if !classification.is_existing() {
             debug!(
-                "subspace esurface classified as {}: shift_part^2: {}, shift_vector_sq: {}, mass_sum^2: {}, normalized_margin: {:?}",
+                "subspace esurface classified as {}: shift_part^2: {}, shift_vector_sq: {}, mass_sum^2: {}, min_energy_sq: {}, normalized_margin: {:?}",
                 classification.label(),
                 &shift_part * &shift_part,
                 shift_vector_sq,
                 &mass_sum * &mass_sum,
+                min_energy_sq,
                 classification.normalized_margin(),
             );
         }
 
         Ok(classification)
+    }
+
+    /// Compute the exact squared minimum energy `(inf_{k in subspace} sum_{e in var} E_e(k))^2`
+    /// when the varying subspace edges decompose into two or more linearly independent subsystems
+    /// (or include unconstrained basis edges) under any change of subspace loop basis.
+    ///
+    /// Returns `None` for the standard single connected single-constraint case (`C = 1`, `n = d + 1`),
+    /// where the caller's single-component `shift_vector_sq + mass_sum^2` formula is already exact.
+    fn subspace_disconnected_min_energy_squared<T: FloatLike>(
+        subspace_energy_indices: &[EdgeIndex],
+        loop_moms: &LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+        subspace: &SubspaceData,
+        lmb: &LoopMomentumBasis,
+        real_mass_vector: &EdgeVec<F<T>>,
+        e_cm: &F<T>,
+    ) -> Option<F<T>> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        struct Rat {
+            num: i128,
+            den: i128,
+        }
+        impl Rat {
+            const ZERO: Self = Self { num: 0, den: 1 };
+            const ONE: Self = Self { num: 1, den: 1 };
+            fn gcd(mut a: i128, mut b: i128) -> i128 {
+                a = a.abs();
+                b = b.abs();
+                while b != 0 {
+                    let t = a % b;
+                    a = b;
+                    b = t;
+                }
+                a.max(1)
+            }
+            fn new(num: i128, den: i128) -> Self {
+                if num == 0 {
+                    return Self::ZERO;
+                }
+                let sign = if den < 0 { -1 } else { 1 };
+                let g = Self::gcd(num, den);
+                Self {
+                    num: sign * (num / g),
+                    den: (den.abs()) / g,
+                }
+            }
+            fn add(self, other: Self) -> Self {
+                Self::new(
+                    self.num * other.den + other.num * self.den,
+                    self.den * other.den,
+                )
+            }
+            fn sub(self, other: Self) -> Self {
+                Self::new(
+                    self.num * other.den - other.num * self.den,
+                    self.den * other.den,
+                )
+            }
+            fn mul(self, other: Self) -> Self {
+                Self::new(self.num * other.num, self.den * other.den)
+            }
+            fn div(self, other: Self) -> Self {
+                Self::new(self.num * other.den, self.den * other.num)
+            }
+            fn neg(self) -> Self {
+                Self {
+                    num: -self.num,
+                    den: self.den,
+                }
+            }
+            fn as_unit_sign(self) -> Option<i64> {
+                if self.den == 1 && (self.num == 1 || self.num == -1) {
+                    Some(self.num as i64)
+                } else {
+                    None
+                }
+            }
+        }
+
+        let n = subspace_energy_indices.len();
+        let active_loops: Vec<LoopIndex> = subspace.iter_lmb_indices().collect();
+        let num_cols = active_loops.len();
+        if n == 0 || num_cols == 0 {
+            return None;
+        }
+
+        // Exact basis-independent matroid decomposition of the subspace loop-signature rows.
+        // Maintain pivots `(pivot_col, reduced_row, basis_comb)` satisfying
+        // `reduced_row = sum_k basis_comb[k] * A[basis_rows[k]]` and `reduced_row[pivot_col] = 1`.
+        let mut basis_rows: Vec<usize> = Vec::with_capacity(num_cols);
+        let mut pivots: Vec<(usize, Vec<Rat>, Vec<Rat>)> = Vec::with_capacity(num_cols);
+        let mut non_basis_rows: Vec<(usize, Vec<Rat>)> = Vec::new();
+
+        for (r, &edge) in subspace_energy_indices.iter().enumerate() {
+            let sig = &lmb.edge_signatures[edge].internal;
+            let mut v: Vec<Rat> = active_loops
+                .iter()
+                .map(|&loop_idx| Rat::new((sig[loop_idx] as i8) as i128, 1))
+                .collect();
+            let mut comb: Vec<Rat> = vec![Rat::ZERO; basis_rows.len()];
+
+            for &(p_col, ref p_row, ref p_comb) in &pivots {
+                let factor = v[p_col];
+                if factor.num == 0 {
+                    continue;
+                }
+                for c in 0..num_cols {
+                    if p_row[c].num != 0 {
+                        v[c] = v[c].sub(factor.mul(p_row[c]));
+                    }
+                }
+                for (k, &pc) in p_comb.iter().enumerate() {
+                    if pc.num != 0 {
+                        comb[k] = comb[k].add(factor.mul(pc));
+                    }
+                }
+            }
+
+            if let Some(p_col) = v.iter().position(|entry| entry.num != 0) {
+                let pivot_val = v[p_col];
+                for entry in &mut v {
+                    *entry = entry.div(pivot_val);
+                }
+                let mut new_p_comb = Vec::with_capacity(basis_rows.len() + 1);
+                for &c in &comb {
+                    new_p_comb.push(c.neg().div(pivot_val));
+                }
+                new_p_comb.push(Rat::ONE.div(pivot_val));
+                basis_rows.push(r);
+                pivots.push((p_col, v, new_p_comb));
+            } else {
+                non_basis_rows.push((r, comb));
+            }
+        }
+
+        // Connected components of the fundamental-circuit bipartite graph over `0..n`.
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn find(parent: &mut [usize], mut x: usize) -> usize {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        }
+        let mut union = |a: usize, b: usize| {
+            let ra = find(&mut parent, a);
+            let rb = find(&mut parent, b);
+            if ra != rb {
+                parent[rb] = ra;
+            }
+        };
+        for &(r, ref comb) in &non_basis_rows {
+            for (b_idx, &coeff) in comb.iter().enumerate() {
+                if coeff.num != 0 {
+                    union(r, basis_rows[b_idx]);
+                }
+            }
+        }
+
+        let mut comp_rows: std::collections::BTreeMap<usize, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for r in 0..n {
+            comp_rows.entry(find(&mut parent, r)).or_default().push(r);
+        }
+
+        // Standard single connected cut with one linear constraint: caller's closed form is exact.
+        if comp_rows.len() == 1 && non_basis_rows.len() == 1 {
+            return None;
+        }
+
+        let spatial_externals: ExternalThreeMomenta<F<T>> = external_moms
+            .iter()
+            .map(|mom| mom.spatial.clone())
+            .collect();
+        let row_shift = |r: usize| -> ThreeMomentum<F<T>> {
+            let sig = &lmb.edge_signatures[subspace_energy_indices[r]];
+            compute_shift_part_subspace(
+                &sig.internal,
+                &sig.external,
+                loop_moms,
+                &spatial_externals,
+                subspace,
+            )
+        };
+
+        let mut total_min_energy = e_cm.zero();
+        for rows in comp_rows.values() {
+            let comp_mass: F<T> = rows
+                .iter()
+                .map(|&r| &real_mass_vector[subspace_energy_indices[r]])
+                .fold(e_cm.zero(), |acc, m| acc + m);
+            let comp_non_basis: Vec<&(usize, Vec<Rat>)> = non_basis_rows
+                .iter()
+                .filter(|(r, _)| rows.contains(r))
+                .collect();
+
+            match comp_non_basis.as_slice() {
+                [] => {
+                    // Unconstrained varying edge(s): every momentum can be set to zero.
+                    total_min_energy += comp_mass;
+                }
+                [(dep_row, comb)] => {
+                    // Exact single-constraint component:
+                    // `q[dep_row] - sum_b comb[b] * q[basis_rows[b]] = P_c`.
+                    let mut p_c = row_shift(*dep_row);
+                    for (b_idx, &coeff) in comb.iter().enumerate() {
+                        if coeff.num == 0 {
+                            continue;
+                        }
+                        let sign = coeff.as_unit_sign()?;
+                        let s_b = row_shift(basis_rows[b_idx]);
+                        if sign > 0 {
+                            p_c -= s_b;
+                        } else {
+                            p_c += s_b;
+                        }
+                    }
+                    let comp_min = (p_c.norm_squared() + &comp_mass * &comp_mass).sqrt();
+                    total_min_energy += comp_min;
+                }
+                _ => {
+                    // Multi-constraint connected component: fall back to the caller's bound.
+                    return None;
+                }
+            }
+        }
+
+        Some(&total_min_energy * &total_min_energy)
     }
 
     #[inline]
@@ -5335,6 +5574,156 @@ mod tests {
             classification(9.0),
             EsurfaceExistence::NonExisting { .. }
         ));
+    }
+
+    #[test]
+    fn subspace_disconnected_double_pinch_is_basis_independent() {
+        use crate::momentum::sample::LoopIndex;
+        use linnet::num_traits::SignOrZero;
+
+        test_initialise().unwrap();
+        let graph: Graph = crate::finalized_runtime_dot!(digraph double_self_energy {
+            graph [projector=1]
+            incoming [style=invis]
+            outgoing [style=invis]
+            node [num=1]
+            edge [num=1 mass=1 particle=scalar_1]
+            incoming -> V0 [id=0 mass=0 sink="{ufo_order:0}"]
+            V3 -> outgoing [id=1 mass=0 source="{ufo_order:0}"]
+            V0 -> A1 [id=2 lmb_id=0 mass=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            V0 -> B1 [id=3 mass=1 source="{ufo_order:2}" sink="{ufo_order:2}"]
+            A2 -> V3 [id=4 mass=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            B2 -> V3 [id=5 mass=1 source="{ufo_order:2}" sink="{ufo_order:2}"]
+            A1 -> A2 [id=6 mass=1 source="{ufo_order:2}" sink="{ufo_order:2}"]
+            A1 -> A2 [id=7 lmb_id=1 mass=0 source="{ufo_order:3}" sink="{ufo_order:3}"]
+            B1 -> B2 [id=8 mass=1 source="{ufo_order:2}" sink="{ufo_order:2}"]
+            B1 -> B2 [id=9 lmb_id=2 mass=0 source="{ufo_order:3}" sink="{ufo_order:3}"]
+        }, "scalars")
+        .unwrap();
+
+        let lmb = graph.loop_momentum_basis.clone();
+        let lmbs = ti_vec![lmb.clone()];
+        let lmb_id = LmbIndex::from(0);
+        let subspace = SubspaceData::new_from_parent_basis_edges(
+            &[EdgeIndex(7), EdgeIndex(9)],
+            &graph.full_filter(),
+            lmb_id,
+            &graph,
+            &lmbs,
+        )
+        .unwrap();
+        assert_eq!(subspace.loopcount(), 2);
+
+        let m_b = 4.7_f64;
+        let e_pinch = 91.19_f64;
+        let k_cut_mag = ((e_pinch / 2.0).powi(2) - m_b.powi(2)).sqrt();
+        let masses = graph
+            .underlying
+            .new_edgevec_from_iter([
+                F(0.0),
+                F(0.0),
+                F(m_b),
+                F(m_b),
+                F(m_b),
+                F(m_b),
+                F(m_b),
+                F(0.0),
+                F(m_b),
+                F(0.0),
+            ])
+            .unwrap();
+        let surface = Esurface {
+            energies: [6, 7, 8, 9].map(EdgeIndex).into(),
+            external_shift: vec![(EdgeIndex(0), -1)],
+            vertex_set: VertexSet::dummy(),
+        };
+
+        let loop_moms = LoopMomenta::from_iter([
+            ThreeMomentum::new(F(k_cut_mag), F(0.0), F(0.0)),
+            ThreeMomentum::new(F(0.0), F(0.0), F(0.0)),
+            ThreeMomentum::new(F(0.0), F(0.0), F(0.0)),
+        ]);
+
+        // Also test a sheared 2-loop basis (like GL102) where the second active loop
+        // variable appears in all four varying propagators:
+        // (k1, k2) = (k1' - k2', k2'), keeping the fixed cut shift unchanged.
+        let mut sheared_lmb = lmb.clone();
+        let active_loops: Vec<LoopIndex> = subspace.iter_lmb_indices().collect();
+        let (l1, l2) = (active_loops[0], active_loops[1]);
+        for edge in [EdgeIndex(6), EdgeIndex(7), EdgeIndex(8), EdgeIndex(9)] {
+            let c1 = sheared_lmb.edge_signatures[edge].internal[l1] as i8;
+            let c2 = sheared_lmb.edge_signatures[edge].internal[l2] as i8;
+            let new_c2 = c2 - c1;
+            sheared_lmb.edge_signatures[edge].internal[l2] = match new_c2 {
+                -1 => SignOrZero::Minus,
+                0 => SignOrZero::Zero,
+                1 => SignOrZero::Plus,
+                other => panic!("unexpected sheared coefficient {other}"),
+            };
+        }
+        assert!(
+            [EdgeIndex(6), EdgeIndex(7), EdgeIndex(8), EdgeIndex(9)]
+                .iter()
+                .all(|&edge| sheared_lmb.edge_signatures[edge].internal[l2] != SignOrZero::Zero),
+            "sheared basis must couple the second active loop into all four propagators",
+        );
+        let sheared_lmbs = ti_vec![sheared_lmb];
+
+        for (label, test_lmbs) in [("diagonal", &lmbs), ("sheared", &sheared_lmbs)] {
+            for (energy, expected) in [
+                (e_pinch + 1.0, "existing"),
+                (e_pinch, "pinched"),
+                (e_pinch - 1.0, "non_existing"),
+            ] {
+                let external_moms = ExternalFourMomenta::from_iter([
+                    FourMomentum::from_args(F(energy), F(0.0), F(0.0), F(0.0)),
+                    FourMomentum::from_args(F(energy), F(0.0), F(0.0), F(0.0)),
+                ]);
+                let status = surface
+                    .classify_existence_subspace(
+                        &loop_moms,
+                        &external_moms,
+                        &subspace,
+                        test_lmbs,
+                        &graph,
+                        &masses,
+                        &F(e_pinch),
+                        &F(DEFAULT_ESURFACE_EXISTENCE_THRESHOLD),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    status.label(),
+                    expected,
+                    "{label} basis misclassified energy={energy}: {status:?}",
+                );
+            }
+        }
+
+        // Standard single connected single-constraint 2-loop 3-edge surface must return `None`
+        // so the caller uses its closed-form single-component bound.
+        let mut connected_lmb = lmb;
+        connected_lmb.edge_signatures[EdgeIndex(6)].internal[l1] = SignOrZero::Plus;
+        connected_lmb.edge_signatures[EdgeIndex(6)].internal[l2] = SignOrZero::Minus;
+        connected_lmb.edge_signatures[EdgeIndex(7)].internal[l1] = SignOrZero::Plus;
+        connected_lmb.edge_signatures[EdgeIndex(7)].internal[l2] = SignOrZero::Zero;
+        connected_lmb.edge_signatures[EdgeIndex(9)].internal[l1] = SignOrZero::Zero;
+        connected_lmb.edge_signatures[EdgeIndex(9)].internal[l2] = SignOrZero::Plus;
+        let external_moms = ExternalFourMomenta::from_iter([
+            FourMomentum::from_args(F(e_pinch), F(0.0), F(0.0), F(0.0)),
+            FourMomentum::from_args(F(e_pinch), F(0.0), F(0.0), F(0.0)),
+        ]);
+        assert!(
+            Esurface::subspace_disconnected_min_energy_squared(
+                &[EdgeIndex(6), EdgeIndex(7), EdgeIndex(9)],
+                &loop_moms,
+                &external_moms,
+                &subspace,
+                &connected_lmb,
+                &masses,
+                &F(e_pinch),
+            )
+            .is_none()
+        );
     }
 
     #[test]

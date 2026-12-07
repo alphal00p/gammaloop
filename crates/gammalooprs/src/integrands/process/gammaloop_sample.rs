@@ -85,6 +85,9 @@ pub(crate) struct DiscreteGraphSample<T: FloatLike> {
     /// Tropical compensation historically multiplies only the integrand, while
     /// map/partition factors also multiply events and reference moments.
     pub(crate) integrand_prefactor: F<T>,
+    /// Distinguishes an antithetic symmetry image (`-k`) from the primary point (`k`)
+    /// so observable event groups stay isolated per image within the same draw.
+    pub(crate) antithetic_image: bool,
 }
 
 impl<T: FloatLike> GammaLoopSample<T> {
@@ -244,6 +247,7 @@ impl<T: FloatLike> GammaLoopSample<T> {
                             prepared_lu_hosts: vec![],
                             physical_overlaps: None,
                             integrand_prefactor: sample.one(),
+                            antithetic_image: false,
                             sample,
                         })
                     })
@@ -282,6 +286,7 @@ impl<T: FloatLike> GammaLoopSample<T> {
                 channel_id: Some(channel_id),
                 sample: sample.clone(),
                 integrand_prefactor: sample.one(),
+                antithetic_image: false,
                 // Foreign group members have their own physical cuts and cannot
                 // adopt the master's ray, even when cut IDs happen to coincide.
                 physical_overlaps: None,
@@ -353,6 +358,7 @@ impl<T: FloatLike> GammaLoopSample<T> {
                 Ok(DiscreteGraphSample {
                     graph_id: row.graph_id, channel_id: row.channel_id, sample,
                     integrand_prefactor: row.integrand_prefactor.to_arb_exact()?,
+                    antithetic_image: row.antithetic_image,
                     physical_overlaps: None,
                     prepared_lu_hosts: row.prepared_lu_hosts.iter().map(PreparedLUHost::to_arb_exact).collect::<Result<_>>()?,
                 })
@@ -364,6 +370,56 @@ impl<T: FloatLike> GammaLoopSample<T> {
 }
 
 impl GammaLoopSample<ArbPrec> {
+    /// Pair every canonical row with its image under `symmetry` on loop momenta (leaving external
+    /// momenta fixed) and halve each row's sampling factor so the exact integral is preserved.
+    pub(crate) fn expand_antithetic(
+        &mut self,
+        symmetry: crate::settings::runtime::AntitheticLoopSymmetry,
+    ) {
+        if symmetry == crate::settings::runtime::AntitheticLoopSymmetry::None {
+            return;
+        }
+        let [sx, sy, sz] = symmetry.component_signs();
+        let half = F::<ArbPrec>::from_f64(0.5);
+        for (_, rows) in &mut self.groups {
+            let mut expanded = Vec::with_capacity(rows.len() * 2);
+            for mut row in std::mem::take(rows) {
+                row.sample.sample.jacobian *= &half;
+                let mut mirror = row.clone();
+                for momentum in &mut mirror.sample.sample.loop_moms.0 {
+                    if sx < 0 {
+                        momentum.px = -momentum.px.clone();
+                    }
+                    if sy < 0 {
+                        momentum.py = -momentum.py.clone();
+                    }
+                    if sz < 0 {
+                        momentum.pz = -momentum.pz.clone();
+                    }
+                }
+                if let Some(dual_loop_moms) = &mut mirror.sample.sample.dual_loop_moms {
+                    for momentum in &mut dual_loop_moms.0 {
+                        if sx < 0 {
+                            momentum.px = -momentum.px.clone();
+                        }
+                        if sy < 0 {
+                            momentum.py = -momentum.py.clone();
+                        }
+                        if sz < 0 {
+                            momentum.pz = -momentum.pz.clone();
+                        }
+                    }
+                }
+                mirror.prepared_lu_hosts.clear();
+                mirror.physical_overlaps = None;
+                mirror.antithetic_image = true;
+                expanded.push(row);
+                expanded.push(mirror);
+            }
+            *rows = expanded;
+        }
+    }
+
     pub(crate) fn prepare_physical_overlaps<I: ProcessIntegrandImpl>(
         &mut self,
         integrand: &mut I,
@@ -469,6 +525,7 @@ impl GammaLoopSample<ArbPrec> {
                             channel_id: row.channel_id,
                             sample,
                             integrand_prefactor,
+                            antithetic_image: row.antithetic_image,
                             physical_overlaps: row.physical_overlaps.clone(),
                             prepared_lu_hosts: row
                                 .prepared_lu_hosts
@@ -834,6 +891,7 @@ mod tests {
                     channel_id: Some(SamplingChannelId(index % 2)),
                     sample: sample.clone(),
                     integrand_prefactor: low.clone(),
+                    antithetic_image: false,
                     prepared_lu_hosts: vec![],
                     physical_overlaps: None,
                 })
@@ -995,6 +1053,7 @@ mod tests {
                     prepared_lu_hosts: vec![],
                     physical_overlaps: None,
                     integrand_prefactor: sample.one(),
+                    antithetic_image: false,
                     sample,
                 }],
             )],
@@ -1042,6 +1101,7 @@ mod tests {
                     prepared_lu_hosts: vec![],
                     physical_overlaps: None,
                     integrand_prefactor: sample.one(),
+                    antithetic_image: false,
                     sample,
                 }],
             )],
@@ -1098,6 +1158,7 @@ mod tests {
                         prepared_lu_hosts: vec![],
                         physical_overlaps: None,
                         integrand_prefactor: sample.one(),
+                        antithetic_image: false,
                         sample,
                     })
                     .collect(),
@@ -1113,5 +1174,75 @@ mod tests {
             rotated.groups[0].1[0].sample.loop_moms(),
             rotated.groups[0].1[1].sample.loop_moms()
         );
+    }
+
+    #[test]
+    fn expand_antithetic_pairs_rows_and_halves_jacobians() {
+        use crate::momentum::ThreeMomentum;
+        use crate::settings::runtime::AntitheticLoopSymmetry;
+        use crate::utils::ArbPrec;
+
+        let make_draw = || {
+            let sample = MomentumSample::new(
+                LoopMomenta::from(vec![ThreeMomentum::new(
+                    F::<ArbPrec>::from_f64(1.5),
+                    F::<ArbPrec>::from_f64(-2.25),
+                    F::<ArbPrec>::from_f64(3.75),
+                )]),
+                0,
+                &Externals::default(),
+                0,
+                F::<ArbPrec>::from_f64(6.0),
+                DependentMomentaConstructor::CrossSection,
+                None,
+            )
+            .unwrap();
+            GammaLoopSample {
+                groups: vec![(
+                    Some(crate::graph::GroupId(0)),
+                    vec![DiscreteGraphSample {
+                        graph_id: 0,
+                        channel_id: Some(SamplingChannelId(0)),
+                        prepared_lu_hosts: vec![],
+                        physical_overlaps: None,
+                        integrand_prefactor: sample.one(),
+                        antithetic_image: false,
+                        sample,
+                    }],
+                )],
+            }
+        };
+
+        let mut unchanged = make_draw();
+        unchanged.expand_antithetic(AntitheticLoopSymmetry::None);
+        assert_eq!(unchanged.row_count(), 1);
+        assert_eq!(
+            unchanged.groups[0].1[0].sample.jacobian(),
+            F::<ArbPrec>::from_f64(6.0)
+        );
+
+        for (symmetry, expected) in [
+            (AntitheticLoopSymmetry::SpatialParity, [-1.5, 2.25, -3.75]),
+            (AntitheticLoopSymmetry::ReflectZ, [1.5, -2.25, -3.75]),
+            (AntitheticLoopSymmetry::RotatePiX, [1.5, 2.25, -3.75]),
+        ] {
+            let mut draw = make_draw();
+            let orig_externals = draw.groups[0].1[0].sample.external_moms().clone();
+            draw.expand_antithetic(symmetry);
+            assert_eq!(draw.row_count(), 2);
+            let orig = &draw.groups[0].1[0];
+            let mirror = &draw.groups[0].1[1];
+            assert!(!orig.antithetic_image);
+            assert!(mirror.antithetic_image);
+            assert_eq!(orig.sample.jacobian(), F::<ArbPrec>::from_f64(3.0));
+            assert_eq!(mirror.sample.jacobian(), F::<ArbPrec>::from_f64(3.0));
+            assert_eq!(mirror.sample.external_moms(), &orig_externals);
+            assert!(mirror.prepared_lu_hosts.is_empty());
+            assert!(mirror.physical_overlaps.is_none());
+            let m = &mirror.sample.loop_moms().0[0];
+            assert_eq!(m.px, F::<ArbPrec>::from_f64(expected[0]));
+            assert_eq!(m.py, F::<ArbPrec>::from_f64(expected[1]));
+            assert_eq!(m.pz, F::<ArbPrec>::from_f64(expected[2]));
+        }
     }
 }

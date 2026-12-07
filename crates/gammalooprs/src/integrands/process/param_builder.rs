@@ -910,6 +910,10 @@ pub struct ThresholdParams<T: FloatLike> {
     pub esurface_derivative: DualOrNot<F<T>>,
     pub uv_damp_plus: DualOrNot<F<T>>,
     pub uv_damp_minus: DualOrNot<F<T>>,
+    /// Radial derivatives `[D'(dx_+), ..., D^(order-1)(dx_+)]` for raised threshold poles.
+    pub uv_damp_plus_derivatives: Vec<DualOrNot<F<T>>>,
+    /// Radial derivatives `[D'(dx_-), ..., D^(order-1)(dx_-)]` for raised threshold poles.
+    pub uv_damp_minus_derivatives: Vec<DualOrNot<F<T>>>,
     pub h_function: DualOrNot<F<T>>,
 }
 

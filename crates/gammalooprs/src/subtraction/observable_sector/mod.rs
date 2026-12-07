@@ -148,6 +148,7 @@ mod tests;
 
 pub use cut_family::{CutFamily, CutFamilyError, CutSides, ReducedGraph, SubProcess};
 pub use cut_mask::{CutMask, FamilyCutId};
+pub(crate) use graph_bridge::observable_sector_reduced_variants;
 pub use multichannel::{
     ChannelBranch, ChannelWeightError, ChannelWeights, MultiChannelError, SectorChannelWeights,
 };

@@ -747,7 +747,7 @@ mod tests {
         use crate::settings::runtime::{ObservableSectorLocalization, ObservableSectorSettings};
         generic_test_settings::<ObservableSectorSettings>();
         let settings: ObservableSectorSettings = toml::from_str(
-            "enabled = true\nmultichannel_scale = 91.0\ncounterterm_sector = \"counterterm\"",
+            "enabled = true\nmultichannel_scale = 91.0\ncounterterm_sector = \"counterterm\"\npartition_observable = \"afb\"",
         )
         .unwrap();
         assert_eq!(
@@ -756,6 +756,7 @@ mod tests {
                 enabled: true,
                 multichannel_scale: Some(91.0),
                 counterterm_sector: ObservableSectorLocalization::Counterterm,
+                partition_observable: Some("afb".to_string()),
             }
         );
     }

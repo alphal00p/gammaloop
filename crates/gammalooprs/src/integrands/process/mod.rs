@@ -17,7 +17,7 @@ use crate::momentum::{Rotation, ThreeMomentum};
 use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent, HistogramProcessInfo,
     ObservableAccumulationError, ObservableAccumulatorBundle, ObservableFileFormat,
-    ObservableSnapshotBundle,
+    ObservablePartitionKey, ObservableSnapshotBundle,
 };
 use crate::processes::{
     CutGroupId, GraphGenerationStats, GraphGroupSelectionSpec, StandaloneExportSettings,
@@ -1564,6 +1564,7 @@ pub(crate) fn graph_to_group_id_for_group_structure(
 
 pub(crate) struct PreparedBufferedEvent<T: FloatLike> {
     pub(crate) buffered_event: Option<GenericEvent<T>>,
+    pub(crate) partition_key: Option<ObservablePartitionKey>,
     pub(crate) selectors_pass: bool,
     pub(crate) event_processing_time: Duration,
     pub(crate) generated_event_count: usize,
@@ -1574,6 +1575,7 @@ impl<T: FloatLike> Default for PreparedBufferedEvent<T> {
     fn default() -> Self {
         Self {
             buffered_event: None,
+            partition_key: None,
             selectors_pass: true,
             event_processing_time: Duration::ZERO,
             generated_event_count: 0,
@@ -1588,14 +1590,26 @@ pub(crate) fn prepare_buffered_event<T: FloatLike>(
     event_processing_runtime: Option<&mut EventProcessingRuntime>,
     build_event: impl FnOnce() -> Result<GenericEvent<T>>,
 ) -> Result<PreparedBufferedEvent<T>> {
+    let partition_observable = settings
+        .subtraction
+        .observable_sectors
+        .enabled
+        .then_some(
+            settings
+                .subtraction
+                .observable_sectors
+                .partition_observable
+                .as_deref(),
+        )
+        .flatten();
     let needs_selector_events = event_processing_runtime
         .as_ref()
         .is_some_and(|runtime| runtime.has_selectors());
     let should_buffer_event = rotation.is_identity() && settings.should_buffer_generated_events();
     let should_build_event = if rotation.is_identity() {
-        settings.should_generate_events()
+        settings.should_generate_events() || partition_observable.is_some()
     } else {
-        needs_selector_events
+        needs_selector_events || partition_observable.is_some()
     };
 
     if !should_build_event {
@@ -1608,12 +1622,17 @@ pub(crate) fn prepare_buffered_event<T: FloatLike>(
     let generated_event_count = usize::from(rotation.is_identity());
 
     let selector_start = Instant::now();
+    let mut partition_key = None;
     let selectors_pass = if let Some(runtime) = event_processing_runtime {
-        if rotation.is_identity() {
+        let passes = if rotation.is_identity() || partition_observable.is_some() {
             runtime.process_event(&mut event)
         } else {
             runtime.process_event_for_selectors(&mut event)
+        };
+        if passes && let Some(name) = partition_observable {
+            partition_key = runtime.classify_prepared_event_for_partition(&event, name)?;
         }
+        passes
     } else {
         true
     };
@@ -1632,6 +1651,7 @@ pub(crate) fn prepare_buffered_event<T: FloatLike>(
     Ok(PreparedBufferedEvent {
         accepted_event_count,
         buffered_event,
+        partition_key,
         selectors_pass,
         event_processing_time,
         generated_event_count,
@@ -4727,7 +4747,8 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
     .then(|| zero.clone());
     let mut has_sampling_channels = false;
     for (group_index, (group_id, rows)) in gammaloop_sample.groups.iter().enumerate() {
-        let mut grouped_events = crate::observables::GenericEventGroup::default();
+        let mut grouped_events_primary = crate::observables::GenericEventGroup::default();
+        let mut grouped_events_antithetic = crate::observables::GenericEventGroup::default();
         let mut channel_values = BTreeMap::new();
         for (row_index, row) in rows.iter().enumerate() {
             let canonical_row =
@@ -4755,14 +4776,22 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
                 .or_insert_with(|| Complex::new_re(zero.clone())) +=
                 graph_result.integrand_result.clone();
             if group_id.is_some() {
+                let target_group = if row.antithetic_image {
+                    &mut grouped_events_antithetic
+                } else {
+                    &mut grouped_events_primary
+                };
                 for mut events in graph_result.event_groups.drain(..) {
-                    grouped_events.append(&mut events);
+                    target_group.append(&mut events);
                 }
             }
             result.merge_in_place(graph_result);
         }
-        if !grouped_events.is_empty() {
-            result.event_groups.push(grouped_events);
+        if !grouped_events_primary.is_empty() {
+            result.event_groups.push(grouped_events_primary);
+        }
+        if !grouped_events_antithetic.is_empty() {
+            result.event_groups.push(grouped_events_antithetic);
         }
         for value in channel_values.into_values() {
             if let Some(norm) = &mut channel_norm_sum {
@@ -5081,6 +5110,14 @@ impl<'a> EvaluationSource<'a> {
                 _ => unreachable!("prepared sources and Double source policies are excluded"),
             }
         })();
+        let mut result = result;
+        let antithetic_symmetry = integrand.get_settings().general.antithetic_loop_symmetry;
+        if matches!(self, Self::XSpace(_))
+            && antithetic_symmetry != crate::settings::runtime::AntitheticLoopSymmetry::None
+            && let Ok(sample) = &mut result
+        {
+            sample.expand_antithetic(antithetic_symmetry);
+        }
         // Canonical roots and foreign inverses never consume native physical
         // retry occurrences. Preserve the discrete decisions and inclusive cost.
         metadata.radial_root_diagnostics = history;
@@ -5286,6 +5323,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                     prepared_lu_hosts: vec![],
                     physical_overlaps: None,
                     integrand_prefactor: sample.one(),
+                    antithetic_image: false,
                     sample,
                 }],
             )],
@@ -5716,8 +5754,11 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
                 "unstable at level: {} / {}",
                 stability_level.precision, representation
             );
-            if evaluation_metadata.threshold_counterterm_error.is_some() {
-                debug!("threshold preparation or evaluation requires precision escalation");
+            if let Some(error) = &evaluation_metadata.threshold_counterterm_error {
+                debug!(
+                    error = %error,
+                    "threshold preparation or evaluation requires precision escalation"
+                );
             } else if let Ok(gammaloop_sample) =
                 source.debug_sample(integrand, &mut evaluation_metadata)
             {

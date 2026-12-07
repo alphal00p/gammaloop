@@ -67,6 +67,10 @@ use crate::{
     settings::{
         GlobalSettings, RuntimeSettings, global::GenerationSettings, runtime::LockedRuntimeSettings,
     },
+    subtraction::{
+        local_ct_envelope_atom, local_pole_kernel_atom,
+        observable_sector::observable_sector_reduced_variants,
+    },
     utils::{
         DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F, GS,
         hyperdual_utils::{shape_from_cut_cff_index, simple_n_deriv_shape},
@@ -2283,16 +2287,12 @@ impl CrossSectionGraph {
         } else {
             Atom::var(GS.radius_star_left)
         };
-        let uv_damp_plus = if is_on_right {
-            Atom::var(GS.uv_damp_plus_right)
-        } else {
-            Atom::var(GS.uv_damp_plus_left)
-        };
-        let uv_damp_minus = if is_on_right {
-            Atom::var(GS.uv_damp_minus_right)
-        } else {
-            Atom::var(GS.uv_damp_minus_left)
-        };
+        let uv_damp_plus_jet = (0..order as usize)
+            .map(|deriv_order| local_ct_envelope_atom(is_on_right, false, deriv_order))
+            .collect_vec();
+        let uv_damp_minus_jet = (0..order as usize)
+            .map(|deriv_order| local_ct_envelope_atom(is_on_right, true, deriv_order))
+            .collect_vec();
         let hfunction = if is_on_right {
             Atom::var(GS.hfunction_right_th)
         } else {
@@ -2312,8 +2312,8 @@ impl CrossSectionGraph {
 
         let jacobian_ratio = (Atom::one() / &radius).pow(loop_3 - 1);
 
-        let local_prefactor =
-            &jacobian_ratio * (uv_damp_plus / &delta_r_plus + uv_damp_minus / &delta_r_minus);
+        let local_prefactor = &jacobian_ratio
+            * (&uv_damp_plus_jet[0] / &delta_r_plus + &uv_damp_minus_jet[0] / &delta_r_minus);
 
         let integrated_prefactor = if include_integrated {
             // Runtime subtracts this helper. The left causal surface therefore
@@ -2335,11 +2335,11 @@ impl CrossSectionGraph {
         let mut local = local_prefactor * &leading_laurent_coeff;
         let integrated = integrated_prefactor * leading_laurent_coeff;
 
-        for pow in 2..=order {
+        for pow in 2..=(order as usize) {
             let raised = laurent_coeffs.next().unwrap()
                 * &jacobian_ratio
-                * (Atom::one() / delta_r_plus.pow(pow as i64)
-                    + Atom::one() / delta_r_minus.pow(pow as i64));
+                * (local_pole_kernel_atom(&delta_r_plus, &uv_damp_plus_jet, pow)
+                    + local_pole_kernel_atom(&delta_r_minus, &uv_damp_minus_jet, pow));
             legacy += raised.clone();
             local += raised;
         }
@@ -2478,6 +2478,36 @@ impl CrossSectionGraph {
             .collect()
     }
 
+    fn single_th_side_scalar_params(order: u8, is_on_right: bool) -> Vec<Atom> {
+        let radius_star = if is_on_right {
+            Atom::var(GS.radius_star_right)
+        } else {
+            Atom::var(GS.radius_star_left)
+        };
+        let hfunction = if is_on_right {
+            Atom::var(GS.hfunction_right_th)
+        } else {
+            Atom::var(GS.hfunction_left_th)
+        };
+        let radius = if is_on_right {
+            Atom::var(GS.radius_right)
+        } else {
+            Atom::var(GS.radius_left)
+        };
+
+        let mut params = Vec::with_capacity(3 + 2 * order as usize);
+        params.push(radius);
+        params.push(radius_star);
+        for deriv_order in 0..order as usize {
+            params.push(local_ct_envelope_atom(is_on_right, false, deriv_order));
+        }
+        for deriv_order in 0..order as usize {
+            params.push(local_ct_envelope_atom(is_on_right, true, deriv_order));
+        }
+        params.push(hfunction);
+        params
+    }
+
     pub(crate) fn single_th_prefactor_helper_params(order: u8, is_on_right: bool) -> Vec<Atom> {
         let radius_star = if is_on_right {
             Atom::var(GS.radius_star_right)
@@ -2485,38 +2515,11 @@ impl CrossSectionGraph {
             Atom::var(GS.radius_star_left)
         };
 
-        let uv_damp_plus = if is_on_right {
-            Atom::var(GS.uv_damp_plus_right)
-        } else {
-            Atom::var(GS.uv_damp_plus_left)
-        };
-        let uv_damp_minus = if is_on_right {
-            Atom::var(GS.uv_damp_minus_right)
-        } else {
-            Atom::var(GS.uv_damp_minus_left)
-        };
-        let hfunction = if is_on_right {
-            Atom::var(GS.hfunction_right_th)
-        } else {
-            Atom::var(GS.hfunction_left_th)
-        };
-
-        let radius = if is_on_right {
-            Atom::var(GS.radius_right)
-        } else {
-            Atom::var(GS.radius_left)
-        };
-
         let mut params = params_for_derivative_order(order)
             .into_iter()
             .map(|param| param.replace(GS.rescale_star).with(radius_star.clone()))
             .collect_vec();
-
-        params.push(radius);
-        params.push(radius_star);
-        params.push(uv_damp_plus);
-        params.push(uv_damp_minus);
-        params.push(hfunction);
+        params.extend(Self::single_th_side_scalar_params(order, is_on_right));
         params
     }
 
@@ -2525,27 +2528,8 @@ impl CrossSectionGraph {
         right_order: u8,
     ) -> Vec<Atom> {
         let mut iterated_params = params_for_iterated_threshold_ct(left_order, right_order);
-        let left_radius_star = Atom::var(GS.radius_star_left);
-        let right_radius_star = Atom::var(GS.radius_star_right);
-        let left_radius = Atom::var(GS.radius_left);
-        let right_radius = Atom::var(GS.radius_right);
-        let left_uv_damp_plus = Atom::var(GS.uv_damp_plus_left);
-        let left_uv_damp_minus = Atom::var(GS.uv_damp_minus_left);
-        let right_uv_damp_plus = Atom::var(GS.uv_damp_plus_right);
-        let right_uv_damp_minus = Atom::var(GS.uv_damp_minus_right);
-        let left_hfunction = Atom::var(GS.hfunction_left_th);
-        let right_hfunction = Atom::var(GS.hfunction_right_th);
-
-        iterated_params.push(left_radius);
-        iterated_params.push(left_radius_star);
-        iterated_params.push(left_uv_damp_plus);
-        iterated_params.push(left_uv_damp_minus);
-        iterated_params.push(left_hfunction);
-        iterated_params.push(right_radius);
-        iterated_params.push(right_radius_star);
-        iterated_params.push(right_uv_damp_plus);
-        iterated_params.push(right_uv_damp_minus);
-        iterated_params.push(right_hfunction);
+        iterated_params.extend(Self::single_th_side_scalar_params(left_order, false));
+        iterated_params.extend(Self::single_th_side_scalar_params(right_order, true));
         iterated_params
     }
 
@@ -3074,6 +3058,7 @@ impl CrossSectionGraph {
             (edges, has_left_orientation != has_right_orientation)
         };
 
+        let sandwich_is_connected = self.graph.underlying.is_connected(sandwich);
         let (cut_boundary_edges, cut_bound_is_applicable) = boundary_edges(cut);
         let (threshold_boundary_edges, threshold_bound_is_applicable) =
             boundary_edges(&threshold_candidate.cut);
@@ -3094,7 +3079,9 @@ impl CrossSectionGraph {
             cut_boundary_edges,
             threshold_boundary_edges,
             soft_pinch_edges,
-            invariant_bound_is_applicable: cut_bound_is_applicable && threshold_bound_is_applicable,
+            invariant_bound_is_applicable: sandwich_is_connected
+                && cut_bound_is_applicable
+                && threshold_bound_is_applicable,
         }
     }
 
@@ -3563,6 +3550,15 @@ impl CrossSectionGraph {
         let mut matched_explicit_cuts = BTreeSet::new();
         let mut matched_explicit_thresholds = BTreeSet::new();
         let mut explicit_group_members = BTreeMap::<usize, Vec<_>>::new();
+        let observable_sector_variants = if settings
+            .threshold_subtraction
+            .generate_observable_sector_variants
+            && !settings.threshold_subtraction.skip_thresholds_that_are_cuts
+        {
+            observable_sector_reduced_variants(self, all_lmbs, settings)?
+        } else {
+            BTreeMap::new()
+        };
 
         for (cut_id, cut) in self.cuts.iter_enumerated() {
             let cut_group_id = cut_group_by_cut[cut_id.0].ok_or_else(|| {
@@ -3590,7 +3586,7 @@ impl CrossSectionGraph {
             for threshold_candidate in all_possible_thresholds {
                 let inferred = if cut.left.includes(&threshold_candidate.left) {
                     let sandwich = cut.left.intersection(&threshold_candidate.right);
-                    self.graph.underlying.is_connected(&sandwich).then_some((
+                    (sandwich.n_included() > 0).then_some((
                         ThresholdCountertermSide::Left,
                         sandwich,
                         legacy_left_subspace,
@@ -3598,7 +3594,7 @@ impl CrossSectionGraph {
                     ))
                 } else if cut.right.includes(&threshold_candidate.right) {
                     let sandwich = cut.right.intersection(&threshold_candidate.left);
-                    self.graph.underlying.is_connected(&sandwich).then_some((
+                    (sandwich.n_included() > 0).then_some((
                         ThresholdCountertermSide::Right,
                         sandwich,
                         legacy_right_subspace,
@@ -3711,11 +3707,21 @@ impl CrossSectionGraph {
                 {
                     continue;
                 }
-                let configured_variants = Self::configured_threshold_variants(
+                let mut configured_variants = Self::configured_threshold_variants(
                     &self.graph.threshold_counterterms,
                     &cut_edges,
                     &threshold_edges,
                 );
+                if configured_variants.len() == 1
+                    && configured_variants[0].1 == ThresholdCountertermOrigin::Autogenerated
+                    && let Some(extra_variants) = observable_sector_variants
+                        .get(&(cut_edges.clone(), threshold_edges.clone()))
+                {
+                    for extra in extra_variants {
+                        configured_variants
+                            .push((extra.clone(), ThresholdCountertermOrigin::ObservableSector));
+                    }
+                }
                 let mut variants = Vec::with_capacity(configured_variants.len());
                 for (variant, origin) in configured_variants {
                     if !variant.disable
@@ -3939,7 +3945,13 @@ impl CrossSectionGraph {
                 .iter()
                 .any(|draft| draft.side == ThresholdCountertermSide::Right);
             if has_left && has_right {
-                if raised_group_is_legacy_equivalent {
+                let all_autogenerated = drafts.iter().all(|draft| {
+                    draft
+                        .variants
+                        .iter()
+                        .all(|variant| variant.origin != ThresholdCountertermOrigin::Explicit)
+                });
+                if raised_group_is_legacy_equivalent || all_autogenerated {
                     // Preserve the legacy left-side precedence for a raised threshold seen on
                     // both sides of physical members of one cut group.
                     drafts.retain(|draft| draft.side == ThresholdCountertermSide::Left);
@@ -6686,11 +6698,18 @@ mod tests {
         // For x=r-r*, take f=2+7x+11x²/2 and eta=2x+3x²/2+5x³/6.
         // Direct meromorphic residues of f/eta^n for n=1,2,3 are 1,1,-3/4.
         // The remaining Laurent coefficients are (1/2) for n=2 and
-        // (5/16,1/4) for n=3. At r=2,r*=1 and dampers (3,5), their
-        // principal-value helpers are 4/3,17/9,-89/216 before r^(1-3L).
+        // (5/16,1/4) for n=3. At r=2,r*=1 with damper jets (3,7,13) at dx_+=1
+        // and (5,11,17) at dx_-=-3, the damped kernels K_1, K_2, K_3 sum to
+        // 4/3, 2/9, -47/27, giving local helpers 4/3, 13/9, -295/216 before r^(1-3L).
         // These fixed scalar jets are not a graph or loop-momentum numerator.
         let residues = [Atom::one(), Atom::one(), Atom::num((-3, 4))];
-        let principal_values = [Atom::num((4, 3)), Atom::num((17, 9)), Atom::num((-89, 216))];
+        let principal_values = [
+            Atom::num((4, 3)),
+            Atom::num((13, 9)),
+            Atom::num((-295, 216)),
+        ];
+        let damper_plus_jets = [3_i64, 7, 13];
+        let damper_minus_jets = [5_i64, 11, 17];
         let f_jets = [2_i64, 7, 11];
         let eta_jets = [2_i64, 3, 5];
         let f = symbol!("f");
@@ -6736,13 +6755,29 @@ mod tests {
                     (GS.radius_right, 2),
                     (GS.radius_star_left, 1),
                     (GS.radius_star_right, 1),
-                    (GS.uv_damp_plus_left, 3),
-                    (GS.uv_damp_plus_right, 3),
-                    (GS.uv_damp_minus_left, 5),
-                    (GS.uv_damp_minus_right, 5),
                     (GS.pi, 3),
                 ] {
                     sampled = sampled.replace(parameter).with(Atom::num(value));
+                }
+                for is_on_right in [false, true] {
+                    for (deriv_order, &value) in damper_plus_jets.iter().enumerate() {
+                        sampled = sampled
+                            .replace(super::local_ct_envelope_atom(
+                                is_on_right,
+                                false,
+                                deriv_order,
+                            ))
+                            .with(Atom::num(value));
+                    }
+                    for (deriv_order, &value) in damper_minus_jets.iter().enumerate() {
+                        sampled = sampled
+                            .replace(super::local_ct_envelope_atom(
+                                is_on_right,
+                                true,
+                                deriv_order,
+                            ))
+                            .with(Atom::num(value));
+                    }
                 }
                 for (left_integrated, right_integrated) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let actual = sampled

@@ -48,7 +48,7 @@ use crate::{
     },
     observables::{
         AdditionalWeightKey, EventProcessingRuntime, GenericEvent, GenericEventGroup,
-        GenericThresholdCountertermEventInfo,
+        GenericThresholdCountertermEventInfo, ObservablePartitionKey,
     },
     processes::{
         self, CrossSectionGraph, CutGroupData, CutGroupId, CutId,
@@ -67,11 +67,12 @@ use crate::{
         lu_counterterm::{
             LUCTKinematicPoint, LUCounterTerm, LUCounterTermEvaluators, LUCountertermEvaluation,
             LUSharedOverlaps, LUThresholdHelperEvaluators, LUVariantSubspaces,
-            ThresholdCountertermWeights,
+            ThresholdCountertermWeights, dual_or_not_real_to_complex, multiply_dual_or_not_complex,
         },
         observable_sector::{
             CutGroupThresholds, CutMask, EsurfaceValues, FamilyCutId, ObservableSectorGraph,
-            ObservableSectorRuntime, ProjectedSectorWeights, ResidueSector, SampleSectorWeights,
+            ObservableSectorRuntime, ObservableSectorSetupError, ProjectedSectorWeights,
+            ResidueSector, SampleSectorWeights,
         },
     },
     utils::{
@@ -681,33 +682,47 @@ struct CutEventGenerationContext<'a> {
     channel_id: Option<SamplingChannelId>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum SectorPartitionKey {
+    Selected,
+    Observable(ObservablePartitionKey),
+}
+
+struct DeferredFamilyPassOne<T: FloatLike> {
+    family: usize,
+    order_index: usize,
+    pass_one: DualOrNot<Complex<F<T>>>,
+    esurface_derivatives: DualOrNot<F<T>>,
+}
+
 struct DeferredCutEvaluation<T: FloatLike> {
     cut_group_id: CutGroupId,
     kinematic_point: LUCTKinematicPoint<T>,
     bare_cut_total: Complex<F<T>>,
     threshold_counterterm_weights: Vec<Complex<F<T>>>,
     accepted_event: Option<GenericEvent<T>>,
-    /// The unweighted residue of each cut family, empty without observable sectors.
-    family_residues: Vec<(usize, Complex<F<T>>)>,
+    /// The partition cell of this cut group under observable sectors.
+    partition_key: Option<SectorPartitionKey>,
+    /// Unweighted pass-one jets per `(family, order_index)`, empty without observable sectors.
+    family_pass_one: Vec<DeferredFamilyPassOne<T>>,
+    /// Number of LU pole orders for this cut group.
+    max_occurrence: usize,
 }
 
-/// One LU cut residue: the integrand evaluator (pass one) at the rescaled momenta, followed by
-/// the residue extraction from the cut E-surface derivatives (pass two).
-#[allow(clippy::too_many_arguments)]
-fn evaluate_lu_cut_residue<'a, T: FloatLike>(
-    evaluator: &'a mut EvaluatorStack,
-    pass_two_evaluator: &mut GenericEvaluator,
-    params: InputParams<'a, T>,
-    orientations: SingleOrAllOrientations<'a, OrientationID>,
-    esurface_derivatives: DualOrNot<F<T>>,
-    settings: &RuntimeSettings,
-    evaluation_metadata: &mut EvaluationMetaData,
-) -> Result<Complex<F<T>>> {
-    let result = evaluator
-        .evaluate(params, orientations, settings, evaluation_metadata)?
-        .pop()
-        .ok_or_else(|| eyre!("Evaluator returned no cut result"))?;
+fn dual_or_not_is_finite<T: FloatLike>(value: &DualOrNot<F<T>>) -> bool {
+    match value {
+        DualOrNot::NonDual(scalar) => scalar.is_finite(),
+        DualOrNot::Dual(dual) => dual.values.iter().all(|component| component.is_finite()),
+    }
+}
 
+/// Extract an LU cut residue from a pass-one jet and the cut E-surface derivatives (pass two).
+fn evaluate_lu_pass_two<T: FloatLike>(
+    pass_two_evaluator: &mut GenericEvaluator,
+    result: DualOrNot<Complex<F<T>>>,
+    esurface_derivatives: DualOrNot<F<T>>,
+    evaluation_metadata: &mut EvaluationMetaData,
+) -> Complex<F<T>> {
     debug!("pass 1 result {}", result);
 
     let mut params_for_pass_two = vec![];
@@ -740,7 +755,31 @@ fn evaluate_lu_cut_residue<'a, T: FloatLike>(
     );
 
     debug!("pass_two_result: {:+16e}", pass_two_result);
-    Ok(pass_two_result)
+    pass_two_result
+}
+
+/// One LU cut residue: the integrand evaluator (pass one) at the rescaled momenta, followed by
+/// the residue extraction from the cut E-surface derivatives (pass two).
+#[allow(clippy::too_many_arguments)]
+fn evaluate_lu_cut_residue<'a, T: FloatLike>(
+    evaluator: &'a mut EvaluatorStack,
+    pass_two_evaluator: &mut GenericEvaluator,
+    params: InputParams<'a, T>,
+    orientations: SingleOrAllOrientations<'a, OrientationID>,
+    esurface_derivatives: DualOrNot<F<T>>,
+    settings: &RuntimeSettings,
+    evaluation_metadata: &mut EvaluationMetaData,
+) -> Result<Complex<F<T>>> {
+    let result = evaluator
+        .evaluate(params, orientations, settings, evaluation_metadata)?
+        .pop()
+        .ok_or_else(|| eyre!("Evaluator returned no cut result"))?;
+    Ok(evaluate_lu_pass_two(
+        pass_two_evaluator,
+        result,
+        esurface_derivatives,
+        evaluation_metadata,
+    ))
 }
 
 impl CrossSectionGraphTerm {
@@ -1734,9 +1773,9 @@ impl CrossSectionGraphTerm {
     }
 }
 
-/// Classifies the sector of one cut family at an arbitrary point: each cut of the family is
-/// solved on its own LU root there and its event passes through the selectors only, without
-/// filling any observable.
+/// Classifies the sector of one cut family at an arbitrary point: each cut group's representative
+/// cut is solved on its own LU root there and its event is classified against either the active
+/// selectors or the configured `partition_observable`, without filling any histogram.
 struct SectorClassifier<'a, T: FloatLike> {
     events: CutEventBuilder<'a>,
     cuts: &'a TiSlice<CutId, FinalizedCut>,
@@ -1747,14 +1786,17 @@ struct SectorClassifier<'a, T: FloatLike> {
     model: &'a Model,
     channel_id: Option<SamplingChannelId>,
     rotation: &'a Rotation,
+    partition_observable: Option<&'a str>,
+    target_key: &'a SectorPartitionKey,
 }
 
 impl<T: FloatLike> SectorClassifier<'_, T> {
-    /// The family's sector at `point`, or `None` when an LU root cannot be solved there.
+    /// The family's sector at `point` for `self.target_key`, or `None` when an LU root cannot be
+    /// solved there.
     fn classify(
         &self,
         point: &MomentumSample<T>,
-        mut selectors: Option<&mut EventProcessingRuntime>,
+        mut runtime: Option<&mut EventProcessingRuntime>,
     ) -> Result<Option<CutMask>> {
         let mut passes = Vec::with_capacity(self.family_cuts.len());
         for &cut in self.family_cuts {
@@ -1784,11 +1826,23 @@ impl<T: FloatLike> SectorClassifier<'_, T> {
                 &self.cuts[cut],
             )?;
             event.inverse_rotate(self.rotation);
-            passes.push(
-                selectors
+            let key = if let Some(observable_name) = self.partition_observable {
+                let runtime = runtime.as_deref_mut().ok_or_else(|| {
+                    eyre!(
+                        "observable_sectors.partition_observable '{}' requires an active EventProcessingRuntime",
+                        observable_name
+                    )
+                })?;
+                runtime
+                    .classify_event_for_partition(&mut event, observable_name)?
+                    .map(SectorPartitionKey::Observable)
+            } else {
+                let passes_selectors = runtime
                     .as_deref_mut()
-                    .is_none_or(|selectors| selectors.process_event_for_selectors(&mut event)),
-            );
+                    .is_none_or(|selectors| selectors.process_event_for_selectors(&mut event));
+                passes_selectors.then_some(SectorPartitionKey::Selected)
+            };
+            passes.push(key.as_ref() == Some(self.target_key));
         }
         Ok(Some(CutMask::from_flags(passes)))
     }
@@ -2898,6 +2952,19 @@ impl GraphTerm for CrossSectionGraphTerm {
         self.observable_sectors.invalidate();
         let sector_settings = &settings.subtraction.observable_sectors;
         if sector_settings.enabled && !settings.subtraction.disable_threshold_subtraction {
+            if let Some(name) = &sector_settings.partition_observable
+                && !settings.observables.contains_key(name)
+            {
+                return Err(ObservableSectorSetupError::UnknownPartitionObservable {
+                    name: name.clone(),
+                })
+                .wrap_err_with(|| {
+                    format!(
+                        "graph '{}' cannot use observable-sectored threshold subtraction",
+                        self.graph.name
+                    )
+                });
+            }
             let thresholds = self
                 .counterterm
                 .thresholds
@@ -2905,19 +2972,24 @@ impl GraphTerm for CrossSectionGraphTerm {
                 .map(|(cut_group_id, (left, right))| CutGroupThresholds {
                     left: &left.raw,
                     right: &right.raw,
-                    has_iterated: self.counterterm.active_iterated_thresholds[cut_group_id]
-                        .iter()
-                        .any(|active| *active),
+                    default_subspaces: &self.counterterm.subspaces[cut_group_id],
+                    variant_subspaces: self
+                        .counterterm
+                        .variant_subspaces
+                        .as_ref()
+                        .map(|variants| &variants[cut_group_id]),
                 })
                 .collect();
             let runtime = ObservableSectorRuntime::try_new(
                 ObservableSectorGraph {
                     graph: &self.graph,
+                    all_lmbs: &self.lmbs,
                     cuts: &self.cuts,
                     cut_esurfaces: &self.cut_esurface,
                     cut_groups: &self.cut_group_data.cut_groups,
                     active_cut_groups: &self.counterterm.active_cut_groups,
                     thresholds,
+                    metadata_registry: self.counterterm.metadata_registry.as_ref(),
                     orientations: &self.orientations,
                     orientation_filter: &self.orientation_filter,
                     selects_orientations: !self.explicit_orientation_sum_only
@@ -2947,6 +3019,14 @@ impl GraphTerm for CrossSectionGraphTerm {
         sample: &MomentumSample<ArbPrec>,
         mut context: GraphTermEvaluationContext<'_, '_, ArbPrec>,
     ) -> Result<Option<TiVec<CutGroupId, Option<LUSharedOverlaps<ArbPrec>>>>> {
+        if context.settings.subtraction.observable_sectors.enabled
+            && self
+                .observable_sectors
+                .as_ref()
+                .is_some_and(|sectors| !sectors.has_any_active_threshold())
+        {
+            return Ok(None);
+        }
         let masses = self.graph.get_real_mass_vector(context.model);
         let e_cm = F::from_f64(context.settings.kinematics.e_cm);
         let mut representatives = Vec::new();
@@ -3383,15 +3463,21 @@ impl GraphTerm for CrossSectionGraphTerm {
         }
 
         let observable_sectors = self.observable_sectors.as_ref();
-        let mut sector_passes = BTreeMap::new();
+        let partition_observable = context
+            .settings
+            .subtraction
+            .observable_sectors
+            .partition_observable
+            .as_deref();
+        let mut sector_keys: BTreeMap<CutGroupId, Option<SectorPartitionKey>> = BTreeMap::new();
         for (cut_group_id, cut_group) in self.cut_group_data.cut_groups.iter_enumerated() {
             let max_occurrence = cut_group.related_esurface_group.max_occurence;
             let sector_families = observable_sectors.and_then(|sectors| {
                 sectors
                     .group_cut(cut_group_id)
-                    .map(|cut| sectors.family_orientations(cut, orientations))
+                    .map(|_| sectors.family_orientations(cut_group_id, orientations))
             });
-            let mut family_residues = Vec::new();
+            let mut family_pass_one = Vec::new();
             if !self.counterterm.cut_group_is_active(cut_group_id) {
                 let zero = Complex::new_re(momentum_sample.zero());
                 for _ in 1..=max_occurrence {
@@ -3434,14 +3520,40 @@ impl GraphTerm for CrossSectionGraphTerm {
             differential_result.generated_event_count += prepared_event.generated_event_count;
             differential_result.accepted_event_count += prepared_event.accepted_event_count;
             differential_result.event_processing_time += prepared_event.event_processing_time;
-            if let Some(sectors) = observable_sectors
-                && let Some(cut) = sectors.group_cut(cut_group_id)
+
+            let partition_key = if !prepared_event.selectors_pass {
+                None
+            } else if observable_sectors.is_some()
+                && let Some(name) = partition_observable
             {
-                // The selector decision of the cut's event is its observable O_i of Eq. (1).
-                sector_passes.insert(cut, prepared_event.selectors_pass);
+                let runtime = context.event_processing_runtime.as_deref().ok_or_else(|| {
+                    eyre!(
+                        "observable_sectors.partition_observable '{}' requires an active EventProcessingRuntime",
+                        name
+                    )
+                })?;
+                if !runtime.has_observable(name) {
+                    return Err(eyre!(
+                        "observable_sectors.partition_observable '{}' is not configured under [observables]",
+                        name
+                    ));
+                }
+                prepared_event
+                    .partition_key
+                    .map(SectorPartitionKey::Observable)
+            } else {
+                Some(SectorPartitionKey::Selected)
+            };
+
+            if let Some(sectors) = observable_sectors
+                && sectors.group_cut(cut_group_id).is_some()
+            {
+                // The selector or partition-observable decision of this cut group defines its
+                // membership in Eq. (1).
+                sector_keys.insert(cut_group_id, partition_key.clone());
             }
 
-            if !prepared_event.selectors_pass {
+            if partition_key.is_none() {
                 let zero = Complex::new_re(momentum_sample.zero());
                 for _ in 1..=max_occurrence {
                     cut_results[cut_group_id].push(zero.clone());
@@ -3525,7 +3637,9 @@ impl GraphTerm for CrossSectionGraphTerm {
 
                 let lu_params = LUParams { h_function, tstar };
 
-                if !context.settings.subtraction.disable_threshold_subtraction {
+                if !context.settings.subtraction.disable_threshold_subtraction
+                    || observable_sectors.is_some()
+                {
                     kinematic_point
                         .dualized_momentum_sample_cache
                         .push(rescaled_momenta.clone());
@@ -3572,11 +3686,11 @@ impl GraphTerm for CrossSectionGraphTerm {
                 let pass_two_evaluator =
                     &mut self.cut_group_data.pass_two_evaluators[num_esurfaces - 1];
                 let bare_contribution = if let Some(families) = &sector_families {
-                    // Each family's orientations carry their own sector weights, which are known
-                    // only once every cut's selector decision is; the residues are weighted
-                    // after this loop. Observable sectors admit simple LU poles only.
+                    // Each family's orientations carry their own Eq. (5) weights (which are
+                    // `HyperDual` jets in `t` for raised LU poles) known only once every cut
+                    // group is classified; defer pass two so the weights multiply pass one before
+                    // taking the residue derivatives.
                     drop(params);
-                    let mut total = Complex::new_re(momentum_sample.zero());
                     for (family, family_orientations) in families {
                         let params = T::get_parameters(
                             &mut self.param_builder,
@@ -3592,19 +3706,23 @@ impl GraphTerm for CrossSectionGraphTerm {
                             None,
                             Some(&lu_params),
                         );
-                        let residue = evaluate_lu_cut_residue(
-                            evaluator,
-                            pass_two_evaluator,
-                            params,
-                            *family_orientations,
-                            esurface_derivatives.clone(),
-                            context.settings,
-                            context.evaluation_metadata,
-                        )?;
-                        total += &residue;
-                        family_residues.push((*family, residue));
+                        let pass_one = evaluator
+                            .evaluate(
+                                params,
+                                *family_orientations,
+                                context.settings,
+                                context.evaluation_metadata,
+                            )?
+                            .pop()
+                            .ok_or_else(|| eyre!("Evaluator returned no cut result"))?;
+                        family_pass_one.push(DeferredFamilyPassOne {
+                            family: *family,
+                            order_index: num_esurfaces - 1,
+                            pass_one,
+                            esurface_derivatives: esurface_derivatives.clone(),
+                        });
                     }
-                    total
+                    Complex::new_re(momentum_sample.zero())
                 } else {
                     evaluate_lu_cut_residue(
                         evaluator,
@@ -3626,14 +3744,24 @@ impl GraphTerm for CrossSectionGraphTerm {
                 bare_cut_total,
                 threshold_counterterm_weights,
                 accepted_event,
-                family_residues,
+                partition_key,
+                family_pass_one,
+                max_occurrence,
             });
         }
 
-        // Observable sectors: weight each family's residue now that every selector decision,
-        // and hence the sector of every family, is known.
-        let sector_masks =
-            observable_sectors.map(|sectors| (sectors, sectors.sectors(&sector_passes)));
+        // Observable sectors: weight each family's pass-one jet and run pass two now that every
+        // cut group's partition cell, and hence the sector of every family, is known.
+        let mut sector_masks_by_key: BTreeMap<SectorPartitionKey, Vec<CutMask>> = BTreeMap::new();
+        if let Some(sectors) = observable_sectors {
+            for deferred in &deferred_cut_evaluations {
+                if let Some(key) = deferred.partition_key.as_ref() {
+                    sector_masks_by_key
+                        .entry(key.clone())
+                        .or_insert_with(|| sectors.sectors_for_key(&sector_keys, key));
+                }
+            }
+        }
         let sector_masses =
             observable_sectors.map(|_| self.graph.get_real_mass_vector(context.model));
         let sector_surfaces = sector_masses.as_ref().map(|masses| EsurfaceValues {
@@ -3641,17 +3769,27 @@ impl GraphTerm for CrossSectionGraphTerm {
             lmb: &self.graph.loop_momentum_basis,
             masses,
         });
-        if let (Some((sectors, masks)), Some(sector_surfaces)) = (&sector_masks, &sector_surfaces) {
+        if let (Some(sectors), Some(sector_surfaces)) = (observable_sectors, &sector_surfaces) {
             for deferred in &mut deferred_cut_evaluations {
-                let mut bare = Complex::new_re(momentum_sample.zero());
-                for (family, residue) in &deferred.family_residues {
-                    let weight =
-                        ResidueSector::new(sectors, *family, deferred.cut_group_id, masks[*family])
-                            .residue_weight(
-                                deferred.kinematic_point.representative_sample(),
-                                sector_surfaces,
-                            )?;
-                    if !weight.is_finite() {
+                let target_key = deferred
+                    .partition_key
+                    .as_ref()
+                    .expect("deferred cut evaluation always has an active partition key");
+                let masks = &sector_masks_by_key[target_key];
+                let mut bare_by_order =
+                    vec![Complex::new_re(momentum_sample.zero()); deferred.max_occurrence];
+                for entry in deferred.family_pass_one.drain(..) {
+                    let weight = ResidueSector::new(
+                        sectors,
+                        entry.family,
+                        deferred.cut_group_id,
+                        masks[entry.family],
+                    )
+                    .residue_weight(
+                        deferred.kinematic_point.sample_for_order(entry.order_index),
+                        sector_surfaces,
+                    )?;
+                    if !dual_or_not_is_finite(&weight) {
                         context
                             .evaluation_metadata
                             .record_threshold_counterterm_error(format!(
@@ -3662,14 +3800,59 @@ impl GraphTerm for CrossSectionGraphTerm {
                             Complex::new_re(F::from_f64(f64::NAN));
                         return Ok(differential_result);
                     }
-                    bare += residue * &Complex::new_re(weight);
+                    let weighted_pass_one = multiply_dual_or_not_complex(
+                        entry.pass_one,
+                        &dual_or_not_real_to_complex(&weight),
+                    );
+                    let residue = evaluate_lu_pass_two(
+                        &mut self.cut_group_data.pass_two_evaluators[entry.order_index],
+                        weighted_pass_one,
+                        entry.esurface_derivatives,
+                        context.evaluation_metadata,
+                    );
+                    bare_by_order[entry.order_index] += residue;
                 }
-                deferred.bare_cut_total = bare.clone();
-                cut_results[deferred.cut_group_id] = vec![bare];
+                let bare_total = bare_by_order
+                    .iter()
+                    .fold(Complex::new_re(momentum_sample.zero()), |total, value| {
+                        total + value
+                    });
+                deferred.bare_cut_total = bare_total;
+                cut_results[deferred.cut_group_id] = bare_by_order;
             }
         }
 
-        let shared_overlaps = if context.settings.subtraction.disable_threshold_subtraction {
+        let needs_any_thresholds = if context.settings.subtraction.disable_threshold_subtraction {
+            false
+        } else if let Some(sectors) = observable_sectors {
+            match context
+                .settings
+                .subtraction
+                .observable_sectors
+                .counterterm_sector
+            {
+                ObservableSectorLocalization::Sample => deferred_cut_evaluations.iter().any(|d| {
+                    let key = d
+                        .partition_key
+                        .as_ref()
+                        .expect("deferred cut evaluation always has an active partition key");
+                    let masks = &sector_masks_by_key[key];
+                    sectors
+                        .family_orientations(d.cut_group_id, orientations)
+                        .into_iter()
+                        .any(|(family, _)| {
+                            ResidueSector::new(sectors, family, d.cut_group_id, masks[family])
+                                .has_any_subtracted_threshold()
+                        })
+                }),
+                ObservableSectorLocalization::Counterterm => deferred_cut_evaluations
+                    .iter()
+                    .any(|d| sectors.cut_group_has_active_threshold(d.cut_group_id)),
+            }
+        } else {
+            true
+        };
+        let shared_overlaps = if !needs_any_thresholds {
             ti_vec![None; self.cut_group_data.cut_groups.len()]
         } else {
             let deferred_points = deferred_cut_evaluations
@@ -3700,124 +3883,130 @@ impl GraphTerm for CrossSectionGraphTerm {
             let record_threshold_decomposition = deferred.accepted_event.is_some()
                 && context.settings.general.store_additional_weights_in_event
                 && self.counterterm.metadata_registry.is_some();
-            let counterterm_evaluation =
-                if context.settings.subtraction.disable_threshold_subtraction {
-                    LUCountertermEvaluation {
-                        total: Complex::new_re(momentum_sample.zero()),
-                        components: record_threshold_decomposition.then(Vec::new),
-                    }
-                } else if let (Some((sectors, masks)), Some(sector_surfaces)) =
-                    (&sector_masks, &sector_surfaces)
+            let counterterm_evaluation = if !needs_any_thresholds {
+                LUCountertermEvaluation {
+                    total: Complex::new_re(momentum_sample.zero()),
+                    components: record_threshold_decomposition.then(Vec::new),
+                }
+            } else if let (Some(sectors), Some(sector_surfaces)) =
+                (observable_sectors, &sector_surfaces)
+            {
+                let target_key = deferred
+                    .partition_key
+                    .as_ref()
+                    .expect("deferred cut evaluation always has an active partition key");
+                let masks = &sector_masks_by_key[target_key];
+                let mut evaluation = LUCountertermEvaluation {
+                    total: Complex::new_re(momentum_sample.zero()),
+                    components: record_threshold_decomposition.then(Vec::new),
+                };
+                for (family, family_orientations) in
+                    sectors.family_orientations(cut_group_id, orientations)
                 {
-                    let cut = sectors
-                        .group_cut(cut_group_id)
-                        .expect("observable sectors cover every active cut group");
-                    let mut evaluation = LUCountertermEvaluation {
-                        total: Complex::new_re(momentum_sample.zero()),
-                        components: record_threshold_decomposition.then(Vec::new),
-                    };
-                    for (family, family_orientations) in
-                        sectors.family_orientations(cut, orientations)
+                    let mut sample_weights;
+                    let mut projected_weights;
+                    let weights: &mut dyn ThresholdCountertermWeights<T> = match context
+                        .settings
+                        .subtraction
+                        .observable_sectors
+                        .counterterm_sector
                     {
-                        let mut sample_weights;
-                        let mut projected_weights;
-                        let weights: &mut dyn ThresholdCountertermWeights<T> = match context
-                            .settings
-                            .subtraction
-                            .observable_sectors
-                            .counterterm_sector
-                        {
-                            ObservableSectorLocalization::Sample => {
-                                sample_weights = SampleSectorWeights {
-                                    residue: ResidueSector::new(
-                                        sectors,
-                                        family,
-                                        cut_group_id,
-                                        masks[family],
-                                    ),
-                                    surfaces: sector_surfaces,
-                                };
-                                &mut sample_weights
+                        ObservableSectorLocalization::Sample => {
+                            let residue =
+                                ResidueSector::new(sectors, family, cut_group_id, masks[family]);
+                            if !residue.has_any_subtracted_threshold() {
+                                continue;
                             }
-                            ObservableSectorLocalization::Counterterm => {
-                                let classifier = SectorClassifier {
-                                    events: CutEventBuilder {
-                                        graph: &self.graph,
-                                        multi_channeling_setup: &self.multi_channeling_setup,
-                                        covariant_cut_representatives: &self
-                                            .covariant_cut_representatives,
-                                        explicit_orientation_sum_only: self
-                                            .explicit_orientation_sum_only,
-                                        masses: CutEventMasses::Real(
-                                            self.real_mass_vec.as_ref().ok_or_else(|| {
-                                                eyre!("observable sectors require warm-up masses")
-                                            })?,
-                                        ),
-                                    },
-                                    cuts: &self.cuts,
-                                    cut_esurfaces: &self.cut_esurface,
-                                    family_cuts: sectors.family_cuts(family),
-                                    masses: sector_surfaces.masses,
-                                    e_cm: F::from_f64(context.settings.kinematics.e_cm),
-                                    model: context.model,
-                                    channel_id: context.sampling_channel,
-                                    rotation: context.rotation,
-                                };
-                                let event_runtime = &mut context.event_processing_runtime;
-                                projected_weights = ProjectedSectorWeights {
-                                    runtime: sectors,
-                                    family,
-                                    cut_group: cut_group_id,
-                                    surfaces: sector_surfaces,
-                                    classify: move |star: &MomentumSample<T>| {
-                                        classifier.classify(star, event_runtime.as_deref_mut())
-                                    },
-                                };
-                                &mut projected_weights
-                            }
-                        };
-                        let family_evaluation = self.counterterm.evaluate(
-                            &deferred.kinematic_point,
-                            cut_group_id,
-                            &self.lmbs,
-                            &self.graph,
-                            sector_surfaces.masses,
-                            context.rotation,
-                            context.settings,
-                            context.representation,
-                            &mut self.param_builder,
-                            family_orientations,
-                            context.evaluation_metadata,
-                            record_threshold_decomposition,
-                            shared_overlaps[cut_group_id].as_ref(),
-                            Some(weights),
-                        )?;
-                        evaluation.total += family_evaluation.total;
-                        if let (Some(components), Some(family_components)) =
-                            (evaluation.components.as_mut(), family_evaluation.components)
-                        {
-                            components.extend(family_components);
+                            sample_weights = SampleSectorWeights {
+                                residue,
+                                surfaces: sector_surfaces,
+                            };
+                            &mut sample_weights
                         }
-                    }
-                    evaluation
-                } else {
-                    self.counterterm.evaluate(
+                        ObservableSectorLocalization::Counterterm => {
+                            if !sectors.cut_group_has_active_threshold(cut_group_id) {
+                                continue;
+                            }
+                            let classifier = SectorClassifier {
+                                events: CutEventBuilder {
+                                    graph: &self.graph,
+                                    multi_channeling_setup: &self.multi_channeling_setup,
+                                    covariant_cut_representatives: &self
+                                        .covariant_cut_representatives,
+                                    explicit_orientation_sum_only: self
+                                        .explicit_orientation_sum_only,
+                                    masses: CutEventMasses::Real(
+                                        self.real_mass_vec.as_ref().ok_or_else(|| {
+                                            eyre!("observable sectors require warm-up masses")
+                                        })?,
+                                    ),
+                                },
+                                cuts: &self.cuts,
+                                cut_esurfaces: &self.cut_esurface,
+                                family_cuts: sectors.family_cuts(family),
+                                masses: sector_surfaces.masses,
+                                e_cm: F::from_f64(context.settings.kinematics.e_cm),
+                                model: context.model,
+                                channel_id: context.sampling_channel,
+                                rotation: context.rotation,
+                                partition_observable,
+                                target_key,
+                            };
+                            let event_runtime = &mut context.event_processing_runtime;
+                            projected_weights = ProjectedSectorWeights {
+                                runtime: sectors,
+                                family,
+                                cut_group: cut_group_id,
+                                surfaces: sector_surfaces,
+                                classify: move |star: &MomentumSample<T>| {
+                                    classifier.classify(star, event_runtime.as_deref_mut())
+                                },
+                            };
+                            &mut projected_weights
+                        }
+                    };
+                    let family_evaluation = self.counterterm.evaluate(
                         &deferred.kinematic_point,
                         cut_group_id,
                         &self.lmbs,
                         &self.graph,
-                        &self.graph.get_real_mass_vector(context.model),
+                        sector_surfaces.masses,
                         context.rotation,
                         context.settings,
                         context.representation,
                         &mut self.param_builder,
-                        orientations,
+                        family_orientations,
                         context.evaluation_metadata,
                         record_threshold_decomposition,
                         shared_overlaps[cut_group_id].as_ref(),
-                        None,
-                    )?
-                };
+                        Some(weights),
+                    )?;
+                    evaluation.total += family_evaluation.total;
+                    if let (Some(components), Some(family_components)) =
+                        (evaluation.components.as_mut(), family_evaluation.components)
+                    {
+                        components.extend(family_components);
+                    }
+                }
+                evaluation
+            } else {
+                self.counterterm.evaluate(
+                    &deferred.kinematic_point,
+                    cut_group_id,
+                    &self.lmbs,
+                    &self.graph,
+                    &self.graph.get_real_mass_vector(context.model),
+                    context.rotation,
+                    context.settings,
+                    context.representation,
+                    &mut self.param_builder,
+                    orientations,
+                    context.evaluation_metadata,
+                    record_threshold_decomposition,
+                    shared_overlaps[cut_group_id].as_ref(),
+                    None,
+                )?
+            };
             let threshold_decomposition = counterterm_evaluation.components.map(|components| {
                 let mut decomposition = GenericThresholdCountertermEventInfo {
                     original: Complex::new_re(momentum_sample.zero()),

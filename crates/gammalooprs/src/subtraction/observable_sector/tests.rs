@@ -864,3 +864,92 @@ fn cross_section_cuts_form_the_same_family() {
     );
     assert!(CutFamily::from_cross_section_cuts(&cross_section, [CutId(3)]).is_err());
 }
+
+#[test]
+fn poset_cut_family_handles_crossing_cuts_and_comparable_subsets() {
+    let graph = import(DOUBLE_TRIANGLE);
+    let upper = family(&graph, &[&[2, 5], &[3, 5, 6], &[3, 4]]);
+    let lower = family(&graph, &[&[2, 5], &[2, 4, 6], &[3, 4]]);
+    let mut universe = graph.full_filter();
+    universe.sub(Hedge(0));
+    universe.sub(Hedge(1));
+
+    let diamond_lefts = [
+        upper.initial_state_side(FamilyCutId(0)).clone(),
+        upper.initial_state_side(FamilyCutId(1)).clone(),
+        lower.initial_state_side(FamilyCutId(1)).clone(),
+        upper.initial_state_side(FamilyCutId(2)).clone(),
+    ];
+    let diamond_rights = diamond_lefts
+        .iter()
+        .map(|left| universe.subtract(left))
+        .collect::<Vec<_>>();
+    let diamond_sides = diamond_lefts
+        .iter()
+        .zip(&diamond_rights)
+        .map(|(left, right)| CutSides { left, right })
+        .collect::<Vec<_>>();
+
+    // Strict chain construction rejects crossing cuts, while poset construction accepts them.
+    assert!(matches!(
+        CutFamily::try_new(&graph.underlying, diamond_sides.iter().copied()),
+        Err(CutFamilyError::NotCrossFree { .. })
+    ));
+    let poset = CutFamily::try_new_poset(&graph.underlying, diamond_sides.iter().copied()).unwrap();
+    assert_eq!(poset.len(), 4);
+
+    // Duplicate cuts are still rejected even in poset mode.
+    assert!(matches!(
+        CutFamily::try_new_poset(&graph.underlying, [diamond_sides[0], diamond_sides[0]],),
+        Err(CutFamilyError::NotCrossFree {
+            first: 0,
+            second: 1
+        })
+    ));
+
+    let c0 = FamilyCutId(0);
+    let c1 = FamilyCutId(1);
+    let c2 = FamilyCutId(2);
+    let c3 = FamilyCutId(3);
+    assert!(poset.precedes(c0, c1));
+    assert!(poset.precedes(c0, c2));
+    assert!(poset.precedes(c0, c3));
+    assert!(poset.precedes(c1, c3));
+    assert!(poset.precedes(c2, c3));
+    assert!(!poset.precedes(c1, c2));
+    assert!(!poset.precedes(c2, c1));
+    assert!(!poset.are_comparable(c1, c2));
+
+    assert_eq!(
+        poset.comparable_subset(poset.all_cuts(), c1),
+        cuts(&[0, 1, 3])
+    );
+    assert_eq!(
+        poset.comparable_subset(poset.all_cuts(), c2),
+        cuts(&[0, 2, 3])
+    );
+
+    let connectivity = poset.ir_connectivity(&graph.underlying);
+    assert_eq!(connectivity.neighbours(c0), cuts(&[1, 2]));
+    assert_eq!(connectivity.neighbours(c1), cuts(&[0, 3]));
+    assert_eq!(connectivity.neighbours(c2), cuts(&[0, 3]));
+    assert_eq!(connectivity.neighbours(c3), cuts(&[1, 2]));
+
+    // When `component.cuts = {c0, c1}` contains `c1` which crosses threshold `c2`,
+    // restricting only to cuts comparable with `c0` keeps `c1` and destroys `c2`'s loop,
+    // whereas intersecting with cuts comparable to `c2` yields `{c0}` and preserves it.
+    let comp_cuts = cuts(&[0, 1]);
+    let pos_only = poset.comparable_subset(comp_cuts, c0);
+    assert_eq!(pos_only, cuts(&[0, 1]));
+    assert_eq!(
+        poset
+            .reduced_graph(&graph.underlying, pos_only)
+            .loop_count(),
+        0
+    );
+    let pos_and_thresh = poset.comparable_subset(pos_only, c2);
+    assert_eq!(pos_and_thresh, cuts(&[0]));
+    let reduced = poset.reduced_graph(&graph.underlying, pos_and_thresh);
+    assert_eq!(reduced.loop_count(), 1);
+    assert!(poset.crosses(c2, &reduced));
+}

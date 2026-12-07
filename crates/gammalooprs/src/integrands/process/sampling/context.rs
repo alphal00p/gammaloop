@@ -549,6 +549,7 @@ mod tests {
                     physical_overlaps: None,
                     sample,
                     integrand_prefactor: source_one,
+                    antithetic_image: false,
                 }],
             )],
         };

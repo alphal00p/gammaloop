@@ -64,7 +64,8 @@ use crate::{
     },
     subtraction::{
         RstarTDependenceEvaluator, RstarTDependenceInput, evaluate_integrated_ct_normalisation,
-        evaluate_integrated_ct_normalisation_dual, evaluate_local_ct_envelopes,
+        evaluate_integrated_ct_normalisation_dual, evaluate_local_ct_envelope_jets,
+        evaluate_local_ct_envelope_jets_dual, evaluate_local_ct_envelopes,
         evaluate_local_ct_envelopes_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
@@ -97,7 +98,7 @@ fn negate_dual_or_not_complex<T: FloatLike>(
     }
 }
 
-fn multiply_dual_or_not_complex<T: FloatLike>(
+pub(crate) fn multiply_dual_or_not_complex<T: FloatLike>(
     lhs: DualOrNot<Complex<F<T>>>,
     rhs: &DualOrNot<Complex<F<T>>>,
 ) -> DualOrNot<Complex<F<T>>> {
@@ -562,6 +563,45 @@ fn extend_extracted_eta_params<T: FloatLike>(
     }
 }
 
+fn extend_threshold_side_scalar_params<T: FloatLike>(
+    helper_params: &mut Vec<Complex<F<T>>>,
+    threshold_params: &ThresholdParams<T>,
+    t_variable: Option<usize>,
+    threshold_order: usize,
+) {
+    extend_plain_helper_real_params(helper_params, &threshold_params.radius, t_variable);
+    extend_plain_helper_real_params(helper_params, &threshold_params.radius_star, t_variable);
+    extend_plain_helper_real_params(helper_params, &threshold_params.uv_damp_plus, t_variable);
+    assert!(
+        threshold_params.uv_damp_plus_derivatives.len() >= threshold_order.saturating_sub(1),
+        "threshold order {threshold_order} requires {} plus-envelope derivatives, got {}",
+        threshold_order.saturating_sub(1),
+        threshold_params.uv_damp_plus_derivatives.len(),
+    );
+    for derivative in threshold_params
+        .uv_damp_plus_derivatives
+        .iter()
+        .take(threshold_order.saturating_sub(1))
+    {
+        extend_plain_helper_real_params(helper_params, derivative, t_variable);
+    }
+    extend_plain_helper_real_params(helper_params, &threshold_params.uv_damp_minus, t_variable);
+    assert!(
+        threshold_params.uv_damp_minus_derivatives.len() >= threshold_order.saturating_sub(1),
+        "threshold order {threshold_order} requires {} minus-envelope derivatives, got {}",
+        threshold_order.saturating_sub(1),
+        threshold_params.uv_damp_minus_derivatives.len(),
+    );
+    for derivative in threshold_params
+        .uv_damp_minus_derivatives
+        .iter()
+        .take(threshold_order.saturating_sub(1))
+    {
+        extend_plain_helper_real_params(helper_params, derivative, t_variable);
+    }
+    extend_plain_helper_real_params(helper_params, &threshold_params.h_function, t_variable);
+}
+
 fn evaluate_threshold_helper_single<
     T: FloatLike + crate::integrands::process::evaluators::GenericEvaluatorFloat,
 >(
@@ -577,6 +617,10 @@ fn evaluate_threshold_helper_single<
     } = context;
     let variable_indices = variable_indices_from_cut_cff_index(cut_cff_index);
     let t_variable = variable_indices.lu_cut;
+    let threshold_order = cut_cff_index
+        .left_threshold_order
+        .or(cut_cff_index.right_threshold_order)
+        .unwrap_or(1);
     let mut helper_params = Vec::new();
     extend_extracted_f_params(&mut helper_params, threshold_result, t_variable);
     extend_extracted_eta_params(
@@ -587,23 +631,12 @@ fn evaluate_threshold_helper_single<
             .left_threshold
             .or(variable_indices.right_threshold),
     );
-    extend_plain_helper_real_params(&mut helper_params, &threshold_params.radius, t_variable);
-    extend_plain_helper_real_params(
+    extend_threshold_side_scalar_params(
         &mut helper_params,
-        &threshold_params.radius_star,
+        threshold_params,
         t_variable,
+        threshold_order,
     );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &threshold_params.uv_damp_plus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &threshold_params.uv_damp_minus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(&mut helper_params, &threshold_params.h_function, t_variable);
 
     debug!(
         "LU threshold helper input (single): cut_cff_index={:?}, t_variable={:?}, param_count={}",
@@ -693,56 +726,19 @@ fn evaluate_threshold_helper_iterated<
         variable_indices.right_threshold,
     );
 
-    extend_plain_helper_real_params(
+    let left_order = cut_cff_index.left_threshold_order.unwrap_or(1);
+    let right_order = cut_cff_index.right_threshold_order.unwrap_or(1);
+    extend_threshold_side_scalar_params(
         &mut helper_params,
-        &left_threshold_params.radius,
+        left_threshold_params,
         t_variable,
+        left_order,
     );
-    extend_plain_helper_real_params(
+    extend_threshold_side_scalar_params(
         &mut helper_params,
-        &left_threshold_params.radius_star,
+        right_threshold_params,
         t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &left_threshold_params.uv_damp_plus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &left_threshold_params.uv_damp_minus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &left_threshold_params.h_function,
-        t_variable,
-    );
-
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.radius,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.radius_star,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.uv_damp_plus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.uv_damp_minus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.h_function,
-        t_variable,
+        right_order,
     );
 
     debug!(
@@ -808,7 +804,7 @@ fn real_dual_to_complex<T: FloatLike>(dual: HyperDual<F<T>>) -> HyperDual<Comple
     HyperDual::from_values(shape, values)
 }
 
-fn dualize_external_momenta<T: FloatLike>(
+pub(crate) fn dualize_external_momenta<T: FloatLike>(
     shape: &HyperDual<F<T>>,
     external_moms: &ExternalFourMomenta<F<T>>,
 ) -> ExternalFourMomenta<HyperDual<F<T>>> {
@@ -1415,75 +1411,128 @@ impl<T: FloatLike> LUCountertermEvaluation<T> {
     }
 }
 
-/// Runtime weights of individual single-threshold counterterms of one LU residue.
+/// Runtime weights of individual single- and iterated-threshold counterterms of one LU residue.
 ///
 /// Observable-sectored subtraction selects and weights each counterterm from the sector of the
 /// point; the weight multiplies the residue at the counterterm's projected point, so its local
-/// and integrated pieces carry the same factor.
+/// and integrated pieces (including all four `LL`/`LI`/`IL`/`II` pieces of an iterated pair)
+/// carry the same factor.
 pub(crate) trait ThresholdCountertermWeights<T: FloatLike> {
     /// Whether the counterterm of runtime threshold `threshold` on `side` can contribute at all;
     /// a counterterm that cannot is skipped without solving for its projected point weight.
     fn is_subtracted(&self, side: ThresholdCountertermSide, threshold: usize) -> bool;
 
     /// The weight of the counterterm of runtime threshold `threshold` on `side` at its projected
-    /// point `star`, given in the graph's loop-momentum basis. Zero skips the counterterm and
-    /// NaN marks an anticipated numerical failure of the point.
+    /// point `star` (purely 1D in the LU cut variable `t` when `lu_order >= 1`), given in the
+    /// graph's loop-momentum basis. Zero skips the counterterm and NaN marks an anticipated
+    /// numerical failure of the point.
     fn weight(
         &mut self,
         side: ThresholdCountertermSide,
         threshold: usize,
         star: &MomentumSample<T>,
-    ) -> Result<F<T>>;
+    ) -> Result<DualOrNot<F<T>>>;
+
+    /// Whether the iterated counterterm of `(left_threshold, right_threshold)` can contribute at
+    /// all; a pair that cannot is skipped without merging or evaluating its counterterm.
+    fn is_iterated_subtracted(&self, left_threshold: usize, right_threshold: usize) -> bool;
+
+    /// The weight of the iterated counterterm `(left_threshold, right_threshold)` at its merged
+    /// projected point `star` (purely 1D in the LU cut variable `t` when `lu_order >= 1`), given
+    /// in the graph's loop-momentum basis. Zero skips the counterterm and NaN marks an
+    /// anticipated numerical failure of the point.
+    fn iterated_weight(
+        &mut self,
+        left_threshold: usize,
+        right_threshold: usize,
+        star: &MomentumSample<T>,
+    ) -> Result<DualOrNot<F<T>>>;
 }
 
-/// How one single-threshold counterterm is weighted at runtime.
-enum SingleThresholdWeight<T: FloatLike> {
+/// How one single- or iterated-threshold counterterm is weighted at runtime.
+enum SectorCountertermWeight<T: FloatLike> {
     /// No runtime weights are active.
     Unweighted,
-    /// The weight vanishes, so the counterterm is not evaluated.
+    /// The weight vanishes identically, so the counterterm is not evaluated.
     Skipped,
-    /// The weight is finite and non-zero.
-    Weighted(F<T>),
-    /// The weight is not a number: the point is numerically unusable.
+    /// The weight is finite and non-zero (scalar for simple LU poles, 1D `HyperDual` in `t` for
+    /// raised LU poles).
+    Weighted(DualOrNot<F<T>>),
+    /// The weight has a non-finite component: the point is numerically unusable.
     NotANumber,
 }
 
-impl<T: FloatLike> SingleThresholdWeight<T> {
-    fn evaluate(
+pub(crate) fn dual_or_not_real_to_complex<T: FloatLike>(
+    value: &DualOrNot<F<T>>,
+) -> DualOrNot<Complex<F<T>>> {
+    match value {
+        DualOrNot::NonDual(scalar) => DualOrNot::NonDual(Complex::new_re(scalar.clone())),
+        DualOrNot::Dual(dual) => DualOrNot::Dual(real_dual_to_complex(dual.clone())),
+    }
+}
+
+impl<T: FloatLike> SectorCountertermWeight<T> {
+    fn from_value(weight: DualOrNot<F<T>>) -> Self {
+        match &weight {
+            DualOrNot::NonDual(scalar) => {
+                if scalar.is_zero() {
+                    Self::Skipped
+                } else if scalar.is_nan() || scalar.is_infinite() {
+                    Self::NotANumber
+                } else {
+                    Self::Weighted(weight)
+                }
+            }
+            DualOrNot::Dual(dual) => {
+                if dual
+                    .values
+                    .iter()
+                    .any(|component| component.is_nan() || component.is_infinite())
+                {
+                    Self::NotANumber
+                } else if dual.values.iter().all(|component| component.is_zero()) {
+                    Self::Skipped
+                } else {
+                    Self::Weighted(weight)
+                }
+            }
+        }
+    }
+
+    fn evaluate_single(
         weights: Option<&mut (dyn ThresholdCountertermWeights<T> + '_)>,
         side: ThresholdCountertermSide,
         threshold: usize,
-        cut_cff_index: &CutCFFIndex,
         star: &MomentumSample<T>,
     ) -> Result<Self> {
         let Some(weights) = weights else {
             return Ok(Self::Unweighted);
         };
-        let threshold_order = cut_cff_index
-            .left_threshold_order
-            .or(cut_cff_index.right_threshold_order);
-        if cut_cff_index.lu_cut_order != Some(1) || threshold_order != Some(1) {
-            return Err(eyre!(
-                "observable-sector weights support simple poles only, not {cut_cff_index:?}; \
-                 the derivatives of the Eq. (5) factors of raised poles are not implemented"
-            ));
-        }
-        let weight = weights.weight(side, threshold, star)?;
-        Ok(if weight.is_zero() {
-            Self::Skipped
-        } else if weight.is_nan() || weight.is_infinite() {
-            Self::NotANumber
-        } else {
-            Self::Weighted(weight)
-        })
+        Ok(Self::from_value(weights.weight(side, threshold, star)?))
+    }
+
+    fn evaluate_iterated(
+        weights: Option<&mut (dyn ThresholdCountertermWeights<T> + '_)>,
+        left_threshold: usize,
+        right_threshold: usize,
+        star: &MomentumSample<T>,
+    ) -> Result<Self> {
+        let Some(weights) = weights else {
+            return Ok(Self::Unweighted);
+        };
+        Ok(Self::from_value(weights.iterated_weight(
+            left_threshold,
+            right_threshold,
+            star,
+        )?))
     }
 
     fn apply(&self, result: DualOrNot<Complex<F<T>>>) -> DualOrNot<Complex<F<T>>> {
         match self {
-            Self::Weighted(weight) => multiply_dual_or_not_complex(
-                result,
-                &DualOrNot::NonDual(Complex::new_re(weight.clone())),
-            ),
+            Self::Weighted(weight) => {
+                let weight_complex = dual_or_not_real_to_complex(weight);
+                multiply_dual_or_not_complex(result, &weight_complex)
+            }
             Self::Unweighted | Self::Skipped | Self::NotANumber => result,
         }
     }
@@ -1850,6 +1899,16 @@ impl LUCounterTerm {
                     if !active[local_id] {
                         continue;
                     }
+                    let variant_id = variant_ids.map(|ids| ids[local_id]);
+                    if !settings.subtraction.observable_sectors.enabled
+                        && variant_id.is_some_and(|id| {
+                            self.metadata_registry.as_ref().is_some_and(|registry| {
+                                registry.is_observable_sector_only_variant(id)
+                            })
+                        })
+                    {
+                        continue;
+                    }
                     let subspace = subspaces.map_or(legacy, |data| &data[local_id]);
                     let native = cut_sample
                         .lmb_transform(&graph.loop_momentum_basis, subspace.get_lmb(all_lmbs));
@@ -1868,7 +1927,6 @@ impl LUCounterTerm {
                     {
                         continue;
                     }
-                    let variant_id = variant_ids.map(|ids| ids[local_id]);
                     let group_id = variant_id.and_then(|id| {
                         self.metadata_registry
                             .as_ref()
@@ -2214,6 +2272,49 @@ impl LUCounterTerm {
                     .collect_vec()
             })
             .collect_vec();
+        let is_static_observable_sector_only =
+            |side: ThresholdCountertermSide, threshold: usize| -> bool {
+                let (Some(registry), Some(subspaces)) =
+                    (self.metadata_registry.as_ref(), variant_subspaces)
+                else {
+                    return false;
+                };
+                let variant_id = match side {
+                    ThresholdCountertermSide::Left => {
+                        subspaces.left_variant_ids[LeftThresholdId::from(threshold)]
+                    }
+                    ThresholdCountertermSide::Right => {
+                        subspaces.right_variant_ids[RightThresholdId::from(threshold)]
+                    }
+                    ThresholdCountertermSide::Amplitude => return false,
+                };
+                registry.is_observable_sector_only_variant(variant_id)
+            };
+        let left_threshold_needed =
+            |left_id: usize, weights: Option<&dyn ThresholdCountertermWeights<T>>| -> bool {
+                if let Some(weights) = weights {
+                    weights.is_subtracted(ThresholdCountertermSide::Left, left_id)
+                        || right_overlap
+                            .existing_esurfaces
+                            .iter()
+                            .any(|right| weights.is_iterated_subtracted(left_id, right.0))
+                } else {
+                    !is_static_observable_sector_only(ThresholdCountertermSide::Left, left_id)
+                }
+            };
+        let right_threshold_needed =
+            |right_id: usize, weights: Option<&dyn ThresholdCountertermWeights<T>>| -> bool {
+                if let Some(weights) = weights {
+                    weights.is_subtracted(ThresholdCountertermSide::Right, right_id)
+                        || left_overlap
+                            .existing_esurfaces
+                            .iter()
+                            .any(|left| weights.is_iterated_subtracted(left.0, right_id))
+                } else {
+                    !is_static_observable_sector_only(ThresholdCountertermSide::Right, right_id)
+                }
+            };
+
         let mut left_overlap_solutions = Vec::with_capacity(left_overlap.overlap_groups.len());
         for (overlap_group_index, (group, builders)) in left_overlap
             .overlap_groups
@@ -2224,6 +2325,9 @@ impl LUCounterTerm {
             let mut solutions = Vec::with_capacity(builders.len());
             for (&id, builder) in group.existing_esurfaces.iter().zip(builders) {
                 let esurface_id = left_overlap.existing_esurfaces[id];
+                if !left_threshold_needed(esurface_id.0, threshold_weights.as_deref()) {
+                    continue;
+                }
                 let identity = Self::radial_root_identity(
                     &graph.name,
                     cut_group_id,
@@ -2288,6 +2392,9 @@ impl LUCounterTerm {
             let mut solutions = Vec::with_capacity(builders.len());
             for (&id, builder) in group.existing_esurfaces.iter().zip(builders) {
                 let esurface_id = right_overlap.existing_esurfaces[id];
+                if !right_threshold_needed(esurface_id.0, threshold_weights.as_deref()) {
+                    continue;
+                }
                 let identity = Self::radial_root_identity(
                     &graph.name,
                     cut_group_id,
@@ -2386,26 +2493,25 @@ impl LUCounterTerm {
                             left_threshold_params.radius_star,
                         );
                         let inverse_transformed_sample = sample.get_inverse_transformed_sample();
-                        let sector_weight = SingleThresholdWeight::evaluate(
+                        let sector_weight = match SectorCountertermWeight::evaluate_single(
                             threshold_weights.as_deref_mut(),
                             ThresholdCountertermSide::Left,
                             left_threshold_id.0,
-                            &cut_cff_index,
                             &inverse_transformed_sample,
-                        )?;
-                        match sector_weight {
-                            SingleThresholdWeight::Skipped => continue,
-                            SingleThresholdWeight::NotANumber => {
+                        )? {
+                            SectorCountertermWeight::Skipped => continue,
+                            SectorCountertermWeight::NotANumber => {
                                 evaluation_meta_data.record_threshold_counterterm_error(format!(
                                     "LU graph '{}' cut group {} left threshold {} has a non-finite observable-sector weight",
-                                    graph.name, cut_group_id.0, left_threshold_id.0));
+                                    graph.name, cut_group_id.0, left_threshold_id.0
+                                ));
                                 return Ok(LUCountertermEvaluation::not_a_number(
                                     record_components,
                                 ));
                             }
-                            SingleThresholdWeight::Unweighted
-                            | SingleThresholdWeight::Weighted(_) => {}
-                        }
+                            weight @ (SectorCountertermWeight::Unweighted
+                            | SectorCountertermWeight::Weighted(_)) => weight,
+                        };
                         let detailed_variant_id = detailed_variant_ids
                             .as_ref()
                             .map(|(left, _)| left[left_threshold_id.0]);
@@ -2544,13 +2650,14 @@ impl LUCounterTerm {
                             .pop()
                             .unwrap();
 
-                        // E-surface channel weights are part of the residue and
-                        // retain radial derivatives. Opaque user multipliers are
-                        // applied to the completed helper pieces below.
-                        let result_of_this_ct = sector_weight.apply(multiply_dual_or_not_complex(
+                        // Both E-surface channel weights and observable-sector Eq. (5) weights
+                        // are part of the residue and retain all `t` and radial `r` derivatives
+                        // needed for raised LU cuts and raised thresholds.
+                        let result_of_this_ct = multiply_dual_or_not_complex(
                             result_of_this_ct,
                             &sample.value_of_multi_channeling_factor,
-                        ));
+                        );
+                        let result_of_this_ct = sector_weight.apply(result_of_this_ct);
 
                         debug!(
                             "result of left threshold evaluator {:?}: {}",
@@ -2686,26 +2793,25 @@ impl LUCounterTerm {
                             right_threshold_params.radius_star,
                         );
                         let inverse_transformed_sample = sample.get_inverse_transformed_sample();
-                        let sector_weight = SingleThresholdWeight::evaluate(
+                        let sector_weight = match SectorCountertermWeight::evaluate_single(
                             threshold_weights.as_deref_mut(),
                             ThresholdCountertermSide::Right,
                             right_threshold_id.0,
-                            &cut_cff_index,
                             &inverse_transformed_sample,
-                        )?;
-                        match sector_weight {
-                            SingleThresholdWeight::Skipped => continue,
-                            SingleThresholdWeight::NotANumber => {
+                        )? {
+                            SectorCountertermWeight::Skipped => continue,
+                            SectorCountertermWeight::NotANumber => {
                                 evaluation_meta_data.record_threshold_counterterm_error(format!(
                                     "LU graph '{}' cut group {} right threshold {} has a non-finite observable-sector weight",
-                                    graph.name, cut_group_id.0, right_threshold_id.0));
+                                    graph.name, cut_group_id.0, right_threshold_id.0
+                                ));
                                 return Ok(LUCountertermEvaluation::not_a_number(
                                     record_components,
                                 ));
                             }
-                            SingleThresholdWeight::Unweighted
-                            | SingleThresholdWeight::Weighted(_) => {}
-                        }
+                            weight @ (SectorCountertermWeight::Unweighted
+                            | SectorCountertermWeight::Weighted(_)) => weight,
+                        };
                         let detailed_variant_id = detailed_variant_ids
                             .as_ref()
                             .map(|(_, right)| right[right_threshold_id.0]);
@@ -2844,13 +2950,14 @@ impl LUCounterTerm {
                             .pop()
                             .unwrap();
 
-                        // E-surface channel weights are part of the residue and
-                        // retain radial derivatives. Opaque user multipliers are
-                        // applied to the completed helper pieces below.
-                        let result_of_this_ct = sector_weight.apply(multiply_dual_or_not_complex(
+                        // Both E-surface channel weights and observable-sector Eq. (5) weights
+                        // are part of the residue and retain all `t` and radial `r` derivatives
+                        // needed for raised LU cuts and raised thresholds.
+                        let result_of_this_ct = multiply_dual_or_not_complex(
                             result_of_this_ct,
                             &sample.value_of_multi_channeling_factor,
-                        ));
+                        );
+                        let result_of_this_ct = sector_weight.apply(result_of_this_ct);
 
                         debug!(
                             "result of right threshold evaluator {:?}: {}",
@@ -2961,6 +3068,13 @@ impl LUCounterTerm {
                             );
                             self.ensure_active_iterated_threshold(cut_group_id, iterated_index)?;
 
+                            if threshold_weights.as_deref().is_some_and(|weights| {
+                                !weights
+                                    .is_iterated_subtracted(iterated_index.0.0, iterated_index.1.0)
+                            }) {
+                                continue;
+                            }
+
                             let matching_cut_indices = self.evaluators[cut_group_id].integrands
                                 [&representation]
                                 .iterated_evaluator[iterated_index]
@@ -2972,16 +3086,6 @@ impl LUCounterTerm {
                                 .collect_vec();
 
                             for cut_cff_index in matching_cut_indices {
-                                if threshold_weights.is_some() {
-                                    return Err(eyre!(
-                                        "graph '{}' cut group {} reached iterated threshold {:?} \
-                                         with observable-sector weights, which do not cover \
-                                         iterated counterterms",
-                                        graph.name,
-                                        cut_group_id.0,
-                                        iterated_index,
-                                    ));
-                                }
                                 let variable_indices =
                                     variable_indices_from_cut_cff_index(&cut_cff_index);
                                 let lu_cut_params =
@@ -3017,6 +3121,28 @@ impl LUCounterTerm {
                                         &sample_right,
                                         &cut_cff_index,
                                     );
+                                let sector_weight =
+                                    match SectorCountertermWeight::evaluate_iterated(
+                                        threshold_weights.as_deref_mut(),
+                                        iterated_index.0.0,
+                                        iterated_index.1.0,
+                                        &inverse_transformed_momentum_sample,
+                                    )? {
+                                        SectorCountertermWeight::Skipped => continue,
+                                        SectorCountertermWeight::NotANumber => {
+                                            evaluation_meta_data.record_threshold_counterterm_error(
+                                            format!(
+                                                "LU graph '{}' cut group {} iterated threshold {:?} has a non-finite observable-sector weight",
+                                                graph.name, cut_group_id.0, iterated_index
+                                            ),
+                                        );
+                                            return Ok(LUCountertermEvaluation::not_a_number(
+                                                record_components,
+                                            ));
+                                        }
+                                        weight @ (SectorCountertermWeight::Unweighted
+                                        | SectorCountertermWeight::Weighted(_)) => weight,
+                                    };
                                 let detailed_pair_variant_ids =
                                     detailed_variant_ids.as_ref().map(|(left, right)| {
                                         (left[iterated_index.0.0], right[iterated_index.1.0])
@@ -3279,6 +3405,7 @@ impl LUCounterTerm {
                                     result_of_this_ct,
                                     &multi_channeling_factor,
                                 );
+                                let result_of_this_ct = sector_weight.apply(result_of_this_ct);
                                 let helper_evaluation = evaluate_threshold_helper_iterated(
                                     ThresholdHelperEvaluationContext {
                                         helper: self.evaluators[cut_group_id]
@@ -4205,6 +4332,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 esurface_derivative: DualOrNot::NonDual(esurface_derivative.clone()),
                 uv_damp_plus: DualOrNot::NonDual(uv_damp_plus),
                 uv_damp_minus: DualOrNot::NonDual(uv_damp_minus),
+                uv_damp_plus_derivatives: Vec::new(),
+                uv_damp_minus_derivatives: Vec::new(),
                 h_function: DualOrNot::NonDual(evaluate_integrated_ct_normalisation(
                     &radius,
                     &radius_star,
@@ -4272,6 +4401,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             esurface_derivative: DualOrNot::Dual(geometry.esurface_derivative.clone()),
             uv_damp_plus: DualOrNot::Dual(uv_damp_plus),
             uv_damp_minus: DualOrNot::Dual(uv_damp_minus),
+            uv_damp_plus_derivatives: Vec::new(),
+            uv_damp_minus_derivatives: Vec::new(),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
                 &geometry.radius_star,
@@ -4328,19 +4459,79 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .overlap_builder
             .counterterm_builder
             .e_cm;
+        let local_ct_settings = &self
+            .esurface_ct_builder
+            .overlap_builder
+            .counterterm_builder
+            .settings
+            .subtraction
+            .local_ct_settings;
+        let soft_scale = self.soft_pinch_scale();
         let (uv_damp_plus, uv_damp_minus) = evaluate_local_ct_envelopes_dual(
             &geometry.radius,
             &geometry.radius_star,
             e_cm,
-            &self
-                .esurface_ct_builder
-                .overlap_builder
-                .counterterm_builder
-                .settings
-                .subtraction
-                .local_ct_settings,
-            self.soft_pinch_scale().as_ref(),
+            local_ct_settings,
+            soft_scale.as_ref(),
         );
+
+        let variable_indices = variable_indices_from_cut_cff_index(cut_cff_index);
+        let max_envelope_deriv = threshold_variable
+            .and_then(|var| {
+                if variable_indices.left_threshold == Some(var) {
+                    cut_cff_index.left_threshold_order
+                } else if variable_indices.right_threshold == Some(var) {
+                    cut_cff_index.right_threshold_order
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(1)
+            .saturating_sub(1);
+        let (uv_damp_plus_derivatives, uv_damp_minus_derivatives) = if max_envelope_deriv == 0 {
+            (Vec::new(), Vec::new())
+        } else if let Some(t_variable) = variable_indices.lu_cut {
+            let radius_t = extract_zero_threshold_coefficient_t_dual(&geometry.radius, t_variable);
+            let radius_star_t =
+                extract_zero_threshold_coefficient_t_dual(&geometry.radius_star, t_variable);
+            let (plus_jets, minus_jets) = evaluate_local_ct_envelope_jets_dual(
+                &radius_t,
+                &radius_star_t,
+                e_cm,
+                local_ct_settings,
+                soft_scale.as_ref(),
+                max_envelope_deriv,
+            );
+            (
+                plus_jets.into_iter().skip(1).map(DualOrNot::Dual).collect(),
+                minus_jets
+                    .into_iter()
+                    .skip(1)
+                    .map(DualOrNot::Dual)
+                    .collect(),
+            )
+        } else {
+            let (plus_jets, minus_jets) = evaluate_local_ct_envelope_jets(
+                &geometry.radius.values[0],
+                &geometry.radius_star.values[0],
+                e_cm,
+                local_ct_settings,
+                soft_scale.as_ref(),
+                max_envelope_deriv,
+            );
+            (
+                plus_jets
+                    .into_iter()
+                    .skip(1)
+                    .map(DualOrNot::NonDual)
+                    .collect(),
+                minus_jets
+                    .into_iter()
+                    .skip(1)
+                    .map(DualOrNot::NonDual)
+                    .collect(),
+            )
+        };
 
         let threshold_params = ThresholdParams {
             radius: DualOrNot::Dual(geometry.radius.clone()),
@@ -4348,6 +4539,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             esurface_derivative: DualOrNot::Dual(geometry.esurface_derivative.clone()),
             uv_damp_plus: DualOrNot::Dual(uv_damp_plus),
             uv_damp_minus: DualOrNot::Dual(uv_damp_minus),
+            uv_damp_plus_derivatives,
+            uv_damp_minus_derivatives,
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
                 &geometry.radius_star,
