@@ -17806,6 +17806,14 @@
       ]
     },
     {
+      "path": "cli.global.generation.medium.phase_quenched_difference",
+      "value_type": "boolean",
+      "description": "Generate the phase-quenched minus QCD pressure contribution by independently averaging\nthe chemical-potential sign of each closed quark loop; requires a non-vacuum mode.\nThe generated amplitude retains the usual Minkowski pressure conversion.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
       "path": "cli.global.generation.medium.vacuum_subtraction",
       "value_type": "boolean",
       "description": "Subtract each medium weight's vacuum limit, keeping only the medium-dependent part;\nrequires a non-vacuum mode.",

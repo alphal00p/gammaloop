@@ -102,12 +102,18 @@ impl PhaseQuenchedDifference {
                     degree: incident.len(),
                 });
             };
-            if graph.superficial_hedge_orientation(*first)
-                == graph.superficial_hedge_orientation(*second)
-            {
-                return Err(PhaseQuenchedDifferenceError::QuarkFlow {
-                    vertex: vertex.into(),
-                });
+            // One quark half-edge must enter and the other leave the vertex.
+            // An undirected half-edge cannot carry a conserved quark flow.
+            match (
+                graph.superficial_hedge_orientation(*first),
+                graph.superficial_hedge_orientation(*second),
+            ) {
+                (Some(first), Some(second)) if first != second => {}
+                _ => {
+                    return Err(PhaseQuenchedDifferenceError::QuarkFlow {
+                        vertex: vertex.into(),
+                    });
+                }
             }
             if graph
                 .get_edge_data(*first)
