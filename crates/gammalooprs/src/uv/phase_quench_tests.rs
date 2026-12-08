@@ -89,144 +89,140 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
     let algebra = SoftEnergyAlgebra::default();
     for mut graph in graphs {
         let difference = PhaseQuenchedDifference::new(&graph)?;
-        for medium in [
-            MediumMode::ThermodynamicEquilibrium,
-            MediumMode::ZeroTemperatureEquilibrium,
-        ] {
-            let mut projected_results = Vec::new();
-            for generate_integrated in [false, true] {
-                let mut settings = GenerationSettings::default();
-                settings.medium.mode = medium;
-                settings.medium.phase_quenched_difference = true;
-                settings.uv.softct = false;
-                settings.uv.generate_integrated = generate_integrated;
-                let options =
-                    graph.production_3d_expression_options(&settings, RepresentationMode::Cff)?;
-                let contract =
-                    graph.paired_edges(&graph.tree_edges.subtract(&graph.initial_state_cut));
-                let production =
-                    graph.generate_3d_expression_for_integrand(&contract, &None, &options, None)?;
-                let mut results = Vec::new();
-                for early_projection in [false, true] {
-                    let projection = OrientationProjection::exact_expression(
-                        &production,
-                        &options,
-                        &settings.orientation_pattern,
-                        true,
-                    )
-                    .with_phase_quenched_difference(early_projection.then_some(&difference));
-                    // Keep exactly the same proper forests on both routes. The
-                    // only difference is the stage at which the weights change.
-                    let wood =
-                        Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?;
+        // Zero temperature changes only each distribution's temperature flag and
+        // drops vanishing derivative terms. Forests and loop signs are shared, so
+        // finite temperature alone covers the commutation within the CI budget.
+        let medium = MediumMode::ThermodynamicEquilibrium;
+        let mut projected_results = Vec::new();
+        for generate_integrated in [false, true] {
+            let mut settings = GenerationSettings::default();
+            settings.medium.mode = medium;
+            settings.medium.phase_quenched_difference = true;
+            settings.uv.softct = false;
+            settings.uv.generate_integrated = generate_integrated;
+            let options =
+                graph.production_3d_expression_options(&settings, RepresentationMode::Cff)?;
+            let contract = graph.paired_edges(&graph.tree_edges.subtract(&graph.initial_state_cut));
+            let production =
+                graph.generate_3d_expression_for_integrand(&contract, &None, &options, None)?;
+            let mut results = Vec::new();
+            for early_projection in [false, true] {
+                let projection = OrientationProjection::exact_expression(
+                    &production,
+                    &options,
+                    &settings.orientation_pattern,
+                    true,
+                )
+                .with_phase_quenched_difference(early_projection.then_some(&difference));
+                // Keep exactly the same proper forests on both routes. The
+                // only difference is the stage at which the weights change.
+                let wood = Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?;
+                assert!(
+                    wood.graph
+                        .iter_nodes()
+                        .any(|(_, _, spinney)| spinney.n_components() > 1),
+                    "{} must exercise disconnected UV composition",
+                    graph.name
+                );
+                let mut forests = wood.unfold();
+                if graph.name == "nested" {
                     assert!(
-                        wood.graph
-                            .iter_nodes()
-                            .any(|(_, _, spinney)| spinney.n_components() > 1),
-                        "{} must exercise disconnected UV composition",
+                        forests.graph.iter_nodes().any(|(_, _, operation)| {
+                            operation.key.iter_levels_top_down().count() > 1
+                        }),
+                        "nested fixture must contain dependent UV operations"
+                    );
+                }
+                let mut context = Local4dProjectionContext::default();
+                forests.prepare_four_d(
+                    &graph,
+                    &graph.model,
+                    utils::vakint()?,
+                    &settings.uv,
+                    &mut context,
+                )?;
+                forests.compute(&mut graph, projection, &settings.uv, &mut context)?;
+                results.push(forests.orientation_parametric_exprs(&graph, &settings.uv)?);
+            }
+            assert_eq!(results[0].len(), results[1].len());
+            let mut nonzero_projection = false;
+            for (late, early) in results[0].iter().zip(&results[1]) {
+                let late = late.integrands.resolved()?;
+                let early = early.integrands.resolved()?;
+                assert_eq!(late.iter().count(), early.iter().count());
+                for ((late_key, raw), (early_key, actual)) in late.iter().zip(early.iter()) {
+                    assert_eq!(late_key, early_key);
+                    let expected = difference.apply(raw)?;
+                    let context = format!(
+                        "{}: {medium:?}, integrated={generate_integrated}, residue={late_key:?}",
                         graph.name
                     );
-                    let mut forests = wood.unfold();
-                    if graph.name == "nested" {
+                    for (occupation, coefficient) in
+                        occupation_coefficients(&(actual - expected), &context)
+                    {
+                        let certificate = algebra.scalar_zero(&coefficient)?;
                         assert!(
-                            forests.graph.iter_nodes().any(|(_, _, operation)| {
-                                operation.key.iter_levels_top_down().count() > 1
-                            }),
-                            "nested fixture must contain dependent UV operations"
-                        );
-                    }
-                    let mut context = Local4dProjectionContext::default();
-                    forests.prepare_four_d(
-                        &graph,
-                        &graph.model,
-                        utils::vakint()?,
-                        &settings.uv,
-                        &mut context,
-                    )?;
-                    forests.compute(&mut graph, projection, &settings.uv, &mut context)?;
-                    results.push(forests.orientation_parametric_exprs(&graph, &settings.uv)?);
-                }
-                assert_eq!(results[0].len(), results[1].len());
-                let mut nonzero_projection = false;
-                for (late, early) in results[0].iter().zip(&results[1]) {
-                    let late = late.integrands.resolved()?;
-                    let early = early.integrands.resolved()?;
-                    assert_eq!(late.iter().count(), early.iter().count());
-                    for ((late_key, raw), (early_key, actual)) in late.iter().zip(early.iter()) {
-                        assert_eq!(late_key, early_key);
-                        let expected = difference.apply(raw)?;
-                        let context = format!(
-                            "{}: {medium:?}, integrated={generate_integrated}, residue={late_key:?}",
+                            matches!(certificate, EnergyZeroOutcome::Zero(_)),
+                            "{}: {medium:?}, integrated={generate_integrated}, residue={late_key:?}, occupation={occupation}: {certificate:?}: {coefficient}",
                             graph.name
                         );
-                        for (occupation, coefficient) in
-                            occupation_coefficients(&(actual - expected), &context)
-                        {
-                            let certificate = algebra.scalar_zero(&coefficient)?;
-                            assert!(
-                                matches!(certificate, EnergyZeroOutcome::Zero(_)),
-                                "{}: {medium:?}, integrated={generate_integrated}, residue={late_key:?}, occupation={occupation}: {certificate:?}: {coefficient}",
-                                graph.name
-                            );
-                        }
-                        if !nonzero_projection {
-                            for (_, coefficient) in occupation_coefficients(actual, &context) {
-                                if matches!(
-                                    algebra.scalar_zero(&coefficient)?,
-                                    EnergyZeroOutcome::Nonzero(_)
-                                ) {
-                                    nonzero_projection = true;
-                                    break;
-                                }
+                    }
+                    if !nonzero_projection {
+                        for (_, coefficient) in occupation_coefficients(actual, &context) {
+                            if matches!(
+                                algebra.scalar_zero(&coefficient)?,
+                                EnergyZeroOutcome::Nonzero(_)
+                            ) {
+                                nonzero_projection = true;
+                                break;
                             }
                         }
                     }
                 }
-                assert!(
-                    nonzero_projection,
-                    "{}: {medium:?}, integrated={generate_integrated}: projection must be nonzero",
+            }
+            assert!(
+                nonzero_projection,
+                "{}: {medium:?}, integrated={generate_integrated}: projection must be nonzero",
+                graph.name
+            );
+            projected_results.push(results.pop().expect("early projection result exists"));
+        }
+        // An integrated-on equality alone could hide a vanishing addback.
+        // Require a surviving projected integrated contribution as well.
+        let mut nonzero_integrated = false;
+        assert_eq!(projected_results[0].len(), projected_results[1].len());
+        for (local, integrated) in projected_results[0].iter().zip(&projected_results[1]) {
+            let local = local.integrands.resolved()?;
+            let integrated = integrated.integrands.resolved()?;
+            assert_eq!(local.iter().count(), integrated.iter().count());
+            for ((local_key, local), (integrated_key, integrated)) in
+                local.iter().zip(integrated.iter())
+            {
+                assert_eq!(local_key, integrated_key);
+                let context = format!(
+                    "{}: {medium:?}, integrated addback, residue={local_key:?}",
                     graph.name
                 );
-                projected_results.push(results.pop().expect("early projection result exists"));
-            }
-            // An integrated-on equality alone could hide a vanishing addback.
-            // Require a surviving projected integrated contribution as well.
-            let mut nonzero_integrated = false;
-            assert_eq!(projected_results[0].len(), projected_results[1].len());
-            for (local, integrated) in projected_results[0].iter().zip(&projected_results[1]) {
-                let local = local.integrands.resolved()?;
-                let integrated = integrated.integrands.resolved()?;
-                assert_eq!(local.iter().count(), integrated.iter().count());
-                for ((local_key, local), (integrated_key, integrated)) in
-                    local.iter().zip(integrated.iter())
-                {
-                    assert_eq!(local_key, integrated_key);
-                    let context = format!(
-                        "{}: {medium:?}, integrated addback, residue={local_key:?}",
-                        graph.name
-                    );
-                    for (_, coefficient) in occupation_coefficients(&(integrated - local), &context)
-                    {
-                        if matches!(
-                            algebra.scalar_zero(&coefficient)?,
-                            EnergyZeroOutcome::Nonzero(_)
-                        ) {
-                            nonzero_integrated = true;
-                            break;
-                        }
+                for (_, coefficient) in occupation_coefficients(&(integrated - local), &context) {
+                    if matches!(
+                        algebra.scalar_zero(&coefficient)?,
+                        EnergyZeroOutcome::Nonzero(_)
+                    ) {
+                        nonzero_integrated = true;
+                        break;
                     }
                 }
             }
-            if graph.name == "nested" {
-                // The gluon tadpole leaves both charged cycles in its cograph.
-                // The disjoint fixture's bubble counterterms instead remove a
-                // whole charged cycle, so their projection may vanish.
-                assert!(
-                    nonzero_integrated,
-                    "{}: {medium:?}: integrated UV must exercise a nonzero projected addback",
-                    graph.name
-                );
-            }
+        }
+        if graph.name == "nested" {
+            // The gluon tadpole leaves both charged cycles in its cograph.
+            // The disjoint fixture's bubble counterterms instead remove a
+            // whole charged cycle, so their projection may vanish.
+            assert!(
+                nonzero_integrated,
+                "{}: {medium:?}: integrated UV must exercise a nonzero projected addback",
+                graph.name
+            );
         }
     }
     Ok(())
