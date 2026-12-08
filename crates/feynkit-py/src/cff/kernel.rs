@@ -2,8 +2,8 @@
 use super::*;
 use crate::energy::integration::EnergyGraph;
 use feynkit_cff::generalized::{
-    CffGlobalPrefactorSign, Generate3DExpressionOptions, HybridSurfaceID, RepresentationMode,
-    generate_3d_expression,
+    CffGlobalPrefactorSign, Generate3DExpressionOptions, HybridSurfaceID, MediumMode,
+    RepresentationMode, generate_3d_expression,
 };
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
 
@@ -12,6 +12,8 @@ pub(super) struct CffTerm {
     pub path: Vec<usize>,
     pub coefficient: Atom,
     pub numerator: Atom,
+    /// Medium distribution weight; one in vacuum.
+    pub thermal_weight: Atom,
     pub energies: Vec<usize>,
     pub numerator_factors: Vec<usize>,
     pub energy_map: BTreeMap<usize, Atom>,
@@ -34,7 +36,7 @@ impl CffTerm {
     }
     pub fn atom(&self, surfaces: &[PyEnergySurface]) -> Atom {
         self.path.iter().fold(
-            self.prefactor() * self.numerator_atom(surfaces),
+            self.prefactor() * &self.thermal_weight * self.numerator_atom(surfaces),
             |value, id| value / surfaces[*id].atom(false),
         )
     }
@@ -111,6 +113,7 @@ impl CffKernel {
                             .collect(),
                         coefficient: o.weight.to_atom(),
                         numerator: Atom::num(1),
+                        thermal_weight: Atom::num(1),
                         energies: Vec::new(),
                         numerator_factors: Vec::new(),
                         energy_map: BTreeMap::new(),
@@ -129,6 +132,7 @@ impl CffKernel {
     pub fn from_numerator(
         diagram: &feynkit_graph::FeynmanDiagram,
         numerator: &Atom,
+        medium_mode: MediumMode,
     ) -> PyResult<(Self, Atom, BTreeMap<usize, usize>)> {
         let graph = EnergyGraph::new(diagram)?;
         let bounds = graph.numerator_bounds(numerator)?;
@@ -137,6 +141,7 @@ impl CffKernel {
             &Generate3DExpressionOptions {
                 representation: RepresentationMode::Cff,
                 energy_degree_bounds: Some(bounds.clone()),
+                medium_mode,
                 ..Default::default()
             },
         )
@@ -299,10 +304,15 @@ impl CffKernel {
                         })
                         .collect()
                 };
+                let thermal_weight = graph.thermal_weight_atom(
+                    &variant.thermal_weight,
+                    &orientations[position].directions,
+                )?;
                 let weight = CffTerm {
                     path: Vec::new(),
                     coefficient: Atom::num(variant.prefactor.clone()),
                     numerator: value.clone(),
+                    thermal_weight: thermal_weight.clone(),
                     energies: variant
                         .half_edges
                         .iter()
@@ -330,6 +340,7 @@ impl CffKernel {
                         path: ids(path)?,
                         coefficient: Atom::num(variant.prefactor.clone()),
                         numerator: value.clone(),
+                        thermal_weight: thermal_weight.clone(),
                         energies: variant
                             .half_edges
                             .iter()
@@ -366,8 +377,10 @@ impl CffKernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feynkit_cff::generalized::{ThermalDistributionCall, ThermalDistributionFactor, symbols};
     use feynkit_graph::FeynmanDiagram;
     use feynkit_model::Model;
+    use symbolica::id::Replacement;
     use symbolica::symbol;
 
     #[test]
@@ -383,7 +396,7 @@ mod tests {
         for degree in 0..=4 {
             let numerator = (q.clone() + Atom::num((2, 3))).pow(degree);
             let (kernel, normalization, _) =
-                CffKernel::from_numerator(&diagram, &numerator).unwrap();
+                CffKernel::from_numerator(&diagram, &numerator, MediumMode::Vacuum).unwrap();
             let actual = (normalization * kernel.to_atom()).replace_multiple(
                 kernel
                     .surfaces
@@ -437,5 +450,101 @@ mod tests {
             }
             assert!((actual - expected).together().is_zero(), "degree {degree}");
         }
+    }
+
+    fn scalar_model() -> Arc<Model> {
+        Arc::new(Model::from_json(include_str!("../../tests/fixtures/scalars_2p_3p.json")).unwrap())
+    }
+
+    fn integrated(dot: &str, medium_mode: MediumMode) -> (CffKernel, Atom) {
+        let diagram = FeynmanDiagram::from_dot(scalar_model(), dot).unwrap();
+        let (kernel, normalization, _) =
+            CffKernel::from_numerator(&diagram, &Atom::num(1), medium_mode).unwrap();
+        (kernel, normalization)
+    }
+
+    fn expanded((kernel, normalization): &(CffKernel, Atom)) -> Atom {
+        (normalization * kernel.to_atom()).replace_multiple(
+            kernel
+                .surfaces
+                .iter()
+                .map(|s| Replacement::new(s.atom(false), s.atom(true))),
+        )
+    }
+
+    /// Replace each order-zero occupation by `(1 + s)/2 + n(e, σ)` with an
+    /// independent `n` per edge and pole direction.
+    fn independent_occupations(expression: &Atom) -> Atom {
+        let n = symbol!("cff_test::n");
+        expression.replace_map(|term, _, out| {
+            if let Ok(call) = ThermalDistributionCall::try_from(term) {
+                assert_eq!(call.derivative_order, 0, "simple poles only");
+                **out = (Atom::num(1) + &call.thermal_sign) / Atom::num(2)
+                    + n.call((call.edge.0 as i64, call.orientation_sign));
+            }
+        })
+    }
+
+    #[test]
+    fn thermal_weights_match_the_matsubara_sum() {
+        Python::initialize();
+        let n = symbol!("cff_test::n");
+        let energy = |edge| symbols::ose_atom_from_index(EdgeIndex(edge));
+        // T Σ 1/(ω² + E²) = (1 + n(E - μ) + n(E + μ))/(2E); the clockwise
+        // dq0/(2πi) contour gives -1/(2E) in vacuum.
+        let tadpole = |edge: usize| {
+            -(Atom::num(1) + n.call((edge as i64, 1)) + n.call((edge as i64, -1)))
+                / (Atom::num(2) * energy(edge))
+        };
+        let thermal = |dot| {
+            let kernel = integrated(dot, MediumMode::ThermodynamicEquilibrium);
+            independent_occupations(&expanded(&kernel))
+        };
+        let actual = thermal("digraph tadpole { a -> a [particle=scalar_1]; }");
+        assert!((actual - tadpole(0)).together().is_zero());
+        // Both lines carry the loop frequency, so partial fractions split the
+        // bubble into tadpoles, each with its own occupations.
+        let actual =
+            thermal("digraph bubble { a -> b [particle=scalar_1]; b -> a [particle=scalar_0]; }");
+        let expected = (tadpole(0) - tadpole(1)) / (energy(0).pow(2) - energy(1).pow(2));
+        assert!((actual - expected).together().is_zero());
+    }
+
+    #[test]
+    fn thermal_weights_use_physical_edges_and_reach_the_vacuum_limit() {
+        Python::initialize();
+        let triangle = "digraph triangle { edge [particle=scalar_0]; ext [style=invis]; ext -> a; b -> ext; c -> ext; a -> b; b -> c; c -> a [lmb_id=0]; }";
+        let thermal = integrated(triangle, MediumMode::ThermodynamicEquilibrium);
+        let indices =
+            EnergyGraph::new(&FeynmanDiagram::from_dot(scalar_model(), triangle).unwrap())
+                .unwrap()
+                .indices;
+        let physical = indices.internal.values().copied().collect::<BTreeSet<_>>();
+        // Generation numbers internal edges from zero; the diagram also numbers external legs.
+        assert_ne!(
+            physical,
+            indices.internal.keys().copied().collect::<BTreeSet<_>>()
+        );
+        let mut weighted_edges = BTreeSet::new();
+        for term in thermal.0.orientations.iter().flat_map(|o| &o.terms) {
+            assert!(!term.thermal_weight.contains_symbol(symbols::sign_symbol()));
+            term.thermal_weight.visitor(&mut |call| {
+                if let Ok(call) = ThermalDistributionCall::try_from(call) {
+                    weighted_edges.insert(call.edge.0);
+                }
+                true
+            });
+        }
+        assert_eq!(weighted_edges, physical);
+        let vacuum_limit = expanded(&thermal).replace_map(|term, _, out| {
+            if let Ok(call) = ThermalDistributionCall::try_from(term) {
+                **out = ThermalDistributionFactor::vacuum_atom(
+                    call.derivative_order,
+                    call.thermal_sign,
+                );
+            }
+        });
+        let vacuum = expanded(&integrated(triangle, MediumMode::Vacuum));
+        assert!((vacuum_limit - vacuum).together().is_zero());
     }
 }

@@ -234,6 +234,20 @@ ordinary diagrams, with scalar numerator one, and supports repeated propagators.
 Partial subgraphs and auxiliary cut edges are rejected. Neither constructor
 accepts an arbitrary energy-dependent numerator.
 
+`integrate_energy(method="cff", medium="thermodynamic_equilibrium")` sums over
+Matsubara frequencies instead and attaches a finite-temperature thermal weight
+to every family; `result.medium` records the choice. Like a numerator, a medium
+uses the generalized backend and requires an unconstrained complete diagram;
+the two combine. `family.thermal_weight` returns the weight, and the explorer
+shows it in each family's numerator. Each `gammalooprs::N(e, k, 1, s, σ)` is the
+`k`-th energy derivative of $(1+s)/2 plus.minus n(E_e - sigma mu_e)$, with `+` and
+the Bose–Einstein occupation for bosons and `-` and the Fermi–Dirac occupation
+for fermions. Here `σ` is the edge's orientation sign in the family's energy
+flow and $mu_e$ the chemical potential of its particle. Occupations,
+temperature and chemical potentials stay symbolic. Propagators omit chemical
+potentials, so they must be conserved at every vertex. Zero-temperature media
+and LTD media are unavailable.
+
 === CFF coefficients and generalized cuts
 
 `diagram.subgraph(selection).integrate_energy(method="cff")` constructs the selected region's CFF;

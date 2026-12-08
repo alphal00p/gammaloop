@@ -120,6 +120,8 @@ def _(mo):
     the **physical edge energies**, before routing. A family now includes its
     evaluated numerator and coefficient; hover a contribution to inspect the
     energy substitutions. Powers denote multiplicity of the same surface.
+    Pass `medium="thermodynamic_equilibrium"` to switch to a finite-temperature
+    medium: each family's numerator then also shows its thermal weight.
     """)
     return
 

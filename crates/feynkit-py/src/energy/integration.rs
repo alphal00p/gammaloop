@@ -1,17 +1,23 @@
 //! Shared physical-edge adapter for native three-dimensional generation.
 use crate::error;
+use crate::error::{CffError, DiagramError};
+use feynkit_cff::generalized::symbols::THERMAL_WEIGHT_WRAPPER;
 use feynkit_cff::generalized::{
-    LinearEnergyExpr, MomentumSignature, ParsedGraph,
+    LinearEnergyExpr, MomentumSignature, ParsedGraph, ThermalWeight,
     graph_io::{EnergyEdgeIndexMap, ParsedGraphExternalEdge, ParsedGraphInternalEdge},
+    symbols,
 };
 use feynkit_graph::FeynmanDiagram;
 use feynkit_kinematics::symbols as kinematics_symbols;
+use linnet::half_edge::involution::{EdgeIndex, Orientation};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::{collections::BTreeMap, sync::Arc};
 use symbolica::{
-    atom::{Atom, AtomCore},
+    atom::{Atom, AtomCore, AtomView},
     domains::atom::AtomField,
+    id::Replacement,
     poly::PolyVariable,
+    symbol,
 };
 
 pub(crate) struct EnergyGraph {
@@ -125,6 +131,83 @@ impl EnergyGraph {
         Ok(Self { parsed, indices })
     }
 
+    /// Propagators omit chemical potentials, so CFF matches the Matsubara sum only
+    /// when they flow like the conserved charges they couple to. External legs
+    /// take part, so supplied external energies remain physical energies.
+    pub fn require_conserved_chemical_potentials(diagram: &FeynmanDiagram) -> PyResult<()> {
+        let model = diagram.model();
+        let mut inflow = BTreeMap::<usize, Atom>::new();
+        for (_, ends, edge) in diagram.edges() {
+            let particle = model.particle_by_id(edge.particle).map_err(error::model)?;
+            let Some(potential) = particle.chemical_potential else {
+                continue;
+            };
+            let name = &model.parameter_by_id(potential).map_err(error::model)?.name;
+            if name == "ZERO" {
+                continue;
+            }
+            // Each edge carries its particle along the edge direction.
+            let mu = Atom::var(symbol!(&format!("UFO::{name}")));
+            for (vertex, sign) in [(ends.source, -1), (ends.target, 1)] {
+                if let Some(vertex) = vertex {
+                    let net = inflow.entry(vertex.0).or_insert(Atom::Zero);
+                    *net = &*net + Atom::num(sign) * &mu;
+                }
+            }
+        }
+        for (vertex, net) in inflow {
+            let net = model
+                .expand_parameters(&net)
+                .map_err(error::model)?
+                .expand();
+            if !net.is_zero() {
+                return Err(DiagramError::new_err(format!(
+                    "a medium requires chemical potentials conserved at every vertex, like the charges they couple to; vertex {vertex} has net inflow {net}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Physical thermal weight of one fixed energy flow, unwrapped for inspection.
+    /// Generation tags each occupation with its edge's symbolic orientation sign.
+    pub fn thermal_weight_atom(
+        &self,
+        weight: &ThermalWeight,
+        directions: &BTreeMap<usize, Orientation>,
+    ) -> PyResult<Atom> {
+        let mut weight = weight.clone();
+        weight.remap_internal_edges(&self.indices.internal);
+        let signs = directions
+            .iter()
+            .filter_map(|(edge, direction)| {
+                let sign = match direction {
+                    Orientation::Default => 1,
+                    Orientation::Reversed => -1,
+                    Orientation::Undirected => return None,
+                };
+                Some(Replacement::new(
+                    symbols::sign(EdgeIndex(*edge)),
+                    Atom::num(sign),
+                ))
+            })
+            .collect::<Vec<_>>();
+        let weight = weight.to_atom().replace_multiple(&signs);
+        let weight = match weight.as_view() {
+            AtomView::Fun(wrapper) if wrapper.get_symbol() == *THERMAL_WEIGHT_WRAPPER => {
+                wrapper.iter().next().map(|inner| inner.to_owned())
+            }
+            _ => None,
+        }
+        .unwrap_or(weight);
+        if weight.contains_symbol(symbols::sign_symbol()) {
+            return Err(CffError::new_err(
+                "a thermal weight depends on an undirected edge",
+            ));
+        }
+        Ok(weight)
+    }
+
     pub fn physical_energy(&self, expression: &LinearEnergyExpr) -> LinearEnergyExpr {
         expression
             .clone()
@@ -212,5 +295,49 @@ impl EnergyGraph {
             .enumerate()
             .filter(|(_, degree)| *degree != 0)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use feynkit_model::Model;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn media_require_chemical_potentials_conserved_at_every_vertex() {
+        Python::initialize();
+        let mut definition: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/scalars_2p_3p.json")).unwrap();
+        let parameter = |name: &str, nature: &str, expression: Value| {
+            json!({"name": name, "lhablock": null, "lhacode": null, "nature": nature,
+                "parameter_type": "real", "value": [0.25, 0.0], "expression": expression})
+        };
+        let parameters = definition["parameters"].as_array_mut().unwrap();
+        parameters.push(parameter("mu", "external", Value::Null));
+        // Derived potentials cancel only after expanding their definitions.
+        parameters.push(parameter("mu_copy", "internal", json!("UFO::{}::mu")));
+        for (particle, potential) in [("scalar_1", "mu"), ("scalar_2", "mu_copy")] {
+            let particles = definition["particles"].as_array_mut().unwrap();
+            let entry = particles
+                .iter_mut()
+                .find(|p| p["name"] == particle)
+                .unwrap();
+            entry["chemical_potential"] = json!(potential);
+        }
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let check = |dot: &str| {
+            EnergyGraph::require_conserved_chemical_potentials(
+                &FeynmanDiagram::from_dot(Arc::clone(&model), dot).unwrap(),
+            )
+        };
+        check("digraph same { a -> b [particle=scalar_1]; b -> a [particle=scalar_1]; }").unwrap();
+        check("digraph derived { a -> b [particle=scalar_1]; b -> a [particle=scalar_2]; }")
+            .unwrap();
+        let error =
+            check("digraph broken { a -> b [particle=scalar_1]; b -> a [particle=scalar_0]; }")
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("conserved at every vertex"), "{error}");
     }
 }

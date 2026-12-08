@@ -31,6 +31,7 @@
     const explorer = root.querySelector("[data-explorer]");
     root.querySelector("[data-navigation-help]").hidden = data.scope !== "representation";
     root.querySelector("[data-scope-help]").textContent =
+      data.thermal ? "Includes thermal weights, the supplied numerator and on-shell factors; the spatial measure is separate." :
       data.generalized ? "Includes the supplied numerator and on-shell factors; the spatial measure is separate." : "Includes the on-shell energy prefactor; numerators and the spatial measure are separate.";
     if (data.scope === "family") explorer.querySelector("summary").textContent = "Explore graph";
     const internalEdges = data.edges.filter((edge) =>
