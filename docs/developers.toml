@@ -96,7 +96,11 @@ anchor = "load_state_manifest(&save_path)?"
 # state manifest version to 27 (combining version-26 tensor archive v3 with staged
 # generation requests and checked graph numerator data); architecture-current
 # documents rejecting states through version 26.
-digest = "e6715eaa9b5be2a34dff12de1532bc4e12f06664"
+# Reviewed 2026-12-08 (pending owner confirmation): merging main (#389) into the
+# thermal LTD branch bumps state version 27 to 28, which persists the representation
+# owning each Fermi evaluator; architecture-current.typ records the changed layout and
+# required regeneration. Standalone formats stay unchanged.
+digest = "PENDING"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -512,7 +516,12 @@ anchor = "pub(super) fn build(mut self) -> Result<GeneratedThreeDExpression> {"
 # and exact affine maps without constructing CFF. Only repeated poles request
 # polynomial sampling bounds; scalar denominator derivatives and exact numerator
 # stencils retain the full physical map and source normalization described in the note.
-digest = "332be3cb8d30ffef3eee00376a29b48246d0aeeb"
+# Reviewed 2026-12-05. Medium modes reflect each vacuum residue's cut poles and
+# attach one distribution factor per cut edge; raised poles add analytic
+# distribution derivatives. architecture-current.typ records the thermal extension.
+# No-impact attestation 2026-12-05: test imports moved to module scope; the
+# builder and its residue construction are unchanged.
+digest = "28293f026d28a50112e0b6736f27578c5c5bdf61"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/expression/ltd.rs"
@@ -522,7 +531,10 @@ anchor = "    pub fn select_ltd_residue("
 # fixed, expands scalar Laurent factors and samples opaque numerator maps exactly.
 # Raised poles require bounds when numerator energies vary. This owner uses LTD
 # denominators directly; the architecture note compares complete physical residues.
-digest = "ccbd32fabd88c87ebf421dbef01d767862b88b2d"
+# Reviewed 2026-12-06. Thermal weights stay unexpanded coefficient factors and
+# rely on the consumer's radial derivative of raised coefficients; raised poles
+# reject zero-temperature occupations, as architecture-current.typ records.
+digest = "eaa82bc2a6f3c7c3cf15cbd141bb1581a8cf4f78"
 
 [[section.note]]
 id = "integration-dashboard"
@@ -657,7 +669,12 @@ anchor = "impl Graph {"
 # No-impact attestation 2026-12-06 (pending owner confirmation): rebased onto main (#366);
 # only import formatting and test fixtures changed relative to main; UV orchestrator runtime
 # behavior is unchanged.
-digest = "f817989654b6577f8ed5250f637ef5d7f997bd27"
+# Reviewed 2026-12-05. Equilibrium media allow projected local-4D UV in either
+# representation; shared validation still rejects LTD with direct 3D UV. The UV
+# note records vacuum UV children and medium-dependent cographs.
+# No-impact attestation 2026-12-08 (pending owner confirmation): merging main (#389)
+# brings only its fixture and import changes; medium UV ownership is unchanged.
+digest = "PENDING"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"

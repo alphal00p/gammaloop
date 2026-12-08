@@ -27,6 +27,25 @@ use crate::uv::hedge_poset::Wood;
 
 #[test]
 fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Result<()> {
+    check_forest_commutation(RepresentationMode::Cff, false)
+}
+
+// Projected UV coefficients are vacuum, so the cograph weight carries the
+// whole difference. Each route is a separate test to stay within the CI timeout.
+#[test]
+fn phase_quenched_difference_commutes_with_projected_4d_cff_forests() -> Result<()> {
+    check_forest_commutation(RepresentationMode::Cff, true)
+}
+
+#[test]
+fn phase_quenched_difference_commutes_with_projected_4d_ltd_forests() -> Result<()> {
+    check_forest_commutation(RepresentationMode::Ltd, true)
+}
+
+fn check_forest_commutation(
+    representation: RepresentationMode,
+    project_local_4d: bool,
+) -> Result<()> {
     initialisation::test_initialise()?;
     let graphs = Graph::unit_numerator_fixtures(
         stringify!(
@@ -95,13 +114,18 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
         let medium = MediumMode::ThermodynamicEquilibrium;
         let mut projected_results = Vec::new();
         for generate_integrated in [false, true] {
-            let mut settings = GenerationSettings::default();
+            // Projected local-4D UV requires explicit orientation sums.
+            let mut settings = GenerationSettings {
+                three_dimensional_representations: vec![representation],
+                explicit_orientation_sum_only: project_local_4d,
+                ..Default::default()
+            };
             settings.medium.mode = medium;
             settings.medium.phase_quenched_difference = true;
             settings.uv.softct = false;
             settings.uv.generate_integrated = generate_integrated;
-            let options =
-                graph.production_3d_expression_options(&settings, RepresentationMode::Cff)?;
+            settings.uv.local_uv_cts_from_expanded_4d_integrands = project_local_4d;
+            let options = graph.production_3d_expression_options(&settings, representation)?;
             let contract = graph.paired_edges(&graph.tree_edges.subtract(&graph.initial_state_cut));
             let production =
                 graph.generate_3d_expression_for_integrand(&contract, &None, &options, None)?;
@@ -154,7 +178,7 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
                     assert_eq!(late_key, early_key);
                     let expected = difference.apply(raw)?;
                     let context = format!(
-                        "{}: {medium:?}, integrated={generate_integrated}, residue={late_key:?}",
+                        "{}: {medium:?}, {representation:?}, projected_4d={project_local_4d}, integrated={generate_integrated}, residue={late_key:?}",
                         graph.name
                     );
                     for (occupation, coefficient) in
@@ -163,7 +187,7 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
                         let certificate = algebra.scalar_zero(&coefficient)?;
                         assert!(
                             matches!(certificate, EnergyZeroOutcome::Zero(_)),
-                            "{}: {medium:?}, integrated={generate_integrated}, residue={late_key:?}, occupation={occupation}: {certificate:?}: {coefficient}",
+                            "{}: {medium:?}, {representation:?}, projected_4d={project_local_4d}, integrated={generate_integrated}, residue={late_key:?}, occupation={occupation}: {certificate:?}: {coefficient}",
                             graph.name
                         );
                     }
@@ -182,7 +206,7 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
             }
             assert!(
                 nonzero_projection,
-                "{}: {medium:?}, integrated={generate_integrated}: projection must be nonzero",
+                "{}: {medium:?}, {representation:?}, projected_4d={project_local_4d}, integrated={generate_integrated}: projection must be nonzero",
                 graph.name
             );
             projected_results.push(results.pop().expect("early projection result exists"));
@@ -200,7 +224,7 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
             {
                 assert_eq!(local_key, integrated_key);
                 let context = format!(
-                    "{}: {medium:?}, integrated addback, residue={local_key:?}",
+                    "{}: {medium:?}, {representation:?}, projected_4d={project_local_4d}, integrated addback, residue={local_key:?}",
                     graph.name
                 );
                 for (_, coefficient) in occupation_coefficients(&(integrated - local), &context) {
@@ -220,7 +244,7 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
             // whole charged cycle, so their projection may vanish.
             assert!(
                 nonzero_integrated,
-                "{}: {medium:?}: integrated UV must exercise a nonzero projected addback",
+                "{}: {medium:?}, {representation:?}, projected_4d={project_local_4d}: integrated UV must exercise a nonzero projected addback",
                 graph.name
             );
         }

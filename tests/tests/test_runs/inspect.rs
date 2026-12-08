@@ -2075,6 +2075,16 @@ fn thermal_vacuum_4l_inspect() -> Result<()> {
 /// phase-quench code, at points where the difference is not small.
 #[test]
 fn phase_quenched_gluon_self_energy_matches_flipped_loop_potentials() -> Result<()> {
+    check_phase_quenched_gluon_self_energy(RepresentationMode::Cff)
+}
+
+/// LTD residues carry the same thermal weights, so the difference reaches them too.
+#[test]
+fn phase_quenched_gluon_self_energy_ltd_matches_flipped_loop_potentials() -> Result<()> {
+    check_phase_quenched_gluon_self_energy(RepresentationMode::Ltd)
+}
+
+fn check_phase_quenched_gluon_self_energy(representation: RepresentationMode) -> Result<()> {
     // (mu_u, mu_d) = (1, 0.8) with sign pairs (+,+), (-,+), (+,-), (-,-),
     // using muB = mu_u + 2 mu_d and muQ = mu_u - mu_d.
     const POTENTIALS: [&str; 4] = [
@@ -2088,13 +2098,21 @@ fn phase_quenched_gluon_self_energy_matches_flipped_loop_potentials() -> Result<
         [1.1, 0.2, -0.3, 0.5, -0.9, 0.4, -0.6, 0.8, 0.7],
     ];
     for mode in ["thermodynamic_equilibrium", "zero_temperature_equilibrium"] {
-        let name = format!("phase_quenched_gluon_self_energy_{mode}");
+        let name = format!("phase_quenched_gluon_self_energy_{representation}_{mode}");
         let mut cli = get_test_cli(
             Some("phase_quenched_gluon_self_energy_inspect.toml".into()),
             get_tests_workspace_path().join(&name),
             Some(name),
             true,
         )?;
+        if representation == RepresentationMode::Ltd {
+            // LTD requires projected local-4D UV and summed residues, even
+            // with UV subtraction off.
+            let generation = &mut cli.cli_settings.global.generation;
+            generation.three_dimensional_representations = vec![representation];
+            generation.explicit_orientation_sum_only = true;
+            generation.uv.local_uv_cts_from_expanded_4d_integrands = true;
+        }
         run_commands(
             &mut cli,
             &[
@@ -2106,6 +2124,12 @@ fn phase_quenched_gluon_self_energy_matches_flipped_loop_potentials() -> Result<
                 "generate existing -p phase_quenched",
             ],
         )?;
+        for process in ["qcd", "phase_quenched"] {
+            let info = cli
+                .state
+                .get_integrand_info(Some(&ProcessRef::Unqualified(process.to_string())), None)?;
+            assert_eq!(info.generated_representations, [representation]);
+        }
         for (point_id, point) in points.iter().enumerate() {
             for use_arb_prec in [false, true] {
                 let context = format!("{mode}, point {point_id}, arb={use_arb_prec}");
