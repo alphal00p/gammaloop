@@ -92393,7 +92393,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[376.49988 603.37317 442.99524 617.21216]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/notebooks/)>>/F 4/StructParent 22/Contents(guides/notebooks/)>>
 endobj
 30798 0 obj
-<</Type/Annot/Subtype/Link/Rect[279.5869 677.94916 365.64493 691.78815]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit/Cargo.toml)>>/F 4/StructParent 24/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit/Cargo.toml)>>
+<</Type/Annot/Subtype/Link/Rect[279.5869 677.94916 365.64493 691.78815]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit/Cargo.toml)>>/F 4/StructParent 24/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit/Cargo.toml)>>
 endobj
 30799 0 obj
 <</Type/Annot/Subtype/Link/Rect[402.9829 677.94916 494.2174 691.78815]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/interfaces/)>>/F 4/StructParent 25/Contents(reference/interfaces/)>>
@@ -92432,10 +92432,10 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[142.86678 260.3664 231.02478 274.20538]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/odd_photons.py)>>/F 4/StructParent 46/Contents(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/odd_photons.py)>>
 endobj
 30811 0 obj
-<</Type/Annot/Subtype/Link/Rect[411.12772 630.49963 506.4917 644.3386]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_odd_photons.py)>>/F 4/StructParent 48/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_odd_photons.py)>>
+<</Type/Annot/Subtype/Link/Rect[411.12772 630.49963 506.4917 644.3386]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_odd_photons.py)>>/F 4/StructParent 48/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_odd_photons.py)>>
 endobj
 30812 0 obj
-<</Type/Annot/Subtype/Link/Rect[177.66103 561.3047 358.76324 575.1437]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_tadpole_normalization.py)>>/F 4/StructParent 49/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_tadpole_normalization.py)>>
+<</Type/Annot/Subtype/Link/Rect[177.66103 561.3047 358.76324 575.1437]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_tadpole_normalization.py)>>/F 4/StructParent 49/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_tadpole_normalization.py)>>
 endobj
 30813 0 obj
 <</Type/Annot/Subtype/Link/Rect[184.09056 527.95667 328.01453 541.79565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/tadpole_mass_insertions.py)>>/F 4/StructParent 50/Contents(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/tadpole_mass_insertions.py)>>
@@ -92447,7 +92447,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[313.19476 780.4921 391.39468 794.3312]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://feyncalc.github.io/FeynCalcExamples/QCD/OneLoop/H-GlGl)>>/F 4/StructParent 53/Contents(https://feyncalc.github.io/FeynCalcExamples/QCD/OneLoop/H-GlGl)>>
 endobj
 30816 0 obj
-<</Type/Annot/Subtype/Link/Rect[246.40253 738.45013 341.8643 752.2891]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_higgs_gluons.py)>>/F 4/StructParent 54/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_higgs_gluons.py)>>
+<</Type/Annot/Subtype/Link/Rect[246.40253 738.45013 341.8643 752.2891]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_higgs_gluons.py)>>/F 4/StructParent 54/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_higgs_gluons.py)>>
 endobj
 30817 0 obj
 <</Type/Annot/Subtype/Link/Rect[76.54846 674.3176 212.43956 688.1566]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/qed_renormalization.py)>>/F 4/StructParent 55/Contents(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/qed_renormalization.py)>>
@@ -92465,19 +92465,19 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[145.8482 161.97626 267.01822 175.81525]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/electron_self_energy.py)>>/F 4/StructParent 59/Contents(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/electron_self_energy.py)>>
 endobj
 30822 0 obj
-<</Type/Annot/Subtype/Link/Rect[56.692913 704.51306 151.20927 718.3521]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_electron_self_energy.py)>>/F 4/StructParent 61/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_electron_self_energy.py)>>
+<</Type/Annot/Subtype/Link/Rect[56.692913 704.51306 151.20927 718.3521]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_electron_self_energy.py)>>/F 4/StructParent 61/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_electron_self_energy.py)>>
 endobj
 30823 0 obj
 <</Type/Annot/Subtype/Link/Rect[75.9544 642.57666 113.244385 656.41565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/interfaces/)>>/F 4/StructParent 63/Contents(reference/interfaces/)>>
 endobj
 30824 0 obj
-<</Type/Annot/Subtype/Link/Rect[454.2902 642.57666 538.5827 656.41565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit/examples/generate.rs)>>/F 4/StructParent 64/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit/examples/generate.rs)>>
+<</Type/Annot/Subtype/Link/Rect[454.2902 642.57666 538.5827 656.41565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit/examples/generate.rs)>>/F 4/StructParent 64/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit/examples/generate.rs)>>
 endobj
 30825 0 obj
-<</Type/Annot/Subtype/Link/Rect[56.692913 628.7377 93.50591 642.57666]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit/examples/generate.rs)>>/F 4/StructParent 65/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit/examples/generate.rs)>>
+<</Type/Annot/Subtype/Link/Rect[56.692913 628.7377 93.50591 642.57666]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit/examples/generate.rs)>>/F 4/StructParent 65/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit/examples/generate.rs)>>
 endobj
 30826 0 obj
-<</Type/Annot/Subtype/Link/Rect[114.55841 628.7377 223.3489 642.57666]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/examples/ufo_generation.py)>>/F 4/StructParent 66/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/examples/ufo_generation.py)>>
+<</Type/Annot/Subtype/Link/Rect[114.55841 628.7377 223.3489 642.57666]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/examples/ufo_generation.py)>>/F 4/StructParent 66/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/examples/ufo_generation.py)>>
 endobj
 30827 0 obj
 <</Type/Annot/Subtype/Link/Rect[56.692913 220.59015 84.93791 234.42914]/Border[0 0 0]/A<</Type/Action/S/URI/URI(../../vakint/latest/guides/evaluation/)>>/F 4/StructParent 69/Contents(../../vakint/latest/guides/evaluation/)>>
@@ -92552,7 +92552,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[143.55444 489.18314 231.71243 503.02216]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/odd_photons.py)>>/F 4/StructParent 102/Contents(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/odd_photons.py)>>
 endobj
 30851 0 obj
-<</Type/Annot/Subtype/Link/Rect[272.76245 489.18314 379.1993 503.02216]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_odd_photons.py)>>/F 4/StructParent 103/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_odd_photons.py)>>
+<</Type/Annot/Subtype/Link/Rect[272.76245 489.18314 379.1993 503.02216]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_odd_photons.py)>>/F 4/StructParent 103/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_odd_photons.py)>>
 endobj
 30852 0 obj
 <</Type/Annot/Subtype/Link/Rect[488.20367 489.18314 538.12067 503.02216]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://feyncalc.github.io/FeynCalcExamples/QED/OneLoop/Ga)>>/F 4/StructParent 104/Contents(https://feyncalc.github.io/FeynCalcExamples/QED/OneLoop/Ga)>>
@@ -92564,7 +92564,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[133.65173 475.34415 183.60023 489.18314]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://feyncalc.github.io/FeynCalcExamples/QED/OneLoop/Ga-GaGaGaGa)>>/F 4/StructParent 106/Contents(https://feyncalc.github.io/FeynCalcExamples/QED/OneLoop/Ga-GaGaGaGa)>>
 endobj
 30855 0 obj
-<</Type/Annot/Subtype/Link/Rect[278.1813 181.55414 421.85468 195.39313]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_tadpole_normalization.py)>>/F 4/StructParent 107/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_tadpole_normalization.py)>>
+<</Type/Annot/Subtype/Link/Rect[278.1813 181.55414 421.85468 195.39313]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_tadpole_normalization.py)>>/F 4/StructParent 107/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_tadpole_normalization.py)>>
 endobj
 30856 0 obj
 <</Type/Annot/Subtype/Link/Rect[142.21059 103.58264 280.1596 117.42163]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/tadpole_mass_insertions.py)>>/F 4/StructParent 108/Contents(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/tadpole_mass_insertions.py)>>
@@ -92576,7 +92576,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[139.95834 250.31024 229.10335 264.14923]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/higgs_gluons.py)>>/F 4/StructParent 111/Contents(https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/higgs_gluons.py)>>
 endobj
 30859 0 obj
-<</Type/Annot/Subtype/Link/Rect[317.06943 250.31024 422.30756 264.14923]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_higgs_gluons.py)>>/F 4/StructParent 112/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/tests/installed_feyncalc_higgs_gluons.py)>>
+<</Type/Annot/Subtype/Link/Rect[317.06943 250.31024 422.30756 264.14923]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_higgs_gluons.py)>>/F 4/StructParent 112/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/tests/installed_feyncalc_higgs_gluons.py)>>
 endobj
 30860 0 obj
 <</Type/Annot/Subtype/Link/Rect[471.112 250.31024 540.5346 264.14923]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://feyncalc.github.io/FeynCalcExamples/QCD/OneLoop/H-GlGl)>>/F 4/StructParent 113/Contents(https://feyncalc.github.io/FeynCalcExamples/QCD/OneLoop/H-GlGl)>>
@@ -92891,7 +92891,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[424.01678 629.62714 538.5827 643.4661]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/notebooks/)>>/F 4/StructParent 245/Contents(guides/notebooks/)>>
 endobj
 30964 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.8569 527.27466 389.76343 541.11365]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/00_quickstart_marimo.py)>>/F 4/StructParent 246/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/00_quickstart_marimo.py)>>
+<</Type/Annot/Subtype/Link/Rect[318.8569 527.27466 389.76343 541.11365]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/00_quickstart_marimo.py)>>/F 4/StructParent 246/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/00_quickstart_marimo.py)>>
 endobj
 30965 0 obj
 <</Type/Annot/Subtype/Link/Rect[75.92892 399.5346 149.1139 413.37363]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/showcases/)>>/F 4/StructParent 247/Contents(guides/showcases/)>>
@@ -92903,7 +92903,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[275.1769 343.04358 367.4194 356.8826]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/)>>/F 4/StructParent 249/Contents(reference/python/feynkit-community/)>>
 endobj
 30968 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.8569 240.6911 389.76343 254.53009]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/01_models_and_diagrams_marimo.py)>>/F 4/StructParent 250/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/01_models_and_diagrams_marimo.py)>>
+<</Type/Annot/Subtype/Link/Rect[318.8569 240.6911 389.76343 254.53009]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/01_models_and_diagrams_marimo.py)>>/F 4/StructParent 250/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/01_models_and_diagrams_marimo.py)>>
 endobj
 30969 0 obj
 <</Type/Annot/Subtype/Link/Rect[75.92892 112.95111 149.1139 126.7901]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/showcases/)>>/F 4/StructParent 251/Contents(guides/showcases/)>>
@@ -92915,7 +92915,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[275.1769 56.460083 367.4194 70.29907]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/)>>/F 4/StructParent 253/Contents(reference/python/feynkit-community/)>>
 endobj
 30972 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.8569 727.78766 389.76343 741.62665]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/02_cff_and_symbolica_marimo.py)>>/F 4/StructParent 255/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/02_cff_and_symbolica_marimo.py)>>
+<</Type/Annot/Subtype/Link/Rect[318.8569 727.78766 389.76343 741.62665]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/02_cff_and_symbolica_marimo.py)>>/F 4/StructParent 255/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/02_cff_and_symbolica_marimo.py)>>
 endobj
 30973 0 obj
 <</Type/Annot/Subtype/Link/Rect[75.92892 455.72516 149.1139 469.56415]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/showcases/)>>/F 4/StructParent 256/Contents(guides/showcases/)>>
@@ -92930,7 +92930,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[447.3767 399.23413 538.12067 413.07312]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/)>>/F 4/StructParent 259/Contents(reference/python/feynkit-community/)>>
 endobj
 30977 0 obj
-<</Type/Annot/Subtype/Link/Rect[77.673615 344.0686 217.4425 357.90762]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py)>>/F 4/StructParent 260/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py)>>
+<</Type/Annot/Subtype/Link/Rect[77.673615 344.0686 217.4425 357.90762]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py)>>/F 4/StructParent 260/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py)>>
 endobj
 30978 0 obj
 <</Type/Annot/Subtype/Link/Rect[82.98381 136.13861 146.40326 149.9776]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/interfaces/)>>/F 4/StructParent 261/Contents(reference/interfaces/)>>
@@ -92942,7 +92942,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[56.692913 160.46759 129.38441 174.30664]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/showcases/)>>/F 4/StructParent 264/Contents(guides/showcases/)>>
 endobj
 30981 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.8569 71.9541 389.76343 85.79309]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/03_kinematics_and_jets_marimo.py)>>/F 4/StructParent 265/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/03_kinematics_and_jets_marimo.py)>>
+<</Type/Annot/Subtype/Link/Rect[318.8569 71.9541 389.76343 85.79309]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/03_kinematics_and_jets_marimo.py)>>/F 4/StructParent 265/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/03_kinematics_and_jets_marimo.py)>>
 endobj
 30982 0 obj
 <</Type/Annot/Subtype/Link/Rect[75.92892 684.7811 149.1139 698.6201]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/showcases/)>>/F 4/StructParent 267/Contents(guides/showcases/)>>
@@ -92954,7 +92954,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[275.1769 628.2901 367.4194 642.12915]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/)>>/F 4/StructParent 269/Contents(reference/python/feynkit-community/)>>
 endobj
 30985 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.8569 539.7766 389.76343 553.6156]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/04_ufo_loading_marimo.py)>>/F 4/StructParent 270/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/04_ufo_loading_marimo.py)>>
+<</Type/Annot/Subtype/Link/Rect[318.8569 539.7766 389.76343 553.6156]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/04_ufo_loading_marimo.py)>>/F 4/StructParent 270/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/04_ufo_loading_marimo.py)>>
 endobj
 30986 0 obj
 <</Type/Annot/Subtype/Link/Rect[252.79794 520.96063 369.11417 532.88666]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://pypi.org/project/ufo-model-loader/1.0.1/)>>/F 4/StructParent 271/Contents(https://pypi.org/project/ufo-model-loader/1.0.1/)>>
@@ -92969,7 +92969,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[275.1769 308.35858 367.4194 322.19757]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/)>>/F 4/StructParent 274/Contents(reference/python/feynkit-community/)>>
 endobj
 30990 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.8569 219.8451 389.76343 233.68408]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/05_four_loop_numerator_marimo.py)>>/F 4/StructParent 275/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/05_four_loop_numerator_marimo.py)>>
+<</Type/Annot/Subtype/Link/Rect[318.8569 219.8451 389.76343 233.68408]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/05_four_loop_numerator_marimo.py)>>/F 4/StructParent 275/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/05_four_loop_numerator_marimo.py)>>
 endobj
 30991 0 obj
 <</Type/Annot/Subtype/Link/Rect[135.23163 169.81409 276.71127 183.65308]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://symbolica.io/gallery/notebooks/four_loop_numerator.html)>>/F 4/StructParent 276/Contents(https://symbolica.io/gallery/notebooks/four_loop_numerator.html)>>
@@ -92984,7 +92984,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[339.8569 762.4902 413.0419 776.32916]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/showcases/)>>/F 4/StructParent 280/Contents(guides/showcases/)>>
 endobj
 30995 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.8569 623.15564 389.76343 636.9946]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/07_tensor_reduction_marimo.py)>>/F 4/StructParent 281/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/notebooks/feynkit/07_tensor_reduction_marimo.py)>>
+<</Type/Annot/Subtype/Link/Rect[318.8569 623.15564 389.76343 636.9946]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/07_tensor_reduction_marimo.py)>>/F 4/StructParent 281/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/examples/notebooks/feynkit/07_tensor_reduction_marimo.py)>>
 endobj
 30996 0 obj
 <</Type/Annot/Subtype/Link/Rect[75.92892 495.41562 149.1139 509.2546]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/showcases/)>>/F 4/StructParent 282/Contents(guides/showcases/)>>
@@ -92999,7 +92999,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[418.77576 383.7591 538.5827 397.59808]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community)>>/F 4/StructParent 285/Contents(https://github.com/symbolica-dev/symbolica-community)>>
 endobj
 31000 0 obj
-<</Type/Annot/Subtype/Link/Rect[105.651665 538.68494 192.55467 552.5239]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/python/symbolica/community/hepkit/__init__.py)>>/F 4/StructParent 287/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/feynkit-py/python/symbolica/community/hepkit/__init__.py)>>
+<</Type/Annot/Subtype/Link/Rect[105.651665 538.68494 192.55467 552.5239]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/python/symbolica/community/hepkit/__init__.py)>>/F 4/StructParent 287/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/crates/feynkit-py/python/symbolica/community/hepkit/__init__.py)>>
 endobj
 31001 0 obj
 <</Type/Annot/Subtype/Link/Rect[344.18845 719.4661 468.90634 733.3052]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/symbolica-dev/symbolica-community/blob/cad32c8f589c8a29531414f94b3fbe58020e0308/docs/writing-extensions.md)>>/F 4/StructParent 289/Contents(https://github.com/symbolica-dev/symbolica-community/blob/cad32c8f589c8a29531414f94b3fbe58020e0308/docs/writing-extensions.md)>>
@@ -93059,679 +93059,679 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[430.12128 733.3052 526.1682 747.14417]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/interfaces/)>>/F 4/StructParent 314/Contents(reference/interfaces/)>>
 endobj
 31020 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.78513 686.11816 419.68 699.95715]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/architecture/architecture-current.typ)>>/F 4/StructParent 315/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/architecture/architecture-current.typ)>>
+<</Type/Annot/Subtype/Link/Rect[318.78513 686.11816 419.68 699.95715]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/architecture/architecture-current.typ)>>/F 4/StructParent 315/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/architecture/architecture-current.typ)>>
 endobj
 31021 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 565.9314 164.71814 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Amplitude/)>>/F 4/StructParent 323/Contents(reference/python/feynkit-community/Amplitude/)>>
 endobj
 31022 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 565.9314 203.31714 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L23)>>/F 4/StructParent 324/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L23)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 565.9314 203.31714 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L23)>>/F 4/StructParent 324/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L23)>>
 endobj
 31023 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 341.44818 164.71814 355.83618]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/AmplitudeError/)>>/F 4/StructParent 325/Contents(reference/python/feynkit-community/AmplitudeError/)>>
 endobj
 31024 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 341.44818 203.31714 355.83618]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L234)>>/F 4/StructParent 326/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L234)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 341.44818 203.31714 355.83618]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L234)>>/F 4/StructParent 326/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L234)>>
 endobj
 31025 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 366.7262 164.71814 381.1142]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/AmplitudeLeg/)>>/F 4/StructParent 329/Contents(reference/python/feynkit-community/AmplitudeLeg/)>>
 endobj
 31026 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 366.7262 203.31714 381.1142]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L250)>>/F 4/StructParent 330/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L250)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 366.7262 203.31714 381.1142]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L250)>>/F 4/StructParent 330/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L250)>>
 endobj
 31027 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 727.91876 164.71814 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/AmplitudeOptions/)>>/F 4/StructParent 333/Contents(reference/python/feynkit-community/AmplitudeOptions/)>>
 endobj
 31028 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L346)>>/F 4/StructParent 334/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L346)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L346)>>/F 4/StructParent 334/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L346)>>
 endobj
 31029 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 79.259094 164.71814 93.647095]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Boost/)>>/F 4/StructParent 336/Contents(reference/python/feynkit-community/Boost/)>>
 endobj
 31030 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 79.259094 203.31714 93.647095]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L397)>>/F 4/StructParent 337/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L397)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 79.259094 203.31714 93.647095]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L397)>>/F 4/StructParent 337/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L397)>>
 endobj
 31031 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 210.0188 164.71814 224.4068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/BuiltDiagramIterator/)>>/F 4/StructParent 339/Contents(reference/python/feynkit-community/BuiltDiagramIterator/)>>
 endobj
 31032 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 210.0188 203.31714 224.4068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L476)>>/F 4/StructParent 340/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L476)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 210.0188 203.31714 224.4068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L476)>>/F 4/StructParent 340/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L476)>>
 endobj
 31033 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 457.0355 164.71814 471.4235]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/BuiltDiagramSet/)>>/F 4/StructParent 347/Contents(reference/python/feynkit-community/BuiltDiagramSet/)>>
 endobj
 31034 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 457.0355 203.31714 471.4235]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L513)>>/F 4/StructParent 348/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L513)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 457.0355 203.31714 471.4235]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L513)>>/F 4/StructParent 348/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L513)>>
 endobj
 31035 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 451.28183 164.71814 465.66983]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CancellationToken/)>>/F 4/StructParent 350/Contents(reference/python/feynkit-community/CancellationToken/)>>
 endobj
 31036 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 451.28183 203.31714 465.66983]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L715)>>/F 4/StructParent 351/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L715)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 451.28183 203.31714 465.66983]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L715)>>/F 4/StructParent 351/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L715)>>
 endobj
 31037 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 139.95709 164.71814 154.3451]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CffError/)>>/F 4/StructParent 352/Contents(reference/python/feynkit-community/CffError/)>>
 endobj
 31038 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 139.95709 203.31714 154.3451]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L761)>>/F 4/StructParent 353/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L761)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 139.95709 203.31714 154.3451]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L761)>>/F 4/StructParent 353/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L761)>>
 endobj
 31039 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 425.64975 164.71814 440.03775]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CffOrientation/)>>/F 4/StructParent 358/Contents(reference/python/feynkit-community/CffOrientation/)>>
 endobj
 31040 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 425.64975 203.31714 440.03775]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L781)>>/F 4/StructParent 359/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L781)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 425.64975 203.31714 440.03775]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L781)>>/F 4/StructParent 359/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L781)>>
 endobj
 31041 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 201.74268 164.71814 216.13068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CffReport/)>>/F 4/StructParent 362/Contents(reference/python/feynkit-community/CffReport/)>>
 endobj
 31042 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 201.74268 203.31714 216.13068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L934)>>/F 4/StructParent 363/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L934)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 201.74268 203.31714 216.13068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L934)>>/F 4/StructParent 363/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L934)>>
 endobj
 31043 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 723.07874 164.71814 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CffRepresentation/)>>/F 4/StructParent 373/Contents(reference/python/feynkit-community/CffRepresentation/)>>
 endobj
 31044 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 723.07874 203.31714 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1036)>>/F 4/StructParent 374/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1036)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 723.07874 203.31714 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1036)>>/F 4/StructParent 374/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1036)>>
 endobj
 31045 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 565.9314 164.71814 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CffSurfaceGroup/)>>/F 4/StructParent 376/Contents(reference/python/feynkit-community/CffSurfaceGroup/)>>
 endobj
 31046 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 565.9314 203.31714 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1339)>>/F 4/StructParent 377/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1339)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 565.9314 203.31714 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1339)>>/F 4/StructParent 377/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1339)>>
 endobj
 31047 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 164.5249 164.71814 178.9129]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ClusteringResult/)>>/F 4/StructParent 380/Contents(reference/python/feynkit-community/ClusteringResult/)>>
 endobj
 31048 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 164.5249 203.31714 178.9129]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1396)>>/F 4/StructParent 381/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1396)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 164.5249 203.31714 178.9129]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1396)>>/F 4/StructParent 381/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1396)>>
 endobj
 31049 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 229.55072 164.71814 243.93872]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Counts/)>>/F 4/StructParent 384/Contents(reference/python/feynkit-community/Counts/)>>
 endobj
 31050 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 229.55072 203.31714 243.93872]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1506)>>/F 4/StructParent 385/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1506)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 229.55072 203.31714 243.93872]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1506)>>/F 4/StructParent 385/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1506)>>
 endobj
 31051 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 528.0034 164.71814 542.39136]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Coupling/)>>/F 4/StructParent 389/Contents(reference/python/feynkit-community/Coupling/)>>
 endobj
 31052 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 528.0034 203.31714 542.39136]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1599)>>/F 4/StructParent 390/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1599)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 528.0034 203.31714 542.39136]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1599)>>/F 4/StructParent 390/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1599)>>
 endobj
 31053 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 244.71417 164.71814 259.10217]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CrossFreeFamily/)>>/F 4/StructParent 394/Contents(reference/python/feynkit-community/CrossFreeFamily/)>>
 endobj
 31054 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 244.71417 203.31714 259.10217]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1716)>>/F 4/StructParent 395/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1716)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 244.71417 203.31714 259.10217]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1716)>>/F 4/StructParent 395/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1716)>>
 endobj
 31055 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 638.08105 164.71814 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CutAmplitude/)>>/F 4/StructParent 398/Contents(reference/python/feynkit-community/CutAmplitude/)>>
 endobj
 31056 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 638.08105 203.31714 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1858)>>/F 4/StructParent 399/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1858)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 638.08105 203.31714 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1858)>>/F 4/StructParent 399/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1858)>>
 endobj
 31057 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 513.3115 164.71814 527.69946]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CutPartition/)>>/F 4/StructParent 401/Contents(reference/python/feynkit-community/CutPartition/)>>
 endobj
 31058 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 513.3115 203.31714 527.69946]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1913)>>/F 4/StructParent 402/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1913)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 513.3115 203.31714 527.69946]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1913)>>/F 4/StructParent 402/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1913)>>
 endobj
 31059 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 428.7559 164.71814 443.1439]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/CutPropagator/)>>/F 4/StructParent 406/Contents(reference/python/feynkit-community/CutPropagator/)>>
 endobj
 31060 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 428.7559 203.31714 443.1439]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1967)>>/F 4/StructParent 407/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L1967)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 428.7559 203.31714 443.1439]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1967)>>/F 4/StructParent 407/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L1967)>>
 endobj
 31061 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 727.91876 164.71814 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Cuts/)>>/F 4/StructParent 411/Contents(reference/python/feynkit-community/Cuts/)>>
 endobj
 31062 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2044)>>/F 4/StructParent 412/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2044)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2044)>>/F 4/StructParent 412/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2044)>>
 endobj
 31063 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 740.3247 164.71814 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramCut/)>>/F 4/StructParent 416/Contents(reference/python/feynkit-community/DiagramCut/)>>
 endobj
 31064 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 740.3247 203.31714 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2132)>>/F 4/StructParent 417/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2132)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 740.3247 203.31714 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2132)>>/F 4/StructParent 417/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2132)>>
 endobj
 31065 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 690.7009 164.71814 705.0889]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramCutSide/)>>/F 4/StructParent 419/Contents(reference/python/feynkit-community/DiagramCutSide/)>>
 endobj
 31066 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 690.7009 203.31714 705.0889]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2254)>>/F 4/StructParent 420/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2254)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 690.7009 203.31714 705.0889]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2254)>>/F 4/StructParent 420/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2254)>>
 endobj
 31067 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 490.78555 164.71814 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramEdge/)>>/F 4/StructParent 429/Contents(reference/python/feynkit-community/DiagramEdge/)>>
 endobj
 31068 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 490.78555 203.31714 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2305)>>/F 4/StructParent 430/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2305)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 490.78555 203.31714 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2305)>>/F 4/StructParent 430/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2305)>>
 endobj
 31069 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 216.67865 164.71814 231.06665]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramError/)>>/F 4/StructParent 431/Contents(reference/python/feynkit-community/DiagramError/)>>
 endobj
 31070 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 216.67865 203.31714 231.06665]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2645)>>/F 4/StructParent 432/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2645)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 216.67865 203.31714 231.06665]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2645)>>/F 4/StructParent 432/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2645)>>
 endobj
 31071 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 304.2304 164.71814 318.6184]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramGroup/)>>/F 4/StructParent 434/Contents(reference/python/feynkit-community/DiagramGroup/)>>
 endobj
 31072 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 304.2304 203.31714 318.6184]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2665)>>/F 4/StructParent 435/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2665)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 304.2304 203.31714 318.6184]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2665)>>/F 4/StructParent 435/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2665)>>
 endobj
 31073 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 220.80847 164.71814 235.19641]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramHalfEdge/)>>/F 4/StructParent 437/Contents(reference/python/feynkit-community/DiagramHalfEdge/)>>
 endobj
 31074 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 220.80847 203.31714 235.19641]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2708)>>/F 4/StructParent 438/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2708)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 220.80847 203.31714 235.19641]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2708)>>/F 4/StructParent 438/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2708)>>
 endobj
 31075 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 353.85413 164.71814 368.24213]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramIterator/)>>/F 4/StructParent 440/Contents(reference/python/feynkit-community/DiagramIterator/)>>
 endobj
 31076 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 353.85413 203.31714 368.24213]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2759)>>/F 4/StructParent 441/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2759)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 353.85413 203.31714 368.24213]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2759)>>/F 4/StructParent 441/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2759)>>
 endobj
 31077 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 83.43701 164.71814 97.82501]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramSet/)>>/F 4/StructParent 445/Contents(reference/python/feynkit-community/DiagramSet/)>>
 endobj
 31078 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 83.43701 203.31714 97.82501]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2795)>>/F 4/StructParent 446/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2795)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 83.43701 203.31714 97.82501]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2795)>>/F 4/StructParent 446/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2795)>>
 endobj
 31079 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 527.4513 164.71814 541.83936]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramStyle/)>>/F 4/StructParent 451/Contents(reference/python/feynkit-community/DiagramStyle/)>>
 endobj
 31080 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 527.4513 203.31714 541.83936]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2924)>>/F 4/StructParent 452/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L2924)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 527.4513 203.31714 541.83936]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2924)>>/F 4/StructParent 452/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L2924)>>
 endobj
 31081 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 266.7685 164.71814 281.1565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramThresholdCandidate/)>>/F 4/StructParent 454/Contents(reference/python/feynkit-community/DiagramThresholdCandidate/)>>
 endobj
 31082 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 266.7685 203.31714 281.1565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3041)>>/F 4/StructParent 455/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3041)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 266.7685 203.31714 281.1565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3041)>>/F 4/StructParent 455/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3041)>>
 endobj
 31083 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 612.559 164.71814 626.947]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/DiagramVertex/)>>/F 4/StructParent 459/Contents(reference/python/feynkit-community/DiagramVertex/)>>
 endobj
 31084 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 612.559 203.31714 626.947]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3108)>>/F 4/StructParent 460/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3108)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 612.559 203.31714 626.947]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3108)>>/F 4/StructParent 460/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3108)>>
 endobj
 31085 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 638.08105 164.71814 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/EnergySurface/)>>/F 4/StructParent 464/Contents(reference/python/feynkit-community/EnergySurface/)>>
 endobj
 31086 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 638.08105 203.31714 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3220)>>/F 4/StructParent 465/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3220)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 638.08105 203.31714 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3220)>>/F 4/StructParent 465/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3220)>>
 endobj
 31087 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 257.83032 164.71814 272.21832]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/EvaluatedValues/)>>/F 4/StructParent 467/Contents(reference/python/feynkit-community/EvaluatedValues/)>>
 endobj
 31088 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 257.83032 203.31714 272.21832]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3364)>>/F 4/StructParent 468/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3364)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 257.83032 203.31714 272.21832]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3364)>>/F 4/StructParent 468/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3364)>>
 endobj
 31089 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 499.06168 164.71814 513.4497]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/EvaluationRequest/)>>/F 4/StructParent 471/Contents(reference/python/feynkit-community/EvaluationRequest/)>>
 endobj
 31090 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 499.06168 203.31714 513.4497]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3426)>>/F 4/StructParent 472/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3426)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 499.06168 203.31714 513.4497]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3426)>>/F 4/StructParent 472/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3426)>>
 endobj
 31091 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 262.17255 164.71814 276.56055]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/FeynkitError/)>>/F 4/StructParent 473/Contents(reference/python/feynkit-community/FeynkitError/)>>
 endobj
 31092 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 262.17255 203.31714 276.56055]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3510)>>/F 4/StructParent 474/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3510)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 262.17255 203.31714 276.56055]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3510)>>/F 4/StructParent 474/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3510)>>
 endobj
 31093 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 80.920044 164.71814 95.308044]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/FeynmanDiagram/)>>/F 4/StructParent 514/Contents(reference/python/feynkit-community/FeynmanDiagram/)>>
 endobj
 31094 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 80.920044 203.31714 95.308044]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3526)>>/F 4/StructParent 515/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L3526)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 80.920044 203.31714 95.308044]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3526)>>/F 4/StructParent 515/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L3526)>>
 endobj
 31095 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 87.53522 164.71814 101.92322]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/FormFactor/)>>/F 4/StructParent 518/Contents(reference/python/feynkit-community/FormFactor/)>>
 endobj
 31096 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 87.53522 203.31714 101.92322]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L4820)>>/F 4/StructParent 519/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L4820)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 87.53522 203.31714 101.92322]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L4820)>>/F 4/StructParent 519/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L4820)>>
 endobj
 31097 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 291.58038 164.71814 305.96838]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/FourMomentum/)>>/F 4/StructParent 530/Contents(reference/python/feynkit-community/FourMomentum/)>>
 endobj
 31098 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 291.58038 203.31714 305.96838]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L4908)>>/F 4/StructParent 531/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L4908)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 291.58038 203.31714 305.96838]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L4908)>>/F 4/StructParent 531/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L4908)>>
 endobj
 31099 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 739.77264 164.71814 754.16064]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/GenerationError/)>>/F 4/StructParent 533/Contents(reference/python/feynkit-community/GenerationError/)>>
 endobj
 31100 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 739.77264 203.31714 754.16064]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5306)>>/F 4/StructParent 534/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5306)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 739.77264 203.31714 754.16064]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5306)>>/F 4/StructParent 534/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5306)>>
 endobj
 31101 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 565.9314 164.71814 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/GenerationProgress/)>>/F 4/StructParent 536/Contents(reference/python/feynkit-community/GenerationProgress/)>>
 endobj
 31102 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 565.9314 203.31714 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5324)>>/F 4/StructParent 537/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5324)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 565.9314 203.31714 580.31934]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5324)>>/F 4/StructParent 537/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5324)>>
 endobj
 31103 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 665.88904 164.71814 680.2771]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/GenerationReport/)>>/F 4/StructParent 540/Contents(reference/python/feynkit-community/GenerationReport/)>>
 endobj
 31104 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 665.88904 203.31714 680.2771]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5386)>>/F 4/StructParent 541/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5386)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 665.88904 203.31714 680.2771]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5386)>>/F 4/StructParent 541/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5386)>>
 endobj
 31105 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 641.0772 164.71814 655.4652]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/GroupMember/)>>/F 4/StructParent 544/Contents(reference/python/feynkit-community/GroupMember/)>>
 endobj
 31106 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 641.0772 203.31714 655.4652]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5476)>>/F 4/StructParent 545/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5476)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 641.0772 203.31714 655.4652]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5476)>>/F 4/StructParent 545/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5476)>>
 endobj
 31107 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 416.82156 164.71814 431.20956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Grouping/)>>/F 4/StructParent 548/Contents(reference/python/feynkit-community/Grouping/)>>
 endobj
 31108 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 416.82156 203.31714 431.20956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5579)>>/F 4/StructParent 549/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5579)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 416.82156 203.31714 431.20956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5579)>>/F 4/StructParent 549/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5579)>>
 endobj
 31109 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 441.1618 164.71814 455.5498]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Helicity/)>>/F 4/StructParent 553/Contents(reference/python/feynkit-community/Helicity/)>>
 endobj
 31110 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 441.1618 203.31714 455.5498]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5631)>>/F 4/StructParent 554/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5631)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 441.1618 203.31714 455.5498]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5631)>>/F 4/StructParent 554/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5631)>>
 endobj
 31111 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 375.5915 164.71814 389.9795]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/IntegralFamily/)>>/F 4/StructParent 572/Contents(reference/python/feynkit-community/IntegralFamily/)>>
 endobj
 31112 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 375.5915 203.31714 389.9795]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5760)>>/F 4/StructParent 573/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L5760)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 375.5915 203.31714 389.9795]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5760)>>/F 4/StructParent 573/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L5760)>>
 endobj
 31113 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 760.21063 164.71814 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/IntegralFamilyError/)>>/F 4/StructParent 575/Contents(reference/python/feynkit-community/IntegralFamilyError/)>>
 endobj
 31114 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6370)>>/F 4/StructParent 576/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6370)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6370)>>/F 4/StructParent 576/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6370)>>
 endobj
 31115 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 154.4049 164.71814 168.79291]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/IntegralMapping/)>>/F 4/StructParent 578/Contents(reference/python/feynkit-community/IntegralMapping/)>>
 endobj
 31116 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 154.4049 203.31714 168.79291]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6391)>>/F 4/StructParent 579/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6391)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 154.4049 203.31714 168.79291]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6391)>>/F 4/StructParent 579/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6391)>>
 endobj
 31117 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 490.78555 164.71814 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Jet/)>>/F 4/StructParent 583/Contents(reference/python/feynkit-community/Jet/)>>
 endobj
 31118 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 490.78555 203.31714 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6473)>>/F 4/StructParent 584/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6473)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 490.78555 203.31714 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6473)>>/F 4/StructParent 584/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6473)>>
 endobj
 31119 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 365.46393 164.71814 379.85193]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/JetDefinition/)>>/F 4/StructParent 589/Contents(reference/python/feynkit-community/JetDefinition/)>>
 endobj
 31120 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 365.46393 203.31714 379.85193]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6589)>>/F 4/StructParent 590/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6589)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 365.46393 203.31714 379.85193]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6589)>>/F 4/StructParent 590/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6589)>>
 endobj
 31121 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 287.45056 164.71814 301.83856]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Kinematics/)>>/F 4/StructParent 599/Contents(reference/python/feynkit-community/Kinematics/)>>
 endobj
 31122 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 287.45056 203.31714 301.83856]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6740)>>/F 4/StructParent 600/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L6740)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 287.45056 203.31714 301.83856]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6740)>>/F 4/StructParent 600/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L6740)>>
 endobj
 31123 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 760.21063 164.71814 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/KinematicsError/)>>/F 4/StructParent 602/Contents(reference/python/feynkit-community/KinematicsError/)>>
 endobj
 31124 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7033)>>/F 4/StructParent 603/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7033)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7033)>>/F 4/StructParent 603/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7033)>>
 endobj
 31125 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 665.1789 164.71814 679.5669]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/LoadedModel/)>>/F 4/StructParent 606/Contents(reference/python/feynkit-community/LoadedModel/)>>
 endobj
 31126 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 665.1789 203.31714 679.5669]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7049)>>/F 4/StructParent 607/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7049)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 665.1789 203.31714 679.5669]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7049)>>/F 4/StructParent 607/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7049)>>
 endobj
 31127 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 341.9143 164.71814 356.3023]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/LoopCounts/)>>/F 4/StructParent 609/Contents(reference/python/feynkit-community/LoopCounts/)>>
 endobj
 31128 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 341.9143 203.31714 356.3023]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7144)>>/F 4/StructParent 610/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7144)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 341.9143 203.31714 356.3023]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7144)>>/F 4/StructParent 610/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7144)>>
 endobj
 31129 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 204.02863 164.71814 218.41663]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/LoopMomentumBasis/)>>/F 4/StructParent 617/Contents(reference/python/feynkit-community/LoopMomentumBasis/)>>
 endobj
 31130 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 204.02863 203.31714 218.41663]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7215)>>/F 4/StructParent 618/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7215)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 204.02863 203.31714 218.41663]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7215)>>/F 4/StructParent 618/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7215)>>
 endobj
 31131 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 490.78555 164.71814 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Loops/)>>/F 4/StructParent 621/Contents(reference/python/feynkit-community/Loops/)>>
 endobj
 31132 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 490.78555 203.31714 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7442)>>/F 4/StructParent 622/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7442)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 490.78555 203.31714 505.17355]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7442)>>/F 4/StructParent 622/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7442)>>
 endobj
 31133 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 399.104 164.71814 413.492]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/LorentzStructure/)>>/F 4/StructParent 625/Contents(reference/python/feynkit-community/LorentzStructure/)>>
 endobj
 31134 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 399.104 203.31714 413.492]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7510)>>/F 4/StructParent 626/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7510)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 399.104 203.31714 413.492]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7510)>>/F 4/StructParent 626/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7510)>>
 endobj
 31135 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 760.21063 164.71814 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/LtdReport/)>>/F 4/StructParent 629/Contents(reference/python/feynkit-community/LtdReport/)>>
 endobj
 31136 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7604)>>/F 4/StructParent 630/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7604)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7604)>>/F 4/StructParent 630/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7604)>>
 endobj
 31137 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 613.26917 164.71814 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/LtdRepresentation/)>>/F 4/StructParent 635/Contents(reference/python/feynkit-community/LtdRepresentation/)>>
 endobj
 31138 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 613.26917 203.31714 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7675)>>/F 4/StructParent 636/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7675)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 613.26917 203.31714 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7675)>>/F 4/StructParent 636/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7675)>>
 endobj
 31139 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 578.3373 164.71814 592.72534]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/LtdResidue/)>>/F 4/StructParent 641/Contents(reference/python/feynkit-community/LtdResidue/)>>
 endobj
 31140 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 578.3373 203.31714 592.72534]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7859)>>/F 4/StructParent 642/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L7859)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 578.3373 203.31714 592.72534]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7859)>>/F 4/StructParent 642/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L7859)>>
 endobj
 31141 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 192.33289 164.71814 206.72089]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Model/)>>/F 4/StructParent 659/Contents(reference/python/feynkit-community/Model/)>>
 endobj
 31142 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 192.33289 203.31714 206.72089]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8035)>>/F 4/StructParent 660/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8035)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 192.33289 203.31714 206.72089]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8035)>>/F 4/StructParent 660/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8035)>>
 endobj
 31143 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 653.01697 164.71814 667.405]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ModelError/)>>/F 4/StructParent 662/Contents(reference/python/feynkit-community/ModelError/)>>
 endobj
 31144 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 653.01697 203.31714 667.405]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8721)>>/F 4/StructParent 663/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8721)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 653.01697 203.31714 667.405]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8721)>>/F 4/StructParent 663/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8721)>>
 endobj
 31145 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 665.88904 164.71814 680.2771]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ModelExpression/)>>/F 4/StructParent 665/Contents(reference/python/feynkit-community/ModelExpression/)>>
 endobj
 31146 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 665.88904 203.31714 680.2771]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8738)>>/F 4/StructParent 666/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8738)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 665.88904 203.31714 680.2771]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8738)>>/F 4/StructParent 666/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8738)>>
 endobj
 31147 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 399.104 164.71814 413.492]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ModelFunction/)>>/F 4/StructParent 669/Contents(reference/python/feynkit-community/ModelFunction/)>>
 endobj
 31148 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 399.104 203.31714 413.492]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8787)>>/F 4/StructParent 670/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8787)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 399.104 203.31714 413.492]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8787)>>/F 4/StructParent 670/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8787)>>
 endobj
 31149 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 75.12927 164.71814 89.51727]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/MomentumSignature/)>>/F 4/StructParent 673/Contents(reference/python/feynkit-community/MomentumSignature/)>>
 endobj
 31150 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 75.12927 203.31714 89.51727]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8892)>>/F 4/StructParent 674/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L8892)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 75.12927 203.31714 89.51727]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8892)>>/F 4/StructParent 674/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L8892)>>
 endobj
 31151 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 760.21063 164.71814 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Naming/)>>/F 4/StructParent 677/Contents(reference/python/feynkit-community/Naming/)>>
 endobj
 31152 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9001)>>/F 4/StructParent 678/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9001)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9001)>>/F 4/StructParent 678/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9001)>>
 endobj
 31153 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 477.0074 164.71814 491.3954]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/NumeratorOptions/)>>/F 4/StructParent 681/Contents(reference/python/feynkit-community/NumeratorOptions/)>>
 endobj
 31154 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 477.0074 203.31714 491.3954]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9044)>>/F 4/StructParent 682/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9044)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 477.0074 203.31714 491.3954]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9044)>>/F 4/StructParent 682/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9044)>>
 endobj
 31155 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 760.21063 164.71814 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/OnShellEnergy/)>>/F 4/StructParent 685/Contents(reference/python/feynkit-community/OnShellEnergy/)>>
 endobj
 31156 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9124)>>/F 4/StructParent 686/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9124)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9124)>>/F 4/StructParent 686/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9124)>>
 endobj
 31157 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 226.55457 164.71814 240.94257]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Orders/)>>/F 4/StructParent 692/Contents(reference/python/feynkit-community/Orders/)>>
 endobj
 31158 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 226.55457 203.31714 240.94257]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9200)>>/F 4/StructParent 693/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9200)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 226.55457 203.31714 240.94257]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9200)>>/F 4/StructParent 693/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9200)>>
 endobj
 31159 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 154.4049 164.71814 168.79291]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Parameter/)>>/F 4/StructParent 698/Contents(reference/python/feynkit-community/Parameter/)>>
 endobj
 31160 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 154.4049 203.31714 168.79291]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9373)>>/F 4/StructParent 699/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9373)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 154.4049 203.31714 168.79291]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9373)>>/F 4/StructParent 699/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9373)>>
 endobj
 31161 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 613.26917 164.71814 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ParameterCard/)>>/F 4/StructParent 705/Contents(reference/python/feynkit-community/ParameterCard/)>>
 endobj
 31162 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 613.26917 203.31714 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9570)>>/F 4/StructParent 706/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9570)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 613.26917 203.31714 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9570)>>/F 4/StructParent 706/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9570)>>
 endobj
 31163 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 291.58038 164.71814 305.96838]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Particle/)>>/F 4/StructParent 719/Contents(reference/python/feynkit-community/Particle/)>>
 endobj
 31164 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 291.58038 203.31714 305.96838]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9734)>>/F 4/StructParent 720/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L9734)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 291.58038 203.31714 305.96838]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9734)>>/F 4/StructParent 720/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L9734)>>
 endobj
 31165 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 516.3076 164.71814 530.6956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ParticleSelector/)>>/F 4/StructParent 725/Contents(reference/python/feynkit-community/ParticleSelector/)>>
 endobj
 31166 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 516.3076 203.31714 530.6956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10221)>>/F 4/StructParent 726/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10221)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 516.3076 203.31714 530.6956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10221)>>/F 4/StructParent 726/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10221)>>
 endobj
 31167 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 254.36255 164.71814 268.75055]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/PreparedDiagram/)>>/F 4/StructParent 729/Contents(reference/python/feynkit-community/PreparedDiagram/)>>
 endobj
 31168 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 254.36255 203.31714 268.75055]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10383)>>/F 4/StructParent 730/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10383)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 254.36255 203.31714 268.75055]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10383)>>/F 4/StructParent 730/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10383)>>
 endobj
 31169 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 727.91876 164.71814 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/PreparedEdge/)>>/F 4/StructParent 733/Contents(reference/python/feynkit-community/PreparedEdge/)>>
 endobj
 31170 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10500)>>/F 4/StructParent 734/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10500)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10500)>>/F 4/StructParent 734/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10500)>>
 endobj
 31171 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 727.91876 164.71814 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/PreparedLeg/)>>/F 4/StructParent 736/Contents(reference/python/feynkit-community/PreparedLeg/)>>
 endobj
 31172 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10563)>>/F 4/StructParent 737/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10563)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10563)>>/F 4/StructParent 737/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10563)>>
 endobj
 31173 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 740.3247 164.71814 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Process/)>>/F 4/StructParent 745/Contents(reference/python/feynkit-community/Process/)>>
 endobj
 31174 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 740.3247 203.31714 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10612)>>/F 4/StructParent 746/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10612)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 740.3247 203.31714 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10612)>>/F 4/StructParent 746/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10612)>>
 endobj
 31175 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 565.2212 164.71814 579.6092]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Propagator/)>>/F 4/StructParent 749/Contents(reference/python/feynkit-community/Propagator/)>>
 endobj
 31176 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 565.2212 203.31714 579.6092]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10802)>>/F 4/StructParent 750/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10802)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 565.2212 203.31714 579.6092]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10802)>>/F 4/StructParent 750/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10802)>>
 endobj
 31177 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 416.34995 164.71814 430.73795]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/PropagatorMapping/)>>/F 4/StructParent 752/Contents(reference/python/feynkit-community/PropagatorMapping/)>>
 endobj
 31178 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 416.34995 203.31714 430.73795]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10903)>>/F 4/StructParent 753/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10903)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 416.34995 203.31714 430.73795]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10903)>>/F 4/StructParent 753/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10903)>>
 endobj
 31179 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 638.08105 164.71814 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Range/)>>/F 4/StructParent 758/Contents(reference/python/feynkit-community/Range/)>>
 endobj
 31180 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 638.08105 203.31714 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10958)>>/F 4/StructParent 759/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L10958)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 638.08105 203.31714 652.46906]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10958)>>/F 4/StructParent 759/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L10958)>>
 endobj
 31181 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 613.26917 164.71814 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Request/)>>/F 4/StructParent 767/Contents(reference/python/feynkit-community/Request/)>>
 endobj
 31182 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 613.26917 203.31714 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11104)>>/F 4/StructParent 768/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11104)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 613.26917 203.31714 627.6572]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11104)>>/F 4/StructParent 768/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11104)>>
 endobj
 31183 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 760.21063 164.71814 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Restrict/)>>/F 4/StructParent 772/Contents(reference/python/feynkit-community/Restrict/)>>
 endobj
 31184 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11390)>>/F 4/StructParent 773/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11390)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 760.21063 203.31714 774.59863]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11390)>>/F 4/StructParent 773/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11390)>>
 endobj
 31185 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 516.3076 164.71814 530.6956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Rotation/)>>/F 4/StructParent 777/Contents(reference/python/feynkit-community/Rotation/)>>
 endobj
 31186 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 516.3076 203.31714 530.6956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11490)>>/F 4/StructParent 778/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11490)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 516.3076 203.31714 530.6956]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11490)>>/F 4/StructParent 778/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11490)>>
 endobj
 31187 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 377.7599 164.71814 392.1479]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/RoutedSet/)>>/F 4/StructParent 781/Contents(reference/python/feynkit-community/RoutedSet/)>>
 endobj
 31188 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 377.7599 203.31714 392.1479]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11616)>>/F 4/StructParent 782/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11616)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 377.7599 203.31714 392.1479]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11616)>>/F 4/StructParent 782/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11616)>>
 endobj
 31189 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 715.5128 164.71814 729.9008]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Run/)>>/F 4/StructParent 786/Contents(reference/python/feynkit-community/Run/)>>
 endobj
 31190 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 715.5128 203.31714 729.9008]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11699)>>/F 4/StructParent 787/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11699)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 715.5128 203.31714 729.9008]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11699)>>/F 4/StructParent 787/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11699)>>
 endobj
 31191 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 496.8933 164.71814 511.2813]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Selection/)>>/F 4/StructParent 789/Contents(reference/python/feynkit-community/Selection/)>>
 endobj
 31192 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 496.8933 203.31714 511.2813]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11773)>>/F 4/StructParent 790/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11773)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 496.8933 203.31714 511.2813]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11773)>>/F 4/StructParent 790/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11773)>>
 endobj
 31193 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 648.6431 164.71814 663.0311]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/SignedRoutedDiagram/)>>/F 4/StructParent 793/Contents(reference/python/feynkit-community/SignedRoutedDiagram/)>>
 endobj
 31194 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 648.6431 203.31714 663.0311]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11811)>>/F 4/StructParent 794/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11811)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 648.6431 203.31714 663.0311]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11811)>>/F 4/StructParent 794/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11811)>>
 endobj
 31195 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 276.8885 164.71814 291.2765]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Skeleton/)>>/F 4/StructParent 796/Contents(reference/python/feynkit-community/Skeleton/)>>
 endobj
 31196 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 276.8885 203.31714 291.2765]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11901)>>/F 4/StructParent 797/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11901)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 276.8885 203.31714 291.2765]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11901)>>/F 4/StructParent 797/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11901)>>
 endobj
 31197 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 408.31787 164.71814 422.70587]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/SkeletonIterator/)>>/F 4/StructParent 799/Contents(reference/python/feynkit-community/SkeletonIterator/)>>
 endobj
 31198 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 408.31787 203.31714 422.70587]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11975)>>/F 4/StructParent 800/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L11975)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 408.31787 203.31714 422.70587]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11975)>>/F 4/StructParent 800/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L11975)>>
 endobj
 31199 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 266.7685 164.71814 281.1565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Skeletons/)>>/F 4/StructParent 802/Contents(reference/python/feynkit-community/Skeletons/)>>
 endobj
 31200 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 266.7685 203.31714 281.1565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12012)>>/F 4/StructParent 803/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12012)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 266.7685 203.31714 281.1565]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12012)>>/F 4/StructParent 803/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12012)>>
 endobj
 31201 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 71.03107 164.71814 85.41907]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/SquaredAmplitude/)>>/F 4/StructParent 810/Contents(reference/python/feynkit-community/SquaredAmplitude/)>>
 endobj
 31202 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 71.03107 203.31714 85.41907]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12063)>>/F 4/StructParent 811/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12063)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 71.03107 203.31714 85.41907]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12063)>>/F 4/StructParent 811/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12063)>>
 endobj
 31203 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 715.5128 164.71814 729.9008]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Subgraph/)>>/F 4/StructParent 817/Contents(reference/python/feynkit-community/Subgraph/)>>
 endobj
 31204 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 715.5128 203.31714 729.9008]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12267)>>/F 4/StructParent 818/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12267)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 715.5128 203.31714 729.9008]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12267)>>/F 4/StructParent 818/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12267)>>
 endobj
 31205 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 727.91876 164.71814 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/SurfaceFactor/)>>/F 4/StructParent 821/Contents(reference/python/feynkit-community/SurfaceFactor/)>>
 endobj
 31206 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12443)>>/F 4/StructParent 822/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12443)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 727.91876 203.31714 742.30676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12443)>>/F 4/StructParent 822/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12443)>>
 endobj
 31207 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 441.1618 164.71814 455.5498]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/SurfacePair/)>>/F 4/StructParent 824/Contents(reference/python/feynkit-community/SurfacePair/)>>
 endobj
 31208 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 441.1618 203.31714 455.5498]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12529)>>/F 4/StructParent 825/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12529)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 441.1618 203.31714 455.5498]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12529)>>/F 4/StructParent 825/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12529)>>
 endobj
 31209 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 117.18707 164.71814 131.57507]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Symbols/)>>/F 4/StructParent 828/Contents(reference/python/feynkit-community/Symbols/)>>
 endobj
 31210 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 117.18707 203.31714 131.57507]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12596)>>/F 4/StructParent 829/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12596)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 117.18707 203.31714 131.57507]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12596)>>/F 4/StructParent 829/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12596)>>
 endobj
 31211 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 598.3092 164.71814 612.6972]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Symmetrize/)>>/F 4/StructParent 834/Contents(reference/python/feynkit-community/Symmetrize/)>>
 endobj
 31212 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 598.3092 203.31714 612.6972]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12718)>>/F 4/StructParent 835/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12718)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 598.3092 203.31714 612.6972]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12718)>>/F 4/StructParent 835/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12718)>>
 endobj
 31213 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 104.07092 164.71814 118.45892]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/TensorReducer/)>>/F 4/StructParent 841/Contents(reference/python/feynkit-community/TensorReducer/)>>
 endobj
 31214 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 104.07092 203.31714 118.45892]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12842)>>/F 4/StructParent 842/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L12842)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 104.07092 203.31714 118.45892]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12842)>>/F 4/StructParent 842/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L12842)>>
 endobj
 31215 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 484.3698 164.71814 498.7578]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/TensorReductionError/)>>/F 4/StructParent 844/Contents(reference/python/feynkit-community/TensorReductionError/)>>
 endobj
 31216 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 484.3698 203.31714 498.7578]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13067)>>/F 4/StructParent 845/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13067)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 484.3698 203.31714 498.7578]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13067)>>/F 4/StructParent 845/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13067)>>
 endobj
 31217 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 363.73007 164.71814 378.11807]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ThreeMomentum/)>>/F 4/StructParent 854/Contents(reference/python/feynkit-community/ThreeMomentum/)>>
 endobj
 31218 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 363.73007 203.31714 378.11807]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13089)>>/F 4/StructParent 855/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13089)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 363.73007 203.31714 378.11807]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13089)>>/F 4/StructParent 855/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13089)>>
 endobj
 31219 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 343.40964 164.71814 357.79764]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/TopologyRules/)>>/F 4/StructParent 860/Contents(reference/python/feynkit-community/TopologyRules/)>>
 endobj
 31220 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 343.40964 203.31714 357.79764]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13423)>>/F 4/StructParent 861/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13423)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 343.40964 203.31714 357.79764]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13423)>>/F 4/StructParent 861/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13423)>>
 endobj
 31221 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 528.71356 164.71814 543.10156]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/TraversalTree/)>>/F 4/StructParent 865/Contents(reference/python/feynkit-community/TraversalTree/)>>
 endobj
 31222 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 528.71356 203.31714 543.10156]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13556)>>/F 4/StructParent 866/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13556)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 528.71356 203.31714 543.10156]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13556)>>/F 4/StructParent 866/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13556)>>
 endobj
 31223 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 201.74268 164.71814 216.13068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/UfoLoadDiagnostics/)>>/F 4/StructParent 871/Contents(reference/python/feynkit-community/UfoLoadDiagnostics/)>>
 endobj
 31224 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 201.74268 203.31714 216.13068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13659)>>/F 4/StructParent 872/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13659)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 201.74268 203.31714 216.13068]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13659)>>/F 4/StructParent 872/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13659)>>
 endobj
 31225 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 677.82886 164.71814 692.21686]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/UfoLoadError/)>>/F 4/StructParent 874/Contents(reference/python/feynkit-community/UfoLoadError/)>>
 endobj
 31226 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 677.82886 203.31714 692.21686]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13871)>>/F 4/StructParent 875/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13871)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 677.82886 203.31714 692.21686]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13871)>>/F 4/StructParent 875/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13871)>>
 endobj
 31227 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 342.93802 164.71814 357.326]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/UfoLoader/)>>/F 4/StructParent 878/Contents(reference/python/feynkit-community/UfoLoader/)>>
 endobj
 31228 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 342.93802 203.31714 357.326]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13887)>>/F 4/StructParent 879/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13887)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 342.93802 203.31714 357.326]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13887)>>/F 4/StructParent 879/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13887)>>
 endobj
 31229 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 528.0034 164.71814 542.39136]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/VertexRule/)>>/F 4/StructParent 883/Contents(reference/python/feynkit-community/VertexRule/)>>
 endobj
 31230 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 528.0034 203.31714 542.39136]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13985)>>/F 4/StructParent 884/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L13985)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 528.0034 203.31714 542.39136]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13985)>>/F 4/StructParent 884/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L13985)>>
 endobj
 31231 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 690.7009 164.71814 705.0889]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Veto/)>>/F 4/StructParent 887/Contents(reference/python/feynkit-community/Veto/)>>
 endobj
 31232 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 690.7009 203.31714 705.0889]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14111)>>/F 4/StructParent 888/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14111)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 690.7009 203.31714 705.0889]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14111)>>/F 4/StructParent 888/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14111)>>
 endobj
 31233 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 723.07874 164.71814 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Wavefunction/)>>/F 4/StructParent 891/Contents(reference/python/feynkit-community/Wavefunction/)>>
 endobj
 31234 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 723.07874 203.31714 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14182)>>/F 4/StructParent 892/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14182)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 723.07874 203.31714 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14182)>>/F 4/StructParent 892/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14182)>>
 endobj
 31235 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 421.77158 164.71814 436.15958]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Axis/)>>/F 4/StructParent 893/Contents(reference/python/feynkit-community/Axis/)>>
 endobj
 31236 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 421.77158 203.31714 436.15958]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14273)>>/F 4/StructParent 894/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14273)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 421.77158 203.31714 436.15958]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14273)>>/F 4/StructParent 894/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14273)>>
 endobj
 31237 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 95.65253 164.71814 110.04053]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/JetAlgorithm/)>>/F 4/StructParent 895/Contents(reference/python/feynkit-community/JetAlgorithm/)>>
 endobj
 31238 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 95.65253 203.31714 110.04053]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14288)>>/F 4/StructParent 896/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14288)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 95.65253 203.31714 110.04053]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14288)>>/F 4/StructParent 896/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14288)>>
 endobj
 31239 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 495.1835 164.71814 509.5715]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ParameterNature/)>>/F 4/StructParent 898/Contents(reference/python/feynkit-community/ParameterNature/)>>
 endobj
 31240 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 495.1835 203.31714 509.5715]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14305)>>/F 4/StructParent 899/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14305)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 495.1835 203.31714 509.5715]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14305)>>/F 4/StructParent 899/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14305)>>
 endobj
 31241 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 207.07837 164.71814 221.46637]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/ParameterType/)>>/F 4/StructParent 900/Contents(reference/python/feynkit-community/ParameterType/)>>
 endobj
 31242 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 207.07837 203.31714 221.46637]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14321)>>/F 4/StructParent 901/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14321)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 207.07837 203.31714 221.46637]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14321)>>/F 4/StructParent 901/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14321)>>
 endobj
 31243 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 196.84973 164.71814 211.23773]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/feynkit-community/Stage/)>>/F 4/StructParent 903/Contents(reference/python/feynkit-community/Stage/)>>
 endobj
 31244 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 196.84973 203.31714 211.23773]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14337)>>/F 4/StructParent 904/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/feynkit-community.pyi#L14337)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 196.84973 203.31714 211.23773]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14337)>>/F 4/StructParent 904/Contents(https://github.com/alphal00p/gammaloop/blob/4b611ce4b59ed8ddc7f053e25bd994d8d58d7c9a/docs/api/python/feynkit-community.pyi#L14337)>>
 endobj
 31245 0 obj
 [/ICCBased 34294 0 R]
@@ -109322,20 +109322,26 @@ xœÍšMo7†ïş·h­Â¦†œáW¤@#hÑŠêÔª‡Ø¨
 endstream
 endobj
 34293 0 obj
-<</Length 3027/Filter/FlateDecode>>
+<</Length 3025/Filter/FlateDecode>>
 stream
-xœİİÜÆÀßıW,ŒÔÉ=˜7ä|£F ÇÍEîÍîCÎè(CëÜÿB»ú‰¢¤™Yß^rëıĞP"9?r¨sıë~{xóæú—wßÔ?şôşİ‹ÿğ êğ^ApÍÁ;•3‡/¿_Q‡/Ôá//~º=¨Ãí×ë{u@æp{?İ¼Üşşé‡ÏJ)º
-êøÏJÑéõé•°ıÜµï›7ÿ™ö=¥ßŸ>™ş¸LÛöóö½òKƒ_ıãö¯/~¾}ñ÷?ÿòîz¬ô`,8EÎ-êˆ‹Zø¬Tw±İùš«púêîø÷1ÕÙÑw
-ıì—÷íï“ßuškGi£]2–KÆ<v•Œ™C{fÔ­‘µŞ}2jşW¯}§€d4téå÷vÃ÷F'æt{-ö<ü^v£^‚İ¨ş‡Å±“Ïº+˜\ÉxÙdFê/½¾ı5âƒ‚(±!ñ“£ígæÕkT ”RZÙ¥ÓKEÌ¾ïN{y¾‘0ß4¡Énı•¦²l†éJù«×bŒÑÅ^v2h£Mm§GÅÿâøúf49ûK™ü#G m×_VòÃ‡e||¿l8-x¿Ÿ“ÇÓ{}uûo^¢¹şÛoÿúáŸW3ÑA‘ß"ZI>Z³©nB¾j59	0½»wÊò[ÏØg^Mp9åYb‰?5ş²l;Ó	)f›R${|~\4ˆcd:@¿I&„åÙÛ{íD£ãÙÖÌÏE…øeÿtÑ¡¶†ş¹*ú‚ü³I¬zft?éD¥3Î”QªbC‰ól#A°›„®xæf¶ZÒÓ4´‹ §Ï¿&
-»›XªKDøXÕG›>:w‰…İ3Kºc„´WÈ{] &¨=]¶Ì—5Ùâ|Eé‰ûöıj±ç¯èªÍÎ&³F\»Sç±mmU©¶¥9aæBªMBå9ñ¶ùs¼ê›ô_7cíŞŒMp“Ì£&?ß¼¿¹»ù ìıxÀã>Ìä±rO}ìÿ|êñúxÒÚÑ
-“ÈzpFNL4äÊ	Ä~û}Šõ.ƒ8óÃÈ•w®¾Ów–¢PwJÄÇÓï¿ëó—ãdê×:éÑ/'ç>‰3³‰;ú)
-&q‚IÚêi zgk"×bO·¶k‰ÿ˜®h’˜Ğ+l­lµ‘NŞr'h?0qÁ‡:[ı­*dËKœ§¤, 	[Î@¶Fçïvüæ£°Ş§&¤œÚWQÉA=ò¤=8ç¶È^sÍnÒ÷iĞ6…‡îûşøÄùºQ¦‰Ò4åé¼JS AóÒƒ6ù|ß<ªâå"HX4;òà}õ,‹Œ@£5‘Ï‰F]Àèc(ù	.À­š	T Âlƒìâ1kh´à!*µOÂ§÷ã7A8¡yô"C@Ú[E%Ÿæá‚L r´Eö*Ÿ2	Ò~Úå!4J ï7¸Ø< iô€Ú«|}®`F7sjĞjcF£€™5‘Ï3B)tI0(Q)­ğ]ÑÌŠ2°–¶œÁÒ=;DÊù**0¢ª“åÕÙß#ó{İ(È%G/'™•›—%,ó»}BúPzÇ^X{·@Pÿ<¤ôà›»(eøˆ'T{m£©N¼°L¼U‘ÛŠßéMïÙ­İ…bàúQ‚í˜j­‰€
-½ÍVä.’¦të¼Ó[Î`oBôvcVdPàk½83óèBJMt)õ´Ê8›¬áfk½ö–d;JŠ©7“ªzÃ9dRm¥åËñÜ Cq°«á‡ú3?“NÙÖz”J<$'NËîä„”ÑÌƒ¹ñ”Æ•Ñl Æ œª;×
- ]ù´ MÂä(¼
-6Etb´1[¿û¸:è8ë7œÀÖ™&…¹‘ˆÊ}S–,u½"ê7Nüì<tk¯ Ñ[*ƒÈ2·¬pßÒz„Õëû–n­‰\q;ñ~J·M.½Û¿ñÁnZJú2•¸NÖHI_™N:İl¤“Ç&Èêª¨D “eBE´@·È~>t:CædçANë š"å{ò‚@ k!èê5}­‰|:%1&-º}dámZ¶´c–‰Á† B¶Úw1ËqKÂÁª-g[rv8fH´Qšª¨D`–›‡ÒÚ…-²ÿßî,:#a¨„	ËrÂŞkŒ©^ówNÀĞšÈÁĞ°f’2‚›{a«C®öI\Q•Ùcy‰÷V8¡(lu¨¡H^	[JóÉ’(ázçÑHÑ©lş/#ÇÏnØæ†‹­^t÷Z@ÎšÈo€½|Œ°ùÖ3Ëk@Ç&áÏTä.txf¹ã(‡N —B*ãTn¯ ‰^*·úØ“Ş=,­ïø le(šğc¢À¤èÕãPcÖD®Ú¿cºŞA™ÍG-Û. TãÉTä.Æ’j<ez]^/	5 ¥O•	Fªñ;ÙÅÔx¦"f§6û>¹…7ÙŞW€Š­.Ç‚•êÒ%YæVö›€|pº6¸„çë2ÏB®:ùQËùQ¶2÷Á+.'H¥ªÍÊ¢2¤*:èQH‘*xÚ3Î‘"	9RÙÄ_†M¶•› ›ˆ*Ã&
-ûÊ×e®>b99ÓÇ '¶v‰ÒöãZ!UÊVç.ÜD'äJ¥ÚÍã’¥*J‘x„l©ÜÙ[y92[ÊŠT8ß—ƒJØTn\«¨:dP	ÛÊ×…^2eP‘„™\…î{8Ni‰3…úÍâ*#¦†ZĞ ²iŠî‚öÛ´Õ<¢ik€H—ÒCB–°+ÜXˆæÈö…¯İëA;ûEd/•YÙ.ú`ó¼a\«¯AÛ¸éÎ°³QÚPE-ÂÛ.n!øfgD},CXòVÇ¤é6ÜéÈÂ~î¤ŸD÷:%ßR“œIIjze}z¨„A§÷·“¹3YÌˆÙ"3M?¿zí‡•ÜB¸sfŒO.ß+¥÷'{N/İoª"±ªî<«TÒe3é„·`ã1 ¯^wfà‘˜fOõÓêb°ğªĞË<IŞ±âa’H3²±3HI[3Jm“¤¤ÍUÔ")’¶gÔwÖ§ßŸ$mĞ(c‚ "¦ÇÅ "Dˆ¶~e™.ˆV…^8ˆö…¦ûÆğdx¶öÁ‡ir1ºUPh<øp]/ú§Ã«¨E„¯ï — nçBĞQQ!$ø{7tô`İ*†Lï‹>ëB/>5VR_BæÆzˆŞi—o²}¸bši‰I©ópÅt×  )TÒŠD+®“†3€ÖmşaÅ´ïĞ&@$«m!7X1]+XèÏP+dÚV°Zzé°Z¯‰H^ µÌ6ÈNIÍKí“‡"¦=Æˆ5Ô"±ˆiƒ1,Ûê;ìÀˆi¾1,ÛÊ¸ Àˆé 1ÀÈğÁÕ‡Ób€ÑªĞK‡QY¥Yò¦ÛT³§ĞùÆÚ*¦»Äğè_©í2AÅ,²,5O¾Y[G-"¨˜‚›lØ$ı9‚*.w3-C†À)¦ãÃÀ©ãÍ3Ô¹™–§V…^:§ÊïNIıÉIbU®Áö±Šé61bU¡ıòXÅ´Ÿ±ª†Z$V1½&F¬ªîĞÀ*¦ÃÅÀª"lH¬6ƒh£@áJáLsˆU«B/œU³›í’É£PÏVÿ>òp=#úBx©5òÈÃ4‘
-áUÔ"‘‡íÑÂë»ç‡éS1ÂË(  ‡é1 ‡,8:C!œi1 gUè…£góşÉ¸‡Œø`0ä›e'’˜U*0Æ¡/¶R&’˜¥“vµ+pÖÍDb*n† :s§½  1}*tÓ^k´…l€Ät‹€„Øtû¯$¦]Ä ¤U¡—¤-M@‘i_1ìFËVü>äxiƒ}©òÃ´Ÿş'UÔ"1‡i6Ñä`ŞÓ&é—
-#Òƒ©‘ìñÚ˜vFy ¥››«E,J ø?\”å,
+xœİİo$·Àßï¯XÚKü`Z¤¾ÑC€Ë]R\Ñ(ê·¸ñ¡.P ‹ÖñÿbÖó¥gFÒ×}ˆ}Ş‘4$õ#Ei˜›¿ÿç×ãû÷7?}üüé ¾ûîûOßü÷€uP‡k<xÁ94ïTTÎ¾üvóE¾ü~P‡ß¿ß|{P‡ÛÇ›u@æpû0Üİüºıí—oï”RtÔéwJÑóoÔÏ¿	ÛÏ]ûwóïæ?ÓşMé÷ÏŸ¿M/îÓ¶ı¼ı[ù¥Æ¯şqû—7?Ü¾ùÛ›~úx3–
+r0œ"çå€ÄE)Ü)Õ=l7^s¿º?ı|JeDvôB?»ò¡½>¹®“\ÛJ{vI[.ió¹µ«¤ÍtíÈ¨m[#«½‡¤Õ~üW×¾@Òºôñû»æ{¥3Ü^ŠıÍ¨ïÁnÿq±íä³î	&Or/>6™‘„ºÄGïšo¯æ>ˆ?9úßıÌ¼ºFJ)¥•]^ÚÅìûnØËó„ù¦MötëŸ45”e5L¿PÊ_];ˆ1F{ØÉ &4ÕÅé÷ûÑäìe:ø' Ú$¦9~¬äÂã2>¾YVœ‡
+¼ßÏÉÓğ®¯nÿÍ÷hnşúëñ_ßşóx5ë:( ò[ºV’Í„Vmª›ïZINLoî°üVÇ3¶™w\Ny–hâÍ?/«ÃÎdBJƒÙ&IwO‹
+qLŸĞoê“Âòìí­v"Ññlkæç¢@ü²}ºè@‡PÛ>Ãû\íú‚ì³	¬zft—t]¥
+3Î„QªbE†‰óh#A°›:]±Ì!Ìl¥¤§ahçAŸ?Lv?ÑTˆğ¾ª÷6½wî»g–t÷a¯÷º@MP{º m™/k}‹óeä¥'æÛ[ö»‰Ç[¾¢«6:;Nf¸v¦Î}'ÚÚªRiKsÂÌ;u¨6u*Ï‰Ïƒx~n~|êôÖO“ë~<ıó.•ş³v~™@M}ÏšĞ·“`ÏÍ“î†ŸŸûûqöÉ‡Ñs´ãE'(×
+3ÉzpFN4dÏ	ÉOÆûMÊö.ŒXôqdÏ;—ài ;‹S¨ñÎçùú?ôAÌiFõôî·“±OœÍlö.EA%NP‰!@[=@/0m­Ë5Ô-ğZì?¥ËšÄ1ô›¸,[­¥gk¹¤gŒ`‚C-şVOÃlÖ˜8AHY@¶Œ@ÖFñvüÇgaÑ;OH#8´¯"’ƒĞ÷ÜÓ“öàœÛÒ÷šiv“¾…¦°YÈ>tß÷÷'Æ×µ2–¦qOïåU	Ò˜ç´ÑàÈçÛæIoÑ@ÂÊÙ‘ï«‡Zd­uùšhÔ9ŒÎ0†¼Ÿ`ÜÒ™@"ÌVÈ.>³FŞ¢Rı$|ú4ş#š{/2¤±UD"ñiî.È G[ú^åS&AÚO»8„F1áÃ›; P{•/ÏÌhaGÇ¡¨6f4
+˜Yëòu`FÈ‡Î=	!*¥³¾#šYVFÖÒ–œ!ÌÑs·C„ ‘¯"#š¡:yP^méû«bd¾QÑµ‚\pôvY¹ynÂ2×íë¤w¥÷ìƒµ[‚øç.Í ßl¥”áG òµ1@Œ¦:ñÂ2ñV»Ü–Ow¾gû»Áõ»İ1)[z›-È]$3LşÖx§·Œ`o@ôacTdPàk¹83sïBJw)µ´Ê8›¬áfk½v_²m%ÅT‡›Ij½ßu`n™deÛŞùœ<×Àiìù§¦şÄÏ¤çèµ…Çd é´ì'„ŒfîÌw |0®ŒfË 5F h0àTı=]+ t­Ë—hâ&GîUĞéÜ)¢3£ÙòİÇÕ¹‡DÀY¿a gXgš $æjHD"*“DôMZ²Ôô.ˆ¨_9ğ³s×­½Do©"ËÜ²Âæ¥õ
+«ç÷-	ÜZërÅxîÅı”î¬\ºå¿ñAoZ
+ú2…¸NÖHA_™L:ı¼‘Nvî›0D «c¨"N–qÑÜÒ÷ë¡Ó"';wrZĞ)ß’×YAWÏéÛ(h­Ë—#PâcÒ¤Û#{œFğ5Y&‚
+ÙbßÅ,Ç-	#«¶Œ 7å&_wÌ:‘h£4U‰À,7w!¤	´[úşÛYtFÂP	–1ä„³'Ö S=çïœ€¡µ./CÃ˜IÈLœ:
+:÷ÂQ‡\ì’¸¢*ÓÇòïƒ0 (u¨!H^	GJóÅ‚(áyçŞHÑ©lş/#Ç/pØfÃÅVOº{- g­Ë¯€½|p×3Ëk@Ç&àÏä.txf¹ã(‡K!”ñNJ·WˆD/¥ÛmìEwKó;>GŠ&¼À˜(0©zõw9”À˜µ.Wõß1]ï Ìæ»–uPÊñd
+rcI92¹.¯—„OĞR§‚HÈ#åxŠìbr<Ó.fC›}ŸláMƒ÷ „b«Ë±`¥¼t	D–¹„sç& œ®.áàùzŸg!Wø(„åø([˜ûà—¤RÑfEHQ	R™ôŠ(„H,íÇH‘„©lâ/Ã&
+ÇÊMĞÍADG•a…såë}®¾g9õ9Ów!'o·vÒöûZ!TÊç.ÜD'ÄJ¥ÒÍã‚¥*B‘x„h©ÜØ^[z92GÊŠT8ß—ƒJ8Tn\«¨:dP	ÇÊ×;½dÊ "	3¹İ÷rœÒg
+å›ÅTFM± Ae%ÒÜÿºaª¹GÓÖ ‘.¥‡„,áT¸±Í%œ_ït¯í,‘q¿¤TfUd#¸èƒÍğ>„qõ>¼mã¦1œád#¢t2 ŠX$„!w\ÜBğÍÉˆúX†°ä=¬IÓc¸Ó–…óÜ“A"G¾¥J9“”ÔôÉúğP	Noî·“¹‘,ÆÄ‘™†Ÿƒ\ûf%³vÎŒQàÉå[Å“tâşYŸÓG÷›²H¬¨;Ëê=•ôØL8á-Øxrè«Ïéx¤B ¦9“£C}ÇÃ”º4¼Úéå9$îX±0É¤ƒÙÊØé¤¤£¥ºÉtRÒáŒ*b‘œIÇ3êëËŸÏ@’h”1A Sãb "D[?3ˆL•‹D«^8ˆö¹¦úÆğfx¶öÁ‡)r1Ú*(ÔG|¸ªıÛáUÄ"ÂÇï‡×7ĞK€wr!è¨¨|„³:z°îC¦öEŸõN/>5VRqBfc=Dï´ËWÙ>\1Å4†À¤Tƒy¸bªk€*IE¢WIÃ@ë¶tş
+aÅ”ïĞ&@$«m!7X1U+XèÏ+dÊV°ZíôÒaµ‘¬@*˜­(’Š–ê'ELyŒkˆEbScX¶Õ7Ø€S|cX¶•qA€Sb€‘àƒ«#¦Ä £ÕN/Fe™fÉB˜jSÍ™B4æ+k¨˜êÃ«¥ºË³È²Ô¼ùfm±ˆ bn6@°aSï¯Tq¹ši2N1NNh!ÏÍ”|8µÚé¥sª|wJªON«r¶ULµ‰«
+õ—Ç*¦üÄˆU5Ä"±Š©51bUuƒ¾ V1.VaCb•pD
+Ï
+gŠC¬ZíôÂY5Ûl—T…Dx¶ø÷‘‡«Ñ'ÂKµ‘G¦ˆÄ¯"‰<lÅˆ.^ß</€<LŠ!^F=L=ˆ=dÁÑáLAˆ=«^8z6Ÿ‘l{ÉØC¾Zv"‰Y%¡cúb-e"‰Y:iQ»cİL$&ãf¢3ç0Ú S§B7EáµF[ÈHLµˆHˆMµÿú@bÊE@ZíôÒ´¥(2å+†ÓhÙ‚ß‡/°/ÕCr˜òÃÿ£ŠX$æ0Å&šÌ{ÚÔû¥Bç„€ôfêºHÎø¿ì‹L¹£<ÒÍæj‹ ştèV
 endstream
 endobj
 34294 0 obj
@@ -109356,12 +109362,12 @@ F§ëMkŠIˆ¹‘RŸB|êê&Ø¥n‚à¤‹¸º(¸H¹rëTÅ³üË9ğ`ùÕ¨a”&åÊº»ãî:Ùl
 endstream
 endobj
 34296 0 obj
-<</Title(FeynKit)/Creator(Typst 0.15.1)/ModDate(D:20261208162700Z)/CreationDate(D:20261208162700Z)>>
+<</Title(FeynKit)/Creator(Typst 0.15.1)/ModDate(D:20261208181058Z)/CreationDate(D:20261208181058Z)>>
 endobj
 34297 0 obj
 <</Length 1083/Type/Metadata/Subtype/XML>>
 stream
-<?xpacket begin="ï»¿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="xmp-writer"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"  xmlns:xmp="http://ns.adobe.com/xap/1.0/"  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"  xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/"  xmlns:pdf="http://ns.adobe.com/pdf/1.3/" ><dc:title><rdf:Alt><rdf:li xml:lang="x-default">FeynKit</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>Typst 0.15.1</xmp:CreatorTool><dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language><xmp:ModifyDate>2026-12-08T16:27:00+00:00</xmp:ModifyDate><xmp:CreateDate>2026-12-08T16:27:00+00:00</xmp:CreateDate><xmpTPg:NPages>438</xmpTPg:NPages><dc:format>application/pdf</dc:format><xmpMM:InstanceID>Ql+NM2P/SOucig+l0WQkFg==</xmpMM:InstanceID><xmpMM:DocumentID>Ql+NM2P/SOucig+l0WQkFg==</xmpMM:DocumentID><xmpMM:RenditionClass>proof</xmpMM:RenditionClass><pdf:PDFVersion>1.7</pdf:PDFVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>
+<?xpacket begin="ï»¿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="xmp-writer"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"  xmlns:xmp="http://ns.adobe.com/xap/1.0/"  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"  xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/"  xmlns:pdf="http://ns.adobe.com/pdf/1.3/" ><dc:title><rdf:Alt><rdf:li xml:lang="x-default">FeynKit</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>Typst 0.15.1</xmp:CreatorTool><dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language><xmp:ModifyDate>2026-12-08T18:10:58+00:00</xmp:ModifyDate><xmp:CreateDate>2026-12-08T18:10:58+00:00</xmp:CreateDate><xmpTPg:NPages>438</xmpTPg:NPages><dc:format>application/pdf</dc:format><xmpMM:InstanceID>AosdDT5aoh9qsIBUMvpNTg==</xmpMM:InstanceID><xmpMM:DocumentID>AosdDT5aoh9qsIBUMvpNTg==</xmpMM:DocumentID><xmpMM:RenditionClass>proof</xmpMM:RenditionClass><pdf:PDFVersion>1.7</pdf:PDFVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>
 endstream
 endobj
 34298 0 obj
@@ -143663,13 +143669,13 @@ xref
 0004691120 00000 n
 0004692833 00000 n
 0004694166 00000 n
-0004697266 00000 n
-0004697675 00000 n
-0004698020 00000 n
-0004698140 00000 n
-0004699303 00000 n
+0004697264 00000 n
+0004697673 00000 n
+0004698018 00000 n
+0004698138 00000 n
+0004699301 00000 n
 trailer
-<</Size 34299/Root 34298 0 R/Info 34296 0 R/ID[(Ql+NM2P/SOucig+l0WQkFg==)(Ql+NM2P/SOucig+l0WQkFg==)]>>
+<</Size 34299/Root 34298 0 R/Info 34296 0 R/ID[(AosdDT5aoh9qsIBUMvpNTg==)(AosdDT5aoh9qsIBUMvpNTg==)]>>
 startxref
-4699594
+4699592
 %%EOF

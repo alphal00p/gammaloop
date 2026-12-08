@@ -323,231 +323,233 @@
 <a href=#322 id=322 data-nosnippet>322</a>        <span class="kw">let </span>representation = <span class="self">self</span>.representation;
 <a href=#323 id=323 data-nosnippet>323</a>        <span class="kw">let </span>medium = <span class="kw-2">&amp;</span>global_cli_settings.global.generation.medium;
 <a href=#324 id=324 data-nosnippet>324</a>        <span class="kw">if </span>representation == RepresentationMode::Ltd
-<a href=#325 id=325 data-nosnippet>325</a>            &amp;&amp; (medium.mode != MediumMode::Vacuum || medium.vacuum_subtraction)
-<a href=#326 id=326 data-nosnippet>326</a>        {
-<a href=#327 id=327 data-nosnippet>327</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(
-<a href=#328 id=328 data-nosnippet>328</a>                <span class="string">"LTD does not support finite-temperature or finite-density media or vacuum subtraction; use `3drep build --representation cff`"
-<a href=#329 id=329 data-nosnippet>329</a>            </span>));
-<a href=#330 id=330 data-nosnippet>330</a>        }
-<a href=#331 id=331 data-nosnippet>331</a>        <span class="kw">let </span>selected = select_graph(state, <span class="kw-2">&amp;</span><span class="self">self</span>.selection)<span class="question-mark">?</span>;
-<a href=#332 id=332 data-nosnippet>332</a>        <span class="kw">let </span>parsed = selected.graph.to_three_d_parsed_graph()<span class="question-mark">?</span>;
-<a href=#333 id=333 data-nosnippet>333</a>        <span class="kw">let </span>numerator_sampling_scale_mode = CliNumeratorSamplesNormalization::resolve(
-<a href=#334 id=334 data-nosnippet>334</a>            <span class="self">self</span>.numerator_samples_normalization,
-<a href=#335 id=335 data-nosnippet>335</a>            global_cli_settings
-<a href=#336 id=336 data-nosnippet>336</a>                .global
-<a href=#337 id=337 data-nosnippet>337</a>                .generation
-<a href=#338 id=338 data-nosnippet>338</a>                .uniform_numerator_sampling_scale,
-<a href=#339 id=339 data-nosnippet>339</a>        );
-<a href=#340 id=340 data-nosnippet>340</a>        <span class="kw">let </span><span class="kw-2">mut </span>generation_settings = global_cli_settings.global.generation.clone();
-<a href=#341 id=341 data-nosnippet>341</a>        generation_settings.uniform_numerator_sampling_scale = <span class="kw">match </span>numerator_sampling_scale_mode {
-<a href=#342 id=342 data-nosnippet>342</a>            NumeratorSamplingScaleMode::None =&gt; UniformNumeratorSamplingScale::None,
-<a href=#343 id=343 data-nosnippet>343</a>            NumeratorSamplingScaleMode::BeyondQuadratic =&gt; {
-<a href=#344 id=344 data-nosnippet>344</a>                UniformNumeratorSamplingScale::BeyondQuadratic
-<a href=#345 id=345 data-nosnippet>345</a>            }
-<a href=#346 id=346 data-nosnippet>346</a>            NumeratorSamplingScaleMode::All =&gt; UniformNumeratorSamplingScale::All,
-<a href=#347 id=347 data-nosnippet>347</a>        };
-<a href=#348 id=348 data-nosnippet>348</a>        <span class="kw">let </span><span class="kw-2">mut </span>options = selected
-<a href=#349 id=349 data-nosnippet>349</a>            .graph
-<a href=#350 id=350 data-nosnippet>350</a>            .production_3d_expression_options(<span class="kw-2">&amp;</span>generation_settings, representation)<span class="question-mark">?</span>;
-<a href=#351 id=351 data-nosnippet>351</a>        options.medium_mode = generation_settings.medium.mode;
-<a href=#352 id=352 data-nosnippet>352</a>        <span class="kw">let </span>initial_state_cut_edges = selected
-<a href=#353 id=353 data-nosnippet>353</a>            .graph
-<a href=#354 id=354 data-nosnippet>354</a>            .iter_edges_of(<span class="kw-2">&amp;</span>selected.graph.initial_state_cut)
-<a href=#355 id=355 data-nosnippet>355</a>            .map(|(<span class="kw">_</span>, edge_id, <span class="kw">_</span>)| edge_id)
-<a href=#356 id=356 data-nosnippet>356</a>            .collect::&lt;BTreeSet&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#357 id=357 data-nosnippet>357</a>        options.preserve_internal_edges_as_four_d_denominators = selected
-<a href=#358 id=358 data-nosnippet>358</a>            .graph
-<a href=#359 id=359 data-nosnippet>359</a>            .iter_edges_of(<span class="kw-2">&amp;</span>selected.graph.tree_edges)
-<a href=#360 id=360 data-nosnippet>360</a>            .filter_map(|(pair, edge_id, edge)| {
-<a href=#361 id=361 data-nosnippet>361</a>                (pair.is_paired()
-<a href=#362 id=362 data-nosnippet>362</a>                    &amp;&amp; !edge.data.is_dummy
-<a href=#363 id=363 data-nosnippet>363</a>                    &amp;&amp; !initial_state_cut_edges.contains(<span class="kw-2">&amp;</span>edge_id))
-<a href=#364 id=364 data-nosnippet>364</a>                .then_some(usize::from(edge_id))
-<a href=#365 id=365 data-nosnippet>365</a>            })
-<a href=#366 id=366 data-nosnippet>366</a>            .collect();
-<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">let </span>energy_degree_bounds = options.energy_degree_bounds.clone();
-<a href=#368 id=368 data-nosnippet>368</a>        <span class="kw">let </span>expression = generate_3d_expression(selected.graph, <span class="kw-2">&amp;</span>options)<span class="question-mark">?</span>.expression;
-<a href=#369 id=369 data-nosnippet>369</a>        <span class="kw">let </span>output = BuildOutput {
-<a href=#370 id=370 data-nosnippet>370</a>            backend: <span class="string">"gammaloop-3Drep"</span>,
-<a href=#371 id=371 data-nosnippet>371</a>            family: representation,
-<a href=#372 id=372 data-nosnippet>372</a>            medium_mode: options.medium_mode,
-<a href=#373 id=373 data-nosnippet>373</a>            process_id: selected.process_id,
-<a href=#374 id=374 data-nosnippet>374</a>            integrand_name: selected.integrand_name.clone(),
-<a href=#375 id=375 data-nosnippet>375</a>            graph_id: selected.graph_id,
-<a href=#376 id=376 data-nosnippet>376</a>            graph_name: selected.graph.name.clone(),
-<a href=#377 id=377 data-nosnippet>377</a>            graph: graph_info(<span class="kw-2">&amp;</span>parsed),
-<a href=#378 id=378 data-nosnippet>378</a>            validation: validate_parsed_graph(<span class="kw-2">&amp;</span>parsed),
-<a href=#379 id=379 data-nosnippet>379</a>            energy_degree_bounds: energy_degree_bounds.clone(),
-<a href=#380 id=380 data-nosnippet>380</a>            numerator_sampling_scale_mode,
-<a href=#381 id=381 data-nosnippet>381</a>            expression,
-<a href=#382 id=382 data-nosnippet>382</a>        };
-<a href=#383 id=383 data-nosnippet>383</a>
-<a href=#384 id=384 data-nosnippet>384</a>        <span class="kw">if </span>!<span class="self">self</span>.no_save_json {
-<a href=#385 id=385 data-nosnippet>385</a>            <span class="kw">let </span>workspace = <span class="self">self</span>.workspace_path(global_cli_settings);
-<a href=#386 id=386 data-nosnippet>386</a>            <span class="kw">let </span>artifact_dir = build_artifact_dir(
-<a href=#387 id=387 data-nosnippet>387</a>                <span class="kw-2">&amp;</span>workspace,
-<a href=#388 id=388 data-nosnippet>388</a>                <span class="kw-2">&amp;</span>selected,
-<a href=#389 id=389 data-nosnippet>389</a>                representation,
-<a href=#390 id=390 data-nosnippet>390</a>                output.numerator_sampling_scale_mode,
-<a href=#391 id=391 data-nosnippet>391</a>            );
-<a href=#392 id=392 data-nosnippet>392</a>            <span class="kw">let </span>json_path = <span class="self">self
-<a href=#393 id=393 data-nosnippet>393</a>                </span>.json_out
-<a href=#394 id=394 data-nosnippet>394</a>                .clone()
-<a href=#395 id=395 data-nosnippet>395</a>                .unwrap_or_else(|| artifact_dir.join(<span class="string">"oriented_expression.json"</span>));
-<a href=#396 id=396 data-nosnippet>396</a>            global_cli_settings
-<a href=#397 id=397 data-nosnippet>397</a>                .ensure_write_target_outside_active_state(<span class="kw-2">&amp;</span>workspace, <span class="string">"write 3Drep workspace"</span>)<span class="question-mark">?</span>;
-<a href=#398 id=398 data-nosnippet>398</a>            global_cli_settings.ensure_write_target_outside_active_state(
-<a href=#399 id=399 data-nosnippet>399</a>                <span class="kw-2">&amp;</span>json_path,
-<a href=#400 id=400 data-nosnippet>400</a>                <span class="string">"write 3Drep oriented expression"</span>,
-<a href=#401 id=401 data-nosnippet>401</a>            )<span class="question-mark">?</span>;
-<a href=#402 id=402 data-nosnippet>402</a>            write_path(<span class="kw-2">&amp;</span>json_path, <span class="kw-2">&amp;</span>serde_json::to_string_pretty(<span class="kw-2">&amp;</span>output)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#403 id=403 data-nosnippet>403</a>            write_latest_expression_pointer(<span class="kw-2">&amp;</span>workspace, <span class="kw-2">&amp;</span>json_path)<span class="question-mark">?</span>;
-<a href=#404 id=404 data-nosnippet>404</a>            <span class="macro">println!</span>(
-<a href=#405 id=405 data-nosnippet>405</a>                <span class="string">"Saved 3Drep oriented expression to {}"</span>,
-<a href=#406 id=406 data-nosnippet>406</a>                relative_display(<span class="kw-2">&amp;</span>json_path)
-<a href=#407 id=407 data-nosnippet>407</a>            );
-<a href=#408 id=408 data-nosnippet>408</a>        }
-<a href=#409 id=409 data-nosnippet>409</a>
-<a href=#410 id=410 data-nosnippet>410</a>        <span class="kw">if </span>!<span class="self">self</span>.no_pretty || <span class="self">self</span>.show_details_for_orientation.is_some() {
-<a href=#411 id=411 data-nosnippet>411</a>            <span class="kw">let </span>numerator = (!<span class="self">self</span>.no_numerator)
-<a href=#412 id=412 data-nosnippet>412</a>                .then(|| selected.graph.full_numerator_atom().to_canonical_string());
-<a href=#413 id=413 data-nosnippet>413</a>            <span class="macro">println!</span>(
-<a href=#414 id=414 data-nosnippet>414</a>                <span class="string">"{}"</span>,
-<a href=#415 id=415 data-nosnippet>415</a>                render_expression_summary(
-<a href=#416 id=416 data-nosnippet>416</a>                    <span class="kw-2">&amp;</span>output.expression,
-<a href=#417 id=417 data-nosnippet>417</a>                    <span class="kw-2">&amp;</span>output.graph,
-<a href=#418 id=418 data-nosnippet>418</a>                    energy_degree_bounds.as_deref(),
-<a href=#419 id=419 data-nosnippet>419</a>                    NumeratorDisplay {
-<a href=#420 id=420 data-nosnippet>420</a>                        original: numerator.as_deref(),
-<a href=#421 id=421 data-nosnippet>421</a>                        simplified: <span class="prelude-val">None</span>,
-<a href=#422 id=422 data-nosnippet>422</a>                    },
-<a href=#423 id=423 data-nosnippet>423</a>                    output.numerator_sampling_scale_mode,
-<a href=#424 id=424 data-nosnippet>424</a>                    <span class="kw-2">&amp;</span>DisplayOptions {
-<a href=#425 id=425 data-nosnippet>425</a>                        representation,
-<a href=#426 id=426 data-nosnippet>426</a>                        use_color: !<span class="self">self</span>.no_color,
-<a href=#427 id=427 data-nosnippet>427</a>                        details_for_orientation: <span class="self">self</span>.show_details_for_orientation.clone(),
-<a href=#428 id=428 data-nosnippet>428</a>                    },
-<a href=#429 id=429 data-nosnippet>429</a>                )
-<a href=#430 id=430 data-nosnippet>430</a>            );
-<a href=#431 id=431 data-nosnippet>431</a>        }
-<a href=#432 id=432 data-nosnippet>432</a>
-<a href=#433 id=433 data-nosnippet>433</a>        <span class="prelude-val">Ok</span>(())
-<a href=#434 id=434 data-nosnippet>434</a>    }
-<a href=#435 id=435 data-nosnippet>435</a>
-<a href=#436 id=436 data-nosnippet>436</a>    <span class="kw">fn </span>workspace_path(<span class="kw-2">&amp;</span><span class="self">self</span>, global_cli_settings: <span class="kw-2">&amp;</span>CLISettings) -&gt; PathBuf {
-<a href=#437 id=437 data-nosnippet>437</a>        <span class="self">self</span>.workspace_path
-<a href=#438 id=438 data-nosnippet>438</a>            .clone()
-<a href=#439 id=439 data-nosnippet>439</a>            .unwrap_or_else(|| default_workspace_path(global_cli_settings))
-<a href=#440 id=440 data-nosnippet>440</a>    }
-<a href=#441 id=441 data-nosnippet>441</a>}
-<a href=#442 id=442 data-nosnippet>442</a>
-<a href=#443 id=443 data-nosnippet>443</a><span class="kw">fn </span>select_graph&lt;<span class="lifetime">'a</span>&gt;(state: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>State, selection: <span class="kw-2">&amp;</span>GraphSelectorArgs) -&gt; <span class="prelude-ty">Result</span>&lt;SelectedGraph&lt;<span class="lifetime">'a</span>&gt;&gt; {
-<a href=#444 id=444 data-nosnippet>444</a>    <span class="kw">let </span>(process_id, integrand_name) = state.find_integrand_ref(
-<a href=#445 id=445 data-nosnippet>445</a>        selection.process.as_ref(),
-<a href=#446 id=446 data-nosnippet>446</a>        selection.integrand_name.as_ref(),
-<a href=#447 id=447 data-nosnippet>447</a>    )<span class="question-mark">?</span>;
-<a href=#448 id=448 data-nosnippet>448</a>    <span class="kw">let </span>process = <span class="kw-2">&amp;</span>state.process_list.processes[process_id];
-<a href=#449 id=449 data-nosnippet>449</a>    <span class="kw">let </span>catalog = GraphCatalog::for_integrand(process, <span class="kw-2">&amp;</span>integrand_name)
-<a href=#450 id=450 data-nosnippet>450</a>        .with_context(|| <span class="macro">format!</span>(<span class="string">"while resolving integrand '{integrand_name}'"</span>))<span class="question-mark">?</span>;
-<a href=#451 id=451 data-nosnippet>451</a>    <span class="kw">let </span>graph_id = catalog.resolve_graph_id(<span class="kw-2">&amp;</span>selection.graph)<span class="question-mark">?</span>;
-<a href=#452 id=452 data-nosnippet>452</a>    <span class="kw">let </span>graph = catalog.graph_by_id(graph_id)<span class="question-mark">?</span>;
-<a href=#453 id=453 data-nosnippet>453</a>    <span class="prelude-val">Ok</span>(SelectedGraph {
-<a href=#454 id=454 data-nosnippet>454</a>        process_id,
-<a href=#455 id=455 data-nosnippet>455</a>        integrand_name,
-<a href=#456 id=456 data-nosnippet>456</a>        graph_id,
-<a href=#457 id=457 data-nosnippet>457</a>        graph,
-<a href=#458 id=458 data-nosnippet>458</a>    })
-<a href=#459 id=459 data-nosnippet>459</a>}
-<a href=#460 id=460 data-nosnippet>460</a>
-<a href=#461 id=461 data-nosnippet>461</a><span class="kw">fn </span>parse_graph_id(selector: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;usize&gt; {
-<a href=#462 id=462 data-nosnippet>462</a>    <span class="kw">let </span>stripped = selector.trim().strip_prefix(<span class="string">'#'</span>).unwrap_or(selector).trim();
-<a href=#463 id=463 data-nosnippet>463</a>    stripped
-<a href=#464 id=464 data-nosnippet>464</a>        .split_once(<span class="string">':'</span>)
-<a href=#465 id=465 data-nosnippet>465</a>        .map_or(stripped, |(id, <span class="kw">_</span>)| id)
-<a href=#466 id=466 data-nosnippet>466</a>        .trim()
-<a href=#467 id=467 data-nosnippet>467</a>        .parse()
-<a href=#468 id=468 data-nosnippet>468</a>        .ok()
-<a href=#469 id=469 data-nosnippet>469</a>}
-<a href=#470 id=470 data-nosnippet>470</a>
-<a href=#471 id=471 data-nosnippet>471</a><span class="kw">fn </span>default_workspace_path(global_cli_settings: <span class="kw-2">&amp;</span>CLISettings) -&gt; PathBuf {
-<a href=#472 id=472 data-nosnippet>472</a>    global_cli_settings.cwd_output_path_with_state_name(<span class="string">"threed_workspace"</span>)
-<a href=#473 id=473 data-nosnippet>473</a>}
-<a href=#474 id=474 data-nosnippet>474</a>
-<a href=#475 id=475 data-nosnippet>475</a><span class="kw">fn </span>graph_workspace_dir(workspace: <span class="kw-2">&amp;</span>Path, selected: <span class="kw-2">&amp;</span>SelectedGraph&lt;<span class="lifetime">'_</span>&gt;) -&gt; PathBuf {
-<a href=#476 id=476 data-nosnippet>476</a>    workspace
-<a href=#477 id=477 data-nosnippet>477</a>        .join(<span class="macro">format!</span>(
-<a href=#478 id=478 data-nosnippet>478</a>            <span class="string">"process_{:04}_{}"</span>,
-<a href=#479 id=479 data-nosnippet>479</a>            selected.process_id,
-<a href=#480 id=480 data-nosnippet>480</a>            slug(<span class="kw-2">&amp;</span>selected.integrand_name)
-<a href=#481 id=481 data-nosnippet>481</a>        ))
-<a href=#482 id=482 data-nosnippet>482</a>        .join(<span class="macro">format!</span>(
-<a href=#483 id=483 data-nosnippet>483</a>            <span class="string">"graph_{:04}_{}"</span>,
-<a href=#484 id=484 data-nosnippet>484</a>            selected.graph_id,
-<a href=#485 id=485 data-nosnippet>485</a>            slug(<span class="kw-2">&amp;</span>selected.graph.name)
-<a href=#486 id=486 data-nosnippet>486</a>        ))
-<a href=#487 id=487 data-nosnippet>487</a>}
-<a href=#488 id=488 data-nosnippet>488</a>
-<a href=#489 id=489 data-nosnippet>489</a><span class="kw">fn </span>build_artifact_dir(
-<a href=#490 id=490 data-nosnippet>490</a>    workspace: <span class="kw-2">&amp;</span>Path,
-<a href=#491 id=491 data-nosnippet>491</a>    selected: <span class="kw-2">&amp;</span>SelectedGraph&lt;<span class="lifetime">'_</span>&gt;,
-<a href=#492 id=492 data-nosnippet>492</a>    representation: RepresentationMode,
-<a href=#493 id=493 data-nosnippet>493</a>    scale_mode: NumeratorSamplingScaleMode,
-<a href=#494 id=494 data-nosnippet>494</a>) -&gt; PathBuf {
-<a href=#495 id=495 data-nosnippet>495</a>    graph_workspace_dir(workspace, selected)
-<a href=#496 id=496 data-nosnippet>496</a>        .join(<span class="string">"build"</span>)
-<a href=#497 id=497 data-nosnippet>497</a>        .join(<span class="macro">format!</span>(<span class="string">"{representation}_{scale_mode:?}"</span>).to_lowercase())
-<a href=#498 id=498 data-nosnippet>498</a>}
-<a href=#499 id=499 data-nosnippet>499</a>
-<a href=#500 id=500 data-nosnippet>500</a><span class="kw">fn </span>slug(value: <span class="kw-2">&amp;</span>str) -&gt; String {
-<a href=#501 id=501 data-nosnippet>501</a>    <span class="kw">let </span>slug = value
-<a href=#502 id=502 data-nosnippet>502</a>        .chars()
-<a href=#503 id=503 data-nosnippet>503</a>        .map(|ch| {
-<a href=#504 id=504 data-nosnippet>504</a>            <span class="kw">if </span>ch.is_ascii_alphanumeric() || ch == <span class="string">'-' </span>|| ch == <span class="string">'_' </span>{
-<a href=#505 id=505 data-nosnippet>505</a>                ch
-<a href=#506 id=506 data-nosnippet>506</a>            } <span class="kw">else </span>{
-<a href=#507 id=507 data-nosnippet>507</a>                <span class="string">'_'
-<a href=#508 id=508 data-nosnippet>508</a>            </span>}
-<a href=#509 id=509 data-nosnippet>509</a>        })
-<a href=#510 id=510 data-nosnippet>510</a>        .collect::&lt;String&gt;();
-<a href=#511 id=511 data-nosnippet>511</a>    <span class="kw">if </span>slug.is_empty() {
-<a href=#512 id=512 data-nosnippet>512</a>        <span class="string">"unnamed"</span>.to_string()
-<a href=#513 id=513 data-nosnippet>513</a>    } <span class="kw">else </span>{
-<a href=#514 id=514 data-nosnippet>514</a>        slug
-<a href=#515 id=515 data-nosnippet>515</a>    }
-<a href=#516 id=516 data-nosnippet>516</a>}
-<a href=#517 id=517 data-nosnippet>517</a>
-<a href=#518 id=518 data-nosnippet>518</a><span class="kw">fn </span>relative_display(path: <span class="kw-2">&amp;</span>Path) -&gt; String {
-<a href=#519 id=519 data-nosnippet>519</a>    std::env::current_dir()
-<a href=#520 id=520 data-nosnippet>520</a>        .ok()
-<a href=#521 id=521 data-nosnippet>521</a>        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
-<a href=#522 id=522 data-nosnippet>522</a>        .unwrap_or_else(|| path.to_path_buf())
-<a href=#523 id=523 data-nosnippet>523</a>        .display()
-<a href=#524 id=524 data-nosnippet>524</a>        .to_string()
-<a href=#525 id=525 data-nosnippet>525</a>}
-<a href=#526 id=526 data-nosnippet>526</a>
-<a href=#527 id=527 data-nosnippet>527</a><span class="kw">fn </span>write_latest_expression_pointer(workspace: <span class="kw-2">&amp;</span>Path, expression_path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
-<a href=#528 id=528 data-nosnippet>528</a>    write_path(
-<a href=#529 id=529 data-nosnippet>529</a>        <span class="kw-2">&amp;</span>workspace.join(<span class="string">"latest_oriented_expression_path.txt"</span>),
-<a href=#530 id=530 data-nosnippet>530</a>        <span class="kw-2">&amp;</span>relative_display(expression_path),
-<a href=#531 id=531 data-nosnippet>531</a>    )
-<a href=#532 id=532 data-nosnippet>532</a>}
-<a href=#533 id=533 data-nosnippet>533</a>
-<a href=#534 id=534 data-nosnippet>534</a><span class="kw">fn </span>write_or_print(path: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Path&gt;, text: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
-<a href=#535 id=535 data-nosnippet>535</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(path) = path {
-<a href=#536 id=536 data-nosnippet>536</a>        write_path(path, text)
-<a href=#537 id=537 data-nosnippet>537</a>    } <span class="kw">else </span>{
-<a href=#538 id=538 data-nosnippet>538</a>        <span class="macro">println!</span>(<span class="string">"{text}"</span>);
-<a href=#539 id=539 data-nosnippet>539</a>        <span class="prelude-val">Ok</span>(())
-<a href=#540 id=540 data-nosnippet>540</a>    }
-<a href=#541 id=541 data-nosnippet>541</a>}
-<a href=#542 id=542 data-nosnippet>542</a>
-<a href=#543 id=543 data-nosnippet>543</a><span class="kw">fn </span>write_path(path: <span class="kw-2">&amp;</span>Path, text: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
-<a href=#544 id=544 data-nosnippet>544</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(parent) = path.parent() {
-<a href=#545 id=545 data-nosnippet>545</a>        <span class="kw">if </span>!parent.as_os_str().is_empty() {
-<a href=#546 id=546 data-nosnippet>546</a>            fs::create_dir_all(parent)
-<a href=#547 id=547 data-nosnippet>547</a>                .with_context(|| <span class="macro">format!</span>(<span class="string">"Could not create directory {}"</span>, parent.display()))<span class="question-mark">?</span>;
-<a href=#548 id=548 data-nosnippet>548</a>        }
-<a href=#549 id=549 data-nosnippet>549</a>    }
-<a href=#550 id=550 data-nosnippet>550</a>    fs::write(path, text).with_context(|| <span class="macro">format!</span>(<span class="string">"Could not write {}"</span>, path.display()))
-<a href=#551 id=551 data-nosnippet>551</a>}
+<a href=#325 id=325 data-nosnippet>325</a>            &amp;&amp; (medium.mode != MediumMode::Vacuum
+<a href=#326 id=326 data-nosnippet>326</a>                || medium.vacuum_subtraction
+<a href=#327 id=327 data-nosnippet>327</a>                || medium.phase_quenched_difference)
+<a href=#328 id=328 data-nosnippet>328</a>        {
+<a href=#329 id=329 data-nosnippet>329</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(
+<a href=#330 id=330 data-nosnippet>330</a>                <span class="string">"LTD does not support finite-temperature or finite-density media, vacuum subtraction, or the phase-quenched difference; use `3drep build --representation cff`"
+<a href=#331 id=331 data-nosnippet>331</a>            </span>));
+<a href=#332 id=332 data-nosnippet>332</a>        }
+<a href=#333 id=333 data-nosnippet>333</a>        <span class="kw">let </span>selected = select_graph(state, <span class="kw-2">&amp;</span><span class="self">self</span>.selection)<span class="question-mark">?</span>;
+<a href=#334 id=334 data-nosnippet>334</a>        <span class="kw">let </span>parsed = selected.graph.to_three_d_parsed_graph()<span class="question-mark">?</span>;
+<a href=#335 id=335 data-nosnippet>335</a>        <span class="kw">let </span>numerator_sampling_scale_mode = CliNumeratorSamplesNormalization::resolve(
+<a href=#336 id=336 data-nosnippet>336</a>            <span class="self">self</span>.numerator_samples_normalization,
+<a href=#337 id=337 data-nosnippet>337</a>            global_cli_settings
+<a href=#338 id=338 data-nosnippet>338</a>                .global
+<a href=#339 id=339 data-nosnippet>339</a>                .generation
+<a href=#340 id=340 data-nosnippet>340</a>                .uniform_numerator_sampling_scale,
+<a href=#341 id=341 data-nosnippet>341</a>        );
+<a href=#342 id=342 data-nosnippet>342</a>        <span class="kw">let </span><span class="kw-2">mut </span>generation_settings = global_cli_settings.global.generation.clone();
+<a href=#343 id=343 data-nosnippet>343</a>        generation_settings.uniform_numerator_sampling_scale = <span class="kw">match </span>numerator_sampling_scale_mode {
+<a href=#344 id=344 data-nosnippet>344</a>            NumeratorSamplingScaleMode::None =&gt; UniformNumeratorSamplingScale::None,
+<a href=#345 id=345 data-nosnippet>345</a>            NumeratorSamplingScaleMode::BeyondQuadratic =&gt; {
+<a href=#346 id=346 data-nosnippet>346</a>                UniformNumeratorSamplingScale::BeyondQuadratic
+<a href=#347 id=347 data-nosnippet>347</a>            }
+<a href=#348 id=348 data-nosnippet>348</a>            NumeratorSamplingScaleMode::All =&gt; UniformNumeratorSamplingScale::All,
+<a href=#349 id=349 data-nosnippet>349</a>        };
+<a href=#350 id=350 data-nosnippet>350</a>        <span class="kw">let </span><span class="kw-2">mut </span>options = selected
+<a href=#351 id=351 data-nosnippet>351</a>            .graph
+<a href=#352 id=352 data-nosnippet>352</a>            .production_3d_expression_options(<span class="kw-2">&amp;</span>generation_settings, representation)<span class="question-mark">?</span>;
+<a href=#353 id=353 data-nosnippet>353</a>        options.medium_mode = generation_settings.medium.mode;
+<a href=#354 id=354 data-nosnippet>354</a>        <span class="kw">let </span>initial_state_cut_edges = selected
+<a href=#355 id=355 data-nosnippet>355</a>            .graph
+<a href=#356 id=356 data-nosnippet>356</a>            .iter_edges_of(<span class="kw-2">&amp;</span>selected.graph.initial_state_cut)
+<a href=#357 id=357 data-nosnippet>357</a>            .map(|(<span class="kw">_</span>, edge_id, <span class="kw">_</span>)| edge_id)
+<a href=#358 id=358 data-nosnippet>358</a>            .collect::&lt;BTreeSet&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#359 id=359 data-nosnippet>359</a>        options.preserve_internal_edges_as_four_d_denominators = selected
+<a href=#360 id=360 data-nosnippet>360</a>            .graph
+<a href=#361 id=361 data-nosnippet>361</a>            .iter_edges_of(<span class="kw-2">&amp;</span>selected.graph.tree_edges)
+<a href=#362 id=362 data-nosnippet>362</a>            .filter_map(|(pair, edge_id, edge)| {
+<a href=#363 id=363 data-nosnippet>363</a>                (pair.is_paired()
+<a href=#364 id=364 data-nosnippet>364</a>                    &amp;&amp; !edge.data.is_dummy
+<a href=#365 id=365 data-nosnippet>365</a>                    &amp;&amp; !initial_state_cut_edges.contains(<span class="kw-2">&amp;</span>edge_id))
+<a href=#366 id=366 data-nosnippet>366</a>                .then_some(usize::from(edge_id))
+<a href=#367 id=367 data-nosnippet>367</a>            })
+<a href=#368 id=368 data-nosnippet>368</a>            .collect();
+<a href=#369 id=369 data-nosnippet>369</a>        <span class="kw">let </span>energy_degree_bounds = options.energy_degree_bounds.clone();
+<a href=#370 id=370 data-nosnippet>370</a>        <span class="kw">let </span>expression = generate_3d_expression(selected.graph, <span class="kw-2">&amp;</span>options)<span class="question-mark">?</span>.expression;
+<a href=#371 id=371 data-nosnippet>371</a>        <span class="kw">let </span>output = BuildOutput {
+<a href=#372 id=372 data-nosnippet>372</a>            backend: <span class="string">"gammaloop-3Drep"</span>,
+<a href=#373 id=373 data-nosnippet>373</a>            family: representation,
+<a href=#374 id=374 data-nosnippet>374</a>            medium_mode: options.medium_mode,
+<a href=#375 id=375 data-nosnippet>375</a>            process_id: selected.process_id,
+<a href=#376 id=376 data-nosnippet>376</a>            integrand_name: selected.integrand_name.clone(),
+<a href=#377 id=377 data-nosnippet>377</a>            graph_id: selected.graph_id,
+<a href=#378 id=378 data-nosnippet>378</a>            graph_name: selected.graph.name.clone(),
+<a href=#379 id=379 data-nosnippet>379</a>            graph: graph_info(<span class="kw-2">&amp;</span>parsed),
+<a href=#380 id=380 data-nosnippet>380</a>            validation: validate_parsed_graph(<span class="kw-2">&amp;</span>parsed),
+<a href=#381 id=381 data-nosnippet>381</a>            energy_degree_bounds: energy_degree_bounds.clone(),
+<a href=#382 id=382 data-nosnippet>382</a>            numerator_sampling_scale_mode,
+<a href=#383 id=383 data-nosnippet>383</a>            expression,
+<a href=#384 id=384 data-nosnippet>384</a>        };
+<a href=#385 id=385 data-nosnippet>385</a>
+<a href=#386 id=386 data-nosnippet>386</a>        <span class="kw">if </span>!<span class="self">self</span>.no_save_json {
+<a href=#387 id=387 data-nosnippet>387</a>            <span class="kw">let </span>workspace = <span class="self">self</span>.workspace_path(global_cli_settings);
+<a href=#388 id=388 data-nosnippet>388</a>            <span class="kw">let </span>artifact_dir = build_artifact_dir(
+<a href=#389 id=389 data-nosnippet>389</a>                <span class="kw-2">&amp;</span>workspace,
+<a href=#390 id=390 data-nosnippet>390</a>                <span class="kw-2">&amp;</span>selected,
+<a href=#391 id=391 data-nosnippet>391</a>                representation,
+<a href=#392 id=392 data-nosnippet>392</a>                output.numerator_sampling_scale_mode,
+<a href=#393 id=393 data-nosnippet>393</a>            );
+<a href=#394 id=394 data-nosnippet>394</a>            <span class="kw">let </span>json_path = <span class="self">self
+<a href=#395 id=395 data-nosnippet>395</a>                </span>.json_out
+<a href=#396 id=396 data-nosnippet>396</a>                .clone()
+<a href=#397 id=397 data-nosnippet>397</a>                .unwrap_or_else(|| artifact_dir.join(<span class="string">"oriented_expression.json"</span>));
+<a href=#398 id=398 data-nosnippet>398</a>            global_cli_settings
+<a href=#399 id=399 data-nosnippet>399</a>                .ensure_write_target_outside_active_state(<span class="kw-2">&amp;</span>workspace, <span class="string">"write 3Drep workspace"</span>)<span class="question-mark">?</span>;
+<a href=#400 id=400 data-nosnippet>400</a>            global_cli_settings.ensure_write_target_outside_active_state(
+<a href=#401 id=401 data-nosnippet>401</a>                <span class="kw-2">&amp;</span>json_path,
+<a href=#402 id=402 data-nosnippet>402</a>                <span class="string">"write 3Drep oriented expression"</span>,
+<a href=#403 id=403 data-nosnippet>403</a>            )<span class="question-mark">?</span>;
+<a href=#404 id=404 data-nosnippet>404</a>            write_path(<span class="kw-2">&amp;</span>json_path, <span class="kw-2">&amp;</span>serde_json::to_string_pretty(<span class="kw-2">&amp;</span>output)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#405 id=405 data-nosnippet>405</a>            write_latest_expression_pointer(<span class="kw-2">&amp;</span>workspace, <span class="kw-2">&amp;</span>json_path)<span class="question-mark">?</span>;
+<a href=#406 id=406 data-nosnippet>406</a>            <span class="macro">println!</span>(
+<a href=#407 id=407 data-nosnippet>407</a>                <span class="string">"Saved 3Drep oriented expression to {}"</span>,
+<a href=#408 id=408 data-nosnippet>408</a>                relative_display(<span class="kw-2">&amp;</span>json_path)
+<a href=#409 id=409 data-nosnippet>409</a>            );
+<a href=#410 id=410 data-nosnippet>410</a>        }
+<a href=#411 id=411 data-nosnippet>411</a>
+<a href=#412 id=412 data-nosnippet>412</a>        <span class="kw">if </span>!<span class="self">self</span>.no_pretty || <span class="self">self</span>.show_details_for_orientation.is_some() {
+<a href=#413 id=413 data-nosnippet>413</a>            <span class="kw">let </span>numerator = (!<span class="self">self</span>.no_numerator)
+<a href=#414 id=414 data-nosnippet>414</a>                .then(|| selected.graph.full_numerator_atom().to_canonical_string());
+<a href=#415 id=415 data-nosnippet>415</a>            <span class="macro">println!</span>(
+<a href=#416 id=416 data-nosnippet>416</a>                <span class="string">"{}"</span>,
+<a href=#417 id=417 data-nosnippet>417</a>                render_expression_summary(
+<a href=#418 id=418 data-nosnippet>418</a>                    <span class="kw-2">&amp;</span>output.expression,
+<a href=#419 id=419 data-nosnippet>419</a>                    <span class="kw-2">&amp;</span>output.graph,
+<a href=#420 id=420 data-nosnippet>420</a>                    energy_degree_bounds.as_deref(),
+<a href=#421 id=421 data-nosnippet>421</a>                    NumeratorDisplay {
+<a href=#422 id=422 data-nosnippet>422</a>                        original: numerator.as_deref(),
+<a href=#423 id=423 data-nosnippet>423</a>                        simplified: <span class="prelude-val">None</span>,
+<a href=#424 id=424 data-nosnippet>424</a>                    },
+<a href=#425 id=425 data-nosnippet>425</a>                    output.numerator_sampling_scale_mode,
+<a href=#426 id=426 data-nosnippet>426</a>                    <span class="kw-2">&amp;</span>DisplayOptions {
+<a href=#427 id=427 data-nosnippet>427</a>                        representation,
+<a href=#428 id=428 data-nosnippet>428</a>                        use_color: !<span class="self">self</span>.no_color,
+<a href=#429 id=429 data-nosnippet>429</a>                        details_for_orientation: <span class="self">self</span>.show_details_for_orientation.clone(),
+<a href=#430 id=430 data-nosnippet>430</a>                    },
+<a href=#431 id=431 data-nosnippet>431</a>                )
+<a href=#432 id=432 data-nosnippet>432</a>            );
+<a href=#433 id=433 data-nosnippet>433</a>        }
+<a href=#434 id=434 data-nosnippet>434</a>
+<a href=#435 id=435 data-nosnippet>435</a>        <span class="prelude-val">Ok</span>(())
+<a href=#436 id=436 data-nosnippet>436</a>    }
+<a href=#437 id=437 data-nosnippet>437</a>
+<a href=#438 id=438 data-nosnippet>438</a>    <span class="kw">fn </span>workspace_path(<span class="kw-2">&amp;</span><span class="self">self</span>, global_cli_settings: <span class="kw-2">&amp;</span>CLISettings) -&gt; PathBuf {
+<a href=#439 id=439 data-nosnippet>439</a>        <span class="self">self</span>.workspace_path
+<a href=#440 id=440 data-nosnippet>440</a>            .clone()
+<a href=#441 id=441 data-nosnippet>441</a>            .unwrap_or_else(|| default_workspace_path(global_cli_settings))
+<a href=#442 id=442 data-nosnippet>442</a>    }
+<a href=#443 id=443 data-nosnippet>443</a>}
+<a href=#444 id=444 data-nosnippet>444</a>
+<a href=#445 id=445 data-nosnippet>445</a><span class="kw">fn </span>select_graph&lt;<span class="lifetime">'a</span>&gt;(state: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>State, selection: <span class="kw-2">&amp;</span>GraphSelectorArgs) -&gt; <span class="prelude-ty">Result</span>&lt;SelectedGraph&lt;<span class="lifetime">'a</span>&gt;&gt; {
+<a href=#446 id=446 data-nosnippet>446</a>    <span class="kw">let </span>(process_id, integrand_name) = state.find_integrand_ref(
+<a href=#447 id=447 data-nosnippet>447</a>        selection.process.as_ref(),
+<a href=#448 id=448 data-nosnippet>448</a>        selection.integrand_name.as_ref(),
+<a href=#449 id=449 data-nosnippet>449</a>    )<span class="question-mark">?</span>;
+<a href=#450 id=450 data-nosnippet>450</a>    <span class="kw">let </span>process = <span class="kw-2">&amp;</span>state.process_list.processes[process_id];
+<a href=#451 id=451 data-nosnippet>451</a>    <span class="kw">let </span>catalog = GraphCatalog::for_integrand(process, <span class="kw-2">&amp;</span>integrand_name)
+<a href=#452 id=452 data-nosnippet>452</a>        .with_context(|| <span class="macro">format!</span>(<span class="string">"while resolving integrand '{integrand_name}'"</span>))<span class="question-mark">?</span>;
+<a href=#453 id=453 data-nosnippet>453</a>    <span class="kw">let </span>graph_id = catalog.resolve_graph_id(<span class="kw-2">&amp;</span>selection.graph)<span class="question-mark">?</span>;
+<a href=#454 id=454 data-nosnippet>454</a>    <span class="kw">let </span>graph = catalog.graph_by_id(graph_id)<span class="question-mark">?</span>;
+<a href=#455 id=455 data-nosnippet>455</a>    <span class="prelude-val">Ok</span>(SelectedGraph {
+<a href=#456 id=456 data-nosnippet>456</a>        process_id,
+<a href=#457 id=457 data-nosnippet>457</a>        integrand_name,
+<a href=#458 id=458 data-nosnippet>458</a>        graph_id,
+<a href=#459 id=459 data-nosnippet>459</a>        graph,
+<a href=#460 id=460 data-nosnippet>460</a>    })
+<a href=#461 id=461 data-nosnippet>461</a>}
+<a href=#462 id=462 data-nosnippet>462</a>
+<a href=#463 id=463 data-nosnippet>463</a><span class="kw">fn </span>parse_graph_id(selector: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;usize&gt; {
+<a href=#464 id=464 data-nosnippet>464</a>    <span class="kw">let </span>stripped = selector.trim().strip_prefix(<span class="string">'#'</span>).unwrap_or(selector).trim();
+<a href=#465 id=465 data-nosnippet>465</a>    stripped
+<a href=#466 id=466 data-nosnippet>466</a>        .split_once(<span class="string">':'</span>)
+<a href=#467 id=467 data-nosnippet>467</a>        .map_or(stripped, |(id, <span class="kw">_</span>)| id)
+<a href=#468 id=468 data-nosnippet>468</a>        .trim()
+<a href=#469 id=469 data-nosnippet>469</a>        .parse()
+<a href=#470 id=470 data-nosnippet>470</a>        .ok()
+<a href=#471 id=471 data-nosnippet>471</a>}
+<a href=#472 id=472 data-nosnippet>472</a>
+<a href=#473 id=473 data-nosnippet>473</a><span class="kw">fn </span>default_workspace_path(global_cli_settings: <span class="kw-2">&amp;</span>CLISettings) -&gt; PathBuf {
+<a href=#474 id=474 data-nosnippet>474</a>    global_cli_settings.cwd_output_path_with_state_name(<span class="string">"threed_workspace"</span>)
+<a href=#475 id=475 data-nosnippet>475</a>}
+<a href=#476 id=476 data-nosnippet>476</a>
+<a href=#477 id=477 data-nosnippet>477</a><span class="kw">fn </span>graph_workspace_dir(workspace: <span class="kw-2">&amp;</span>Path, selected: <span class="kw-2">&amp;</span>SelectedGraph&lt;<span class="lifetime">'_</span>&gt;) -&gt; PathBuf {
+<a href=#478 id=478 data-nosnippet>478</a>    workspace
+<a href=#479 id=479 data-nosnippet>479</a>        .join(<span class="macro">format!</span>(
+<a href=#480 id=480 data-nosnippet>480</a>            <span class="string">"process_{:04}_{}"</span>,
+<a href=#481 id=481 data-nosnippet>481</a>            selected.process_id,
+<a href=#482 id=482 data-nosnippet>482</a>            slug(<span class="kw-2">&amp;</span>selected.integrand_name)
+<a href=#483 id=483 data-nosnippet>483</a>        ))
+<a href=#484 id=484 data-nosnippet>484</a>        .join(<span class="macro">format!</span>(
+<a href=#485 id=485 data-nosnippet>485</a>            <span class="string">"graph_{:04}_{}"</span>,
+<a href=#486 id=486 data-nosnippet>486</a>            selected.graph_id,
+<a href=#487 id=487 data-nosnippet>487</a>            slug(<span class="kw-2">&amp;</span>selected.graph.name)
+<a href=#488 id=488 data-nosnippet>488</a>        ))
+<a href=#489 id=489 data-nosnippet>489</a>}
+<a href=#490 id=490 data-nosnippet>490</a>
+<a href=#491 id=491 data-nosnippet>491</a><span class="kw">fn </span>build_artifact_dir(
+<a href=#492 id=492 data-nosnippet>492</a>    workspace: <span class="kw-2">&amp;</span>Path,
+<a href=#493 id=493 data-nosnippet>493</a>    selected: <span class="kw-2">&amp;</span>SelectedGraph&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#494 id=494 data-nosnippet>494</a>    representation: RepresentationMode,
+<a href=#495 id=495 data-nosnippet>495</a>    scale_mode: NumeratorSamplingScaleMode,
+<a href=#496 id=496 data-nosnippet>496</a>) -&gt; PathBuf {
+<a href=#497 id=497 data-nosnippet>497</a>    graph_workspace_dir(workspace, selected)
+<a href=#498 id=498 data-nosnippet>498</a>        .join(<span class="string">"build"</span>)
+<a href=#499 id=499 data-nosnippet>499</a>        .join(<span class="macro">format!</span>(<span class="string">"{representation}_{scale_mode:?}"</span>).to_lowercase())
+<a href=#500 id=500 data-nosnippet>500</a>}
+<a href=#501 id=501 data-nosnippet>501</a>
+<a href=#502 id=502 data-nosnippet>502</a><span class="kw">fn </span>slug(value: <span class="kw-2">&amp;</span>str) -&gt; String {
+<a href=#503 id=503 data-nosnippet>503</a>    <span class="kw">let </span>slug = value
+<a href=#504 id=504 data-nosnippet>504</a>        .chars()
+<a href=#505 id=505 data-nosnippet>505</a>        .map(|ch| {
+<a href=#506 id=506 data-nosnippet>506</a>            <span class="kw">if </span>ch.is_ascii_alphanumeric() || ch == <span class="string">'-' </span>|| ch == <span class="string">'_' </span>{
+<a href=#507 id=507 data-nosnippet>507</a>                ch
+<a href=#508 id=508 data-nosnippet>508</a>            } <span class="kw">else </span>{
+<a href=#509 id=509 data-nosnippet>509</a>                <span class="string">'_'
+<a href=#510 id=510 data-nosnippet>510</a>            </span>}
+<a href=#511 id=511 data-nosnippet>511</a>        })
+<a href=#512 id=512 data-nosnippet>512</a>        .collect::&lt;String&gt;();
+<a href=#513 id=513 data-nosnippet>513</a>    <span class="kw">if </span>slug.is_empty() {
+<a href=#514 id=514 data-nosnippet>514</a>        <span class="string">"unnamed"</span>.to_string()
+<a href=#515 id=515 data-nosnippet>515</a>    } <span class="kw">else </span>{
+<a href=#516 id=516 data-nosnippet>516</a>        slug
+<a href=#517 id=517 data-nosnippet>517</a>    }
+<a href=#518 id=518 data-nosnippet>518</a>}
+<a href=#519 id=519 data-nosnippet>519</a>
+<a href=#520 id=520 data-nosnippet>520</a><span class="kw">fn </span>relative_display(path: <span class="kw-2">&amp;</span>Path) -&gt; String {
+<a href=#521 id=521 data-nosnippet>521</a>    std::env::current_dir()
+<a href=#522 id=522 data-nosnippet>522</a>        .ok()
+<a href=#523 id=523 data-nosnippet>523</a>        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
+<a href=#524 id=524 data-nosnippet>524</a>        .unwrap_or_else(|| path.to_path_buf())
+<a href=#525 id=525 data-nosnippet>525</a>        .display()
+<a href=#526 id=526 data-nosnippet>526</a>        .to_string()
+<a href=#527 id=527 data-nosnippet>527</a>}
+<a href=#528 id=528 data-nosnippet>528</a>
+<a href=#529 id=529 data-nosnippet>529</a><span class="kw">fn </span>write_latest_expression_pointer(workspace: <span class="kw-2">&amp;</span>Path, expression_path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#530 id=530 data-nosnippet>530</a>    write_path(
+<a href=#531 id=531 data-nosnippet>531</a>        <span class="kw-2">&amp;</span>workspace.join(<span class="string">"latest_oriented_expression_path.txt"</span>),
+<a href=#532 id=532 data-nosnippet>532</a>        <span class="kw-2">&amp;</span>relative_display(expression_path),
+<a href=#533 id=533 data-nosnippet>533</a>    )
+<a href=#534 id=534 data-nosnippet>534</a>}
+<a href=#535 id=535 data-nosnippet>535</a>
+<a href=#536 id=536 data-nosnippet>536</a><span class="kw">fn </span>write_or_print(path: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Path&gt;, text: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#537 id=537 data-nosnippet>537</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(path) = path {
+<a href=#538 id=538 data-nosnippet>538</a>        write_path(path, text)
+<a href=#539 id=539 data-nosnippet>539</a>    } <span class="kw">else </span>{
+<a href=#540 id=540 data-nosnippet>540</a>        <span class="macro">println!</span>(<span class="string">"{text}"</span>);
+<a href=#541 id=541 data-nosnippet>541</a>        <span class="prelude-val">Ok</span>(())
+<a href=#542 id=542 data-nosnippet>542</a>    }
+<a href=#543 id=543 data-nosnippet>543</a>}
+<a href=#544 id=544 data-nosnippet>544</a>
+<a href=#545 id=545 data-nosnippet>545</a><span class="kw">fn </span>write_path(path: <span class="kw-2">&amp;</span>Path, text: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#546 id=546 data-nosnippet>546</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(parent) = path.parent() {
+<a href=#547 id=547 data-nosnippet>547</a>        <span class="kw">if </span>!parent.as_os_str().is_empty() {
+<a href=#548 id=548 data-nosnippet>548</a>            fs::create_dir_all(parent)
+<a href=#549 id=549 data-nosnippet>549</a>                .with_context(|| <span class="macro">format!</span>(<span class="string">"Could not create directory {}"</span>, parent.display()))<span class="question-mark">?</span>;
+<a href=#550 id=550 data-nosnippet>550</a>        }
+<a href=#551 id=551 data-nosnippet>551</a>    }
+<a href=#552 id=552 data-nosnippet>552</a>    fs::write(path, text).with_context(|| <span class="macro">format!</span>(<span class="string">"Could not write {}"</span>, path.display()))
+<a href=#553 id=553 data-nosnippet>553</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

@@ -595,8 +595,8 @@
 <a href=#594 id=594 data-nosnippet>594</a>                </span>.expression_with_selectors();
 <a href=#595 id=595 data-nosnippet>595</a>            <span class="kw">let </span>actual = graph
 <a href=#596 id=596 data-nosnippet>596</a>                .cff_from_production_expression(<span class="kw-2">&amp;</span>production, <span class="kw-2">&amp;</span>cutset, <span class="kw-2">&amp;</span>pattern)<span class="question-mark">?
-<a href=#597 id=597 data-nosnippet>597</a>                </span>.with_vacuum_subtraction(<span class="bool-val">true</span>)
-<a href=#598 id=598 data-nosnippet>598</a>                .expression_with_selectors();
+<a href=#597 id=597 data-nosnippet>597</a>                </span>.with_medium_projection(<span class="bool-val">true</span>, <span class="prelude-val">None</span>)<span class="question-mark">?
+<a href=#598 id=598 data-nosnippet>598</a>                </span>.expression_with_selectors();
 <a href=#599 id=599 data-nosnippet>599</a>            <span class="macro">assert_eq!</span>(raw.iter().count(), actual.iter().count());
 <a href=#600 id=600 data-nosnippet>600</a>            <span class="kw">for </span>((raw_key, raw), (actual_key, actual)) <span class="kw">in </span>raw.iter().zip(actual.iter()) {
 <a href=#601 id=601 data-nosnippet>601</a>                <span class="macro">assert_eq!</span>(raw_key, actual_key);
@@ -618,8 +618,8 @@
 <a href=#617 id=617 data-nosnippet>617</a>            <span class="kw">let </span>full = graph.full_filter();
 <a href=#618 id=618 data-nosnippet>618</a>            <span class="kw">let </span>unit = graph
 <a href=#619 id=619 data-nosnippet>619</a>                .cff(<span class="kw-2">&amp;</span>full, <span class="kw-2">&amp;</span>cutset, <span class="kw-2">&amp;</span>pattern, <span class="kw-2">&amp;</span>options, <span class="prelude-val">None</span>)<span class="question-mark">?
-<a href=#620 id=620 data-nosnippet>620</a>                </span>.with_vacuum_subtraction(<span class="bool-val">true</span>)
-<a href=#621 id=621 data-nosnippet>621</a>                .expression_with_selectors();
+<a href=#620 id=620 data-nosnippet>620</a>                </span>.with_medium_projection(<span class="bool-val">true</span>, <span class="prelude-val">None</span>)<span class="question-mark">?
+<a href=#621 id=621 data-nosnippet>621</a>                </span>.expression_with_selectors();
 <a href=#622 id=622 data-nosnippet>622</a>            <span class="macro">assert!</span>(
 <a href=#623 id=623 data-nosnippet>623</a>                unit.iter().all(|(<span class="kw">_</span>, atom)| atom.is_zero()),
 <a href=#624 id=624 data-nosnippet>624</a>                <span class="string">"the fully contracted cograph must subtract its empty weight"
