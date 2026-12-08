@@ -187,7 +187,7 @@ pub struct IntegrationWorkspaceManifest {
 impl IntegrationWorkspaceManifest {
     /// Version 5 combines selected-group fingerprints, centered observable statistics,
     /// and iteration-selected observable checkpoints. Both version-4 layouts require restart.
-    pub const CURRENT_VERSION: u32 = 6;
+    pub const CURRENT_VERSION: u32 = 7;
 
     /// A missing descriptor requests physics. Resume never silently changes that
     /// request into acceptance, and an unknown reporting convention cannot reuse grids.
@@ -3155,7 +3155,7 @@ where
                 .iter_mut()
                 .zip(other_core.slot_integrands.iter_mut())
             {
-                owner_slot.merge_runtime_results(other_slot)?;
+                owner_slot.drain_pending_observables_from(other_slot)?;
             }
         }
         for (slot, integrand) in slots.iter_mut().zip(owner_core) {
@@ -3165,8 +3165,7 @@ where
         // Update observable accumulators, persist authoritative resume state, then refresh
         // the latest user-facing snapshots.
         for slot in &mut slots {
-            slot.integrand
-                .update_runtime_results(integration_state.iter)?;
+            slot.integrand.update_runtime_results()?;
         }
 
         if let Some(ref workspace_path) = workspace {
@@ -3938,7 +3937,7 @@ fn evaluate_sample_list(
         .collect::<Result<_>>()?;
 
     for (_, _, worker_integrand) in evaluation_results_per_core.iter_mut() {
-        integrand.merge_runtime_results(worker_integrand)?;
+        integrand.drain_pending_observables_from(worker_integrand)?;
     }
 
     let (evaluation_results, meta_data_statistics) =
@@ -5013,7 +5012,7 @@ mod tests {
         assert!(unversioned_error.contains("unversioned"));
         assert!(unversioned_error.contains("--restart"));
 
-        for older in [1, 2, 3, 4, 5] {
+        for older in [1, 2, 3, 4, 5, 6] {
             let old = integration_workspace_manifest(Some(older));
             let old_error = old.validate_version().unwrap_err().to_string();
             assert!(old_error.contains(&format!("older format version {older}")));

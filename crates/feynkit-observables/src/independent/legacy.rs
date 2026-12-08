@@ -6,8 +6,8 @@ use super::layout::{
     NormalizedHistogram,
 };
 use crate::{
-    DiscreteBinOrdering, HistogramEstimator, HistogramSnapshotKind, HistogramStatisticsSnapshot,
-    ObservableError, ObservablePhase, ObservableValueTransform, Result,
+    DiscreteBinOrdering, HistogramEstimator, HistogramSnapshotKind, ObservableError,
+    ObservablePhase, ObservableValueTransform, Result,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -43,7 +43,15 @@ struct LegacyHistogram {
     bins: Vec<LegacyBin>,
     underflow_bin: LegacyBin,
     overflow_bin: LegacyBin,
-    statistics: HistogramStatisticsSnapshot,
+    statistics: LegacyStatistics,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyStatistics {
+    in_range_entry_count: usize,
+    nan_value_count: usize,
+    mitigated_pair_count: usize,
 }
 
 #[derive(Deserialize)]

@@ -1,6 +1,7 @@
 //! Immutable compiled definitions shared by sparse workers and dense accumulators.
 
 use crate::binning;
+use crate::binning::{HistogramBinPosition, HistogramGeometry};
 use crate::clustering_registry::CompiledClusteringRegistry;
 use crate::correlations::HistogramCorrelations;
 use crate::processing::HistogramObservable;
@@ -9,8 +10,8 @@ use crate::{
     ContinuousHistogramConfig, ContinuousHistogramSettings, CovarianceMode, DiscreteBinOrdering,
     DiscreteHistogramSettings, EventProcessingRuntime, EventProcessingSettings,
     HistogramAccumulatorState, HistogramEstimator, HistogramProcessInfo, HistogramSnapshot,
-    HistogramSnapshotKind, ObservableAccumulatorBundle, ObservableError, ObservablePhase,
-    ObservableValueTransform, Result,
+    HistogramSnapshotKind, ObservableAccumulatorBundle, ObservablePhase, ObservableValueTransform,
+    Result,
 };
 use bincode::config;
 use bincode::serde as bincode_serde;
@@ -22,7 +23,7 @@ use std::collections::BTreeMap;
 use std::result::Result as StdResult;
 use std::sync::Arc;
 
-pub(crate) const PROTOCOL_VERSION: u32 = 3;
+pub(crate) const PROTOCOL_VERSION: u32 = 4;
 
 /// Stable identity of the resolved observable program and its statistical policy.
 /// See [`ObservableBundleDefinition::worker`] for the worker/accumulator boundary.
@@ -304,7 +305,7 @@ pub struct HistogramDefinition {
     pub phase: ObservablePhase,
     /// Transformation applied to continuous observable coordinates.
     pub value_transform: ObservableValueTransform,
-    /// Whether the quantity supports legacy adjacent-bin pairing.
+    /// Whether the quantity supports group-local clustering of continuous fills.
     pub supports_misbinning_mitigation: bool,
     /// Lower continuous boundary, or approximate floating representation of the first category.
     pub x_min: f64,
@@ -344,40 +345,31 @@ impl HistogramDefinition {
         {
             return false;
         }
+        let Ok(geometry) = HistogramGeometry::new(
+            self.kind,
+            self.x_min,
+            self.x_max,
+            self.n_bins,
+            self.discrete_min_bin_id,
+        ) else {
+            return false;
+        };
         match self.kind {
             HistogramSnapshotKind::Continuous => {
-                snapshot.x_min == Some(self.x_min)
-                    && snapshot.x_max == Some(self.x_max)
+                (snapshot.x_min, snapshot.x_max) == geometry.continuous_bounds()
                     && snapshot.bins.iter().enumerate().all(|(index, bin)| {
-                        let min = binning::continuous_bin_edge(
-                            self.x_min,
-                            self.x_max,
-                            index,
-                            self.n_bins,
-                        );
-                        let max = binning::continuous_bin_edge(
-                            self.x_min,
-                            self.x_max,
-                            index + 1,
-                            self.n_bins,
-                        );
-                        bin.x_min == Some(min) && bin.x_max == Some(max) && bin.bin_id.is_none()
+                        geometry
+                            .bin(HistogramBinPosition::InRange(index))
+                            .matches(bin)
                     })
             }
             HistogramSnapshotKind::Discrete => {
-                let Some(minimum) = self.discrete_min_bin_id else {
-                    return false;
-                };
                 let mut seen = vec![false; self.n_bins];
                 for bin in &snapshot.bins {
-                    let Some(index) = bin
-                        .bin_id
-                        .and_then(|id| id.checked_sub(minimum))
-                        .and_then(|index| usize::try_from(index).ok())
-                    else {
+                    let Some(index) = bin.bin_id.and_then(|id| geometry.canonical_index(id)) else {
                         return false;
                     };
-                    let Some(slot) = seen.get_mut(index) else {
+                    let Some(slot) = seen.get_mut(index.index()) else {
                         return false;
                     };
                     if *slot {
@@ -464,19 +456,14 @@ impl HistogramDefinition {
         covariance: CovarianceMode,
         estimator: HistogramEstimator,
     ) -> Result<()> {
-        binning::validate_bin_count(self.n_bins)?;
+        HistogramGeometry::new(
+            self.kind,
+            self.x_min,
+            self.x_max,
+            self.n_bins,
+            self.discrete_min_bin_id,
+        )?;
         HistogramCorrelations::validate_storage(self.n_bins, covariance)?;
-        if self.kind == HistogramSnapshotKind::Continuous
-            && (!self.x_min.is_finite()
-                || !self.x_max.is_finite()
-                || self.x_max <= self.x_min
-                || !(self.x_max - self.x_min).is_finite())
-        {
-            return Err(ObservableError::InvalidDefinition(
-                "histograms require a finite increasing range and positive supported bin count"
-                    .into(),
-            ));
-        }
         self.covariance = covariance;
         self.estimator = estimator;
         Ok(())
@@ -553,6 +540,27 @@ mod tests {
     }
 
     #[test]
+    fn matching_definition_geometry_preserves_presentation_independence() {
+        let settings: EventProcessingSettings = serde_json::from_str(r#"{
+            "quantities":{"category":{"type":"integral"}},
+            "observables":{"category":{"quantity":"category","kind":"discrete","domain":{"type":"explicit_range","min":-1,"max":1}}}
+        }"#).unwrap();
+        let definition = ObservableBundleDefinition::new(&settings).unwrap();
+        let receiver = definition.accumulator();
+        let expected = definition.histograms().next().unwrap().1;
+        let mut snapshot = receiver.histograms["category"].snapshot();
+        snapshot.title = "presentation only".into();
+        snapshot.discrete_ordering = Some(DiscreteBinOrdering::ValueDescending);
+        snapshot.bins.reverse();
+        snapshot.bins[0].label = Some("display label".into());
+        assert!(expected.matches_snapshot(&snapshot));
+        let other = snapshot.clone().into_accumulator_state().unwrap();
+        assert!(!receiver.histograms["category"].has_compatible_layout(&other));
+        snapshot.bins[0].bin_id = snapshot.bins[1].bin_id;
+        assert!(!expected.matches_snapshot(&snapshot));
+    }
+
+    #[test]
     fn extreme_single_bin_definition_constructs_accumulator() {
         for minimum in [isize::MIN, isize::MAX] {
             let settings = EventProcessingSettings {
@@ -562,7 +570,6 @@ mod tests {
                     ObservableSettings {
                         quantity: "total".into(),
                         covariance: CovarianceMode::None,
-                        misbinning_mode: Default::default(),
                         selections: Vec::new(),
                         entry_selection: EntrySelection::All,
                         entry_index: 0,

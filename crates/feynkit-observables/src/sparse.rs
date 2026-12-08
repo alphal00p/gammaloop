@@ -562,7 +562,7 @@ impl HistogramDelta {
         }
         state.statistics.new_in_range_entry_count += self.statistics.in_range_entry_count;
         state.statistics.new_nan_value_count += self.statistics.nan_value_count;
-        state.statistics.new_mitigated_pair_count += self.statistics.mitigated_pair_count;
+        state.statistics.new_mitigated_cluster_count += self.statistics.mitigated_cluster_count;
     }
 }
 
@@ -894,10 +894,11 @@ impl HistogramDeltaBuilder {
         )?;
         Self::check_count(
             base.map_or(0, |state| {
-                state.statistics.mitigated_pair_count + state.statistics.new_mitigated_pair_count
+                state.statistics.mitigated_cluster_count
+                    + state.statistics.new_mitigated_cluster_count
             }),
-            self.statistics.mitigated_pair_count,
-            delta.statistics.mitigated_pair_count,
+            self.statistics.mitigated_cluster_count,
+            delta.statistics.mitigated_cluster_count,
         )?;
         Ok(())
     }
@@ -965,7 +966,7 @@ impl HistogramDeltaBuilder {
             .expect("preflighted centered total merge");
         self.statistics.in_range_entry_count += delta.statistics.in_range_entry_count;
         self.statistics.nan_value_count += delta.statistics.nan_value_count;
-        self.statistics.mitigated_pair_count += delta.statistics.mitigated_pair_count;
+        self.statistics.mitigated_cluster_count += delta.statistics.mitigated_cluster_count;
     }
 
     fn finish(self, observable_index: usize, samples: usize) -> HistogramDelta {
@@ -1233,8 +1234,8 @@ impl HistogramSampleBuilder {
                 sample.statistics.nan_value_count,
             ),
             (
-                &mut self.statistics.mitigated_pair_count,
-                sample.statistics.mitigated_pair_count,
+                &mut self.statistics.mitigated_cluster_count,
+                sample.statistics.mitigated_cluster_count,
             ),
         ] {
             HistogramDeltaBuilder::check_count(0, *current, incoming)?;

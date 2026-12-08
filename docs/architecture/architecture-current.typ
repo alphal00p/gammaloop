@@ -1849,6 +1849,11 @@ Worker commits and combined committed/pending views are fallible; rejected merge
 populations. Conditional sparse covariance may require rebuilding from original or finer-grained
 contributions after inverse-mean cancellation. Local feasibility validation does not certify the
 entire covariance matrix's positive semidefiniteness or finite-sample rank.
+Live and snapshot raw merges borrow their sources. Explicit drains transfer live statistics
+or a worker's pending draws. Owned and borrowed publications share the same pending-inclusive
+bin projection, including flow placement and the canonical ID of each displayed discrete bin.
+Discrete display sorting may allocate indices. The borrowed projection streams bin values
+directly and the recovery checkpoint retains every required statistic.
 
 `IndependentEstimateLayout` fixes requested statistical coverage before campaign ingestion.
 `IndependentEstimateAccumulator` adds normalized child means and estimate covariances, scaling
@@ -1934,17 +1939,13 @@ For raw squared-sum validation, the rounding budget is at least one subnormal bi
 spacing per draw. This accounts for independently rounded squares and centered corrections
 when the relative tolerance underflows. The check preserves both recorded moments.
 
-The default legacy mode preserves `misbinning_max_normalized_distance`:
-within each group it greedily pairs nearest opposite-sign nonzero fills in adjacent
-in-range bins, using an inclusive normalized-distance cutoff and stable tie order.
-Each fill participates at most once and both weights become their arithmetic mean.
-Underflow/overflow are not paired; pair and mitigated-fill counters retain their meaning.
-
-Optional full and banded cross moments, or dyadic aggregate moments, are accumulated
-after complete sample reduction. Cluster mitigation sorts the finite fills of each group by
+For fresh runs, a positive finite `misbinning_max_normalized_distance` selects connected
+clusters. This changes the interpretation of distance-only cards from the pairing era.
+Omission and zero select ordinary filling. Cluster mitigation sorts the finite fills of each group by
 transformed coordinate and links consecutive fills separated by less than the configured
 fraction of a bin width. Each connected cluster shares its weight equally among its original
-entries, including flow entries, before any second moments are formed. Covariance uses
+entries, including flow entries. Each non-singleton component counts as one mitigated cluster.
+Full, banded and dyadic moments are accumulated after complete sample reduction. Covariance uses
 sample means and includes zero/empty attempts. Full mode includes flow correlations;
 every mode records inclusive moments with and without flows. New and committed moments
 follow the same worker-transfer, checkpoint, rescaling, and merge lifecycle as bin moments.
@@ -2145,13 +2146,14 @@ mode. Authoritative completed-iteration state lives in
 snapshots live under `state/observables/<process>@<integrand>/`.
 User-facing `integration_result.json` and observable files are derived
 snapshots, not the resume authority.
-Workspace manifest version 6 includes centered covariance/estimator metadata in binary
+Workspace manifest version 7 includes centered covariance/estimator metadata in binary
 diagnostic histogram checkpoints and iteration-addressed observable checkpoints. It rejects
 both incompatible version-4 layouts (main's selected-group fingerprints and this branch's
 earlier raw covariance histograms), and version 5's earlier AFB selector/observable semantics.
 The latter also matters for runs using AFB only as a selector, without configured observables.
 Binary enum encoding does not require self-describing Serde input. Standalone observable
-transport separately uses protocol version 3. The manifest retains the
+transport separately uses protocol version 4. Workspaces through version 6 require a restart
+because their recorded histograms may represent legacy pairing. The manifest retains the
 resolved Gaussian-reference request and version-3 convention for physical absolute
 contributions at distinct channel points. Earlier workspaces require a fresh run with
 `--restart`; resume verifies the version and reference request before restoring settings
@@ -2170,7 +2172,7 @@ its encoded latest files for archives. Resume reads the committed iteration's fu
 JSON checkpoints, never the mutable convenience latest files; statistics-only checkpoint
 formats are not adopted here.
 
-Workspace version 6 retains main's version-4 fingerprinting of the exact selected integrand collection after warm-up and
+Workspace version 7 retains main's version-4 fingerprinting of the exact selected integrand collection after warm-up and
 before observable checkpoints are restored. Preparation restores saved non-model settings on
 private clones while preserving current model overrides, selects graph groups, and warms only
 that selection. Excluded groups do not enter the resume fingerprint. Settings and workspace

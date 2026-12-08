@@ -69,6 +69,7 @@ impl CovarianceMode {
 pub enum HistogramEstimator {
     #[default]
     Unmodified,
+    /// Historical estimator provenance for explicit analysis-only imports.
     LegacyMisbinning {
         max_normalized_distance: f64,
     },
@@ -92,13 +93,13 @@ enum EstimatorCheckpoint {
 
 impl HistogramEstimator {
     pub(crate) fn cluster(max_normalized_distance: f64) -> Result<Self> {
-        if max_normalized_distance.is_finite() && max_normalized_distance >= 0.0 {
+        if max_normalized_distance.is_finite() && max_normalized_distance > 0.0 {
             Ok(Self::ClusterMisbinning {
                 max_normalized_distance,
             })
         } else {
             Err(ObservableError::InvalidDefinition(
-                "cluster misbinning distance must be finite and nonnegative".into(),
+                "active cluster misbinning distance must be finite and positive".into(),
             ))
         }
     }
@@ -153,6 +154,18 @@ impl HistogramEstimator {
                 }
             }
         }
+    }
+
+    fn deserialize_raw_checkpoint<'de, Input: Deserializer<'de>>(
+        deserializer: Input,
+    ) -> StdResult<Self, Input::Error> {
+        let estimator = Self::deserialize_checkpoint(deserializer)?;
+        if matches!(estimator, Self::LegacyMisbinning { .. }) {
+            return Err(Input::Error::custom(
+                "legacy-paired raw histogram statistics cannot be restored",
+            ));
+        }
+        Ok(estimator)
     }
 
     pub(crate) fn same_definition(self, other: Self) -> bool {
@@ -846,7 +859,7 @@ pub(crate) struct HistogramCorrelations {
     pub(crate) mode: CovarianceMode,
     #[serde(
         serialize_with = "HistogramEstimator::serialize_checkpoint",
-        deserialize_with = "HistogramEstimator::deserialize_checkpoint"
+        deserialize_with = "HistogramEstimator::deserialize_raw_checkpoint"
     )]
     pub(crate) estimator: HistogramEstimator,
     pub(crate) rebinned: bool,

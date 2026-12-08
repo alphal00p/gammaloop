@@ -118,7 +118,10 @@ fn full_covariance_matches_sample_oracle_and_includes_empty_samples_and_flows() 
         );
     }
     fill(&mut direct, &[0.0]);
-    close(all.error.unwrap(), direct.snapshot().bins[0].error(5));
+    close(
+        all.error.unwrap(),
+        direct.snapshot().variance(0).unwrap().sqrt(),
+    );
 }
 
 #[test]
@@ -242,7 +245,7 @@ fn covariance_disabled_retains_marginal_errors_and_inclusive_integral() {
     assert!(snapshot.rebin(4).is_ok());
     assert_eq!(
         snapshot.integral(0..4).unwrap().error,
-        Some(snapshot.rebin(4).unwrap().bins[0].error(4))
+        Some(snapshot.rebin(4).unwrap().variance(0).unwrap().sqrt())
     );
 }
 
@@ -268,7 +271,7 @@ fn moments_survive_serialization_resume_merge_commit_and_scaling() {
         let restored: HistogramSnapshot =
             serde_json::from_str(&serde_json::to_string(&right.snapshot()).unwrap()).unwrap();
         let mut restored = restored.into_accumulator_state().unwrap();
-        left.merge_in_place(&mut restored).unwrap();
+        left.drain_from(&mut restored).unwrap();
         assert_statistics_close(
             &left.snapshot(),
             &combined.snapshot(),
@@ -337,7 +340,7 @@ fn binary_checkpoints_preserve_pending_histogram_statistics() {
 }
 
 #[test]
-fn binary_checkpoints_preserve_legacy_estimator() {
+fn binary_checkpoints_preserve_cluster_estimator() {
     let settings: EventProcessingSettings = serde_json::from_value(json!({
         "quantities": {"energy": {
             "type": "particle", "computation": "scalar", "pdgs": [6], "quantity": "E"
@@ -356,7 +359,7 @@ fn binary_checkpoints_preserve_legacy_estimator() {
     let snapshot = receiver.histograms["total"].snapshot();
     assert_eq!(
         snapshot.statistical_status().estimator,
-        HistogramEstimator::LegacyMisbinning {
+        HistogramEstimator::ClusterMisbinning {
             max_normalized_distance: 0.1
         }
     );
@@ -387,7 +390,10 @@ fn statuses_and_definition_validation_are_explicit() {
         invalid.statistical_status().marginal_uncertainties,
         UncertaintyStatus::InvalidMoments
     );
-    assert!(invalid.bins[0].error(2).is_nan());
+    assert!(matches!(
+        invalid.variance(0),
+        Err(ObservableError::InvalidMoments)
+    ));
 }
 
 #[test]
@@ -447,6 +453,46 @@ fn discrete_covariance_tracks_identifiers_not_display_positions() {
         .snapshot();
     assert_eq!(snapshot, restored);
     assert!(snapshot.rebin(3).is_err());
+}
+
+#[test]
+fn checked_bin_moments_preserve_owner_counts_display_order_and_flows() {
+    let mut state = HistogramAccumulatorState::discrete(
+        "categories".into(),
+        "AL".into(),
+        ObservablePhase::Real,
+        10,
+        11,
+        DiscreteBinOrdering::ValueDescending,
+        false,
+        vec![],
+    )
+    .unwrap();
+    state
+        .fill_discrete_sample(&[(10, 2.0), (11, 6.0), (9, 4.0), (12, 8.0)])
+        .unwrap();
+    state.fill_discrete_sample(&[]).unwrap();
+    let mut snapshot = state.snapshot();
+    assert_eq!(snapshot.bins[0].bin_id, Some(11));
+    for (index, variance) in [9.0, 1.0, 4.0, 16.0].into_iter().enumerate() {
+        let moment = snapshot.bin_moment(index).unwrap();
+        assert_eq!(moment.variance(2).unwrap(), variance);
+        assert_eq!(snapshot.variance(index).unwrap(), variance);
+        assert_eq!(moment.variance(4).unwrap(), variance / 4.0);
+        assert!(matches!(
+            moment.variance(1),
+            Err(ObservableError::InvalidCount)
+        ));
+    }
+    assert!(matches!(
+        snapshot.bin_moment(4),
+        Err(ObservableError::InvalidDefinition(_))
+    ));
+    snapshot.bins[0].sum_weights_squared = -1.0;
+    assert!(matches!(
+        snapshot.bin_moment(0),
+        Err(ObservableError::InvalidMoments)
+    ));
 }
 
 #[test]

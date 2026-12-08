@@ -1,5 +1,6 @@
 //! Checked raw population operations. Removing draws is not negative weighting.
 
+use crate::binning::HistogramBinPosition;
 use crate::correlations::{CenteredMoment, Moment};
 use crate::{
     HistogramAccumulatorState, HistogramBinSnapshot, HistogramSnapshot, HistogramSnapshotKind,
@@ -261,31 +262,23 @@ impl<'source> HistogramSource<'source> {
                 if !compatible {
                     return Err(ObservableError::IncompatibleDefinition);
                 }
+                let geometry = target.geometry()?;
                 if source.kind == HistogramSnapshotKind::Continuous {
                     for (index, bin) in source.bins.iter().enumerate() {
-                        let min = (target.x_max - target.x_min) * index as f64
-                            / target.bins.len() as f64
-                            + target.x_min;
-                        let max = (target.x_max - target.x_min) * (index + 1) as f64
-                            / target.bins.len() as f64
-                            + target.x_min;
-                        if bin.x_min != Some(min) || bin.x_max != Some(max) {
+                        let expected = geometry.bin(HistogramBinPosition::InRange(index));
+                        if bin.x_min != expected.x_min || bin.x_max != expected.x_max {
                             return Err(ObservableError::IncompatibleDefinition);
                         }
                     }
                 } else {
-                    let minimum = source
-                        .discrete_min_bin_id
-                        .ok_or(ObservableError::IncompatibleDefinition)?;
                     let mut seen = vec![false; source.bins.len()];
                     for bin in &source.bins {
                         let index = bin
                             .bin_id
-                            .and_then(|id| id.checked_sub(minimum))
-                            .and_then(|index| usize::try_from(index).ok())
+                            .and_then(|id| geometry.canonical_index(id))
                             .ok_or(ObservableError::IncompatibleDefinition)?;
                         let slot = seen
-                            .get_mut(index)
+                            .get_mut(index.index())
                             .ok_or(ObservableError::IncompatibleDefinition)?;
                         if *slot {
                             return Err(ObservableError::IncompatibleDefinition);
@@ -326,12 +319,13 @@ impl<'source> HistogramSource<'source> {
             Self::Accumulator(source) => [
                 source.statistics.in_range_entry_count + source.statistics.new_in_range_entry_count,
                 source.statistics.nan_value_count + source.statistics.new_nan_value_count,
-                source.statistics.mitigated_pair_count + source.statistics.new_mitigated_pair_count,
+                source.statistics.mitigated_cluster_count
+                    + source.statistics.new_mitigated_cluster_count,
             ],
             Self::Snapshot(source) => [
                 source.statistics.in_range_entry_count,
                 source.statistics.nan_value_count,
-                source.statistics.mitigated_pair_count,
+                source.statistics.mitigated_cluster_count,
             ],
         }
     }
@@ -488,6 +482,83 @@ impl<'source> HistogramSource<'source> {
         }
         Ok(())
     }
+
+    fn validate_merge(self, target: &HistogramAccumulatorState) -> Result<()> {
+        self.compatible(target)?;
+        self.validate_moments()?;
+        let target_samples = target.total_sample_count();
+        let source_samples = self.samples();
+        let samples = target_samples
+            .checked_add(source_samples)
+            .ok_or(ObservableError::InvalidCount)?;
+        for (index, incoming) in self.bins() {
+            incoming.validate(source_samples)?;
+            HistogramSource::Accumulator(target)
+                .bin(index)
+                .add(incoming, target_samples, source_samples)?
+                .validate(samples)?;
+        }
+        HistogramSource::Accumulator(target).validate_merged_moments(self)?;
+        for (left, right) in HistogramSource::Accumulator(target)
+            .counters()
+            .into_iter()
+            .zip(self.counters())
+        {
+            left.checked_add(right)
+                .ok_or(ObservableError::InvalidCount)?;
+        }
+        Ok(())
+    }
+
+    fn merge_into(self, target: &mut HistogramAccumulatorState) {
+        let target_samples = target.total_sample_count();
+        let source_samples = self.samples();
+        target.sample_count = target_samples + source_samples;
+        target.new_sample_count = 0;
+        for (index, incoming) in self.bins() {
+            let bin = if index < target.bins.len() {
+                &mut target.bins[index]
+            } else if index == target.bins.len() {
+                &mut target.underflow_bin
+            } else {
+                &mut target.overflow_bin
+            };
+            BinTotals::from(&*bin)
+                .add(incoming, target_samples, source_samples)
+                .expect("preflighted bin")
+                .store(bin);
+        }
+        for (target, source) in target
+            .correlations
+            .rows
+            .iter_mut()
+            .flatten()
+            .zip(self.cross_moments())
+        {
+            *target = target
+                .merged_joint(source)
+                .expect("preflighted cross moment");
+        }
+        let moments = target
+            .correlations
+            .aggregates
+            .iter_mut()
+            .map(|aggregate| &mut aggregate.moment)
+            .chain([
+                &mut target.correlations.in_range_total,
+                &mut target.correlations.including_flows_total,
+            ]);
+        for (target, source) in moments.zip(self.scalar_moments()) {
+            *target = target
+                .merged(source, target_samples, source_samples)
+                .expect("preflighted moment");
+        }
+        let counters = self.counters();
+        target.statistics.update_iter();
+        target.statistics.in_range_entry_count += counters[0];
+        target.statistics.nan_value_count += counters[1];
+        target.statistics.mitigated_cluster_count += counters[2];
+    }
 }
 
 /// Prepared raw-draw merge from a receiver or snapshot. No histogram arrays are
@@ -507,53 +578,7 @@ impl PreparedRawMerge<'_> {
                 .source
                 .histogram(name)
                 .expect("preflighted histogram names");
-            let target_samples = target.total_sample_count();
-            let source_samples = source.samples();
-            target.sample_count = target_samples + source_samples;
-            target.new_sample_count = 0;
-            for (index, incoming) in source.bins() {
-                let bin = if index < target.bins.len() {
-                    &mut target.bins[index]
-                } else if index == target.bins.len() {
-                    &mut target.underflow_bin
-                } else {
-                    &mut target.overflow_bin
-                };
-                BinTotals::from(&*bin)
-                    .add(incoming, target_samples, source.samples())
-                    .expect("preflighted bin")
-                    .store(bin);
-            }
-            for (target, source) in target
-                .correlations
-                .rows
-                .iter_mut()
-                .flatten()
-                .zip(source.cross_moments())
-            {
-                *target = target
-                    .merged_joint(source)
-                    .expect("preflighted cross moment");
-            }
-            let moments = target
-                .correlations
-                .aggregates
-                .iter_mut()
-                .map(|aggregate| &mut aggregate.moment)
-                .chain([
-                    &mut target.correlations.in_range_total,
-                    &mut target.correlations.including_flows_total,
-                ]);
-            for (target, source) in moments.zip(source.scalar_moments()) {
-                *target = target
-                    .merged(source, target_samples, source_samples)
-                    .expect("preflighted moment");
-            }
-            let counters = source.counters();
-            target.statistics.update_iter();
-            target.statistics.in_range_entry_count += counters[0];
-            target.statistics.nan_value_count += counters[1];
-            target.statistics.mitigated_pair_count += counters[2];
+            source.merge_into(target);
         }
     }
 }
@@ -595,28 +620,7 @@ impl ObservableAccumulatorBundle {
             let source = source
                 .histogram(name)
                 .ok_or(ObservableError::IncompatibleDefinition)?;
-            source.compatible(target)?;
-            source.validate_moments()?;
-            let samples = target
-                .total_sample_count()
-                .checked_add(source.samples())
-                .ok_or(ObservableError::InvalidCount)?;
-            for (index, incoming) in source.bins() {
-                incoming.validate(source.samples())?;
-                HistogramSource::Accumulator(target)
-                    .bin(index)
-                    .add(incoming, target.total_sample_count(), source.samples())?
-                    .validate(samples)?;
-            }
-            HistogramSource::Accumulator(target).validate_merged_moments(source)?;
-            for (left, right) in HistogramSource::Accumulator(target)
-                .counters()
-                .into_iter()
-                .zip(source.counters())
-            {
-                left.checked_add(right)
-                    .ok_or(ObservableError::InvalidCount)?;
-            }
+            source.validate_merge(target)?;
         }
         Ok(PreparedRawMerge {
             receiver: self,
@@ -910,7 +914,7 @@ impl ObservableAccumulatorBundle {
                 [
                     update.statistics.in_range_entry_count,
                     update.statistics.nan_value_count,
-                    update.statistics.mitigated_pair_count,
+                    update.statistics.mitigated_cluster_count,
                 ]
             });
             let mut counts = [0; 3];
@@ -932,7 +936,7 @@ impl ObservableAccumulatorBundle {
                 statistics: HistogramStatisticsSnapshot {
                     in_range_entry_count: counts[0],
                     nan_value_count: counts[1],
-                    mitigated_pair_count: counts[2],
+                    mitigated_cluster_count: counts[2],
                 },
             });
         }
@@ -944,6 +948,16 @@ impl ObservableAccumulatorBundle {
 }
 
 impl HistogramAccumulatorState {
+    pub(crate) fn validate_accumulator_merge(&self, other: &Self) -> Result<()> {
+        self.validate_raw_moments()?;
+        other.validate_raw_moments()?;
+        HistogramSource::Accumulator(other).validate_merge(self)
+    }
+
+    pub(crate) fn merge_accumulator_prevalidated(&mut self, other: &Self) {
+        HistogramSource::Accumulator(other).merge_into(self);
+    }
+
     pub(crate) fn validate_raw_moments(&self) -> Result<()> {
         self.sample_count
             .checked_add(self.new_sample_count)
@@ -972,8 +986,8 @@ impl HistogramAccumulatorState {
                 self.statistics.new_nan_value_count,
             ),
             (
-                self.statistics.mitigated_pair_count,
-                self.statistics.new_mitigated_pair_count,
+                self.statistics.mitigated_cluster_count,
+                self.statistics.new_mitigated_cluster_count,
             ),
         ] {
             committed
@@ -1082,7 +1096,7 @@ impl PreparedRawRemoval<'_> {
             state.statistics.update_iter();
             state.statistics.in_range_entry_count = update.statistics.in_range_entry_count;
             state.statistics.nan_value_count = update.statistics.nan_value_count;
-            state.statistics.mitigated_pair_count = update.statistics.mitigated_pair_count;
+            state.statistics.mitigated_cluster_count = update.statistics.mitigated_cluster_count;
         }
     }
 }

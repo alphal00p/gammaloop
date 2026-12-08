@@ -2994,6 +2994,10 @@
           "description": "`vacuum`, `thermodynamic_equilibrium` at `runtime.general.inverse_temperature`, or its\n`zero_temperature_equilibrium` limit; equilibrium modes use the model's chemical potentials.",
           "$ref": "#/$defs/MediumMode"
         },
+        "phase_quenched_difference": {
+          "description": "Generate the phase-quenched minus unquenched difference; requires a non-vacuum mode.\nEvery fermion must lie on a closed quark loop, and no boson, including the external\nlegs, may carry an adjustable chemical potential. This interpretation holds when\n`det D_f(-mu_f) = det D_f(mu_f)^*` for each quark flavor, as with vector gauge and\nscalar couplings; axial and pseudoscalar quark couplings (Z, G0) are accepted but\nneed separate justification. For QCD vacuum graphs this is the contribution to\n`p_PQ - p_QCD`, with the usual Minkowski pressure conversion.",
+          "type": "boolean"
+        },
         "vacuum_subtraction": {
           "description": "Subtract each medium weight's vacuum limit, keeping only the medium-dependent part;\nrequires a non-vacuum mode.",
           "type": "boolean"
@@ -3007,21 +3011,6 @@
       "enum": [
         "pretty",
         "toml"
-      ]
-    },
-    "MisbinningMode": {
-      "description": "How nearby fills within a complete event group share weight.\nSee [`ObservableSettings::misbinning_max_normalized_distance`] for the distance units.",
-      "oneOf": [
-        {
-          "description": "Pair opposite-sign fills from adjacent in-range bins.",
-          "type": "string",
-          "const": "legacy"
-        },
-        {
-          "description": "Average all fills in each distance-connected component, including flow bins.",
-          "type": "string",
-          "const": "cluster"
-        }
       ]
     },
     "ModelSetValue": {
@@ -3121,14 +3110,13 @@
           ]
         },
         "misbinning_max_normalized_distance": {
+          "description": "Strict cluster link distance in transformed bin widths. Omitted or zero disables mitigation.",
           "type": [
             "number",
             "null"
           ],
-          "format": "double"
-        },
-        "misbinning_mode": {
-          "$ref": "#/$defs/MisbinningMode"
+          "format": "double",
+          "minimum": 0.0
         },
         "n_bins": {
           "type": [

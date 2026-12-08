@@ -17,24 +17,25 @@ pub use events::{
     ThresholdCountertermComponentOccurrence,
 };
 pub use feynkit_observables::{
-    ContinuousHistogramConfig, ContinuousHistogramSettings, CountRangeSelectorSettings,
-    CovarianceMode, DiscreteBinDomainSettings, DiscreteBinLabelsSettings, DiscreteBinOrdering,
-    DiscreteHistogramSettings, DiscreteRangeSelectorSettings, EntrySelection, EventClassifier,
-    EventProcessingSettings, FilterQuantity, HistogramAccumulatorState, HistogramBinPosition,
-    HistogramBinSnapshot, HistogramDefinition, HistogramEstimator, HistogramMedianPosition,
-    HistogramProcessInfo, HistogramSettings, HistogramSnapshot, HistogramSnapshotKind,
-    HistogramStatisticalStatus, HistogramStatisticsSnapshot, IndependentEstimate,
-    IndependentEstimateAccumulator, IndependentEstimateContribution, IndependentEstimateLayout,
-    JetAlgorithm, JetClustering, JetClusteringSettings, JetQuantitySettings, MisbinningMode,
-    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
-    ObservableBinAccumulator, ObservableBinEntry, ObservableBundleDefinition,
-    ObservableDefinitionId, ObservableError, ObservableFileFormat, ObservableHistogramStatistics,
-    ObservableMemoryEstimate, ObservablePhase, ObservableSample, ObservableSettings,
-    ObservableSnapshotBundle, ObservableValueTransform, ObservablesSettings, PairQuantity,
-    PairingMode, ParticleQuantitySettings, PreparedObservableMerge, QuantitiesSettings,
-    QuantityComputation, QuantityComputationSettings, QuantityOrder, QuantityOrdering,
-    QuantitySettings, RebinningDescriptor, SelectorDefinitionSettings, SelectorReduction,
-    SelectorSettings, SelectorsSettings, UncertaintyStatus, ValueRangeSelectorSettings,
+    CenteredMoment, ContinuousHistogramConfig, ContinuousHistogramSettings,
+    CountRangeSelectorSettings, CovarianceMode, DiscreteBinDomainSettings,
+    DiscreteBinLabelsSettings, DiscreteBinOrdering, DiscreteHistogramSettings,
+    DiscreteRangeSelectorSettings, EntrySelection, EventClassifier, EventProcessingSettings,
+    FilterQuantity, HistogramAccumulatorState, HistogramBinPosition, HistogramBinSnapshot,
+    HistogramDefinition, HistogramEstimator, HistogramMedianPosition, HistogramProcessInfo,
+    HistogramSettings, HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticalStatus,
+    HistogramStatisticsSnapshot, IndependentEstimate, IndependentEstimateAccumulator,
+    IndependentEstimateContribution, IndependentEstimateLayout, JetAlgorithm, JetClustering,
+    JetClusteringSettings, JetQuantitySettings, ObservableAccumulationError,
+    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBinAccumulator,
+    ObservableBinEntry, ObservableBundleDefinition, ObservableDefinitionId, ObservableError,
+    ObservableFileFormat, ObservableHistogramStatistics, ObservableMemoryEstimate, ObservablePhase,
+    ObservableSample, ObservableSettings, ObservableSnapshotBundle, ObservableValueTransform,
+    ObservablesSettings, PairQuantity, PairingMode, ParticleQuantitySettings,
+    PreparedObservableMerge, QuantitiesSettings, QuantityComputation, QuantityComputationSettings,
+    QuantityOrder, QuantityOrdering, QuantitySettings, RebinningDescriptor,
+    SelectorDefinitionSettings, SelectorReduction, SelectorSettings, SelectorsSettings,
+    UncertaintyStatus, ValueRangeSelectorSettings,
 };
 
 /// Application adapter: resolves model defaults and translates diagnostic events.
@@ -46,12 +47,12 @@ pub use feynkit_observables::{
 /// let mut worker = EventProcessingRuntime::from_settings(&RuntimeSettings::default())?;
 /// assert!(worker.process_event(&GenericEvent::<f64>::default())?);
 /// worker.accumulate_sample::<f64>(&[], &F(1.0))?;
-/// let mut other = worker.cleared_observable_clone();
+/// let mut other = EventProcessingRuntime::from(worker.definition());
 /// other.accumulate_sample::<f64>(&[], &F(1.0))?;
-/// worker.merge_samples(&mut other)?;
-/// worker.update_results(1)?;
+/// worker.drain_pending_from(&mut other)?;
+/// worker.update_results()?;
 /// let snapshot = worker.snapshot_bundle()?;
-/// let mut restored = worker.cleared_observable_clone();
+/// let mut restored = EventProcessingRuntime::from(worker.definition());
 /// restored.restore_snapshot_bundle(&snapshot)?;
 /// assert_eq!(restored.snapshot_bundle()?, snapshot);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -59,6 +60,14 @@ pub use feynkit_observables::{
 #[derive(Clone, Debug, Default)]
 pub struct EventProcessingRuntime {
     inner: ObservableRuntime,
+}
+
+impl From<&ObservableBundleDefinition> for EventProcessingRuntime {
+    fn from(definition: &ObservableBundleDefinition) -> Self {
+        Self {
+            inner: definition.worker(),
+        }
+    }
 }
 
 impl EventProcessingRuntime {
@@ -193,14 +202,6 @@ impl EventProcessingRuntime {
         self.inner.prepare_sample(&groups, coefficient)
     }
 
-    /// Start an independent worker sharing only immutable definitions.
-    /// See the type-level example for merging its pending draws.
-    pub fn cleared_observable_clone(&self) -> Self {
-        Self {
-            inner: self.inner.cleared_observable_clone(),
-        }
-    }
-
     /// Borrow the immutable program; see [`Self::prepare_sample`] for its use.
     pub fn definition(&self) -> &ObservableBundleDefinition {
         self.inner.definition()
@@ -219,6 +220,10 @@ impl EventProcessingRuntime {
     /// Drain pending draws for independent receiving; see [`Self::accumulate_sample`].
     pub fn take_delta(&mut self) -> ObservableBatchDelta {
         self.inner.take_delta()
+    }
+
+    pub(crate) fn pending_sample_count(&self) -> usize {
+        self.inner.pending_sample_count()
     }
 
     /// Accumulate a validated same-draw contribution; see [`Self::prepare_sample`].
@@ -245,16 +250,16 @@ impl EventProcessingRuntime {
     ///
     /// # Errors
     /// Rejects incompatible definitions or invalid moments.
-    pub fn merge_samples(&mut self, other: &mut Self) -> StdResult<(), ObservableError> {
-        self.inner.merge_samples(&mut other.inner)
+    pub fn drain_pending_from(&mut self, other: &mut Self) -> StdResult<(), ObservableError> {
+        self.inner.drain_pending_from(&mut other.inner)
     }
 
     /// Commit pending draws; see [`Self::snapshot_bundle`] for inspecting results.
     ///
     /// # Errors
     /// Rejects invalid moments or counter overflow without draining pending draws.
-    pub fn update_results(&mut self, iteration: usize) -> StdResult<(), ObservableError> {
-        self.inner.update_results(iteration)
+    pub fn update_results(&mut self) -> StdResult<(), ObservableError> {
+        self.inner.update_results()
     }
 
     /// Borrow committed statistics, materializing only when draws remain pending.

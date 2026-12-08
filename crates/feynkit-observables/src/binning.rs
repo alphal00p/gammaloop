@@ -3,8 +3,9 @@
 use crate::{
     DiscreteBinDomainSettings, DiscreteBinLabelsSettings, DiscreteBinOrdering,
     DiscreteHistogramSettings, DiscreteRangeSelectorSettings, HistogramBinSnapshot,
-    HistogramProcessInfo, ObservableBinAccumulator, ObservableError, QuantitiesSettings,
-    QuantitySettings, Result, SelectorDefinitionSettings, SelectorSettings, SelectorsSettings,
+    HistogramProcessInfo, HistogramSnapshotKind, ObservableBinAccumulator, ObservableError,
+    QuantitiesSettings, QuantitySettings, Result, SelectorDefinitionSettings, SelectorSettings,
+    SelectorsSettings,
 };
 use std::alloc::Layout;
 use std::cmp::Ordering;
@@ -39,6 +40,140 @@ pub(crate) fn discrete_max_bin_id(minimum: isize, count: usize) -> Result<isize>
         .and_then(|offset| isize::try_from(offset).ok())
         .and_then(|offset| minimum.checked_add(offset))
         .ok_or_else(|| ObservableError::InvalidDefinition("invalid discrete bin range".into()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HistogramGeometry(HistogramDomain);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum HistogramDomain {
+    Continuous {
+        minimum: f64,
+        maximum: f64,
+        count: usize,
+    },
+    Discrete {
+        minimum: isize,
+        count: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HistogramBinGeometry {
+    pub(crate) x_min: Option<f64>,
+    pub(crate) x_max: Option<f64>,
+    pub(crate) bin_id: Option<isize>,
+}
+
+impl HistogramGeometry {
+    pub(crate) fn new(
+        kind: HistogramSnapshotKind,
+        minimum: f64,
+        maximum: f64,
+        count: usize,
+        discrete_minimum: Option<isize>,
+    ) -> Result<Self> {
+        validate_bin_count(count)?;
+        match kind {
+            HistogramSnapshotKind::Continuous => {
+                if !minimum.is_finite()
+                    || !maximum.is_finite()
+                    || minimum >= maximum
+                    || !(maximum - minimum).is_finite()
+                {
+                    return Err(ObservableError::InvalidDefinition(
+                        "invalid continuous histogram geometry".into(),
+                    ));
+                }
+                Ok(Self(HistogramDomain::Continuous {
+                    minimum,
+                    maximum,
+                    count,
+                }))
+            }
+            HistogramSnapshotKind::Discrete => {
+                let minimum = discrete_minimum.ok_or_else(|| {
+                    ObservableError::InvalidDefinition(
+                        "discrete histogram has no minimum identifier".into(),
+                    )
+                })?;
+                discrete_max_bin_id(minimum, count)?;
+                Ok(Self(HistogramDomain::Discrete { minimum, count }))
+            }
+        }
+    }
+
+    pub(crate) fn numeric_bounds(self) -> (f64, f64) {
+        match self.0 {
+            HistogramDomain::Continuous {
+                minimum, maximum, ..
+            } => (minimum, maximum),
+            HistogramDomain::Discrete { minimum, count } => (
+                minimum as f64,
+                discrete_max_bin_id(minimum, count).expect("validated discrete geometry") as f64
+                    + 1.0,
+            ),
+        }
+    }
+
+    pub(crate) fn continuous_bounds(self) -> (Option<f64>, Option<f64>) {
+        match self.0 {
+            HistogramDomain::Continuous {
+                minimum, maximum, ..
+            } => (Some(minimum), Some(maximum)),
+            HistogramDomain::Discrete { .. } => (None, None),
+        }
+    }
+
+    pub(crate) fn canonical_index(self, identifier: isize) -> Option<CanonicalBinIndex> {
+        let HistogramDomain::Discrete { minimum, count } = self.0 else {
+            return None;
+        };
+        let index = identifier.abs_diff(minimum);
+        (identifier >= minimum && index < count).then_some(CanonicalBinIndex::new(index))
+    }
+
+    #[inline]
+    pub(crate) fn bin(self, position: HistogramBinPosition) -> HistogramBinGeometry {
+        let (x_min, x_max, bin_id) = match (self.0, position) {
+            (
+                HistogramDomain::Continuous {
+                    minimum,
+                    maximum,
+                    count,
+                },
+                HistogramBinPosition::InRange(index),
+            ) => (
+                Some(continuous_bin_edge(minimum, maximum, index, count)),
+                Some(continuous_bin_edge(minimum, maximum, index + 1, count)),
+                None,
+            ),
+            (HistogramDomain::Continuous { minimum, .. }, HistogramBinPosition::Underflow) => {
+                (None, Some(minimum), None)
+            }
+            (HistogramDomain::Continuous { maximum, .. }, HistogramBinPosition::Overflow) => {
+                (Some(maximum), None, None)
+            }
+            (HistogramDomain::Discrete { minimum, .. }, HistogramBinPosition::InRange(index)) => {
+                (None, None, Some(minimum + index as isize))
+            }
+            (
+                HistogramDomain::Discrete { .. },
+                HistogramBinPosition::Underflow | HistogramBinPosition::Overflow,
+            ) => (None, None, None),
+        };
+        HistogramBinGeometry {
+            x_min,
+            x_max,
+            bin_id,
+        }
+    }
+}
+
+impl HistogramBinGeometry {
+    pub(crate) fn matches(self, bin: &HistogramBinSnapshot) -> bool {
+        self.x_min == bin.x_min && self.x_max == bin.x_max && self.bin_id == bin.bin_id
+    }
 }
 
 /// Position in a snapshot's displayed bin order, which may be value-sorted.
@@ -575,6 +710,74 @@ pub(crate) fn sort_discrete_snapshot_bins(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_geometry_projects_single_bin_flows_and_extreme_categories() {
+        assert!(
+            HistogramGeometry::new(HistogramSnapshotKind::Continuous, -1.0, 1.0, 0, None).is_err()
+        );
+        let continuous =
+            HistogramGeometry::new(HistogramSnapshotKind::Continuous, -1.0, 1.0, 1, None).unwrap();
+        assert_eq!(
+            continuous.bin(HistogramBinPosition::InRange(0)),
+            HistogramBinGeometry {
+                x_min: Some(-1.0),
+                x_max: Some(1.0),
+                bin_id: None
+            }
+        );
+        assert_eq!(
+            continuous.bin(HistogramBinPosition::Underflow),
+            HistogramBinGeometry {
+                x_min: None,
+                x_max: Some(-1.0),
+                bin_id: None
+            }
+        );
+        assert_eq!(
+            continuous.bin(HistogramBinPosition::Overflow),
+            HistogramBinGeometry {
+                x_min: Some(1.0),
+                x_max: None,
+                bin_id: None
+            }
+        );
+        for identifier in [isize::MIN, isize::MAX] {
+            let discrete = HistogramGeometry::new(
+                HistogramSnapshotKind::Discrete,
+                0.0,
+                0.0,
+                1,
+                Some(identifier),
+            )
+            .unwrap();
+            assert_eq!(
+                discrete.canonical_index(identifier),
+                Some(CanonicalBinIndex::new(0))
+            );
+            assert_eq!(
+                discrete.bin(HistogramBinPosition::InRange(0)),
+                HistogramBinGeometry {
+                    x_min: None,
+                    x_max: None,
+                    bin_id: Some(identifier)
+                }
+            );
+            for flow in [
+                HistogramBinPosition::Underflow,
+                HistogramBinPosition::Overflow,
+            ] {
+                assert_eq!(
+                    discrete.bin(flow),
+                    HistogramBinGeometry {
+                        x_min: None,
+                        x_max: None,
+                        bin_id: None
+                    }
+                );
+            }
+        }
+    }
 
     #[test]
     fn continuous_predecessor_of_upper_edge_stays_in_range() {

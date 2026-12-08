@@ -76,7 +76,7 @@ global-selector results. Unknown names are errors; rejected events return `None`
 from a selected event with no valid entries. Results preserve repeated entries and their
 precision-generic complex weight modifiers, sorted by canonical bin position including flows.
 Classification shares histogram-local selection, coordinate transforms and binning with
-accumulation, but never applies the event weight, group-local misbinning mitigation.
+accumulation. Weighting and group-local mitigation take place when the draw is filled.
 GammaLoop's native adapter forwards this context API: convert a diagnostic event once with
 `to_observable_event`, then pass the converted event to its runtime's `event_classifier`.
 
@@ -88,32 +88,29 @@ quarks and beam PDG 11; they no longer select the first quark or incoming slot 1
 the exact cosine: for an identity-transformed AFB histogram ending at 1, exact +1 belongs to
 the last in-range bin. Other upper edges and transformed histograms remain half-open.
 
-With `misbinning_mode = "legacy"` (the default), `misbinning_max_normalized_distance`
-selects the original pairing rule. Within each complete group,
-opposite-sign nonzero contributions in adjacent in-range bins are considered in increasing
-normalized-distance order, with stable ties. Each contribution participates at most once;
-both paired weights become their arithmetic mean. Underflow and overflow are excluded.
-The threshold comparison remains inclusive, and the existing disable/eligibility rules and
-mitigation counters are unchanged. This extraction does not correct or reinterpret the policy.
-Separate complete groups, such as antithetic spatial-parity partners, may belong to the same
-statistical draw. They retain draw-level cross-bin covariance without pairing across groups.
+*Behavior change for existing cards.* A positive finite `misbinning_max_normalized_distance`
+now selects connected-cluster averaging. Previously a distance-only card selected opposite-sign
+pairing. Read the card as a fresh run to use the new estimator. Omit the distance or set it
+to zero for ordinary filling. Negative and nonfinite distances are errors. Remove the retired
+`misbinning_mode` field, including null values.
 
-Set both fields on a continuous observable to average connected clusters instead:
 ```toml
-misbinning_mode = "cluster"
-misbinning_max_normalized_distance = 0.1
+misbinning_max_normalized_distance = 0.5
 ```
+
 For each complete event group the worker sorts selected finite fills by their transformed
 coordinate. Consecutive fills link when their gap is strictly less than the configured
 distance in bin-width units. Links are transitive: the cutoff bounds the gap, not the
 cluster diameter. All signs, zero weights, repeated bins and finite flow entries participate.
 A zero cutoff disables links. Each entry in a non-singleton cluster receives the arithmetic
-mean of the cluster's projected weights and fills its own original bin. For instance, weights
-`[10, 10, -17]` split across two bins with multiplicities 2 and 1 give bin contributions 2 and 1.
+mean of the cluster's projected weights and fills its own original bin. For example, in unit-width bins run three cuts in one group at coordinates
+`[0.75, 0.875, 1.125]` with weights `[10, 10, -17]`. At distance 0.5 their total is 3,
+each entry receives 1, and the two bins receive `[2, 1]`. The former pairing estimator
+produced `[6.5, -3.5]` for these cuts. Run the `clustered_cuts` Rust example to reproduce this.
 This conserves the inclusive group weight up to floating-point rounding and may move weight
 across a flow boundary. Clustering trades bin resolution for cancellation near edges.
 Entry counts retain their original multiplicities; `mitigated_fill_count` counts entries in
-non-singleton clusters and `mitigated_pair_count` counts only legacy pairs. Contributions
+non-singleton clusters and `mitigated_cluster_count` counts these clusters. Contributions
 from all groups of one draw are combined before its covariance or variance is accumulated.
 
 The former `local_smoothing` option has been removed. To switch an analysis that used it,
@@ -174,7 +171,7 @@ requested covariance and dyadic/range coverage is explicit; it does not change w
 policies. Observable names identify members, while titles and labels are presentation. Bound
 snapshots additionally check resolved quantity, selector and clustering semantics. Unbound
 snapshots cannot prove common physical meaning or units: the caller must assert them. Source
-grid size and estimator provenance are retained, including legacy and cluster mitigation.
+grid size and estimator provenance are retained, including the active cluster distance and any explicitly imported historical estimator.
 
 `layout.contribution(snapshot, coefficient)` normalizes each population by its own sample count.
 Means scale by the signed coefficient and estimate covariances by its square. An external
@@ -254,6 +251,18 @@ inspects the same positive-weight median as a snapshot, including pending values
 allocating a snapshot. `examples/internal_pipeline_benchmark.rs` compares diagnostic raw
 merges and repeated versus borrowed publication, excluding physics, filesystem and UI costs.
 
+For a single live Rust histogram, `target.merge_in_place(&source)` borrows the source and
+`target.drain_from(&mut source)` transfers all its statistics. A successful drain clears the
+source for reuse. For a worker, `target.drain_pending_from(&mut worker)` transfers only pending
+draws. Call `worker.update_results()?` to commit a worker's pending draws. Use
+`worker.definition().worker()` for independent empty worker state. GammaLoop owns iteration numbers.
+Snapshot and bundle merges borrow their sources. Bundle preflight checks every named layout
+and all counters and moments before committing any histogram.
+
+Use `histogram.variance(display_index)?.sqrt()` for a checked standard error. Flow indices
+are B and B+1. When an external estimator explicitly pads a conditional population to a
+larger count, `histogram.bin_moment(display_index)?` supplies its validated centered moment.
+
 `prepare_merge_accumulator` and `prepare_merge_snapshot` pool independent raw draws with
 bundle-atomic preflight, without copying the source histogram arrays. `merge_scaled_delta`
 applies first/second-moment scaling but preserves counts; it copies only the sparse input delta.
@@ -331,15 +340,22 @@ The wire payload is Serde-compatible, including binary codecs; full snapshots ar
 worker transport format.
 
 Observable definitions, sample and delta transport, and statistics-only recovery use
-protocol version 3. Older payloads are rejected: version 1 lacks centered statistics,
-and version 2 predates explicit AFB beam/particle semantics. Recreate definitions and
-start fresh receivers/workers rather than relabeling old payloads. Python's
-evaluation method coverage is retained, but old binary payloads are not compatible.
+protocol version 4. Restoring data is different from reading settings for a fresh run:
+protocol 3 could bind that same distance to legacy-paired moments. Older definitions and
+deltas are rejected. Start fresh receivers and replay original draws under the new definition.
+Never change a version or definition ID on already-mitigated data. Campaign checkpoints and
+contributions use independent-estimate version 2; recreate old campaign caches. The explicit
+pre-correlation GammaLoop JSON importer retains historical estimator provenance for analysis.
 
 Individual histogram accumulators and snapshots also support Serde/Bincode checkpoints,
 including pending moments, covariance coverage, and estimator provenance. Their JSON metadata
 keeps its tagged representation; binary checkpoints use enum discriminants instead.
 Centered fields are required, and definition identities include the protocol version.
+For raw continuous checkpoints, the live uniform grid determines the edges. Use the exact
+endpoints for indices 0 and B and `(max - min) * (i / B) + min` in binary64 for each
+interior edge. A snapshot with different edges cannot restore into that grid. Derived
+analysis rebinnings may have nonuniform edges. Producers can use a fresh receiver snapshot
+as the geometry template and avoid a second edge calculation.
 
 Both worker reducers and receiving bundles validate definition identity, supported moment
 indices, ordering, finite values, and counter/moment overflow before applying a batch. Workers
@@ -420,7 +436,7 @@ each group's weights and mitigation have already been applied. Even an empty col
 empty draw when accumulated. Inputs are validated without first squaring them, so individually
 large, cancelling contributions do not prematurely overflow their second moments.
 
-Each part must contain complete event groups. Pairs or clusters that straddle two parts cannot
+Each part must contain complete event groups. Clusters that straddle two parts cannot
 be reconstructed from binned contributions. The caller establishes draw identity and prevents duplicates;
 the method name is an explicit statistical operation, not automatic inference from graph IDs.
 Independent draws instead use delta merging. Arbitrary batching does not promise bitwise equality.

@@ -1221,12 +1221,14 @@ class HistogramAccumulator:
         """
     def merge_in_place(self, other: HistogramAccumulator) -> None:
         r"""
-        Move pending samples from another compatible accumulator into this one.
+        Move all committed and pending samples from another compatible accumulator.
+        The source is cleared on success. This Python compatibility method retains
+        draining behavior; Rust's same-named method instead borrows its source.
 
         Parameters
         ----------
         other : HistogramAccumulator
-            Compatible accumulator whose pending samples are consumed.
+            Compatible accumulator whose entire sample population is consumed.
 
         Raises
         ------
@@ -1349,7 +1351,7 @@ class HistogramBin:
     @property
     def mitigated_fill_count(self) -> builtins.int:
         r"""
-        Number of fills produced by paired boundary-misbinning mitigation.
+        Number of original entries participating in non-singleton mitigation clusters.
         """
     def average(self, sample_count: builtins.int) -> builtins.float:
         r"""
@@ -1367,12 +1369,13 @@ class HistogramBin:
         """
     def error(self, sample_count: builtins.int) -> builtins.float:
         r"""
-        Compute the standard error of this bin's Monte Carlo mean.
+        Compute the standard error using validated centered sampling moments.
 
         Parameters
         ----------
         sample_count : int
-            Number of statistically independent samples represented by the histogram.
+            Histogram sample count, or a larger count that explicitly includes additional
+            zero-contribution draws. Smaller counts cannot describe the stored population.
 
         Returns
         -------
@@ -1520,9 +1523,9 @@ class HistogramStats:
         Number of entries skipped because their coordinate was non-finite.
         """
     @property
-    def mitigated_pair_count(self) -> builtins.int:
+    def mitigated_cluster_count(self) -> builtins.int:
         r"""
-        Number of entry pairs processed by boundary-misbinning mitigation.
+        Number of non-singleton clusters averaged across all complete event groups.
         """
 
 @typing.final

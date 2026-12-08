@@ -79,6 +79,7 @@
 # massless QCD species from the model, including its ghosts (not legacy +/-82).
 # The reference histogram ranges also include the LO top-energy endpoint.
 # No Higgs observables, covariance override, or misbinning mitigation.
+# To start a fresh clustered analysis, set misbinning_max_normalized_distance on a continuous observable.
 
 [cli_settings.state]
 folder = "./examples/cli/epem_a_ttx/state_LO_NLO_NNLO_OS"

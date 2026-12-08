@@ -75,7 +75,7 @@ fn sample_histogram_snapshot() -> HistogramSnapshot {
         statistics: HistogramStatisticsSnapshot {
             in_range_entry_count: 3,
             nan_value_count: 3,
-            mitigated_pair_count: 4,
+            mitigated_cluster_count: 4,
         },
     }
 }
@@ -148,6 +148,7 @@ fn continuous_histogram_checkpoint_resumes_worker_merges() {
         ..ContinuousHistogramConfig::default()
     })
     .unwrap();
+    let mut worker = uninterrupted.clone();
     for sample in [
         &[
             (5.0, 1.5),
@@ -167,12 +168,11 @@ fn continuous_histogram_checkpoint_resumes_worker_merges() {
     let mut resumed = loaded.into_accumulator_state().unwrap();
     assert_eq!(resumed.snapshot(), checkpoint);
 
-    let mut worker = uninterrupted.cleared_clone();
     worker
         .fill_continuous_sample(&[(260.0, 2.0), (145.0, -0.5), (-2.0, 0.25)])
         .unwrap();
     uninterrupted = uninterrupted.merged_with(&worker).unwrap();
-    resumed.merge_in_place(&mut worker).unwrap();
+    resumed.drain_from(&mut worker).unwrap();
     uninterrupted.update_results();
     resumed.update_results();
     assert_eq!(resumed.snapshot(), uninterrupted.snapshot());
@@ -187,7 +187,7 @@ fn continuous_histogram_checkpoint_preserves_explicit_label_guard() {
         serde_json::from_slice(&serde_json::to_vec(&checkpoint).unwrap()).unwrap();
     let mut labeled = loaded.into_accumulator_state().unwrap();
     assert_eq!(labeled.bin_labels, vec![Some("region".to_string())]);
-    assert!(unlabeled.merge_in_place(&mut labeled).is_err());
+    assert!(unlabeled.drain_from(&mut labeled).is_err());
 }
 
 #[test]
@@ -203,6 +203,7 @@ fn discrete_histogram_checkpoint_retains_ordering_and_labels() {
         vec![Some("zero".to_string()), None, Some("two".to_string())],
     )
     .unwrap();
+    let mut worker = uninterrupted.clone();
     for sample in [
         &[(0, 1.0), (1, 3.0), (2, 2.0), (-1, -0.5), (3, 0.25)][..],
         &[(0, 0.5), (2, -1.0)][..],
@@ -219,10 +220,9 @@ fn discrete_histogram_checkpoint_retains_ordering_and_labels() {
     assert_eq!(resumed.bin_labels, uninterrupted.bin_labels);
     assert_eq!(resumed.discrete_ordering, uninterrupted.discrete_ordering);
 
-    let mut worker = uninterrupted.cleared_clone();
     worker.fill_discrete_sample(&[(2, 4.0), (0, -0.5)]).unwrap();
     uninterrupted = uninterrupted.merged_with(&worker).unwrap();
-    resumed.merge_in_place(&mut worker).unwrap();
+    resumed.drain_from(&mut worker).unwrap();
     uninterrupted.update_results();
     resumed.update_results();
     assert_eq!(resumed.snapshot(), uninterrupted.snapshot());
@@ -251,8 +251,8 @@ fn histogram_snapshot_rescale_scales_weight_sums_only() {
         snapshot.bins[0].average(snapshot.sample_count) * 2.0
     );
     assert_eq!(
-        scaled.bins[0].error(scaled.sample_count),
-        snapshot.bins[0].error(snapshot.sample_count) * 2.0
+        scaled.variance(0).unwrap().sqrt(),
+        snapshot.variance(0).unwrap().sqrt() * 2.0
     );
 }
 
@@ -295,7 +295,6 @@ fn observable_settings_serialize_flat_histogram_fields() {
         phase: ObservablePhase::Real,
         misbinning_max_normalized_distance: None,
         covariance: Default::default(),
-        misbinning_mode: Default::default(),
         histogram: HistogramSettings::Continuous(ContinuousHistogramSettings {
             x_min: 0.0,
             x_max: 1.0,

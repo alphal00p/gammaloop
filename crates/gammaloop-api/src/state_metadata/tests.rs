@@ -2,7 +2,7 @@ use super::*;
 use gammalooprs::integrands::process;
 use gammalooprs::integrands::process::sampling::SamplingCatalogueInputs;
 use gammalooprs::observables::{
-    CovarianceMode, EventProcessingSettings, ObservableBundleDefinition,
+    CovarianceMode, EventProcessingSettings, HistogramEstimator, ObservableBundleDefinition,
 };
 use gammalooprs::settings::global::RepresentationMode;
 use gammalooprs::settings::runtime::SamplingSettings;
@@ -338,6 +338,46 @@ fn observable_definitions_preserve_keys_titles_and_user_covariance() {
 }
 
 #[test]
+fn metadata_observable_overrides_use_distance_only_and_reject_retired_keys() {
+    let (_folder, reader) = reader();
+    let overrides = json!({
+        "quantities": {"x": {"type":"particle", "pdgs":[1], "quantity":"Px"}},
+        "observables": {"x": {"quantity":"x", "x_min":0.0, "x_max":2.0, "n_bins":2,
+            "misbinning_max_normalized_distance":0.5}}
+    });
+    let description = reader
+        .describe_integrand(&DescribeRequest {
+            overrides: overrides.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        description.observables.unwrap().histograms["x"].estimator,
+        HistogramEstimator::ClusterMisbinning {
+            max_normalized_distance: 0.5
+        }
+    );
+    for (key, value) in [
+        ("misbinning_mode", json!("legacy")),
+        ("misbinning_mode", json!("cluster")),
+        ("misbinning_mode", json!(null)),
+        ("local_smoothing", json!(null)),
+    ] {
+        let mut invalid = overrides.clone();
+        invalid["observables"]["x"][key] = value;
+        let error = reader
+            .describe_integrand(&DescribeRequest {
+                overrides: invalid,
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains(&format!("unknown field `{key}`")));
+    }
+}
+
+#[test]
 fn publication_revisions_fail_closed_and_survive_relocation() {
     let (folder, reader) = reader();
     let relocated = tempfile::tempdir().unwrap();
@@ -424,7 +464,7 @@ fn metadata_corruption_and_schema_mismatches_are_explicit() {
         StateMetadataReader::open(folder.path()),
         Err(MetadataError::UnsupportedSchema(_))
     ));
-    for previous in [1, 2] {
+    for previous in [1, 2, 3] {
         fs::write(
             &path,
             serde_json::to_vec(

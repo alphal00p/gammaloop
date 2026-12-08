@@ -16,14 +16,14 @@ fn definition(
     bins: usize,
     covariance: CovarianceMode,
     cluster: bool,
-    legacy: bool,
 ) -> ObservableBundleDefinition {
     let settings: EventProcessingSettings = serde_json::from_value(json!({
         "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
         "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": bins as f64, "n_bins": bins,
-            "covariance": covariance, "misbinning_mode": if cluster { "cluster" } else { "legacy" },
-            "misbinning_max_normalized_distance": if cluster { Some(0.75) } else if legacy { Some(0.5) } else { None }}}
-    })).unwrap();
+            "covariance": covariance,
+            "misbinning_max_normalized_distance": cluster.then_some(0.75)}}
+    }))
+    .unwrap();
     ObservableBundleDefinition::new(&settings).unwrap()
 }
 
@@ -49,8 +49,8 @@ fn same_draw_combination_preserves_cancellations_cross_products_and_groups() {
         },
         CovarianceMode::Dyadic,
     ] {
-        for (cluster, legacy) in [(false, false), (true, false), (false, true)] {
-            let definition = definition(8, covariance, cluster, legacy);
+        for cluster in [false, true] {
+            let definition = definition(8, covariance, cluster);
             let mut worker = definition.worker();
             let left_groups = vec![vec![event(0.75, 10.0), event(1.25, -6.0)]];
             let right_groups = vec![vec![event(0.75, -9.0), event(1.25, 7.0), event(-1.0, 2.0)]];
@@ -77,8 +77,8 @@ fn same_draw_combination_preserves_cancellations_cross_products_and_groups() {
 
 #[test]
 fn same_draw_combination_never_squares_partial_weights() {
-    let wrong = definition(5, CovarianceMode::Full, false, false);
-    let definition = definition(4, CovarianceMode::Full, false, false);
+    let wrong = definition(5, CovarianceMode::Full, false);
+    let definition = definition(4, CovarianceMode::Full, false);
     let mut worker = definition.worker();
     let left = worker
         .prepare_sample(&[vec![event(0.5, 1.0e200)]], &1.0)
@@ -102,7 +102,7 @@ fn same_draw_combination_never_squares_partial_weights() {
 
 #[test]
 fn binary_payloads_are_versioned_typed_and_exactly_framed() {
-    let definition = definition(4, CovarianceMode::Full, false, false);
+    let definition = definition(4, CovarianceMode::Full, false);
     let mut worker = definition.worker();
     let sample = worker
         .prepare_sample(&[vec![event(0.5, 2.0)]], &1.0)
@@ -121,7 +121,7 @@ fn binary_payloads_are_versioned_typed_and_exactly_framed() {
     let mut trailing = bytes.clone();
     trailing.push(0);
     assert!(ObservableBatchDelta::from_bytes(&trailing).is_err());
-    for unsupported in [1, 2] {
+    for unsupported in [1, 2, 3] {
         for offset in [7, 8] {
             let mut wrong_version = bytes.clone();
             wrong_version[offset] = unsupported;
@@ -143,8 +143,8 @@ fn sample_batch_tree_and_serial_accumulation_share_all_statistics() {
         },
         CovarianceMode::Dyadic,
     ] {
-        for (cluster, legacy) in [(false, false), (true, false), (false, true)] {
-            let definition = definition(8, mode, cluster, legacy);
+        for cluster in [false, true] {
+            let definition = definition(8, mode, cluster);
             let mut serial = definition.worker();
             let mut left = definition.worker();
             let mut right = definition.worker();
@@ -194,7 +194,7 @@ fn sample_batch_tree_and_serial_accumulation_share_all_statistics() {
 #[test]
 fn million_bin_full_covariance_worker_does_not_allocate_a_matrix() {
     let start = Instant::now();
-    let definition = definition(1_000_000, CovarianceMode::Full, true, false);
+    let definition = definition(1_000_000, CovarianceMode::Full, true);
     let mut worker = definition.worker();
     worker
         .accumulate_sample(
@@ -222,7 +222,7 @@ fn million_bin_full_covariance_worker_does_not_allocate_a_matrix() {
 
 #[test]
 fn omitted_cross_products_are_not_zero_centered_covariance() {
-    let definition = definition(4, CovarianceMode::Full, false, false);
+    let definition = definition(4, CovarianceMode::Full, false);
     let mut worker = definition.worker();
     worker
         .accumulate_sample(&[vec![event(0.5, 1.0)]], &1.0)
@@ -244,7 +244,7 @@ fn omitted_cross_products_are_not_zero_centered_covariance() {
 
 #[test]
 fn definitions_round_trip_without_statistics_and_reject_different_programs() {
-    let definition = definition(8, CovarianceMode::Dyadic, true, false);
+    let definition = definition(8, CovarianceMode::Dyadic, true);
     let bytes = serde_json::to_string(&definition).unwrap();
     let restored: ObservableBundleDefinition = serde_json::from_str(&bytes).unwrap();
     assert_eq!(definition.id(), restored.id());
@@ -262,7 +262,7 @@ fn definitions_round_trip_without_statistics_and_reject_different_programs() {
 
 #[test]
 fn malformed_batch_rejection_is_atomic() {
-    let definition = definition(8, CovarianceMode::Full, false, false);
+    let definition = definition(8, CovarianceMode::Full, false);
     let mut worker = definition.worker();
     worker
         .accumulate_sample(&[vec![event(0.5, 1.0), event(1.5, 2.0)]], &1.0)
@@ -289,12 +289,12 @@ fn malformed_batch_rejection_is_atomic() {
 
 #[test]
 fn checkpoints_are_not_resent_and_workers_remain_independent() {
-    let definition = definition(8, CovarianceMode::Full, false, false);
+    let definition = definition(8, CovarianceMode::Full, false);
     let mut runtime = definition.worker();
     runtime
         .accumulate_sample(&[vec![event(0.5, 1.0)]], &1.0)
         .unwrap();
-    runtime.update_results(0).unwrap();
+    runtime.update_results().unwrap();
     let mut cloned = runtime.clone();
     cloned
         .accumulate_sample(&[vec![event(1.5, 2.0)]], &1.0)
@@ -318,7 +318,7 @@ fn checkpoints_are_not_resent_and_workers_remain_independent() {
 
 #[test]
 fn moment_overflow_rejects_updates_without_losing_previous_samples() {
-    let definition = definition(4, CovarianceMode::Full, false, false);
+    let definition = definition(4, CovarianceMode::Full, false);
     let groups = vec![vec![event(0.5, 1.0e154)]];
     let mut worker = definition.worker();
     worker.accumulate_sample(&groups, &1.0).unwrap();
@@ -329,7 +329,7 @@ fn moment_overflow_rejects_updates_without_losing_previous_samples() {
     assert!(receiver.merge_delta(&delta).is_err());
     assert_eq!(receiver.snapshot_bundle(), before);
     worker.merge_delta(&delta).unwrap();
-    worker.update_results(0).unwrap();
+    worker.update_results().unwrap();
     let checkpoint = worker.snapshot_bundle().unwrap();
     assert!(worker.accumulate_sample(&groups, &1.0).is_err());
     assert_eq!(worker.pending_sample_count(), 0);
@@ -356,7 +356,7 @@ fn occupied_workers_match_receivers_across_promotion_drain_and_clone() {
             },
             CovarianceMode::Dyadic,
         ] {
-            let definition = definition(bins, mode, false, false);
+            let definition = definition(bins, mode, false);
             let mut worker = definition.worker();
             let mut receiver = definition.accumulator();
             for attempt in 0..12 {
@@ -405,7 +405,7 @@ fn occupied_workers_match_receivers_across_promotion_drain_and_clone() {
 #[test]
 fn dense_pending_moments_reject_overflow_atomically() {
     for mode in [CovarianceMode::Full, CovarianceMode::Dyadic] {
-        let definition = definition(8, mode, false, false);
+        let definition = definition(8, mode, false);
         let mut worker = definition.worker();
         let groups = vec![
             (0..10)
@@ -460,7 +460,7 @@ fn dense_pending_moments_reject_overflow_atomically() {
 
 #[test]
 fn prepared_merge_only_changes_the_receiver_on_commit() {
-    let definition = definition(8, CovarianceMode::Full, false, false);
+    let definition = definition(8, CovarianceMode::Full, false);
     let mut worker = definition.worker();
     worker
         .accumulate_sample(&[vec![event(0.5, 2.0)]], &1.0)
@@ -525,7 +525,7 @@ fn sparse_histogram_indices_can_skip_untouched_definitions() {
 
 #[test]
 fn filled_marginals_do_not_populate_unobserved_cross_moments() {
-    let definition = definition(4096, CovarianceMode::Full, false, false);
+    let definition = definition(4096, CovarianceMode::Full, false);
     let mut worker = definition.worker();
     for index in 0..4096 {
         worker
