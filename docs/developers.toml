@@ -459,7 +459,10 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-06 (pending owner confirmation): rebased onto main (#366 collision-only
 # private index scoping in fragment_numerator, eagerly_scoped_fragment_numerator, and
 # Derived serde_view_with reconstruction); staged graph ownership and provenance are unchanged.
-digest = "7c812b5cca924d15bce99fbc62f9790be49c8be5"
+# No-impact attestation 2026-11-26: the display stack adds renderer exports,
+# a drawing error and display regressions. Graph construction, routing,
+# retained tensors and persistence use the existing ownership boundaries.
+digest = "bf876435a546b8b474db29109205e498e8b86ce4"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -2421,7 +2424,13 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 adds
 # Idenso's GL16 metric simplification and chain precheck expression test fixtures);
 # production and runtime source ownership are unchanged.
-digest = "f3c5ce33f34400594f80faa5769c769dc7cad7de"
+# No-impact attestation 2026-11-26:
+# Highlight regressions add compile-time fixtures to their test producers.
+# Production asset cleanup and fixture ownership follow the existing
+# source tiers.
+# No-impact attestation 2026-11-26: Native lane regression fixtures are
+# compile-time test inputs. Production and runtime source ownership is unchanged.
+digest = "3c64e35e23c2467baf22fabb666cbdddbae3e4d1"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2497,7 +2506,10 @@ end_anchor = "\nin\n{\n  inherit"
 # Reviewed 2026-12-07: the publication check also requires the packaged Typst manuals and examples to compile.
 # No-impact attestation 2026-11-25: the publication check also requires the new
 # feynkit_uv Rustdoc component page; producers and cache reuse are unchanged.
-digest = "530056c1671339da78924d5398accd3b106cd22f"
+# No-impact attestation 2026-11-26:
+# The installed native notebook check also runs graph highlighting
+# regressions. Wheel production and runtime licensing are unchanged.
+digest = "93015e575351b49028da9e5bc9f764eb03be4c9f"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
