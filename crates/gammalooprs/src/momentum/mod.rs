@@ -1217,6 +1217,19 @@ impl<T: FloatLike> FourMomentum<F<T>> {
 pub enum ExternalMomenta<T> {
     Dependent(Dep),
     Independent([T; 4]),
+    /// A complex energy [real, imaginary] followed by three real spatial components.
+    ComplexEnergy(([T; 2], T, T, T)),
+}
+
+impl<T: Copy> ExternalMomenta<T> {
+    /// Real coordinates used for spatial sampling.
+    pub fn real_components(&self) -> Option<[T; 4]> {
+        match *self {
+            Self::Dependent(_) => None,
+            Self::Independent(components) => Some(components),
+            Self::ComplexEnergy(([re, _], x, y, z)) => Some([re, x, y, z]),
+        }
+    }
 }
 
 impl<T: FloatLike> Rotatable for ExternalMomenta<F<T>> {
@@ -1226,6 +1239,10 @@ impl<T: FloatLike> Rotatable for ExternalMomenta<F<T>> {
             ExternalMomenta::Independent(data) => {
                 let fm = FourMomentum::from(data.clone());
                 fm.rotate(rotation).into()
+            }
+            Self::ComplexEnergy((energy, x, y, z)) => {
+                let spatial = ThreeMomentum::new(x.clone(), y.clone(), z.clone()).rotate(rotation);
+                Self::ComplexEnergy((energy.clone(), spatial.px, spatial.py, spatial.pz))
             }
         }
     }
@@ -1243,6 +1260,8 @@ pub enum Dep {
 pub enum ExternalMomentaError {
     #[error("Dependent momenta cannot be converted to FourMomentum")]
     Dependent,
+    #[error("A complex external energy requires a complex temporal component")]
+    ComplexEnergy,
 }
 
 impl<T> TryFrom<ExternalMomenta<T>> for FourMomentum<T> {
@@ -1251,6 +1270,7 @@ impl<T> TryFrom<ExternalMomenta<T>> for FourMomentum<T> {
         match value {
             ExternalMomenta::Dependent(_) => Err(ExternalMomentaError::Dependent),
             ExternalMomenta::Independent(data) => Ok(FourMomentum::from(data)),
+            ExternalMomenta::ComplexEnergy(_) => Err(ExternalMomentaError::ComplexEnergy),
         }
     }
 }

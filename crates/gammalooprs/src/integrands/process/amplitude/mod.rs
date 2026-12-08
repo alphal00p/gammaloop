@@ -1,3 +1,5 @@
+use crate::settings::runtime::kinematic::Externals;
+use crate::settings::runtime::kinematic::improvement::ImprovementMode;
 use crate::subtraction::amplitude_counterterm::AmplitudeCountertermEvaluator;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
@@ -56,7 +58,7 @@ use crate::model::{Model, ParticleIdGammaLoopExt};
 use crate::momentum::sample::{ExternalFourMomenta, ExternalIndex, LoopMomenta, MomentumSample};
 use crate::momentum::signature::SignatureLike;
 use crate::momentum::{
-    FourMomentum, Helicity, Rotation, RotationMethod, SignOrZero, ThreeMomentum,
+    FourMomentum, Helicity, PolType, Rotation, RotationMethod, SignOrZero, ThreeMomentum,
 };
 use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent,
@@ -171,6 +173,10 @@ impl AmplitudeGraphTerm {
         model: &Model,
         momentum_sample: &MomentumSample<ArbPrec>,
     ) -> Result<OverlapStructureWithKinematics<ArbPrec>> {
+        ensure!(
+            !settings.kinematics.externals.has_imaginary_energy(),
+            "approaching a real threshold requires real external energies"
+        );
         self.threshold_counterterm.kinematics_for_approach(
             momentum_sample,
             &self.graph,
@@ -1293,16 +1299,46 @@ impl GraphTerm for AmplitudeGraphTerm {
                 .expected_scale(F(settings.kinematics.e_cm), model),
         );
 
+        let signature = self.graph.get_external_signature();
         let externals = settings
             .kinematics
             .externals
-            .get_dependent_externals(DependentMomentaConstructor::Amplitude(
-                &self.graph.get_external_signature(),
-            ))
+            .get_dependent_externals(DependentMomentaConstructor::Amplitude(&signature))
             .with_context(|| {
                 format!("when getting externals to build amplitude graph term for integrand for graph: {}", self.graph.name)
             })?;
 
+        let imaginary = settings
+            .kinematics
+            .externals
+            .imaginary_energies(&signature)?;
+        if !imaginary.is_empty() {
+            let Externals::Constant {
+                improvement_settings,
+                ..
+            } = &settings.kinematics.externals;
+            ensure!(
+                matches!(improvement_settings.mode, ImprovementMode::None),
+                "on-shell phase-space improvement requires real external energies"
+            );
+            ensure!(
+                !settings.should_generate_events(),
+                "amplitude events, selectors and observables require real external energies"
+            );
+            for (polarization, _) in &self.graph.polarizations {
+                let leg = self
+                    .graph
+                    .loop_momentum_basis
+                    .ext_from(polarization.eid)
+                    .expect("external polarization has an external leg");
+                ensure!(
+                    polarization.pol_type == PolType::Scalar || imaginary[leg.0] == 0,
+                    "external wavefunction on leg {} requires a real energy",
+                    leg.0
+                );
+            }
+        }
+        self.graph.param_builder.bind_imaginary_energies(&imaginary);
         self.graph
             .param_builder
             .add_external_four_mom_all_derivatives(&externals);
@@ -1372,7 +1408,7 @@ impl GraphTerm for AmplitudeGraphTerm {
         for (representation, surfaces) in &self.denominator_hsurfaces {
             if selected_representations.contains(representation) {
                 self.graph
-                    .validate_denominator_hsurfaces(model, &externals, surfaces)?;
+                    .validate_denominator_hsurfaces(model, &externals, surfaces, &imaginary)?;
             }
         }
         if !self.fermi_surfaces.is_empty() {
@@ -1542,6 +1578,10 @@ impl GraphTerm for AmplitudeGraphTerm {
             })
             .collect_vec();
         if !surface_channels.is_empty() {
+            ensure!(
+                !settings.kinematics.externals.has_imaginary_energy(),
+                "threshold-surface sampling channels require real external energies"
+            );
             let lmb = &self.graph.loop_momentum_basis;
             let master_lmb = &self.multi_channeling_setup.graph.loop_momentum_basis;
             if lmb != master_lmb {
@@ -3147,7 +3187,15 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
         });
 
         let is_tree_level = self.data.graph_terms[0].graph.get_loop_number() == 0;
-        let existing_esurfaces = if thresholds_generated && !is_tree_level {
+        let complex_energies = self.settings.kinematics.externals.has_imaginary_energy();
+        ensure!(
+            !complex_energies
+                || !thresholds_generated
+                || is_tree_level
+                || self.settings.subtraction.disable_threshold_subtraction,
+            "real threshold counterterms require real external energies; set subtraction.disable_threshold_subtraction=true for an uncut complex-energy amplitude"
+        );
+        let existing_esurfaces = if thresholds_generated && !is_tree_level && !complex_energies {
             debug!("esurface existence check");
             Some(self.get_existing_esurfaces(model))
         } else {
@@ -3596,6 +3644,117 @@ mod sampling_tests {
     use crate::utils::load_generic_model;
     use crate::utils::test_utils::ModelFixtureExt;
     use linnet::half_edge::involution::EdgeIndex;
+
+    use crate::integrands::process::MomentumSpaceEvaluationInput;
+    use crate::settings::runtime::StabilityLevelSetting;
+
+    #[test]
+    fn complex_external_energy_scalar_bubble() -> Result<()> {
+        test_initialise()?;
+        let model = load_generic_model("scalars");
+        let graphs = Graph::unit_numerator_fixtures(
+            r#"digraph analytic_bubble {
+                node [num=1]; edge [num=1 particle=scalar_2];
+                e [style=invis];
+                e -> A:0 [id=2,particle=scalar_1];
+                B:1 -> e [id=3,particle=scalar_1];
+                A -> B [id=0,lmb_id=0,mass=2];
+                A -> B [id=1,mass=2];
+            }"#,
+            &model,
+        )?;
+        let mut amplitude = Amplitude::from_graph_list("analytic_bubble", graphs)?;
+        let global: GlobalSettings = toml::from_str(
+            r#"
+[generation]
+override_lmb_heuristics = true
+[generation.uv]
+subtract_uv = false
+generate_integrated = false
+[generation.threshold_subtraction]
+enable_thresholds = false
+[generation.evaluator]
+compile = false
+"#,
+        )?;
+        let settings = |energy: &str| -> Result<RuntimeSettings> {
+            Ok(toml::from_str(&format!(
+                r#"
+[kinematics]
+e_cm = 1.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[{energy},0.0,0.0,0.0],"dependent"]
+helicities = [0,0]
+"#
+            ))?)
+        };
+        let real = settings("1.0")?;
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
+        amplitude.preprocess(&model, &global.generation, &(&real).into(), &pool)?;
+        amplitude.build_integrand(&model, "analytic_bubble", &global, (&real).into(), &pool)?;
+        let mut runtime = amplitude.integrand.take().unwrap();
+        let point = MomentumSpaceEvaluationInput {
+            loop_momenta: vec![ThreeMomentum::new(F(0.25), F(-0.5), F(0.125))],
+            integrator_weight: F(1.0),
+            graph_id: Some(0),
+            group_id: None,
+            orientation: None,
+            channel_id: None,
+        };
+        let mut evaluate = |energy: &str, level| -> Result<Complex<F<f64>>> {
+            let config = runtime.get_mut_settings();
+            config.kinematics = settings(energy)?.kinematics;
+            config.stability.levels = vec![level];
+            runtime.warm_up(&model)?;
+            Ok(runtime
+                .evaluate_momentum_configuration(&model, &point, false)?
+                .integrand_result)
+        };
+        let real_value = evaluate("1.0", StabilityLevelSetting::default_double())?;
+        let norm = |value: Complex<F<f64>>| value.re.0.hypot(value.im.0);
+        assert!(norm(real_value) > 0.0);
+        // At zero external spatial momentum the two OSEs coincide, so all z
+        // dependence is 1/(4 E_k² - z²). The ratio cancels graph conventions.
+        let four_energy_squared =
+            F(4.0 * (4.0 + 0.25_f64.powi(2) + 0.5_f64.powi(2) + 0.125_f64.powi(2)));
+        for level in [
+            StabilityLevelSetting::default_double(),
+            StabilityLevelSetting::default_quad(),
+            StabilityLevelSetting::default_arb(),
+        ] {
+            for (re, im) in [(1.0, 0.25), (1.0, -0.25), (0.0, 0.25)] {
+                let z = Complex::new(F(re), F(im));
+                let reference = real_value * (four_energy_squared - F(1.0))
+                    / (Complex::new_re(four_energy_squared) - z * z);
+                let actual = evaluate(&format!("[{re}, {im}]"), level)?;
+                assert!(
+                    norm(actual - reference) < 1e-10 * norm(real_value),
+                    "z={z}, {actual} vs {reference}"
+                );
+            }
+        }
+        assert_eq!(
+            evaluate("[1.0, 0.0]", StabilityLevelSetting::default_double())?,
+            real_value
+        );
+        assert_eq!(
+            evaluate("1.0", StabilityLevelSetting::default_double())?,
+            real_value
+        );
+        let config = runtime.get_mut_settings();
+        config.kinematics = settings("[1.0, 0.25]")?.kinematics;
+        config.general.generate_events = true;
+        assert!(
+            runtime
+                .warm_up(&model)
+                .unwrap_err()
+                .to_string()
+                .contains("events")
+        );
+        Ok(())
+    }
 
     #[test]
     fn vacuum_amplitude_default_cube_sampling_handles_empty_externals() -> Result<()> {

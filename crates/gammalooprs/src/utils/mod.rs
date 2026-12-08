@@ -24,7 +24,7 @@ use rand::Rng;
 use ref_ops::{RefAdd, RefDiv, RefMul, RefNeg, RefRem, RefSub};
 use rug::float::{Constant, ParseFloatError, Round};
 use rug::ops::{CompleteRound, Pow};
-use rug::{Assign, Float};
+use rug::{Assign, Float, Rational as ExactRational};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use smallvec::SmallVec;
@@ -3846,6 +3846,42 @@ impl FloatLike for f64 {
 impl From<F<f64>> for f64 {
     fn from(value: F<f64>) -> Self {
         value.0
+    }
+}
+
+impl F<f64> {
+    /// Exact value of the shortest decimal spelling used to promote run-card inputs.
+    pub(crate) fn exact_settings_rational(self) -> Option<ExactRational> {
+        if !self.0.is_finite() {
+            return None;
+        }
+        let text = format!("{:e}", self.0);
+        let (mantissa, exponent) = text.split_once('e')?;
+        let decimals = mantissa
+            .split_once('.')
+            .map_or(0, |(_, fraction)| fraction.len());
+        let digits: i64 = mantissa.replace('.', "").parse().ok()?;
+        let power = exponent.parse::<i32>().ok()? - decimals as i32;
+        let scale = ExactRational::from(10).pow(power.unsigned_abs());
+        Some(if power < 0 {
+            ExactRational::from(digits) / scale
+        } else {
+            ExactRational::from(digits) * scale
+        })
+    }
+}
+
+impl<T: FloatLike> F<T> {
+    /// Round a conserved run-card component directly to the active lane.
+    pub(crate) fn from_settings_rational(value: &ExactRational) -> Self {
+        if T::sampling_precision() == SamplingPrecision::Double {
+            let (mut rounded, direction) =
+                Float::with_val_round(f64::MANTISSA_DIGITS, value, Round::Nearest);
+            rounded.subnormalize_ieee_round(direction, Round::Nearest);
+            Self::from_f64(rounded.to_f64())
+        } else {
+            Self::from(&Rational::from(value.clone()))
+        }
     }
 }
 

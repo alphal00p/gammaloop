@@ -71,7 +71,7 @@ use bincode_trait_derive::Decode;
 use color_eyre::Result;
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Context;
-use eyre::eyre;
+use eyre::{ensure, eyre};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -494,6 +494,10 @@ impl ProcessIntegrandImpl for CrossSectionIntegrand {
     }
 
     fn warm_up(&mut self, model: &Model) -> Result<()> {
+        ensure!(
+            !self.settings.kinematics.externals.has_imaginary_energy(),
+            "LU cross sections require real external energies; use an uncut amplitude for complex energies"
+        );
         self.invalidate_runtime_caches();
         if self.data.symmetrize_left_right_states {
             warn!(
@@ -2749,7 +2753,7 @@ impl GraphTerm for CrossSectionGraphTerm {
         for (representation, surfaces) in &self.denominator_hsurfaces {
             if selected_representations.contains(representation) {
                 self.graph
-                    .validate_denominator_hsurfaces(model, &externals, surfaces)?;
+                    .validate_denominator_hsurfaces(model, &externals, surfaces, &[])?;
             }
         }
 
