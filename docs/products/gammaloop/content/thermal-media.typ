@@ -147,9 +147,9 @@ integrates such a contribution.
 
 == Phase-quenched difference
 
-Set `global.generation.medium.phase_quenched_difference = true` to generate a connected graph's
-phase-quenched minus unquenched contribution. For a QCD vacuum graph this is its contribution to
-$Delta p = p_"PQ" - p_"QCD"$. At finite density and sufficiently high temperature this
+In either medium mode, set `global.generation.medium.phase_quenched_difference = true` to
+generate a connected graph's phase-quenched minus unquenched contribution. For a QCD vacuum graph
+this is its contribution to $Delta p = p_"PQ" - p_"QCD"$. At asymptotically high densities this
 difference is a small perturbative correction relating phase-quenched lattice simulations to QCD
 (#link("https://arxiv.org/abs/2511.09627")[Gorda et al., Phys. Rev. D 114 (2026) 054056]).
 For example:
@@ -164,13 +164,6 @@ phase_quenched_difference = true
 enable_thresholds = false
 ```
 
-The option also supports `zero_temperature_equilibrium` and requires a non-vacuum medium mode.
-After energy integration, each complete thermal weight is replaced by its average over
-independent chemical-potential signs for the original closed quark loops, minus its original
-value. All propagators in one quark loop share its sign; distinct loops have independent signs,
-even when they have the same flavor. Flipping the common model parameter `muB` does not perform
-this operation.
-
 Generation checks the graph's particle content:
 
 - every fermion must be a colour-triplet Dirac fermion. Other fermions, including leptons, are
@@ -179,23 +172,20 @@ Generation checks the graph's particle content:
   Goldstone bosons cannot attach to a quark;
 - no boson may carry an adjustable chemical potential. A restriction-fixed `ZERO` assignment
   counts as none;
-- external legs must be such bosons, for example the gluons of a gluon self-energy. External
-  legs carry no thermal weight and do not affect the loop signs. Electric charge itself is not
-  checked: the default `sm-thermal` restriction fixes `muQ` to zero, so W bosons pass as
-  external legs there.
+- external legs must be such bosons, for example the gluons of a gluon self-energy. Electric
+  charge itself is not checked: the default `sm-thermal` restriction fixes `muQ` to zero, so W
+  bosons pass as external legs there.
 
-Averaging each loop over the sign of its chemical potential reproduces phase quenching, the
-replacement of the quark determinant by its absolute value, when
-$det D(mu)^* = det D(-mu)$. This holds when the Euclidean quark Dirac operator is
-$gamma_5$-hermitian: vector couplings to real gauge fields, such as gluons and photons, and
-scalar masses and Yukawa couplings. Axial-vector and pseudoscalar couplings, such as those of the
-Z boson and the neutral Goldstone boson, break this relation. Generation accepts such graphs and
-computes the same loop-sign average, but the result is then not established as a phase-quenched
-contribution. QCD graphs are the validated case.
+The phase-quenched theory replaces the quark determinant by its absolute value. The generated
+result equals its contribution minus the unquenched one when $det D(mu)^* = det D(-mu)$. This
+holds when the Euclidean quark Dirac operator is $gamma_5$-hermitian: vector couplings to real
+gauge fields, such as gluons and photons, and scalar masses and Yukawa couplings. Axial-vector
+and pseudoscalar couplings, such as those of the Z boson and the neutral Goldstone boson, break
+this relation. Generation accepts such graphs, but the result is then not established as the
+phase-quenched minus unquenched difference. QCD graphs are the validated case.
 
-The transformation is applied at the vacuum-subtraction stage and is included in both local 3D
-UV counterterms and integrated UV counterterms. It already cancels the vacuum contribution, so
-`vacuum_subtraction = true` may be combined with it but is redundant. For vacuum graphs, the
+Local 3D and integrated UV counterterms include the difference. It contains no vacuum
+contribution, so `vacuum_subtraction = true` is allowed but redundant. For vacuum graphs, the
 generated amplitude retains the Minkowski convention described above: convert it to $Delta p$
 with the same factor $-i$.
 
