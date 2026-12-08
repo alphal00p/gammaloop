@@ -1,5 +1,6 @@
 use crate::model::{ParticleIdGammaLoopExt, PropagatorIdGammaLoopExt};
 use eyre::eyre;
+use rug::Rational;
 use std::borrow::Borrow;
 use std::ops::Deref;
 
@@ -318,6 +319,7 @@ impl Graph {
         model: &Model,
         externals: &ExternalFourMomenta<F<f64>>,
         denominators: &[HsurfaceID],
+        imaginary_energies: &[Rational],
     ) -> eyre::Result<()> {
         let masses = self.new_edgevec(|edge, _, _| {
             edge.mass_value::<f64>(model, &self.param_builder)
@@ -329,6 +331,22 @@ impl Graph {
         });
         for &id in denominators {
             let surface = &self.surface_cache.hsurface_cache[id];
+            if !imaginary_energies.is_empty() {
+                let mut imaginary_shift = Rational::new();
+                for (edge, sign) in &surface.external_shift {
+                    let signature = &self.loop_momentum_basis.edge_signatures[*edge].external;
+                    for (coefficient, energy) in signature
+                        .to_momtrop_format()
+                        .into_iter()
+                        .zip(imaginary_energies)
+                    {
+                        imaginary_shift += Rational::from(energy * (sign * coefficient as i64));
+                    }
+                }
+                if imaginary_shift != 0 {
+                    continue;
+                }
+            }
             if !surface.vanishes_identically(&self.loop_momentum_basis, &masses, externals)? {
                 continue;
             }
@@ -1519,13 +1537,14 @@ mod tests {
             cycle.set_medium_mode(MediumMode::ThermodynamicEquilibrium)?;
             let denominators = thermal_denominators(&mut cycle)?;
             set_masses(&mut model, &mut cycle, [2.0, 3.0])?;
-            cycle.validate_denominator_hsurfaces(&model, &no_externals, &denominators)?;
+            cycle.validate_denominator_hsurfaces(&model, &no_externals, &denominators, &[])?;
             set_masses(&mut model, &mut cycle, [2.0, coincident_mass])?;
             cycle.validate_medium_parameters(&model, 1.0)?;
             assert!(degenerate(cycle.validate_denominator_hsurfaces(
                 &model,
                 &no_externals,
-                &denominators
+                &denominators,
+                &[]
             )));
         }
 
@@ -1554,12 +1573,20 @@ mod tests {
             [p, p].into_iter().collect()
         };
         for moving in [externals(0.5, 0.0), externals(0.0, 0.5)] {
-            bubble.validate_denominator_hsurfaces(&model, &moving, &denominators)?;
+            bubble.validate_denominator_hsurfaces(&model, &moving, &denominators, &[])?;
         }
+        // Equal spatial routings leave a finite denominator at pure imaginary external frequency.
+        bubble.validate_denominator_hsurfaces(
+            &model,
+            &externals(0.0, 0.0),
+            &denominators,
+            &[Rational::from(1), Rational::from(1)],
+        )?;
         assert!(degenerate(bubble.validate_denominator_hsurfaces(
             &model,
             &externals(0.0, 0.0),
-            &denominators
+            &denominators,
+            &[]
         )));
         Ok(())
     }

@@ -1,14 +1,17 @@
 pub mod improvement;
 
 use bincode_trait_derive::{Decode, Encode};
-use eyre::eyre;
+use eyre::{ensure, eyre};
+use itertools::Itertools;
+use rug::Rational;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use spenso::algebra::{algebraic_traits::IsZero, complex::Complex};
 use tabled::{builder::Builder, settings::Style};
-use tracing::debug;
 use typed_index_collections::TiVec;
 
+use self::improvement::ImprovementMode;
+use crate::momentum::Energy;
 use crate::{
     DependentMomentaConstructor, GammaLoopContext,
     graph::Graph,
@@ -106,6 +109,100 @@ pub enum Externals {
 }
 
 impl Externals {
+    /// Whether any independent external energy has a nonzero imaginary part.
+    pub fn has_imaginary_energy(&self) -> bool {
+        let Self::Constant { momenta, .. } = self;
+        momenta.iter().any(ExternalMomenta::has_imaginary_energy)
+    }
+
+    pub(crate) fn validate_cross_section(&self) -> Result<()> {
+        ensure!(
+            !self.has_imaginary_energy(),
+            ExternalsValidationError::ComplexCrossSectionEnergy
+        );
+        Ok(())
+    }
+
+    pub(crate) fn validate_improvement(&self) -> Result<()> {
+        let Self::Constant {
+            improvement_settings,
+            ..
+        } = self;
+        ensure!(
+            matches!(improvement_settings.mode, ImprovementMode::None)
+                || !self.has_imaginary_energy(),
+            "on-shell phase-space improvement requires real external energies"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn clear_momentum_caches(&mut self) {
+        let Self::Constant {
+            f_64_cache,
+            f_128_cache,
+            arb_cache,
+            ..
+        } = self;
+        *f_64_cache = None;
+        *f_128_cache = None;
+        arb_cache.invalidate();
+    }
+
+    /// Resolve the constant imaginary shifts exactly, including the dependent leg.
+    /// Empty for real configurations. Spatial sampling only needs the real coordinates.
+    pub(crate) fn imaginary_energies(
+        &self,
+        signature: &ExternalSignature,
+    ) -> Result<Vec<Rational>> {
+        let Self::Constant { momenta, .. } = self;
+        Self::resolve_imaginary_energies(momenta, signature)
+    }
+
+    fn resolve_imaginary_energies(
+        momenta: &[ExternalMomenta<F<f64>>],
+        signature: &ExternalSignature,
+    ) -> Result<Vec<Rational>> {
+        if !momenta.iter().any(ExternalMomenta::has_imaginary_energy) {
+            return Ok(Vec::new());
+        }
+        ensure!(
+            momenta.len() == signature.len(),
+            "expected {} external momenta, got {}",
+            signature.len(),
+            momenta.len()
+        );
+        let mut energies = Vec::with_capacity(momenta.len());
+        let mut sum = Rational::new();
+        let mut dependent = None;
+        for (index, (momentum, sign)) in momenta
+            .iter()
+            .zip(signature.to_momtrop_format())
+            .enumerate()
+        {
+            let energy = match momentum {
+                ExternalMomenta::ComplexEnergy(([_, im], ..)) => im
+                    .exact_settings_rational()
+                    .ok_or_else(|| eyre!("nonfinite imaginary energy on external leg {index}"))?,
+                ExternalMomenta::Independent(_) => Rational::new(),
+                ExternalMomenta::Dependent(_) => {
+                    ensure!(
+                        dependent.is_none() && sign != 0,
+                        "expected one signed dependent external momentum"
+                    );
+                    dependent = Some((index, sign));
+                    Rational::new()
+                }
+            };
+            sum += Rational::from(&energy * sign as i64);
+            energies.push(energy);
+        }
+        let (index, sign) = dependent.ok_or_else(|| {
+            eyre!("complex external energies require one dependent external momentum")
+        })?;
+        energies[index] = sum * -(sign as i64);
+        Ok(energies)
+    }
+
     pub fn sane_e_cm_value(&self) -> F<f64> {
         match self {
             Externals::Constant { momenta, .. } => {
@@ -113,7 +210,10 @@ impl Externals {
                 let mut num_non_zero = 0;
 
                 for m in momenta {
-                    if let ExternalMomenta::Independent(components) = m {
+                    if let Some(mut components) = m.real_components() {
+                        if let ExternalMomenta::ComplexEnergy(([re, im], ..)) = m {
+                            components[0] = F(re.0.hypot(im.0));
+                        }
                         for c in components {
                             if !c.is_zero() {
                                 sum += c.abs();
@@ -191,6 +291,16 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum ExternalsValidationError {
+    #[error("LU cross sections require real external energies")]
+    ComplexCrossSectionEnergy,
+    #[error("Invalid complex external energy configuration")]
+    InvalidComplexEnergies,
+    #[error("A dependent external momentum must have a nonzero signature")]
+    UnsignedDependentLeg,
+    #[error(
+        "The imaginary energy on leg {0} cannot be stored exactly as an independent run-card input"
+    )]
+    InexactDependentEnergy(usize),
     #[error("There should be exactly one dependent external momentum")]
     WrongNumberOfDependentMomenta,
     #[error("Found {0} momenta, expected {1}")]
@@ -257,47 +367,90 @@ impl Externals {
         &mut self,
         signature: &ExternalSignature,
     ) -> Result<(), ExternalsValidationError> {
-        match self {
-            Externals::Constant { momenta, .. } => {
-                let mut sum: FourMomentum<F<f128>> = FourMomentum::from([F(0.0); 4]).higher();
-                let mut pos_dep = 0;
-                let mut n_dep = 0;
+        let Self::Constant { momenta, .. } = self;
+        let dependent = momenta
+            .iter()
+            .positions(|p| matches!(p, ExternalMomenta::Dependent(_)))
+            .at_most_one()
+            .map_err(|_| ExternalsValidationError::WrongNumberOfDependentMomenta)?;
+        let independent_count = momenta.len() - usize::from(dependent.is_some());
+        if independent_count + 1 != signature.len() {
+            return Err(ExternalsValidationError::WrongNumberOfMomentaExpected(
+                independent_count,
+                signature.len().saturating_sub(1),
+            ));
+        }
+        if signature.iter().last() == Some(&SignOrZero::Zero) {
+            return Err(ExternalsValidationError::UnsignedDependentLeg);
+        }
 
-                let mut dependent_sign = SignOrZero::Plus;
-
-                for ((i, m), s) in momenta.iter().enumerate().zip(signature.iter()) {
-                    if let Ok(a) = FourMomentum::try_from(*m) {
-                        sum -= *s * a.higher();
-                    } else {
-                        pos_dep = i;
-                        n_dep += 1;
-                        dependent_sign = *s;
+        if let Some(pos) = dependent {
+            let imaginary = Self::resolve_imaginary_energies(momenta, signature)
+                .map_err(|_| ExternalsValidationError::InvalidComplexEnergies)?;
+            if signature[ExternalIndex(pos)] == SignOrZero::Zero {
+                return Err(ExternalsValidationError::UnsignedDependentLeg);
+            }
+            let last = momenta.len() - 1;
+            if pos != last {
+                let mut sum = FourMomentum::from([F(0.0); 4]).higher();
+                for (p, sign) in momenta.iter().zip(signature.iter()) {
+                    if let Some(real) = p.real_components() {
+                        sum -= *sign * FourMomentum::from(real).higher();
                     }
                 }
-                if n_dep == 1 {
-                    momenta[pos_dep] = (dependent_sign * sum.lower()).into();
-                    let len = momenta.len();
-                    momenta[len - 1] = ExternalMomenta::Dependent(Dep::Dep);
-                } else if n_dep == 0 {
-                    debug!("No dependent momentum found, adding the sum at the end");
-                    momenta.push(ExternalMomenta::Dependent(Dep::Dep));
+                let real = signature[ExternalIndex(pos)] * sum.lower();
+                let replacement = if imaginary.is_empty() {
+                    real.into()
                 } else {
-                    return Err(ExternalsValidationError::WrongNumberOfDependentMomenta);
-                }
-
-                let len = momenta.len();
-                if len == signature.len() {
-                    Ok(())
-                } else {
-                    Err(ExternalsValidationError::WrongNumberOfMomentaExpected(
-                        len - 1,
-                        signature.len() - 1,
-                    ))
-                }
+                    let im = F::<f64>::from_settings_rational(&imaginary[pos]);
+                    if im.exact_settings_rational().as_ref() != Some(&imaginary[pos]) {
+                        return Err(ExternalsValidationError::InexactDependentEnergy(pos));
+                    }
+                    let [re, x, y, z] = real.into();
+                    ExternalMomenta::ComplexEnergy(([re, im], x, y, z))
+                };
+                momenta[pos] = replacement;
+                momenta[last] = ExternalMomenta::Dependent(Dep::Dep);
+            }
+        } else {
+            // Validate the prospective point before committing the appended leg.
+            momenta.push(ExternalMomenta::Dependent(Dep::Dep));
+            if Self::resolve_imaginary_energies(momenta, signature).is_err() {
+                momenta.pop();
+                return Err(ExternalsValidationError::InvalidComplexEnergies);
             }
         }
+        self.clear_momentum_caches();
+        Ok(())
     }
 
+    /// Complete conserved amplitude momenta at the requested precision.
+    pub fn complex_amplitude_momenta<T: FloatLike>(
+        &self,
+        signature: &ExternalSignature,
+    ) -> Result<ExternalFourMomenta<F<T>, Complex<F<T>>>> {
+        let imaginary = self.imaginary_energies(signature)?;
+        let momenta =
+            self.get_dependent_externals::<T>(DependentMomentaConstructor::Amplitude(signature))?;
+        Ok(momenta
+            .into_iter()
+            .enumerate()
+            .map(|(leg, p)| {
+                let im = imaginary
+                    .get(leg)
+                    .map_or_else(|| p.temporal.value.zero(), F::from_settings_rational);
+                FourMomentum {
+                    temporal: Energy {
+                        value: Complex::new(p.temporal.value, im),
+                    },
+                    spatial: p.spatial,
+                }
+            })
+            .collect())
+    }
+
+    /// Real coordinates used by the spatial sampler. Use `complex_amplitude_momenta`
+    /// for the full energy of an analytically continued amplitude.
     #[inline(never)]
     // #[comemo::memoize]
     pub fn get_dependent_externals<T: FloatLike>(
@@ -307,7 +460,17 @@ impl Externals {
 // where
     //     T::Higher: PrecisionUpgradable<Lower = T> + FloatLike,
     {
+        let validate_cached_domain = || -> Result<()> {
+            if matches!(
+                dependent_momenta_constructor,
+                DependentMomentaConstructor::CrossSection
+            ) {
+                self.validate_cross_section()?;
+            }
+            Ok(())
+        };
         if let Some(cached) = T::try_extract_externals_from_cache(self) {
+            validate_cached_domain()?;
             return Ok(cached.clone());
         }
         // Sampling has no separate improved-kinematics cache. Round the original
@@ -316,6 +479,7 @@ impl Externals {
         if T::sampling_precision() == SamplingPrecision::Fixed256
             && let Some(cached) = ArbPrec::try_extract_externals_from_cache(self)
         {
+            validate_cached_domain()?;
             return cached
                 .iter()
                 .map(|p| {
@@ -361,6 +525,13 @@ impl Externals {
                                         ExternalMomenta::Dependent(_) => {
                                             table.push_record(["Dependent"])
                                         }
+                                        ExternalMomenta::ComplexEnergy((e, x, y, z)) => table
+                                            .push_record([
+                                                format!("{} + {}i", e[0], e[1]),
+                                                x.to_string(),
+                                                y.to_string(),
+                                                z.to_string(),
+                                            ]),
                                         ExternalMomenta::Independent([e, x, y, z]) => table
                                             .push_record([
                                                 e.to_string(),
@@ -380,7 +551,7 @@ impl Externals {
 
                         for ((i, m), s) in momenta.iter().enumerate().zip(external_signature.iter())
                         {
-                            if let Ok(a) = FourMomentum::try_from(*m) {
+                            if let Some(a) = m.real_components().map(FourMomentum::from) {
                                 // println!("external{i}: {}", a);
                                 let a = FourMomentum::<F<T>>::from_ff64(&a);
                                 sum -= *s * a.clone(); //.higher();
@@ -433,13 +604,27 @@ impl Externals {
                     DependentMomentaConstructor::CrossSection => {
                         let dependent_momenta = momenta
                             .iter()
-                            .map(|m| {
-                                FourMomentum::<F<T>>::from_ff64(
-                                    &FourMomentum::try_from(*m)
-                                        .expect("dependent momenta in None not allowed"),
-                                )
+                            .map(|momentum| {
+                                let components = match *momentum {
+                                    ExternalMomenta::Independent(components) => components,
+                                    ExternalMomenta::ComplexEnergy(([re, im], x, y, z)) => {
+                                        ensure!(
+                                            im.is_zero(),
+                                            ExternalsValidationError::ComplexCrossSectionEnergy
+                                        );
+                                        [re, x, y, z]
+                                    }
+                                    ExternalMomenta::Dependent(_) => {
+                                        return Err(eyre!(
+                                            "dependent momenta are not supported for cross sections"
+                                        ));
+                                    }
+                                };
+                                Ok(FourMomentum::<F<T>>::from_ff64(&FourMomentum::from(
+                                    components,
+                                )))
                             })
-                            .collect::<ExternalFourMomenta<F<T>>>();
+                            .collect::<Result<ExternalFourMomenta<F<T>>>>()?;
                         Ok(dependent_momenta)
                     }
                 }
@@ -449,6 +634,7 @@ impl Externals {
 
     #[allow(unused_variables)]
     #[inline]
+    /// Independent real coordinates for spatial sampling.
     pub fn get_indep_externals(&self) -> Vec<FourMomentum<F<f64>>> {
         match self {
             Externals::Constant {
@@ -458,7 +644,7 @@ impl Externals {
             } => {
                 let momenta: Vec<FourMomentum<_>> = momenta
                     .iter()
-                    .flat_map(|e| FourMomentum::try_from(*e))
+                    .filter_map(|e| e.real_components().map(FourMomentum::from))
                     .collect();
                 momenta
             }
@@ -485,15 +671,8 @@ impl Externals {
     ) -> Result<()> {
         // Recompute from the supplied momenta, including after direct Rust
         // edits. Reading an old improved cache would conceal those changes.
-        let Self::Constant {
-            f_64_cache,
-            f_128_cache,
-            arb_cache,
-            ..
-        } = self;
-        *f_64_cache = None;
-        *f_128_cache = None;
-        arb_cache.invalidate();
+        self.validate_improvement()?;
+        self.clear_momentum_caches();
         let dep_momenta_f64 = self.get_dependent_externals::<f64>(constructor)?;
         let dep_momenta_f128 = self.get_dependent_externals::<f128>(constructor)?;
         let dep_momenta_arb = self.get_dependent_externals::<ArbPrec>(constructor)?;
@@ -545,6 +724,112 @@ impl Externals {
             DependentMomentaConstructor::CrossSection { .. } => Ok(()),
         }
     }
+}
+
+#[test]
+fn complex_external_energy_conservation_and_round_trip() {
+    let settings: KinematicsSettings = toml::from_str(
+        r#"
+[externals]
+type = "constant"
+[externals.data]
+momenta = [[[2.0,1e16],0.0,0.0,0.0],"dependent",[[1.0,0.1],0.0,0.0,0.0]]
+helicities = [0,0,0]
+"#,
+    )
+    .unwrap();
+    let signature = [1_i8, -1, 1].into_iter().collect();
+    let energies = settings.externals.imaginary_energies(&signature).unwrap();
+    assert_eq!(
+        energies[1],
+        Rational::from(10_000_000_000_000_000_i64) + Rational::from((1, 10))
+    );
+    let full = settings
+        .externals
+        .complex_amplitude_momenta::<ArbPrec>(&signature)
+        .unwrap();
+    assert_eq!(
+        full[ExternalIndex(1)].temporal.value.im,
+        F::from_settings_rational(&energies[1])
+    );
+    assert_eq!(full[ExternalIndex(1)].temporal.value.re, F::from_f64(3.0));
+    let restored: KinematicsSettings =
+        toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+    assert_eq!(settings, restored);
+}
+
+#[test]
+fn complex_external_energy_validation_and_relocation() {
+    let settings: KinematicsSettings = toml::from_str(
+        r#"
+[externals]
+type = "constant"
+[externals.data]
+momenta = [[[2.0,1e16],0.0,0.0,0.0],"dependent",[[1.0,0.1],0.0,0.0,0.0]]
+helicities = [0,0,0]
+"#,
+    )
+    .unwrap();
+    let mut ext = settings.externals;
+    let signature = [1_i8, -1, 1].into_iter().collect();
+    let original = ext.clone();
+    assert!(matches!(
+        ext.set_dependent_at_end(&signature),
+        Err(ExternalsValidationError::InexactDependentEnergy(1))
+    ));
+    assert_eq!(original, ext);
+    let constructor = DependentMomentaConstructor::Amplitude(&signature);
+    let masses = vec![F(0.0); 3].into();
+    assert!(
+        ext.get_dependent_externals::<f64>(DependentMomentaConstructor::CrossSection)
+            .is_err()
+    );
+    ext.improve_and_cache(constructor, &masses, &F(2.0))
+        .unwrap();
+    // Reject LU even when a populated amplitude cache is available at this precision.
+    assert!(
+        ext.get_dependent_externals::<f64>(DependentMomentaConstructor::CrossSection)
+            .is_err()
+    );
+    let Externals::Constant {
+        momenta,
+        improvement_settings,
+        ..
+    } = &mut ext;
+    momenta[0] = ExternalMomenta::ComplexEnergy(([F(2.0), F(0.5)], F(0.0), F(0.0), F(0.0)));
+    improvement_settings.mode = ImprovementMode::Vh;
+    assert!(
+        ext.improve_and_cache(constructor, &masses, &F(2.0))
+            .unwrap_err()
+            .to_string()
+            .contains("requires real")
+    );
+    ext.set_dependent_at_end(&signature).unwrap();
+    assert!(f64::try_extract_externals_from_cache(&ext).is_none());
+    let energies = ext.imaginary_energies(&signature).unwrap();
+    assert_eq!(
+        energies,
+        vec![
+            Rational::from((1, 2)),
+            Rational::from((3, 5)),
+            Rational::from((1, 10))
+        ]
+    );
+
+    let Externals::Constant { momenta, .. } = &mut ext;
+    momenta.pop();
+    let unsigned = [1_i8, -1, 0].into_iter().collect();
+    assert!(matches!(
+        ext.set_dependent_at_end(&unsigned),
+        Err(ExternalsValidationError::UnsignedDependentLeg)
+    ));
+    let Externals::Constant { momenta, .. } = &mut ext;
+    if let ExternalMomenta::ComplexEnergy((energy, ..)) = &mut momenta[0] {
+        energy[1] = F(f64::INFINITY);
+    }
+    assert!(ext.set_dependent_at_end(&signature).is_err());
+    let Externals::Constant { momenta, .. } = &ext;
+    assert_eq!(momenta.len(), 2);
 }
 
 #[test]

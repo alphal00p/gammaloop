@@ -494,6 +494,10 @@ impl ProcessIntegrandImpl for CrossSectionIntegrand {
     }
 
     fn warm_up(&mut self, model: &Model) -> Result<()> {
+        self.settings
+            .kinematics
+            .externals
+            .validate_cross_section()?;
         self.invalidate_runtime_caches();
         if self.data.symmetrize_left_right_states {
             warn!(
@@ -2749,7 +2753,7 @@ impl GraphTerm for CrossSectionGraphTerm {
         for (representation, surfaces) in &self.denominator_hsurfaces {
             if selected_representations.contains(representation) {
                 self.graph
-                    .validate_denominator_hsurfaces(model, &externals, surfaces)?;
+                    .validate_denominator_hsurfaces(model, &externals, surfaces, &[])?;
             }
         }
 
