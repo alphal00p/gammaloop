@@ -381,7 +381,8 @@ path = "crates/feynkit-observables/src/correlations.rs"
 symbol = "feynkit_observables::CovarianceMode"
 anchor = "pub enum CovarianceMode {"
 # Reviewed 2026-12-06: binary histogram checkpoints use discriminants without changing tagged JSON or compiled-definition fingerprints.
-digest = "0f37db6b993aa97b90f9559d1a25961bb50dd685"
+# Reviewed 2026-12-08: the raw squared-sum comparison accounts for subnormal rounding per draw.
+digest = "91a98d1feda67af7b95b42470122957332f668cd"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning.rs"
