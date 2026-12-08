@@ -64,6 +64,21 @@ def main(directory, executable=None, engine="chromium"):
                 assert page.locator("[data-sum-input]").count() == 0
             assert not errors, errors
 
+        # A negative family coefficient multiplies the entire thermal numerator.
+        source = sources[0].read_text(encoding="utf-8")
+        page.set_content(source)
+        original_payload = page.locator("[data-cff]").text_content()
+        data = json.loads(original_payload)
+        data["orientations"][0]["contributions"][0].update(
+            coefficient="-1",
+            numerator_html="<math><mo>−</mo><mi>A</mi><mo>+</mo><mi>B</mi></math>",
+        )
+        signed_payload = json.dumps(data).replace("<", "\\u003c")
+        page.set_content(source.replace(original_payload, signed_payload, 1))
+        assert (
+            page.locator(".hs-contribution-numerator").first.text_content() == "−(−A+B)"
+        )
+
         # Nested sums used to wrap at every level in WebKit. Check at a normal
         # notebook cell width, not just a desktop-wide standalone document.
         # Preserve real line breaks on small screens, without overflow.

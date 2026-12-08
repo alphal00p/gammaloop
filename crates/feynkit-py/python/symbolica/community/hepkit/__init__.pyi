@@ -1095,6 +1095,16 @@ class CffRepresentation:
         >>> bounds = result.energy_degree_bounds
         """
     @property
+    def medium(self) -> builtins.str:
+        r"""
+        Medium selected for energy integration: ``"vacuum"`` or
+        ``"thermodynamic_equilibrium"``.
+
+        Examples
+        --------
+        >>> medium = result.medium
+        """
+    @property
     def report(self) -> CffReport:
         r"""
         Return generation statistics for this CFF result.
@@ -1768,6 +1778,21 @@ class CrossFreeFamily:
         Examples
         --------
         >>> numerator = family.numerator
+        """
+    @property
+    def thermal_weight(self) -> TensorExpression:
+        r"""
+        Medium distribution weight of this family; one in vacuum.
+
+        ``gammalooprs::N(e, k, 1, s, σ)`` is the ``k``-th energy derivative of
+        :math:`(1+s)/2 \pm n(E_e-\sigma\mu_e)`, with ``+`` and the Bose–Einstein
+        occupation for bosons, ``-`` and the Fermi–Dirac occupation for fermions.
+        ``σ`` is the edge's orientation sign in this family's energy flow and
+        :math:`\mu_e` the chemical potential of its particle.
+
+        Examples
+        --------
+        >>> weight = family.thermal_weight
         """
     @property
     def energy_map(self) -> builtins.dict[builtins.int, Expression]:
@@ -3742,14 +3767,15 @@ class FeynmanDiagram:
         >>> external_particles = [edge.particle_name for edge in diagram.external_edges]
         """
     @overload
-    def integrate_energy(self, *, method: typing.Literal["cff"], max_orientations: typing.Optional[int] = None, fixed_orientations: typing.Optional[typing.Mapping[int, bool]] = None, contracted_edges: typing.Optional[typing.Sequence[int]] = None, initial_state_edges: typing.Optional[typing.Sequence[int]] = None, numerator: typing.Optional[symbolica.Expression] = None) -> CffRepresentation:
+    def integrate_energy(self, *, method: typing.Literal["cff"], max_orientations: typing.Optional[int] = None, fixed_orientations: typing.Optional[typing.Mapping[int, bool]] = None, contracted_edges: typing.Optional[typing.Sequence[int]] = None, initial_state_edges: typing.Optional[typing.Sequence[int]] = None, numerator: typing.Optional[symbolica.Expression] = None, medium: typing.Optional[typing.Literal["vacuum", "thermodynamic_equilibrium"]] = None) -> CffRepresentation:
         r"""
         Integrate propagators and an optional CFF numerator over loop energies.
 
         The measure is :math:`d\ell^0/(2\pi i)` per loop, with contours closed below.
         Both representations include contour signs and on-shell factors, and share
         ``gammalooprs::OSE(e)`` for :math:`E_e=\sqrt{\boldsymbol{q}_e^2+m_e^2}`.
-        CFF accepts a polynomial numerator; couplings, graph weights and the spatial measure are separate.
+        CFF accepts a polynomial numerator and a finite-temperature medium; couplings,
+        graph weights and the spatial measure are separate.
 
         CFF supports subgraph selections and the constraints below. LTD requires a
         complete ordinary diagram and uses its stored ordered loop-momentum basis.
@@ -3786,6 +3812,11 @@ class FeynmanDiagram:
             generalized backend and currently requires an unconstrained complete
             diagram. Express energy dependence explicitly; loop-basis energies and
             unevaluated energy-dependent functions are unsupported.
+        medium : {"vacuum", "thermodynamic_equilibrium"} or None, optional
+            CFF-only medium. Thermodynamic equilibrium attaches finite-temperature
+            thermal weights to every family, using the generalized backend under the
+            same conditions as a numerator. Chemical potentials must be conserved at
+            every vertex. None selects the vacuum.
 
         Returns
         -------
@@ -3796,7 +3827,10 @@ class FeynmanDiagram:
         Raises
         ------
         ValueError
-            The method is unknown, or CFF-only options are supplied for LTD.
+            The method or medium is unknown, the medium has zero temperature, or
+            CFF-only options are supplied for LTD.
+        DiagramError
+            A medium's chemical potentials are not conserved at some vertex.
         """
     @overload
     def integrate_energy(self, *, method: typing.Literal["ltd"]) -> LtdRepresentation:
@@ -3806,7 +3840,8 @@ class FeynmanDiagram:
         The measure is :math:`d\ell^0/(2\pi i)` per loop, with contours closed below.
         Both representations include contour signs and on-shell factors, and share
         ``gammalooprs::OSE(e)`` for :math:`E_e=\sqrt{\boldsymbol{q}_e^2+m_e^2}`.
-        CFF accepts a polynomial numerator; couplings, graph weights and the spatial measure are separate.
+        CFF accepts a polynomial numerator and a finite-temperature medium; couplings,
+        graph weights and the spatial measure are separate.
 
         CFF supports subgraph selections and the constraints below. LTD requires a
         complete ordinary diagram and uses its stored ordered loop-momentum basis.
@@ -3843,6 +3878,11 @@ class FeynmanDiagram:
             generalized backend and currently requires an unconstrained complete
             diagram. Express energy dependence explicitly; loop-basis energies and
             unevaluated energy-dependent functions are unsupported.
+        medium : {"vacuum", "thermodynamic_equilibrium"} or None, optional
+            CFF-only medium. Thermodynamic equilibrium attaches finite-temperature
+            thermal weights to every family, using the generalized backend under the
+            same conditions as a numerator. Chemical potentials must be conserved at
+            every vertex. None selects the vacuum.
 
         Returns
         -------
@@ -3853,7 +3893,10 @@ class FeynmanDiagram:
         Raises
         ------
         ValueError
-            The method is unknown, or CFF-only options are supplied for LTD.
+            The method or medium is unknown, the medium has zero temperature, or
+            CFF-only options are supplied for LTD.
+        DiagramError
+            A medium's chemical potentials are not conserved at some vertex.
         """
     def to_graph(self) -> symbolica.community.graph.Graph:
         r"""

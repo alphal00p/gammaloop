@@ -4,10 +4,11 @@ pub(crate) mod integration;
 use feynkit_kinematics::symbols as kinematics_symbols;
 use std::collections::BTreeMap;
 
-use feynkit_cff::generalized::{LinearEnergyExpr, LinearSurfaceID, LinearSurfaceKind};
+use feynkit_cff::generalized::{LinearEnergyExpr, LinearSurfaceID, LinearSurfaceKind, MediumMode};
 use feynkit_cff::{Surface, SurfaceCache, SurfaceId};
 use feynkit_graph::FeynmanDiagram;
 use linnet::half_edge::involution::EdgeIndex;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::Py;
 use pyo3::prelude::PyResult;
 use pyo3::prelude::Python;
@@ -15,6 +16,7 @@ use pyo3::prelude::pyclass;
 use pyo3::prelude::pymethods;
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+use serde_json::Value;
 use spynso3::expression::TensorExpression;
 use symbolica::api::python::PythonExpression;
 use symbolica::atom::{Atom, AtomCore};
@@ -22,6 +24,48 @@ use symbolica::symbol;
 
 use crate::display::{expression_html, record_html};
 use crate::error;
+
+/// Read a medium by the shared generator's name. Zero-temperature media need
+/// Fermi-surface localization of raised poles, which FeynKit does not provide.
+pub(crate) fn parse_medium(name: Option<&str>) -> PyResult<MediumMode> {
+    let medium = name.map_or(Ok(MediumMode::Vacuum), |name| {
+        serde_json::from_value(Value::from(name)).map_err(|_| {
+            PyValueError::new_err("medium must be 'vacuum' or 'thermodynamic_equilibrium'")
+        })
+    })?;
+    if medium == MediumMode::ZeroTemperatureEquilibrium {
+        return Err(PyValueError::new_err(
+            "zero-temperature media are unsupported: their raised poles need Fermi-surface localization",
+        ));
+    }
+    Ok(medium)
+}
+
+pub(crate) fn medium_name(medium: MediumMode) -> String {
+    serde_json::to_value(medium)
+        .ok()
+        .and_then(|name| name.as_str().map(str::to_owned))
+        .expect("medium modes serialize as names")
+}
+
+#[cfg(test)]
+mod medium_tests {
+    use super::*;
+
+    #[test]
+    fn media_use_the_generator_names_at_finite_temperature_only() {
+        Python::initialize();
+        for medium in [MediumMode::Vacuum, MediumMode::ThermodynamicEquilibrium] {
+            let name = medium_name(medium);
+            assert_eq!(parse_medium(Some(&name)).unwrap(), medium);
+        }
+        assert_eq!(parse_medium(None).unwrap(), MediumMode::Vacuum);
+        let name = medium_name(MediumMode::ZeroTemperatureEquilibrium);
+        let error = parse_medium(Some(&name)).unwrap_err().to_string();
+        assert!(error.contains("zero-temperature"), "{error}");
+        assert!(parse_medium(Some("thermal")).is_err());
+    }
+}
 
 /// A symbolic on-shell energy shared by CFF and LTD.
 ///

@@ -5,6 +5,7 @@ use kernel::{CffKernel, CffOrientationData, CffTerm};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use feynkit_cff::generalized::MediumMode;
 use feynkit_cff::{
     CffExpression, CffOptions, CffReport, CffResult, CutPropagator, EdgeOrientation,
     FeynmanDiagramCffExt, SurfaceId, SurfacePole,
@@ -23,6 +24,8 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
+use crate::energy;
+use crate::energy::integration::EnergyGraph;
 use crate::energy::{PyEnergySurface, PyOnShellEnergy, PySurfaceFactor};
 use crate::error;
 use crate::graph::PyFeynmanDiagram;
@@ -370,6 +373,21 @@ impl PyCrossFreeFamily {
             );
         TensorExpression::from_atom_interface(py, value, None)
     }
+    /// Medium distribution weight of this family; one in vacuum.
+    ///
+    /// ``gammalooprs::N(e, k, 1, s, σ)`` is the ``k``-th energy derivative of
+    /// :math:`(1+s)/2 \pm n(E_e-\sigma\mu_e)`, with ``+`` and the Bose–Einstein
+    /// occupation for bosons, ``-`` and the Fermi–Dirac occupation for fermions.
+    /// ``σ`` is the edge's orientation sign in this family's energy flow and
+    /// :math:`\mu_e` the chemical potential of its particle.
+    ///
+    /// Examples
+    /// --------
+    /// >>> weight = family.thermal_weight
+    #[getter]
+    fn thermal_weight(&self, py: Python<'_>) -> PyResult<Py<TensorExpression>> {
+        TensorExpression::from_atom_interface(py, self.term.thermal_weight.clone(), None)
+    }
     /// Edge-energy substitutions used to evaluate this contribution's numerator.
     ///
     /// Keys are physical edge IDs; values replace Q(edge, cind(0)). Empty for
@@ -685,6 +703,7 @@ pub struct PyCffRepresentation {
     numerator: Atom,
     energy_degree_bounds: BTreeMap<usize, usize>,
     generalized: bool,
+    medium: MediumMode,
     source: PyFeynmanDiagram,
     energy_edges: Vec<usize>,
     owner: Arc<()>,
@@ -719,6 +738,17 @@ impl PyCffRepresentation {
     #[getter]
     fn energy_degree_bounds(&self) -> BTreeMap<usize, usize> {
         self.energy_degree_bounds.clone()
+    }
+
+    /// Medium selected for energy integration: ``"vacuum"`` or
+    /// ``"thermodynamic_equilibrium"``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> medium = result.medium
+    #[getter]
+    fn medium(&self) -> String {
+        energy::medium_name(self.medium)
     }
 
     /// Return generation statistics for this CFF result.
@@ -1179,6 +1209,46 @@ impl PyCffRepresentation {
         }
         PythonExpression { expr }
     }
+    /// Generalized CFF of an unconstrained complete diagram, with a polynomial
+    /// numerator (one when absent) in the requested medium.
+    pub(crate) fn generalized(
+        py: Python<'_>,
+        diagram: &PyFeynmanDiagram,
+        numerator: Option<ConvertibleToExpression>,
+        medium: MediumMode,
+    ) -> PyResult<Self> {
+        diagram.require_complete()?;
+        let source = diagram.clone();
+        let diagram = Arc::clone(&diagram.inner);
+        let numerator = numerator.map_or_else(|| Atom::num(1), |n| n.to_expression().expr);
+        py.detach(move || {
+            if medium != MediumMode::Vacuum {
+                EnergyGraph::require_conserved_chemical_potentials(&diagram)?;
+            }
+            let (inner, normalization, energy_degree_bounds) =
+                CffKernel::from_numerator(&diagram, &numerator, medium)?;
+            let energy_edges = diagram
+                .edges()
+                .filter(|(_, _, e)| e.external.is_none())
+                .map(|(id, _, _)| id.0)
+                .collect();
+            Ok(Self {
+                inner: Arc::new(inner),
+                source,
+                energy_edges,
+                owner: Arc::new(()),
+                normalization,
+                diagram,
+                pole_order: None,
+                numerator,
+                energy_degree_bounds,
+                generalized: true,
+                medium,
+            })
+        })
+    }
+
+    /// Topology-only vacuum CFF, optionally constrained or restricted to a subgraph.
     pub(crate) fn from_diagram(
         py: Python<'_>,
         diagram: &PyFeynmanDiagram,
@@ -1186,44 +1256,7 @@ impl PyCffRepresentation {
         fixed_orientations: Option<BTreeMap<usize, bool>>,
         contracted_edges: Option<Vec<usize>>,
         initial_state_edges: Option<Vec<usize>>,
-        numerator: Option<ConvertibleToExpression>,
     ) -> PyResult<Self> {
-        if let Some(numerator) = numerator {
-            diagram.require_complete()?;
-            if max_orientations.is_some()
-                || fixed_orientations.is_some()
-                || contracted_edges.is_some()
-                || initial_state_edges.is_some()
-            {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "numerator-aware CFF currently requires an unconstrained complete diagram",
-                ));
-            }
-            let source = diagram.clone();
-            let diagram = Arc::clone(&diagram.inner);
-            let numerator = numerator.to_expression().expr;
-            return py.detach(move || {
-                let (inner, normalization, energy_degree_bounds) =
-                    CffKernel::from_numerator(&diagram, &numerator)?;
-                let energy_edges = diagram
-                    .edges()
-                    .filter(|(_, _, e)| e.external.is_none())
-                    .map(|(id, _, _)| id.0)
-                    .collect();
-                Ok(Self {
-                    inner: Arc::new(inner),
-                    source,
-                    energy_edges,
-                    owner: Arc::new(()),
-                    normalization,
-                    diagram,
-                    pole_order: None,
-                    numerator,
-                    energy_degree_bounds,
-                    generalized: true,
-                })
-            });
-        }
         let mut options = max_orientations.map_or_else(CffOptions::default, |maximum| {
             CffOptions::default().with_max_orientations(maximum)
         });
@@ -1298,6 +1331,7 @@ impl PyCffRepresentation {
                 numerator: Atom::num(1),
                 energy_degree_bounds: BTreeMap::new(),
                 generalized: false,
+                medium: MediumMode::Vacuum,
                 source,
                 energy_edges,
                 owner: Arc::new(()),
