@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::result::Result as StdResult;
 use std::sync::Arc;
 
-pub(crate) const PROTOCOL_VERSION: u32 = 2;
+pub(crate) const PROTOCOL_VERSION: u32 = 3;
 
 /// Stable identity of the resolved observable program and its statistical policy.
 /// See [`ObservableBundleDefinition::worker`] for the worker/accumulator boundary.

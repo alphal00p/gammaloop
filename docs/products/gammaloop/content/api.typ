@@ -137,7 +137,7 @@ new payloads. Artifact-only compilation, including a failed compilation attempt,
 the next explicit save. Metadata reads never repair, upgrade or write to a state;
 read-only sessions keep their existing restrictions. Old states without a sidecar
 report `Missing`; explicitly load and save them to create one.
-Metadata schema 2 accompanies centered observable protocol 2. Older metadata sidecars
+Metadata schema 3 accompanies observable protocol 3 and explicit AFB beam/particle semantics. Older metadata sidecars
 report `UnsupportedSchema`; regenerate them by explicitly loading and saving a compatible
 state. The full saved-generation payload still follows main's separate version-27 policy.
 On Unix, a directory lease also protects copied read-only states without

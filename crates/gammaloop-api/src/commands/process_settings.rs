@@ -109,7 +109,14 @@ fn quantity_templates() -> &'static [KindedTemplate<QuantitySettings>] {
                 "type",
                 "jet quantity template",
             ),
-            build_kinded_template(QuantitySettings::AFB {}, "type", "afb quantity template"),
+            build_kinded_template(
+                QuantitySettings::AFB {
+                    pdgs: vec![1, 2, 3, 4, 5, 6],
+                    beam_pdg: 11,
+                },
+                "type",
+                "afb quantity template",
+            ),
             build_kinded_template(
                 QuantitySettings::Integral {},
                 "type",
@@ -337,7 +344,7 @@ pub(crate) fn quantity_kind(settings: &QuantitySettings) -> &'static str {
     match settings {
         QuantitySettings::Particle(_) => "particle",
         QuantitySettings::Jet(_) => "jet",
-        QuantitySettings::AFB {} => "afb",
+        QuantitySettings::AFB { .. } => "afb",
         QuantitySettings::Integral {} => "integral",
         QuantitySettings::GraphId {} => "graph_id",
         QuantitySettings::GraphGroupId {} => "graph_group_id",
@@ -362,7 +369,7 @@ pub(crate) fn summarize_quantity(settings: &QuantitySettings) -> String {
     match settings {
         QuantitySettings::Particle(settings) => summarize_particle_quantity(settings),
         QuantitySettings::Jet(settings) => summarize_jet_quantity(settings),
-        QuantitySettings::AFB {} => "forward/backward asymmetry".to_string(),
+        QuantitySettings::AFB { .. } => "forward/backward asymmetry".to_string(),
         QuantitySettings::Integral {} => "integral weight".to_string(),
         QuantitySettings::GraphId {} => "graph id metadata".to_string(),
         QuantitySettings::GraphGroupId {} => "graph-group id metadata".to_string(),

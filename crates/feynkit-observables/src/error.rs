@@ -8,6 +8,8 @@ use thiserror::Error;
 /// Invalid definitions, incompatible statistics, or failed snapshot transport.
 #[derive(Debug, Error)]
 pub enum ObservableError {
+    #[error("unknown observable '{0}'")]
+    UnknownObservable(String),
     #[error("invalid observable event: {0}")]
     InvalidEvent(String),
     #[error("observable encoding: {0}")]

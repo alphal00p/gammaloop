@@ -250,13 +250,27 @@ anchor = "pub struct EventProcessingRuntime {"
 # Reviewed 2026-11-17: Architecture records sparse sample-level reduction, explicit outer weights and independent-population estimates; raw snapshots remain checkpoints.
 # Reviewed 2026-12-05: The standalone boundary, per-call clustering, and unchanged group-local mitigation are documented.
 # Reviewed 2026-12-07: typed draws, borrowed recovery and independent campaign algebra are documented in section 3.4.
-digest = "b3983abd06b6870a35cc14b09c18f5c11d5da9eb"
+digest = "0c6f0381dd2ba4e3c86da4f174f800799b353069"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/definition.rs"
 symbol = "feynkit_observables::ObservableBundleDefinition"
 anchor = "pub struct ObservableBundleDefinition {"
-digest = "c2801a3d605053ccc81b5c9d566d9eae12207ba7"
+digest = "7956b1eada7d76f0ce20b026ab079ef291187e97"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/classification.rs"
+symbol = "feynkit_observables::EventClassifier"
+anchor = "pub struct EventClassifier<'event, Scalar: ObservableScalar> {"
+# Reviewed 2026-12-08: weight-independent classification shares the compiled histogram program and caches clustering per event.
+digest = "d1ff4a18a3098191dd936191e13170b25596bead"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/independent/legacy.rs"
+symbol = "feynkit_observables::IndependentEstimateAccumulator::import_legacy_json"
+anchor = "pub fn import_legacy_json("
+# Reviewed 2026-12-08: explicit analysis-only legacy import preserves means, not unrecorded covariance or raw-resume state.
+digest = "8ab7870f81c0d033c52604989dc8069bb3c30e35"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/sparse.rs"
@@ -274,13 +288,13 @@ digest = "7ad22700605016d116a25f83d82aee7df151de53"
 path = "crates/feynkit-observables/src/processing.rs"
 symbol = "feynkit_observables::processing::HistogramObservable"
 anchor = "pub(crate) struct HistogramObservable {"
-digest = "353ddac2605b1a5db948f709868f772d161da022"
+digest = "9aa3b978a34f4f5a9716710768fcedd6b5275015"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
 symbol = "feynkit_observables::QuantityEvaluator"
 anchor = "pub struct QuantityEvaluator {"
-digest = "ccdd8956f6b377adff03f18b5cc0714c66b0cc5a"
+digest = "8100f74791bfd6f56741c0e3c26d54ebcd051b78"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"
@@ -292,7 +306,7 @@ digest = "9336d966d178c83ac4b1ead374d6c77b4f23c00b"
 path = "crates/feynkit-observables/src/transport.rs"
 symbol = "feynkit_observables::ObservableBatchDelta::to_bytes"
 anchor = "impl ObservableBatchDelta {"
-digest = "503c32245792cb71f54aa2f0f56932d0b7356174"
+digest = "e9261a0742029bf792d5e8fdc8ba51b01c9d52fb"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/accumulator.rs"
@@ -304,7 +318,7 @@ digest = "f116a1f6f5f52e6cdffcf06ed0a3b7e37cb5ac14"
 path = "crates/feynkit-observables/src/independent/layout.rs"
 symbol = "feynkit_observables::IndependentEstimateLayout"
 anchor = "pub struct IndependentEstimateLayout {"
-digest = "c3dcd3b759b88733284781dfd1308635ced0ef57"
+digest = "481feb27af8f6b086055257deebea45347b32437"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/numbers.rs"
@@ -341,19 +355,19 @@ digest = "96b59a6f73d7284deb8323b5b84166c6e0c7788d"
 path = "crates/gammalooprs/src/observables/mod.rs"
 symbol = "gammalooprs::observables::EventProcessingRuntime"
 anchor = "pub struct EventProcessingRuntime {"
-digest = "0b2afca3ca92654aa212843af032b7a80d9a1786"
+digest = "2b7644f94794cea7b175f94f73c53ca8a4fc0b4d"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/events.rs"
 symbol = "feynkit_observables::Event"
 anchor = "pub struct Event<Scalar> {"
-digest = "2f4d7e579d8c80ed4ad802fc78708dcf569c4744"
+digest = "7268b4d03abc14b049b584ab91ce9d85633ae400"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/settings.rs"
 symbol = "feynkit_observables::ObservableSettings"
 anchor = "pub struct ObservableSettings {"
-digest = "ce6d5258946f8c453ec50ca89e632b1dbb0527a6"
+digest = "a77f35d7e3ee57bbf182d540ae6170ce190ac40f"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/statistics.rs"
@@ -777,7 +791,7 @@ anchor = "mod render_ratatui;"
 # Reviewed 2026-12-05: No dashboard impact: standalone histogram output errors are converted at the application boundary.
 # Reviewed 2026-12-06: workspace version 4 rejects earlier binary diagnostic-histogram layouts before resume.
 # Reviewed 2026-12-07: workers move into the coordinator before finalization; borrowed publication and direct diagnostics retain checkpoint format, authority ordering, and renderer behavior.
-digest = "b6f0ac8c1784e6db4da664828e4f4d0ec927d999"
+digest = "2536385e20358e0d9c2f4b26f65599ca6bb63e91"
 
 [[section.note]]
 id = "uv-renormalization"

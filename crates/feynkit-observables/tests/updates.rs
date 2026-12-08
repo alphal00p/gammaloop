@@ -14,6 +14,35 @@ use support::{RawSecondMoments, assert_statistics_close};
 
 pub mod support;
 
+#[test]
+fn protocol_two_afb_snapshot_is_rejected_before_reinterpreting_its_definition() {
+    let settings: EventProcessingSettings = serde_json::from_value(json!({
+        "quantities": {"angle": {"type": "afb"}},
+        "observables": {"angle": {"quantity": "angle", "x_min": -1.0, "x_max": 1.0, "n_bins": 2}}
+    }))
+    .unwrap();
+    let definition = ObservableBundleDefinition::new(&settings).unwrap();
+    let mut document = serde_json::to_value(definition.accumulator().snapshot_bundle()).unwrap();
+    document["definition"]["version"] = json!(2);
+    document["definition"]["settings"]["quantities"]["angle"] = json!({"type":"a_f_b"});
+    let error = serde_json::from_value::<ObservableSnapshotBundle>(document).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported observable definition version")
+    );
+}
+
+#[test]
+fn protocol_two_statistics_only_recovery_is_rejected() {
+    let definition = definition(CovarianceMode::None);
+    let receiver = definition.accumulator();
+    let mut document = serde_json::to_value(receiver.statistics_view().unwrap()).unwrap();
+    document["version"] = json!(2);
+    let snapshot: ObservableStatisticsSnapshot = serde_json::from_value(document).unwrap();
+    assert!(snapshot.restore(&definition).is_err());
+}
+
 fn definition(mode: CovarianceMode) -> ObservableBundleDefinition {
     let settings: EventProcessingSettings = serde_json::from_value(json!({
         "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},

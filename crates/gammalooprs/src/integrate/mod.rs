@@ -187,7 +187,7 @@ pub struct IntegrationWorkspaceManifest {
 impl IntegrationWorkspaceManifest {
     /// Version 5 combines selected-group fingerprints, centered observable statistics,
     /// and iteration-selected observable checkpoints. Both version-4 layouts require restart.
-    pub const CURRENT_VERSION: u32 = 5;
+    pub const CURRENT_VERSION: u32 = 6;
 
     /// A missing descriptor requests physics. Resume never silently changes that
     /// request into acceptance, and an unknown reporting convention cannot reuse grids.
@@ -5013,7 +5013,7 @@ mod tests {
         assert!(unversioned_error.contains("unversioned"));
         assert!(unversioned_error.contains("--restart"));
 
-        for older in [1, 2, 3, 4] {
+        for older in [1, 2, 3, 4, 5] {
             let old = integration_workspace_manifest(Some(older));
             let old_error = old.validate_version().unwrap_err().to_string();
             assert!(old_error.contains(&format!("older format version {older}")));

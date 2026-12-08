@@ -1794,8 +1794,14 @@ have separate private owners. Rust callers retain the same public root imports.
 `ObservableBundleDefinition` is the immutable compiled owner. Its source envelope retains
 application-resolved PDGs and categorical-domain context, while its identity hashes the resolved
 program with a shared protocol version. Workers share the compiled owner rather than copying
-histogram or covariance arrays. `EventProcessingRuntime` initially keeps sparse pending moments;
-committed receiving statistics, when present, are shared immutably across worker clones.
+histogram or covariance arrays. `EventProcessingRuntime` initially keeps sparse pending moments.
+Its borrowed `EventClassifier` shares the same compiled selections, transforms and binning
+without requiring a final event weight. One context caches clustering and global selections
+across named-observable queries; canonical sorted entries preserve repeats and complex modifiers.
+AFB quantities select all configured outgoing PDGs relative to an explicit incoming beam PDG.
+Identity-transformed AFB histograms include their physical +1 endpoint when the upper edge is 1;
+other continuous ranges keep half-open boundaries.
+Committed receiving statistics, when present, are shared immutably across worker clones.
 Each pending moment family promotes independently to indexed storage at 75% occupancy of its
 configured slots, including when an incoming batch already reaches that occupancy. Promotion
 never uses marginal occupancy to allocate cross moments. Draining clears adaptive storage and
@@ -1861,6 +1867,12 @@ underflow fail before mutation; raw cancellation can require rebuilding. These o
 substitutes for normalized campaign accumulation. Rust drops the old presentation-only independent
 sum; Python keeps its previous API/dictionary coverage through a binding adapter. Python parity
 for the new mutable aggregate is deferred.
+
+An explicit legacy JSON importer targets the pre-correlation GammaLoop bundle schema and
+returns an independent normalized analysis aggregate. It preserves means and geometry while
+marking all uncertainties unavailable; callers supply estimator provenance for every named
+histogram. It never invents centered moments, resumes raw accumulation, or runs implicitly
+during current snapshot decoding. Current-format fields in a legacy import are rejected.
 
 `RebinningDescriptor` represents current coverage with per-start contiguous end limits and
 canonical extra aggregate ranges. It is computed from retained moments, not the original policy
@@ -2128,11 +2140,13 @@ mode. Authoritative completed-iteration state lives in
 snapshots live under `state/observables/<process>@<integrand>/`.
 User-facing `integration_result.json` and observable files are derived
 snapshots, not the resume authority.
-Workspace manifest version 5 includes centered covariance/estimator metadata in binary
+Workspace manifest version 6 includes centered covariance/estimator metadata in binary
 diagnostic histogram checkpoints and iteration-addressed observable checkpoints. It rejects
 both incompatible version-4 layouts (main's selected-group fingerprints and this branch's
-earlier raw covariance histograms). Binary enum encoding does not require self-describing
-Serde input. Standalone observable transport separately uses protocol version 2. The manifest retains the
+earlier raw covariance histograms), and version 5's earlier AFB selector/observable semantics.
+The latter also matters for runs using AFB only as a selector, without configured observables.
+Binary enum encoding does not require self-describing Serde input. Standalone observable
+transport separately uses protocol version 3. The manifest retains the
 resolved Gaussian-reference request and version-3 convention for physical absolute
 contributions at distinct channel points. Earlier workspaces require a fresh run with
 `--restart`; resume verifies the version and reference request before restoring settings
@@ -2151,7 +2165,7 @@ its encoded latest files for archives. Resume reads the committed iteration's fu
 JSON checkpoints, never the mutable convenience latest files; statistics-only checkpoint
 formats are not adopted here.
 
-Workspace version 5 retains main's version-4 fingerprinting of the exact selected integrand collection after warm-up and
+Workspace version 6 retains main's version-4 fingerprinting of the exact selected integrand collection after warm-up and
 before observable checkpoints are restored. Preparation restores saved non-model settings on
 private clones while preserving current model overrides, selects graph groups, and warms only
 that selection. Excluded groups do not enter the resume fingerprint. Settings and workspace

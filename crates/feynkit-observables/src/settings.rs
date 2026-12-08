@@ -594,7 +594,33 @@ impl JetQuantitySettings {
 pub enum QuantitySettings {
     Particle(ParticleQuantitySettings),
     Jet(JetQuantitySettings),
-    AFB {},
+    /// Cosines of all selected outgoing particles relative to the first incoming
+    /// particle with `beam_pdg`, independent of incoming/outgoing ordering.
+    /// Defaults select positive-PDG quarks and the electron beam (`11`), not
+    /// a fixed incoming slot. Exact `+1` belongs to the last bin of an untransformed
+    /// histogram ending at the physical endpoint `1`.
+    ///
+    /// ```
+    /// use feynkit_observables::QuantitySettings;
+    /// let settings: QuantitySettings = serde_json::from_str(
+    ///     r#"{"type":"afb","pdgs":[5],"beam_pdg":11}"#,
+    /// )?;
+    /// assert!(matches!(settings, QuantitySettings::AFB { beam_pdg: 11, .. }));
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
+    #[serde(rename = "afb", alias = "a_f_b")]
+    AFB {
+        #[serde(
+            default = "default_afb_pdgs",
+            skip_serializing_if = "is_default_afb_pdgs"
+        )]
+        pdgs: Vec<isize>,
+        #[serde(
+            default = "default_afb_beam_pdg",
+            skip_serializing_if = "is_default_afb_beam_pdg"
+        )]
+        beam_pdg: isize,
+    },
     Integral {},
     GraphId {},
     GraphGroupId {},
@@ -628,7 +654,15 @@ impl QuantitySettings {
             QuantitySettings::Jet(settings) => {
                 Ok(QuantitySettings::Jet(settings.try_normalized()?))
             }
-            QuantitySettings::AFB {} => Ok(QuantitySettings::AFB {}),
+            QuantitySettings::AFB { pdgs, beam_pdg } => {
+                let mut pdgs = pdgs.clone();
+                pdgs.sort_unstable();
+                pdgs.dedup();
+                Ok(QuantitySettings::AFB {
+                    pdgs,
+                    beam_pdg: *beam_pdg,
+                })
+            }
             QuantitySettings::Integral {} => Ok(QuantitySettings::Integral {}),
             QuantitySettings::GraphId {} => Ok(QuantitySettings::GraphId {}),
             QuantitySettings::GraphGroupId {} => Ok(QuantitySettings::GraphGroupId {}),
@@ -636,6 +670,22 @@ impl QuantitySettings {
             QuantitySettings::SamplingChannelId {} => Ok(QuantitySettings::SamplingChannelId {}),
         }
     }
+}
+
+fn default_afb_pdgs() -> Vec<isize> {
+    vec![1, 2, 3, 4, 5, 6]
+}
+
+fn default_afb_beam_pdg() -> isize {
+    11
+}
+
+fn is_default_afb_pdgs(pdgs: &[isize]) -> bool {
+    serde_defaults::show_defaults_helper(pdgs == [1, 2, 3, 4, 5, 6])
+}
+
+fn is_default_afb_beam_pdg(pdg: &isize) -> bool {
+    serde_defaults::show_defaults_helper(*pdg == default_afb_beam_pdg())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
