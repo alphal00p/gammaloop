@@ -776,6 +776,7 @@ tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot 4/7/12
 tests/resources/graphs/paper_figure_b1_double_triangle.dot 4/7/12
 tests/resources/graphs/paper_figure_b1_double_triangle_soft_ir.dot 6/10/18
 tests/resources/graphs/pentagon_two_distinct_inverse_prop_cancellation.dot 3/8/11 5/10/15
+tests/resources/graphs/phase_quenched_gluon_self_energy.dot 6/10/18
 tests/resources/graphs/physical_1L_2A_final_4H_top_internal.dot 12/12/24
 tests/resources/graphs/physical_1L_6photons.dot 6/12/18
 tests/resources/graphs/physical_2L_6photons.dot 8/15/24

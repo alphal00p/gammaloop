@@ -322,10 +322,12 @@ impl Build {
         let representation = self.representation;
         let medium = &global_cli_settings.global.generation.medium;
         if representation == RepresentationMode::Ltd
-            && (medium.mode != MediumMode::Vacuum || medium.vacuum_subtraction)
+            && (medium.mode != MediumMode::Vacuum
+                || medium.vacuum_subtraction
+                || medium.phase_quenched_difference)
         {
             return Err(eyre!(
-                "LTD does not support finite-temperature or finite-density media or vacuum subtraction; use `3drep build --representation cff`"
+                "LTD does not support finite-temperature or finite-density media, vacuum subtraction, or the phase-quenched difference; use `3drep build --representation cff`"
             ));
         }
         let selected = select_graph(state, &self.selection)?;

@@ -17806,6 +17806,14 @@
       ]
     },
     {
+      "path": "cli.global.generation.medium.phase_quenched_difference",
+      "value_type": "boolean",
+      "description": "Generate the phase-quenched minus unquenched difference; requires a non-vacuum mode.\nEvery fermion must lie on a closed quark loop, and no boson, including the external\nlegs, may carry an adjustable chemical potential. This interpretation holds when\n`det D_f(-mu_f) = det D_f(mu_f)^*` for each quark flavor, as with vector gauge and\nscalar couplings; axial and pseudoscalar quark couplings (Z, G0) are accepted but\nneed separate justification. For QCD vacuum graphs this is the contribution to\n`p_PQ - p_QCD`, with the usual Minkowski pressure conversion.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
       "path": "cli.global.generation.medium.vacuum_subtraction",
       "value_type": "boolean",
       "description": "Subtract each medium weight's vacuum limit, keeping only the medium-dependent part;\nrequires a non-vacuum mode.",
