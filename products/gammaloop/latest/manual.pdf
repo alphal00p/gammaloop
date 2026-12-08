@@ -38108,13 +38108,13 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[204.99492 738.97516 297.6679 752.81415]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/conventions/)>>/F 4/StructParent 48/Contents(guides/conventions/)>>
 endobj
 12703 0 obj
-<</Type/Annot/Subtype/Link/Rect[297.93906 625.56866 461.98434 639.40765]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ddx/LO/epem_a_ddx.toml)>>/F 4/StructParent 49/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ddx/LO/epem_a_ddx.toml)>>
+<</Type/Annot/Subtype/Link/Rect[297.93906 625.56866 461.98434 639.40765]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ddx/LO/epem_a_ddx.toml)>>/F 4/StructParent 49/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ddx/LO/epem_a_ddx.toml)>>
 endobj
 12704 0 obj
 <</Type/Annot/Subtype/Link/Rect[411.19308 68.77777 538.5827 82.61676]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/events-and-observables/)>>/F 4/StructParent 51/Contents(guides/events-and-observables/)>>
 endobj
 12705 0 obj
-<</Type/Annot/Subtype/Link/Rect[76.92482 669.6622 208.64093 683.50116]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ddx/LO/epem_a_ddx.toml)>>/F 4/StructParent 54/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ddx/LO/epem_a_ddx.toml)>>
+<</Type/Annot/Subtype/Link/Rect[76.92482 669.6622 208.64093 683.50116]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ddx/LO/epem_a_ddx.toml)>>/F 4/StructParent 54/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ddx/LO/epem_a_ddx.toml)>>
 endobj
 12706 0 obj
 <</Type/Annot/Subtype/Link/Rect[301.17844 525.79266 483.1279 539.63165]/Border[0 0 0]/A<</Type/Action/S/URI/URI(quickstart/cli/)>>/F 4/StructParent 55/Contents(quickstart/cli/)>>
@@ -38153,7 +38153,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[227.29692 493.16757 352.55142 507.0066]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/cli/commands/gammaloop/generate/#command-gammaloop-generate-9dcc9f488fe75777)>>/F 4/StructParent 68/Contents(reference/cli/commands/gammaloop/generate/#command-gammaloop-generate-9dcc9f488fe75777)>>
 endobj
 12718 0 obj
-<</Type/Annot/Subtype/Link/Rect[143.4229 448.9561 215.24556 462.79507]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/gg_hhh/1L/gg_hhh_1L.toml)>>/F 4/StructParent 69/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/gg_hhh/1L/gg_hhh_1L.toml)>>
+<</Type/Annot/Subtype/Link/Rect[143.4229 448.9561 215.24556 462.79507]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/gg_hhh/1L/gg_hhh_1L.toml)>>/F 4/StructParent 69/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/gg_hhh/1L/gg_hhh_1L.toml)>>
 endobj
 12719 0 obj
 <</Type/Annot/Subtype/Link/Rect[56.692913 628.70404 188.84044 642.543]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/dot-input/)>>/F 4/StructParent 71/Contents(guides/dot-input/)>>
@@ -38177,10 +38177,10 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[75.120415 254.14667 155.95992 267.98566]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/cli/settings/cli/state/#setting-cli-state-folder-ea5760beb855f86c)>>/F 4/StructParent 79/Contents(reference/cli/settings/cli/state/#setting-cli-state-folder-ea5760beb855f86c)>>
 endobj
 12726 0 obj
-<</Type/Annot/Subtype/Link/Rect[304.5664 254.14667 399.47592 267.98566]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/scalar_topologies/bubble.toml)>>/F 4/StructParent 80/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/scalar_topologies/bubble.toml)>>
+<</Type/Annot/Subtype/Link/Rect[304.5664 254.14667 399.47592 267.98566]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/scalar_topologies/bubble.toml)>>/F 4/StructParent 80/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/scalar_topologies/bubble.toml)>>
 endobj
 12727 0 obj
-<</Type/Annot/Subtype/Link/Rect[85.6593 411.16693 179.39398 425.00592]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/scalar_topologies/bubble.toml)>>/F 4/StructParent 83/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/scalar_topologies/bubble.toml)>>
+<</Type/Annot/Subtype/Link/Rect[85.6593 411.16693 179.39398 425.00592]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/scalar_topologies/bubble.toml)>>/F 4/StructParent 83/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/scalar_topologies/bubble.toml)>>
 endobj
 12728 0 obj
 <</Type/Annot/Subtype/Link/Rect[101.74841 397.32794 191.88042 411.16693]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/cli/commands/gammaloop/integrate/#command-gammaloop-integrate-eac2ec37911d2fab)>>/F 4/StructParent 84/Contents(reference/cli/commands/gammaloop/integrate/#command-gammaloop-integrate-eac2ec37911d2fab)>>
@@ -38201,7 +38201,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[157.17792 551.57214 282.33792 565.41113]/Border[0 0 0]/A<</Type/Action/S/URI/URI(../../linnet/latest/guides/dot-input/)>>/F 4/StructParent 90/Contents(../../linnet/latest/guides/dot-input/)>>
 endobj
 12734 0 obj
-<</Type/Annot/Subtype/Link/Rect[318.74625 171.55914 468.80685 185.39813]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/linnet-py/examples/physics_render_settings.py)>>/F 4/StructParent 91/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/linnet-py/examples/physics_render_settings.py)>>
+<</Type/Annot/Subtype/Link/Rect[318.74625 171.55914 468.80685 185.39813]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/linnet-py/examples/physics_render_settings.py)>>/F 4/StructParent 91/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/linnet-py/examples/physics_render_settings.py)>>
 endobj
 12735 0 obj
 <</Type/Annot/Subtype/Link/Rect[308.0314 340.05896 433.1914 353.89795]/Border[0 0 0]/A<</Type/Action/S/URI/URI(../../linnet/latest/guides/dot-input/)>>/F 4/StructParent 93/Contents(../../linnet/latest/guides/dot-input/)>>
@@ -38225,34 +38225,34 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[457.6078 90.72113 524.72845 104.56012]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/sampling/)>>/F 4/StructParent 105/Contents(guides/sampling/)>>
 endobj
 12742 0 obj
-<</Type/Annot/Subtype/Link/Rect[127.30244 514.0006 178.45169 527.83966]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot)>>/F 4/StructParent 109/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot)>>
+<</Type/Annot/Subtype/Link/Rect[127.30244 514.0006 178.45169 527.83966]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot)>>/F 4/StructParent 109/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot)>>
 endobj
 12743 0 obj
-<</Type/Annot/Subtype/Link/Rect[428.29083 532.237 480.50378 546.076]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ttxh/NNLO/graphs/GL297.dot)>>/F 4/StructParent 111/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ttxh/NNLO/graphs/GL297.dot)>>
+<</Type/Annot/Subtype/Link/Rect[428.29083 532.237 480.50378 546.076]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ttxh/NNLO/graphs/GL297.dot)>>/F 4/StructParent 111/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ttxh/NNLO/graphs/GL297.dot)>>
 endobj
 12744 0 obj
 <</Type/Annot/Subtype/Link/Rect[56.692913 628.4536 165.33328 642.29266]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/threshold-subtraction/)>>/F 4/StructParent 114/Contents(guides/threshold-subtraction/)>>
 endobj
 12745 0 obj
-<</Type/Annot/Subtype/Link/Rect[75.80184 488.92264 159.42169 502.76166]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/tests/resources/graphs/massive_kite.dot)>>/F 4/StructParent 117/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/tests/resources/graphs/massive_kite.dot)>>
+<</Type/Annot/Subtype/Link/Rect[75.80184 488.92264 159.42169 502.76166]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/tests/resources/graphs/massive_kite.dot)>>/F 4/StructParent 117/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/tests/resources/graphs/massive_kite.dot)>>
 endobj
 12746 0 obj
-<</Type/Annot/Subtype/Link/Rect[182.33426 253.69843 248.555 267.5374]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ttxh/NNLO/gl638_advanced_sampling.toml)>>/F 4/StructParent 119/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/epem_a_ttxh/NNLO/gl638_advanced_sampling.toml)>>
+<</Type/Annot/Subtype/Link/Rect[182.33426 253.69843 248.555 267.5374]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ttxh/NNLO/gl638_advanced_sampling.toml)>>/F 4/StructParent 119/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/epem_a_ttxh/NNLO/gl638_advanced_sampling.toml)>>
 endobj
 12747 0 obj
-<</Type/Annot/Subtype/Link/Rect[194.79977 182.63385 347.0447 196.47284]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/api/python/epem_a_ddxg_xs_LO/inspect_events.py)>>/F 4/StructParent 123/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/api/python/epem_a_ddxg_xs_LO/inspect_events.py)>>
+<</Type/Annot/Subtype/Link/Rect[194.79977 182.63385 347.0447 196.47284]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/api/python/epem_a_ddxg_xs_LO/inspect_events.py)>>/F 4/StructParent 123/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/api/python/epem_a_ddxg_xs_LO/inspect_events.py)>>
 endobj
 12748 0 obj
-<</Type/Annot/Subtype/Link/Rect[384.97614 182.63385 473.39325 196.47284]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/api/python/epem_a_ddxg_xs_LO/run.toml)>>/F 4/StructParent 124/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/api/python/epem_a_ddxg_xs_LO/run.toml)>>
+<</Type/Annot/Subtype/Link/Rect[384.97614 182.63385 473.39325 196.47284]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/api/python/epem_a_ddxg_xs_LO/run.toml)>>/F 4/StructParent 124/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/api/python/epem_a_ddxg_xs_LO/run.toml)>>
 endobj
 12749 0 obj
 <</Type/Annot/Subtype/Link/Rect[75.94637 205.44287 224.50024 219.28186]/Border[0 0 0]/A<</Type/Action/S/URI/URI(guides/conventions/)>>/F 4/StructParent 126/Contents(guides/conventions/)>>
 endobj
 12750 0 obj
-<</Type/Annot/Subtype/Link/Rect[80.9637 671.9539 219.35907 685.7929]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/api/rust/epem_a_ddxg_xs_LO/inspect_events.rs)>>/F 4/StructParent 129/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/api/rust/epem_a_ddxg_xs_LO/inspect_events.rs)>>
+<</Type/Annot/Subtype/Link/Rect[80.9637 671.9539 219.35907 685.7929]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/api/rust/epem_a_ddxg_xs_LO/inspect_events.rs)>>/F 4/StructParent 129/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/api/rust/epem_a_ddxg_xs_LO/inspect_events.rs)>>
 endobj
 12751 0 obj
-<</Type/Annot/Subtype/Link/Rect[259.18042 671.9539 296.0827 685.7929]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/api/rust/epem_a_ddxg_xs_LO/run.toml)>>/F 4/StructParent 130/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/api/rust/epem_a_ddxg_xs_LO/run.toml)>>
+<</Type/Annot/Subtype/Link/Rect[259.18042 671.9539 296.0827 685.7929]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/api/rust/epem_a_ddxg_xs_LO/run.toml)>>/F 4/StructParent 130/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/api/rust/epem_a_ddxg_xs_LO/run.toml)>>
 endobj
 12752 0 obj
 <</Type/Annot/Subtype/Link/Rect[283.54498 616.5979 397.68805 630.43695]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/interfaces/#sample-evaluation-contract)>>/F 4/StructParent 131/Contents(reference/interfaces/#sample-evaluation-contract)>>
@@ -38294,13 +38294,13 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[415.04065 375.12015 538.5827 388.95914]/Border[0 0 0]/A<</Type/Action/S/URI/URI(../../../developers/architecture/phase-conventions/)>>/F 4/StructParent 145/Contents(../../../developers/architecture/phase-conventions/)>>
 endobj
 12765 0 obj
-<</Type/Annot/Subtype/Link/Rect[274.0277 319.50165 409.26135 333.34064]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/eos/cool_qm/NLO/cool_qm_eos_NLO.toml)>>/F 4/StructParent 146/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/examples/cli/eos/cool_qm/NLO/cool_qm_eos_NLO.toml)>>
+<</Type/Annot/Subtype/Link/Rect[274.0277 319.50165 409.26135 333.34064]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/eos/cool_qm/NLO/cool_qm_eos_NLO.toml)>>/F 4/StructParent 146/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/examples/cli/eos/cool_qm/NLO/cool_qm_eos_NLO.toml)>>
 endobj
 12766 0 obj
 <</Type/Annot/Subtype/Link/Rect[393.81982 173.29065 484.8499 185.21667]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/cli/settings/runtime/h-function/)>>/F 4/StructParent 147/Contents(reference/cli/settings/runtime/h-function/)>>
 endobj
 12767 0 obj
-<</Type/Annot/Subtype/Link/Rect[299.34976 103.40265 437.3287 117.24164]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/tests/resources/run_cards/fermi_surface_1l_integration.toml)>>/F 4/StructParent 148/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/tests/resources/run_cards/fermi_surface_1l_integration.toml)>>
+<</Type/Annot/Subtype/Link/Rect[299.34976 103.40265 437.3287 117.24164]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/tests/resources/run_cards/fermi_surface_1l_integration.toml)>>/F 4/StructParent 148/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/tests/resources/run_cards/fermi_surface_1l_integration.toml)>>
 endobj
 12768 0 obj
 <</Type/Annot/Subtype/Link/Rect[469.60715 426.17233 538.5827 440.01132]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/rust/)>>/F 4/StructParent 150/Contents(reference/rust/)>>
@@ -38450,193 +38450,193 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[194.20091 149.02313 353.40192 162.86212]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://mmapped.blog/posts/44-tag-based-logging)>>/F 4/StructParent 204/Contents(https://mmapped.blog/posts/44-tag-based-logging)>>
 endobj
 12817 0 obj
-<</Type/Annot/Subtype/Link/Rect[259.70184 152.23358 350.98563 166.07257]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammaloop-api/src/tracing.rs)>>/F 4/StructParent 209/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammaloop-api/src/tracing.rs)>>
+<</Type/Annot/Subtype/Link/Rect[259.70184 152.23358 350.98563 166.07257]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammaloop-api/src/tracing.rs)>>/F 4/StructParent 209/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammaloop-api/src/tracing.rs)>>
 endobj
 12818 0 obj
-<</Type/Annot/Subtype/Link/Rect[190.42195 138.39453 308.09073 152.23358]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammalooprs/src/utils/tracing.rs)>>/F 4/StructParent 210/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammalooprs/src/utils/tracing.rs)>>
+<</Type/Annot/Subtype/Link/Rect[190.42195 138.39453 308.09073 152.23358]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammalooprs/src/utils/tracing.rs)>>/F 4/StructParent 210/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammalooprs/src/utils/tracing.rs)>>
 endobj
 12819 0 obj
-<</Type/Annot/Subtype/Link/Rect[475.8137 138.39453 538.12067 152.23358]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammalooprs/src/settings/mod.rs)>>/F 4/StructParent 211/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammalooprs/src/settings/mod.rs)>>
+<</Type/Annot/Subtype/Link/Rect[475.8137 138.39453 538.12067 152.23358]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammalooprs/src/settings/mod.rs)>>/F 4/StructParent 211/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammalooprs/src/settings/mod.rs)>>
 endobj
 12820 0 obj
 <</Type/Annot/Subtype/Link/Rect[154.47942 466.55774 284.31192 480.39673]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/tags)>>/F 4/StructParent 248/Contents(https://github.com/alphal00p/gammaloop/tags)>>
 endobj
 12821 0 obj
-<</Type/Annot/Subtype/Link/Rect[154.6159 452.71875 217.38492 466.55774]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/pyproject.toml)>>/F 4/StructParent 249/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/pyproject.toml)>>
+<</Type/Annot/Subtype/Link/Rect[154.6159 452.71875 217.38492 466.55774]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/pyproject.toml)>>/F 4/StructParent 249/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/pyproject.toml)>>
 endobj
 12822 0 obj
-<</Type/Annot/Subtype/Link/Rect[144.69342 438.87973 282.4534 452.71875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammalooprs/Cargo.toml)>>/F 4/StructParent 250/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammalooprs/Cargo.toml)>>
+<</Type/Annot/Subtype/Link/Rect[144.69342 438.87973 282.4534 452.71875]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammalooprs/Cargo.toml)>>/F 4/StructParent 250/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammalooprs/Cargo.toml)>>
 endobj
 12823 0 obj
-<</Type/Annot/Subtype/Link/Rect[193.4134 425.04074 339.8149 438.87973]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammaloop-api/Cargo.toml)>>/F 4/StructParent 251/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/crates/gammaloop-api/Cargo.toml)>>
+<</Type/Annot/Subtype/Link/Rect[193.4134 425.04074 339.8149 438.87973]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammaloop-api/Cargo.toml)>>/F 4/StructParent 251/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/crates/gammaloop-api/Cargo.toml)>>
 endobj
 12824 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 411.33118 164.71814 425.71918]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/AdditionalWeight/)>>/F 4/StructParent 253/Contents(reference/python/gammaloop-python/AdditionalWeight/)>>
 endobj
 12825 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 411.33118 203.31714 425.71918]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L28)>>/F 4/StructParent 254/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L28)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 411.33118 203.31714 425.71918]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L28)>>/F 4/StructParent 254/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L28)>>
 endobj
 12826 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 723.07874 164.71814 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/BatchEvaluationResult/)>>/F 4/StructParent 256/Contents(reference/python/gammaloop-python/BatchEvaluationResult/)>>
 endobj
 12827 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 723.07874 203.31714 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L44)>>/F 4/StructParent 257/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L44)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 723.07874 203.31714 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L44)>>/F 4/StructParent 257/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L44)>>
 endobj
 12828 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 687.70483 164.71814 702.09283]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/CutInfo/)>>/F 4/StructParent 259/Contents(reference/python/gammaloop-python/CutInfo/)>>
 endobj
 12829 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 687.70483 203.31714 702.09283]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L75)>>/F 4/StructParent 260/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L75)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 687.70483 203.31714 702.09283]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L75)>>/F 4/StructParent 260/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L75)>>
 endobj
 12830 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 421.61343 164.71814 436.00143]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/DotExportSettings/)>>/F 4/StructParent 263/Contents(reference/python/gammaloop-python/DotExportSettings/)>>
 endobj
 12831 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 421.61343 203.31714 436.00143]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L165)>>/F 4/StructParent 264/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L165)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 421.61343 203.31714 436.00143]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L165)>>/F 4/StructParent 264/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L165)>>
 endobj
 12832 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 723.07874 164.71814 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/EvaluationResult/)>>/F 4/StructParent 267/Contents(reference/python/gammaloop-python/EvaluationResult/)>>
 endobj
 12833 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 723.07874 203.31714 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L245)>>/F 4/StructParent 268/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L245)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 723.07874 203.31714 737.46674]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L245)>>/F 4/StructParent 268/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L245)>>
 endobj
 12834 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 687.70483 164.71814 702.09283]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/Event/)>>/F 4/StructParent 270/Contents(reference/python/gammaloop-python/Event/)>>
 endobj
 12835 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 687.70483 203.31714 702.09283]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L310)>>/F 4/StructParent 271/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L310)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 687.70483 203.31714 702.09283]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L310)>>/F 4/StructParent 271/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L310)>>
 endobj
 12836 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 349.43762 164.71814 363.82562]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/EventGroup/)>>/F 4/StructParent 272/Contents(reference/python/gammaloop-python/EventGroup/)>>
 endobj
 12837 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 349.43762 203.31714 363.82562]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L354)>>/F 4/StructParent 273/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L354)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 349.43762 203.31714 363.82562]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L354)>>/F 4/StructParent 273/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L354)>>
 endobj
 12838 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 647.9329 164.71814 662.3209]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/FourMomentum/)>>/F 4/StructParent 275/Contents(reference/python/gammaloop-python/FourMomentum/)>>
 endobj
 12839 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 647.9329 203.31714 662.3209]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L373)>>/F 4/StructParent 276/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L373)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 647.9329 203.31714 662.3209]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L373)>>/F 4/StructParent 276/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L373)>>
 endobj
 12840 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 404.2575 164.71814 418.6455]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/GammaLoopAPI/)>>/F 4/StructParent 300/Contents(reference/python/gammaloop-python/GammaLoopAPI/)>>
 endobj
 12841 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 404.2575 203.31714 418.6455]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L399)>>/F 4/StructParent 301/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L399)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 404.2575 203.31714 418.6455]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L399)>>/F 4/StructParent 301/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L399)>>
 endobj
 12842 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 116.47687 164.71814 130.86487]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/HistogramAccumulator/)>>/F 4/StructParent 308/Contents(reference/python/gammaloop-python/HistogramAccumulator/)>>
 endobj
 12843 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 116.47687 203.31714 130.86487]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1052)>>/F 4/StructParent 309/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1052)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 116.47687 203.31714 130.86487]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1052)>>/F 4/StructParent 309/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1052)>>
 endobj
 12844 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 249.52258 164.71814 263.91058]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/HistogramBin/)>>/F 4/StructParent 312/Contents(reference/python/gammaloop-python/HistogramBin/)>>
 endobj
 12845 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 249.52258 203.31714 263.91058]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1228)>>/F 4/StructParent 313/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1228)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 249.52258 203.31714 263.91058]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1228)>>/F 4/StructParent 313/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1228)>>
 endobj
 12846 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 272.20386 164.71814 286.59186]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/HistogramSnapshot/)>>/F 4/StructParent 316/Contents(reference/python/gammaloop-python/HistogramSnapshot/)>>
 endobj
 12847 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 272.20386 203.31714 286.59186]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1302)>>/F 4/StructParent 317/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1302)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 272.20386 203.31714 286.59186]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1302)>>/F 4/StructParent 317/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1302)>>
 endobj
 12848 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 612.559 164.71814 626.947]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/HistogramStats/)>>/F 4/StructParent 319/Contents(reference/python/gammaloop-python/HistogramStats/)>>
 endobj
 12849 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 612.559 203.31714 626.947]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1393)>>/F 4/StructParent 320/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1393)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 612.559 203.31714 626.947]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1393)>>/F 4/StructParent 320/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1393)>>
 endobj
 12850 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 349.43762 164.71814 363.82562]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandActiveThresholdCut/)>>/F 4/StructParent 321/Contents(reference/python/gammaloop-python/IntegrandActiveThresholdCut/)>>
 endobj
 12851 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 349.43762 203.31714 363.82562]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1434)>>/F 4/StructParent 322/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1434)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 349.43762 203.31714 363.82562]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1434)>>/F 4/StructParent 322/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1434)>>
 endobj
 12852 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 572.7871 164.71814 587.1751]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandCut/)>>/F 4/StructParent 324/Contents(reference/python/gammaloop-python/IntegrandCut/)>>
 endobj
 12853 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 572.7871 203.31714 587.1751]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1450)>>/F 4/StructParent 325/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1450)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 572.7871 203.31714 587.1751]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1450)>>/F 4/StructParent 325/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1450)>>
 endobj
 12854 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 84.22833 164.71814 98.61633]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandCutThreshold/)>>/F 4/StructParent 326/Contents(reference/python/gammaloop-python/IntegrandCutThreshold/)>>
 endobj
 12855 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 84.22833 203.31714 98.61633]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1481)>>/F 4/StructParent 327/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1481)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 84.22833 203.31714 98.61633]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1481)>>/F 4/StructParent 327/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1481)>>
 endobj
 12856 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 219.58398 164.71814 233.97198]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandGraph/)>>/F 4/StructParent 329/Contents(reference/python/gammaloop-python/IntegrandGraph/)>>
 endobj
 12857 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 219.58398 203.31714 233.97198]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1512)>>/F 4/StructParent 330/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1512)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 219.58398 203.31714 233.97198]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1512)>>/F 4/StructParent 330/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1512)>>
 endobj
 12858 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 139.1582 164.71814 153.5462]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandGraphGroup/)>>/F 4/StructParent 332/Contents(reference/python/gammaloop-python/IntegrandGraphGroup/)>>
 endobj
 12859 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 139.1582 203.31714 153.5462]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1548)>>/F 4/StructParent 333/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1548)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 139.1582 203.31714 153.5462]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1548)>>/F 4/StructParent 333/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1548)>>
 endobj
 12860 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 514.88727 164.71814 529.27527]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandInfo/)>>/F 4/StructParent 336/Contents(reference/python/gammaloop-python/IntegrandInfo/)>>
 endobj
 12861 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 514.88727 203.31714 529.27527]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1599)>>/F 4/StructParent 337/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1599)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 514.88727 203.31714 529.27527]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1599)>>/F 4/StructParent 337/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1599)>>
 endobj
 12862 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 101.47424 164.71814 115.86224]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandLoopMomentumBasis/)>>/F 4/StructParent 338/Contents(reference/python/gammaloop-python/IntegrandLoopMomentumBasis/)>>
 endobj
 12863 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 101.47424 203.31714 115.86224]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1665)>>/F 4/StructParent 339/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1665)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 101.47424 203.31714 115.86224]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1665)>>/F 4/StructParent 339/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1665)>>
 endobj
 12864 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 520.16724 164.71814 534.5553]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandOrientation/)>>/F 4/StructParent 341/Contents(reference/python/gammaloop-python/IntegrandOrientation/)>>
 endobj
 12865 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 520.16724 203.31714 534.5553]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1691)>>/F 4/StructParent 342/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1691)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 520.16724 203.31714 534.5553]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1691)>>/F 4/StructParent 342/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1691)>>
 endobj
 12866 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 740.3247 164.71814 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/IntegrandThresholdEsurface/)>>/F 4/StructParent 344/Contents(reference/python/gammaloop-python/IntegrandThresholdEsurface/)>>
 endobj
 12867 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 740.3247 203.31714 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1707)>>/F 4/StructParent 345/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1707)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 740.3247 203.31714 754.7127]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1707)>>/F 4/StructParent 345/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1707)>>
 endobj
 12868 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 594.87305 164.71814 609.26105]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/ObservableAccumulator/)>>/F 4/StructParent 347/Contents(reference/python/gammaloop-python/ObservableAccumulator/)>>
 endobj
 12869 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 594.87305 203.31714 609.26105]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1866)>>/F 4/StructParent 348/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L1866)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 594.87305 203.31714 609.26105]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1866)>>/F 4/StructParent 348/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L1866)>>
 endobj
 12870 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 249.94604 164.71814 264.33405]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/SettingsValue/)>>/F 4/StructParent 351/Contents(reference/python/gammaloop-python/SettingsValue/)>>
 endobj
 12871 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 249.94604 203.31714 264.33405]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2043)>>/F 4/StructParent 352/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2043)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 249.94604 203.31714 264.33405]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2043)>>/F 4/StructParent 352/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2043)>>
 endobj
 12872 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 329.22168 164.71814 343.60968]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/StabilityResult/)>>/F 4/StructParent 354/Contents(reference/python/gammaloop-python/StabilityResult/)>>
 endobj
 12873 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 329.22168 203.31714 343.60968]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2164)>>/F 4/StructParent 355/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2164)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 329.22168 203.31714 343.60968]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2164)>>/F 4/StructParent 355/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2164)>>
 endobj
 12874 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 628.20514 164.71814 642.59314]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/atom_to_canonical_string-function/)>>/F 4/StructParent 357/Contents(reference/python/gammaloop-python/atom_to_canonical_string-function/)>>
 endobj
 12875 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 628.20514 203.31714 642.59314]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2451)>>/F 4/StructParent 358/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2451)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 628.20514 203.31714 642.59314]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2451)>>/F 4/StructParent 358/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2451)>>
 endobj
 12876 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 230.03882 164.71814 244.42682]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/contract-function/)>>/F 4/StructParent 359/Contents(reference/python/gammaloop-python/contract-function/)>>
 endobj
 12877 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 230.03882 203.31714 244.42682]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2479)>>/F 4/StructParent 360/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2479)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 230.03882 203.31714 244.42682]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2479)>>/F 4/StructParent 360/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2479)>>
 endobj
 12878 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 504.14575 164.71814 518.53375]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/gammaloop-python/evaluate_graph_overall_factor-function/)>>/F 4/StructParent 362/Contents(reference/python/gammaloop-python/evaluate_graph_overall_factor-function/)>>
 endobj
 12879 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 504.14575 203.31714 518.53375]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2507)>>/F 4/StructParent 363/Contents(https://github.com/alphal00p/gammaloop/blob/5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e/docs/api/python/gammaloop-python.pyi#L2507)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 504.14575 203.31714 518.53375]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2507)>>/F 4/StructParent 363/Contents(https://github.com/alphal00p/gammaloop/blob/726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2/docs/api/python/gammaloop-python.pyi#L2507)>>
 endobj
 12880 0 obj
 [/ICCBased 14099 0 R]
@@ -45265,24 +45265,25 @@ qñqˆŸº±d%œ[KCéA+±:‚ót–(³D™ÃG=ùñô”ŞQL¶NõXZ1_+v9§ îæRIs9Ç*ÙZÂÏ~8
 endstream
 endobj
 14098 0 obj
-<</Length 3023/Filter/FlateDecode>>
+<</Length 3011/Filter/FlateDecode>>
 stream
-xœİİ·ÀßıW,’ ö=˜'Rß@`v£Eƒ¶è½åò3z
-dÑ^îÿG±ó¡5#i}{}ñÚ»;CIıHQZúöÿùuÿı÷·?}úÓ;õáÃÇ>½ùïwj§vïqççĞì¼CPQ9³ûòÛíµûòûNí~ÿ²óñn§vwO·j‡Ìîîq¸úğr÷ÛÏïî•Ro‚:şå~üS¡>½ju|}<ıKÙÓ+áù5ù´W§ßîî¥ºW:ø{ßür÷ç7?Ş½ùû›út;V
-*0œ"çU€;ÄE|8
-8üùİM8©B)3V‰òÉCwŸ>±ß=?¢¦äS¥\z¯Ó÷v“/ÙÑ;{$Ìsşo¯–x{üÇsráÓônŞûwÉX»'°S5<ïİßÖÏÆú>êä¶”~zöçäŞSµÉPd	é»OÌ“L¥Ì\‘ëµ4qVæñŸFßãş¼›N¸Ç‘:‡o¿½y
-”RJ+Ë$½gúÙytËÓŠ„i¥Má¬ê+õ	IÓÓoŞ;ˆ1FÏŞ{Gg¿/k¼el¤‡Ä¸o<&ìfáÃÒø÷Ülÿnâ—Ã£¥Sa2Œ+´Y¶ ,ˆ
-¼ßÎÅãooîşÍK4·ùuÿ¯wÿÜßÌDD~h%9OEDÑY5ºS‘Nè×ÅZgRÿèîMÒößÃ±,}¼Ëí²EìL-¤4˜uz‘Lr¿_´‰cd:@¿J&í„å™Ü…9;qNJ¢[Vˆ_vQèZ»hXá¢YÑ×ä¢¨àØTÌùûŒWÆ™&0*@UmÁ+q¸b$v•ĞŒ[öšœÒ³³ºõ]0pc·í­ık6¡ír¨‰¤nç»­œ0İ5BÒ+d½.Ğ!+h=sÖLœlqê8ŞG.~Öë~iìoÎsî™	ÕìL&Î#(ÚÚªZ-K3ÃÌ…:T«„Ê3#ÑoLÿgUùÑ?Îó¤OªNú®àÎ›HÛ¿û¿n*®»Ééõ›±Øã×¾z2 Óh»ËíìıüŒl…™d=8#ç*HJuÓ>D¿ÿ–qêçŞ¥·,¾»¤´gZ’°|Ã®“¡:=e3÷û.Œ¥wü›,°:jÎ§n—#)ÁN0…!@Û<@/°,'2†š†Fw;‡ÂgÁ
-	Í&8ÔÅføyä¿œıjyóŒ„”4aÍd«t^Œcºœ*#ÂZx­Fp:hßD%dÏ#=iÎ¹5²³.ªÙ¸:u—”ôÒ,–-Mu¸ÉºÅ²IóAór„6ùrŸ<ªào‹h aıìÈƒ÷ÍS,2r"_#ú
-fw—Óë£àÜš@",6Ë&:³¢FŞ¢Z+%tå]§è-ŒiÆÈ6Æ6ÑŠ¨y¼ €­‘óÚ2%¶4©:ğ„‡™‡P{U®Èh´°‰ãPƒÔ4ĞäD¾.ĞõÑyLÁ  D¥t±â7¡D3ÌhÀZZ3‚$:z€ˆ”!òMT"pD3d'Ê«5²¿G&¥‰~CKq¹Ñçñ¥“uóco—ÏåúúÌ=M·&è|Ëzğ‡­•:ö¸Š¾6ˆÑ4Ç]XÆ]Väªx·_ØÕJz[®ìÆÔlMTèm±7¡Ë0\Gà^3‚‚,(®L…
-Lm¡afQH)°áQj­Â&Ë¶dq÷‡ñµc.¥z!iyëóâŞõ°Îœ`LºãN@ü‘:¸0Ş~'$)3öâ“yØ—Ì„”ÁÌ¶ñ”ÆÕÁk™—Æ¼œj¿k^æD¾/“ˆ8Š¤‚=çñm,Öí6ŒÎƒ!ú Îú¸ÌZÒ¡úÖB)@™Ê" ?Ôk=ïEú•;;ÏÚ+@ô–ê¨±*+ìIZ¯€°yùŞ’ ªœÈŒ»tûÀvâ4Éá´~I[®ì¦¥Ä®P‰›ˆd”ØÕé4ARXÉ#;F"Õ14Q‰À#ËÄ‡h®‘}Í<ºP‚dçñLë š"•ûo;AàµtóB½wr"_;“iâ7³#´Ù­BÇ,ƒA…bÕo¢•ãV{‚UkFPZA&€c–€ä@¥©‰JZ¹yğ M ]X#ûÿe«Ğ	A5<XF‘Xƒ`Ló¾s‚r"¯A]òÛI÷“ğƒZ°¹Î,”`ˆÄUS=Ä•\Æ…c-´"°È+áØB­~ÕÌIxÆyğÑD`´Eª›öË¤ñÂï2ìa»Ä6¯{-&'òò¤™ªN®ùV0³Î±t<dö…ŠÜDÏ¬k\ åpÅ *€!$/ŞIµóJ‘€á¥Úy¥›½Ìö_mÇá0BÕdø¾  Şü'JàKNdÆğü1\‘/+¯Y¶[@©ˆS¨ÄMl	$qêtº¼,Š8AKEœ*ÈŒTÄ©t°—-*On;Ìäóé6\÷~_èK<	·²k®`¥rs6–I„Óâ& œn*á¸x^æXÕ&
-a9*Vå6`Ååd¨V±¥ÙPTB6ÔD-´"
-éPµ«½Î|(’ÕMùeÌDá¸	úp\ĞQcÌDáx^¦lû.˜-gØõdó}Í÷“Y!*Vß&´D'äBµÚ,f‹ò¡&z‘Ø„„¨V#¯§P™³Ş
-EªœÚË8A%œö6.‚UÔœ'¨„óŞy¡×T$¥TÛ~Ÿ¦´„”J}–"•‘˜ÒB3SPY	*•:¹†óÛ_7×A5[Ú Òµœà$œÍ6Ö¢¹ œ„ÓÙy¡[']"¥üIOn»T2%³¸±\ôÁ–«u²¸†^ƒ¶qÕ.sÔQÚ¾o¢	YÈ×¶üáøB{Ï+­Mø4NYº,ªî
-<ıüı¼¦4é0;g›v¤fM÷¾Y¾åäÒ©jr	Ÿt›ÄB©lhŸ0º£äÂŞ–1
-<¹
-èMÆv?™0UÔªÚÏ\Ã©U¥â4rF¼:ûÌ…‘Ej³adthY˜†ƒu³B¯%²$éDÖ§$ËK§$Š°1Iç$jmR‡¤“M4#Å!’ÎJ´÷Ó—9,$–¨C€À¦qÄÀDˆ¶}ù™Öw²B¯’;["ÓÆbøau±Ò·q†é1*ŞWÚ ˜3\ïˆş÷ÕM4#rÆ¿°nï—…œ¹`lL'C5Ğ˜ãÁB¬°e–gÂù=Xwò!Ó¡¢çY^è5ò¬ÁCêÈlŞ¡‡èvåVÚ@¦»ÅÒÔ­€LÇ²B#ÅHüãº[8hİá¯$ÍbÚhh ’Õ¶’–˜F–‚ô(2$,e…^#–Ö”J$ÛK­ûŠÍ°‘;Ró¾Z«s‡iW1¢aÍHàazR¼öúBäaº_¼:äaZ2äq|píÉÃôdÈ“z¥ä©¨3K^Á´u:ôAc¹¶1‰ió0ü(¯Ö^åLb–c–?O³¶fD&1…8 Ø°JúkaR\îZGILó…IÇs•¨u3İ$e…^)’ª·¢¤¾ß$©ÔLÛÀÄ´{©ÒjÅ`bZ@ŒÀÔB3˜˜~#05÷äÓYb S#$0	Ç;´Q ğÅp¦=Ã ¦¬ĞëÓ|]2uÊáÅjß®SC_¯µB1h˜îC9¼‰f$Ğ°­ºrx{Ï|!Ğ0M!4"UNz4L†4dÁÑÊÔL†4Y¡×Išµ'B$à~ÕëÀƒ¡ÜùÃ¬uP1}µmÊùÃ¬´ƒ¨]…—®ÆS(3Ñ™KxëÑ‡i¡]ÔµF[	>Lc†>ˆ‡¾øíéÃtfè“zôYÓC™şÃ²buoã‹—Î¾×j¿˜/L‹‡á¿Šh¢	0L7‡Cvå=­’~M„Éw¼áÓúL÷
-£<Ò‡Í*ä$œû{AÔ¢
+xœİİ#·Àß÷¯0š wûp\‘ú‚Cq—àĞ A[tßryÈê²h7ûÿ£°×ó¡5#Égo_Ö9Û#ÎÔ%3wÿøÏ¯ß}w÷ÓÇ?¿SïßøşãÍw¸S;µ{‡;¯ 8‡fç‚ŠÊ™İ—ßî¾¨İ—ßwj÷û—Ç›÷;µ»ºÛ«Z0»ûıpõáåş·Ÿß~VJ}¸êøŸê—W­¯û—)ûòJxzM>íßÕé·»±T÷J§ï?öí/÷?Şüpó÷›~úx7V
+*0œ"çU€;ÄE¼?
+8üıö6¼¨B)3V‰òÉCwŸ>±ß==¢¦äS¥\:ÖË÷v“/ÙÑÀ=’f7sú†×GK¼9şã9¹ğiú·ïüÛä^»'°S5<Çî‡õ³{}Hu2,¥Ÿ|ã9{ª6Ù Š¬ !}÷‰y’©”Ùƒ+r½–&ÎÊ<şÓè{ü?$ï¦n?RÇóğí7·ïPRJie¹;IÇL?;İİò´"aZiBS8«úÇJ}BÒôô£ıí;1ÆèâéÁ{ïèì×óe·Œôø÷}BÁn>,İÿ#7Û¿øåğhéT˜ÜÆŒÚ,[PDŞoçâñïnïÿÍK4wùõñ_oÿùx;ù5¢•ä<}E'ÕèNE:¡_h]œIı£›&¤í¿‡cYú8Êİ²EìL-¤4˜uz‘LòùqÑ&‘é ı*™´–græìÄ9)‰nY!~ÙE]t Chí¢a…‹fE_“‹¢€cS1§3^gšÀ¨ Uµ¯ÄyâŠ‘ ØUB3nÙkrJÏÎèÔwÁÀİ¶·Nô¯Ù„¶Ë¡&’º;8¶rÂt×I¯õº@‡¬ õÌAZ3ur²Å©ãx?¹øI¯Ksàñö4ç™PÍÎ$abà<‚¢ ­ªÕ²43Ì\¨#@µJ¨<3âáÏñéCú_aì‡a<IBªi}„]òá'ºeS‰£Ôì8°_3ušœ¼ü—7ßô‰ÉUÉ¼²‚…­0¬gäDEIyn:½‡0€ã÷ß0ıÜûsçàyG2ÒhI¶ò‡äÃIìé×¦IOË§.†¥wğ›¬®:dÎçm— )ÁN0…!@Û<@/€,'2ƒšÆF£âà³`…ÀÄeêb3ü<r‚_N~µ|ót„”4aÍÈVé¼ø¨ÌoÆÿx#,„ç©
+i§ƒöMTòWAö<Ì“öàœ[#;ë¢šªS§qI=/MaÙºT‘au›ŒÔ­”MšüZ˜×"´ÑàÈ—ûäQ[D	‹gG¼o_‘h”ùiÔ—/»Q^^÷‚#phˆ°Ø,›èDÌr-xcˆj­”ĞiÈNÑ[¸§y#C@ÚÛD+ æñ‚L r´FvÎkË@2Ô×Ò¤êT½fz4z@íU¹"3 ÑÂC:PkĞh@“ùº@#Gç1ƒ‚•ÒÅŠß„Í¬.£kiÍœ!ÑÑó D„ ‘o¢#š!;yP^­‘ıµ82©KôkXÅåFŸÆ—N¶=÷½]>•è#è3÷4İ&š óy,3èÁöUêØ#àN¨øÚ FÓwawY‘«
+àİr|aK{¨çm¹F°S°5P¡·ÅJÜ„.ÃTowzÍdAqe*dP`jÕ3óˆBJ‡ˆRëh­6Y¶%‹»?¯s)=-ĞIË[Ÿ7®‡uæcÒ ;şğ'vêàÂıöÛ -Óån2û’™2˜yÀ6ŞòÁ¸:x-óÒ—Á€Sí7q­ÀËœÈËñ2‰ˆ£H*ØsÿĞˆÑÆbİnÃè<¢à¬_qçYKš TßZ(E(SùCô‡Úc­ç] _9±³óğ¬½Do©Ë ²Â†¤õ
+›—ï-	 Ê‰Ì¸K·	l'N“œLë×™´åÁnZJì
+•¸‰HÖH‰]N$…•<²ó`„!YC•<²L|ˆ(àÙ×Ì£3%HvÏ´ )R¹ÿæ¸îXA7/ÔÛ(p''òrÜ™$H¿™ŸÍn:f`*«~­·Ú‹¬Zs¥4a8f	H´Qšš¨D •›ÒÚ…5²ÿ_¶
+‘TÃƒe9á‰5Æ4/á;' ('òZÔ%¿ıñ‘t_0	?¨›{áÌB©¶H\5ÕÙC\ÉEá¢pl¡…Vy%[¨õÏ¯š9	Ï8>šŒ¶HuÓ~™4^øQ†=l—ØæÕs¯ÒäDŸ4“ÕÉ5ßÆcÖ9Ö€‡Ì¾P‘›ˆá™u ®¸
+`É‹wRí¼R$`x©v^éf—Ùş«-âø F¨šì_¢À¤À›ÿC	|É‰Ì~ÏÃù²òše»”Š8…JÜÄ–@R§N§ËË"¡ˆ´TÄi ,ÁHEœJ»lQy2ìüf&ŸO·áº÷û’@_âI¸•]s+•›k°±Lª œ71 ùàtkT	ÇÅó2ÏÀª6¹PË¹P±*·+.'CµŠ-Í†¢²¡&j QH‡ª]íuæC‘„|¨nÊ/c&
+ÇÀMĞ‡ã‚c&
+çÀó2eÛwÁäh9Ãn¬'›ïk¾/˜Ì
+©P±ú6¡%:!ªÕf1[¼5Ñ‹Ä– $Dµy=…âÈœõVd(RåÔ^Æ	*á´·q¬¢æ<A%œ÷Î½&  "‰(¥
+Üöû4¥%¤Tê³)¨ŒÄ”š˜‚ÊJP©ÔÉ5œßşº¹ªyØÒÖ ‘®å„'ál¶±Íà$œÎÎİê8é)åOzêpÛ¥’)™Åà¢¶\­ÛÅuÛğ´«îá<G¥íû&š‘…ÜqmÁ/´÷¼ÒÊĞô‡OãÔhÏÒeùPuÚÄ¡{MkJ“~ ³s¶i;ºaÖtï›å!'—öHU“Kø´ Û$JeCû„Ñˆ’{[Æ(ğä*< 7{ÚıÅ„©¢VÕ~æ~H­*§‘ë.â-ØxÔÙg.Œ,R›s8 £CûÈÂ4”¬›z-‘%I'²>%Y^:%Ql„qH:'Qk“ò8$”h¢)‘tV¢½Ÿ^æ°’tZ¢w˜Æw!Úöå;dZGÜÉ
+½Jîl‰0L‹á‡ÕÅJßÆ¦OÄ¨x_iƒbÎp½#úßW7ÑŒÈ/üÂº½_^Š3Ü©	„ £¢Ê)/qF87¡£ëÎPÖc:GôœÉ½FÎ4Hü¥f~Ì¦zˆŞiWn¥m`bºN©F­ÑŠÁÄt¢  )4RŒÄ%®ë„3€Ö­şJ°Ä´·Ğ&@$«m%!,1,èÏPĞc:<XÊ
+½F,­)aH¶—Zê›a#w¤¦zµV)æÓFbDÃš‘ÀÃôŠ^í=õBäaºR¯:äaZ%äq|píÉÃôJÈ“z¥ä©¨ÿJ^Á´[:ÔóAc¹¶1‰i¿0üX®Ö^åLb–I–?³¶fD&12 Ø°JúkaR\îçYGILS„IÇóg¨A3]$e…^)’ª·ˆ¤~Ü$©ÔLÛÀÄ´a©ÒjÅ`bZ3ŒÀÔB3˜˜>#05÷ä‰éø0€©Š˜„cÚ(Px†"5Ó6a SVèu‚i¾½-™:
+eêbµo×A¡/S×Z¡4LW…¡LİD3hØ
+]™º½g^4L³†¡L]7éÒ0ÍÒGg(S3İÒd…^'iÖÔ<€ûµ­†rclä³ÖAÆ8ôÕ¶)ç³Ò¢v^º?L¡ÌDgÎá­¢ÓAº›k¶}˜†	}ıêÛÓ‡é˜0Ğ'+ô:é³¦·%2}†ƒ^ÅêŞÆ/I¯Õ~1_˜ÖÃÿÂ¡‰f$À0]Ù•÷´Jú5&{ñó…OÑ3]%Œò@J66«“pîÑ»K
 endstream
 endobj
 14099 0 obj
@@ -45303,12 +45304,12 @@ F§ëMkŠIˆ¹‘RŸB|êê&Ø¥n‚à¤‹¸º(¸H¹rëTÅ³üË9ğ`ùÕ¨a”&åÊº»ãî:Ùl
 endstream
 endobj
 14101 0 obj
-<</Title(GammaLoop)/Creator(Typst 0.15.1)/ModDate(D:20261208095512Z)/CreationDate(D:20261208095512Z)>>
+<</Title(GammaLoop)/Creator(Typst 0.15.1)/ModDate(D:20261208162700Z)/CreationDate(D:20261208162700Z)>>
 endobj
 14102 0 obj
 <</Length 1085/Type/Metadata/Subtype/XML>>
 stream
-<?xpacket begin="ï»¿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="xmp-writer"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"  xmlns:xmp="http://ns.adobe.com/xap/1.0/"  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"  xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/"  xmlns:pdf="http://ns.adobe.com/pdf/1.3/" ><dc:title><rdf:Alt><rdf:li xml:lang="x-default">GammaLoop</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>Typst 0.15.1</xmp:CreatorTool><dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language><xmp:ModifyDate>2026-12-08T09:55:12+00:00</xmp:ModifyDate><xmp:CreateDate>2026-12-08T09:55:12+00:00</xmp:CreateDate><xmpTPg:NPages>158</xmpTPg:NPages><dc:format>application/pdf</dc:format><xmpMM:InstanceID>kCXKsSheynNFKitZRrpTLA==</xmpMM:InstanceID><xmpMM:DocumentID>kCXKsSheynNFKitZRrpTLA==</xmpMM:DocumentID><xmpMM:RenditionClass>proof</xmpMM:RenditionClass><pdf:PDFVersion>1.7</pdf:PDFVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>
+<?xpacket begin="ï»¿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="xmp-writer"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"  xmlns:xmp="http://ns.adobe.com/xap/1.0/"  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"  xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/"  xmlns:pdf="http://ns.adobe.com/pdf/1.3/" ><dc:title><rdf:Alt><rdf:li xml:lang="x-default">GammaLoop</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>Typst 0.15.1</xmp:CreatorTool><dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language><xmp:ModifyDate>2026-12-08T16:27:00+00:00</xmp:ModifyDate><xmp:CreateDate>2026-12-08T16:27:00+00:00</xmp:CreateDate><xmpTPg:NPages>158</xmpTPg:NPages><dc:format>application/pdf</dc:format><xmpMM:InstanceID>LcIUY4H/JGH/FY62B0JWjA==</xmpMM:InstanceID><xmpMM:DocumentID>LcIUY4H/JGH/FY62B0JWjA==</xmpMM:DocumentID><xmpMM:RenditionClass>proof</xmpMM:RenditionClass><pdf:PDFVersion>1.7</pdf:PDFVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>
 endstream
 endobj
 14103 0 obj
@@ -59415,13 +59416,13 @@ xref
 0002136181 00000 n
 0002139011 00000 n
 0002141427 00000 n
-0002144523 00000 n
-0002144932 00000 n
-0002145277 00000 n
-0002145399 00000 n
-0002146564 00000 n
+0002144511 00000 n
+0002144920 00000 n
+0002145265 00000 n
+0002145387 00000 n
+0002146552 00000 n
 trailer
-<</Size 14104/Root 14103 0 R/Info 14101 0 R/ID[(kCXKsSheynNFKitZRrpTLA==)(kCXKsSheynNFKitZRrpTLA==)]>>
+<</Size 14104/Root 14103 0 R/Info 14101 0 R/ID[(LcIUY4H/JGH/FY62B0JWjA==)(LcIUY4H/JGH/FY62B0JWjA==)]>>
 startxref
-2146886
+2146874
 %%EOF

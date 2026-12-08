@@ -23106,7 +23106,7 @@
     "summary": "library crate · version 0.1.0",
     "href": "products/feynkit/latest/reference/rust/feynkit_ufo/",
     "kind": "FeynKit · rust-api",
-    "text": "feynkit-model/native"
+    "text": "native"
   },
   {
     "title": "feynkit-ufo · UfoLoader",

@@ -4,8 +4,8 @@
   "title": "GammaLoop",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "5a7776f6d1c2be8e28784576bb0d73cd1fb20d5e",
-  "git_timestamp": 1796723712,
+  "git_commit": "726266e6d6cf8f1f6a721d5f56dd6cd44865d5e2",
+  "git_timestamp": 1796747220,
   "route": "/products/gammaloop/latest/",
   "components": [
     {
@@ -192,7 +192,7 @@
       "module": null,
       "version": "0.1.0",
       "features": [
-        "feynkit-model/native"
+        "native"
       ]
     },
     {
