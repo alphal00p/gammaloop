@@ -1,6 +1,8 @@
 use crate::graph::GroupId;
 use crate::integrands::evaluation::EvaluationMetaData;
-use crate::integrands::process::{GraphTerm, SamplingMomentumSampleContext};
+use crate::integrands::process::{
+    GraphTerm, ResolvedDiscreteSelection, SamplingMomentumSampleContext,
+};
 use crate::momentum::sample::MomentumSample;
 use crate::momentum::{Rotation, ThreeMomentum};
 use crate::processes::CutGroupId;
@@ -501,7 +503,11 @@ pub(crate) fn parameterize<T: FloatLike, I: ProcessIntegrandImpl>(
     // Validate the warmed catalogue before decoding the existing discrete axes.
     // Complete triangular maps prepare cut/LU data internally. Production calls
     // this once at fixed precision and retains every completed row.
-    let (group_id, orientation_id, channel_id) = resolve_discrete_selection_for_sampling(
+    let ResolvedDiscreteSelection {
+        group_id,
+        orientation_id,
+        channel_id,
+    } = resolve_discrete_selection_for_sampling(
         &settings.sampling,
         &discrete_indices,
         integrand.get_group_structure().len(),

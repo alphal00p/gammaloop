@@ -1514,7 +1514,12 @@ preferences; they protect behavior that has been easy to regress.
   - histogram-level `sample_count`;
   - per-bin raw stats `entry_count`, `sum_weights`, `sum_weights_squared`,
     `mitigated_fill_count`;
+  - mergeable centered means and second/co-moments as the authoritative
+    uncertainty state, with omitted zero draws accounted for lazily;
   - underflow and overflow as full bins with the same raw-stat structure.
+  Preserve raw sums for reporting, but never reconstruct variance by subtracting
+  nearly equal raw moments. Recorded integral moments retain their own first
+  moments rather than reconstructing them with a different bin summation order.
 - Histogram snapshots are intentionally raw-stat snapshots, not presentation-only
   views. They must remain mergeable and reconstructible back into live histogram
   state. Rust-side helpers already exist for `merge(...)`, `merge_in_place(...)`,

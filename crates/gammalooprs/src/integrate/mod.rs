@@ -22,11 +22,13 @@ use linnet::half_edge::involution::{EdgeVec, Orientation};
 use rayon::ThreadPoolBuilder;
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::json;
 use spenso::algebra::algebraic_traits::IsZero;
 use symbolica::domains::float::Constructible;
 use symbolica::numerical_integration::{
     DiscreteGrid, Grid, MonteCarloRng, Sample, StatisticsAccumulator,
 };
+use thiserror::Error;
 
 use crate::Integrand;
 use crate::graph::GroupId;
@@ -38,7 +40,7 @@ use crate::integrands::process::{GraphTerm, ProcessIntegrand};
 use crate::model::{Model, SerializableInputParamCard};
 use crate::observables::{
     EventGroupList, ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBundleDefinition,
-    ObservableFileFormat,
+    ObservableError, ObservableFileFormat,
 };
 use crate::settings::IntegratorSettings;
 use crate::settings::RuntimeSettings;
@@ -70,7 +72,7 @@ use status_update::{
 };
 use std::fs;
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, ErrorKind, Write};
 use std::iter;
 use std::path::Path;
 use std::path::PathBuf;
@@ -183,8 +185,8 @@ pub struct IntegrationWorkspaceManifest {
 }
 
 impl IntegrationWorkspaceManifest {
-    /// Version 5 combines selected-group fingerprints and centered observable
-    /// statistics. Both independently published version-4 layouts require restart.
+    /// Version 5 combines selected-group fingerprints, centered observable statistics,
+    /// and iteration-selected observable checkpoints. Both version-4 layouts require restart.
     pub const CURRENT_VERSION: u32 = 5;
 
     /// A missing descriptor requests physics. Resume never silently changes that
@@ -2147,8 +2149,8 @@ impl CoreIterationState {
                     }
                     batch_evaluation_time += evaluation_start.elapsed();
                     total_sample_evaluations += raw_batch.samples.len();
-                    batch_stats.merge_in_place(&raw_batch.statistics);
-                    self.slot_stats[slot_index].merge_in_place(&raw_batch.statistics);
+                    batch_stats.merge_in_place(&raw_batch.statistics)?;
+                    self.slot_stats[slot_index].merge_in_place(&raw_batch.statistics)?;
                     slot_results.push(raw_batch.samples);
                 }
 
@@ -2274,8 +2276,8 @@ impl CoreIterationState {
                     }
                     batch_evaluation_time += evaluation_start.elapsed();
                     total_sample_evaluations += raw_batch.samples.len();
-                    batch_stats.merge_in_place(&raw_batch.statistics);
-                    self.slot_stats[slot_index].merge_in_place(&raw_batch.statistics);
+                    batch_stats.merge_in_place(&raw_batch.statistics)?;
+                    self.slot_stats[slot_index].merge_in_place(&raw_batch.statistics)?;
 
                     for (sample, result) in samples.iter().zip(raw_batch.samples.iter()) {
                         self.slot_integrands[slot_index].process_evaluation_result(result)?;
@@ -2341,7 +2343,7 @@ impl CoreIterationState {
 
         self.remaining_points -= processed_points;
         self.completed_points += processed_points;
-        self.stats.merge_in_place(&batch_stats);
+        self.stats.merge_in_place(&batch_stats)?;
         self.stats.add_integrator_overhead(
             chunk_start.elapsed().saturating_sub(batch_evaluation_time),
             total_sample_evaluations,
@@ -2369,7 +2371,7 @@ impl CoreIterationState {
             for (slot_index, sample, metadata) in &self.failed_samples {
                 serde_json::to_writer(
                     &mut file,
-                    &serde_json::json!({
+                    &json!({
                         "schema_version": 1,
                         "iteration": iteration,
                         "slot": slots[*slot_index],
@@ -2434,11 +2436,11 @@ fn apply_iteration_core_states(
     cur_points: usize,
     elapsed_seconds: f64,
     core_states: &[CoreIterationState],
-) {
+) -> Result<()> {
     let n_slots = integration_state.slot_metas.len();
 
     for core_state in core_states {
-        integration_state.stats.merge_in_place(&core_state.stats);
+        integration_state.stats.merge_in_place(&core_state.stats)?;
         for (integral, core_integral) in integration_state
             .all_integrals
             .iter_mut()
@@ -2451,7 +2453,7 @@ fn apply_iteration_core_states(
             .iter_mut()
             .zip(core_state.slot_stats.iter())
         {
-            slot_stats.merge_in_place(core_slot_stats);
+            slot_stats.merge_in_place(core_slot_stats)?;
         }
     }
 
@@ -2612,6 +2614,7 @@ fn apply_iteration_core_states(
     integration_state.elapsed_seconds = elapsed_seconds;
     integration_state.n_cores = cores;
     integration_state.num_points += cur_points;
+    Ok(())
 }
 
 fn build_preview_integration_state(
@@ -2621,7 +2624,7 @@ fn build_preview_integration_state(
     completed_points: usize,
     elapsed_seconds: f64,
     core_states: &[CoreIterationState],
-) -> IntegrationState {
+) -> Result<IntegrationState> {
     let mut preview = integration_state.clone();
     apply_iteration_core_states(
         &mut preview,
@@ -2630,8 +2633,8 @@ fn build_preview_integration_state(
         completed_points,
         elapsed_seconds,
         core_states,
-    );
-    preview
+    )?;
+    Ok(preview)
 }
 
 fn write_interrupted_numerical_stability_outputs(
@@ -2654,7 +2657,7 @@ fn write_interrupted_numerical_stability_outputs(
         completed_points,
         elapsed_seconds,
         core_states,
-    );
+    )?;
     write_numerical_stability_outputs(
         workspace,
         &preview_state,
@@ -3046,7 +3049,7 @@ where
                         completed_points,
                         elapsed_seconds_offset + t_start.elapsed().as_secs_f64(),
                         &worker_states,
-                    );
+                    )?;
                     status_emitter(build_status_update(StatusUpdateBuildRequest {
                         kind: IntegrationStatusKind::Live,
                         integration_state: &preview_state,
@@ -3139,7 +3142,7 @@ where
             completed_points,
             elapsed_seconds_offset + t_start.elapsed().as_secs_f64(),
             &worker_states,
-        );
+        )?;
 
         // merge runtime state per slot into the owner core
         let mut remaining_cores = worker_states.into_iter();
@@ -3163,12 +3166,12 @@ where
         // the latest user-facing snapshots.
         for slot in &mut slots {
             slot.integrand
-                .update_runtime_results(integration_state.iter);
+                .update_runtime_results(integration_state.iter)?;
         }
 
         if let Some(ref workspace_path) = workspace {
             for (slot_index, slot) in slots.iter().enumerate() {
-                let Some(bundle) = slot.integrand.observable_accumulator_view() else {
+                let Some(bundle) = slot.integrand.observable_accumulator_view()? else {
                     continue;
                 };
                 write_observable_resume_state(
@@ -3176,10 +3179,19 @@ where
                     workspace_path.as_path(),
                     &integration_state.slot_metas[slot_index],
                     integration_state.iter,
-                    output_control,
                 )?;
             }
             write_integration_state_to_workspace(workspace_path, &integration_state)?;
+            for (slot, slot_meta) in slots.iter().zip(&integration_state.slot_metas) {
+                if slot.integrand.has_observables() {
+                    publish_observable_resume_state(
+                        workspace_path,
+                        slot_meta,
+                        integration_state.iter,
+                        output_control,
+                    )?;
+                }
+            }
             write_integration_result_snapshots(
                 workspace_path,
                 &integration_state,
@@ -3201,7 +3213,7 @@ where
             if formats.is_empty() {
                 continue;
             }
-            let Some(bundle) = slot.integrand.observable_accumulator_view() else {
+            let Some(bundle) = slot.integrand.observable_accumulator_view()? else {
                 continue;
             };
             emitted_latest_observable_paths[slot_index] = write_observable_outputs(
@@ -3468,6 +3480,24 @@ pub fn latest_observable_resume_state_path(workspace: &Path, slot_meta: &SlotMet
     workspace_observable_state_dir(workspace, slot_meta).join("latest.json")
 }
 
+/// Resolve the observable checkpoint selected by the committed integration iteration.
+/// Unpublished later iterations never replace this file.
+///
+/// ```
+/// use gammalooprs::integrate::{SlotMeta, observable_resume_state_path};
+/// use std::path::Path;
+/// let slot = SlotMeta { process_name: "process".into(), integrand_name: "LO".into() };
+/// let path = observable_resume_state_path(Path::new("run"), &slot, 2);
+/// assert_eq!(path.file_name().unwrap(), "checkpoint_0002.json");
+/// ```
+pub fn observable_resume_state_path(
+    workspace: &Path,
+    slot_meta: &SlotMeta,
+    iter: usize,
+) -> PathBuf {
+    workspace_observable_state_dir(workspace, slot_meta).join(format!("checkpoint_{iter:04}.json"))
+}
+
 fn archived_observable_resume_state_path(
     workspace: &Path,
     slot_meta: &SlotMeta,
@@ -3600,13 +3630,31 @@ fn write_observable_resume_state(
     workspace: &Path,
     slot_meta: &SlotMeta,
     iter: usize,
+) -> Result<()> {
+    let checkpoint = observable_resume_state_path(workspace, slot_meta, iter);
+    write_atomic_json(&checkpoint, &bundle.snapshot_view())
+}
+
+fn publish_observable_resume_state(
+    workspace: &Path,
+    slot_meta: &SlotMeta,
+    iter: usize,
     output_control: WorkspaceSnapshotControl,
 ) -> Result<()> {
+    let checkpoint = observable_resume_state_path(workspace, slot_meta, iter);
     let latest_path = latest_observable_resume_state_path(workspace, slot_meta);
-    write_atomic_json(&latest_path, &bundle.snapshot_view())?;
+    copy_atomic_file(&checkpoint, &latest_path)?;
     if output_control.write_iteration_archives {
         let archived_path = archived_observable_resume_state_path(workspace, slot_meta, iter);
-        copy_atomic_file(&latest_path, &archived_path)?;
+        copy_atomic_file(&checkpoint, &archived_path)?;
+    }
+    if let Some(previous) = iter.checked_sub(1) {
+        let previous_checkpoint = observable_resume_state_path(workspace, slot_meta, previous);
+        match fs::remove_file(previous_checkpoint) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(())
 }
@@ -3620,7 +3668,7 @@ fn write_observable_outputs(
     output_control: WorkspaceSnapshotControl,
 ) -> Result<Vec<PathBuf>> {
     let slot_workspace = slot_workspace_path(workspace, slot_meta);
-    let resume_state = latest_observable_resume_state_path(workspace, slot_meta);
+    let resume_state = observable_resume_state_path(workspace, slot_meta, iter);
     let mut emitted_paths = Vec::new();
     for &format in formats {
         if format == ObservableFileFormat::None {
@@ -3893,14 +3941,15 @@ fn evaluate_sample_list(
         integrand.merge_runtime_results(worker_integrand)?;
     }
 
-    let (evaluation_results, meta_data_statistics) = evaluation_results_per_core.into_iter().fold(
-        (Vec::new(), StatisticsCounter::new_empty()),
-        |(mut all_results, mut stats), (results, worker_stats, _)| {
-            all_results.extend(results);
-            stats.merge_in_place(&worker_stats);
-            (all_results, stats)
-        },
-    );
+    let (evaluation_results, meta_data_statistics) =
+        evaluation_results_per_core.into_iter().try_fold(
+            (Vec::new(), StatisticsCounter::new_empty()),
+            |(mut all_results, mut stats), (results, worker_stats, _)| {
+                all_results.extend(results);
+                stats.merge_in_place(&worker_stats)?;
+                Ok::<_, Report>((all_results, stats))
+            },
+        )?;
 
     Ok((evaluation_results, meta_data_statistics))
 }
@@ -4020,7 +4069,61 @@ pub struct MasterNode {
     current_iter: usize,
 }
 
+#[derive(Debug, Error)]
+pub(crate) enum BatchProcessingError {
+    #[error("initialize the master observable bundle before receiving deltas")]
+    MissingObservableReceiver,
+    #[error(transparent)]
+    Observables(#[from] ObservableError),
+    #[error("batch grid update failed: {0}")]
+    Grid(String),
+    #[error("batch sample and result lengths differ")]
+    SampleCountMismatch,
+    #[error(
+        "batch sample has an incompatible grid shape, invalid index, or nonfinite coordinates or weight"
+    )]
+    InvalidSample,
+    #[error("integrated phase Both is not supported")]
+    UnsupportedPhase,
+}
+
 impl MasterNode {
+    fn training_sample_matches_grid(grid: &Grid<F<f64>>, sample: &Sample<F<f64>>) -> bool {
+        if !sample.get_weight().0.is_finite() {
+            return false;
+        }
+        match (grid, sample) {
+            (Grid::Continuous(grid), Sample::Continuous(_, coordinates)) => {
+                coordinates.len() == grid.continuous_dimensions.len()
+                    && coordinates
+                        .iter()
+                        .all(|coordinate| coordinate.0.is_finite())
+            }
+            (Grid::Uniform(dimensions, grid), Sample::Uniform(_, indices, coordinates)) => {
+                indices.len() == dimensions.len()
+                    && indices
+                        .iter()
+                        .zip(dimensions)
+                        .all(|(index, count)| index < count)
+                    && coordinates.len() == grid.continuous_dimensions.len()
+                    && coordinates
+                        .iter()
+                        .all(|coordinate| coordinate.0.is_finite())
+            }
+            (Grid::Discrete(grid), Sample::Discrete(_, index, child)) => {
+                let Some(bin) = grid.bins.get(*index) else {
+                    return false;
+                };
+                match (&bin.sub_grid, child) {
+                    (Some(grid), Some(sample)) => Self::training_sample_matches_grid(grid, sample),
+                    (None, None) => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn new(
         grid: Grid<F<f64>>,
         integrator_settings: IntegratorSettings,
@@ -4036,32 +4139,6 @@ impl MasterNode {
             event_groups: EventGroupList::default(),
             current_iter: 0,
         }
-    }
-
-    /// Update the grid with the data from another grid.
-    fn update_grid_with_grid(&mut self, other_grid: &Grid<F<f64>>) -> Result<(), String> {
-        self.grid.merge(other_grid)
-    }
-
-    /// Update the grid with the data from a set of samples.
-    fn update_grid_with_samples(
-        &mut self,
-        samples_points: &[Sample<F<f64>>],
-        results: &[Complex<F<f64>>],
-    ) -> Result<(), String> {
-        let integrated_phase = self.integrator_settings.integrated_phase;
-
-        for (sample_point, result) in samples_points.iter().zip(results.iter()) {
-            match integrated_phase {
-                IntegratedPhase::Real => self.grid.add_training_sample(sample_point, result.re)?,
-                IntegratedPhase::Imag => self.grid.add_training_sample(sample_point, result.im)?,
-                IntegratedPhase::Both => {
-                    unimplemented!("integrated phase both not yet implemented")
-                }
-            }
-        }
-
-        Ok(())
     }
 
     /// Update the accumulators with the data from another set of accumulators.
@@ -4090,11 +4167,6 @@ impl MasterNode {
             self.master_accumulator_im
                 .add_sample(result.im * sample_point.get_weight(), Some(sample_point));
         }
-    }
-
-    /// Update the metadata statistics with the data from another set of metadata statistics.
-    fn update_metadata_statistics(&mut self, statistics: StatisticsCounter) {
-        self.statistics.merge_in_place(&statistics);
     }
 
     /// Finish the current iteration. This should be called after all jobs have been processed.
@@ -4174,47 +4246,63 @@ impl MasterNode {
     }
 
     /// Process the output of a batch job.
-    pub(crate) fn process_batch_output(&mut self, output: BatchResult) -> Result<(), String> {
-        let mut observable_accumulators = self.observable_accumulators.take();
-        let result = (|| {
-            let observable_merge = if let EventOutput::Histogram { delta } = &output.event_data {
-                Some(
-                    observable_accumulators
-                        .as_mut()
-                        .ok_or_else(|| {
-                            "initialize the master observable bundle before receiving deltas"
-                                .to_string()
-                        })?
-                        .prepare_merge_delta(delta)
-                        .map_err(|error| error.to_string())?,
-                )
-            } else {
-                None
-            };
-            self.update_metadata_statistics(output.statistics);
-
-            match output.integrand_data {
-                BatchIntegrateOutput::Default(results, samples) => {
-                    self.update_accumuators_with_samples(&samples, &results);
-                    self.update_grid_with_samples(&samples, &results)?;
+    pub(crate) fn process_batch_output(
+        &mut self,
+        output: BatchResult,
+    ) -> Result<(), BatchProcessingError> {
+        let mut grid = self.grid.clone();
+        match &output.integrand_data {
+            BatchIntegrateOutput::Default(results, samples) => {
+                if samples.len() != results.len() {
+                    return Err(BatchProcessingError::SampleCountMismatch);
                 }
-                BatchIntegrateOutput::Accumulator(accumulators, grid) => {
-                    let (real_accumulator, imag_accumulator) = *accumulators;
-                    self.update_accumulators_with_accumulators(real_accumulator, imag_accumulator);
-                    self.update_grid_with_grid(&grid)?;
+                for (sample, result) in samples.iter().zip(results) {
+                    if !Self::training_sample_matches_grid(&grid, sample) {
+                        return Err(BatchProcessingError::InvalidSample);
+                    }
+                    let value = match self.integrator_settings.integrated_phase {
+                        IntegratedPhase::Real => result.re,
+                        IntegratedPhase::Imag => result.im,
+                        IntegratedPhase::Both => {
+                            return Err(BatchProcessingError::UnsupportedPhase);
+                        }
+                    };
+                    grid.add_training_sample(sample, value)
+                        .map_err(BatchProcessingError::Grid)?;
                 }
             }
-
-            if let Some(merge) = observable_merge {
-                merge.commit();
+            BatchIntegrateOutput::Accumulator(_, incoming) => {
+                grid.merge(incoming).map_err(BatchProcessingError::Grid)?;
             }
-            if let EventOutput::EventList { mut event_groups } = output.event_data {
-                self.event_groups.append(&mut event_groups);
+        }
+        let observable_merge = if let EventOutput::Histogram { delta } = &output.event_data {
+            Some(
+                self.observable_accumulators
+                    .as_mut()
+                    .ok_or(BatchProcessingError::MissingObservableReceiver)?
+                    .prepare_merge_delta(delta)?,
+            )
+        } else {
+            None
+        };
+        self.statistics.merge_in_place(&output.statistics)?;
+        if let Some(merge) = observable_merge {
+            merge.commit();
+        }
+        match output.integrand_data {
+            BatchIntegrateOutput::Default(results, samples) => {
+                self.update_accumuators_with_samples(&samples, &results);
             }
-            Ok(())
-        })();
-        self.observable_accumulators = observable_accumulators;
-        result
+            BatchIntegrateOutput::Accumulator(accumulators, _) => {
+                let (real, imaginary) = *accumulators;
+                self.update_accumulators_with_accumulators(real, imaginary);
+            }
+        }
+        self.grid = grid;
+        if let EventOutput::EventList { mut event_groups } = output.event_data {
+            self.event_groups.append(&mut event_groups);
+        }
+        Ok(())
     }
 
     /// Display the current status of the integration. Usually called after each iteration.
@@ -4451,9 +4539,9 @@ mod tests {
     use crate::integrands::TestProbeIntegrand;
     use crate::observables::ObservableSnapshotBundle;
     use colored::control;
+    use feynkit_observables::EventProcessingSettings;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use feynkit_observables::EventProcessingSettings;
     use std::env;
     use std::fs;
     use std::process;
@@ -4495,7 +4583,8 @@ mod tests {
         let archives = WorkspaceSnapshotControl {
             write_iteration_archives: true,
         };
-        write_observable_resume_state(&bundle, &workspace, &slot_meta, 1, archives).unwrap();
+        write_observable_resume_state(&bundle, &workspace, &slot_meta, 1).unwrap();
+        publish_observable_resume_state(&workspace, &slot_meta, 1, archives).unwrap();
         let emitted = write_observable_outputs(
             &bundle,
             &[ObservableFileFormat::Json, ObservableFileFormat::Hwu],
@@ -4548,8 +4637,8 @@ mod tests {
             .unwrap()
             .fill_continuous_sample(&[(0.25, -4.0)])
             .unwrap();
-        write_observable_resume_state(
-            &bundle,
+        write_observable_resume_state(&bundle, &workspace, &slot_meta, 2).unwrap();
+        publish_observable_resume_state(
             &workspace,
             &slot_meta,
             2,
@@ -4619,8 +4708,52 @@ mod tests {
     }
 
     #[test]
+    fn master_batch_sample_validation_checks_nested_shapes_and_finite_coordinates() {
+        let continuous = Grid::Continuous(ContinuousGrid::new(1, 8, 10, None, false).unwrap());
+        let valid = Sample::Continuous(F(1.0), vec![F(0.25)]);
+        assert!(MasterNode::training_sample_matches_grid(
+            &continuous,
+            &valid
+        ));
+        for invalid in [
+            Sample::Continuous(F(1.0), vec![F(f64::NAN)]),
+            Sample::Continuous(F(f64::INFINITY), vec![F(0.25)]),
+            Sample::Continuous(F(1.0), vec![]),
+            Sample::Discrete(F(1.0), 0, None),
+        ] {
+            assert!(!MasterNode::training_sample_matches_grid(
+                &continuous,
+                &invalid
+            ));
+        }
+        let discrete =
+            Grid::Discrete(DiscreteGrid::new(vec![Some(continuous)], F(10.0), false).unwrap());
+        assert!(MasterNode::training_sample_matches_grid(
+            &discrete,
+            &Sample::Discrete(F(1.0), 0, Some(Box::new(valid)))
+        ));
+        for invalid in [
+            Sample::Discrete(F(1.0), 0, None),
+            Sample::Discrete(F(1.0), 1, None),
+        ] {
+            assert!(!MasterNode::training_sample_matches_grid(
+                &discrete, &invalid
+            ));
+        }
+        let uniform = Grid::Uniform(vec![2], ContinuousGrid::new(1, 8, 10, None, false).unwrap());
+        assert!(MasterNode::training_sample_matches_grid(
+            &uniform,
+            &Sample::Uniform(F(1.0), vec![1], vec![F(0.25)])
+        ));
+        assert!(!MasterNode::training_sample_matches_grid(
+            &uniform,
+            &Sample::Uniform(F(1.0), vec![2], vec![F(0.25)])
+        ));
+    }
+
+    #[test]
     fn master_observable_merge_preflights_and_restores_receiver_on_grid_failure() {
-        let settings: EventProcessingSettings = serde_json::from_value(serde_json::json!({
+        let settings: EventProcessingSettings = serde_json::from_value(json!({
             "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
             "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 1.0, "n_bins": 4}}
         }))
@@ -4633,10 +4766,14 @@ mod tests {
         let mut master = MasterNode::new(grid, IntegratorSettings::default(), Some(&definition));
         let incompatible_grid =
             Grid::Continuous(ContinuousGrid::new(2, 8, 10, None, false).unwrap());
+        let mut incoming_statistics = StatisticsCounter::new_empty();
+        incoming_statistics.num_evals = 3;
+        let mut real = StatisticsAccumulator::new();
+        real.add_sample(F(2.0), None);
         let failure = BatchResult {
-            statistics: StatisticsCounter::new_empty(),
+            statistics: incoming_statistics,
             integrand_data: BatchIntegrateOutput::Accumulator(
-                Box::new((StatisticsAccumulator::new(), StatisticsAccumulator::new())),
+                Box::new((real, StatisticsAccumulator::new())),
                 Box::new(incompatible_grid),
             ),
             event_data: EventOutput::Histogram {
@@ -4648,7 +4785,64 @@ mod tests {
             .as_ref()
             .unwrap()
             .snapshot_bundle();
+        let numerical_before = bincode::encode_to_vec(
+            (
+                &master.grid,
+                &master.master_accumulator_re,
+                &master.master_accumulator_im,
+                &master.statistics,
+            ),
+            bincode::config::standard(),
+        )
+        .unwrap();
         assert!(master.process_batch_output(failure).is_err());
+        assert_eq!(
+            bincode::encode_to_vec(
+                (
+                    &master.grid,
+                    &master.master_accumulator_re,
+                    &master.master_accumulator_im,
+                    &master.statistics
+                ),
+                bincode::config::standard(),
+            )
+            .unwrap(),
+            numerical_before
+        );
+        assert!(master.event_groups.is_empty());
+        let mut incoming_statistics = StatisticsCounter::new_empty();
+        incoming_statistics.num_evals = 3;
+        let failure_after_valid_sample = BatchResult {
+            statistics: incoming_statistics,
+            integrand_data: BatchIntegrateOutput::Default(
+                vec![Complex::new(F(2.0), F(1.0)); 2],
+                vec![
+                    Sample::Continuous(F(1.0), vec![F(0.25)]),
+                    Sample::Discrete(F(1.0), 0, None),
+                ],
+            ),
+            event_data: EventOutput::Histogram {
+                delta: delta.clone(),
+            },
+        };
+        assert!(
+            master
+                .process_batch_output(failure_after_valid_sample)
+                .is_err()
+        );
+        assert_eq!(
+            bincode::encode_to_vec(
+                (
+                    &master.grid,
+                    &master.master_accumulator_re,
+                    &master.master_accumulator_im,
+                    &master.statistics
+                ),
+                bincode::config::standard(),
+            )
+            .unwrap(),
+            numerical_before
+        );
         assert_eq!(
             master
                 .observable_accumulators
@@ -4657,6 +4851,49 @@ mod tests {
                 .snapshot_bundle(),
             before
         );
+        master.statistics.num_evals = usize::MAX;
+        let before_overflow = bincode::encode_to_vec(
+            (
+                &master.grid,
+                &master.master_accumulator_re,
+                &master.master_accumulator_im,
+                &master.statistics,
+            ),
+            bincode::config::standard(),
+        )
+        .unwrap();
+        let mut incoming_statistics = StatisticsCounter::new_empty();
+        incoming_statistics.num_evals = 1;
+        let overflow = BatchResult {
+            statistics: incoming_statistics,
+            integrand_data: BatchIntegrateOutput::Default(Vec::new(), Vec::new()),
+            event_data: EventOutput::Histogram {
+                delta: delta.clone(),
+            },
+        };
+        assert!(master.process_batch_output(overflow).is_err());
+        assert_eq!(
+            bincode::encode_to_vec(
+                (
+                    &master.grid,
+                    &master.master_accumulator_re,
+                    &master.master_accumulator_im,
+                    &master.statistics
+                ),
+                bincode::config::standard(),
+            )
+            .unwrap(),
+            before_overflow
+        );
+        assert_eq!(
+            master
+                .observable_accumulators
+                .as_ref()
+                .unwrap()
+                .snapshot_bundle(),
+            before
+        );
+        master.statistics.num_evals = 0;
         let success = BatchResult {
             statistics: StatisticsCounter::new_empty(),
             integrand_data: BatchIntegrateOutput::Default(Vec::new(), Vec::new()),
@@ -4675,8 +4912,81 @@ mod tests {
         );
     }
 
+    #[test]
+    fn interrupted_observable_publication_preserves_committed_iteration() {
+        let workspace = env::temp_dir().join(format!(
+            "gammaloop-observable-commit-{}-{}",
+            process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut state = make_integration_state();
+        state.iter = 1;
+        let settings: EventProcessingSettings = serde_json::from_value(json!({
+            "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+            "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 1.0, "n_bins": 4}}
+        }))
+        .unwrap();
+        let mut worker = ObservableBundleDefinition::new(&settings).unwrap().worker();
+        worker.accumulate_sample::<f64>(&[], &1.0).unwrap();
+        let first = worker.accumulator_view().unwrap();
+        for slot in &state.slot_metas {
+            write_observable_resume_state(&first, &workspace, slot, 1).unwrap();
+        }
+        write_integration_state_to_workspace(&workspace, &state).unwrap();
+        let committed_bytes = fs::read(workspace_state_path(&workspace)).unwrap();
+        let first_bytes = fs::read(observable_resume_state_path(
+            &workspace,
+            &state.slot_metas[0],
+            1,
+        ))
+        .unwrap();
+        drop(first);
+        worker.accumulate_sample::<f64>(&[], &1.0).unwrap();
+        let next = worker.accumulator_view().unwrap();
+        write_observable_resume_state(&next, &workspace, &state.slot_metas[0], 2).unwrap();
+        let blocker = observable_resume_state_path(&workspace, &state.slot_metas[1], 2);
+        fs::create_dir(&blocker).unwrap();
+        assert!(write_observable_resume_state(&next, &workspace, &state.slot_metas[1], 2).is_err());
+        assert_eq!(
+            fs::read(workspace_state_path(&workspace)).unwrap(),
+            committed_bytes
+        );
+        let (restored, _): (IntegrationState, _) =
+            bincode::decode_from_slice(&committed_bytes, bincode::config::standard()).unwrap();
+        for slot in &restored.slot_metas {
+            assert_eq!(
+                fs::read(observable_resume_state_path(
+                    &workspace,
+                    slot,
+                    restored.iter
+                ))
+                .unwrap(),
+                first_bytes
+            );
+        }
+        fs::remove_dir(&blocker).unwrap();
+        write_observable_resume_state(&next, &workspace, &state.slot_metas[1], 2).unwrap();
+        state.iter = 2;
+        write_integration_state_to_workspace(&workspace, &state).unwrap();
+        for slot in &state.slot_metas {
+            publish_observable_resume_state(
+                &workspace,
+                slot,
+                2,
+                WorkspaceSnapshotControl::default(),
+            )
+            .unwrap();
+            assert!(observable_resume_state_path(&workspace, slot, 2).exists());
+            assert!(!observable_resume_state_path(&workspace, slot, 1).exists());
+        }
+        fs::remove_dir_all(workspace).unwrap();
+    }
+
     fn integration_workspace_manifest(version: Option<u32>) -> IntegrationWorkspaceManifest {
-        let mut manifest = serde_json::json!({
+        let mut manifest = json!({
             "slots": [],
             "targets": [],
             "effective_model_parameters": [],
@@ -4977,7 +5287,7 @@ mod tests {
                 total_time: fixture.total_time,
             },
         );
-        StatisticsCounter::from_evaluation_results(&[evaluation])
+        StatisticsCounter::from_evaluation_results(&[evaluation]).unwrap()
     }
 
     fn make_integration_state() -> IntegrationState {
@@ -6505,7 +6815,8 @@ mod tests {
             core_state.completed_points,
             1.5,
             &[core_state],
-        );
+        )
+        .unwrap();
 
         assert_eq!(state.all_integrals[0].absolute_re.processed_samples, 0);
         assert_eq!(state.all_integrals[0].absolute_im.processed_samples, 0);
@@ -6533,7 +6844,8 @@ mod tests {
             core_state.completed_points,
             1.5,
             &[core_state],
-        );
+        )
+        .unwrap();
         let view_options = IntegrationStatusViewOptions {
             show_statistics: true,
             show_max_weight_details: false,

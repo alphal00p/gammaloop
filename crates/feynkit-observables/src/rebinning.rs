@@ -1,9 +1,10 @@
 //! Strict uncertainty queries and information-preserving histogram coarsening.
 
-use crate::correlations::Moment;
+use crate::correlations::CenteredMoment;
 use crate::{
-    HistogramBinSnapshot, HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticalStatus,
-    IndependentEstimate, ObservableError, Result, UncertaintyStatus,
+    CanonicalBinIndex, DisplayBinIndex, HistogramBinSnapshot, HistogramSnapshot,
+    HistogramSnapshotKind, HistogramStatisticalStatus, IndependentEstimate, ObservableError,
+    Result, UncertaintyStatus,
 };
 use std::ops::Range;
 
@@ -12,10 +13,11 @@ impl HistogramSnapshot {
     /// and smoothing provenance. Availability does not establish convergence.
     ///
     /// ```
-    /// use feynkit_observables::{HistogramAccumulatorState, ObservablePhase, ObservableValueTransform, UncertaintyStatus};
-    /// let mut histogram = HistogramAccumulatorState::continuous(
-    ///     "x".into(), "AL".into(), ObservablePhase::Real,
-    ///     ObservableValueTransform::Identity, 0.0, 2.0, false, false, 2);
+    /// use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState, UncertaintyStatus};
+    /// let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+    ///     title: "x".into(), x_max: 2.0, n_bins: 2,
+    ///     ..ContinuousHistogramConfig::default()
+    /// })?;
     /// histogram.fill_continuous_sample(&[(0.5, 1.0)])?;
     /// histogram.fill_continuous_sample(&[])?;
     /// let snapshot = histogram.snapshot();
@@ -42,7 +44,11 @@ impl HistogramSnapshot {
         }
     }
 
-    fn bin_with_moment_index(&self, index: usize) -> Result<(&HistogramBinSnapshot, usize)> {
+    fn bin_with_moment_index(
+        &self,
+        display_index: DisplayBinIndex,
+    ) -> Result<(&HistogramBinSnapshot, CanonicalBinIndex)> {
+        let index = display_index.index();
         if let Some(bin) = self.bins.get(index) {
             let canonical = if self.kind == HistogramSnapshotKind::Discrete {
                 bin.bin_id
@@ -56,13 +62,13 @@ impl HistogramSnapshot {
             } else {
                 index
             };
-            return Ok((bin, canonical));
+            return Ok((bin, CanonicalBinIndex::new(canonical)));
         }
         if index == self.bins.len() {
-            return Ok((&self.underflow_bin, index));
+            return Ok((&self.underflow_bin, CanonicalBinIndex::new(index)));
         }
         if index == self.bins.len() + 1 {
-            return Ok((&self.overflow_bin, index));
+            return Ok((&self.overflow_bin, CanonicalBinIndex::new(index)));
         }
         Err(ObservableError::InvalidDefinition(
             "bin index outside histogram".into(),
@@ -71,12 +77,16 @@ impl HistogramSnapshot {
 
     /// Variance of a bin's estimated mean. Indices follow snapshot display order;
     /// indices B and B+1 denote underflow and overflow. See [`Self::statistical_status`].
+    /// This convenience interface accepts `usize`; internal identity conversion
+    /// distinguishes [`DisplayBinIndex`] from [`CanonicalBinIndex`].
     ///
     /// # Errors
     /// Fails for invalid indices, fewer than two samples, or invalid moments.
     pub fn variance(&self, index: usize) -> Result<f64> {
-        let (bin, _) = self.bin_with_moment_index(index)?;
-        Moment::variance(bin.sum_weights, bin.sum_weights_squared, self.sample_count)
+        let (bin, _) = self.bin_with_moment_index(DisplayBinIndex::new(index))?;
+        bin.centered
+            .validate_raw(bin.sum_weights, bin.sum_weights_squared, self.sample_count)?;
+        bin.centered.variance(self.sample_count)
     }
 
     /// Covariance of two estimated means, using the indexing of [`Self::variance`].
@@ -90,26 +100,25 @@ impl HistogramSnapshot {
         if left == right {
             return self.variance(left);
         }
-        let (left_bin, left_index) = self.bin_with_moment_index(left)?;
-        let (right_bin, right_index) = self.bin_with_moment_index(right)?;
+        let (left_bin, left_index) = self.bin_with_moment_index(DisplayBinIndex::new(left))?;
+        let (right_bin, right_index) = self.bin_with_moment_index(DisplayBinIndex::new(right))?;
         if self.sample_count < 2 {
             return Err(ObservableError::InsufficientSamples {
                 samples: self.sample_count,
             });
         }
-        let product = self
+        let centered = self
             .correlations
-            .inferred_cross_product(
-                left_index,
-                right_index,
-                left_bin.sum_weights_squared,
-                right_bin.sum_weights_squared,
+            .inferred_cross_centered(
+                left_index.index(),
+                right_index.index(),
+                left_bin.centered,
+                right_bin.centered,
+                self.sample_count,
             )
-            .ok_or(ObservableError::MissingCovariance { left, right })?;
+            .ok_or(ObservableError::MissingCovariance { left, right })??;
         let count = self.sample_count as f64;
-        let covariance = ((product - (left_bin.sum_weights / count) * right_bin.sum_weights)
-            / count)
-            / (count - 1.0);
+        let covariance = (centered / count) / (count - 1.0);
         if !covariance.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
@@ -118,6 +127,8 @@ impl HistogramSnapshot {
 
     /// Mean and standard error for a range of in-range bins in display order.
     /// The complete in-range integral is recorded even with covariance disabled.
+    /// Discrete ranges can use recorded dyadic sums when the selected categories
+    /// form a canonical range, independently of their display ordering.
     /// See [`Self::statistical_status`] for usage.
     ///
     /// # Errors
@@ -128,39 +139,74 @@ impl HistogramSnapshot {
                 "invalid integral bin range".into(),
             ));
         }
-        let sum = self.bins[range.clone()]
-            .iter()
-            .map(|bin| bin.sum_weights)
-            .sum();
-        let square = if range.start == 0 && range.end == self.bins.len() {
-            self.correlations.in_range_total.total()
-        } else if self.kind == HistogramSnapshotKind::Continuous {
-            let diagonals = self
-                .bins
-                .iter()
-                .map(|bin| bin.sum_weights_squared)
-                .collect::<Vec<_>>();
-            self.correlations
-                .range_square(range, &diagonals, &self.rebinning_descriptor())?
+        if range.len() == 1 {
+            return self.estimate(self.bins[range.start].centered);
+        }
+        if range.start == 0 && range.end == self.bins.len() {
+            return self.estimate(self.correlations.in_range_total.centered);
+        }
+        let mut indices = range
+            .clone()
+            .map(|index| {
+                self.bin_with_moment_index(DisplayBinIndex::new(index))
+                    .map(|(_, canonical)| canonical.index())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        indices.sort_unstable();
+        let canonical_range = indices[0]..indices[indices.len() - 1] + 1;
+        let mean = self.bins[range.clone()].iter().try_fold(0.0, |sum, bin| {
+            Ok::<_, ObservableError>(sum + bin.centered.padded(self.sample_count)?.mean_left())
+        })?;
+        let centered = if canonical_range.len() == indices.len() {
+            if let Some(aggregate) =
+                self.correlations.aggregates.iter().find(|node| {
+                    node.start == canonical_range.start && node.end == canonical_range.end
+                })
+            {
+                return self.estimate(aggregate.moment.centered);
+            }
+            let mut diagonals = vec![CenteredMoment::default(); self.bins.len()];
+            for index in 0..self.bins.len() {
+                let (bin, canonical) = self.bin_with_moment_index(DisplayBinIndex::new(index))?;
+                diagonals[canonical.index()] = bin.centered;
+            }
+            self.correlations.range_centered(
+                canonical_range,
+                &diagonals,
+                &self.rebinning_descriptor(),
+                self.sample_count,
+            )?
         } else {
-            let mut square = self.bins[range.clone()]
-                .iter()
-                .map(|bin| bin.sum_weights_squared)
-                .sum::<f64>();
+            let mut centered = self.bins[range.clone()].iter().try_fold(0.0, |sum, bin| {
+                Ok::<_, ObservableError>(sum + bin.centered.padded(self.sample_count)?.co_moment())
+            })?;
             for left in range.clone() {
                 for right in left + 1..range.end {
-                    let (_, left_index) = self.bin_with_moment_index(left)?;
-                    let (_, right_index) = self.bin_with_moment_index(right)?;
-                    square += 2.0
+                    let (left_bin, left_index) =
+                        self.bin_with_moment_index(DisplayBinIndex::new(left))?;
+                    let (right_bin, right_index) =
+                        self.bin_with_moment_index(DisplayBinIndex::new(right))?;
+                    centered += 2.0
                         * self
                             .correlations
-                            .cross_product(left_index, right_index)
-                            .ok_or(ObservableError::MissingCovariance { left, right })?;
+                            .inferred_cross_centered(
+                                left_index.index(),
+                                right_index.index(),
+                                left_bin.centered,
+                                right_bin.centered,
+                                self.sample_count,
+                            )
+                            .ok_or(ObservableError::MissingCovariance { left, right })??;
                 }
             }
-            square
+            centered
         };
-        self.estimate(sum, square)
+        self.estimate(CenteredMoment::from_parts(
+            self.sample_count,
+            mean,
+            mean,
+            centered,
+        )?)
     }
 
     /// Integral including both flow bins, recorded in every covariance mode.
@@ -169,17 +215,15 @@ impl HistogramSnapshot {
     /// # Errors
     /// Fails for invalid moments. Insufficient samples produce absent estimates.
     pub fn integral_including_flows(&self) -> Result<IndependentEstimate> {
-        let sum = self.bins.iter().map(|bin| bin.sum_weights).sum::<f64>()
-            + self.underflow_bin.sum_weights
-            + self.overflow_bin.sum_weights;
-        self.estimate(sum, self.correlations.including_flows_total.total())
+        self.estimate(self.correlations.including_flows_total.centered)
     }
 
-    fn estimate(&self, sum: f64, square: f64) -> Result<IndependentEstimate> {
+    fn estimate(&self, moment: CenteredMoment) -> Result<IndependentEstimate> {
+        let moment = moment.padded(self.sample_count)?;
         Ok(IndependentEstimate {
-            mean: (self.sample_count > 0).then(|| sum / self.sample_count as f64),
+            mean: (self.sample_count > 0).then(|| moment.mean_left()),
             error: if self.sample_count > 1 {
-                Some(Moment::variance(sum, square, self.sample_count)?.sqrt())
+                Some(moment.variance(self.sample_count)?.sqrt())
             } else {
                 None
             },
@@ -216,34 +260,86 @@ impl HistogramSnapshot {
     /// # Errors
     /// Rejects discrete histograms, invalid boundaries and unavailable cross moments.
     pub fn rebin_at(&self, boundaries: &[usize]) -> Result<Self> {
+        self.validate()?;
         let coverage = self.rebinning_descriptor();
         coverage.check_boundaries(boundaries)?;
         if boundaries.len() == self.bins.len() + 1 {
             return Ok(self.clone());
         }
-        let diagonals = self
+        let centered_diagonals = self
             .bins
             .iter()
-            .map(|bin| bin.sum_weights_squared)
-            .collect::<Vec<_>>();
+            .chain([&self.underflow_bin, &self.overflow_bin])
+            .map(|bin| bin.centered.padded(self.sample_count))
+            .collect::<Result<Vec<_>>>()?;
         let bins = boundaries
             .windows(2)
             .map(|ends| {
                 let chunk = &self.bins[ends[0]..ends[1]];
-                let square =
-                    self.correlations
-                        .range_square(ends[0]..ends[1], &diagonals, &coverage)?;
                 let mut bin = chunk[0].clone();
                 bin.x_max = chunk.last().and_then(|bin| bin.x_max);
                 for other in &chunk[1..] {
-                    bin.merge_in_place(other);
+                    bin.entry_count = bin
+                        .entry_count
+                        .checked_add(other.entry_count)
+                        .ok_or(ObservableError::InvalidCount)?;
+                    bin.mitigated_fill_count = bin
+                        .mitigated_fill_count
+                        .checked_add(other.mitigated_fill_count)
+                        .ok_or(ObservableError::InvalidCount)?;
                 }
-                bin.sum_weights_squared = square;
+                bin.centered = if ends[0] == 0 && ends[1] == self.bins.len() {
+                    self.correlations
+                        .in_range_total
+                        .centered
+                        .padded(self.sample_count)?
+                } else if let Some(aggregate) = self
+                    .correlations
+                    .aggregates
+                    .iter()
+                    .find(|node| node.start == ends[0] && node.end == ends[1])
+                {
+                    aggregate.moment.centered.padded(self.sample_count)?
+                } else {
+                    let mean = centered_diagonals[ends[0]..ends[1]]
+                        .iter()
+                        .map(|moment| moment.mean_left())
+                        .sum();
+                    let centered = self.correlations.range_centered(
+                        ends[0]..ends[1],
+                        &centered_diagonals,
+                        &coverage,
+                        self.sample_count,
+                    )?;
+                    CenteredMoment::from_parts(self.sample_count, mean, mean, centered)?
+                };
+                bin.sum_weights = bin.centered.mean_left() * self.sample_count as f64;
+                bin.sum_weights_squared =
+                    bin.centered.co_moment() + bin.sum_weights * bin.centered.mean_left();
+                bin.centered.validate_raw(
+                    bin.sum_weights,
+                    bin.sum_weights_squared,
+                    self.sample_count,
+                )?;
                 Ok(bin)
             })
             .collect::<Result<Vec<_>>>()?;
+        let rebinned_means = bins
+            .iter()
+            .chain([&self.underflow_bin, &self.overflow_bin])
+            .map(|bin| {
+                bin.centered
+                    .padded(self.sample_count)
+                    .map(|moment| moment.mean_left())
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
-            correlations: self.correlations.rebin(boundaries, &diagonals),
+            correlations: self.correlations.rebin(
+                boundaries,
+                &centered_diagonals,
+                &rebinned_means,
+                self.sample_count,
+            )?,
             kind: self.kind,
             title: self.title.clone(),
             type_description: self.type_description.clone(),

@@ -57,6 +57,18 @@ events = [
     ),
 ]
 assert quantity.evaluate(events[0])[0].value == 0.75
+for incoming, outgoing, incoming_pdgs, outgoing_pdgs in [
+    ([feynkit.FourMomentum(5, 3, 4, 0)], [], [], []),
+    ([], [feynkit.FourMomentum(5, 3, 4, 0)], [], []),
+    ([], [], [1], []),
+    ([], [], [], [1]),
+]:
+    try:
+        feynkit.ObservableEvent(incoming, outgoing, incoming_pdgs, outgoing_pdgs)
+    except feynkit.ObservableError as error:
+        assert error.__cause__ is not None
+    else:
+        raise AssertionError("mismatched momentum and PDG lengths accepted")
 observable_settings = json.dumps(
     {
         "quantities": {"px": quantity_definition},

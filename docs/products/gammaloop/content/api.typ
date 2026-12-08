@@ -54,7 +54,7 @@ let description = reader.describe_integrand(&DescribeRequest {
     ..Default::default()
 })?;
 let revision = &description.saved_revision;
-for branch in &description.domain.branches {
+for branch in description.domain.branches() {
     println!("{:?}: {} coordinates", branch.local_group, branch.continuous_dimensions);
 }
 ```
@@ -133,13 +133,22 @@ Managed saves take an exclusive state lock and leave a pending marker until all
 payloads, generation summaries, model files, run history and configuration files
 have been written. Publication uses an atomic metadata replacement; readers use
 shared leases. Interrupted saves fail closed rather than serving old metadata for
-new payloads. A successful artifact-only compilation invalidates the sidecar until
+new payloads. Artifact-only compilation, including a failed compilation attempt, invalidates the sidecar until
 the next explicit save. Metadata reads never repair, upgrade or write to a state;
 read-only sessions keep their existing restrictions. Old states without a sidecar
 report `Missing`; explicitly load and save them to create one.
-Copy `state_metadata.lock` along with the state: missing lease files also report
-`Missing`, and readers never recreate them. Managed payload symlinks are rejected;
-root-directory aliases and explicitly referenced external libraries are supported.
+Metadata schema 2 accompanies centered observable protocol 2. Older metadata sidecars
+report `UnsupportedSchema`; regenerate them by explicitly loading and saving a compatible
+state. The full saved-generation payload still follows main's separate version-27 policy.
+On Unix, a directory lease also protects copied read-only states without
+`state_metadata.lock`; readers do not recreate the file. Existing lockfiles remain
+part of cooperative synchronization. Platforms without directory-lock support require
+the lockfile and report an explicit lease error when it is absent. Managed payload,
+control-file and mutation-ancestry symlinks are rejected before writing or pruning.
+Read-side root-directory aliases and explicitly referenced external libraries remain supported.
+Graph selection and copy replacement change in-memory state first; obsolete saved artifacts
+are removed only by explicit save. Manifests and metadata are atomically replaced so a
+failed manifest write cannot corrupt the previous manifest and block retry.
 
 `reader.ensure_current()` cheaply detects managed revision changes. Use
 `State::load_at_revision(path, expected_revision, selection)` to guard the transition

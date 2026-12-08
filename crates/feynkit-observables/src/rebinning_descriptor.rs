@@ -128,14 +128,18 @@ impl RebinningDescriptor {
     /// # Errors
     /// Rejects unsupported histogram kinds, invalid ranges, and missing moments.
     pub fn check_range(&self, range: Range<usize>) -> Result<()> {
+        if self.kind != HistogramSnapshotKind::Continuous {
+            return Err(ObservableError::InvalidDefinition(
+                "rebinning requires a nonempty continuous histogram".into(),
+            ));
+        }
+        self.check_statistical_range(range)
+    }
+
+    pub(crate) fn check_statistical_range(&self, range: Range<usize>) -> Result<()> {
         if !self.storage_valid {
             return Err(ObservableError::IncompatibleState(
                 "inconsistent covariance storage layout".into(),
-            ));
-        }
-        if !self.is_supported() {
-            return Err(ObservableError::InvalidDefinition(
-                "rebinning requires a nonempty continuous histogram".into(),
             ));
         }
         if range.start >= range.end || range.end > self.bin_count {
@@ -197,11 +201,11 @@ impl HistogramSnapshot {
     /// previous rebinnings. Existing bin coordinates supply the physical edges.
     ///
     /// ```
-    /// use feynkit_observables::{HistogramAccumulatorState, ObservablePhase, ObservableValueTransform};
-    /// let histogram = HistogramAccumulatorState::continuous(
-    ///     "x".into(), "AL".into(), ObservablePhase::Real,
-    ///     ObservableValueTransform::Identity, 0.0, 8.0, false, false, 8,
-    /// ).snapshot();
+    /// use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState};
+    /// let histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+    ///     title: "x".into(), x_max: 8.0, n_bins: 8,
+    ///     ..ContinuousHistogramConfig::default()
+    /// })?.snapshot();
     /// let options = histogram.rebinning_descriptor();
     /// assert_eq!(options.uniform_factors().collect::<Vec<_>>(), [1, 8]);
     /// options.check_boundaries(&[0, 8])?;

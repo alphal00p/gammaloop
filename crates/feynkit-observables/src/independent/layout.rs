@@ -1,5 +1,5 @@
 use super::accumulator::IndependentEstimateAccumulator;
-use crate::correlations::Moment;
+use crate::correlations::CenteredMoment;
 use crate::{
     HistogramEstimator, HistogramSnapshot, HistogramSnapshotKind, ObservableError, ObservablePhase,
     ObservableSnapshotBundle, ObservableValueTransform, Result,
@@ -194,6 +194,7 @@ impl EstimateHistogramLayout {
         snapshot: &HistogramSnapshot,
         semantic_id: Option<[u8; 32]>,
     ) -> Result<NormalizedHistogram> {
+        snapshot.validate()?;
         let mut order = (0..snapshot.bins.len()).collect::<Vec<_>>();
         if self.kind == HistogramSnapshotKind::Discrete {
             order.sort_by_key(|&index| snapshot.bins[index].bin_id);
@@ -223,20 +224,22 @@ impl EstimateHistogramLayout {
             .map(|&index| &snapshot.bins[index])
             .chain([&snapshot.underflow_bin, &snapshot.overflow_bin])
             .map(|bin| {
-                (snapshot.sample_count > 0).then(|| bin.sum_weights / snapshot.sample_count as f64)
+                bin.centered
+                    .padded(snapshot.sample_count)
+                    .map(|moment| (snapshot.sample_count > 0).then(|| moment.mean_left()))
             })
-            .collect();
+            .collect::<Result<_>>()?;
         order.extend([snapshot.bins.len(), snapshot.bins.len() + 1]);
         let diagonals = order[..snapshot.bins.len()]
             .iter()
-            .map(|&index| snapshot.bins[index].sum_weights_squared)
-            .collect::<Vec<_>>();
+            .map(|&index| snapshot.bins[index].centered.padded(snapshot.sample_count))
+            .collect::<Result<Vec<_>>>()?;
         let coverage = snapshot.rebinning_descriptor();
-        let aggregate_squares = snapshot
+        let aggregate_moments = snapshot
             .correlations
             .aggregates
             .iter()
-            .map(|node| ((node.start, node.end), node.moment.total()))
+            .map(|node| ((node.start, node.end), node.moment.centered))
             .collect::<BTreeMap<_, _>>();
         let statistics = self
             .statistics
@@ -250,31 +253,38 @@ impl EstimateHistogramLayout {
                         snapshot.covariance(order[*left], order[*right]).map(Some)
                     }
                     EstimateStatistic::RangeVariance { start, end } => {
-                        let sum = order[*start..*end]
-                            .iter()
-                            .map(|&index| snapshot.bins[index].sum_weights)
-                            .sum();
-                        let square = if *start == 0 && *end == self.bins.len() {
-                            Ok(snapshot.correlations.in_range_total.total())
-                        } else if let Some(square) = aggregate_squares.get(&(*start, *end)) {
-                            Ok(*square)
+                        let moment = if *start == 0 && *end == self.bins.len() {
+                            Ok(snapshot.correlations.in_range_total.centered)
+                        } else if let Some(moment) = aggregate_moments.get(&(*start, *end)) {
+                            Ok(*moment)
                         } else {
                             snapshot
                                 .correlations
-                                .range_square(*start..*end, &diagonals, &coverage)
+                                .range_centered(
+                                    *start..*end,
+                                    &diagonals,
+                                    &coverage,
+                                    snapshot.sample_count,
+                                )
+                                .and_then(|centered| {
+                                    CenteredMoment::from_parts(
+                                        snapshot.sample_count,
+                                        0.0,
+                                        0.0,
+                                        centered,
+                                    )
+                                })
                         };
-                        square
-                            .and_then(|square| Moment::variance(sum, square, snapshot.sample_count))
+                        moment
+                            .and_then(|moment| moment.variance(snapshot.sample_count))
                             .map(Some)
                     }
-                    EstimateStatistic::IncludingFlowsVariance => Moment::variance(
-                        snapshot.bins.iter().map(|bin| bin.sum_weights).sum::<f64>()
-                            + snapshot.underflow_bin.sum_weights
-                            + snapshot.overflow_bin.sum_weights,
-                        snapshot.correlations.including_flows_total.total(),
-                        snapshot.sample_count,
-                    )
-                    .map(Some),
+                    EstimateStatistic::IncludingFlowsVariance => snapshot
+                        .correlations
+                        .including_flows_total
+                        .centered
+                        .variance(snapshot.sample_count)
+                        .map(Some),
                 };
                 match result {
                     Err(
@@ -401,7 +411,7 @@ impl IndependentEstimateLayout {
         IndependentEstimateAccumulator::new(self)
     }
 
-    /// Normalize each child's raw moments by its own draw count, then apply a
+    /// Normalize each child's centered sampling moments by its own draw count, then apply a
     /// signed coefficient to means and its square to estimate covariances.
     /// A zero coefficient produces exact numerical zeros, without inventing draws
     /// or marking a missing histogram as present. See [`IndependentEstimateAccumulator`].

@@ -3,10 +3,86 @@
 use crate::{
     DiscreteBinDomainSettings, DiscreteBinLabelsSettings, DiscreteBinOrdering,
     DiscreteHistogramSettings, DiscreteRangeSelectorSettings, HistogramBinSnapshot,
-    HistogramProcessInfo, ObservableError, QuantitiesSettings, QuantitySettings, Result,
-    SelectorDefinitionSettings, SelectorSettings, SelectorsSettings,
+    HistogramProcessInfo, ObservableBinAccumulator, ObservableError, QuantitiesSettings,
+    QuantitySettings, Result, SelectorDefinitionSettings, SelectorSettings, SelectorsSettings,
 };
+use std::alloc::Layout;
 use std::cmp::Ordering;
+
+pub(crate) fn validate_bin_count(count: usize) -> Result<()> {
+    if count == 0
+        || count.checked_add(2).is_none()
+        || count.checked_next_power_of_two().is_none()
+        || Layout::array::<ObservableBinAccumulator>(count).is_err()
+        || Layout::array::<Option<String>>(count).is_err()
+    {
+        return Err(ObservableError::InvalidDefinition(
+            "histogram bin count exceeds the supported allocation size or is zero".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn discrete_bin_count(minimum: isize, maximum: isize) -> Result<usize> {
+    let count = maximum
+        .checked_sub(minimum)
+        .and_then(|distance| usize::try_from(distance).ok())
+        .and_then(|distance| distance.checked_add(1))
+        .ok_or_else(|| ObservableError::InvalidDefinition("invalid discrete bin range".into()))?;
+    validate_bin_count(count)?;
+    Ok(count)
+}
+
+pub(crate) fn discrete_max_bin_id(minimum: isize, count: usize) -> Result<isize> {
+    count
+        .checked_sub(1)
+        .and_then(|offset| isize::try_from(offset).ok())
+        .and_then(|offset| minimum.checked_add(offset))
+        .ok_or_else(|| ObservableError::InvalidDefinition("invalid discrete bin range".into()))
+}
+
+/// Position in a snapshot's displayed bin order, which may be value-sorted.
+/// Bounds are checked by the histogram receiving the index.
+///
+/// ```
+/// use feynkit_observables::{CanonicalBinIndex, DisplayBinIndex};
+/// let display = DisplayBinIndex::new(2);
+/// let canonical = CanonicalBinIndex::new(0);
+/// assert_eq!(display.index(), 2);
+/// assert_eq!(canonical.index(), 0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DisplayBinIndex(usize);
+
+impl DisplayBinIndex {
+    /// Label a display position; see the type-level example.
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// Return the display position; see the type-level example.
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// Position in ascending canonical bin order, independent of display sorting.
+/// Bounds are checked by the histogram receiving the index.
+/// See [`DisplayBinIndex`] for an example distinguishing both index domains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CanonicalBinIndex(usize);
+
+impl CanonicalBinIndex {
+    /// Label a canonical position; see [`DisplayBinIndex`] for an example.
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// Return the canonical position; see [`DisplayBinIndex`] for an example.
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
 
 pub(crate) fn resolve_discrete_histogram_layout(
     quantities: &QuantitiesSettings,
@@ -108,13 +184,20 @@ pub(crate) fn resolve_discrete_histogram_layout(
             observable_name, min_bin_id, max_bin_id
         )));
     }
-    let n_bins = max_bin_id.saturating_sub(min_bin_id) as usize + 1;
+    let n_bins = discrete_bin_count(min_bin_id, max_bin_id)?;
     let bin_labels = match histogram.labels.as_ref() {
         None => {
             if matches!(quantity_settings, QuantitySettings::Integral {}) && n_bins == 1 {
                 vec![Some("total integral".to_string())]
             } else {
-                vec![None; n_bins]
+                let mut labels = Vec::new();
+                labels.try_reserve_exact(n_bins).map_err(|error| {
+                    ObservableError::InvalidDefinition(format!(
+                        "cannot allocate discrete labels: {error}"
+                    ))
+                })?;
+                labels.resize(n_bins, None);
+                labels
             }
         }
         Some(DiscreteBinLabelsSettings::Custom { labels }) => {
@@ -128,9 +211,16 @@ pub(crate) fn resolve_discrete_histogram_layout(
             }
             labels.iter().cloned().map(Some).collect()
         }
-        Some(DiscreteBinLabelsSettings::BinId) => (0..n_bins)
-            .map(|offset| Some(format!("#{}", min_bin_id + offset as isize)))
-            .collect(),
+        Some(DiscreteBinLabelsSettings::BinId) => {
+            let mut labels = Vec::new();
+            labels.try_reserve_exact(n_bins).map_err(|error| {
+                ObservableError::InvalidDefinition(format!(
+                    "cannot allocate discrete labels: {error}"
+                ))
+            })?;
+            labels.extend((min_bin_id..=max_bin_id).map(|bin_id| Some(format!("#{bin_id}"))));
+            labels
+        }
         Some(DiscreteBinLabelsSettings::GraphName) => {
             if !matches!(quantity_settings, QuantitySettings::GraphId {}) {
                 return Err(ObservableError::InvalidDefinition(format!(
@@ -381,13 +471,29 @@ pub(crate) enum HistogramBinPosition {
     InRange(usize),
 }
 
+pub(crate) fn continuous_bin_edge(minimum: f64, maximum: f64, index: usize, count: usize) -> f64 {
+    if index == 0 {
+        minimum
+    } else if index == count {
+        maximum
+    } else {
+        (maximum - minimum) * (index as f64 / count as f64) + minimum
+    }
+}
+
 pub(crate) fn histogram_bin_position(
     value: f64,
     x_min: f64,
     x_max: f64,
     num_bins: usize,
 ) -> Option<HistogramBinPosition> {
-    if num_bins == 0 || x_max <= x_min || !value.is_finite() {
+    if num_bins == 0
+        || x_max <= x_min
+        || !x_min.is_finite()
+        || !x_max.is_finite()
+        || !(x_max - x_min).is_finite()
+        || !value.is_finite()
+    {
         return None;
     }
 
@@ -399,11 +505,7 @@ pub(crate) fn histogram_bin_position(
     }
 
     let index = ((value - x_min) / (x_max - x_min) * num_bins as f64) as usize;
-    if index < num_bins {
-        Some(HistogramBinPosition::InRange(index))
-    } else {
-        Some(HistogramBinPosition::Overflow)
-    }
+    Some(HistogramBinPosition::InRange(index.min(num_bins - 1)))
 }
 
 pub(crate) fn histogram_bin_position_discrete(
@@ -411,13 +513,15 @@ pub(crate) fn histogram_bin_position_discrete(
     min_bin_id: isize,
     num_bins: usize,
 ) -> HistogramBinPosition {
-    let max_bin_id = min_bin_id + num_bins as isize - 1;
     if value < min_bin_id {
         HistogramBinPosition::Underflow
-    } else if value > max_bin_id {
-        HistogramBinPosition::Overflow
     } else {
-        HistogramBinPosition::InRange((value - min_bin_id) as usize)
+        let index = value.abs_diff(min_bin_id);
+        if index < num_bins {
+            HistogramBinPosition::InRange(index)
+        } else {
+            HistogramBinPosition::Overflow
+        }
     }
 }
 
@@ -447,4 +551,78 @@ pub(crate) fn sort_discrete_snapshot_bins(
             base
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continuous_predecessor_of_upper_edge_stays_in_range() {
+        assert_eq!(
+            histogram_bin_position(f64::from_bits(1.0_f64.to_bits() - 1), -1.0, 1.0, 2),
+            Some(HistogramBinPosition::InRange(1))
+        );
+        assert_eq!(
+            histogram_bin_position(1.0, -1.0, 1.0, 2),
+            Some(HistogramBinPosition::Overflow)
+        );
+    }
+
+    #[test]
+    fn continuous_edges_preserve_endpoints_without_overflow() {
+        assert_eq!(continuous_bin_edge(-1e308, 0.0, 0, 3), -1e308);
+        assert_eq!(continuous_bin_edge(-1e308, 0.0, 3, 3), 0.0);
+        assert!(continuous_bin_edge(-1e308, 0.0, 2, 3).is_finite());
+    }
+
+    #[test]
+    fn discrete_extreme_ids_do_not_overflow() {
+        for minimum in [isize::MIN, isize::MAX] {
+            assert_eq!(discrete_bin_count(minimum, minimum).unwrap(), 1);
+            assert_eq!(discrete_max_bin_id(minimum, 1).unwrap(), minimum);
+            assert_eq!(
+                histogram_bin_position_discrete(minimum, minimum, 1),
+                HistogramBinPosition::InRange(0)
+            );
+        }
+        assert_eq!(
+            histogram_bin_position_discrete(isize::MAX, isize::MIN, 1),
+            HistogramBinPosition::Overflow
+        );
+        assert_eq!(
+            histogram_bin_position_discrete(isize::MIN, isize::MAX, 1),
+            HistogramBinPosition::Underflow
+        );
+        assert!(discrete_max_bin_id(isize::MAX, 2).is_err());
+        assert!(discrete_max_bin_id(0, 0).is_err());
+    }
+
+    #[test]
+    fn unsupported_counts_and_ranges_fail_before_allocation() {
+        for count in [0, usize::MAX, isize::MAX as usize] {
+            assert!(validate_bin_count(count).is_err());
+        }
+        for (minimum, maximum) in [(1, 0), (isize::MIN, isize::MAX), (0, isize::MAX)] {
+            let histogram = DiscreteHistogramSettings {
+                domain: DiscreteBinDomainSettings::ExplicitRange {
+                    min: minimum,
+                    max: maximum,
+                },
+                ..DiscreteHistogramSettings::default()
+            };
+            assert!(
+                resolve_discrete_histogram_layout(
+                    &QuantitiesSettings::new(),
+                    &QuantitySettings::Integral {},
+                    "extreme",
+                    &histogram,
+                    &[],
+                    &SelectorsSettings::new(),
+                    None,
+                )
+                .is_err()
+            );
+        }
+    }
 }

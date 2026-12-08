@@ -48,15 +48,16 @@ impl HistogramAccumulatorState {
     /// See [`Self::fill_discrete_sample`] for the discrete counterpart.
     ///
     /// # Errors
-    /// Returns an error for a discrete histogram.
+    /// Rejects a discrete histogram, legacy mitigation, invalid moments, or counter overflow.
     ///
     /// # Examples
     /// ```
-    /// use feynkit_observables::{HistogramAccumulatorState, ObservablePhase, ObservableValueTransform};
-    /// let mut histogram = HistogramAccumulatorState::continuous(
-    ///     "x".into(), "AL".into(), ObservablePhase::Real,
-    ///     ObservableValueTransform::Identity, 0.0, 1.0, false, false, 1,
-    /// );
+    /// use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState, ObservablePhase, ObservableValueTransform};
+    /// let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+    ///     title: "x".into(), type_description: "AL".into(), phase: ObservablePhase::Real,
+    ///     value_transform: ObservableValueTransform::Identity, x_min: 0.0, x_max: 1.0,
+    ///     log_x_axis: false, log_y_axis: false, n_bins: 1,
+    /// })?;
     /// histogram.fill_continuous_sample(&[(0.2, 10.0), (0.3, -9.0)])?;
     /// assert_eq!(histogram.snapshot().bins[0].sum_weights_squared, 1.0);
     /// # Ok::<(), feynkit_observables::ObservableAccumulationError>(())
@@ -97,7 +98,7 @@ impl HistogramAccumulatorState {
     /// See [`Self::fill_continuous_sample`] for an example of sample-level grouping.
     ///
     /// # Errors
-    /// Returns an error for a continuous histogram.
+    /// Rejects a continuous histogram, invalid moments, or counter overflow.
     pub fn fill_discrete_sample(
         &mut self,
         entries: &[(isize, f64)],
@@ -158,11 +159,12 @@ impl HistogramAccumulatorState {
         self.total_sample_count()
             .checked_add(1)
             .ok_or_else(|| ObservableError::InvalidContribution("sample count overflow".into()))?;
-        self.new_sample_count = self
+        let new_sample_count = self
             .new_sample_count
             .checked_add(1)
             .ok_or_else(|| ObservableError::InvalidContribution("sample count overflow".into()))?;
-        delta.apply(self);
+        delta.apply(self, 1);
+        self.new_sample_count = new_sample_count;
         Ok(())
     }
 }
@@ -170,24 +172,28 @@ impl HistogramAccumulatorState {
 #[cfg(test)]
 mod tests {
     use crate::{
-        DiscreteBinOrdering, HistogramAccumulatorState, IndependentEstimateLayout, ObservablePhase,
-        ObservableSnapshotBundle, ObservableValueTransform,
+        ContinuousHistogramConfig, DiscreteBinOrdering, HistogramAccumulatorState,
+        IndependentEstimateLayout, ObservablePhase, ObservableSnapshotBundle,
+        ObservableValueTransform,
     };
     use std::collections::BTreeMap;
 
     fn histogram() -> HistogramAccumulatorState {
         HistogramAccumulatorState::new_continuous(
-            "test".into(),
-            "AL".into(),
-            ObservablePhase::Real,
-            ObservableValueTransform::Identity,
+            ContinuousHistogramConfig {
+                title: "test".into(),
+                type_description: "AL".into(),
+                phase: ObservablePhase::Real,
+                value_transform: ObservableValueTransform::Identity,
+                x_min: 0.0,
+                x_max: 1.0,
+                log_x_axis: false,
+                log_y_axis: false,
+                n_bins: 1,
+            },
             false,
-            0.0,
-            1.0,
-            false,
-            false,
-            1,
         )
+        .unwrap()
     }
 
     #[test]
@@ -259,8 +265,10 @@ mod tests {
         assert_eq!(result.contributor_count(), 2);
         assert_eq!(result.histograms()["test"].bin(0).unwrap().mean, Some(0.0));
         assert_eq!(result.histograms()["test"].bin(0).unwrap().error, Some(1.0));
-        let mut incomplete = strata[1].clone();
-        incomplete.histograms.get_mut("test").unwrap().sample_count = 0;
+        let incomplete = ObservableSnapshotBundle {
+            definition: None,
+            histograms: BTreeMap::from([("test".into(), histogram().snapshot())]),
+        };
         let old = result.layout().contribution(&strata[1], 1.0).unwrap();
         let unknown = result.layout().contribution(&incomplete, 1.0).unwrap();
         result.replace_contribution(&old, &unknown).unwrap();

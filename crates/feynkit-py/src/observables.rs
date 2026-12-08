@@ -13,6 +13,7 @@ use pyo3::types::{PyBytes, PyBytesMethods, PyModuleMethods};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use spenso::algebra::complex::Complex;
+use std::collections::BTreeMap;
 
 /// Producer-neutral double-precision event; momenta are HEPkit FourMomentum objects.
 ///
@@ -27,7 +28,7 @@ use spenso::algebra::complex::Complex;
     frozen,
     from_py_object
 )]
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PyObservableEvent {
     inner: Event<f64>,
 }
@@ -39,6 +40,7 @@ impl PyObservableEvent {
     ///
     /// Metadata JSON optionally supplies graph_id, graph_group_id, orientation_id,
     /// and sampling_channel_id. No generator state or precomputed jets are required.
+    /// Mismatched momentum and PDG-code lengths raise ObservableError.
     ///
     /// Examples
     /// --------
@@ -75,20 +77,21 @@ impl PyObservableEvent {
             .map_err(error::observable)?
             .unwrap_or_else(EventMetadata::default);
         Ok(Self {
-            inner: Event {
-                incoming: incoming
+            inner: Event::new(
+                incoming
                     .into_iter()
                     .map(|momentum| momentum.inner)
                     .collect(),
-                outgoing: outgoing
+                outgoing
                     .into_iter()
                     .map(|momentum| momentum.inner)
                     .collect(),
                 incoming_pdgs,
                 outgoing_pdgs,
-                weight: Complex::new(weight.0, weight.1),
+                Complex::new(weight.0, weight.1),
                 metadata,
-            },
+            )
+            .map_err(error::observable)?,
         })
     }
 
@@ -101,7 +104,7 @@ impl PyObservableEvent {
     /// >>> assert event.weight == (1.0, 0.0)
     #[getter]
     fn weight(&self) -> (f64, f64) {
-        (self.inner.weight.re, self.inner.weight.im)
+        (self.inner.weight().re, self.inner.weight().im)
     }
 }
 
@@ -120,7 +123,7 @@ impl PyObservableEvent {
     frozen,
     from_py_object
 )]
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PyObservableEntry {
     inner: ObservableEntry<f64>,
 }
@@ -184,7 +187,7 @@ impl PyObservableEntry {
     frozen,
     from_py_object
 )]
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct PyObservableQuantity {
     inner: QuantityEvaluator,
 }
@@ -251,7 +254,7 @@ impl PyObservableQuantity {
     frozen,
     from_py_object
 )]
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PyObservableSnapshot {
     inner: ObservableSnapshotBundle,
 }
@@ -263,6 +266,23 @@ impl PyObservableSnapshot {
                 "unknown observable '{name}'"
             )))
         })
+    }
+
+    fn with_histogram(&self, name: &str, histogram: HistogramSnapshot) -> Self {
+        let mut histograms: BTreeMap<String, HistogramSnapshot> = self
+            .inner
+            .histograms
+            .iter()
+            .filter(|(key, _)| key.as_str() != name)
+            .map(|(key, histogram)| (key.clone(), histogram.clone()))
+            .collect();
+        histograms.insert(name.to_owned(), histogram);
+        Self {
+            inner: ObservableSnapshotBundle {
+                definition: self.inner.definition.clone(),
+                histograms,
+            },
+        }
     }
 }
 
@@ -307,9 +327,7 @@ impl PyObservableSnapshot {
             .histogram(name)?
             .rebin_at(&boundaries)
             .map_err(error::observable)?;
-        let mut inner = self.inner.clone();
-        inner.histograms.insert(name.to_string(), histogram);
-        Ok(Self { inner })
+        Ok(self.with_histogram(name, histogram))
     }
 
     /// Return a fresh bundle with one named histogram rebinned. Required cross
@@ -332,9 +350,7 @@ impl PyObservableSnapshot {
             .histogram(name)?
             .rebin(factor)
             .map_err(error::observable)?;
-        let mut inner = self.inner.clone();
-        inner.histograms.insert(name.to_string(), histogram);
-        Ok(Self { inner })
+        Ok(self.with_histogram(name, histogram))
     }
 
     /// Coarsen one histogram at existing coordinate edges, allowing unequal widths.
@@ -356,9 +372,7 @@ impl PyObservableSnapshot {
             .histogram(name)?
             .rebin_to_edges(&edges)
             .map_err(error::observable)?;
-        let mut inner = self.inner.clone();
-        inner.histograms.insert(name.to_string(), histogram);
-        Ok(Self { inner })
+        Ok(self.with_histogram(name, histogram))
     }
 
     /// Covariance of estimated bin means; unavailable statistics raise ObservableError.
@@ -449,9 +463,10 @@ impl PyObservableSnapshot {
     ///     Complete raw snapshot JSON, including sample counts and bin moments.
     #[staticmethod]
     fn from_json(source: &str) -> PyResult<Self> {
-        Ok(Self {
-            inner: serde_json::from_str(source).map_err(error::observable)?,
-        })
+        let inner: ObservableSnapshotBundle =
+            serde_json::from_str(source).map_err(error::observable)?;
+        inner.validate().map_err(error::observable)?;
+        Ok(Self { inner })
     }
 
     /// Serialize complete raw statistics for later merging or resumption.
@@ -507,7 +522,7 @@ impl PyObservableSnapshot {
     module = "symbolica.community.hepkit",
     from_py_object
 )]
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct PyObservableAccumulator {
     inner: EventProcessingRuntime,
 }
@@ -528,7 +543,7 @@ pub struct PyObservableAccumulator {
     frozen,
     from_py_object
 )]
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PyRebinningDescriptor {
     inner: RebinningDescriptor,
 }
@@ -654,7 +669,7 @@ impl PyRebinningDescriptor {
     frozen,
     from_py_object
 )]
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PyObservableBatchDelta {
     inner: ObservableBatchDelta,
 }
@@ -742,7 +757,7 @@ impl PyObservableBatchDelta {
     frozen,
     from_py_object
 )]
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PyObservableSample {
     inner: ObservableSample,
 }
@@ -817,6 +832,7 @@ impl PyObservableSample {
     module = "symbolica.community.hepkit",
     skip_from_py_object
 )]
+#[derive(Debug, Clone)]
 pub struct PyObservableBundle {
     inner: ObservableAccumulatorBundle,
 }
@@ -1010,7 +1026,7 @@ impl PyObservableAccumulator {
         event_groups: Vec<Vec<PyObservableEvent>>,
         coefficient: f64,
     ) -> PyResult<PyObservableSample> {
-        let groups = event_groups
+        let groups: Vec<_> = event_groups
             .into_iter()
             .map(|group| group.into_iter().map(|event| event.inner).collect())
             .collect();
@@ -1116,7 +1132,7 @@ impl PyObservableAccumulator {
         event_groups: Vec<Vec<PyObservableEvent>>,
         coefficient: f64,
     ) -> PyResult<()> {
-        let groups = event_groups
+        let groups: Vec<_> = event_groups
             .into_iter()
             .map(|group| group.into_iter().map(|event| event.inner).collect())
             .collect();
@@ -1132,10 +1148,15 @@ impl PyObservableAccumulator {
     /// Using the ``ObservableAccumulator`` class example:
     ///
     /// >>> snapshot = accumulator.snapshot()
-    fn snapshot(&self) -> PyObservableSnapshot {
-        PyObservableSnapshot {
-            inner: self.inner.snapshot_bundle(),
-        }
+    ///
+    /// Raises
+    /// ------
+    /// ObservableError
+    ///     If pending and committed moments cannot be combined. The worker is unchanged.
+    fn snapshot(&self) -> PyResult<PyObservableSnapshot> {
+        Ok(PyObservableSnapshot {
+            inner: self.inner.snapshot_bundle().map_err(error::observable)?,
+        })
     }
 
     /// Resume compatible raw statistics without accumulating an extra sample.
@@ -1191,7 +1212,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[cfg(test)]
 mod tests {
     use super as observables;
-    use crate::{error, kinematics};
+    use crate::error;
+    use crate::kinematics;
     use pyo3::Python;
     use pyo3::types::{PyDict, PyDictMethods, PyModule};
 
@@ -1209,6 +1231,25 @@ mod tests {
                 .run(
                     c"
 import json
+momentum = hep.FourMomentum(5, 3, 4, 0)
+for incoming, outgoing, incoming_pdgs, outgoing_pdgs in [
+    ([momentum], [], [], []),
+    ([], [], [1], []),
+    ([], [momentum], [], []),
+    ([], [], [], [1]),
+]:
+    try:
+        hep.ObservableEvent(incoming, outgoing, incoming_pdgs, outgoing_pdgs)
+    except hep.ObservableError as error:
+        assert error.__cause__ is not None
+    else:
+        raise AssertionError('mismatched momentum and PDG lengths accepted')
+try:
+    hep.ObservableEvent([], [], [], [], metadata_json='invalid JSON')
+except hep.ObservableError as error:
+    assert error.__cause__ is not None
+else:
+    raise AssertionError('invalid metadata accepted')
 definition = {'type': 'particle', 'pdgs': [1], 'quantity': 'Px'}
 quantity = hep.ObservableQuantity(json.dumps(definition))
 events = [hep.ObservableEvent([], [hep.FourMomentum(4, value, 0, 0)], [], [1], (weight, 0))
@@ -1237,6 +1278,22 @@ assert options.uniform_factors() == [1, 2]
 assert options.allows([0, 2]) and options.rejection_reason([0, 2]) is None
 assert not options.allows([0, 3]) and options.rejection_reason([0, 3])
 assert snapshot.rebin_at('px', [0, 2]).to_json() == coarse.to_json()
+multi_settings = json.loads(json.dumps(settings))
+multi_settings['observables']['untouched'] = dict(settings['observables']['px'])
+multi = hep.ObservableAccumulator(json.dumps(multi_settings))
+multi.accumulate_sample([events])
+multi_snapshot = multi.snapshot()
+original_json = multi_snapshot.to_json()
+original = json.loads(original_json)
+for replacement in [
+    multi_snapshot.rebin('px', 2),
+    multi_snapshot.rebin_at('px', [0, 2]),
+    multi_snapshot.rebin_to_edges('px', [0.0, 2.0]),
+]:
+    replaced = json.loads(replacement.to_json())
+    assert replaced['histograms']['untouched'] == original['histograms']['untouched']
+    assert len(replaced['histograms']['px']['bins']) == 1
+assert multi_snapshot.to_json() == original_json
 estimate = json.loads(hep.ObservableAccumulator.estimate_memory(json.dumps(settings['observables']['px'])))
 assert estimate['bin_count'] == 2
 receiver = hep.ObservableBundle(accumulator.definition_json())
@@ -1264,6 +1321,14 @@ assert combined.to_json() == worker.prepare_sample([events, events]).to_json()
 worker.accumulate_contribution(combined)
 assert worker.take_delta().sample_count == 1
 restored = hep.ObservableSnapshot.from_json(snapshot.to_json())
+malformed = json.loads(snapshot.to_json())
+malformed['histograms']['px']['bins'][0]['sum_weights_squared'] = -1.0
+try:
+    hep.ObservableSnapshot.from_json(json.dumps(malformed))
+except hep.ObservableError as error:
+    assert error.__cause__ is not None
+else:
+    raise AssertionError('invalid snapshot moments accepted')
 accumulator.merge_snapshot(restored)
 assert json.loads(accumulator.snapshot().to_json())['histograms']['px']['sample_count'] == 4
 try:

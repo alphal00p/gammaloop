@@ -85,6 +85,11 @@ original-bin indices, not display order. `full` records all pairs including unde
 overflow. `dyadic` records squared sums on an aligned binary hierarchy, with an incomplete
 last block when the bin count is not a power of two; it is not a full covariance matrix.
 All modes record marginal moments and the inclusive integral, with and without flows.
+Uncertainties use mergeable centered moments rather than subtracting nearly equal
+raw sums. Recorded integral moments include their own first moments, so signed
+flow cancellations do not depend on a later reconstruction's summation order.
+Untouched draws remain implicit zeros. Raw sums and squares remain available for
+reporting and are checked against the centered state at ingestion.
 
 `local_smoothing = { lambda = 0.125 }` selects fixed nearest-neighbour smoothing with a
 coefficient in $[0, 1/4]$. It acts on complete per-sample bin sums before any statistical
@@ -182,7 +187,13 @@ Borrowed views require synchronous serialization or application-owned immutable 
 
 `EventProcessingRuntime.accumulator_view()` borrows committed receiving statistics when no
 draws are pending. Otherwise its owned view includes both committed and pending data without
-flushing or draining the worker. `HistogramAccumulatorState.approximate_weighted_median_position`
+flushing or draining the worker. Worker `accumulator_view`, `snapshot_bundle`, and
+`update_results` return checked results; numerical failures preserve pending and committed
+statistics. Sparse conditional covariance reconstruction can return `RebuildRequired` when
+inverse-mean cancellation loses necessary information. Rebuild from finer-grained or original
+contributions, not the identical merged snapshot. Validation checks local moment feasibility,
+not complete covariance-matrix positive semidefiniteness or finite-sample rank.
+`HistogramAccumulatorState.approximate_weighted_median_position`
 inspects the same positive-weight median as a snapshot, including pending values, without
 allocating a snapshot. `examples/internal_pipeline_benchmark.rs` compares diagnostic raw
 merges and repeated versus borrowed publication, excluding physics, filesystem and UI costs.
@@ -264,16 +275,25 @@ inside the declared recording policy, not zero centered covariance or known inde
 The wire payload is Serde-compatible, including binary codecs; full snapshots are not the
 worker transport format.
 
+Observable definitions, sample and delta transport, and statistics-only recovery use
+protocol version 2. Version-1 payloads cannot restore the missing centered statistics
+and are rejected; recreate definitions and start fresh receivers/workers. Python's
+evaluation method coverage is retained, but old binary payloads are not compatible.
+
 Individual histogram accumulators and snapshots also support Serde/Bincode checkpoints,
 including pending moments, covariance coverage, and estimator provenance. Their JSON metadata
-keeps its tagged representation; binary checkpoints use enum discriminants instead. This
-does not change definition identities or the versioned sparse-delta transport format.
+keeps its tagged representation; binary checkpoints use enum discriminants instead.
+Centered fields are required, and definition identities include the protocol version.
 
 Both worker reducers and receiving bundles validate definition identity, supported moment
 indices, ordering, finite values, and counter/moment overflow before applying a batch. Workers
 can merge deltas into a reduction tree. `pending_sample_count` and `pending_moment_count` let
-the caller choose bounded flush intervals; long batches can become dense. Full recording still
-requires up to quadratic work in the number of bins touched by an individual sample. Dyadic
+the caller choose bounded flush intervals; long batches can become dense. Full recording
+keeps conditional centered moments for jointly populated pairs, rather than expanding a
+sparse draw to every configured partner. Full-population covariance is reconstructed from
+those joint subsets and the marginal centered moments; omitted products do not imply
+independence. This preserves up to quadratic pair work in the number of populated bins,
+not the histogram's configured width. Dyadic
 updates visit only ancestors of touched bins rather than scanning the complete hierarchy.
 
 Pending storage adapts independently for marginal, cross, and dyadic moments. At 75% occupancy
@@ -281,8 +301,9 @@ of a family's configured slots it changes from a sorted map to indexed storage. 
 batches can select indexed storage before insertion. This is a bounded-memory CPU heuristic,
 not a wire-size threshold: dense marginal bins never trigger an empty full-covariance matrix.
 Promotion preserves zero-valued touched entries and reduction order. Draining resets storage
-to sparse, and the output remains the same sorted sparse delta, with unchanged definition IDs
-and binary format. The worker never constructs full histogram snapshots for this optimization.
+to sparse, and the output remains a sorted protocol-2 sparse delta. Promotion itself changes
+neither the definition identity nor wire version. The worker never constructs full histogram
+snapshots for this optimization.
 
 Keep one receiving `ObservableAccumulatorBundle` alive in a pooled aggregator; merge deltas
 into it and request snapshots only for reporting or checkpoints. Repeatedly cloning a snapshot,
@@ -311,9 +332,9 @@ not solely from the nominal bin count or expected draws. In-memory element sizes
 binary-codec sizes: indices and counters use variable-length integers. For example, with
 one-byte counters and three-byte bin indices, marginal records use about 21 bytes versus
 18 bytes without the index, so a dense payload only wins above roughly 86% occupancy.
-Full cross moments with two three-byte indices use about 14 bytes versus 8 bytes dense,
-giving a roughly 57% threshold. Headers, masks, compression and actual counts change these
-figures; they are illustrations, not stable defaults. A measured minimum saving should cover
+Centered cross-moment payloads carry more than a raw cross-product scalar. Compare the
+actual encoded sizes for the current protocol instead of using an eight-byte-per-pair model.
+Headers, masks, compression and actual counts change the crossover. A measured minimum saving should cover
 conversion cost. The internal 75% storage threshold is deliberately a different policy.
 
 Workers and intermediate reducers should negotiate the definition and supported wire version
@@ -330,8 +351,8 @@ over four occupancy levels and all covariance modes. Build it with
 `just build feynkit-observables --example merge_benchmark`. Its CSV timings are synthetic
 warm-process microbenchmarks, not end-to-end distributed integration throughput; setup and
 event evaluation are excluded. Full-snapshot merging is the current standalone implementation,
-not a reconstruction of a historical GammaLoop binary, and does not provide the same overflow
-preflight as delta merging.
+not a reconstruction of a historical GammaLoop binary. Both receiver paths perform checked
+preflight before committing; their source materialization costs differ.
 
 ==== Draw identity and Python transport
 

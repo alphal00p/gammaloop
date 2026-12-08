@@ -10,11 +10,16 @@ use feynkit_graph::expressions::evaluate_overall_factor;
 use gammaloop_tracing_filter::LogFormat;
 use gammalooprs::graph::{self, FeynmanGraph, Graph, LMBext};
 use gammalooprs::integrands::evaluation::{BatchSampleEvaluationResult, SampleEvaluationResult};
+use gammalooprs::observables::HistogramBinSnapshot;
 use gammalooprs::observables::{
-    AdditionalWeightKey, DiscreteBinOrdering, Event, EventGroup, GenericAdditionalWeightInfo,
-    GenericThresholdCountertermComponentWeight, GenericThresholdCountertermEventInfo,
-    HistogramAccumulatorState, HistogramSnapshot, HistogramStatisticsSnapshot,
-    ThresholdCountertermComponentOccurrence,
+    AdditionalWeightKey, ContinuousHistogramConfig, DiscreteBinOrdering, Event, EventGroup,
+    GenericAdditionalWeightInfo, GenericThresholdCountertermComponentWeight,
+    GenericThresholdCountertermEventInfo, HistogramAccumulatorState, HistogramSnapshot,
+    HistogramStatisticsSnapshot, ThresholdCountertermComponentOccurrence,
+};
+use gammalooprs::observables::{
+    EventProcessingRuntime, ObservableAccumulatorBundle, ObservableBatchDelta,
+    ObservableBundleDefinition, ObservableSample, ObservableSnapshotBundle, RebinningDescriptor,
 };
 use gammalooprs::processes::{
     DotExportSettings, ProcessCollection, ThresholdCountertermAssociationMetadata,
@@ -26,11 +31,6 @@ use gammalooprs::processes::{
 use gammalooprs::settings::global::OrientationPattern;
 use gammalooprs::settings::RuntimeSettings;
 use gammalooprs::utils::tracing::LogLevel;
-use gammalooprs::observables::HistogramBinSnapshot;
-use gammalooprs::observables::{
-    EventProcessingRuntime, ObservableAccumulatorBundle, ObservableBatchDelta,
-    ObservableBundleDefinition, ObservableSample, ObservableSnapshotBundle, RebinningDescriptor,
-};
 use gammalooprs::utils::F;
 use idenso::tensor::{ContractSettings, SymbolicTensor};
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
@@ -1635,8 +1635,9 @@ impl PyObservableAccumulator {
 
     /// Merge independent sample statistics without changing the source accumulator.
     fn merge_in_place(&mut self, other: &PyObservableAccumulator) -> PyResult<()> {
+        let snapshot = other.inner.snapshot_bundle().map_err(to_py_value_error)?;
         self.inner
-            .merge_snapshot(&other.inner.snapshot_bundle())
+            .merge_snapshot(&snapshot)
             .map_err(to_py_value_error)
     }
 
@@ -1649,8 +1650,13 @@ impl PyObservableAccumulator {
     ) -> PyResult<Bound<'py, PyAny>> {
         let snapshots = accumulators
             .iter()
-            .map(|accumulator| accumulator.inner.snapshot_bundle())
-            .collect::<Vec<_>>();
+            .map(|accumulator| {
+                accumulator
+                    .inner
+                    .snapshot_bundle()
+                    .map_err(to_py_value_error)
+            })
+            .collect::<PyResult<Vec<_>>>()?;
         let estimates = observable_estimates::sum(&snapshots).map_err(to_py_value_error)?;
         let json = serde_json::to_value(estimates).map_err(to_py_value_error)?;
         py_builtin_from_json_value(py, &json)
@@ -1658,7 +1664,8 @@ impl PyObservableAccumulator {
 
     /// Return mergeable raw histogram statistics, without clearing or committing them.
     fn snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        py_observable_dict_from_bundle(py, self.inner.snapshot_bundle())
+        let snapshot = self.inner.snapshot_bundle().map_err(to_py_value_error)?;
+        py_observable_dict_from_bundle(py, snapshot)
     }
 }
 
@@ -1727,8 +1734,16 @@ impl PyHistogramAccumulator {
     ///     Request logarithmic horizontal-axis rendering.
     /// log_y_axis : bool, default=True
     ///     Request logarithmic vertical-axis rendering.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If bounds are nonfinite or unordered, the bin count is zero, or allocation fails.
     #[staticmethod]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Preserve the Python keyword-based histogram constructor"
+    )]
     #[pyo3(signature = (title, x_min, x_max, n_bins, type_description="AL".to_string(), phase="real".to_string(), value_transform="identity".to_string(), log_x_axis=false, log_y_axis=true))]
     fn continuous(
         title: String,
@@ -1742,17 +1757,18 @@ impl PyHistogramAccumulator {
         log_y_axis: bool,
     ) -> PyResult<Self> {
         Ok(Self {
-            inner: HistogramAccumulatorState::continuous(
+            inner: HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
                 title,
                 type_description,
-                py_phase_to_phase(&phase)?,
-                py_value_transform_to_transform(&value_transform)?,
+                phase: py_phase_to_phase(&phase)?,
+                value_transform: py_value_transform_to_transform(&value_transform)?,
                 x_min,
                 x_max,
                 log_x_axis,
                 log_y_axis,
                 n_bins,
-            ),
+            })
+            .map_err(to_py_value_error)?,
         })
     }
 
@@ -1782,7 +1798,10 @@ impl PyHistogramAccumulator {
     /// ValueError
     ///     If the range, label count, ordering, or phase is invalid.
     #[staticmethod]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Preserve the Python keyword-based histogram constructor"
+    )]
     #[pyo3(signature = (title, min_bin_id, max_bin_id, ordering="ascending_bin_id".to_string(), labels=None, type_description="AL".to_string(), phase="real".to_string(), log_y_axis=true))]
     fn discrete(
         title: String,
@@ -1794,29 +1813,7 @@ impl PyHistogramAccumulator {
         phase: String,
         log_y_axis: bool,
     ) -> PyResult<Self> {
-        if max_bin_id < min_bin_id {
-            return Err(exceptions::PyValueError::new_err(format!(
-                "invalid discrete bin range: max_bin_id ({max_bin_id}) must be >= min_bin_id ({min_bin_id})"
-            )));
-        }
-        let n_bins = max_bin_id
-            .checked_sub(min_bin_id)
-            .and_then(|delta| delta.checked_add(1))
-            .ok_or_else(|| exceptions::PyValueError::new_err("invalid discrete bin range"))?
-            as usize;
-        let labels = match labels {
-            Some(labels) if labels.len() != n_bins => {
-                return Err(exceptions::PyValueError::new_err(format!(
-                    "expected {} labels for discrete range [{}, {}], got {}",
-                    n_bins,
-                    min_bin_id,
-                    max_bin_id,
-                    labels.len()
-                )));
-            }
-            Some(labels) => labels.into_iter().map(Some).collect(),
-            None => vec![None; n_bins],
-        };
+        let labels = labels.unwrap_or_default().into_iter().map(Some).collect();
         Ok(Self {
             inner: HistogramAccumulatorState::discrete(
                 title,
@@ -1880,8 +1877,13 @@ impl PyHistogramAccumulator {
     /// ----------
     /// factor : float
     ///     Scale applied to weight sums; squared-weight sums use its square.
-    fn rescale(&mut self, factor: f64) {
-        self.inner.rescale(factor);
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the factor is nonfinite or scaled moments overflow. The accumulator is unchanged.
+    fn rescale(&mut self, factor: f64) -> PyResult<()> {
+        self.inner.rescale(factor).map_err(to_py_value_error)
     }
 
     /// Change the display ordering of a discrete histogram.
@@ -1938,6 +1940,39 @@ impl PyHistogramAccumulator {
         self.inner
             .fill_discrete_sample(&entries)
             .map_err(to_py_value_error)
+    }
+}
+
+#[cfg(test)]
+mod histogram_rescaling_tests {
+    use super::PyHistogramAccumulator;
+    use gammalooprs::observables::{ContinuousHistogramConfig, HistogramAccumulatorState};
+    use pyo3::exceptions::PyValueError;
+    use pyo3::types::PyAnyMethods;
+    use pyo3::{Bound, Python};
+
+    #[test]
+    fn python_histogram_rescale_errors_preserve_pending_statistics() {
+        Python::initialize();
+        Python::attach(|python| {
+            let mut inner =
+                HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())
+                    .unwrap();
+            inner.fill_continuous_sample(&[(0.5, 2.0)]).unwrap();
+            inner.fill_continuous_sample(&[(0.5, 4.0)]).unwrap();
+            let histogram = Bound::new(python, PyHistogramAccumulator { inner }).unwrap();
+            let before = histogram.borrow().inner.snapshot();
+            for factor in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e200] {
+                let error = histogram.call_method1("rescale", (factor,)).unwrap_err();
+                assert!(error.is_instance_of::<PyValueError>(python));
+                assert_eq!(histogram.borrow().inner.snapshot(), before);
+            }
+            histogram.call_method1("rescale", (-2.0,)).unwrap();
+            let after = histogram.borrow().inner.snapshot();
+            assert_eq!(after.bins[0].sum_weights, -12.0);
+            assert_eq!(after.bins[0].sum_weights_squared, 80.0);
+            assert_eq!(after.sample_count, before.sample_count);
+        });
     }
 }
 
@@ -4457,7 +4492,10 @@ impl GammaLoopAPI {
     /// delta = api.evaluate_observables(points)
     /// bundle.merge_delta(delta)
     /// ```
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep delta-only evaluation keyword selectors aligned with evaluate_samples"
+    )]
     #[pyo3(signature = (points, process_id=None, integrand_name=None, use_arb_prec=false, momentum_space=false, integrator_weights=None, discrete_dims=None, graph_names=None, orientations=None))]
     pub fn evaluate_observables<'py>(
         &mut self,

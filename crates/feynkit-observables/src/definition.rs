@@ -1,11 +1,13 @@
 //! Immutable compiled definitions shared by sparse workers and dense accumulators.
 
+use crate::binning;
 use crate::clustering_registry::CompiledClusteringRegistry;
 use crate::correlations::HistogramCorrelations;
 use crate::processing::HistogramObservable;
 use crate::selectors::ConfiguredSelector;
 use crate::{
-    CovarianceMode, DiscreteBinOrdering, EventProcessingRuntime, EventProcessingSettings,
+    ContinuousHistogramConfig, ContinuousHistogramSettings, CovarianceMode, DiscreteBinOrdering,
+    DiscreteHistogramSettings, EventProcessingRuntime, EventProcessingSettings,
     HistogramAccumulatorState, HistogramEstimator, HistogramProcessInfo, HistogramSnapshot,
     HistogramSnapshotKind, LocalSmoothing, ObservableAccumulatorBundle, ObservableError,
     ObservablePhase, ObservableValueTransform, Result,
@@ -20,7 +22,7 @@ use std::collections::BTreeMap;
 use std::result::Result as StdResult;
 use std::sync::Arc;
 
-pub(crate) const PROTOCOL_VERSION: u32 = 1;
+pub(crate) const PROTOCOL_VERSION: u32 = 2;
 
 /// Stable identity of the resolved observable program and its statistical policy.
 /// See [`ObservableBundleDefinition::worker`] for the worker/accumulator boundary.
@@ -47,6 +49,7 @@ pub(crate) struct CompiledBundle {
 /// A serializable definition, without bin statistics or covariance allocations.
 /// Clones share the immutable compiled program. Serialization carries the source
 /// definitions and resolved application context; deserialization recompiles it.
+/// Equality compares compiled-program identities, not unused source settings or context.
 ///
 /// ```
 /// use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};
@@ -78,6 +81,20 @@ impl ObservableBundleDefinition {
     ///
     /// # Errors
     /// Returns definition validation errors before any statistical storage is allocated.
+    ///
+    /// ```
+    /// use feynkit_observables::{EventProcessingSettings, HistogramProcessInfo, ObservableBundleDefinition};
+    /// let context = HistogramProcessInfo {
+    ///     graph_group_master_names: vec!["group".into()],
+    ///     ..HistogramProcessInfo::default()
+    /// };
+    /// let definition = ObservableBundleDefinition::with_context(
+    ///     &EventProcessingSettings::default(), Some(&[1, 2]), Some(&context),
+    /// )?;
+    /// assert_eq!(definition.process_info().unwrap().graph_group_master_names, ["group"]);
+    /// assert_eq!(definition.default_clustered_pdgs(), Some([1, 2].as_slice()));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn with_context(
         settings: &EventProcessingSettings,
         default_clustered_pdgs: Option<&[isize]>,
@@ -113,8 +130,7 @@ impl ObservableBundleDefinition {
                 let histogram = HistogramObservable::from_settings(
                     name,
                     observable,
-                    &settings.quantities,
-                    &settings.selectors,
+                    settings,
                     &selectors_by_name,
                     process_info,
                     &mut clustering,
@@ -153,6 +169,45 @@ impl ObservableBundleDefinition {
     /// See [`Self::worker`] for usage of the associated definition.
     pub fn id(&self) -> ObservableDefinitionId {
         self.id
+    }
+
+    /// Source quantities, selectors, and observable settings used to compile this definition.
+    /// See [`Self::rebuild`] for a typed settings update.
+    pub fn settings(&self) -> &EventProcessingSettings {
+        &self.source.settings
+    }
+
+    /// Application-provided jet defaults, retained across [`Self::rebuild`] calls.
+    /// See [`Self::with_context`] for construction with these defaults.
+    pub fn default_clustered_pdgs(&self) -> Option<&[isize]> {
+        self.source.default_clustered_pdgs.as_deref()
+    }
+
+    /// Process-dependent categorical metadata used by this definition.
+    /// See [`Self::rebuild`] for replacing the process context.
+    pub fn process_info(&self) -> Option<&HistogramProcessInfo> {
+        self.source.process_info.as_ref()
+    }
+
+    /// Compile replacement settings and process context while retaining jet defaults.
+    /// The original definition and any workers or accumulators remain unchanged.
+    ///
+    /// # Errors
+    /// Rejects invalid settings or categorical layouts, as [`Self::with_context`] does.
+    ///
+    /// ```
+    /// use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};
+    /// let original = ObservableBundleDefinition::new(&EventProcessingSettings::default())?;
+    /// let rebuilt = original.rebuild(original.settings(), original.process_info())?;
+    /// assert_eq!(original.id(), rebuilt.id());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn rebuild(
+        &self,
+        settings: &EventProcessingSettings,
+        process_info: Option<&HistogramProcessInfo>,
+    ) -> Result<Self> {
+        Self::with_context(settings, self.default_clustered_pdgs(), process_info)
     }
 
     /// Inspect resolved layouts without allocating statistics. Enumeration order is
@@ -236,23 +291,40 @@ impl JsonSchema for ObservableBundleDefinition {
 /// Resolved histogram layout and policy, borrowed through
 /// [`ObservableBundleDefinition::histograms`]. Cloning or editing this metadata
 /// does not change the compiled program; change settings and recompile instead.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// See [`ObservableBundleDefinition::rebuild`] for updating a compiled definition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HistogramDefinition {
+    /// Continuous intervals or integer-valued categories.
     pub kind: HistogramSnapshotKind,
+    /// Human-readable title, independent of the observable's identifying key.
     pub title: String,
+    /// Histogram type description used by text exporters.
     pub type_description: String,
+    /// Component of the complex event weight accumulated in this histogram.
     pub phase: ObservablePhase,
+    /// Transformation applied to continuous observable coordinates.
     pub value_transform: ObservableValueTransform,
+    /// Whether the quantity supports legacy adjacent-bin pairing.
     pub supports_misbinning_mitigation: bool,
+    /// Lower continuous boundary, or approximate floating representation of the first category.
     pub x_min: f64,
+    /// Exclusive continuous boundary; integer domains use approximate display bounds only.
     pub x_max: f64,
+    /// Number of in-range bins, excluding underflow and overflow.
     pub n_bins: usize,
+    /// Whether exporters should display the horizontal axis logarithmically.
     pub log_x_axis: bool,
+    /// Whether exporters should display the vertical axis logarithmically.
     pub log_y_axis: bool,
+    /// Exact first discrete identifier, absent for continuous histograms.
     pub discrete_min_bin_id: Option<isize>,
+    /// Display ordering for discrete bins; statistical indices remain canonical.
     pub discrete_ordering: Option<DiscreteBinOrdering>,
+    /// Optional category labels in ascending identifier order.
     pub bin_labels: Vec<Option<String>>,
+    /// Cross-bin statistical information retained during sampling.
     pub covariance: CovarianceMode,
+    /// Original, legacy-mitigated, or locally smoothed estimator.
     pub estimator: HistogramEstimator,
 }
 
@@ -277,11 +349,18 @@ impl HistogramDefinition {
                 snapshot.x_min == Some(self.x_min)
                     && snapshot.x_max == Some(self.x_max)
                     && snapshot.bins.iter().enumerate().all(|(index, bin)| {
-                        let min = (self.x_max - self.x_min) * index as f64 / self.n_bins as f64
-                            + self.x_min;
-                        let max = (self.x_max - self.x_min) * (index + 1) as f64
-                            / self.n_bins as f64
-                            + self.x_min;
+                        let min = binning::continuous_bin_edge(
+                            self.x_min,
+                            self.x_max,
+                            index,
+                            self.n_bins,
+                        );
+                        let max = binning::continuous_bin_edge(
+                            self.x_min,
+                            self.x_max,
+                            index + 1,
+                            self.n_bins,
+                        );
                         bin.x_min == Some(min) && bin.x_max == Some(max) && bin.bin_id.is_none()
                     })
             }
@@ -324,31 +403,25 @@ impl HistogramDefinition {
             && !state.correlations.rebinned
             && state.correlations.original_bin_count == self.n_bins
     }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn continuous(
         title: String,
-        type_description: String,
+        settings: &ContinuousHistogramSettings,
         phase: ObservablePhase,
         value_transform: ObservableValueTransform,
         supports_misbinning_mitigation: bool,
-        x_min: f64,
-        x_max: f64,
-        log_x_axis: bool,
-        log_y_axis: bool,
-        n_bins: usize,
     ) -> Self {
         Self {
             kind: HistogramSnapshotKind::Continuous,
             title,
-            type_description,
+            type_description: settings.type_description.clone(),
             phase,
             value_transform,
             supports_misbinning_mitigation,
-            x_min,
-            x_max,
-            n_bins,
-            log_x_axis,
-            log_y_axis,
+            x_min: settings.x_min,
+            x_max: settings.x_max,
+            n_bins: settings.n_bins,
+            log_x_axis: settings.log_x_axis,
+            log_y_axis: settings.log_y_axis,
             discrete_min_bin_id: None,
             discrete_ordering: None,
             bin_labels: Vec::new(),
@@ -357,39 +430,29 @@ impl HistogramDefinition {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn discrete(
         title: String,
-        type_description: String,
+        settings: &DiscreteHistogramSettings,
         phase: ObservablePhase,
-        value_transform: ObservableValueTransform,
         min: isize,
         max: isize,
-        ordering: DiscreteBinOrdering,
-        log_y_axis: bool,
         bin_labels: Vec<Option<String>>,
     ) -> Result<Self> {
-        let n_bins = max
-            .checked_sub(min)
-            .and_then(|distance| usize::try_from(distance).ok())
-            .and_then(|distance| distance.checked_add(1))
-            .ok_or_else(|| {
-                ObservableError::InvalidDefinition("invalid discrete bin range".into())
-            })?;
+        let n_bins = binning::discrete_bin_count(min, max)?;
         Ok(Self {
             kind: HistogramSnapshotKind::Discrete,
             title,
-            type_description,
+            type_description: settings.type_description.clone(),
             phase,
-            value_transform,
+            value_transform: ObservableValueTransform::Identity,
             supports_misbinning_mitigation: false,
             x_min: min as f64,
             x_max: max as f64 + 1.0,
             n_bins,
             log_x_axis: false,
-            log_y_axis,
+            log_y_axis: settings.log_y_axis,
             discrete_min_bin_id: Some(min),
-            discrete_ordering: Some(ordering),
+            discrete_ordering: Some(settings.ordering),
             bin_labels,
             covariance: CovarianceMode::None,
             estimator: HistogramEstimator::Unmodified,
@@ -402,10 +465,13 @@ impl HistogramDefinition {
         smoothing: Option<LocalSmoothing>,
         legacy: Option<f64>,
     ) -> Result<()> {
-        if self.n_bins == 0
-            || self.n_bins.checked_next_power_of_two().is_none()
-            || (self.kind == HistogramSnapshotKind::Continuous
-                && (!self.x_min.is_finite() || !self.x_max.is_finite() || self.x_max <= self.x_min))
+        binning::validate_bin_count(self.n_bins)?;
+        HistogramCorrelations::validate_storage(self.n_bins, covariance)?;
+        if self.kind == HistogramSnapshotKind::Continuous
+            && (!self.x_min.is_finite()
+                || !self.x_max.is_finite()
+                || self.x_max <= self.x_min
+                || !(self.x_max - self.x_min).is_finite())
         {
             return Err(ObservableError::InvalidDefinition(
                 "histograms require a finite increasing range and positive supported bin count"
@@ -436,17 +502,20 @@ impl HistogramDefinition {
     pub(crate) fn accumulator(&self) -> HistogramAccumulatorState {
         let mut state = match self.kind {
             HistogramSnapshotKind::Continuous => HistogramAccumulatorState::new_continuous(
-                self.title.clone(),
-                self.type_description.clone(),
-                self.phase,
-                self.value_transform,
+                ContinuousHistogramConfig {
+                    title: self.title.clone(),
+                    type_description: self.type_description.clone(),
+                    phase: self.phase,
+                    value_transform: self.value_transform,
+                    x_min: self.x_min,
+                    x_max: self.x_max,
+                    log_x_axis: self.log_x_axis,
+                    log_y_axis: self.log_y_axis,
+                    n_bins: self.n_bins,
+                },
                 self.supports_misbinning_mitigation,
-                self.x_min,
-                self.x_max,
-                self.log_x_axis,
-                self.log_y_axis,
-                self.n_bins,
-            ),
+            )
+            .expect("validated continuous definition"),
             HistogramSnapshotKind::Discrete => HistogramAccumulatorState::new_discrete(
                 self.title.clone(),
                 self.type_description.clone(),
@@ -454,10 +523,12 @@ impl HistogramDefinition {
                 self.value_transform,
                 self.discrete_min_bin_id
                     .expect("validated discrete minimum"),
-                self.discrete_min_bin_id
-                    .expect("validated discrete minimum")
-                    + self.n_bins as isize
-                    - 1,
+                binning::discrete_max_bin_id(
+                    self.discrete_min_bin_id
+                        .expect("validated discrete minimum"),
+                    self.n_bins,
+                )
+                .expect("validated discrete range"),
                 self.discrete_ordering.expect("validated discrete ordering"),
                 self.log_y_axis,
                 self.bin_labels.clone(),
@@ -467,5 +538,68 @@ impl HistogramDefinition {
         state.correlations = HistogramCorrelations::new(self.n_bins, self.covariance);
         state.correlations.estimator = self.estimator;
         state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        DiscreteBinDomainSettings, EntrySelection, HistogramSettings, ObservableSettings,
+        QuantitySettings,
+    };
+
+    #[test]
+    fn rebuild_preserves_defaults_without_mutating_original() {
+        let original = ObservableBundleDefinition::with_context(
+            &EventProcessingSettings::default(),
+            Some(&[1, 2]),
+            None,
+        )
+        .unwrap();
+        let context = HistogramProcessInfo {
+            graph_names: vec!["graph".into()],
+            ..HistogramProcessInfo::default()
+        };
+        let rebuilt = original
+            .rebuild(original.settings(), Some(&context))
+            .unwrap();
+        assert_eq!(rebuilt.default_clustered_pdgs(), Some([1, 2].as_slice()));
+        assert_eq!(rebuilt.process_info().unwrap().graph_names, ["graph"]);
+        assert!(original.process_info().is_none());
+    }
+
+    #[test]
+    fn extreme_single_bin_definition_constructs_accumulator() {
+        for minimum in [isize::MIN, isize::MAX] {
+            let settings = EventProcessingSettings {
+                quantities: BTreeMap::from([("total".into(), QuantitySettings::Integral {})]),
+                observables: BTreeMap::from([(
+                    "total".into(),
+                    ObservableSettings {
+                        quantity: "total".into(),
+                        covariance: CovarianceMode::None,
+                        local_smoothing: None,
+                        selections: Vec::new(),
+                        entry_selection: EntrySelection::All,
+                        entry_index: 0,
+                        value_transform: ObservableValueTransform::Identity,
+                        phase: ObservablePhase::Real,
+                        misbinning_max_normalized_distance: None,
+                        histogram: HistogramSettings::Discrete(DiscreteHistogramSettings {
+                            domain: DiscreteBinDomainSettings::ExplicitRange {
+                                min: minimum,
+                                max: minimum,
+                            },
+                            ..DiscreteHistogramSettings::default()
+                        }),
+                    },
+                )]),
+                ..EventProcessingSettings::default()
+            };
+            let definition = ObservableBundleDefinition::new(&settings).unwrap();
+            let snapshot = definition.accumulator().snapshot_bundle();
+            assert_eq!(snapshot.histograms["total"].bins[0].bin_id, Some(minimum));
+        }
     }
 }

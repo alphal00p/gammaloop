@@ -10,6 +10,9 @@ use serde_json::json;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{Error as IoError, Result as IoResult, Write};
+use support::{RawSecondMoments, assert_statistics_close};
+
+pub mod support;
 
 fn definition(mode: CovarianceMode) -> ObservableBundleDefinition {
     let settings: EventProcessingSettings = serde_json::from_value(json!({
@@ -110,11 +113,18 @@ fn raw_removal_scaled_merges_and_direct_merges_agree_across_policies() {
             let original = receiver.snapshot_bundle();
             receiver.merge_delta(&second).unwrap();
             receiver.remove_delta(&second).unwrap();
-            assert_eq!(receiver.snapshot_bundle(), original);
+            assert_statistics_close(
+                &receiver.snapshot_bundle(),
+                &original,
+                None,
+                RawSecondMoments::Exact,
+            );
             receiver.remove_delta(&first).unwrap();
-            assert_eq!(
-                receiver.snapshot_bundle(),
-                definition.accumulator().snapshot_bundle()
+            assert_statistics_close(
+                &receiver.snapshot_bundle(),
+                &definition.accumulator().snapshot_bundle(),
+                None,
+                RawSecondMoments::Exact,
             );
             let before = receiver.snapshot_bundle();
             assert!(receiver.remove_delta(&first).is_err());
@@ -130,7 +140,12 @@ fn raw_removal_scaled_merges_and_direct_merges_agree_across_policies() {
             .unwrap()
             .commit();
         left.prepare_merge_accumulator(&right).unwrap().commit();
-        assert_eq!(left.snapshot_bundle(), via_snapshot.snapshot_bundle());
+        assert_statistics_close(
+            &left.snapshot_bundle(),
+            &via_snapshot.snapshot_bundle(),
+            None,
+            RawSecondMoments::Exact,
+        );
         let mut scaled = definition.accumulator();
         scaled.merge_scaled_delta(&first, -3.0).unwrap();
         let mut reference = definition.accumulator();
@@ -140,7 +155,12 @@ fn raw_removal_scaled_merges_and_direct_merges_agree_across_policies() {
         reference
             .accumulate_sample(&ObservableSample::new(&definition, vec![]).unwrap())
             .unwrap();
-        assert_eq!(scaled.snapshot_bundle(), reference.snapshot_bundle());
+        assert_statistics_close(
+            &scaled.snapshot_bundle(),
+            &reference.snapshot_bundle(),
+            None,
+            RawSecondMoments::Exact,
+        );
     }
 }
 
@@ -301,9 +321,9 @@ fn runtime_publication_borrows_committed_state_and_preserves_pending_draws() {
         worker
             .accumulate_contribution(&sample(&definition, 1.0))
             .unwrap();
-        let snapshot = worker.snapshot_bundle();
+        let snapshot = worker.snapshot_bundle().unwrap();
         {
-            let view = worker.accumulator_view();
+            let view = worker.accumulator_view().unwrap();
             assert!(matches!(view, Cow::Owned(_)));
             assert_eq!(
                 serde_json::to_value(view.snapshot_view()).unwrap(),
@@ -311,20 +331,23 @@ fn runtime_publication_borrows_committed_state_and_preserves_pending_draws() {
             );
         }
         assert_eq!(worker.pending_sample_count(), 1);
-        worker.update_results(0);
-        assert!(matches!(worker.accumulator_view(), Cow::Borrowed(_)));
-        assert_eq!(worker.snapshot_bundle(), snapshot);
+        worker.update_results(0).unwrap();
+        assert!(matches!(
+            worker.accumulator_view().unwrap(),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(worker.snapshot_bundle().unwrap(), snapshot);
         worker
             .accumulate_contribution(&sample(&definition, -2.0))
             .unwrap();
         {
-            let view = worker.accumulator_view();
+            let view = worker.accumulator_view().unwrap();
             assert!(matches!(view, Cow::Owned(_)));
             assert_eq!(view.histograms["a"].total_sample_count(), 2);
         }
         assert_eq!(worker.pending_sample_count(), 1);
         worker.take_delta();
-        assert_eq!(worker.snapshot_bundle(), snapshot);
+        assert_eq!(worker.snapshot_bundle().unwrap(), snapshot);
     }
 }
 
@@ -335,15 +358,17 @@ fn moving_worker_owner_before_commit_reuses_history_without_changing_reduction()
     initial
         .accumulate_contribution(&sample(&definition, 1.0))
         .unwrap();
-    initial.update_results(0);
-    let checkpoint = initial.snapshot_bundle();
+    initial.update_results(0).unwrap();
+    let checkpoint = initial.snapshot_bundle().unwrap();
     let mut aborted = initial.clone();
     aborted
         .accumulate_contribution(&sample(&definition, 17.0))
         .unwrap();
     drop(aborted);
-    assert_eq!(initial.snapshot_bundle(), checkpoint);
-    let original_bins = initial.accumulator_view().histograms["a"].bins.as_ptr();
+    assert_eq!(initial.snapshot_bundle().unwrap(), checkpoint);
+    let original_bins = initial.accumulator_view().unwrap().histograms["a"]
+        .bins()
+        .as_ptr();
     let mut workers = [initial.clone(), initial.clone()];
     drop(initial);
     for (worker, weight) in workers.iter_mut().zip([2.0, -3.0]) {
@@ -356,9 +381,11 @@ fn moving_worker_owner_before_commit_reuses_history_without_changing_reduction()
     for mut worker in workers {
         owner.merge_samples(&mut worker).unwrap();
     }
-    owner.update_results(1);
+    owner.update_results(1).unwrap();
     assert_eq!(
-        owner.accumulator_view().histograms["a"].bins.as_ptr(),
+        owner.accumulator_view().unwrap().histograms["a"]
+            .bins()
+            .as_ptr(),
         original_bins
     );
     let mut serial = definition.worker();
@@ -367,7 +394,12 @@ fn moving_worker_owner_before_commit_reuses_history_without_changing_reduction()
             .accumulate_contribution(&sample(&definition, weight))
             .unwrap();
     }
-    assert_eq!(owner.snapshot_bundle(), serial.snapshot_bundle());
+    assert_statistics_close(
+        &owner.snapshot_bundle().unwrap(),
+        &serial.snapshot_bundle().unwrap(),
+        None,
+        RawSecondMoments::Exact,
+    );
 }
 
 #[test]

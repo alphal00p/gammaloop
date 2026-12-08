@@ -4,16 +4,17 @@ use colored::Colorize;
 use feynkit_kinematics::FourMomentum as ObservableMomentum;
 use feynkit_observables::Event as ObservableEvent;
 use feynkit_observables::EventMetadata;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeStruct};
+use feynkit_observables::ObservableError;
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use smallvec::SmallVec;
 use spenso::algebra::complex::Complex;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
-use tabled::{
-    Table, Tabled,
-    settings::{Style, style::HorizontalLine},
-};
+use tabled::settings::Style;
+use tabled::settings::style::HorizontalLine;
+use tabled::{Table, Tabled};
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct CutInfo {
@@ -379,24 +380,26 @@ pub struct GenericEvent<T: FloatLike> {
 
 impl<T: FloatLike> GenericEvent<T> {
     /// Translate kinematics once at the observable-processing boundary.
-    pub fn to_observable_event(&self) -> ObservableEvent<F<T>> {
-        ObservableEvent {
-            incoming: self
-                .kinematic_configuration
+    /// See [`ObservableEvent::new`] for the validated standalone event contract.
+    ///
+    /// # Errors
+    /// Rejects mismatched momentum and particle-identity lengths.
+    pub fn to_observable_event(&self) -> Result<ObservableEvent<F<T>>, ObservableError> {
+        ObservableEvent::new(
+            self.kinematic_configuration
                 .0
                 .iter()
                 .map(observable_momentum)
                 .collect(),
-            outgoing: self
-                .kinematic_configuration
+            self.kinematic_configuration
                 .1
                 .iter()
                 .map(observable_momentum)
                 .collect(),
-            incoming_pdgs: self.cut_info.particle_pdgs.0.to_vec(),
-            outgoing_pdgs: self.cut_info.particle_pdgs.1.to_vec(),
-            weight: self.weight.clone(),
-            metadata: EventMetadata {
+            self.cut_info.particle_pdgs.0.to_vec(),
+            self.cut_info.particle_pdgs.1.to_vec(),
+            self.weight.clone(),
+            EventMetadata {
                 graph_id: Some(self.cut_info.graph_id as isize),
                 graph_group_id: self.cut_info.graph_group_id.map(|value| value as isize),
                 orientation_id: self.cut_info.orientation_id.map(|value| value as isize),
@@ -405,7 +408,7 @@ impl<T: FloatLike> GenericEvent<T> {
                     .sampling_channel_id
                     .map(|value| value as isize),
             },
-        }
+        )
     }
 
     /// Scale the event and its addable threshold decomposition through the same normalization
@@ -1070,6 +1073,13 @@ mod tests {
         let decoded: GenericAdditionalWeightInfo<f64> =
             serde_json::from_value(json!({ "weights": [] })).unwrap();
         assert!(decoded.threshold_counterterms.is_none());
+    }
+
+    #[test]
+    fn standalone_event_conversion_rejects_mismatched_particle_identities() {
+        let mut event = GenericEvent::<f64>::default();
+        event.cut_info.particle_pdgs.1.push(6);
+        assert!(event.to_observable_event().is_err());
     }
 
     #[test]

@@ -3,7 +3,8 @@
 //! run the example binary. Times are medians of seven repeated measurements.
 
 use feynkit_observables::{
-    CovarianceMode, EventProcessingSettings, ObservableBatchDelta, ObservableBundleDefinition,
+    BinContribution, CovarianceMode, EventProcessingSettings, HistogramSample,
+    HistogramStatisticsSnapshot, ObservableBatchDelta, ObservableBundleDefinition,
     ObservableSample,
 };
 use serde_json::json;
@@ -51,17 +52,24 @@ fn main() -> Result<(), Box<dyn Error>> {
             }))?;
             let definition = ObservableBundleDefinition::new(&settings)?;
             let mut worker = definition.worker();
-            let empty = worker.prepare_sample(&Vec::new(), &1.0_f64)?;
-            let mut value = serde_json::to_value(empty)?;
-            value["histograms"] = json!([{
-                "observable_index": 0,
-                "bins": (0..occupied).map(|index| json!({
-                    "index": index, "weight": if index % 2 == 0 { 1.0 } else { -0.5 },
-                    "entry_count": 1, "mitigated_fill_count": 0
-                })).collect::<Vec<_>>(),
-                "statistics": {"in_range_entry_count": occupied, "nan_value_count": 0, "mitigated_pair_count": 0}
-            }]);
-            let sample: ObservableSample = serde_json::from_value(value)?;
+            let sample = ObservableSample::new(
+                &definition,
+                vec![HistogramSample {
+                    observable_index: 0,
+                    bins: (0..occupied)
+                        .map(|index| BinContribution {
+                            index,
+                            weight: if index % 2 == 0 { 1.0 } else { -0.5 },
+                            entry_count: 1,
+                            mitigated_fill_count: 0,
+                        })
+                        .collect(),
+                    statistics: HistogramStatisticsSnapshot {
+                        in_range_entry_count: occupied,
+                        ..HistogramStatisticsSnapshot::default()
+                    },
+                }],
+            )?;
             worker.accumulate_contribution(&sample)?;
             let delta = worker.take_delta();
             let histogram = &delta.histograms()[0];

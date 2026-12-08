@@ -3048,7 +3048,9 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
           )
     )]
     fn warm_up(&mut self, model: &Model) -> Result<()> {
-        self.invalidate_runtime_caches();
+        for term in &mut self.data.graph_terms {
+            term.multi_channeling_setup.invalidate_sampling();
+        }
         validate_process_runtime_settings(
             &self.settings,
             self.data.explicit_orientation_sum_only,
@@ -3443,13 +3445,18 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
             }
         }
 
-        self.event_processing_runtime.set(
-            EventProcessingRuntime::from_settings_with_model_and_process_info(
-                &self.settings,
-                model,
-                &histogram_process_info_for_integrand(self)?,
-            )?,
-        );
+        let runtime = EventProcessingRuntime::from_settings_with_model_and_process_info(
+            &self.settings,
+            model,
+            &histogram_process_info_for_integrand(self)?,
+        )?;
+        if !self
+            .event_processing_runtime
+            .as_ref()
+            .is_some_and(|existing| existing.definition() == runtime.definition())
+        {
+            self.event_processing_runtime.set(runtime);
+        }
 
         self.warm_up_sampling()
     }

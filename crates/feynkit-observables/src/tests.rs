@@ -5,9 +5,9 @@ use super::{
     HistogramStatisticsSnapshot, JetClusteringSettings, ObservablePhase, ObservableSettings,
     ObservableValueTransform, QuantitySettings, SelectorDefinitionSettings, SelectorSettings,
 };
-use crate::CovarianceMode;
 use crate::binning;
 use crate::correlations::{HistogramCorrelations, Moment};
+use crate::{CenteredMoment, ContinuousHistogramConfig, CovarianceMode};
 use schemars::schema_for;
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
@@ -18,8 +18,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 fn sample_histogram_snapshot() -> HistogramSnapshot {
     let mut correlations = HistogramCorrelations::new(1, CovarianceMode::None);
-    correlations.in_range_total = Moment::new(5.625);
-    correlations.including_flows_total = Moment::new(15.0);
+    let in_range = CenteredMoment::from_parts(3, 1.25, 1.25, 0.9375).unwrap();
+    let total_mean = 5.75 / 3.0;
+    let including_flows =
+        CenteredMoment::from_parts(3, total_mean, total_mean, 15.0 - total_mean * 5.75).unwrap();
+    correlations.in_range_total = Moment::with_centered(5.625, in_range);
+    correlations.including_flows_total = Moment::with_centered(15.0, including_flows);
     HistogramSnapshot {
         correlations,
         kind: HistogramSnapshotKind::Continuous,
@@ -43,6 +47,7 @@ fn sample_histogram_snapshot() -> HistogramSnapshot {
             entry_count: 3,
             sum_weights: 3.75,
             sum_weights_squared: 5.625,
+            centered: in_range,
             mitigated_fill_count: 2,
         }],
         underflow_bin: HistogramBinSnapshot {
@@ -53,6 +58,7 @@ fn sample_histogram_snapshot() -> HistogramSnapshot {
             entry_count: 1,
             sum_weights: 1.5,
             sum_weights_squared: 2.25,
+            centered: CenteredMoment::from_parts(3, 0.5, 0.5, 1.5).unwrap(),
             mitigated_fill_count: 0,
         },
         overflow_bin: HistogramBinSnapshot {
@@ -63,6 +69,7 @@ fn sample_histogram_snapshot() -> HistogramSnapshot {
             entry_count: 2,
             sum_weights: 0.5,
             sum_weights_squared: 0.25,
+            centered: CenteredMoment::from_parts(3, 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0).unwrap(),
             mitigated_fill_count: 1,
         },
         statistics: HistogramStatisticsSnapshot {
@@ -133,17 +140,14 @@ fn histogram_snapshot_json_round_trip() {
 
 #[test]
 fn continuous_histogram_checkpoint_resumes_worker_merges() {
-    let mut uninterrupted = HistogramAccumulatorState::continuous(
-        "leading_jet_pt_hist".to_string(),
-        "AL".to_string(),
-        ObservablePhase::Real,
-        ObservableValueTransform::Identity,
-        0.0,
-        1000.0,
-        false,
-        true,
-        8,
-    );
+    let mut uninterrupted = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+        title: "leading_jet_pt_hist".to_string(),
+        x_max: 1000.0,
+        log_y_axis: true,
+        n_bins: 8,
+        ..ContinuousHistogramConfig::default()
+    })
+    .unwrap();
     for sample in [
         &[
             (5.0, 1.5),
@@ -227,7 +231,7 @@ fn discrete_histogram_checkpoint_retains_ordering_and_labels() {
 #[test]
 fn histogram_snapshot_rescale_scales_weight_sums_only() {
     let snapshot = sample_histogram_snapshot();
-    let scaled = snapshot.rescaled(2.0);
+    let scaled = snapshot.rescaled(2.0).unwrap();
 
     assert_eq!(scaled.sample_count, snapshot.sample_count);
     assert_eq!(scaled.statistics, snapshot.statistics);
@@ -423,7 +427,7 @@ fn discrete_histogram_constructor_rejects_invalid_range() {
     )
     .unwrap_err();
 
-    assert!(err.to_string().contains("invalid discrete histogram range"));
+    assert!(err.to_string().contains("invalid discrete bin range"));
 }
 
 #[test]

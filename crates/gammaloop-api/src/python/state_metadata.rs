@@ -53,7 +53,10 @@ impl PyStateMetadataReader {
     /// Arbitrary preprocessing commands explicitly require full preparation.
     /// Example: reader.describe_integrand(process_id=0, overrides_json='{"sampling":{"graphs":"monte_carlo"}}').
     #[pyo3(signature = (*, process_id=None, process_name=None, integrand_name=None, graph_groups=None, momentum_space=false, overrides_json="{}", preprocessing_commands=None))]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python keyword-only arguments preserve the existing introspection interface"
+    )]
     fn describe_integrand<'py>(
         &self,
         py: Python<'py>,
@@ -111,6 +114,7 @@ impl PyStateMetadataReader {
     fn error(error: MetadataError) -> PyErr {
         let code = match &error {
             MetadataError::Missing => "missing",
+            MetadataError::ReadLeaseUnavailable => "read_lease_unavailable",
             MetadataError::IncompleteSave => "incomplete_save",
             MetadataError::UnsupportedSchema(_) => "unsupported_schema",
             MetadataError::RevisionMismatch => "revision_mismatch",

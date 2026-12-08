@@ -134,12 +134,14 @@ fn accumulate_results(
         .process_list
         .get_integrand_mut(process_id, &name)?;
     assert!(
-        integrand.observable_snapshot_bundle().is_none_or(|bundle| {
-            bundle
-                .histograms
-                .values()
-                .all(|histogram| histogram.sample_count == 0)
-        }),
+        integrand
+            .observable_snapshot_bundle()?
+            .is_none_or(|bundle| {
+                bundle
+                    .histograms
+                    .values()
+                    .all(|histogram| histogram.sample_count == 0)
+            }),
         "evaluation must not commit observable statistics"
     );
     let mut accumulator = observable_accumulator(cli)?;
@@ -149,7 +151,7 @@ fn accumulate_results(
             &sample.evaluation.integrator_weight,
         )?;
     }
-    Ok(accumulator.snapshot_bundle())
+    Ok(accumulator.snapshot_bundle()?)
 }
 
 fn configure_jet_quantities(cli: &mut CLIState) -> Result<()> {
@@ -1366,7 +1368,7 @@ fn lu_rust_precise_evaluate_samples_returns_precision_tagged_results() -> Result
             }
         }
     }
-    assert_eq!(accumulator.snapshot_bundle().histograms.len(), 2);
+    assert_eq!(accumulator.snapshot_bundle()?.histograms.len(), 2);
     match &results.samples[0].evaluation {
         gammalooprs::integrands::evaluation::PreciseEvaluationResultOutput::Double(result) => {
             assert!(result.evaluation_metadata.is_some());
@@ -1393,7 +1395,7 @@ fn lu_rust_evaluate_samples_respect_event_generation_and_observables() -> Result
     assert!(result.evaluation.event_groups.is_empty());
     assert!(
         observable_accumulator(&mut cli)?
-            .snapshot_bundle()
+            .snapshot_bundle()?
             .histograms
             .is_empty()
     );
@@ -1427,7 +1429,7 @@ fn lu_rust_evaluate_samples_respect_event_generation_and_observables() -> Result
     assert!(result.evaluation.event_groups.is_empty());
     assert!(
         observable_accumulator(&mut cli)?
-            .snapshot_bundle()
+            .snapshot_bundle()?
             .histograms
             .is_empty()
     );
@@ -1443,7 +1445,7 @@ fn lu_rust_evaluate_samples_respect_event_generation_and_observables() -> Result
     assert!(result.evaluation.event_groups.is_empty());
     assert!(
         observable_accumulator(&mut cli)?
-            .snapshot_bundle()
+            .snapshot_bundle()?
             .histograms
             .is_empty()
     );
@@ -1666,6 +1668,27 @@ fn lu_rust_xspace_integrator_weights_scale_observable_histograms() -> Result<()>
     let definition = definition_request.definition(&mut weighted_cli.state)?;
     let mut receiver = definition_request.instantiate(&mut weighted_cli.state)?;
     let mut expected = observable_accumulator(&mut weighted_cli)?;
+    let (process_id, integrand_name) = weighted_cli.state.find_integrand_ref(None, None)?;
+    weighted_cli
+        .state
+        .process_list
+        .get_integrand_mut(process_id, &integrand_name)?
+        .restore_observable_snapshot_bundle(&weighted_observables)?;
+    let assert_preserved = |cli: &mut CLIState| -> Result<()> {
+        let integrand = cli
+            .state
+            .process_list
+            .get_integrand_mut(process_id, &integrand_name)?;
+        assert!(integrand.get_settings().general.generate_events);
+        let current = integrand.observable_snapshot_bundle()?;
+        assert_eq!(current.as_ref(), Some(&weighted_observables));
+        Ok(())
+    };
+    assert_preserved(&mut weighted_cli)?;
+    definition_request.definition(&mut weighted_cli.state)?;
+    assert_preserved(&mut weighted_cli)?;
+    definition_request.instantiate(&mut weighted_cli.state)?;
+    assert_preserved(&mut weighted_cli)?;
     assert!(
         receiver
             .snapshot_bundle()
@@ -1691,7 +1714,9 @@ fn lu_rust_xspace_integrator_weights_scale_observable_histograms() -> Result<()>
         orientations: None,
     };
     let sparse = sparse_request.run_with_observables(&mut weighted_cli.state)?;
+    assert_preserved(&mut weighted_cli)?;
     let delta = sparse_request.run_observables(&mut weighted_cli.state)?;
+    assert_preserved(&mut weighted_cli)?;
     assert_eq!(
         serde_json::to_value(&delta)?,
         serde_json::to_value(&sparse.observables)?
@@ -1715,8 +1740,8 @@ fn lu_rust_xspace_integrator_weights_scale_observable_histograms() -> Result<()>
             &sample.evaluation.integrator_weight,
         )?;
     }
-    expected.accumulate_sample(&Default::default(), &F(2.0))?;
-    assert_eq!(receiver.snapshot_bundle(), expected.snapshot_bundle());
+    expected.accumulate_sample(&[], &F(2.0))?;
+    assert_eq!(receiver.snapshot_bundle(), expected.snapshot_bundle()?);
     let exported = serde_json::to_string(&definition)?;
     let imported: ObservableBundleDefinition = serde_json::from_str(&exported)?;
     assert_eq!(definition.id(), imported.id());
@@ -1748,6 +1773,17 @@ fn lu_rust_xspace_integrator_weights_scale_observable_histograms() -> Result<()>
             .sample_count(),
         0
     );
+    assert_preserved(&mut weighted_cli)?;
+    assert_eq!(
+        sparse_request
+            .run_with_observables(&mut weighted_cli.state)?
+            .observables
+            .sample_count(),
+        0
+    );
+    assert_preserved(&mut weighted_cli)?;
+    definition_request.definition(&mut weighted_cli.state)?;
+    assert_preserved(&mut weighted_cli)?;
     sparse_request.return_generated_events = Some(true);
     assert!(
         sparse_request
@@ -1762,6 +1798,7 @@ fn lu_rust_xspace_integrator_weights_scale_observable_histograms() -> Result<()>
     sparse_request.return_generated_events = Some(false);
     let combined = sparse_request.run_with_observables(&mut weighted_cli.state)?;
     let delta = sparse_request.run_observables(&mut weighted_cli.state)?;
+    assert_preserved(&mut weighted_cli)?;
     assert_eq!(
         serde_json::to_value(&delta)?,
         serde_json::to_value(&combined.observables)?

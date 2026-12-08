@@ -8,25 +8,25 @@ use crate::{
     EntrySelection, ObservableCoordinate, ObservableEntry, ObservableError, ObservableScalar,
     QuantitiesSettings, Result, SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
 };
+use numerica::domains::rational::Rational;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
-#[allow(clippy::enum_variant_names)]
 enum SelectorCriterion {
-    ValueRange {
+    Value {
         selection: EntrySelection,
         entry_index: usize,
         reduction: SelectorReduction,
-        min: Option<f64>,
-        max: Option<f64>,
+        min: Option<Rational>,
+        max: Option<Rational>,
     },
-    DiscreteRange {
+    Discrete {
         selection: EntrySelection,
         entry_index: usize,
         min: Option<isize>,
         max: Option<isize>,
     },
-    CountRange {
+    Count {
         selection: EntrySelection,
         entry_index: usize,
         min: usize,
@@ -37,7 +37,7 @@ enum SelectorCriterion {
 impl SelectorCriterion {
     fn passes<Scalar: ObservableScalar>(&self, entries: &[ObservableEntry<Scalar>]) -> bool {
         match self {
-            SelectorCriterion::ValueRange {
+            SelectorCriterion::Value {
                 selection,
                 entry_index,
                 reduction,
@@ -53,19 +53,19 @@ impl SelectorCriterion {
                         matches!(
                             &entry.coordinate,
                             ObservableCoordinate::Continuous(value)
-                                if value_in_range(value.to_f64(), *min, *max)
+                                if value_in_range(value, min.as_ref(), max.as_ref())
                         )
                     }),
                     SelectorReduction::AllInRange => selected.iter().all(|entry| {
                         matches!(
                             &entry.coordinate,
                             ObservableCoordinate::Continuous(value)
-                                if value_in_range(value.to_f64(), *min, *max)
+                                if value_in_range(value, min.as_ref(), max.as_ref())
                         )
                     }),
                 }
             }
-            SelectorCriterion::DiscreteRange {
+            SelectorCriterion::Discrete {
                 selection,
                 entry_index,
                 min,
@@ -83,7 +83,7 @@ impl SelectorCriterion {
                     )
                 })
             }
-            SelectorCriterion::CountRange {
+            SelectorCriterion::Count {
                 selection,
                 entry_index,
                 min,
@@ -132,12 +132,12 @@ impl ConfiguredSelector {
                         settings.quantity, settings.quantity
                     )));
                 }
-                SelectorCriterion::ValueRange {
+                SelectorCriterion::Value {
                     selection: settings.entry_selection,
                     entry_index: settings.entry_index,
                     reduction: selector.reduction,
-                    min: selector.min,
-                    max: selector.max,
+                    min: configured_bound(selector.min)?,
+                    max: configured_bound(selector.max)?,
                 }
             }
             SelectorDefinitionSettings::DiscreteRange(selector) => {
@@ -147,14 +147,14 @@ impl ConfiguredSelector {
                         settings.quantity, settings.quantity
                     )));
                 }
-                SelectorCriterion::DiscreteRange {
+                SelectorCriterion::Discrete {
                     selection: settings.entry_selection,
                     entry_index: settings.entry_index,
                     min: selector.min,
                     max: selector.max,
                 }
             }
-            SelectorDefinitionSettings::CountRange(selector) => SelectorCriterion::CountRange {
+            SelectorDefinitionSettings::CountRange(selector) => SelectorCriterion::Count {
                 selection: settings.entry_selection,
                 entry_index: settings.entry_index,
                 min: selector.min_count,
@@ -197,15 +197,28 @@ impl ConfiguredSelector {
     }
 }
 
-fn value_in_range(value: f64, min: Option<f64>, max: Option<f64>) -> bool {
+fn configured_bound(bound: Option<f64>) -> Result<Option<Rational>> {
+    bound.map(Rational::try_from).transpose().map_err(|error| {
+        ObservableError::InvalidDefinition(format!("invalid selector bound: {error}"))
+    })
+}
+
+fn value_in_range<Scalar: ObservableScalar>(
+    value: &Scalar,
+    min: Option<&Rational>,
+    max: Option<&Rational>,
+) -> bool {
+    if !value.is_finite() {
+        return false;
+    }
     if let Some(min) = min
-        && value < min
+        && value < &value.from_rational(min)
     {
         return false;
     }
 
     if let Some(max) = max {
-        value <= max
+        value <= &value.from_rational(max)
     } else {
         true
     }

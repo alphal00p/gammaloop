@@ -5,20 +5,36 @@ use crate::quantities::ResolvedQuantityComputation;
 use crate::{CovarianceMode, LocalSmoothing, ObservableError, ObservableScalar, Result};
 use bincode_trait_derive::{Decode, Encode};
 use feynkit_kinematics::{FourMomentum, JetAlgorithm};
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{Display, Formatter, Result as FormatResult};
 use std::result::Result as StdResult;
 use symbolica_utils::serde_defaults;
 use symbolica_utils::serde_defaults::IsDefault;
 
+/// Quantity definitions indexed by stable names. See [`EventProcessingSettings`].
 pub type QuantitiesSettings = BTreeMap<String, QuantitySettings>;
+/// Histograms indexed by stable names independent of display titles. See [`EventProcessingSettings`].
 pub type ObservablesSettings = BTreeMap<String, ObservableSettings>;
+/// Selection definitions indexed by stable names. See [`EventProcessingSettings`].
 pub type SelectorsSettings = BTreeMap<String, SelectorSettings>;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+/// Optional producer catalogues for categorical bin domains and labels.
+///
+/// ```
+/// use feynkit_observables::{EventProcessingSettings, HistogramProcessInfo, ObservableBundleDefinition};
+/// let context = HistogramProcessInfo {
+///     graph_names: vec!["born".into()], graph_to_group_id: vec![0],
+///     graph_group_master_names: vec!["born".into()], ..HistogramProcessInfo::default()
+/// };
+/// let definition = ObservableBundleDefinition::with_context(
+///     &EventProcessingSettings::default(), Some(&[1, 21]), Some(&context))?;
+/// assert!(!definition.worker().has_observables());
+/// # Ok::<(), feynkit_observables::ObservableError>(())
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HistogramProcessInfo {
     pub graph_names: Vec<String>,
     pub graph_to_group_id: Vec<usize>,
@@ -31,6 +47,7 @@ pub struct HistogramProcessInfo {
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+/// Choose all, the leading, or one indexed quantity entry. See [`EventProcessingSettings`].
 pub enum EntrySelection {
     #[default]
     All,
@@ -42,6 +59,7 @@ pub enum EntrySelection {
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+/// Whether any or every selected entry must pass a continuous cut. See [`EventProcessingSettings`].
 pub enum SelectorReduction {
     #[default]
     AnyInRange,
@@ -52,6 +70,7 @@ pub enum SelectorReduction {
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+/// Coordinate transformation applied before bin assignment. See [`EventProcessingSettings`].
 pub enum ObservableValueTransform {
     #[default]
     Identity,
@@ -62,6 +81,7 @@ pub enum ObservableValueTransform {
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+/// Real or imaginary component of the weighted contribution. See [`EventProcessingSettings`].
 pub enum ObservablePhase {
     #[default]
     Real,
@@ -72,6 +92,7 @@ pub enum ObservablePhase {
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+/// Histogram export format; see [`crate::ObservableSnapshotBundle::to_json_file`].
 pub enum ObservableFileFormat {
     #[serde(rename = "none")]
     None,
@@ -83,6 +104,7 @@ pub enum ObservableFileFormat {
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+/// Scalar momentum projection for particle and jet quantities. See [`QuantityComputationSettings::scalar`].
 pub enum FilterQuantity {
     #[serde(rename = "E")]
     Energy,
@@ -127,10 +149,9 @@ impl FilterQuantity {
         match self {
             FilterQuantity::Energy => Some(momentum.temporal.value.clone()),
             FilterQuantity::CosThetaP => incoming_beam.map(|beam| {
-                let beam_spatial = beam.spatial.clone();
-                let momentum_spatial = momentum.spatial.clone();
-                beam_spatial.dot(&momentum_spatial)
-                    / (beam_spatial.norm() * momentum_spatial.norm())
+                let beam_spatial = &beam.spatial;
+                let momentum_spatial = &momentum.spatial;
+                beam_spatial.dot(momentum_spatial) / (beam_spatial.norm() * momentum_spatial.norm())
             }),
             FilterQuantity::PT => Some(momentum.pt()),
             FilterQuantity::Rapidity => Some(momentum.rapidity()),
@@ -143,13 +164,14 @@ impl FilterQuantity {
     }
 }
 
-impl fmt::Display for FilterQuantity {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+impl Display for FilterQuantity {
+    fn fmt(&self, f: &mut Formatter) -> FormatResult {
         write!(f, "{}", self.setting_name())
     }
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+/// Key used to order quantity entries before entry selection. See [`EventProcessingSettings`].
 pub enum QuantityOrdering {
     #[serde(rename = "PT")]
     PT,
@@ -185,8 +207,8 @@ impl QuantityOrdering {
     }
 }
 
-impl fmt::Display for QuantityOrdering {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+impl Display for QuantityOrdering {
+    fn fmt(&self, f: &mut Formatter) -> FormatResult {
         write!(f, "{}", self.setting_name())
     }
 }
@@ -194,6 +216,7 @@ impl fmt::Display for QuantityOrdering {
 #[derive(
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
+/// Ascending or descending entry order. See [`EventProcessingSettings`].
 pub enum QuantityOrder {
     #[serde(rename = "Ascending")]
     Ascending,
@@ -211,8 +234,8 @@ impl QuantityOrder {
     }
 }
 
-impl fmt::Display for QuantityOrder {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+impl Display for QuantityOrder {
+    fn fmt(&self, f: &mut Formatter) -> FormatResult {
         write!(f, "{}", self.setting_name())
     }
 }
@@ -221,6 +244,7 @@ impl fmt::Display for QuantityOrder {
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+/// Produce one scalar per object, a count, or pairwise coordinates. See [`EventProcessingSettings`].
 pub enum QuantityComputation {
     #[default]
     Scalar,
@@ -229,6 +253,8 @@ pub enum QuantityComputation {
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+/// Pairwise momentum projection; DeltaR uses pseudorapidity and wrapped azimuth.
+/// See [`EventProcessingSettings`] for quantity configuration.
 pub enum PairQuantity {
     #[serde(rename = "DeltaR")]
     DeltaR,
@@ -252,8 +278,8 @@ impl PairQuantity {
     }
 }
 
-impl fmt::Display for PairQuantity {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+impl Display for PairQuantity {
+    fn fmt(&self, f: &mut Formatter) -> FormatResult {
         write!(f, "{}", self.setting_name())
     }
 }
@@ -262,6 +288,7 @@ impl fmt::Display for PairQuantity {
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+/// Pair selection before computing a pairwise quantity. See [`EventProcessingSettings`].
 pub enum PairingMode {
     #[default]
     AllPairs,
@@ -275,8 +302,8 @@ impl PairingMode {
     }
 }
 
-impl fmt::Display for PairingMode {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+impl Display for PairingMode {
+    fn fmt(&self, f: &mut Formatter) -> FormatResult {
         write!(f, "{}", self.setting_name())
     }
 }
@@ -317,9 +344,9 @@ impl QuantitySourceKind {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(default, deny_unknown_fields)]
+/// Shared projection, pairing and ordering settings. See [`Self::scalar`].
 pub struct QuantityComputationSettings {
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     #[schemars(
@@ -359,6 +386,13 @@ pub struct QuantityComputationSettings {
 }
 
 impl QuantityComputationSettings {
+    /// Construct a descending scalar projection with source-appropriate default ordering.
+    ///
+    /// ```
+    /// use feynkit_observables::{FilterQuantity, QuantityComputationSettings};
+    /// let computation = QuantityComputationSettings::scalar(FilterQuantity::PT);
+    /// assert_eq!(computation.quantity, Some(FilterQuantity::PT));
+    /// ```
     pub fn scalar(quantity: FilterQuantity) -> Self {
         Self {
             computation: QuantityComputation::Scalar,
@@ -371,16 +405,20 @@ impl QuantityComputationSettings {
     }
 
     fn try_normalized_for_source(&self, source: QuantitySourceKind) -> Result<Self> {
-        match self.computation {
-            QuantityComputation::Scalar => Ok(Self {
+        match self.resolve_for_source(source)? {
+            ResolvedQuantityComputation::Scalar {
+                quantity,
+                ordering,
+                order,
+            } => Ok(Self {
                 computation: QuantityComputation::Scalar,
-                quantity: Some(self.quantity.unwrap_or(FilterQuantity::PT)),
+                quantity: Some(quantity),
                 pair_quantity: None,
                 pairing: None,
-                ordering: Some(self.ordering.unwrap_or(source.default_scalar_ordering())),
-                order: self.order,
+                ordering: Some(ordering),
+                order,
             }),
-            QuantityComputation::Count => Ok(Self {
+            ResolvedQuantityComputation::Count => Ok(Self {
                 computation: QuantityComputation::Count,
                 quantity: None,
                 pair_quantity: None,
@@ -388,23 +426,18 @@ impl QuantityComputationSettings {
                 ordering: None,
                 order: QuantityOrder::Descending,
             }),
-            QuantityComputation::Pair => {
-                let ordering = self.ordering.unwrap_or(QuantityOrdering::Quantity);
-                if ordering != QuantityOrdering::Quantity {
-                    return Err(ObservableError::InvalidDefinition(format!(
-                        "Pair quantities only support ordering=Quantity, got ordering={ordering}"
-                    )));
-                }
-
-                Ok(Self {
-                    computation: QuantityComputation::Pair,
-                    quantity: None,
-                    pair_quantity: Some(self.pair_quantity.unwrap_or(PairQuantity::DeltaR)),
-                    pairing: Some(self.pairing.unwrap_or_default()),
-                    ordering: Some(QuantityOrdering::Quantity),
-                    order: self.order,
-                })
-            }
+            ResolvedQuantityComputation::Pair {
+                quantity,
+                pairing,
+                order,
+            } => Ok(Self {
+                computation: QuantityComputation::Pair,
+                quantity: None,
+                pair_quantity: Some(quantity),
+                pairing: Some(pairing),
+                ordering: Some(QuantityOrdering::Quantity),
+                order,
+            }),
         }
     }
 
@@ -412,27 +445,39 @@ impl QuantityComputationSettings {
         &self,
         source: QuantitySourceKind,
     ) -> Result<ResolvedQuantityComputation> {
-        let normalized = self.try_normalized_for_source(source)?;
-        match normalized.computation {
+        match self.computation {
             QuantityComputation::Scalar => Ok(ResolvedQuantityComputation::Scalar {
-                quantity: normalized.quantity.unwrap(),
-                ordering: normalized.ordering.unwrap(),
-                order: normalized.order,
+                quantity: self.quantity.unwrap_or(FilterQuantity::PT),
+                ordering: self.ordering.unwrap_or(source.default_scalar_ordering()),
+                order: self.order,
             }),
             QuantityComputation::Count => Ok(ResolvedQuantityComputation::Count),
-            QuantityComputation::Pair => Ok(ResolvedQuantityComputation::Pair {
-                quantity: normalized.pair_quantity.unwrap(),
-                pairing: normalized.pairing.unwrap(),
-                order: normalized.order,
-            }),
+            QuantityComputation::Pair => {
+                let ordering = self.ordering.unwrap_or(QuantityOrdering::Quantity);
+                if ordering != QuantityOrdering::Quantity {
+                    return Err(ObservableError::InvalidDefinition(format!(
+                        "Pair quantities only support ordering=Quantity, got ordering={ordering}"
+                    )));
+                }
+                Ok(ResolvedQuantityComputation::Pair {
+                    quantity: self.pair_quantity.unwrap_or(PairQuantity::DeltaR),
+                    pairing: self.pairing.unwrap_or_default(),
+                    order: self.order,
+                })
+            }
         }
     }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
+#[allow(
+    non_snake_case,
+    reason = "dR is the established serialized jet-radius setting"
+)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(default, deny_unknown_fields)]
+/// Jet algorithm, radius, minimum transverse momentum and constituent filter.
+/// See [`EventProcessingSettings`] for serialized configuration.
 pub struct JetClusteringSettings {
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     pub algorithm: JetAlgorithm,
@@ -499,9 +544,9 @@ impl JetClusteringSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(deny_unknown_fields)]
+/// PDG-filtered outgoing-particle quantity. See [`EventProcessingSettings`].
 pub struct ParticleQuantitySettings {
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub pdgs: Vec<isize>,
@@ -521,9 +566,9 @@ impl ParticleQuantitySettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(deny_unknown_fields)]
+/// Quantity of clustered outgoing jets. See [`EventProcessingSettings`].
 pub struct JetQuantitySettings {
     #[serde(flatten)]
     pub clustering: JetClusteringSettings,
@@ -543,9 +588,9 @@ impl JetQuantitySettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+/// Named quantity source and computation. See [`EventProcessingSettings`].
 pub enum QuantitySettings {
     Particle(ParticleQuantitySettings),
     Jet(JetQuantitySettings),
@@ -558,6 +603,23 @@ pub enum QuantitySettings {
 }
 
 impl QuantitySettings {
+    /// Resolve source-dependent defaults and discard settings irrelevant to the computation.
+    ///
+    /// ```
+    /// use feynkit_observables::{FilterQuantity, ParticleQuantitySettings,
+    ///     QuantityComputationSettings, QuantityOrdering, QuantitySettings};
+    /// let quantity = QuantitySettings::Particle(ParticleQuantitySettings {
+    ///     pdgs: vec![6], computation: QuantityComputationSettings::scalar(FilterQuantity::PT),
+    /// });
+    /// let normalized = quantity.try_normalized()?;
+    /// if let QuantitySettings::Particle(settings) = normalized {
+    ///     assert_eq!(settings.computation.ordering, Some(QuantityOrdering::Quantity));
+    /// }
+    /// # Ok::<(), feynkit_observables::ObservableError>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Rejects pair computations ordered by anything other than their computed quantity.
     pub fn try_normalized(&self) -> Result<Self> {
         match self {
             QuantitySettings::Particle(settings) => {
@@ -574,17 +636,12 @@ impl QuantitySettings {
             QuantitySettings::SamplingChannelId {} => Ok(QuantitySettings::SamplingChannelId {}),
         }
     }
-
-    pub fn normalized(&self) -> Self {
-        self.try_normalized()
-            .expect("quantity settings should normalize successfully")
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(deny_unknown_fields)]
+/// Inclusive scalar bounds; nonfinite coordinates never pass. See [`EventProcessingSettings`].
 pub struct ValueRangeSelectorSettings {
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     #[schemars(description = "Optional lower bound. Use null to disable the lower cut.")]
@@ -597,9 +654,9 @@ pub struct ValueRangeSelectorSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(deny_unknown_fields)]
+/// Inclusive bounds on categorical coordinates. See [`EventProcessingSettings`].
 pub struct DiscreteRangeSelectorSettings {
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     #[schemars(description = "Optional inclusive lower bound. Use null to disable.")]
@@ -610,9 +667,9 @@ pub struct DiscreteRangeSelectorSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(deny_unknown_fields)]
+/// Inclusive bounds on the number of selected entries. See [`EventProcessingSettings`].
 pub struct CountRangeSelectorSettings {
     pub min_count: usize,
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
@@ -620,9 +677,9 @@ pub struct CountRangeSelectorSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[serde(tag = "selector", rename_all = "snake_case")]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+/// Scalar, categorical, or entry-count selection criterion. See [`EventProcessingSettings`].
 pub enum SelectorDefinitionSettings {
     ValueRange(ValueRangeSelectorSettings),
     DiscreteRange(DiscreteRangeSelectorSettings),
@@ -630,8 +687,8 @@ pub enum SelectorDefinitionSettings {
 }
 
 #[derive(Debug, Clone, Encode, Decode, PartialEq)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+/// Named quantity selection, optionally also applied globally. See [`EventProcessingSettings`].
 pub struct SelectorSettings {
     pub quantity: String,
     pub active: bool,
@@ -720,12 +777,11 @@ struct CountRangeSelectorSettingsSerde {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[allow(clippy::enum_variant_names)]
 #[serde(untagged)]
 enum SelectorSettingsSerde {
-    ValueRange(ValueRangeSelectorSettingsSerde),
-    DiscreteRange(DiscreteRangeSelectorSettingsSerde),
-    CountRange(CountRangeSelectorSettingsSerde),
+    Value(ValueRangeSelectorSettingsSerde),
+    Discrete(DiscreteRangeSelectorSettingsSerde),
+    Count(CountRangeSelectorSettingsSerde),
 }
 
 impl JsonSchema for SelectorSettings {
@@ -733,7 +789,7 @@ impl JsonSchema for SelectorSettings {
         "SelectorSettings".into()
     }
 
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         <SelectorSettingsSerde as JsonSchema>::json_schema(generator)
     }
 }
@@ -788,7 +844,7 @@ impl<'de> Deserialize<'de> for SelectorSettings {
     {
         let settings = SelectorSettingsSerde::deserialize(deserializer)?;
         Ok(match settings {
-            SelectorSettingsSerde::ValueRange(settings) => SelectorSettings {
+            SelectorSettingsSerde::Value(settings) => SelectorSettings {
                 quantity: settings.quantity,
                 active: settings.active,
                 entry_selection: settings.entry_selection,
@@ -799,7 +855,7 @@ impl<'de> Deserialize<'de> for SelectorSettings {
                     reduction: settings.reduction,
                 }),
             },
-            SelectorSettingsSerde::DiscreteRange(settings) => SelectorSettings {
+            SelectorSettingsSerde::Discrete(settings) => SelectorSettings {
                 quantity: settings.quantity,
                 active: settings.active,
                 entry_selection: settings.entry_selection,
@@ -811,7 +867,7 @@ impl<'de> Deserialize<'de> for SelectorSettings {
                     },
                 ),
             },
-            SelectorSettingsSerde::CountRange(settings) => SelectorSettings {
+            SelectorSettingsSerde::Count(settings) => SelectorSettings {
                 quantity: settings.quantity,
                 active: settings.active,
                 entry_selection: settings.entry_selection,
@@ -826,9 +882,10 @@ impl<'de> Deserialize<'de> for SelectorSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(default, deny_unknown_fields)]
+/// Uniform continuous bins on the half-open interval `[x_min, x_max)`.
+/// Bounds and bin count are validated when building a definition; see [`EventProcessingSettings`].
 pub struct ContinuousHistogramSettings {
     #[serde(skip_serializing_if = "serde_defaults::is_float::<0>")]
     pub x_min: f64,
@@ -875,6 +932,7 @@ impl Default for ContinuousHistogramSettings {
 )]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+/// Display ordering, independent of canonical bin identifiers. See [`EventProcessingSettings`].
 pub enum DiscreteBinOrdering {
     #[default]
     AscendingBinId,
@@ -883,6 +941,7 @@ pub enum DiscreteBinOrdering {
 }
 
 impl DiscreteBinOrdering {
+    /// Serialized display-order key. See [`EventProcessingSettings`] for settings serialization.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::AscendingBinId => "ascending_bin_id",
@@ -893,8 +952,8 @@ impl DiscreteBinOrdering {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[serde(tag = "type", rename_all = "snake_case")]
+/// Explicit or producer-inferred categorical bin domain. See [`EventProcessingSettings`].
 pub enum DiscreteBinDomainSettings {
     ExplicitRange { min: isize, max: isize },
     SingleBin,
@@ -905,8 +964,8 @@ pub enum DiscreteBinDomainSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[serde(tag = "type", rename_all = "snake_case")]
+/// Explicit or producer-inferred display labels. See [`EventProcessingSettings`].
 pub enum DiscreteBinLabelsSettings {
     Custom { labels: Vec<String> },
     BinId,
@@ -917,9 +976,9 @@ pub enum DiscreteBinLabelsSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(default, deny_unknown_fields)]
+/// Categorical bin domain, labels and presentation settings. See [`EventProcessingSettings`].
 pub struct DiscreteHistogramSettings {
     pub domain: DiscreteBinDomainSettings,
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
@@ -958,9 +1017,9 @@ impl Default for DiscreteHistogramSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[allow(non_snake_case)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+/// Continuous or categorical histogram layout. See [`EventProcessingSettings`].
 pub enum HistogramSettings {
     Continuous(ContinuousHistogramSettings),
     Discrete(DiscreteHistogramSettings),
@@ -973,8 +1032,9 @@ impl Default for HistogramSettings {
 }
 
 #[derive(Debug, Clone, Encode, Decode, PartialEq)]
-#[allow(non_snake_case)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+/// One histogram's source, selectors, moments and resolution policy.
+/// See [`EventProcessingSettings`] for a complete serialized definition.
 pub struct ObservableSettings {
     pub covariance: CovarianceMode,
     pub local_smoothing: Option<LocalSmoothing>,
@@ -1007,7 +1067,7 @@ struct ObservableSettingsSerde {
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     local_smoothing: Option<LocalSmoothing>,
     quantity: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     selections: Vec<String>,
     #[serde(default, skip_serializing_if = "is_default_entry_selection")]
     entry_selection: EntrySelection,
@@ -1048,7 +1108,7 @@ impl JsonSchema for ObservableSettings {
         "ObservableSettings".into()
     }
 
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         <ObservableSettingsSerde as JsonSchema>::json_schema(generator)
     }
 }
@@ -1182,8 +1242,8 @@ fn default_histogram_type_description() -> String {
     "AL".to_string()
 }
 
-fn is_default_histogram_type_description(value: &String) -> bool {
-    serde_defaults::show_defaults_helper(value == &default_histogram_type_description())
+fn is_default_histogram_type_description(value: &str) -> bool {
+    serde_defaults::show_defaults_helper(value == default_histogram_type_description())
 }
 
 fn is_default_entry_selection(selection: &EntrySelection) -> bool {
@@ -1207,7 +1267,20 @@ fn is_default_observable_phase(phase: &ObservablePhase) -> bool {
 }
 
 /// Named definitions compiled independently of any event generator or integrator.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+///
+/// ```
+/// use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};
+/// let settings: EventProcessingSettings = serde_json::from_str(r#"{
+///   "quantities": {"pt": {"type": "particle", "pdgs": [6], "quantity": "PT"}},
+///   "selectors": {"positive": {"quantity": "pt", "selector": "value_range", "min": 0.0}},
+///   "observables": {"top_pt": {"quantity": "pt", "selections": ["positive"],
+///     "x_min": 0.0, "x_max": 100.0, "n_bins": 10}}
+/// }"#)?;
+/// let definition = ObservableBundleDefinition::new(&settings)?;
+/// assert!(definition.worker().has_observables());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct EventProcessingSettings {
     pub quantities: QuantitiesSettings,

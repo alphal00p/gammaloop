@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    CovarianceMode, HistogramAccumulatorState, ObservablePhase, ObservableSnapshotBundle,
-    ObservableValueTransform,
+    ContinuousHistogramConfig, CovarianceMode, HistogramAccumulatorState, ObservablePhase,
+    ObservableSnapshotBundle,
 };
 use crate::{DiscreteBinOrdering, ObservableError};
 use bincode::config;
@@ -9,17 +9,13 @@ use bincode::serde as bincode_serde;
 use std::collections::BTreeMap;
 
 fn snapshot(mode: CovarianceMode, weights: &[f64]) -> ObservableSnapshotBundle {
-    let mut histogram = HistogramAccumulatorState::continuous(
-        "duplicate title".into(),
-        "AL".into(),
-        ObservablePhase::Real,
-        ObservableValueTransform::Identity,
-        0.0,
-        4.0,
-        false,
-        false,
-        4,
-    );
+    let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+        title: "duplicate title".into(),
+        x_max: 4.0,
+        n_bins: 4,
+        ..ContinuousHistogramConfig::default()
+    })
+    .unwrap();
     histogram.configure_statistics(mode, None).unwrap();
     for &weight in weights {
         histogram
@@ -183,6 +179,206 @@ fn full_and_dyadic_union_preserves_exact_rebinning_and_binary_recovery() {
             .value
             .is_some()
     );
+}
+
+#[test]
+fn discrete_full_and_dyadic_union_uses_canonical_range_statistics() {
+    let sources = [CovarianceMode::Full, CovarianceMode::Dyadic].map(|mode| {
+        let mut histogram = HistogramAccumulatorState::discrete(
+            "categories".into(),
+            "AL".into(),
+            ObservablePhase::Real,
+            10,
+            13,
+            DiscreteBinOrdering::ValueDescending,
+            false,
+            vec![],
+        )
+        .unwrap();
+        histogram.configure_statistics(mode, None).unwrap();
+        for weight in [1.0, 3.0] {
+            histogram
+                .fill_discrete_sample(&[
+                    (10, weight),
+                    (11, 2.0 * weight),
+                    (12, -weight),
+                    (13, 4.0 * weight),
+                ])
+                .unwrap();
+        }
+        ObservableSnapshotBundle {
+            definition: None,
+            histograms: BTreeMap::from([("categories".into(), histogram.snapshot())]),
+        }
+    });
+    let layout = IndependentEstimateLayout::from_snapshots(&sources).unwrap();
+    let contributions = sources
+        .iter()
+        .map(|source| layout.contribution(source, 1.0).unwrap())
+        .collect::<Vec<_>>();
+    let mut aggregate = layout.into_accumulator().unwrap();
+    for contribution in &contributions {
+        aggregate.add_contribution(contribution).unwrap();
+    }
+    let histogram = &aggregate.histograms()["categories"];
+    let first_pair = histogram.integral(0..2).unwrap();
+    assert_eq!(first_pair.mean, Some(12.0));
+    assert!((first_pair.error.unwrap().powi(2) - 18.0).abs() < 1e-12);
+    assert_eq!(histogram.covariance(0, 1).unwrap().value, Some(4.0));
+    assert_eq!(histogram.covariance(0, 2).unwrap().value, None);
+    assert!(histogram.rebin_at(&[0, 2, 4]).is_err());
+}
+
+#[test]
+fn discrete_dyadic_integrals_preserve_display_order_and_inferred_pairs() {
+    for ordering in [
+        DiscreteBinOrdering::AscendingBinId,
+        DiscreteBinOrdering::ValueDescending,
+    ] {
+        let mut histogram = HistogramAccumulatorState::discrete(
+            "categories".into(),
+            "AL".into(),
+            ObservablePhase::Real,
+            10,
+            13,
+            ordering,
+            false,
+            vec![],
+        )
+        .unwrap();
+        histogram
+            .configure_statistics(CovarianceMode::Dyadic, None)
+            .unwrap();
+        for weight in [1.0, 3.0] {
+            histogram
+                .fill_discrete_sample(&[
+                    (10, 3.0 * weight),
+                    (11, 4.0 * weight),
+                    (12, -weight),
+                    (13, -2.0 * weight),
+                ])
+                .unwrap();
+        }
+        let snapshot = histogram.snapshot();
+        let pair = snapshot.integral(0..2).unwrap();
+        assert_eq!(pair.mean, Some(14.0));
+        assert_eq!(pair.error, Some(7.0));
+        assert_eq!(snapshot.covariance(0, 1).unwrap(), 12.0);
+        let pair = snapshot.integral(2..4).unwrap();
+        assert_eq!(pair.mean, Some(-6.0));
+        assert_eq!(pair.error, Some(3.0));
+        assert!(snapshot.integral(1..3).is_err());
+        assert!(snapshot.rebin(2).is_err());
+    }
+}
+
+#[test]
+fn identity_rebin_preserves_exact_state_and_unknown_statistics() {
+    for weights in [&[][..], &[1.0][..], &[1.0, 3.0][..]] {
+        let source = snapshot(CovarianceMode::None, weights);
+        let layout = IndependentEstimateLayout::from_snapshots([&source]).unwrap();
+        let contribution = layout.contribution(&source, 1.0).unwrap();
+        let mut aggregate = layout.into_accumulator().unwrap();
+        aggregate.add_contribution(&contribution).unwrap();
+        let histogram = &aggregate.histograms()["x"];
+        assert_eq!(histogram.rebin_at(&[0, 1, 2, 3, 4]).unwrap(), *histogram);
+        assert!(histogram.rebin_at(&[0, 1, 1, 3, 4]).is_err());
+    }
+}
+
+#[test]
+fn sparse_rebin_does_not_invent_partially_recorded_cross_statistics() {
+    let source = snapshot(
+        CovarianceMode::Banded {
+            max_bin_distance: 1,
+        },
+        &[1.0, 3.0],
+    );
+    let layout = IndependentEstimateLayout::from_snapshots([&source]).unwrap();
+    let contribution = layout.contribution(&source, 1.0).unwrap();
+    let mut aggregate = layout.into_accumulator().unwrap();
+    aggregate.add_contribution(&contribution).unwrap();
+    let histogram = &aggregate.histograms()["x"];
+    let rebinned = histogram.rebin_at(&[0, 2, 3, 4]).unwrap();
+    assert!(matches!(
+        rebinned.covariance(0, 1),
+        Err(ObservableError::MissingCovariance { .. })
+    ));
+    assert_eq!(
+        rebinned.covariance(1, 2).unwrap().value,
+        histogram.covariance(2, 3).unwrap().value
+    );
+    assert_eq!(rebinned.bin(0).unwrap(), histogram.integral(0..2).unwrap());
+}
+
+#[test]
+fn large_sparse_rebin_retains_linear_statistical_storage() {
+    let bin_count = 4096;
+    let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+        title: "large sparse".into(),
+        x_max: bin_count as f64,
+        n_bins: bin_count,
+        ..ContinuousHistogramConfig::default()
+    })
+    .unwrap();
+    histogram
+        .configure_statistics(
+            CovarianceMode::Banded {
+                max_bin_distance: 1,
+            },
+            None,
+        )
+        .unwrap();
+    histogram
+        .fill_continuous_sample(&[(0.5, 1.0), (1.5, 2.0), (2.5, 3.0)])
+        .unwrap();
+    histogram.fill_continuous_sample(&[]).unwrap();
+    let source = ObservableSnapshotBundle {
+        definition: None,
+        histograms: BTreeMap::from([("x".into(), histogram.snapshot())]),
+    };
+    let layout = IndependentEstimateLayout::from_snapshots([&source]).unwrap();
+    let contribution = layout.contribution(&source, 1.0).unwrap();
+    let mut aggregate = layout.into_accumulator().unwrap();
+    aggregate.add_contribution(&contribution).unwrap();
+    let histogram = &aggregate.histograms()["x"];
+    assert_eq!(
+        histogram
+            .rebin_at(&(0..=bin_count).collect::<Vec<_>>())
+            .unwrap(),
+        *histogram
+    );
+    let boundaries = (0..=bin_count)
+        .filter(|&index| index != 1)
+        .collect::<Vec<_>>();
+    let rebinned = histogram.rebin_at(&boundaries).unwrap();
+    assert_eq!(rebinned.bin(0).unwrap().mean, Some(1.5));
+    assert_eq!(rebinned.bin(0).unwrap().error, Some(1.5));
+    assert!(rebinned.layout().statistics().len() < 3 * bin_count);
+}
+
+#[test]
+fn rebin_reconstructs_consistent_reporting_sums_from_centered_statistics() {
+    for mode in [CovarianceMode::Full, CovarianceMode::Dyadic] {
+        let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+            x_max: 4.0,
+            n_bins: 4,
+            ..ContinuousHistogramConfig::default()
+        })
+        .unwrap();
+        histogram.configure_statistics(mode, None).unwrap();
+        for value in [1e8, 1e8 + 1.0] {
+            histogram
+                .fill_continuous_sample(&[(0.5, value), (1.5, -1e8 + 1.0)])
+                .unwrap();
+        }
+        let rebinned = histogram.snapshot().rebin_at(&[0, 2, 4]).unwrap();
+        rebinned.validate().unwrap();
+        assert_eq!(rebinned.bins[0].sum_weights, 3.0);
+        assert_eq!(rebinned.bins[0].sum_weights_squared, 5.0);
+        assert_eq!(rebinned.variance(0).unwrap(), 0.25);
+        assert_eq!(rebinned.integral(0..1).unwrap().mean, Some(1.5));
+    }
 }
 
 #[test]

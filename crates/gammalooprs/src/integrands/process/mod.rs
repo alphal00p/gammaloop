@@ -20,7 +20,7 @@ use crate::momentum::{Rotation, ThreeMomentum};
 use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent, HistogramProcessInfo,
     ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
-    ObservableBundleDefinition, ObservableFileFormat, ObservableSnapshotBundle,
+    ObservableBundleDefinition, ObservableError, ObservableFileFormat, ObservableSnapshotBundle,
 };
 use crate::processes::{
     CutGroupId, GraphGenerationStats, GraphGroupSelectionSpec, StandaloneExportSettings,
@@ -34,7 +34,7 @@ use bincode_trait_derive::{Decode, Encode};
 use color_eyre::owo_colors::OwoColorize;
 use colored::Colorize;
 use enum_dispatch::enum_dispatch;
-use eyre::{Context, Report, eyre};
+use eyre::{Context, eyre};
 use gammaloop_sample::{DiscreteGraphSample, GammaLoopSample, parameterize};
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeVec, HedgePair, Orientation};
@@ -54,7 +54,11 @@ use tracing::{debug, warn};
 use typed_index_collections::TiVec;
 pub mod amplitude;
 pub mod cache_debugging;
+mod compiled_artifact;
 pub mod cross_section;
+pub use compiled_artifact::ExternalCompiledArtifact;
+mod discrete_selection;
+pub use discrete_selection::{DiscreteSelectionError, ResolvedDiscreteSelection};
 pub(crate) mod fermi_surface;
 pub mod gammaloop_sample;
 pub mod ir;
@@ -172,7 +176,7 @@ pub(crate) fn discrete_sampling_depth_for_settings(
 fn invalid_discrete_sampling_depth_error(
     settings: &DiscreteGraphSamplingSettings,
     actual_depth: usize,
-) -> eyre::Report {
+) -> DiscreteSelectionError {
     let mut axes = vec!["graph group"];
     if settings.sample_orientations {
         axes.push("orientation");
@@ -184,14 +188,13 @@ fn invalid_discrete_sampling_depth_error(
         axes.push("channel");
     }
 
-    eyre!(
-        "This integrand uses discrete graph sampling (sample_orientations = {}, sampling_type = {}), so x-space evaluation requires {} discrete dimensions [{}], but got {}.",
-        settings.sample_orientations,
-        discrete_sampling_type_name(&settings.sampling_type),
-        axes.len(),
-        axes.join(", "),
-        actual_depth
-    )
+    DiscreteSelectionError::InvalidDepth {
+        sample_orientations: settings.sample_orientations,
+        sampling_type: discrete_sampling_type_name(&settings.sampling_type),
+        expected: axes.len(),
+        axes: axes.join(", "),
+        actual: actual_depth,
+    }
 }
 
 /// Validate the ordered graph/orientation/channel indices without constructing an evaluator.
@@ -205,16 +208,15 @@ pub fn resolve_discrete_selection_for_sampling(
     group_count: usize,
     mut orientation_count_for_group: impl FnMut(GroupId) -> Option<usize>,
     mut channel_count_for_group: impl FnMut(GroupId) -> Result<Option<usize>>,
-) -> Result<(Option<GroupId>, Option<usize>, Option<SamplingChannelId>)> {
+) -> StdResult<ResolvedDiscreteSelection, DiscreteSelectionError> {
     match sampling {
         SamplingSettings::Default(_) | SamplingSettings::MultiChanneling(_) => {
             if !discrete_dimensions.is_empty() {
-                return Err(eyre!(
-                    "This integrand does not use discrete graph sampling; expected no discrete dimensions, got {:?}.",
-                    discrete_dimensions
-                ));
+                return Err(DiscreteSelectionError::UnexpectedDimensions {
+                    actual: discrete_dimensions.len(),
+                });
             }
-            Ok((None, None, None))
+            Ok(ResolvedDiscreteSelection::default())
         }
         SamplingSettings::DiscreteGraphs(settings) => {
             let expected_depth = discrete_sampling_depth_for_settings(settings);
@@ -227,28 +229,26 @@ pub fn resolve_discrete_selection_for_sampling(
 
             let group_id = GroupId(discrete_dimensions[0]);
             if group_id.0 >= group_count {
-                return Err(eyre!(
-                    "Discrete graph group index {} is out of range; the integrand has {} groups.",
-                    group_id.0,
-                    group_count
-                ));
+                return Err(DiscreteSelectionError::GroupOutOfRange {
+                    group: group_id.0,
+                    count: group_count,
+                });
             }
 
             let orientation = if settings.sample_orientations {
                 let orientation = discrete_dimensions[1];
                 let orientation_count = orientation_count_for_group(group_id).ok_or_else(|| {
-                    eyre!(
-                        "Could not determine orientation count for group {}.",
-                        group_id.0
-                    )
+                    DiscreteSelectionError::MissingCardinality {
+                        group: group_id.0,
+                        axis: "orientation",
+                    }
                 })?;
                 if orientation >= orientation_count {
-                    return Err(eyre!(
-                        "Orientation {} is out of range for graph group {}; the group has {} orientations.",
+                    return Err(DiscreteSelectionError::OrientationOutOfRange {
+                        group: group_id.0,
                         orientation,
-                        group_id.0,
-                        orientation_count
-                    ));
+                        count: orientation_count,
+                    });
                 }
                 Some(orientation)
             } else {
@@ -258,26 +258,32 @@ pub fn resolve_discrete_selection_for_sampling(
             let channel = match &settings.sampling_type {
                 DiscreteGraphSamplingType::SamplingMultiChanneling(_) => {
                     let channel_index = *discrete_dimensions.last().expect("validated depth");
-                    let channel_count = channel_count_for_group(group_id)?.ok_or_else(|| {
-                        eyre!(
-                            "Could not determine channel count for group {}.",
-                            group_id.0
-                        )
-                    })?;
+                    let channel_count = channel_count_for_group(group_id)
+                        .map_err(|source| DiscreteSelectionError::Catalogue {
+                            group: group_id.0,
+                            source: source.into(),
+                        })?
+                        .ok_or_else(|| DiscreteSelectionError::MissingCardinality {
+                            group: group_id.0,
+                            axis: "channel",
+                        })?;
                     if channel_index >= channel_count {
-                        return Err(eyre!(
-                            "Channel {} is out of range for graph group {}; the group has {} channels.",
-                            channel_index,
-                            group_id.0,
-                            channel_count
-                        ));
+                        return Err(DiscreteSelectionError::ChannelOutOfRange {
+                            group: group_id.0,
+                            channel: channel_index,
+                            count: channel_count,
+                        });
                     }
                     Some(SamplingChannelId::from(channel_index))
                 }
                 _ => None,
             };
 
-            Ok((Some(group_id), orientation, channel))
+            Ok(ResolvedDiscreteSelection {
+                group_id: Some(group_id),
+                orientation_id: orientation,
+                channel_id: channel,
+            })
         }
     }
 }
@@ -288,7 +294,7 @@ impl ProcessIntegrand {
     /// evaluators are omitted. See `StateMetadataReader` in `gammaloop-api` for deployment use.
     ///
     /// # Errors
-    /// Propagates traversal or serialized artifact-reference errors.
+    /// Propagates evaluator traversal errors; references are inspected without serialization.
     pub fn external_artifact_paths(&mut self) -> Result<Vec<Option<PathBuf>>> {
         let mut paths = Vec::new();
         let mut visit = |evaluator: &mut GenericEvaluator| {
@@ -297,13 +303,7 @@ impl ProcessIntegrand {
                     evaluator
                         .f64_compiled
                         .as_ref()
-                        .map(|compiled| {
-                            let reference = serde_json::to_value(compiled)?;
-                            Ok::<PathBuf, Report>(serde_json::from_value(
-                                reference["path"].clone(),
-                            )?)
-                        })
-                        .transpose()?,
+                        .map(|compiled| compiled.path().to_path_buf()),
                 );
             }
             Ok(())
@@ -480,7 +480,7 @@ impl ProcessIntegrand {
     }
 
     pub fn warm_up(&mut self, model: &Model) -> Result<()> {
-        let settings = self.get_mut_settings();
+        let settings = self.get_settings();
         if matches!(
             &settings.sampling,
             SamplingSettings::DiscreteGraphs(settings) if settings.sample_orientations
@@ -591,6 +591,19 @@ impl ProcessIntegrand {
                 integrand.invalidate_runtime_caches();
                 &mut integrand.settings
             }
+        }
+    }
+
+    /// Set event export without invalidating the observable program or its statistics.
+    /// Scoped evaluation requests use this independently of sampling settings.
+    ///
+    /// ```ignore
+    /// integrand.set_generate_events(false);
+    /// ```
+    pub fn set_generate_events(&mut self, enabled: bool) {
+        match self {
+            Self::Amplitude(integrand) => integrand.settings.general.generate_events = enabled,
+            Self::CrossSection(integrand) => integrand.settings.general.generate_events = enabled,
         }
     }
 
@@ -787,7 +800,7 @@ impl ProcessIntegrand {
     pub fn resolve_discrete_selection(
         &self,
         discrete_dimensions: &[usize],
-    ) -> Result<(Option<GroupId>, Option<usize>, Option<SamplingChannelId>)> {
+    ) -> StdResult<ResolvedDiscreteSelection, DiscreteSelectionError> {
         let group_count = match self {
             ProcessIntegrand::Amplitude(integrand) => integrand.data.graph_group_structure.len(),
             ProcessIntegrand::CrossSection(integrand) => integrand.data.graph_group_structure.len(),
@@ -1178,7 +1191,7 @@ impl ProcessIntegrand {
         }
 
         Ok(RawBatchEvaluationResult {
-            statistics: StatisticsCounter::from_evaluation_results(&results),
+            statistics: StatisticsCounter::from_evaluation_results(&results)?,
             samples: results,
         })
     }
@@ -1214,7 +1227,7 @@ impl ProcessIntegrand {
         }
 
         Ok(RawBatchEvaluationResult {
-            statistics: StatisticsCounter::from_evaluation_results(&results),
+            statistics: StatisticsCounter::from_evaluation_results(&results)?,
             samples: results,
         })
     }
@@ -1339,7 +1352,14 @@ impl ProcessIntegrand {
         }
     }
 
-    pub fn update_event_processing_runtime(&mut self, iter: usize) {
+    /// Commit pending observable draws; see [`EventProcessingRuntime`] for a worker example.
+    ///
+    /// # Errors
+    /// Rejects invalid moments or counter overflow without draining pending draws.
+    pub fn update_event_processing_runtime(
+        &mut self,
+        iter: usize,
+    ) -> StdResult<(), ObservableError> {
         match self {
             ProcessIntegrand::Amplitude(integrand) => {
                 update_event_processing_runtime(integrand, iter)
@@ -1368,7 +1388,14 @@ impl ProcessIntegrand {
         }
     }
 
-    pub fn observable_snapshot_bundle(&self) -> Option<ObservableSnapshotBundle> {
+    /// Snapshot configured observables; see [`EventProcessingRuntime`] for a worker example.
+    /// Returns `None` when no observable runtime is configured.
+    ///
+    /// # Errors
+    /// Rejects invalid pending moments or counter overflow without changing the integrand.
+    pub fn observable_snapshot_bundle(
+        &self,
+    ) -> StdResult<Option<ObservableSnapshotBundle>, ObservableError> {
         match self {
             ProcessIntegrand::Amplitude(integrand) => observable_snapshot_bundle(integrand),
             ProcessIntegrand::CrossSection(integrand) => observable_snapshot_bundle(integrand),
@@ -1377,7 +1404,7 @@ impl ProcessIntegrand {
 
     pub(crate) fn observable_accumulator_view(
         &self,
-    ) -> Option<Cow<'_, ObservableAccumulatorBundle>> {
+    ) -> StdResult<Option<Cow<'_, ObservableAccumulatorBundle>>, ObservableError> {
         let runtime = match self {
             Self::Amplitude(integrand) => integrand.event_processing_runtime(),
             Self::CrossSection(integrand) => integrand.event_processing_runtime(),
@@ -1385,6 +1412,7 @@ impl ProcessIntegrand {
         runtime
             .filter(|runtime| runtime.has_observables())
             .map(|runtime| runtime.accumulator_view())
+            .transpose()
     }
 
     pub fn write_observable_snapshots(
@@ -1392,7 +1420,7 @@ impl ProcessIntegrand {
         path: impl AsRef<Path>,
         format: ObservableFileFormat,
     ) -> Result<()> {
-        let Some(bundle) = self.observable_accumulator_view() else {
+        let Some(bundle) = self.observable_accumulator_view()? else {
             return Ok(());
         };
         match format {
@@ -1542,16 +1570,13 @@ pub fn histogram_process_info_for_integrand<I: ProcessIntegrandImpl>(
         .collect_vec();
     let graph_to_group_id = (0..integrand.graph_count())
         .map(|graph_id| {
-            integrand
-                .graph_group_id_for_graph(graph_id)
-                .unwrap_or_else(|| {
-                    panic!(
-                        "graph {} is missing a graph-group mapping for histogram process info",
-                        graph_id
-                    )
-                })
+            integrand.graph_group_id_for_graph(graph_id).ok_or_else(|| {
+                eyre!(
+                    "graph {graph_id} is missing a graph-group mapping for histogram process info"
+                )
+            })
         })
-        .collect_vec();
+        .collect::<Result<Vec<_>>>()?;
     let graph_group_master_names = integrand
         .get_group_structure()
         .iter_enumerated()
@@ -1652,17 +1677,13 @@ pub(crate) fn prepare_buffered_event<T: FloatLike>(
     }
 
     let build_start = Instant::now();
-    let mut event = build_event()?;
+    let event = build_event()?;
     let mut event_processing_time = build_start.elapsed();
     let generated_event_count = usize::from(rotation.is_identity());
 
     let selector_start = Instant::now();
     let selectors_pass = if let Some(runtime) = event_processing_runtime {
-        if rotation.is_identity() {
-            runtime.process_event(&mut event)
-        } else {
-            runtime.process_event_for_selectors(&mut event)
-        }
+        runtime.process_event(&event)?
     } else {
         true
     };
@@ -1710,10 +1731,14 @@ fn merge_event_processing_runtime<I: ProcessIntegrandImpl>(
     }
 }
 
-fn update_event_processing_runtime<I: ProcessIntegrandImpl>(integrand: &mut I, iter: usize) {
+fn update_event_processing_runtime<I: ProcessIntegrandImpl>(
+    integrand: &mut I,
+    iter: usize,
+) -> StdResult<(), ObservableError> {
     if let Some(runtime) = integrand.event_processing_runtime_mut() {
-        runtime.update_results(iter);
+        runtime.update_results(iter)?;
     }
+    Ok(())
 }
 
 fn take_observable_delta<I: ProcessIntegrandImpl>(
@@ -1727,11 +1752,12 @@ fn take_observable_delta<I: ProcessIntegrandImpl>(
 
 fn observable_snapshot_bundle<I: ProcessIntegrandImpl>(
     integrand: &I,
-) -> Option<ObservableSnapshotBundle> {
+) -> StdResult<Option<ObservableSnapshotBundle>, ObservableError> {
     integrand
         .event_processing_runtime()
         .filter(|runtime| runtime.has_observables())
         .map(|runtime| runtime.snapshot_bundle())
+        .transpose()
 }
 
 fn restore_observable_snapshot_bundle<I: ProcessIntegrandImpl>(
@@ -3102,7 +3128,7 @@ pub trait ProcessIntegrandImpl {
     /// Returns an error for an invalid graph, orientation, channel, or discrete depth.
     fn expected_x_space_dimension(&self, discrete_dimensions: &[usize]) -> Result<usize> {
         let sampling = &self.get_settings().sampling;
-        let (group_id, _, _) = resolve_discrete_selection_for_sampling(
+        let ResolvedDiscreteSelection { group_id, .. } = resolve_discrete_selection_for_sampling(
             sampling,
             discrete_dimensions,
             self.get_group_structure().len(),
@@ -7717,7 +7743,7 @@ pub(crate) mod tests {
                 .as_f64()
                 .unwrap();
             assert!((reported - f64::from(exponent)).abs() < 1.0e-10);
-            let statistics = StatisticsCounter::from_evaluation_results(&[evaluation]);
+            let statistics = StatisticsCounter::from_evaluation_results(&[evaluation]).unwrap();
             let Some(NumericalStabilityMedian::InRange {
                 log10_relative_accuracy,
             }) = statistics
@@ -9147,9 +9173,9 @@ pub(crate) mod tests {
             |_| Ok::<Option<usize>, eyre::Report>(Some(8)),
         )
         .unwrap();
-        assert_eq!(selected.0, Some(GroupId(2)));
-        assert_eq!(selected.1, Some(5));
-        assert_eq!(selected.2, Some(SamplingChannelId::from(7)));
+        assert_eq!(selected.group_id, Some(GroupId(2)));
+        assert_eq!(selected.orientation_id, Some(5));
+        assert_eq!(selected.channel_id, Some(SamplingChannelId::from(7)));
 
         let error = super::resolve_discrete_selection_for_sampling(
             &settings,
