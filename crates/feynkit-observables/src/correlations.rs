@@ -432,13 +432,31 @@ impl CenteredMoment {
     }
 
     fn agrees(actual: f64, expected: f64, scale: f64, count: usize) -> bool {
+        Self::agrees_with_floor(actual, expected, scale, count, 0.0)
+    }
+
+    fn agrees_with_floor(
+        actual: f64,
+        expected: f64,
+        scale: f64,
+        count: usize,
+        absolute_floor: f64,
+    ) -> bool {
         let tolerance = (64.0 * f64::EPSILON * count.max(1) as f64)
             * actual.abs().max(expected.abs()).max(scale);
-        actual.is_finite() && expected.is_finite() && (actual - expected).abs() <= tolerance
+        actual.is_finite()
+            && expected.is_finite()
+            && (actual - expected).abs() <= tolerance.max(absolute_floor)
     }
 
     /// Check raw reporting sums against the authoritative scalar centered state.
     /// See the type example. This does not obtain variance by raw subtraction.
+    ///
+    /// In the subnormal range a rounded product can differ from its exact value by
+    /// half a subnormal spacing. For N accumulated draws the raw path rounds up to
+    /// N squares. The centered path rounds up to N−1 merge corrections (including zero padding)
+    /// and the final mean-square term. Subnormal sums lie on the same uniform
+    /// lattice. Allow one spacing per draw when comparing those two paths.
     ///
     /// # Errors
     /// Rejects malformed counters, nonfinite/negative squares, and inconsistent reporting sums.
@@ -450,8 +468,9 @@ impl CenteredMoment {
         let expected_sum = centered.mean_left * samples as f64;
         let expected_square = centered.co_moment + expected_sum * centered.mean_left;
         let cancellation_scale = square.sqrt() * (samples as f64).sqrt();
+        let square_roundoff = samples as f64 * f64::from_bits(1);
         if !Self::agrees(sum, expected_sum, cancellation_scale, samples)
-            || !Self::agrees(square, expected_square, 0.0, samples)
+            || !Self::agrees_with_floor(square, expected_square, 0.0, samples, square_roundoff)
         {
             return Err(ObservableError::InvalidMoments);
         }
@@ -1239,8 +1258,58 @@ impl HistogramCorrelations {
 #[cfg(test)]
 mod tests {
     use super::{CenteredMoment, HistogramEstimator};
+    use crate::ObservableError;
     use bincode::{config, serde as bincode_serde};
     use serde::{Deserialize, Serialize};
+
+    #[test]
+    fn subnormal_bin_square_survives_zero_padding() {
+        for weight in [2.0462967423353958e-160_f64, -8.066829013360955e-157] {
+            let moments = CenteredMoment::from_value(weight).padded(16).unwrap();
+            let square = weight * weight;
+            assert!(square.is_subnormal());
+            moments.validate_raw(weight, square, 16).unwrap();
+            for inconsistent in [
+                f64::from_bits(square.to_bits() - 128),
+                f64::from_bits(square.to_bits() + 128),
+            ] {
+                assert!(matches!(
+                    moments.validate_raw(weight, inconsistent, 16),
+                    Err(ObservableError::InvalidMoments)
+                ));
+            }
+            assert!(matches!(
+                moments.validate_raw(weight * 1.01, square, 16),
+                Err(ObservableError::InvalidMoments)
+            ));
+            assert!(matches!(
+                moments.validate_raw(weight, square, 15),
+                Err(ObservableError::InvalidCount)
+            ));
+        }
+    }
+
+    #[test]
+    fn square_roundoff_preserves_scalar_validation_guards() {
+        let moments = CenteredMoment::from_value(1.0).padded(16).unwrap();
+        moments.validate_raw(1.0, 1.0, 16).unwrap();
+        for square in [f64::NAN, f64::INFINITY, -f64::from_bits(1), 1.01] {
+            assert!(matches!(
+                moments.validate_raw(1.0, square, 16),
+                Err(ObservableError::InvalidMoments)
+            ));
+        }
+        for sum in [f64::NAN, f64::INFINITY, 1.01] {
+            assert!(matches!(
+                moments.validate_raw(sum, 1.0, 16),
+                Err(ObservableError::InvalidMoments)
+            ));
+        }
+        assert!(matches!(
+            CenteredMoment::default().validate_raw(0.0, f64::from_bits(1), 0),
+            Err(ObservableError::InvalidMoments)
+        ));
+    }
 
     #[test]
     fn binary_estimator_tags_preserve_legacy_and_reject_retired_smoothing() {

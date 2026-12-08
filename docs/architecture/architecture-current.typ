@@ -1930,6 +1930,9 @@ histogram-level `sample_count` rather than explicit zero fills.
 Centered moments are authoritative for uncertainty queries, parallel merging and checked
 removal; raw sums are retained for reporting and validated for consistency. Integral
 statistics retain their own first moments to preserve their original signed summation order.
+For raw squared-sum validation, the rounding budget is at least one subnormal binary64
+spacing per draw. This accounts for independently rounded squares and centered corrections
+when the relative tolerance underflows. The check preserves both recorded moments.
 
 The default legacy mode preserves `misbinning_max_normalized_distance`:
 within each group it greedily pairs nearest opposite-sign nonzero fills in adjacent
