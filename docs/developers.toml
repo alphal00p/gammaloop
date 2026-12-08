@@ -462,7 +462,10 @@ anchor = "pub struct FeynmanDiagram {"
 # No-impact attestation 2026-11-26: the display stack adds renderer exports,
 # a drawing error and display regressions. Graph construction, routing,
 # retained tensors and persistence use the existing ownership boundaries.
-digest = "bf876435a546b8b474db29109205e498e8b86ce4"
+# No-impact attestation 2026-11-27: the crate root re-exports the miniature
+# stamp weight constant of the scene options. Graph construction, routing,
+# retained tensors and persistence are unchanged.
+digest = "4aeaadb8ea3a67f7054d4709e8758f8e9e53387b"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -2430,7 +2433,9 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # source tiers.
 # No-impact attestation 2026-11-26: Native lane regression fixtures are
 # compile-time test inputs. Production and runtime source ownership is unchanged.
-digest = "3c64e35e23c2467baf22fabb666cbdddbae3e4d1"
+# No-impact attestation 2026-11-27: the feynkit-py fixture closure also stages the
+# installed UV spinney, wood and forest regressions; producers are unchanged.
+digest = "dcfcecca2719b08e6506f2af2113d87235bc6bb7"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2509,7 +2514,10 @@ end_anchor = "\nin\n{\n  inherit"
 # No-impact attestation 2026-11-26:
 # The installed native notebook check also runs graph highlighting
 # regressions. Wheel production and runtime licensing are unchanged.
-digest = "93015e575351b49028da9e5bc9f764eb03be4c9f"
+# No-impact attestation 2026-11-27: the installed native notebook check also runs
+# the UV spinney, wood, forest and counterterm regressions. Wheel production and
+# runtime licensing are unchanged.
+digest = "812aff28a8a08991f25cd837aec74f7b558f80b0"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
