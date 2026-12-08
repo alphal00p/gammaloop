@@ -101,8 +101,13 @@
       const leaf = !node.children.length,
         contribution = leaf ? data.orientations[state.orientation].contributions[node.terms[0]] : null,
         coefficient = contribution?.coefficient || "1",
-        numerator = contribution?.numerator_html || "1",
-        value = `${coefficient === "1" ? "" : coefficient === "-1" ? "−" : coefficient.replaceAll("-", "−") + (numerator !== "1" ? " · " : "")}${numerator === "1" && coefficient !== "1" && coefficient !== "-1" ? "" : numerator}`;
+        numerator = contribution?.numerator_html || "1";
+      let value = numerator;
+      if (coefficient !== "1") {
+        const signedCoefficient = coefficient.replaceAll("-", "−");
+        const multiplier = coefficient === "-1" ? "−" : `${signedCoefficient} · `;
+        value = numerator === "1" ? signedCoefficient : `${multiplier}(${numerator})`;
+      }
       const explanation = contribution ? Object.entries(contribution.energy_map).map(([edge, value]) => `q${edge}⁰ = ${value}`).join("; ") : "";
       const fraction = factors
         ? root.expressionDisplay.fraction(`<span class="hs-contribution-numerator">${value}</span>`, factors, `data-path-active="${active}" data-shared-families="${node.terms.length}"`)
