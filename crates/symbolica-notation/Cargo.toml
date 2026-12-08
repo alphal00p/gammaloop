@@ -9,3 +9,8 @@ license = "MIT"
 roxmltree = "0.21.1"
 symbolica = { workspace = true, default-features = false }
 thiserror = { workspace = true }
+
+[features]
+default = ["native"]
+native = ["symbolica/integer-gmp", "symbolica/float-mpfr"]
+wasm = ["symbolica/wasm"]

@@ -8,7 +8,7 @@ license = "MIT"
 version = "0.1.0"
 
 [workspace.dependencies]
-symbolica-notation = { path = "../crates/symbolica-notation" }
+symbolica-notation = { path = "../crates/symbolica-notation", default-features = false, features = ["wasm"] }
 idenso = { path = "../crates/idenso", default-features = false, features = ["wasm"] }
 spenso = { path = "../crates/spenso", default-features = false, features = ["portable-payload", "symbolica", "wasm"] }
 symbolica = { version = "3.0.1", default-features = false, features = ["wasm"] }
