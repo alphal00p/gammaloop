@@ -25,6 +25,7 @@ use gammalooprs::integrands::{
 use gammalooprs::observables::events::AdditionalWeightKey;
 use gammalooprs::processes::ProcessCollection;
 use gammalooprs::settings::{
+    SamplingSettings,
     global::RepresentationMode,
     runtime::{IntegralEstimate, SlotIntegrationResult},
 };
@@ -140,6 +141,9 @@ struct IntegratedUvCase<'a> {
     targets: IntegratedUvTargets,
     integrated_ct_relative_error_limit: Option<f64>,
     check_mu_r_dependence: bool,
+    /// LTD switches the card to projected local-4D UV and summed orientations,
+    /// since it requires both.
+    representation: RepresentationMode,
 }
 
 struct IntegratedUvResults {
@@ -940,15 +944,17 @@ fn integrated_uv_profile_passes(
     process: &str,
     integrand_name: &str,
 ) -> Result<bool> {
-    let medium = &cli.cli_settings.global.generation.medium;
-    let allow_vanishing_missing_fits = medium.vacuum_subtraction;
+    let generation = &cli.cli_settings.global.generation;
+    let allow_vanishing_missing_fits = generation.medium.vacuum_subtraction;
+    // Explicit residue sums, which LTD requires, are profiled whole.
+    let per_orientation = !generation.explicit_orientation_sum_only;
     let res = Profile::UltraViolet(UltraVioletProfile {
         process: Some(ProcessRef::Unqualified(process.to_string())),
         integrand_name: Some(integrand_name.to_string()),
         min_scale_exponent: UV_PROFILE_MIN_SCALE_EXPONENT,
         max_scale_exponent: UV_PROFILE_MAX_SCALE_EXPONENT,
         n_points: UV_PROFILE_N_POINTS,
-        per_orientation: true,
+        per_orientation,
         allow_vanishing_missing_fits,
         ..Default::default()
     })
@@ -1107,7 +1113,22 @@ fn run_integrated_uv_case(case: &IntegratedUvCase<'_>) -> IntegratedUvCaseResult
     };
 
     let case_result = (|| -> Result<()> {
-        cli.cli_settings.global.generation.uv.orchestrator = UVOrchestrator::Compare;
+        let ltd = case.representation == RepresentationMode::Ltd;
+        let generation = &mut cli.cli_settings.global.generation;
+        generation.uv.orchestrator = UVOrchestrator::Compare;
+        if ltd {
+            generation.three_dimensional_representations = vec![RepresentationMode::Ltd];
+            generation.explicit_orientation_sum_only = true;
+            generation.orientation_pattern = Default::default();
+            generation.uv.local_uv_cts_from_expanded_4d_integrands = true;
+            // Generation rejects sampled orientations for complete residue sums,
+            // and runtime commands cannot run before the card imports its model.
+            if let SamplingSettings::DiscreteGraphs(sampling) =
+                &mut cli.default_runtime_settings.sampling
+            {
+                sampling.sample_orientations = false;
+            }
+        }
         cli.run_command("run generate")?;
         set_original_integrated_uv_scales(&mut cli, case)?;
         add_integrated_uv_scale_variants(&mut cli, case)?;
@@ -2001,6 +2022,7 @@ fn dod0_bubble_uv() {
         },
         integrated_ct_relative_error_limit: None,
         check_mu_r_dependence: true,
+        representation: RepresentationMode::Cff,
     });
 }
 
@@ -2024,6 +2046,7 @@ fn dod1_bubble_uv() {
         },
         integrated_ct_relative_error_limit: None,
         check_mu_r_dependence: true,
+        representation: RepresentationMode::Cff,
     });
 }
 
@@ -2047,6 +2070,7 @@ fn dod2_bubble_uv() {
         },
         integrated_ct_relative_error_limit: None,
         check_mu_r_dependence: true,
+        representation: RepresentationMode::Cff,
     });
 }
 
@@ -2070,6 +2094,7 @@ fn se1l_uv() {
         },
         integrated_ct_relative_error_limit: None,
         check_mu_r_dependence: true,
+        representation: RepresentationMode::Cff,
     });
 }
 
@@ -2093,6 +2118,7 @@ fn sunrise_scalar_1_uv() {
         },
         integrated_ct_relative_error_limit: Some(INTEGRATED_CT_RELATIVE_ERROR_LIMIT),
         check_mu_r_dependence: true,
+        representation: RepresentationMode::Cff,
     });
 }
 
@@ -2114,6 +2140,7 @@ fn dotted_sunrise_uv() {
         targets: IntegratedUvTargets::default(),
         integrated_ct_relative_error_limit: None,
         check_mu_r_dependence: true,
+        representation: RepresentationMode::Cff,
     });
 }
 
@@ -2135,6 +2162,7 @@ fn dotted_dt_uv() {
         targets: IntegratedUvTargets::default(),
         integrated_ct_relative_error_limit: None,
         check_mu_r_dependence: true,
+        representation: RepresentationMode::Cff,
     });
 }
 
@@ -2156,6 +2184,7 @@ fn epem_a_bbx_amp_uv() {
         targets: IntegratedUvTargets::default(),
         integrated_ct_relative_error_limit: None,
         check_mu_r_dependence: true,
+        representation: RepresentationMode::Cff,
     });
 }
 
@@ -2227,9 +2256,19 @@ fn helicity_amplitude_norm_stability_uses_both_components() -> Result<()> {
 
 #[test]
 fn thermal_sunrise_uv() {
+    run_thermal_sunrise_uv("thermal_sunrise", RepresentationMode::Cff);
+}
+
+/// LTD with projected local-4D UV reaches the same analytic pressure.
+#[test]
+fn thermal_sunrise_ltd_uv() {
+    run_thermal_sunrise_uv("thermal_sunrise_ltd", RepresentationMode::Ltd);
+}
+
+fn run_thermal_sunrise_uv(test_name: &str, representation: RepresentationMode) {
     run_single_integrated_uv_case(&IntegratedUvCase {
         run_card: "uv/thermal_sunrise",
-        test_name: "thermal_sunrise",
+        test_name,
         process: "thermal_sunrise",
         integrand_name: "2L",
         integrator: THERMAL_SUNRISE_INTEGRATED_UV_INTEGRATOR,
@@ -2251,6 +2290,7 @@ fn thermal_sunrise_uv() {
         },
         integrated_ct_relative_error_limit: Some(INTEGRATED_CT_RELATIVE_ERROR_LIMIT),
         check_mu_r_dependence: false,
+        representation,
     });
 }
 
@@ -8350,6 +8390,7 @@ soft_ir_uv.total > 0 && soft_ir_uv.resolved > 0 && soft_ir_uv.failed == 0
             targets: IntegratedUvTargets::default(),
             integrated_ct_relative_error_limit: None,
             check_mu_r_dependence: true,
+            representation: RepresentationMode::Cff,
         });
     }
 
@@ -8371,6 +8412,7 @@ soft_ir_uv.total > 0 && soft_ir_uv.resolved > 0 && soft_ir_uv.failed == 0
             targets: IntegratedUvTargets::default(),
             integrated_ct_relative_error_limit: None,
             check_mu_r_dependence: true,
+            representation: RepresentationMode::Cff,
         });
     }
 
@@ -8392,6 +8434,7 @@ soft_ir_uv.total > 0 && soft_ir_uv.resolved > 0 && soft_ir_uv.failed == 0
             targets: IntegratedUvTargets::default(),
             integrated_ct_relative_error_limit: None,
             check_mu_r_dependence: true,
+            representation: RepresentationMode::Cff,
         });
     }
 }

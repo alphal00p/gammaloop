@@ -9,8 +9,8 @@ The medium is at rest in the frame of the supplied momenta.
 == Scope and limitations
 
 Medium modes generate fixed-order amplitudes only; cross sections are rejected. Connected vacuum
-graphs, which give the pressure, are the only amplitudes validated against literature values.
-Higher-point amplitudes are supported but remain experimental.
+graphs, which give the pressure, are the only amplitudes validated against literature values,
+in both CFF and LTD. Higher-point amplitudes are supported but remain experimental.
 
 Medium modes support CFF, LTD, and mixed CFF/LTD generation. CFF supports direct 3D
 or projected 4D UV subtraction. LTD requires
