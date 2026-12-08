@@ -1220,7 +1220,19 @@ impl LibraryRep {
 
     #[cfg(feature = "symbolica")]
     pub fn symbol(&self) -> Symbol {
-        REPS.read().unwrap()[*self].symbol
+        use std::cell::RefCell;
+        thread_local! {
+            static REP_TO_SYMBOL: RefCell<ahash::AHashMap<LibraryRep, Symbol>> =
+                RefCell::new(ahash::AHashMap::new());
+        }
+        if let Some(symbol) = REP_TO_SYMBOL.with(|cache| cache.borrow().get(self).copied()) {
+            return symbol;
+        }
+        let symbol = REPS.read().unwrap()[*self].symbol;
+        REP_TO_SYMBOL.with(|cache| {
+            cache.borrow_mut().insert(*self, symbol);
+        });
+        symbol
     }
 
     pub fn name(&self) -> String {
@@ -1234,8 +1246,19 @@ impl LibraryRep {
 
     #[cfg(feature = "symbolica")]
     fn from_registered_or_portable_symbol(symbol: Symbol) -> Result<Self, RepresentationError> {
+        use std::cell::RefCell;
+        thread_local! {
+            static SYMBOL_TO_REP: RefCell<ahash::AHashMap<Symbol, LibraryRep>> =
+                RefCell::new(ahash::AHashMap::new());
+        }
+        if let Some(rep) = SYMBOL_TO_REP.with(|cache| cache.borrow().get(&symbol).copied()) {
+            return Ok(rep);
+        }
         let registered = { REPS.read().unwrap().find_symbol(symbol) };
         if let Some(representation) = registered {
+            SYMBOL_TO_REP.with(|cache| {
+                cache.borrow_mut().insert(symbol, representation);
+            });
             return Ok(representation);
         }
 

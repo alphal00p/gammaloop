@@ -4,6 +4,8 @@ use colored::Colorize;
 use eyre::{eyre, Context};
 use gammalooprs::utils::F;
 #[cfg(feature = "ufo-import")]
+use pep440_rs::Version;
+#[cfg(feature = "ufo-import")]
 use pyo3::prelude::*;
 
 use std::path::{Path, PathBuf};
@@ -53,12 +55,10 @@ pub(crate) fn load_ufo_model(
 /// The shared metadata adapter requires the isolated import API added in 1.0.1.
 #[cfg(feature = "ufo-import")]
 fn require_ufo_loader_version(version: &str, python: &str) -> eyre::Result<()> {
-    let release = version
-        .split('.')
-        .take(3)
-        .map(str::parse::<u64>)
-        .collect::<std::result::Result<Vec<_>, _>>();
-    if !release.is_ok_and(|parts| parts.as_slice() >= [1, 0, 1].as_slice()) {
+    let installed = version.parse::<Version>().wrap_err_with(|| {
+        format!("Invalid ufo-model-loader version {version:?} in Python environment {python}")
+    })?;
+    if installed < Version::new([1, 0, 1]) {
         return Err(eyre!(
             "UFO import requires ufo-model-loader>=1.0.1; found {version}. Upgrade the loader in Python environment {python}."
         ));
@@ -923,7 +923,7 @@ mod tests {
             simplify_model: false,
         }
         .run(&mut state)?;
-        let graphs = Graph::from_finalized_runtime_path(
+        let graphs = Graph::from_dot_path(
             test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &state.model,
         )?;
@@ -1002,7 +1002,7 @@ mod tests {
             simplify_model: true,
         }
         .run(&mut state)?;
-        let graphs = Graph::from_finalized_runtime_path(
+        let graphs = Graph::from_dot_path(
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &state.model,
         )?;
@@ -1052,7 +1052,7 @@ mod tests {
 
         // Programmatic imports are checked before indexing the session model.
         let foreign_model = state.model.with_restriction(Some("foreign".into()))?;
-        let foreign = Graph::from_finalized_runtime_path(
+        let foreign = Graph::from_dot_path(
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &foreign_model,
         )?;
@@ -1091,15 +1091,34 @@ mod tests {
 
     #[cfg(feature = "ufo-import")]
     #[test]
-    fn ufo_import_rejects_loader_without_chemical_potential_support() {
-        for version in ["0.1.8", "1.0.0", "dev"] {
+    fn ufo_import_checks_pep440_loader_versions() {
+        for version in ["0.1.8", "1.0.0.post2", "1.0.1rc1", "1.0.1.dev2"] {
             let error = require_ufo_loader_version(version, "python")
                 .unwrap_err()
                 .to_string();
             assert!(error.contains("ufo-model-loader>=1.0.1"), "{error}");
             assert!(error.contains(version), "{error}");
         }
-        for version in ["1.0.1", "1.1.0", "2.0.0", "12.3"] {
+        let error = require_ufo_loader_version("dev", "test-python")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Invalid ufo-model-loader version"),
+            "{error}"
+        );
+        assert!(error.contains("dev"), "{error}");
+        assert!(error.contains("test-python"), "{error}");
+
+        for version in [
+            "1.0.1",
+            "1.0.1+local",
+            "1.0.1.post1",
+            "1.0.2a1",
+            "1.1.0rc1",
+            "2.0.0",
+            "12.3",
+            "1!0.1",
+        ] {
             require_ufo_loader_version(version, "python").unwrap();
         }
     }

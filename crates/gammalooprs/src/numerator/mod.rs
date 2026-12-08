@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use aind::Aind;
+use feynkit_graph::symbols;
 use idenso::tensor::{AlgebraContraction, AlgebraSettings, ContractSettings, SymbolicTensor};
 use idenso::{
     CookMode, CookSettings, coad, cof, color::ColorSimplifySettings, color_cas, color_idx,
@@ -367,15 +368,84 @@ impl JsonSchema for GlobalPrefactor {
 }
 
 impl GlobalPrefactor {
-    pub fn polarizations(&self) -> Vec<(PolDef, Atom)> {
+    /// The numerator, owning its private indices.
+    ///
+    /// The numerator and the projector are written independently of each other
+    /// and of every vertex and edge numerator, so the contractions each closes
+    /// are scoped apart before a product forms. The scopes are FeynKit's
+    /// diagram-wide ones, [`symbols::numerator_prefactor_scope`] and
+    /// [`symbols::projector_scope`]. The external interface and the retained
+    /// tensor are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the index occurrences of the numerator are invalid.
+    ///
+    /// ```
+    /// use gammalooprs::numerator::GlobalPrefactor;
+    /// use idenso::tensor::SymbolicTensor;
+    /// use symbolica::parse;
+    ///
+    /// let closed = SymbolicTensor::infer_indexed(parse!(
+    ///     "spenso::g(spenso::mink(4, 1), spenso::mink(4, 1))"
+    /// ))?;
+    /// let prefactor = GlobalPrefactor {
+    ///     projector: closed.clone(),
+    ///     num: closed,
+    /// };
+    /// assert!(prefactor.scoped_product()?.is_scalar());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn scoped_num(&self) -> Result<SymbolicTensor<IndexedStructure>> {
+        Ok(self
+            .num
+            .claim_private_indices(symbols::numerator_prefactor_scope())?)
+    }
+
+    /// The projector, owning its private indices; see [`Self::scoped_num`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the index occurrences of the projector are invalid.
+    pub fn scoped_projector(&self) -> Result<SymbolicTensor<IndexedStructure>> {
+        Ok(self
+            .projector
+            .claim_private_indices(symbols::projector_scope())?)
+    }
+
+    /// The numerator times the projector, each owning its private indices; see
+    /// [`Self::scoped_num`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if either piece cannot be scoped, or if their open
+    /// indices do not compose, for example through an ambiguous pairing.
+    pub fn scoped_product(&self) -> Result<SymbolicTensor<IndexedStructure>> {
+        Ok(self.scoped_num()?.multiply(self.scoped_projector()?)?)
+    }
+
+    /// The external polarizations of the scoped prefactor, so that each
+    /// polarization slot matches the product the graph numerator uses; see
+    /// [`Self::scoped_num`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the numerator or the projector cannot be scoped.
+    pub fn polarizations(&self) -> Result<Vec<(PolDef, Atom)>> {
         let mut pols = Vec::new();
         // Polarization parameters use the component parser's source index
         // syntax. This observation does not replace either retained tensor.
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
+        let scoped_projector = self.scoped_projector()?;
+        let scoped_num = self.scoped_num()?;
+        let (left, right) = SymbolicTensor::resolve_private_collisions_between(
+            &[&scoped_projector],
+            &[&scoped_num],
+        )?;
         let full_prefactor =
-            cooking.uncook((self.projector.expression() * self.num.expression()).as_view());
+            cooking.uncook((left[0].expression() * right[0].expression()).as_view());
         let pat = function!(GS.epsilon, W_.e_, W_.i_).to_pattern();
         for m in full_prefactor.pattern_match(&pat, None, None) {
             let Some(e) = m.get(&W_.e_) else {
@@ -486,7 +556,7 @@ impl GlobalPrefactor {
 
         pols.sort_by_key(|a| a.0);
 
-        pols
+        Ok(pols)
     }
 }
 

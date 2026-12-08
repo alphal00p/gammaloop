@@ -335,7 +335,8 @@ impl SpensoTensorStructure {
     /// Free axes in canonical representation/index order.
     ///
     /// The signature is independent of argument order, factor order, and summand
-    /// order. It describes the whole expression as an opaque tensor. Component
+    /// order. Named index labels follow Symbolica's process-wide registration order,
+    /// so a fresh session can produce a different signature. Component
     /// coordinates belong to the tensor's current view, not to this signature.
     ///
     /// Returns

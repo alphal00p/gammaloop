@@ -39,11 +39,7 @@ let
 
   docsTypst = typst015.withPackages (
     typstPackages: with typstPackages; [
-      # Linnest's marker batching uses the same reviewed CeTZ extension as
-      # the embedded renderer and Python wheels.
-      (cetz_0_5_1.overrideAttrs (_: {
-        src = workspaceRoot + "/vendor/typst-packages/preview/cetz/0.5.1";
-      }))
+      cetz_0_5_1
       mitex_0_2_6
       parsely_0_1_0
       parsely_0_1_1
@@ -309,6 +305,28 @@ let
     "tests/resources/graphs/uv_tests/epem_a_bbx.dot"
   ];
 
+  docsTypstExamples = pkgs.runCommand "alphal00p-docs-typst-examples" {
+    nativeBuildInputs = [ docsTypst ];
+    TYPST_FONT_PATHS = docsFontPath;
+    TYPST_PACKAGE_CACHE_PATH = "${docsTypst}/lib/typst/packages";
+    src = lib.fileset.toSource {
+      root = workspaceRoot;
+      fileset = lib.fileset.unions [
+        (workspaceRoot + "/scripts/check-docs-typst-examples.sh")
+        (lib.fileset.fileFilter (file: file.hasExt "typ") (workspaceRoot + "/crates/kurvst/typst"))
+        (lib.fileset.fileFilter (file: file.hasExt "typ") (workspaceRoot + "/crates/linnest/typst"))
+      ];
+    };
+  } ''
+    cp -R "$src"/. .
+    chmod -R u+w crates
+    plugin=${self.packages.${pkgs.stdenv.hostPlatform.system}.linnest-wasm}
+    cp "$plugin/linnest.wasm" "$plugin/ec-layout.wasm" crates/linnest/typst/
+    cp "$plugin/kurvst.wasm" crates/kurvst/typst/
+    bash scripts/check-docs-typst-examples.sh
+    touch "$out"
+  '';
+
   docsSvgAssets = pkgs.runCommand "alphal00p-docs-svg-assets" {
     nativeBuildInputs = [ docsTypst ];
     TYPST_FONT_PATHS = docsFontPath;
@@ -400,7 +418,8 @@ let
         (workspaceRoot + "/crates/kurvst/typst/examples/knot-logo.typ")
         (workspaceRoot + "/scripts/update-docs-pages.sh")
         (workspaceRoot + "/scripts/prepare-documentation-cells.py")
-        # The SM conventions audit links to a test excluded from production sources.
+        # The SM conventions audit links to tests excluded from production sources.
+        (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/gauge_sewing_tests.rs")
         (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/sewing_tests.rs")
         # Published Idenso documentation validates links to these test sources.
         (workspaceRoot + "/crates/idenso/src/color/test/form_reference.rs")
@@ -869,6 +888,7 @@ let
       pkgs.python313
     ];
     buildPhaseCargoCommand = ''
+      test -f ${docsTypstExamples}
       docs_first="$TMPDIR/alphal00p-docs-first"
       docs_snapshot="$TMPDIR/alphal00p-docs-snapshot"
       GITHUB_REF_NAME=main ALPHAL00P_DOCS_CHANNEL=latest ALPHAL00P_DOCS_SNAPSHOT_TAG="" \
@@ -1097,6 +1117,7 @@ in
 {
   inherit
     docsSvgAssets
+    docsTypstExamples
     docsTypst
     docsFontPath
     linnetPython

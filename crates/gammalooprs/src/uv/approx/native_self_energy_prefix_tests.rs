@@ -352,7 +352,7 @@ impl QcdMassReference {
                         )
                 );
                 ensure!(
-                    diagram.name() == "D09",
+                    diagram.name() == Some("D09"),
                     "native inventory moved its unique quark child"
                 );
                 let child = OwnedForestNode {
@@ -387,12 +387,24 @@ impl QcdMassReference {
                     .find(|hedge| graph.flow(**hedge) == Flow::Source)
                     .unwrap();
                 let owner = graph[&incoming];
-                ensure!(owner == EdgeIndex(4) && graph[&outgoing] == EdgeIndex(5));
+                ensure!(
+                    BTreeSet::from([owner, graph[&outgoing]])
+                        == BTreeSet::from([EdgeIndex(4), EdgeIndex(5)])
+                );
+                let lmb_ext = child
+                    .lmb()
+                    .ext_edges
+                    .iter_enumerated()
+                    .find_map(|(ext_idx, &edge)| {
+                        (!child.lmb().edge_signatures[owner].external[ext_idx].is_zero())
+                            .then_some(edge)
+                    })
+                    .unwrap_or(owner);
                 let mass = graph[owner].particle.mass_atom(model);
                 ensure!(mass == graph[EdgeIndex(2)].particle.mass_atom(model));
-                ensure!(mass == graph[EdgeIndex(5)].particle.mass_atom(model));
+                ensure!(mass == graph[graph[&outgoing]].particle.mass_atom(model));
                 let loop_vector = function!(GS.emr_mom, 2);
-                let parent_vector = function!(GS.emr_mom, owner.0);
+                let parent_vector = function!(GS.emr_mom, lmb_ext.0);
                 let source_numerator = graph
                     .numerator(child.subgraph(), &empty)?
                     .to_d_dim(GS.dim)?
@@ -499,7 +511,7 @@ impl QcdMassReference {
                 let gluon = &mut regulated_graph.underlying[EdgeIndex(3)];
                 let original_particle = gluon.particle.particle();
                 let original_numerator = gluon.num.clone();
-                gluon.particle = gluon.particle.clone().override_mass(Some(lambda.clone()));
+                gluon.particle = gluon.particle.clone().override_mass(lambda.clone());
                 gluon.mass = crate::graph::edge::EdgeMass::from_atom(
                     lambda.clone(),
                     model,
@@ -591,7 +603,7 @@ impl QcdMassReference {
                             &(Atom::num(sigma) * &mass),
                             &reference_velocity,
                         );
-                        let endpoint = evaluate_vector(&field_matrix, owner, &point)?;
+                        let endpoint = evaluate_vector(&field_matrix, lmb_ext, &point)?;
                         let raw = cooking.uncook(endpoint.expression().as_view());
                         // The source retains formal D. Embed only the helper's
                         // new Minkowski-4 projector block in that same frame.
@@ -1680,7 +1692,7 @@ impl QcdMassReference {
                     .apply(&cooking.uncook(invisible_trace.expression().as_view()));
                 ensure!(invisible_trace.together().is_zero());
                 crate::debug_tags!(#uv, #integrated, #summary;
-                    stage = "native_d09_actual_open_dimensional_bridge", source = %diagram.name(),
+                    stage = "native_d09_actual_open_dimensional_bridge", source = %diagram.name().expect("named native diagram"),
                     file.actual_open_D = %cooking.uncook(actual_open_inputs[0].expression().as_view()).to_canonical_string(),
                     file.actual_open_outer_four = %cooking.uncook(actual_open_inputs[1].expression().as_view()).to_canonical_string(),
                     file.open_D_transfers = ?open_transfers[0],
@@ -1695,7 +1707,7 @@ impl QcdMassReference {
                 );
                 crate::debug_tags!(#uv, #integrated, #summary;
                     stage = "native_d09_finite_child_dimensional_bridge",
-                    source = %diagram.name(),
+                    source = %diagram.name().expect("named native diagram"),
                     file.child_edges = ?child_edges, file.cograph_edges = ?outside,
                     file.finite_child = %cooking.uncook(finite.expression().as_view()).to_canonical_string(),
                     file.actual_outer_four_numerator = %actual_outer_four_numerator.to_canonical_string(),
@@ -1727,7 +1739,7 @@ impl QcdMassReference {
                         .is_zero()
                 );
                 crate::debug_tags!(#uv, #integrated, #summary;
-                    stage = "native_os_quark_proper_prefix_certificate", source = %diagram.name(),
+                    stage = "native_os_quark_proper_prefix_certificate", source = %diagram.name().expect("named native diagram"),
                     file.child_edges = ?child_edges, file.cograph_edges = ?outside,
                     file.completed_child = %cooking.uncook(actual.expression().as_view()).to_canonical_string(),
                     file.actual_numerator = %actual_numerator.to_canonical_string(),
@@ -1737,7 +1749,7 @@ impl QcdMassReference {
                     "Actual D09 proper prefix transferred to independently certified F and H families"
                 );
                 let key = (
-                    diagram.name().to_owned(),
+                    diagram.name().expect("named native diagram").to_owned(),
                     child_edges.iter().map(|edge| edge.0).collect(),
                 );
                 ensure!(
@@ -1818,29 +1830,45 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
                 continue;
             }
             ensure!(
-                diagram.name() == "D03",
+                diagram.name() == Some("D03"),
                 "the native inventory's isolated gluon tadpole moved"
             );
             let child = OwnedForestNode {
                 spinney,
                 topo_order: 1,
             };
+            let tadpole_id = graph.ct_identifier(child.subgraph(), model);
             ensure!(
-                graph.ct_identifier(child.subgraph(), model)
-                    == CTIdentifier::new(BTreeSet::from([21]), Some(BTreeSet::from([21])))
+                !tadpole_id.external_pdg_set.is_empty()
+                    && tadpole_id
+                        .external_pdg_set
+                        .iter()
+                        .all(|pdg| pdg.abs() == 21)
+                    && tadpole_id.internal_pdg_set == Some(BTreeSet::from([21]))
             );
             let edges = graph.paired_edges(child.subgraph());
-            ensure!(edges == [EdgeIndex(5)]);
-            ensure!(child.lmb().loop_edges.iter().copied().collect::<Vec<_>>() == [EdgeIndex(5)]);
+            let [tadpole] = edges.as_slice() else {
+                return Err(eyre!(
+                    "expected one isolated gluon tadpole edge, got {edges:?}"
+                ));
+            };
+            let tadpole = *tadpole;
+            ensure!(child.lmb().loop_edges.iter().copied().collect::<Vec<_>>() == [tadpole]);
             let crown = graph.dummy_less_full_crown(child.subgraph());
+            let crown_edges = crown
+                .included_iter()
+                .map(|hedge| graph[&hedge])
+                .collect::<BTreeSet<_>>();
             ensure!(
-                crown
-                    .included_iter()
-                    .map(|hedge| graph[&hedge])
-                    .collect::<BTreeSet<_>>()
-                    == BTreeSet::from([EdgeIndex(3), EdgeIndex(4)])
+                crown_edges.len() == 2
+                    && !crown_edges.contains(&tadpole)
+                    && crown_edges.iter().all(|edge| {
+                        model
+                            .particle_by_id(graph[*edge].particle.particle())
+                            .is_ok_and(|particle| particle.pdg_code == 21)
+                    })
             );
-            ensure!(graph[EdgeIndex(5)].particle.mass_atom(model).is_zero());
+            ensure!(graph[tadpole].particle.mass_atom(model).is_zero());
 
             let raw_numerator = graph
                 .numerator(child.subgraph(), &empty)?
@@ -1868,8 +1896,8 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
                     && (terms[0].numerator.is_scalar() && terms[0].numerator.expression().is_one())
             );
             let pole = &terms[0].denominators[0];
-            let loop_momentum = function!(GS.emr_mom, 5);
-            ensure!(pole.source_edge == EdgeIndex(5) && pole.mass_squared.is_zero());
+            let loop_momentum = function!(GS.emr_mom, tadpole.0);
+            ensure!(pole.source_edge == tadpole && pole.mass_squared.is_zero());
             ensure!(GS.erase_uv_momentum_provenance(&pole.momentum) == loop_momentum);
             exact_zero(
                 "actual massless tadpole polynomial and prescription",
@@ -1890,7 +1918,7 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
             // with its expected answer. The private soft-rescaling owner stays
             // private; this test supplies the independent source-level proof.
             ensure!(
-                child.lmb().edge_signatures[EdgeIndex(5)]
+                child.lmb().edge_signatures[tadpole]
                     .external
                     .iter()
                     .all(|sign| sign.is_zero())
@@ -1956,8 +1984,9 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
             let reduced = parent.reduced_subgraph(&child);
             let outside = graph.paired_edges(&reduced);
             ensure!(
-                outside.iter().copied().collect::<BTreeSet<_>>()
-                    == BTreeSet::from([EdgeIndex(2), EdgeIndex(3), EdgeIndex(4)])
+                outside.len() == 3
+                    && !outside.contains(&tadpole)
+                    && crown_edges.iter().all(|edge| outside.contains(edge))
             );
             for edge in &outside {
                 ensure!(
@@ -2036,7 +2065,7 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
                 ensure!(completion.frozen_lmbs() == std::slice::from_ref(child.lmb()));
             }
             crate::debug_tags!(#uv, #integrated, #summary;
-                stage = "native_gluon_tadpole_proper_prefix_certificate", source = %diagram.name(),
+                stage = "native_gluon_tadpole_proper_prefix_certificate", source = %diagram.name().expect("named native diagram"),
                 file.source_overall_factor = %diagram.overall_factor().to_canonical_string(),
                 file.bare = %cooking.uncook(bare.expression().as_view()).to_canonical_string(), file.local = %cooking.uncook(local.atom().expression().as_view()).to_canonical_string(),
                 file.integration_input = %cooking.uncook(sector.integration_atom().expression().as_view()).to_canonical_string(),

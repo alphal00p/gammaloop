@@ -24,8 +24,6 @@ native = ["linnet-py/default", "feynkit-py/default", "feynkit-py/oneloop", "spyn
 wasm = ["linnet-py/wasm", "feynkit-py/wasm", "spynso3/wasm"]
 
 [patch.crates-io]
-# Match the workspace's native and Wasm Clarabel clock handling.
-clarabel = { path = "../../../vendor/clarabel" }
 # Shared lazy FormattedOutput; see examples/reproducers/symbolic-display in Feynkit.
 symbolica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
 numerica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }

@@ -1095,7 +1095,7 @@ impl OneShot {
                         "Failed to inspect state path '{}' before cleaning",
                         self.state_folder.display()
                     )
-                })
+                });
             }
         };
 

@@ -80,6 +80,9 @@ pub(crate) fn themed_svg(svg: String) -> String {
             ));
         }
     }
+    if svg.contains("class=\"linnet-math-label\"") {
+        styles.push_str(".feynkit-diagram-svg .linnet-math-label{color:var(--feynkit-ink)}");
+    }
     // Explicit notebook themes override the browser preference for saved SVGs.
     // The interactive renderer mirrors an accessible iframe parent's theme onto
     // the SVG itself, so the same palette also applies inside notebook frames.
@@ -100,7 +103,7 @@ pub(crate) fn render_diagram_html(diagram: &FeynmanDiagram, svg: &str) -> String
          <div style=\"max-width:100%;overflow-x:auto\">{svg}</div>\
          <figcaption style=\"font-size:.85em;opacity:.75;text-align:center;margin-top:.2rem\">Feynman diagram {} \
          ({} loop{})</figcaption></figure>",
-        escape_html(diagram.name()),
+        escape_html(diagram.name().unwrap_or("Diagram")),
         diagram.loop_count(),
         if diagram.loop_count() == 1 { "" } else { "s" },
     )
@@ -149,7 +152,7 @@ pub(crate) fn collection_view(
         let label = format!("Diagram {}", index + 1);
         let mut caption = format!(
             "{} · {} loop{}",
-            diagram.inner.name(),
+            diagram.inner.name().unwrap_or("Diagram"),
             diagram.inner.loop_count(),
             if diagram.inner.loop_count() == 1 {
                 ""
@@ -161,8 +164,6 @@ pub(crate) fn collection_view(
         if cuts > 0 {
             write!(caption, " · {cuts} cut{}", if cuts == 1 { "" } else { "s" })
                 .expect("formatting into a String cannot fail");
-        } else if diagram.inner.is_selection_only() {
-            caption.push_str(" · selection-only");
         }
         let caption = escape_html(&caption);
         let thumbnail = format!("<img class=\"fk-thumbnail\" alt=\"{label}\">");

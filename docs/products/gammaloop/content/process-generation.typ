@@ -41,8 +41,8 @@ already stored in the active state:
 
 // docs-example: syntax
 ```text
-generate xs INITIAL > FINAL ...
-generate amp INITIAL > FINAL ...
+generate xs INITIAL > FINAL [{{1}}] ...
+generate amp INITIAL > FINAL [{0}] ...
 generate existing ...
 generate help xs
 ```
@@ -54,6 +54,10 @@ the flags supported by your installed version.
 Amplitudes can also be generated in an equilibrium medium; see
 #link("guides/thermal-and-dense-media/")[thermal and dense media].
 
+Diagram generation uses one worker by default. To use eight workers, run
+`set global kv global.n_cores.feyngen=8` before `generate amp` or `generate xs`.
+A positive worker count takes precedence over `RAYON_NUM_THREADS`.
+
 == Process specification grammar
 
 Process specifications accept `to` or `>` between space-separated initial and final states.
@@ -61,9 +65,9 @@ Braces express alternatives in a cross-section final state, while `{}` denotes a
 
 // docs-example: syntax
 ```text
-e+ e- > mu+ mu-
-e+ e- > { Z Z, a a, H H }
-{} > {}
+e+ e- > mu+ mu- [{0}]
+e+ e- > { Z Z, a a, H H } [{{1}}]
+{} > {} [{2}]
 ```
 
 The empty-initial-state form is generation grammar, not evidence that the default
@@ -76,31 +80,35 @@ active model's coupling-order name:
 
 // docs-example: syntax
 ```text
-e+ e- > d d~ g / u c QED==2 QCD>=2 QCD<=4
-e+ e- > mu+ mu- | g ghG QED==2 QCD>=2
+e+ e- > d d~ g / u c QED==2 QCD>=2 QCD<=4 [{1}]
+e+ e- > mu+ mu- | g ghG QED==2 QCD>=2 [{1}]
 ```
 
-#callout("Powered and unpowered constraints are not interchangeable", [
-  An unpowered spelling such as `QCD==2` builds an amplitude-side coupling-order filter. A
-  powered spelling such as `QCD^2==2` builds a cross-section-side coupling-order filter, but
-  the parsed exponent is currently discarded. Substituting one spelling for the other changes
-  which filter container is used and still does not define a squared amplitude or a complete
-  cross-section order. Production work therefore needs a scientifically reviewed selector set;
-  do not infer one from the spelling alone.
-])
+Plain orders constrain each amplitude diagram; in a cross section they constrain each cut
+amplitude. Squared orders retain their exponent: `QED^2==4` constrains the summed forward-graph
+order for a cross section. For an amplitude, an order class survives only when a partner class
+satisfies all squared constraints together. Thus QED classes 1 and 3 can pair, as can 2 and 2.
+The resolved pair relation survives selection and grouping; squaring a converted amplitude
+uses only those pairs. Removing a partner does not authorize a different interference term.
+Repeated bounds intersect. Powers other than `^2` are rejected.
+
+Every request requires an explicit loop count, including vacuum requests. Amplitudes use
+`[{n}]`; cross sections require `[{{n}}]` for the forward graph. There is no implicit one-loop
+request. Empty allow-lists select nothing, and repeated allow-lists intersect after resolving
+model aliases.
 
 The bracketed perturbative block is intentionally distinct from ordinary flags. For `amp`,
 `{n}` fixes the amplitude graph's loop count; for `xs`, it fixes the sum of loop counts on the
 two cut sides. `{{n}}` fixes the forward graph's loop count. On a cross-section process,
 bracketed `QCD=n` or the shorthand `QCD` resolves the model's unresolved-particle set and permits
 at most the summed requested count of additional cut particles from those sets; it is not an
-exact graph coupling power. No corresponding amplitude-side selection effect has yet been
-established for that bracketed named-order spelling:
+exact graph coupling power. That named-order spelling is rejected for
+amplitudes; use ordinary or squared coupling constraints there:
 
 // docs-example: syntax
 ```text
 e+ e- > Z [ {1} {{2}} QCD=2 QED=1 ]
-e+ e- > Z [ QCD ]
+e+ e- > Z [ {{1}} QCD ]
 ```
 
 These selectors are generation filters, not universal definitions of LO, NLO, or NNLO. Record
@@ -116,10 +124,63 @@ distinguish that calculation definition from the formal perturbative reach of Lo
 
 == Filters, grouping, and multiplicity
 
+Defaults impose no bridge limit, tadpole/snail/self-energy veto, or symmetrization. Numerator
+grouping defaults to `group_identical_graphs_up_to_scalar_rescaling` with five numerical
+samples; pass `--numerator-grouping no_grouping` to keep every graph. Graph-theoretic
+self-loops are allowed; zero-flow edges are excluded. Cross sections default to one cut blob
+on each side and no spectators, `--n-cut-blobs 1 1 --n-cut-spectators 0 0`, as on GammaLoop
+main; pass wider ranges explicitly. Request additional restrictions explicitly. Existing
+cards in this repository state their filters and grouping explicitly. Numeric bounds are
+nonnegative; omitting any other bound means unrestricted.
+The unsupported `--veto-only-scaleless-*` flags have been removed.
+
+=== Graphs selected only through spectator cuts
+
+Each side of a cross-section cut consists of blobs, connected parts with more than one
+half-edge, and spectators, the initial-state legs that the cut crosses. As on GammaLoop main,
+the spectator range, not the blob range, decides whether graphs that only a spectator cut
+selects are generated:
+
+- `--n-cut-spectators 0 0`, the default, generates none of them;
+- a range admitting spectators, such as `--n-cut-spectators 0 1`, generates them as well, as
+  main does. For NLO DIS with a `d g e-` initial state it yields eleven graphs instead of
+  four. The graphs with physical cuts keep their content, but their generated names can
+  differ.
+
+Widening `--n-cut-blobs` alone does not generate them. The generator report counts them as
+spectator-only graphs. They are stored as selection-only diagrams, which carry the spectator
+cuts that selected them in place of physical cuts. They can be listed, drawn, saved with
+`save dot`, re-imported and grouped. They have no physical Cutkosky cut, so no integrand
+can be built from them. Integrand generation for a cross section that contains any of
+them, beside graphs with physical cuts or alone, stops with an error naming them, as does
+`generate existing` on such a stored or imported process. Before integrating, regenerate
+with `--n-cut-spectators 0 0` (`-S 0 0`), or exclude them with `--veto-graphs` or by removing
+them from the imported graph file. Use `--only-diagrams` to generate them for inspection
+only. GammaLoop main also selected no Cutkosky cut for them, but stopped with an internal
+error when generating an integrand that contained them. No amplitude can be built from a
+selection-only diagram.
+
+The shared native API separates the calculation into `Request.generate`, `DiagramSet.build`,
+`BuiltDiagramSet.select`, and `BuiltDiagramSet.group`. `Request.count` returns exact physical
+counts without constructing numerators. `Run` owns threads, progress, and cancellation;
+`NumeratorOptions`, `Selection`, and `Grouping` own their corresponding stages. The CLI stores
+these persistent settings separately and creates runtime controls for each invocation. It
+requests names with the `GL` prefix; standalone generation is unnamed until naming is requested.
+Canonical-form ordering in `Request::generate` assigns source positions before numerator
+construction; Classes, grouping and thread count do not change their names. To protect a
+card against a changed model or diagram inventory, pin a selection or named loop-momentum
+basis with `GL06@838dac0d` (name plus a DiagramId hexadecimal prefix). Unknown or ambiguous
+names, IDs and LMB keys are errors. A pin mismatch reports where its diagram moved.
+
+
 Generation flags control topology filters, loop ranges, cut blobs and spectators,
 symmetrization, and numerator-aware grouping. These choices are physics-significant. In
 particular, grouping can combine graph multiplicities and numerator ratios; external-fermion
-symmetrization requires the caller to retain the associated ordering signs. Run
+symmetrization requires the caller to retain the associated ordering signs. For a cross
+section, `--symmetrize-initial-states` exchanges its two identical beams. With more than two
+incoming particles and a repeated species, for example DIS `d d e-`, the request is refused,
+because no Lorentz transformation permutes those particles; this is an intentional difference
+from GammaLoop main, which accepted it. Run
 `generate help <mode>` before choosing filters to see the available aliases, defaults, values,
 and argument counts.
 
@@ -149,7 +210,7 @@ name = "manual_bubble"
 name = "generate"
 commands = [
   "import model scalars-default.json",
-  "generate amp scalar_1 > scalar_1 [{1}] --allowed-vertex-interactions V_3_SCALAR_122 -p bubble -i scalar_bubble",
+  "generate amp scalar_1 > scalar_1 [{1}] --allowed-vertex-interactions V_3_SCALAR_122 --filter-selfenergies true --filter-snails true --filter-tadpoles true --numerator-grouping group_identical_graphs_up_to_scalar_rescaling -p bubble -i scalar_bubble",
   "generate",
   "save state -o",
 ]
@@ -169,6 +230,10 @@ the #source-link("examples/cli/scalar_topologies/bubble.toml", label: "scalar bu
   specification or generation filters. A generated process that disappears after restart means
   `save state -o` did not complete or the resumed `-s` path differs from `cli_settings.state.folder`.
 ])
+
+Saved GammaLoop states from the previous generation API must be regenerated from their run
+cards. The manifest and process-definition formats changed together; older files receive a
+clear regeneration error instead of being interpreted as the new settings.
 
 == From generation to evaluation
 
@@ -327,3 +392,11 @@ Contributor-facing ownership and data flow are documented in the
 and the
 #developer-link("uv-renormalization", "uv-renormalization.typ", "UV renormalization architecture").
 ]
+
+A supplied `--global-prefactor-projector` uses model slots: the first local
+index of external owner `h` is `hedge(h, 1)`. A projector written only with the
+one-argument indices of older compact input, `hedge(h)`, names those first slots;
+a projector mixing `hedge(h)` with two-argument indices is refused. The CLI
+rejects an explicit local zero, `hedge(h, 0)`, instead of shifting indices.
+Native runtime serialization still permits local zero, whose canonical spelling
+is `hedge(h)`.

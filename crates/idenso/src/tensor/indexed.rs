@@ -37,9 +37,9 @@ use spenso::structure::{
     TensorStructure,
 };
 use spenso::tensors::data::SparseTensor;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::Hasher;
-#[cfg(feature = "bincode")]
 use std::result::Result as StdResult;
 use std::sync::Arc;
 use symbolica::atom::{Atom, AtomView, Symbol};
@@ -48,6 +48,9 @@ use symbolica::id::ConditionResult;
 use symbolica::state::HasStateMap;
 
 type IndexedTensor = SymbolicTensor<IndexedStructure>;
+/// Borrowed-or-wrapped indexed tensor group returned by
+/// [`SymbolicTensor::resolve_private_collisions_between`].
+pub type IndexedTensorGroup<'a> = Vec<Cow<'a, SymbolicTensor<IndexedStructure>>>;
 type PartialTensor = SymbolicTensor<PartialStructure>;
 type Result<T> = std::result::Result<T, TensorInferenceError>;
 
@@ -313,6 +316,62 @@ impl IndexedTensor {
             .try_into_indexed()
     }
 
+    /// Claim deferred ownership of non-external explicit indices under `scope`;
+    /// see [`SymbolicTensor::<PartialStructure>::claim_private_indices`].
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid source metadata or unindexed public ports.
+    pub fn claim_private_indices(&self, scope: Symbol) -> Result<Self> {
+        self.partial_engine()
+            .claim_private_indices(scope)?
+            .try_into_indexed()
+    }
+
+    /// Scope private indices claimed via [`Self::claim_private_indices`] whenever a
+    /// private slot key in `left` collides with a slot key in `right`. Unchanged
+    /// tensors remain borrowed; see
+    /// [`SymbolicTensor::<PartialStructure>::claim_private_indices`].
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid source metadata or invalid resulting explicit-index multiplicities.
+    pub fn resolve_private_collisions_between<'a>(
+        left: &[&'a Self],
+        right: &[&'a Self],
+    ) -> Result<(IndexedTensorGroup<'a>, IndexedTensorGroup<'a>)> {
+        if left.is_empty()
+            || right.is_empty()
+            || (!left.iter().any(|t| t.proofs.private_owners.is_some())
+                && !right.iter().any(|t| t.proofs.private_owners.is_some()))
+        {
+            return Ok((
+                left.iter().copied().map(Cow::Borrowed).collect(),
+                right.iter().copied().map(Cow::Borrowed).collect(),
+            ));
+        }
+        let left_partials = left.iter().map(|t| t.partial_engine()).collect::<Vec<_>>();
+        let right_partials = right.iter().map(|t| t.partial_engine()).collect::<Vec<_>>();
+        let left_refs = left_partials.iter().collect::<Vec<_>>();
+        let right_refs = right_partials.iter().collect::<Vec<_>>();
+        let (resolved_left, resolved_right) =
+            PartialTensor::resolve_private_collisions_between_groups(&left_refs, &right_refs)?;
+        let map_group = |originals: &[&'a Self], resolved: Vec<Cow<'_, PartialTensor>>| {
+            originals
+                .iter()
+                .zip(resolved)
+                .map(|(&orig, item)| match item {
+                    Cow::Borrowed(_) => Ok(Cow::Borrowed(orig)),
+                    Cow::Owned(partial) => partial.try_into_indexed().map(Cow::Owned),
+                })
+                .collect::<Result<Vec<_>>>()
+        };
+        Ok((
+            map_group(left, resolved_left)?,
+            map_group(right, resolved_right)?,
+        ))
+    }
+
     pub fn wrap_indices(&self, scope: Symbol, dummies_only: bool) -> Result<Self> {
         self.partial_engine()
             .wrap_indices(scope, dummies_only)?
@@ -379,6 +438,25 @@ impl IndexedTensor {
     ) -> std::result::Result<Self, TensorCompositionError> {
         self.partial_engine()
             .reindex_interface_ports(replacements)?
+            .try_into_indexed()
+            .map_err(composition_error)
+    }
+
+    /// Multiply an ordered sequence of explicitly indexed tensor factors in one
+    /// batch pass; see [`SymbolicTensor::<PartialStructure>::multiply_many`].
+    ///
+    /// # Errors
+    ///
+    /// Rejects incompatible explicit-index contractions or non-explicit result ports.
+    pub fn multiply_many_indexed<I>(factors: I) -> StdResult<Self, TensorCompositionError>
+    where
+        I: IntoIterator<Item = Self>,
+    {
+        let partials = factors
+            .into_iter()
+            .map(Self::into_partial_engine)
+            .collect::<Vec<_>>();
+        PartialTensor::multiply_many(&partials)?
             .try_into_indexed()
             .map_err(composition_error)
     }

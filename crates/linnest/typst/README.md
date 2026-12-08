@@ -22,3 +22,8 @@ Contributor policy is in GammaLoop's
 Render a PDF from its Typst source in the development shell, for example
 `typst compile --root . crates/linnest/typst/examples/play.typ target/play.pdf`
 from the workspace root. `just docs-svg-assets` also renders this example as SVG.
+
+PDFs omit graph inspection links by default. Clinnet enables them for SVG output.
+With the Typst CLI, pass `--input linnest-identity-targets=true` when compiling
+an interactive SVG. To override the output default for a single drawing, use
+`draw(g, identity-targets: true)` or `draw(g, identity-targets: false)`.

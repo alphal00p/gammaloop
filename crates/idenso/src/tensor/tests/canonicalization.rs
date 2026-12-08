@@ -4,13 +4,20 @@ use crate::{
     representations::{ColorAdjoint, ColorFundamental},
     test_support::test_initialize,
 };
-use spenso::{antisym, bracket, broadcast_symbol, cyclic, dind, euc, lor, mink, sym, tensor};
+use spenso::{
+    antisym, bracket, broadcast_symbol, cyclic, dind, euc, lor, mink, sym, tensor, tensor_symbol,
+};
 use symbolica::{
     atom::{Atom, AtomCore, AtomView},
     function, parse_lit, symbol,
 };
 
 use spenso::structure::{abstract_index::AbstractIndex, representation::RepName};
+
+use crate::tensor::SymbolicTensor;
+use spenso::index_symbol;
+use spenso::shadowing;
+use std::array;
 
 fn canonicalize(expression: &Atom) -> Atom {
     expression
@@ -112,6 +119,88 @@ fn formal_color_dimensions_preserve_free_adjoint_and_fundamental_slots() {
         assert!(canonical.contains(&external));
     }
     assert_eq!(canonical, canonicalize_formal(&canonical));
+}
+
+#[test]
+fn native_composite_dimensions_canonicalize_closed_quark_trace_partners() {
+    test_initialize();
+    let nc = Atom::var(CS.nc);
+    let adjoint_dimension = nc.clone().pow(2) - Atom::one();
+    let fundamental = ColorFundamental {}.to_symbolic([nc]);
+    let hedge = index_symbol!("native_trace_hedge");
+    let trace = |indices: [usize; 6]| {
+        shadowing::trace(
+            fundamental.clone(),
+            indices.map(|index| {
+                CS.chain_t(ColorAdjoint {}.to_symbolic([
+                    adjoint_dimension.clone(),
+                    function!(hedge, Atom::num(index)),
+                ]))
+            }),
+        )
+    };
+
+    // The same sampled traces as the formal test, admitted without cooking.
+    for (left, right) in [
+        ([6, 10, 12, 6, 10, 12], [6, 12, 10, 6, 12, 10]),
+        ([6, 14, 10, 6, 14, 10], [6, 10, 14, 6, 10, 14]),
+    ] {
+        let source = SymbolicTensor::infer_indexed(trace(left)).unwrap();
+        assert!(source.is_scalar());
+        let canonical = source.canonize().unwrap();
+        let partner = SymbolicTensor::infer_indexed(trace(right))
+            .unwrap()
+            .canonize()
+            .unwrap();
+        assert!(canonical.same_value(&partner));
+        assert_eq!(canonical.expression(), &canonicalize(&trace(left)));
+        assert!(canonical.expression().contains(&adjoint_dimension));
+    }
+}
+
+/// Adjoint slots of the native composite dimension `Nc^2 - 1`, labelled by a
+/// tagged index head.
+fn composite_adjoint_slots<const N: usize>() -> [Atom; N] {
+    let dimension = Atom::var(CS.nc).pow(2) - Atom::one();
+    let hedge = index_symbol!("composite_cycle_hedge");
+    array::from_fn(|position| {
+        ColorAdjoint {}.to_symbolic([dimension.clone(), function!(hedge, Atom::num(position))])
+    })
+}
+
+#[test]
+fn native_composite_dimensions_prune_odd_antisymmetric_cycles() {
+    test_initialize();
+    let [a, b, c] = composite_adjoint_slots();
+    let odd = antisym!(a.clone(), b.clone()) * antisym!(b.clone(), c.clone()) * antisym!(c, a);
+    let spectator = tensor!(composite_spectator_a) + tensor!(composite_spectator_b);
+    let expected = tensor!(composite_nested_scalar) * spectator;
+    let expression = &expected * (Atom::one() + odd);
+
+    assert_eq!(canonicalize(&expression), expected);
+    // Typed canonicalization re-parses with the tagged tensor grammar, where
+    // the untagged `antisym` projector is opaque. A cycle of a tagged
+    // antisymmetric tensor exercises the same pruning there.
+    let [a, b, c] = composite_adjoint_slots();
+    let tagged = tensor_symbol!("composite_cycle_antisym"; Antisymmetric);
+    let odd = function!(tagged, &a, &b) * function!(tagged, &b, &c) * function!(tagged, &c, &a);
+    let tensor = SymbolicTensor::infer_indexed(&expected * (Atom::one() + odd)).unwrap();
+    assert_eq!(tensor.canonize().unwrap().expression(), &expected);
+
+    // An even cycle has no odd automorphism and keeps its native dimension.
+    let dimension = Atom::var(CS.nc).pow(2) - Atom::one();
+    let [a, b] = composite_adjoint_slots();
+    let even = antisym!(a.clone(), b.clone()) * antisym!(b.clone(), a.clone());
+    let canonical = canonicalize(&even);
+    assert!(!canonical.is_zero());
+    assert!(canonical.contains(&dimension));
+    let even = function!(tagged, &a, &b) * function!(tagged, &b, &a);
+    let canonical = SymbolicTensor::infer_indexed(even)
+        .unwrap()
+        .canonize()
+        .unwrap();
+    assert!(!canonical.expression().is_zero());
+    assert!(canonical.expression().contains(&dimension));
 }
 
 fn odd_cycle() -> Atom {

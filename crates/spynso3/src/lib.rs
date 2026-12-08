@@ -19,7 +19,7 @@ use broadcast::SpensoBroadcastFunction;
 use library::{SpensorFunctionLibrary, SpensorLibrary};
 use network::{ConvertibleToSpensoNet, SpensoNet};
 
-use pyo3::exceptions::{PyIndexError, PyOverflowError, PyRuntimeError, PyTypeError};
+use pyo3::exceptions::{PyIndexError, PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::{
     PyAny, PyAnyMethods, PyDictMethods, PyListMethods, PyModule, PyModuleMethods, PySliceMethods,
     PyTypeMethods,
@@ -331,6 +331,7 @@ pub struct Spensor {
 }
 
 pub struct TensorDataDescriptor {
+    layout: TensorDataLayout,
     structure: Canonicalized<ShadowedStructure<AbstractIndex>>,
     descriptor: SymbolicTensor<PartialStructure>,
     name: Symbol,
@@ -418,18 +419,52 @@ impl<'a, 'py> FromPyObject<'a, 'py> for TensorDataDescriptor {
             .map_err(|_| {
                 PyTypeError::new_err("tensor data structure must be a TensorExpression")
             })?;
-        let descriptor = TensorExpression::structured(&expression);
-        let name = TensorExpression::descriptor_name(&expression).ok_or_else(|| {
-            exceptions::PyValueError::new_err(
+        Self::try_from(&*expression)
+    }
+}
+
+impl TryFrom<&TensorExpression> for TensorDataDescriptor {
+    type Error = PyErr;
+
+    fn try_from(expression: &TensorExpression) -> PyResult<Self> {
+        let name = expression.name.ok_or_else(|| {
+            PyValueError::new_err(
                 "tensor data descriptor has no name; use expression.with_name(TensorName(...))",
             )
         })?;
-        let args = TensorExpression::descriptor_args(&expression);
-        Self::new(descriptor.clone(), name, args)
+        Self::new(
+            expression.structured().clone(),
+            name,
+            expression.name_args.clone(),
+        )
     }
 }
 
 impl TensorDataDescriptor {
+    fn into_sparse_atoms(
+        self,
+        entries: impl IntoIterator<Item = (Vec<usize>, Atom)>,
+    ) -> PyResult<Spensor> {
+        let mut storage = SparseTensor::empty(self.structure.into_canonical(), Atom::Zero);
+        for (indices, value) in entries {
+            let index = self
+                .layout
+                .logical_expanded_to_storage_flat(&indices)
+                .map_err(tensor_data_layout_error)?;
+            if value.as_view().is_zero() {
+                storage.elements.remove(&index.into());
+            } else {
+                storage.set_flat(index.into(), value)?;
+            }
+        }
+        Ok(Spensor::from_storage_with_descriptor(
+            ParamOrConcrete::Param(ParamTensor::from(storage)),
+            self.descriptor,
+            Some(self.name),
+            self.args,
+        ))
+    }
+
     fn new(
         descriptor: SymbolicTensor<PartialStructure>,
         name: Symbol,
@@ -461,6 +496,7 @@ impl TensorDataDescriptor {
             additional_args: (!args.is_empty()).then_some(args.clone()),
         });
         Ok(Self {
+            layout,
             structure,
             descriptor,
             name,
@@ -477,6 +513,39 @@ impl PyStubType for TensorDataDescriptor {
 }
 
 impl Spensor {
+    /// Build an exact sparse tensor from a named descriptor with concrete dimensions.
+    /// Coordinates follow logical axis order. Later entries replace earlier values
+    /// at the same coordinates. Exact zeros clear stored entries, and unspecified
+    /// components are zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Python error if the descriptor lacks a name or has unsupported
+    /// dimensions, or if a coordinate has the wrong rank or is out of bounds.
+    ///
+    /// # Example
+    ///
+    /// Construct a tensor with a single exact rational component from a named
+    /// rank-two descriptor:
+    ///
+    /// ```
+    /// use pyo3::PyResult;
+    /// use spynso3::Spensor;
+    /// use spynso3::expression::TensorExpression;
+    /// use symbolica::atom::Atom;
+    ///
+    /// fn one_third_at_origin(descriptor: &TensorExpression) -> PyResult<Spensor> {
+    ///     let third = Atom::num(1) / Atom::num(3);
+    ///     Spensor::sparse_atoms(descriptor, [(vec![0, 0], third)])
+    /// }
+    /// ```
+    pub fn sparse_atoms(
+        structure: &TensorExpression,
+        entries: impl IntoIterator<Item = (Vec<usize>, Atom)>,
+    ) -> PyResult<Self> {
+        TensorDataDescriptor::try_from(structure)?.into_sparse_atoms(entries)
+    }
+
     pub(crate) fn from_storage_with_descriptor(
         tensor: MixedTensor<f64, ShadowedStructure<AbstractIndex>>,
         descriptor: SymbolicTensor<PartialStructure>,
@@ -721,13 +790,14 @@ impl Spensor {
         structure: TensorDataDescriptor,
         type_info: Bound<'_, PyType>,
     ) -> PyResult<Spensor> {
-        let TensorDataDescriptor {
-            structure,
-            descriptor,
-            name,
-            args,
-        } = structure;
         if type_info.is_subclass_of::<PyFloat>()? {
+            let TensorDataDescriptor {
+                structure,
+                descriptor,
+                name,
+                args,
+                ..
+            } = structure;
             Ok(Spensor::from_storage_with_descriptor(
                 structure
                     .map_canonical(|s| SparseTensor::<f64, _>::empty(s, 0.0).into())
@@ -737,19 +807,7 @@ impl Spensor {
                 args,
             ))
         } else if type_info.is_subclass_of::<PythonExpression>()? {
-            Ok(Spensor::from_storage_with_descriptor(
-                structure
-                    .map_canonical(|s| {
-                        ParamOrConcrete::Param(ParamTensor::from(SparseTensor::<Atom, _>::empty(
-                            s,
-                            Atom::Zero,
-                        )))
-                    })
-                    .into_canonical(),
-                descriptor,
-                Some(name),
-                args,
-            ))
+            structure.into_sparse_atoms([])
         } else {
             Err(PyTypeError::new_err("Only float type supported"))
         }
@@ -790,8 +848,8 @@ impl Spensor {
             descriptor,
             name,
             args,
+            layout,
         } = structure;
-        let layout = tensor_data_layout(descriptor.structure())?;
         let storage_structure = structure.into_canonical();
         let dense = match data {
             AtomsOrFloats::Floats(f) => DenseTensor::<f64, _>::from_storage_data(
@@ -2295,8 +2353,62 @@ impl SpensoModule {
 #[cfg(test)]
 mod tests {
     use pyo3::types::PyInt;
+    use spenso::structure::partial::PartialIndex;
+    use spenso::structure::representation::{ExtendibleReps, RepName};
+    use symbolica::symbol;
 
     use super::*;
+
+    #[test]
+    fn sparse_atoms_accepts_exact_entries_in_logical_order() {
+        let interface = PartialStructure::from_logical_slots([
+            ExtendibleReps::MINKOWSKI
+                .new_rep(4)
+                .slot(PartialIndex::open(0)),
+            ExtendibleReps::EUCLIDEAN
+                .new_rep(3)
+                .slot(PartialIndex::open(1)),
+        ]);
+        let structure = TensorExpression {
+            value: SymbolicTensor::new(Atom::Zero, interface).unwrap().into(),
+            name: Some(symbol!("sparse_entries_test")),
+            name_args: Vec::new(),
+        };
+        let coefficient = Atom::num(1) / Atom::num(3);
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let tensor = Spensor::sparse_atoms(
+                &structure,
+                [
+                    (vec![3, 1], Atom::num(1)),
+                    (vec![3, 1], coefficient.clone()),
+                ],
+            )?;
+            for (index, expected) in [(10, coefficient), (1, Atom::Zero)] {
+                let component = tensor.__getitem__(SliceOrIntOrExpanded::Int(index))?;
+                assert_eq!(component.extract::<PythonExpression>(py)?.expr, expected);
+            }
+            let cleared = Spensor::sparse_atoms(
+                &structure,
+                [(vec![3, 1], Atom::num(1)), (vec![3, 1], Atom::Zero)],
+            )?;
+            let ParamOrConcrete::Param(cleared) = &cleared.tensor else {
+                panic!("expected an exact tensor");
+            };
+            let DataTensor::Sparse(cleared) = &cleared.tensor else {
+                panic!("expected sparse storage");
+            };
+            assert_eq!(cleared.density(), 0.0);
+            for indices in [vec![0], vec![0, 3]] {
+                assert!(
+                    Spensor::sparse_atoms(&structure, [(indices, Atom::Zero)])
+                        .is_err_and(|err| err.is_instance_of::<PyIndexError>(py))
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn complex_tensor_accepts_only_complex_assignment() {

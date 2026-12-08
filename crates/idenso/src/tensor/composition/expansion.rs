@@ -1,16 +1,26 @@
 //! Preserve tensor binding scopes while scalar expansion distributes terms.
-use super::ExplicitIndexOccurrences;
+use super::{ExplicitIndexOccurrences, PortRewriteState};
 use crate::tensor::SymbolicTensor;
 use crate::tensor::inference::InterfaceInference;
 use crate::tensor::network::RenamedLeafPorts;
+use ahash::{AHashMap, AHashSet};
+use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructure;
-use spenso::structure::representation::LibraryRep;
+use spenso::structure::representation::{LibraryRep, RepName};
 use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatcher};
 use std::borrow::Cow;
+#[cfg(test)]
+use std::cell::Cell;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
+use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder};
 use symbolica::coefficient::CoefficientView;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static WRITTEN_SLOT_VISITS: Cell<usize> = const { Cell::new(0) };
+}
 
 /// One dummy renaming, keyed by the base orientation of the renamed slots.
 pub(in crate::tensor) type ScopeRenaming = HashMap<Slot<LibraryRep, AbstractIndex>, AbstractIndex>;
@@ -45,11 +55,267 @@ impl CollectionRenaming<'_> {
 pub(in crate::tensor) struct FreshDummies<'a, F> {
     next: F,
     leaves: RenamedLeafPorts<'a>,
+    origins: AHashMap<Slot<LibraryRep, AbstractIndex>, Slot<LibraryRep, AbstractIndex>>,
+    candidates: AHashMap<Slot<LibraryRep, AbstractIndex>, Vec<AbstractIndex>>,
 }
 
 impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
     pub(in crate::tensor) fn new(next: F, leaves: RenamedLeafPorts<'a>) -> Self {
-        Self { next, leaves }
+        Self {
+            next,
+            leaves,
+            origins: AHashMap::new(),
+            candidates: AHashMap::new(),
+        }
+    }
+
+    fn allocate(&mut self, slot: Slot<LibraryRep, AbstractIndex>) -> AbstractIndex {
+        let fresh = (self.next)();
+        let root = self.origins.get(&slot).copied().unwrap_or(slot);
+        let temp_slot = root.rep().slot(fresh);
+        self.origins.insert(temp_slot, root);
+        let pool = self
+            .candidates
+            .entry(root)
+            .or_insert_with(|| vec![root.aind()]);
+        if !pool.contains(&fresh) {
+            pool.push(fresh);
+        }
+        fresh
+    }
+
+    /// Reassign temporary expansion dummies in each expanded summand back to
+    /// the earliest non-colliding candidate from `[origin, temp_1, ...]`,
+    /// ordered by `temp`-erased factor skeletons so cross terms cancel or merge.
+    pub(in crate::tensor) fn compact_expanded(&mut self, expression: Atom) -> Atom {
+        if self.origins.is_empty() {
+            return expression;
+        }
+        let mut slots = SlotMatcher::default();
+        if let AtomView::Add(sum) = expression.as_view() {
+            let mut changed = false;
+            let mut terms = Vec::with_capacity(sum.get_nargs());
+            for term in sum.iter() {
+                if let Some(rebuilt) = self.compact_term(term, &mut slots) {
+                    changed = true;
+                    terms.push(AtomOrView::Atom(rebuilt));
+                } else {
+                    terms.push(AtomOrView::View(term));
+                }
+            }
+            if !changed {
+                return expression;
+            }
+            if terms.iter().all(|term| {
+                !matches!(term.as_view(), AtomView::Add(_))
+                    && PortRewriteState::exact_arithmetic(term.as_view())
+            }) {
+                Atom::add_many(terms)
+            } else {
+                terms
+                    .iter()
+                    .fold(Atom::Zero, |acc, term| acc + term.as_view())
+            }
+        } else {
+            self.compact_term(expression.as_view(), &mut slots)
+                .unwrap_or(expression)
+        }
+    }
+
+    fn compact_term(&mut self, term: AtomView<'_>, slots: &mut SlotMatcher) -> Option<Atom> {
+        let mut used_slots = AHashSet::new();
+        let mut present_temps = Vec::new();
+        let mut seen_temps = AHashSet::new();
+        ExplicitIndexOccurrences::visit_written_slots(term, slots, &mut |slot| {
+            if self.origins.contains_key(&slot) {
+                if seen_temps.insert(slot) {
+                    present_temps.push(slot);
+                }
+            } else {
+                used_slots.insert(slot);
+            }
+        });
+        if present_temps.is_empty() || !InterfaceInference::normalization_is_intrinsic(term) {
+            return None;
+        }
+        if present_temps.len() > 1 {
+            self.order_temps_by_skeleton(term, &mut present_temps, slots);
+        }
+        let mut renaming = ScopeRenaming::with_capacity(present_temps.len());
+        let mut any_changed = false;
+        for temp in present_temps {
+            let root = self.origins[&temp];
+            let target = self.candidates[&root]
+                .iter()
+                .copied()
+                .find(|&cand| !used_slots.contains(&root.rep().slot(cand)))
+                .unwrap_or_else(|| temp.aind());
+            used_slots.insert(root.rep().slot(target));
+            any_changed |= target != temp.aind();
+            renaming.insert(temp, target);
+        }
+        if !any_changed {
+            return None;
+        }
+        ExplicitIndexOccurrences::rename_index_arguments(
+            term,
+            &renaming,
+            slots,
+            &mut self.leaves,
+            None,
+        )
+    }
+
+    fn order_temps_by_skeleton(
+        &self,
+        term: AtomView<'_>,
+        present_temps: &mut [Slot<LibraryRep, AbstractIndex>],
+        slots: &mut SlotMatcher,
+    ) {
+        let factors: Vec<AtomView<'_>> = match term {
+            AtomView::Mul(product) => product.iter().collect(),
+            other => vec![other],
+        };
+        let mut sorted_indices: Vec<usize> = (0..factors.len()).collect();
+        sorted_indices.sort_by(|&i, &j| {
+            Self::cmp_temp_erased(factors[i], true, factors[j], true, &self.origins, slots)
+        });
+        let mut skeleton_rank = vec![0usize; factors.len()];
+        let mut current_rank = 0usize;
+        for window in 0..sorted_indices.len() {
+            if window > 0 {
+                let prev = factors[sorted_indices[window - 1]];
+                let curr = factors[sorted_indices[window]];
+                if Self::cmp_temp_erased(prev, true, curr, true, &self.origins, slots)
+                    != Ordering::Equal
+                {
+                    current_rank += 1;
+                }
+            }
+            skeleton_rank[sorted_indices[window]] = current_rank;
+        }
+        let mut incidences: AHashMap<Slot<LibraryRep, AbstractIndex>, Vec<(usize, usize)>> =
+            AHashMap::with_capacity(present_temps.len());
+        for (factor_idx, &factor) in factors.iter().enumerate() {
+            let rank = skeleton_rank[factor_idx];
+            let mut local_pos = 0usize;
+            ExplicitIndexOccurrences::visit_written_slots(factor, slots, &mut |slot| {
+                if self.origins.contains_key(&slot) {
+                    incidences.entry(slot).or_default().push((rank, local_pos));
+                }
+                local_pos += 1;
+            });
+        }
+        for list in incidences.values_mut() {
+            list.sort_unstable();
+        }
+        present_temps.sort_by(|left, right| {
+            ExplicitIndexOccurrences::compare(&self.origins[left], &self.origins[right])
+                .then_with(|| incidences.get(left).cmp(&incidences.get(right)))
+                .then_with(|| ExplicitIndexOccurrences::compare(left, right))
+        });
+    }
+
+    fn cmp_temp_erased(
+        left: AtomView<'_>,
+        left_in_idx: bool,
+        right: AtomView<'_>,
+        right_in_idx: bool,
+        origins: &AHashMap<Slot<LibraryRep, AbstractIndex>, Slot<LibraryRep, AbstractIndex>>,
+        slots: &mut SlotMatcher,
+    ) -> Ordering {
+        let left_slot = left_in_idx
+            .then(|| slots.parse::<LibraryRep, AbstractIndex>(left).ok())
+            .flatten();
+        let right_slot = right_in_idx
+            .then(|| slots.parse::<LibraryRep, AbstractIndex>(right).ok())
+            .flatten();
+        match (left_slot, right_slot) {
+            (Some(sa), Some(sb)) => {
+                let base_a = sa.rep().base().slot(sa.aind());
+                let base_b = sb.rep().base().slot(sb.aind());
+                let norm_a = origins.get(&base_a).copied().unwrap_or(base_a);
+                let norm_b = origins.get(&base_b).copied().unwrap_or(base_b);
+                ExplicitIndexOccurrences::compare(&norm_a, &norm_b)
+                    .then_with(|| sa.rep().rep.is_base().cmp(&sb.rep().rep.is_base()))
+            }
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => {
+                let variant_rank = |view: AtomView<'_>| -> u8 {
+                    match view {
+                        AtomView::Num(_) => 0,
+                        AtomView::Var(_) => 1,
+                        AtomView::Fun(_) => 2,
+                        AtomView::Pow(_) => 3,
+                        AtomView::Mul(_) => 4,
+                        AtomView::Add(_) => 5,
+                    }
+                };
+                let rank_ord = variant_rank(left).cmp(&variant_rank(right));
+                if rank_ord != Ordering::Equal {
+                    return rank_ord;
+                }
+                match (left, right) {
+                    (AtomView::Num(_), AtomView::Num(_)) | (AtomView::Var(_), AtomView::Var(_)) => {
+                        left.get_data().cmp(right.get_data())
+                    }
+                    (AtomView::Fun(fa), AtomView::Fun(fb)) => {
+                        let sym = fa.get_symbol();
+                        sym.cmp(&fb.get_symbol())
+                            .then_with(|| fa.get_nargs().cmp(&fb.get_nargs()))
+                            .then_with(|| {
+                                if SPENSO_TAG.is_scalar_metadata(sym) {
+                                    return left.get_data().cmp(right.get_data());
+                                }
+                                for (ca, cb) in fa.iter().zip(fb.iter()) {
+                                    let ca_idx =
+                                        InterfaceInference::explicit_index_argument(sym, ca, slots);
+                                    let cb_idx =
+                                        InterfaceInference::explicit_index_argument(sym, cb, slots);
+                                    let ord = Self::cmp_temp_erased(
+                                        ca, ca_idx, cb, cb_idx, origins, slots,
+                                    );
+                                    if ord != Ordering::Equal {
+                                        return ord;
+                                    }
+                                }
+                                Ordering::Equal
+                            })
+                    }
+                    (AtomView::Pow(pa), AtomView::Pow(pb)) => {
+                        let (ba, ea) = pa.get_base_exp();
+                        let (bb, eb) = pb.get_base_exp();
+                        Self::cmp_temp_erased(ba, false, bb, false, origins, slots).then_with(
+                            || Self::cmp_temp_erased(ea, false, eb, false, origins, slots),
+                        )
+                    }
+                    (AtomView::Mul(ma), AtomView::Mul(mb)) => {
+                        ma.get_nargs().cmp(&mb.get_nargs()).then_with(|| {
+                            for (ca, cb) in ma.iter().zip(mb.iter()) {
+                                let ord = Self::cmp_temp_erased(ca, true, cb, true, origins, slots);
+                                if ord != Ordering::Equal {
+                                    return ord;
+                                }
+                            }
+                            Ordering::Equal
+                        })
+                    }
+                    (AtomView::Add(sa), AtomView::Add(sb)) => {
+                        sa.get_nargs().cmp(&sb.get_nargs()).then_with(|| {
+                            for (ca, cb) in sa.iter().zip(sb.iter()) {
+                                let ord = Self::cmp_temp_erased(ca, true, cb, true, origins, slots);
+                                if ord != Ordering::Equal {
+                                    return ord;
+                                }
+                            }
+                            Ordering::Equal
+                        })
+                    }
+                    _ => unreachable!("matched equal variant ranks"),
+                }
+            }
+        }
     }
 
     /// The facts carried by the renamed leaves so far.
@@ -108,17 +374,10 @@ impl ExplicitIndexOccurrences {
     }
 
     fn separate_terms<'a>(
-        terms: impl Iterator<Item = AtomView<'a>>,
+        terms: impl Iterator<Item = AtomView<'a>> + Clone,
         separate: impl FnMut(AtomView<'a>) -> Option<Atom>,
     ) -> Option<Atom> {
-        let terms = terms.collect::<Vec<_>>();
-        let separated = terms.iter().copied().map(separate).collect::<Vec<_>>();
-        if separated.iter().all(Option::is_none) {
-            return None;
-        }
-        Some(Atom::add_many(terms.into_iter().zip(separated).map(
-            |(term, separated)| separated.unwrap_or_else(|| term.to_owned()),
-        )))
+        Self::renamed_children(terms, separate).map(Atom::add_many)
     }
 
     /// Whether expansion in `var` visits `value`, as the backend decides.
@@ -217,54 +476,106 @@ impl ExplicitIndexOccurrences {
                 )
             }
             AtomView::Mul(product) => {
-                let mut changed = false;
-                let mut factors = Vec::new();
-                for factor in product.iter() {
-                    match Self::separate_scopes(factor, var, preserve, slots, dummies) {
-                        Some(separated) => {
-                            changed = true;
-                            factors.push(separated);
-                        }
-                        None => factors.push(factor.to_owned()),
-                    }
-                }
-                if factors
-                    .iter()
-                    .any(|factor| Self::distributes(factor.as_view(), var))
-                {
-                    let mut written = factors
+                let mut rewritten = Self::renamed_children(product.iter(), |factor| {
+                    Self::separate_scopes(factor, var, preserve, slots, dummies)
+                });
+                let any_distributes = match &rewritten {
+                    Some(factors) => factors
                         .iter()
-                        .map(|factor| Self::written_slots(factor.as_view(), slots))
-                        .collect::<Vec<_>>();
-                    for position in 0..factors.len() {
-                        if !Self::distributes(factors[position].as_view(), var) {
-                            continue;
-                        }
-                        let mut shared = written[position]
-                            .iter()
-                            .filter(|slot| {
-                                written
-                                    .iter()
-                                    .enumerate()
-                                    .any(|(other, names)| other != position && names.contains(slot))
-                            })
-                            .copied()
-                            .collect::<HashSet<_>>();
-                        if shared.is_empty() {
-                            continue;
-                        }
-                        let closed = Self::closed_slots(factors[position].as_view(), slots);
-                        shared.retain(|slot| closed.contains(slot));
-                        if shared.is_empty() {
-                            continue;
-                        }
-                        factors[position] =
-                            Self::renamed(factors[position].as_view(), &shared, slots, dummies);
-                        written[position] = Self::written_slots(factors[position].as_view(), slots);
-                        changed = true;
-                    }
+                        .any(|factor| Self::distributes(factor.as_view(), var)),
+                    None => product.iter().any(|factor| Self::distributes(factor, var)),
+                };
+                if !any_distributes {
+                    return rewritten.map(Atom::mul_many);
                 }
-                changed.then(|| Atom::mul_many(&factors))
+                let views: Vec<AtomView<'_>> = match &rewritten {
+                    Some(factors) => factors.iter().map(Atom::as_view).collect(),
+                    None => product.iter().collect(),
+                };
+                let distributing: Vec<bool> = views
+                    .iter()
+                    .map(|&factor| Self::distributes(factor, var))
+                    .collect();
+                if distributing.iter().filter(|&&flag| flag).count() == 1 {
+                    let sole = distributing
+                        .iter()
+                        .position(|&flag| flag)
+                        .expect("counted one distributing factor");
+                    let mut sibling_slots = HashSet::new();
+                    for (index, &factor) in views.iter().enumerate() {
+                        if index != sole {
+                            Self::visit_written_slots(factor, slots, &mut |slot| {
+                                sibling_slots.insert(slot);
+                            });
+                        }
+                    }
+                    if sibling_slots.is_empty() {
+                        return rewritten.map(Atom::mul_many);
+                    }
+                    let sole_view = views[sole];
+                    let mut shared = HashSet::new();
+                    Self::visit_written_slots(sole_view, slots, &mut |slot| {
+                        if sibling_slots.contains(&slot) {
+                            shared.insert(slot);
+                        }
+                    });
+                    if shared.is_empty() {
+                        return rewritten.map(Atom::mul_many);
+                    }
+                    let closed = Self::closed_slots(sole_view, slots);
+                    shared.retain(|slot| closed.contains(slot));
+                    if shared.is_empty() {
+                        return rewritten.map(Atom::mul_many);
+                    }
+                    let renamed_sole = Self::renamed(sole_view, &shared, slots, dummies);
+                    let mut factors = rewritten.unwrap_or_else(|| {
+                        product.iter().map(|factor| factor.to_owned()).collect()
+                    });
+                    factors[sole] = renamed_sole;
+                    return Some(Atom::mul_many(factors));
+                }
+                let mut written: Vec<HashSet<Slot<LibraryRep, AbstractIndex>>> = views
+                    .iter()
+                    .map(|&factor| Self::written_slots(factor, slots))
+                    .collect();
+                let factor_count = views.len();
+                for position in 0..factor_count {
+                    if !distributing[position] {
+                        continue;
+                    }
+                    let mut shared = written[position]
+                        .iter()
+                        .filter(|slot| {
+                            written
+                                .iter()
+                                .enumerate()
+                                .any(|(other, names)| other != position && names.contains(slot))
+                        })
+                        .copied()
+                        .collect::<HashSet<_>>();
+                    if shared.is_empty() {
+                        continue;
+                    }
+                    let current = match &rewritten {
+                        Some(factors) => factors[position].as_view(),
+                        None => product
+                            .iter()
+                            .nth(position)
+                            .expect("position within product length"),
+                    };
+                    let closed = Self::closed_slots(current, slots);
+                    shared.retain(|slot| closed.contains(slot));
+                    if shared.is_empty() {
+                        continue;
+                    }
+                    let renamed_factor = Self::renamed(current, &shared, slots, dummies);
+                    written[position] = Self::written_slots(renamed_factor.as_view(), slots);
+                    let factors = rewritten.get_or_insert_with(|| {
+                        product.iter().map(|factor| factor.to_owned()).collect()
+                    });
+                    factors[position] = renamed_factor;
+                }
+                rewritten.map(Atom::mul_many)
             }
             _ => None,
         }
@@ -390,17 +701,27 @@ impl ExplicitIndexOccurrences {
         written
     }
 
-    /// Visit written slots, including those bound in a nested scope.
+    /// Visit written slots, including those bound in a nested scope. Scalar
+    /// metadata is opaque, but the operands of `spenso::dot` are written tensors.
     pub(in crate::tensor) fn visit_written_slots(
         value: AtomView<'_>,
         slots: &mut SlotMatcher,
         visit: &mut impl FnMut(Slot<LibraryRep, AbstractIndex>),
     ) {
-        if value.get_symbol().is_some_and(|symbol| symbol.is_scalar()) {
+        #[cfg(test)]
+        WRITTEN_SLOT_VISITS.with(|count| count.set(count.get() + 1));
+        if value
+            .get_symbol()
+            .is_some_and(|symbol| SPENSO_TAG.is_scalar_metadata(symbol))
+        {
             return;
         }
         if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(value) {
             visit(slot.rep().base().slot(slot.aind()));
+            return;
+        }
+        if slots.parse_representation::<LibraryRep>(value).is_ok() {
+            // A compact representation owns its dimension metadata, not indices.
             return;
         }
         match value {
@@ -451,15 +772,19 @@ impl ExplicitIndexOccurrences {
         slots: &mut SlotMatcher,
         dummies: &mut FreshDummies<'_, impl FnMut() -> AbstractIndex>,
     ) -> Atom {
-        let renaming = closed
-            .iter()
-            .map(|slot| (*slot, (dummies.next)()))
+        let mut ordered = closed.iter().copied().collect::<Vec<_>>();
+        ordered.sort_by(Self::compare);
+        let renaming = ordered
+            .into_iter()
+            .map(|slot| (slot, dummies.allocate(slot)))
             .collect::<ScopeRenaming>();
         Self::rename_index_arguments(value, &renaming, slots, &mut dummies.leaves, None)
             .unwrap_or_else(|| value.to_owned())
     }
 
     /// Rename explicit indices and carry proofs when rebuilding a leaf.
+    /// Only arguments which inference reads as indices are renamed, including
+    /// the tensor operands of `spenso::dot`; scalar metadata stays opaque.
     /// Collection additionally restricts the rewrite at unopened boundaries.
     pub(in crate::tensor) fn rename_index_arguments(
         value: AtomView<'_>,
@@ -472,13 +797,19 @@ impl ExplicitIndexOccurrences {
             || collection
                 .as_ref()
                 .is_some_and(|collection| collection.refused)
-            || value.get_symbol().is_some_and(|symbol| symbol.is_scalar())
+            || value
+                .get_symbol()
+                .is_some_and(|symbol| SPENSO_TAG.is_scalar_metadata(symbol))
         {
             return None;
         }
         if let Ok(mut slot) = slots.parse::<LibraryRep, AbstractIndex>(value) {
             slot.aind = *renaming.get(&slot.rep().base().slot(slot.aind()))?;
             return Some(slot.to_atom());
+        }
+        if slots.parse_representation::<LibraryRep>(value).is_ok() {
+            // A compact representation owns its dimension metadata, not indices.
+            return None;
         }
         let mut renaming = Cow::Borrowed(renaming);
         if let Some(collection) = &mut collection

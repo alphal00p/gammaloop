@@ -3,6 +3,7 @@
 use std::borrow::Borrow;
 #[cfg(test)]
 use std::cell::Cell;
+use std::cmp::Ordering;
 #[cfg(test)]
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -27,7 +28,7 @@ use super::composition;
 use super::inference::{InterfaceInference, TensorInferenceError};
 use super::raw_leaves::RawLeafInterfaces;
 use super::simplification::observation::DomainObservations;
-use super::{SymbolicTensor, TensorProofs};
+use super::{PrivateIndexOwners, SymbolicTensor, TensorProofs};
 use crate::color::simplify::ColorAlgebraSimplifier;
 use crate::dirac::AGS;
 
@@ -1041,6 +1042,99 @@ impl AdmittedInterfaces {
     }
 }
 
+fn counted_slice_cmp(left: &[u8], right: &[u8], touched: &mut usize) -> Ordering {
+    #[cfg(test)]
+    {
+        let prefix = left.iter().zip(right).take_while(|(x, y)| x == y).count();
+        let limit = left.len().min(right.len());
+        *touched += prefix + usize::from(prefix < limit);
+    }
+    #[cfg(not(test))]
+    let _ = touched;
+    left.cmp(right)
+}
+
+type SpanEntry = (Arc<PartialStructure>, Option<u32>);
+type FallbackLookupMatch = (Option<u32>, Arc<PartialStructure>);
+pub(super) type PublishedRootSpan = (u32, u32, Option<u32>, Arc<PartialStructure>);
+
+pub(super) struct RetainedSpanIndex<'a> {
+    owner: Option<&'a AdmittedInterfaces>,
+    owns_root: bool,
+    spans: AHashMap<(usize, usize), SpanEntry>,
+    projected_lengths: AHashSet<usize>,
+    extra_lengths: AHashSet<usize>,
+}
+
+impl<'a> RetainedSpanIndex<'a> {
+    pub(super) fn shared_root_atom(&self) -> Option<Arc<Atom>> {
+        self.owns_root
+            .then_some(self.owner?)
+            .and_then(|owner| owner.root.as_ref())
+            .map(|r| Arc::clone(&r.atom))
+    }
+
+    pub(super) fn get_span(&self, offset: usize, len: usize) -> Option<&SpanEntry> {
+        self.spans.get(&(offset, len))
+    }
+
+    pub(super) fn has_fallback_length(&self, len: usize, check_projected: bool) -> bool {
+        self.extra_lengths.contains(&len)
+            || (check_projected && self.projected_lengths.contains(&len))
+    }
+
+    pub(super) fn lookup_fallback(
+        &self,
+        node: AtomView<'_>,
+        check_projected: bool,
+    ) -> (Option<FallbackLookupMatch>, usize) {
+        let Some(owner) = self.owner else {
+            return (None, 0);
+        };
+        let bytes = node.get_data();
+        let len = bytes.len();
+        if !self.owns_root {
+            if !self.extra_lengths.contains(&len) {
+                return (None, 0);
+            }
+            return (owner.get(node).map(|b| (None, Arc::new(b))), len);
+        }
+        let mut touched = 0usize;
+        if self.extra_lengths.contains(&len) {
+            touched += len;
+            if let Some(boundary) = owner.observed.get(bytes) {
+                return (Some((None, Arc::clone(boundary))), touched);
+            }
+            if let Some(derived) = owner.derived.get()
+                && let Some(boundary) = derived
+                    .lock()
+                    .expect("derived interface cache is not poisoned")
+                    .get(bytes)
+            {
+                return (Some((None, Arc::clone(boundary))), touched);
+            }
+        }
+        if check_projected
+            && self.projected_lengths.contains(&len)
+            && let Some(root) = &owner.root
+        {
+            let payload = root.atom.as_view().get_data();
+            if let Ok(pos) = owner.projected.binary_search_by(|region| {
+                (region.length as usize)
+                    .cmp(&len)
+                    .then_with(|| counted_slice_cmp(region.bytes(payload), bytes, &mut touched))
+            }) {
+                let region = &owner.projected[pos];
+                return (
+                    Some((u32::try_from(pos).ok(), Arc::clone(&region.boundary))),
+                    touched,
+                );
+            }
+        }
+        (None, touched)
+    }
+}
+
 impl TensorProofs {
     /// Reuse an admitted payload for the simplifier's scan and its scope keys.
     pub(super) fn observation_payload(&self, value: AtomView<'_>) -> Arc<Atom> {
@@ -1136,6 +1230,213 @@ impl TensorProofs {
     /// Fetch only previously supplied facts, without deriving any new region.
     pub(crate) fn retained_interface(&self, value: AtomView<'_>) -> Option<PartialStructure> {
         self.admitted_interfaces.get()?.get(value)
+    }
+
+    /// Index retained boundaries by `(offset, length)` into `root_bytes` while
+    /// tracking projected and auxiliary byte lengths so content-equivalent
+    /// duplicate occurrences resolve without quadratic subtree hashing.
+    pub(super) fn retained_span_index<'a>(
+        &'a self,
+        root_bytes: &'a [u8],
+    ) -> (RetainedSpanIndex<'a>, usize) {
+        let Some(owner) = self.admitted_interfaces.get().map(Arc::as_ref) else {
+            return (
+                RetainedSpanIndex {
+                    owner: None,
+                    owns_root: true,
+                    spans: AHashMap::new(),
+                    projected_lengths: AHashSet::new(),
+                    extra_lengths: AHashSet::new(),
+                },
+                0,
+            );
+        };
+        let mut bytes_processed = if owner.root.is_some() {
+            root_bytes.len()
+        } else {
+            0
+        };
+        let derived_guard = owner
+            .derived
+            .get()
+            .map(|d| d.lock().expect("derived interface cache is not poisoned"));
+        if !owner.owns(root_bytes) {
+            let mut extra_lengths = AHashSet::new();
+            if let Some(root) = &owner.root {
+                if owner.interface.is_some() {
+                    extra_lengths.insert(root.atom.as_view().get_data().len());
+                }
+                for proj in &owner.projected {
+                    extra_lengths.insert(proj.length as usize);
+                }
+            }
+            for key in owner.observed.keys() {
+                extra_lengths.insert(key.bytes().len());
+            }
+            if let Some(derived) = &derived_guard {
+                for key in derived.keys() {
+                    extra_lengths.insert(key.bytes().len());
+                }
+            }
+            bytes_processed += extra_lengths.len() * mem::size_of::<usize>();
+            return (
+                RetainedSpanIndex {
+                    owner: Some(owner),
+                    owns_root: false,
+                    spans: AHashMap::new(),
+                    projected_lengths: AHashSet::new(),
+                    extra_lengths,
+                },
+                bytes_processed,
+            );
+        }
+        let owner_atom = &owner
+            .root
+            .as_ref()
+            .expect("owns(root_bytes) implies an owned root payload")
+            .atom;
+        let cap = usize::from(owner.interface.is_some())
+            + owner.projected.len()
+            + owner.observed.len()
+            + derived_guard.as_ref().map_or(0, |d| d.len());
+        let mut spans = AHashMap::with_capacity(cap);
+        let mut projected_lengths = AHashSet::with_capacity(owner.projected.len());
+        let mut extra_lengths = AHashSet::new();
+        if let Some(boundary) = &owner.interface {
+            bytes_processed += mem::size_of::<(usize, usize)>();
+            spans.insert((0, root_bytes.len()), (Arc::clone(boundary), None));
+        }
+        for (idx, proj) in owner.projected.iter().enumerate() {
+            bytes_processed += mem::size_of::<(usize, usize)>();
+            spans.insert(
+                (proj.start as usize, proj.length as usize),
+                (Arc::clone(&proj.boundary), u32::try_from(idx).ok()),
+            );
+            projected_lengths.insert(proj.length as usize);
+        }
+        for (key, boundary) in &owner.observed {
+            if Arc::ptr_eq(&key.payload, owner_atom) {
+                bytes_processed += mem::size_of::<(usize, usize)>();
+                spans
+                    .entry((key.range.start, key.range.len()))
+                    .or_insert_with(|| (Arc::clone(boundary), None));
+            } else {
+                extra_lengths.insert(key.bytes().len());
+            }
+        }
+        if let Some(derived) = &derived_guard {
+            for (key, boundary) in derived.iter() {
+                if Arc::ptr_eq(&key.payload, owner_atom) {
+                    bytes_processed += mem::size_of::<(usize, usize)>();
+                    spans
+                        .entry((key.range.start, key.range.len()))
+                        .or_insert_with(|| (Arc::clone(boundary), None));
+                } else {
+                    extra_lengths.insert(key.bytes().len());
+                }
+            }
+        }
+        (
+            RetainedSpanIndex {
+                owner: Some(owner),
+                owns_root: true,
+                spans,
+                projected_lengths,
+                extra_lengths,
+            },
+            bytes_processed,
+        )
+    }
+
+    /// Publish rebuilt regional boundaries directly via root-relative
+    /// [`ProjectedRegion`] spans, preserving the source `projected` rank order
+    /// so equal-length retained subtrees never rescan shared prefixes.
+    pub(super) fn from_rebuilt_spans(
+        root_view: AtomView<'_>,
+        shared_root: Option<Arc<Atom>>,
+        structure: PartialStructure,
+        mut in_root_spans: Vec<PublishedRootSpan>,
+        external_entries: Vec<(Atom, Arc<PartialStructure>)>,
+        leaf_interfaces: RawLeafInterfaces,
+    ) -> (Self, usize) {
+        let mut pub_bytes = 0usize;
+        let root_bytes = root_view.get_data();
+        let root = if root_view.is_zero() {
+            None
+        } else if let Some(existing_atom) = shared_root {
+            Some(RegionPayload {
+                atom: existing_atom,
+                source_start: root_bytes.as_ptr() as usize,
+            })
+        } else {
+            pub_bytes += root_bytes.len();
+            Some(RegionPayload {
+                atom: Arc::new(root_view.to_owned()),
+                source_start: root_bytes.as_ptr() as usize,
+            })
+        };
+        let mut projected = Vec::new();
+        if let Some(root_payload) = &root {
+            let payload = root_payload.atom.as_view().get_data();
+            in_root_spans
+                .retain(|&(start, length, _, _)| !(start == 0 && length as usize == payload.len()));
+            in_root_spans.sort_unstable_by(|a, b| {
+                a.1.cmp(&b.1).then_with(|| match (a.2, b.2) {
+                    (Some(ra), Some(rb)) => ra.cmp(&rb),
+                    _ if a.0 == b.0 => Ordering::Equal,
+                    _ => counted_slice_cmp(
+                        &payload[a.0 as usize..a.0 as usize + a.1 as usize],
+                        &payload[b.0 as usize..b.0 as usize + b.1 as usize],
+                        &mut pub_bytes,
+                    ),
+                })
+            });
+            in_root_spans.dedup_by(|a, b| {
+                if a.1 != b.1 {
+                    return false;
+                }
+                match (a.2, b.2) {
+                    (Some(ra), Some(rb)) => ra == rb,
+                    _ if a.0 == b.0 => true,
+                    _ => {
+                        counted_slice_cmp(
+                            &payload[a.0 as usize..a.0 as usize + a.1 as usize],
+                            &payload[b.0 as usize..b.0 as usize + b.1 as usize],
+                            &mut pub_bytes,
+                        ) == Ordering::Equal
+                    }
+                }
+            });
+            projected = in_root_spans
+                .into_iter()
+                .map(|(start, length, _, boundary)| ProjectedRegion {
+                    start,
+                    length,
+                    boundary,
+                })
+                .collect();
+        }
+        let mut fresh_interfaces = AdmittedInterfaces {
+            root,
+            interface: (!root_view.is_zero()).then(|| Arc::new(structure)),
+            observed: AHashMap::with_capacity(external_entries.len()),
+            projected: projected.into_boxed_slice(),
+            derived: OnceLock::new(),
+        };
+        for (ext_atom, boundary) in external_entries {
+            let ext_view = ext_atom.as_view();
+            if !ext_view.is_zero() && !fresh_interfaces.owns(ext_view.get_data()) {
+                pub_bytes += ext_view.get_data().len();
+                let key = fresh_interfaces.key(ext_view);
+                fresh_interfaces.observed.entry(key).or_insert(boundary);
+            }
+        }
+        let proofs = Self {
+            admitted_interfaces: OnceLock::from(Arc::new(fresh_interfaces)),
+            leaf_interfaces,
+            ..Self::default()
+        };
+        (proofs, pub_bytes)
     }
 
     /// A planning leaf may refer back to an immutable published boundary.
@@ -1280,7 +1581,16 @@ impl TensorProofs {
             .cloned()
             .into_iter()
             .collect::<Vec<_>>();
+        let mut owner_sources = Vec::<&Arc<PrivateIndexOwners>>::new();
         for source in sources {
+            if self.private_owners.is_none()
+                && let Some(owners) = &source.private_owners
+                && !owner_sources
+                    .iter()
+                    .any(|existing| Arc::ptr_eq(existing, owners))
+            {
+                owner_sources.push(owners);
+            }
             if source.leaf_interfaces.is_present()
                 && !leaves
                     .iter()
@@ -1294,6 +1604,30 @@ impl TensorProofs {
                     .any(|existing| Arc::ptr_eq(existing, source))
             {
                 predecessors.push(Arc::clone(source));
+            }
+        }
+        if self.private_owners.is_none() {
+            if let [only] = owner_sources.as_slice() {
+                self.private_owners = Some(Arc::clone(only));
+            } else if !owner_sources.is_empty() {
+                let first_default = owner_sources[0].default_owner;
+                let default_owner = owner_sources
+                    .iter()
+                    .all(|owners| owners.default_owner == first_default)
+                    .then_some(first_default)
+                    .flatten();
+                let mut slots = AHashMap::new();
+                for owners in owner_sources {
+                    for (&slot, &owner) in &owners.slots {
+                        slots.entry(slot).or_insert(owner);
+                    }
+                }
+                if default_owner.is_some() || !slots.is_empty() {
+                    self.private_owners = Some(Arc::new(PrivateIndexOwners {
+                        default_owner,
+                        slots,
+                    }));
+                }
             }
         }
         let mut result = if let Some((value, interface)) = output {
@@ -1446,13 +1780,14 @@ impl TensorProofs {
                             Symbol::SIN,
                             Symbol::COS,
                             Symbol::SQRT,
+                            Symbol::CONJ,
                         ]
                         .contains(&function.get_symbol()) =>
                 {
                     child(function.get(0)).filter(|value| value.canonical().is_scalar())
                 }
                 AtomView::Fun(function)
-                    if function.get_symbol().is_scalar()
+                    if SPENSO_TAG.is_scalar_metadata(function.get_symbol())
                         || function.get_symbol() == SPENSO_TAG.dot =>
                 {
                     Some(PartialStructure::from_logical_slots([]))
@@ -1688,6 +2023,7 @@ impl SymbolicTensor<PartialStructure> {
             TensorProofs {
                 admitted_interfaces: OnceLock::from(interfaces),
                 leaf_interfaces: leaves,
+                private_owners: self.proofs.private_owners.clone(),
                 ..TensorProofs::default()
             },
         ))

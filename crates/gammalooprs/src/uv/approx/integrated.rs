@@ -1,64 +1,51 @@
 use color_eyre::Result;
 use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::debug_instrument;
-use idenso::{
-    CookMode, CookSettings,
-    color::ColorSimplifySettings,
-    dirac::{AGS, GammaSimplifySettings},
-    representations::Bispinor,
-    tensor::{
-        ContractSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor,
-        inference::InterfaceInference,
-    },
-};
+use idenso::color::ColorSimplifySettings;
+use idenso::dirac::{AGS, GammaSimplifySettings};
+use idenso::representations::Bispinor;
+use idenso::tensor::inference::InterfaceInference;
+use idenso::tensor::{ContractSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor};
+use idenso::{CookMode, CookSettings};
 use spenso::structure::{OrderedStructure, ScalarStructure};
 
-use linnet::half_edge::{
-    HedgeGraph,
-    builder::HedgeGraphBuilder,
-    involution::{EdgeIndex, Flow, HedgePair},
-    subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps},
+use linnet::half_edge::HedgeGraph;
+use linnet::half_edge::builder::HedgeGraphBuilder;
+use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
+use linnet::half_edge::subgraph::{
+    Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
 };
-use spenso::{
-    network::{
-        library::symbolic::ETS,
-        parsing::{ParseSettings, SchoonschipExpansionMode, ShorthandParsing},
-        tags::SPENSO_TAG,
-    },
-    structure::{
-        IndexedStructure,
-        abstract_index::AbstractIndex,
-        representation::{Minkowski, RepName},
-        slot::{DummyAind, ParseableAind, SlotMatch, SlotMatcher},
-    },
-};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView},
-    domains::{atom::AtomField, integer::Z, rational::Q},
-    function,
-    id::Replacement,
-    parse, parse_lit,
-    poly::{PolyVariable, series::Series},
-};
+use spenso::network::library::symbolic::ETS;
+use spenso::network::parsing::{ParseSettings, SchoonschipExpansionMode, ShorthandParsing};
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::IndexedStructure;
+use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::slot::{ParseableAind, SlotMatch, SlotMatcher};
+use std::collections::{BTreeMap, BTreeSet};
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::domains::atom::AtomField;
+use symbolica::domains::integer::Z;
+use symbolica::domains::rational::Q;
+use symbolica::id::Replacement;
+use symbolica::poly::PolyVariable;
+use symbolica::poly::series::Series;
+use symbolica::{function, parse, parse_lit};
 use symbolica_utils::ReplaceBuilderExt;
+use vakint::symbols::S as VS;
 use vakint::{Vakint, VakintExpression, vakint_symbol};
 
-use crate::{
-    debug_tags,
-    graph::{Graph, LMBext, LoopMomentumBasis},
-    numerator::{aind::Aind, ufo::UFO},
-    utils::{GS, W_},
-    uv::{
-        ApproximationType, UltravioletGraph,
-        approx::{
-            ForestNodeLike, Rooted, UVCtx,
-            local_4d::{FourDSector, Local4dCts},
-        },
-        marker::{UvMarker, UvOperation},
-        settings::VakintSettings,
-        uv_graph::UVE,
-    },
-};
+use crate::debug_tags;
+use crate::graph::{Graph, LMBext, LoopMomentumBasis};
+use crate::numerator::aind::Aind;
+use crate::numerator::ufo::UFO;
+use crate::utils::{GS, W_};
+use crate::uv::approx::local_4d::{FourDSector, Local4dCts};
+use crate::uv::approx::{ForestNodeLike, Rooted, UVCtx};
+use crate::uv::marker::{UvMarker, UvOperation};
+use crate::uv::settings::VakintSettings;
+use crate::uv::uv_graph::UVE;
+use crate::uv::{ApproximationType, PrivateIndexOwner, UltravioletGraph};
 
 /// Laurent projections of an integrated counterterm.
 ///
@@ -227,11 +214,7 @@ impl Graph {
             return false;
         }
         let reference = &self[self[&boundary[0]]];
-        let Some(quark) = reference
-            .particle
-            .particle()
-            .and_then(|id| model.particle_by_id(id).ok())
-        else {
+        let Ok(quark) = model.particle_by_id(reference.particle.particle()) else {
             return false;
         };
         let mass = reference.mass_atom(model);
@@ -245,11 +228,9 @@ impl Graph {
         }
         let is_quark = |edge: &crate::graph::Edge| {
             edge.mass_atom(model) == mass
-                && edge
-                    .particle
-                    .particle()
-                    .and_then(|id| model.particle_by_id(id).ok())
-                    .is_some_and(|particle| {
+                && model
+                    .particle_by_id(edge.particle.particle())
+                    .is_ok_and(|particle| {
                         particle.is_spinor()
                             && particle.color.abs() == 3
                             && particle.pdg_code.abs() == flavour
@@ -257,11 +238,9 @@ impl Graph {
         };
         let is_gluon = |edge: &crate::graph::Edge| {
             edge.mass_atom(model).is_zero()
-                && edge
-                    .particle
-                    .particle()
-                    .and_then(|id| model.particle_by_id(id).ok())
-                    .is_some_and(|particle| {
+                && model
+                    .particle_by_id(edge.particle.particle())
+                    .is_ok_and(|particle| {
                         particle.pdg_code == 21 && particle.is_vector() && particle.color == 8
                     })
         };
@@ -435,7 +414,7 @@ impl Graph {
             let second = UFO.idx(2, 1);
             let propagator = if is_quark(edge.data) {
                 let (left, right, sign) = if model
-                    .particle_by_id(edge.data.particle.particle().unwrap())
+                    .particle_by_id(edge.data.particle.particle())
                     .unwrap()
                     .pdg_code
                     > 0
@@ -629,6 +608,14 @@ impl Integrated<'_> {
             | ApproximationType::PolePart
             | ApproximationType::IR
             | ApproximationType::OS => {
+                // Separately integrated components restore their backend dummies
+                // from the same origin. Name this integration's contractions,
+                // including cancelled ones, before its coefficients meet another
+                // component's; the sector sum may share them.
+                let owner = PrivateIndexOwner::Integration {
+                    current: current.subgraph(),
+                    given: given.subgraph(),
+                };
                 // The local operation owns its integration policy. In the OS
                 // scheme this is the signed vacuum remainder -(U - UO); the
                 // physical O branch already supplies the on-shell mass shift
@@ -636,7 +623,10 @@ impl Integrated<'_> {
                 // soft operation can supply a vacuum-only payload after its
                 // integrated soft jet has been certified to vanish. Other
                 // components retain their complete signed expression.
-                let mut integrated = integrand.atom().with_produced_expression(Atom::Zero)?;
+                // The zero seed retains the integrand's contraction history, so
+                // it is owned as well: every sector may simplify to zero.
+                let mut integrated =
+                    owner.own(&integrand.atom().with_produced_expression(Atom::Zero)?)?;
                 for sector in integrand.active_sectors() {
                     let physical = sector
                         .integration_atom()
@@ -660,7 +650,7 @@ impl Integrated<'_> {
                                     sector.active_components,
                                 )
                             })?;
-                        integrated = integrated.try_add(&coefficient)?;
+                        integrated = integrated.try_add(&owner.own(&coefficient)?)?;
                     }
                 }
                 let marker = UvMarker::new(ctx.settings);
@@ -1137,11 +1127,8 @@ impl Integrated<'_> {
                     );
                 }
                 for (term_index, term) in integrand_vakint.0.iter_mut().enumerate() {
-                    term.numerator = self.simplify_projected_tensor_numerator(
-                        integrand,
-                        &term.numerator,
-                        current.topo_order(),
-                    )?;
+                    term.numerator =
+                        self.simplify_projected_tensor_numerator(integrand, &term.numerator)?;
                     debug_tags!(#uv, #integrated, #vakint, #trace;
                         stage = "projected_numerator_after_d_dimensional_algebra",
                         term_index = %term_index,
@@ -1155,8 +1142,7 @@ impl Integrated<'_> {
                         .with_mode(CookMode::ReversibleEncoding)
                         .with_representation_payloads(true, true);
                     for term in &integrand_vakint.0 {
-                        let restored =
-                            Self::restore_numerator(term.numerator.clone(), current.topo_order());
+                        let restored = Self::restore_numerator(term.numerator.clone())?;
                         let coefficient = integrand
                             .with_checked_expression(cooking.try_cook(restored.as_view())?)?;
                         let coefficient = if source_ports.is_empty() {
@@ -1217,14 +1203,14 @@ impl Integrated<'_> {
             input_bytes = res.as_view().get_byte_size(),
             "Start integrated coefficient cleanup"
         );
-        let res = Self::restore_numerator(res, current.topo_order());
+        let res = Self::restore_numerator(res)?;
 
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
-        // Close internal momentum pairs before independently integrated factors
-        // are multiplied. Their local UV dummy labels can coincide; completed
-        // scalar products must not expose those labels to the next factor.
+        // Close internal momentum pairs into completed scalar products. The
+        // remaining private contractions, including cancelled ones, are owned
+        // by this integration before independently integrated factors multiply.
         let dotted = integrand
             .with_materialized_expression(
                 "Vakint result restoration",
@@ -1282,12 +1268,10 @@ impl Integrated<'_> {
         &self,
         source: &SymbolicTensor<IndexedStructure>,
         numerator: &Atom,
-        topology_order: usize,
     ) -> Result<Atom> {
         let started = std::time::Instant::now();
         debug_tags!(#uv, #integrated, #diagnostic_stage;
             stage = 4u8, finished = false,
-            topology_order,
             input_bytes = numerator.as_view().get_byte_size(),
             "Start projected numerator cleanup"
         );
@@ -1299,7 +1283,7 @@ impl Integrated<'_> {
         // alongside Vakint momenta and metrics. Restore their shared typed
         // interface before contraction; the source already owns its free ports.
         // Vakint projection replaces loop contractions and preserves those ports.
-        let numerator = Self::restore_numerator(numerator.clone(), topology_order);
+        let numerator = Self::restore_numerator(numerator.clone())?;
         let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let numerator = source.with_materialized_expression(
             "Vakint projected numerator",
@@ -1336,16 +1320,12 @@ impl Integrated<'_> {
     }
 
     #[cfg(test)]
-    fn simplify_projected_numerator(
-        &self,
-        numerator: &Atom,
-        topology_order: usize,
-    ) -> Result<Atom> {
+    fn simplify_projected_numerator(&self, numerator: &Atom) -> Result<Atom> {
         // Standalone raw-backend fixtures have no retained source tensor.
-        let restored = Self::restore_numerator(numerator.clone(), topology_order);
+        let restored = Self::restore_numerator(numerator.clone())?;
         let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let source = SymbolicTensor::infer_indexed(cooking.try_cook(restored.as_view())?)?;
-        self.simplify_projected_tensor_numerator(&source, numerator, topology_order)
+        self.simplify_projected_tensor_numerator(&source, numerator)
     }
 
     #[cfg(test)]
@@ -1484,8 +1464,17 @@ impl Integrated<'_> {
 
     /// Restore the raw Vakint tensor ABI. Public numeric source ports must be
     /// transported to distinct native labels before entering the backend;
-    /// unlabelled numeric indices here belong to its topology-local dummies.
-    pub(crate) fn restore_numerator(mut res: Atom, topology_order: usize) -> Atom {
+    /// unlabelled literal integer indices here are the backend's own dummies.
+    /// Symbolic source indices, including those of symbols with an integer
+    /// assumption, keep their labels.
+    ///
+    /// # Errors
+    ///
+    /// Fails, before any index is renamed or allocated, if Vakint returns a
+    /// negative dummy number or a restored dummy leaves the GammaLoop range.
+    pub(crate) fn restore_numerator(mut res: Atom) -> Result<Atom> {
+        let vk_metric = vakint_symbol!("g");
+        let dummies = VakintDummies::new(&res, vk_metric)?;
         // Projector indices may close two opaque tensor leaves. Restore their
         // complete Minkowski representation before exposing the tensor bodies.
         let mink = Minkowski {}.new_rep(GS.dim);
@@ -1497,28 +1486,22 @@ impl Integrated<'_> {
         res = res
             .replace(function!(minkowski, &regulated_dimension, W_.x___))
             .with(function!(minkowski, GS.dim, W_.x___))
-            .replace(function!(
-                minkowski,
-                W_.d_,
-                vakint::symbols::S.dot_dummy_ind(W_.j_)
-            ))
-            .when(W_.j_.filter(|r| r.is_integer().is_true()))
+            .replace(function!(minkowski, W_.d_, VS.dot_dummy_ind(W_.j_)))
+            .when(W_.j_.filter(VakintDummies::is_literal_integer))
             .with(function!(
                 minkowski,
                 W_.d_,
-                function!(GS.uvaind, topology_order, W_.j_)
+                dummies.dummy(Atom::var(W_.j_).as_view())
             ));
 
-        let mut projected_indices = std::collections::BTreeMap::new();
+        let mut projected_indices = BTreeMap::new();
         res = res.replace_map(|view, _, out| {
-            if matches!(view, AtomView::Fun(index) if index.get_symbol() == vakint::symbols::S.tensor_index) {
-                let replacement = projected_indices.entry(view.to_owned()).or_insert_with(|| loop {
-                    let candidate = mink.to_symbolic([Aind::new_dummy().to_atom()]);
-                    if res.pattern_match(&candidate.to_pattern(), None, None).next().is_none() {
-                        break candidate;
-                    }
-                });
-                **out = replacement.clone();
+            if matches!(view, AtomView::Fun(index) if index.get_symbol() == VS.tensor_index) {
+                let position = projected_indices.len();
+                **out = projected_indices
+                    .entry(view.to_owned())
+                    .or_insert_with(|| mink.to_symbolic([dummies.projector(position).to_atom()]))
+                    .clone();
             }
         });
 
@@ -1528,22 +1511,20 @@ impl Integrated<'_> {
             .replace(parse_lit!(vakint::sqrt3))
             .with(parse_lit!(sqrt(3)));
 
-        let vk_metric = vakint_symbol!("g");
-
         // Vakint momenta omit their compact ports, whereas fixed native
         // vectors retain them. Restore both operands of the same dot without
         // removing or reconstructing the fixed vector's actual tensor leaf.
         res = res.replace_map(|view, _, out| {
             let AtomView::Fun(dot) = view else { return };
-            if dot.get_symbol() != vakint::symbols::S.dot || dot.get_nargs() != 2 {
+            if dot.get_symbol() != VS.dot || dot.get_nargs() != 2 {
                 return;
             }
             let restored = [dot.get(0), dot.get(1)].map(|vector| {
                 if let AtomView::Fun(momentum) = vector
-                    && [vakint::symbols::S.k, vakint::symbols::S.p].contains(&momentum.get_symbol())
+                    && [VS.k, VS.p].contains(&momentum.get_symbol())
                     && momentum.get_nargs() == 1
                 {
-                    let head = if momentum.get_symbol() == vakint::symbols::S.k {
+                    let head = if momentum.get_symbol() == VS.k {
                         GS.loop_mom
                     } else {
                         GS.emr_mom
@@ -1557,36 +1538,29 @@ impl Integrated<'_> {
         });
 
         // Raw indexed momenta also occur when dot notation is disabled. Bind
-        // loop and external indices in the same topology-local chart before
-        // the native tensor owner contracts them with projected metrics.
-        for (source, target) in [
-            (vakint::symbols::S.k, GS.loop_mom),
-            (vakint::symbols::S.p, GS.emr_mom),
-        ] {
+        // loop and external indices to the same restored dummies before the
+        // native tensor owner contracts them with projected metrics.
+        for (source, target) in [(VS.k, GS.loop_mom), (VS.p, GS.emr_mom)] {
             res = res
                 .replace(function!(source, W_.i_, W_.j_))
-                .when(W_.j_.filter(|r| r.is_integer().is_true()))
+                .when(W_.j_.filter(VakintDummies::is_literal_integer))
                 .with(function!(
                     source,
                     W_.i_,
-                    mink.to_symbolic([function!(GS.uvaind, topology_order, W_.j_)])
+                    mink.to_symbolic([dummies.dummy(Atom::var(W_.j_).as_view())])
                 ))
-                .replace(function!(
-                    source,
-                    W_.i_,
-                    vakint::symbols::S.dot_dummy_ind(W_.j_)
-                ))
-                .when(W_.j_.filter(|r| r.is_integer().is_true()))
+                .replace(function!(source, W_.i_, VS.dot_dummy_ind(W_.j_)))
+                .when(W_.j_.filter(VakintDummies::is_literal_integer))
                 .with(function!(
                     source,
                     W_.i_,
-                    mink.to_symbolic([function!(GS.uvaind, topology_order, W_.j_)])
+                    mink.to_symbolic([dummies.dummy(Atom::var(W_.j_).as_view())])
                 ))
                 // Native projection can return the original abstract label
                 // without its representation. Preserve that source identity;
-                // only raw numeric backend dummies use the topology-local chart.
+                // only raw numeric backend dummies are renamed.
                 .replace(function!(source, W_.i_, W_.j_))
-                .when(W_.j_.filter(|index| Aind::try_from(index).is_ok()))
+                .when(W_.j_.filter(|index| Aind::peek(index).is_ok()))
                 .with(function!(
                     source,
                     W_.i_,
@@ -1602,16 +1576,16 @@ impl Integrated<'_> {
             }
             let slots = [metric.get(0), metric.get(1)].map(|slot| {
                 let raw_index = if let AtomView::Fun(index) = slot
-                    && index.get_symbol() == vakint::symbols::S.dot_dummy_ind
+                    && index.get_symbol() == VS.dot_dummy_ind
                     && index.get_nargs() == 1
                 {
                     index.get(0)
                 } else {
                     slot
                 };
-                if raw_index.is_integer().is_true() {
-                    mink.to_symbolic([function!(GS.uvaind, topology_order, raw_index)])
-                } else if Aind::try_from(raw_index).is_ok() {
+                if VakintDummies::is_literal_integer(raw_index) {
+                    mink.to_symbolic([dummies.dummy(raw_index)])
+                } else if Aind::peek(raw_index).is_ok() {
                     mink.to_symbolic([raw_index.to_owned()])
                 } else {
                     slot.to_owned()
@@ -1619,20 +1593,9 @@ impl Integrated<'_> {
             });
             **out = function!(ETS.metric, &slots[0], &slots[1]);
         });
+        res = res.replace(VS.cmplx_i).with(Atom::i());
 
-        // Vakint's numeric dummy zero uses the same canonical local-zero spelling
-        // as public native labels before they reach the tensor owner.
-        res = res.replace_map(|view, _, out| {
-            if let AtomView::Fun(index) = view
-                && index.get_symbol() == GS.uvaind
-                && let Ok(index) = AbstractIndex::try_from(view)
-            {
-                **out = index.to_atom();
-            }
-        });
-        res = res.replace(vakint::symbols::S.cmplx_i).with(Atom::i());
-
-        res
+        Ok(res)
     }
 
     fn to_vakint_numerator(numerator: &SymbolicTensor<IndexedStructure>) -> Result<Atom> {
@@ -1726,6 +1689,105 @@ impl Integrated<'_> {
                 Minkowski {}.to_symbolic([W_.a__]),
                 Minkowski {}.to_symbolic([W_.b__])
             )))
+    }
+}
+
+/// GammaLoop names for the dummy indices of one Vakint result.
+///
+/// Vakint numbers the contracted indices of each result from its own origin.
+/// They become GammaLoop dummies above every dummy already written in the
+/// result, and the indices of its tensor projectors follow them, so that no
+/// restored index meets a source dummy. The producer later scopes the result.
+struct VakintDummies {
+    first_free: usize,
+    first_projector: usize,
+}
+
+impl VakintDummies {
+    /// Whether `view` is a literal integer, the only spelling of a Vakint
+    /// dummy. [`AtomCore::is_integer`] also proves symbols with an integer
+    /// assumption, which are source indices and are restored as written.
+    fn is_literal_integer(view: AtomView<'_>) -> bool {
+        matches!(view, AtomView::Num(number) if number.get_coeff_view().is_integer())
+    }
+
+    /// Number the dummies of `res`, whose metric head is `metric`, after
+    /// checking every Vakint dummy number. Nothing is renamed or allocated.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a Vakint dummy is a negative integer or beyond the `i64` range,
+    /// or if a restored or projector dummy would exceed that range.
+    fn new(res: &Atom, metric: Symbol) -> Result<Self> {
+        let mut largest = None;
+        let mut invalid = None;
+        let mut record = |number: AtomView<'_>| {
+            if !Self::is_literal_integer(number) {
+                return;
+            }
+            match i64::try_from(number)
+                .ok()
+                .and_then(|number| usize::try_from(number).ok())
+            {
+                Some(number) => largest = largest.max(Some(number)),
+                None => {
+                    invalid.get_or_insert_with(|| number.to_owned());
+                }
+            }
+        };
+        let mut projectors = BTreeSet::new();
+        res.visitor(&mut |view| {
+            if let AtomView::Fun(function) = view {
+                let symbol = function.get_symbol();
+                if symbol == VS.tensor_index {
+                    projectors.insert(view.to_owned());
+                } else if symbol == VS.dot_dummy_ind && function.get_nargs() == 1 {
+                    record(function.get(0));
+                } else if [VS.k, VS.p].contains(&symbol) && function.get_nargs() == 2 {
+                    record(function.get(1));
+                } else if symbol == metric && function.get_nargs() == 2 {
+                    function.iter().for_each(&mut record);
+                }
+            }
+            true
+        });
+        if let Some(number) = invalid {
+            return Err(eyre!(
+                "Vakint returned the dummy index {number}, which is not a natural i64 number"
+            ));
+        }
+        let first_free = Aind::next_free_dummy(res);
+        let exhausted = || eyre!("the restored Vakint dummies exceed the GammaLoop dummy range");
+        let first_projector = match largest {
+            Some(largest) => first_free
+                .checked_add(largest)
+                .and_then(|last| last.checked_add(1))
+                .ok_or_else(exhausted)?,
+            None => first_free,
+        };
+        let end = first_projector
+            .checked_add(projectors.len())
+            .ok_or_else(exhausted)?;
+        // Every restored index lies below `end`; the last must be a valid dummy.
+        if end > first_free && i64::try_from(end - 1).is_err() {
+            return Err(exhausted());
+        }
+        Ok(Self {
+            first_free,
+            first_projector,
+        })
+    }
+
+    /// The restored dummy for the checked Vakint dummy `number`, which may
+    /// be a pattern wildcard bound to that number.
+    fn dummy(&self, number: AtomView<'_>) -> Atom {
+        function!(GS.dummyaind, Atom::num(self.first_free) + number.to_owned())
+    }
+
+    /// The dummy of the tensor projector index at `position` in first
+    /// occurrence order.
+    fn projector(&self, position: usize) -> Aind {
+        Aind::Dummy(self.first_projector + position)
     }
 }
 
@@ -2163,7 +2225,7 @@ pub(crate) fn to_vakint_integrand<
             graph.identify_nodes(&nodes_to_merge, ());
         }
 
-        graph.forget_identification_history();
+        graph.compact();
         debug_tags!(#uv, #integrated, #vakint, #graph, #dump;
             log.graph = %graph.base_dot(),
             "Graph"
@@ -2589,9 +2651,13 @@ impl VakintMomentumSolution {
 mod tests {
     use spenso::chain;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
+    use spenso::structure::slot::DummyAind;
+    use spenso::tensor_symbol;
     use symbolica::symbol;
 
-    use crate::{initialisation::test_initialise, utils::symbolica_ext::Q_I};
+    use crate::initialisation::test_initialise;
+    use crate::numerator::AppliedFeynmanRule;
+    use crate::utils::symbolica_ext::Q_I;
 
     #[test]
     fn integrated_projections_preserve_open_ports_when_a_laurent_part_vanishes() -> Result<()> {
@@ -2702,6 +2768,156 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn factorized_products_keep_each_integrations_private_contractions_apart() -> Result<()> {
+        test_initialise()?;
+        let epsilon = Atom::var(GS.dim_epsilon);
+        // Separately integrated components close the same dummy names: a
+        // Lorentz dot and a color generator pair along their open quark lines.
+        let component = |[start, end]: [i64; 2]| -> Result<SymbolicTensor<IndexedStructure>> {
+            let source = AppliedFeynmanRule::new(parse!(&format!(
+                "gammalooprs::Q(0,spenso::mink(4,gammalooprs::dummy(0)))\
+                 *gammalooprs::Q(1,spenso::mink(4,gammalooprs::dummy(0)))\
+                 *spenso::t(spenso::coad(8,gammalooprs::dummy(1)),spenso::cof(3,gammalooprs::hedge({start})),spenso::dind(spenso::cof(3,gammalooprs::dummy(2))))\
+                 *spenso::t(spenso::coad(8,gammalooprs::dummy(1)),spenso::cof(3,gammalooprs::dummy(2)),spenso::dind(spenso::cof(3,gammalooprs::hedge({end}))))"
+            )))?
+            .expr;
+            Ok(source.with_checked_expression(source.expression() * (epsilon.pow(-1) + 2))?)
+        };
+        let sources = [component([0, 1])?, component([2, 3])?];
+        // A cancelled component retains its closed names in its index history.
+        let cancelled = sources[0].with_checked_expression(Atom::Zero)?;
+        for left in [&sources[0], &cancelled] {
+            assert!(left.clone().multiply(sources[1].clone()).is_err());
+        }
+
+        let given = SuBitGraph::empty(8);
+        let currents = ["1", "2"].map(|label| SuBitGraph::from_base62(label, 8).unwrap());
+        let integrated = |source: &SymbolicTensor<IndexedStructure>, current| {
+            let owned = PrivateIndexOwner::Integration {
+                current,
+                given: &given,
+            }
+            .own(source)?;
+            IntegratedCts::from_series(&owned, &series(owned.expression(), 2)?, 4)
+        };
+        let first_a = integrated(&sources[0], &currents[0])?;
+        let first_b = integrated(&sources[0], &currents[1])?;
+        for (left, right) in [
+            (first_a.physical_pole()?, first_b.physical_pole()?),
+            (
+                first_a.physical_finite_counterterm()?,
+                first_b.physical_finite_counterterm()?,
+            ),
+        ] {
+            assert!(!left.expression().contains_symbol(AIND_SYMBOLS.scope));
+            assert!(!right.expression().contains_symbol(AIND_SYMBOLS.scope));
+            assert!(left.try_sub(&right)?.is_zero());
+        }
+
+        let second = integrated(&sources[1], &currents[1])?;
+        for (first, zero) in [
+            (first_a, false),
+            (integrated(&cancelled, &currents[0])?, true),
+        ] {
+            let product = IntegratedCts::factorized_product([&first, &second], 2)?;
+            for projection in [
+                product.physical_pole()?,
+                product.physical_finite_counterterm()?,
+            ] {
+                assert_eq!(projection.rank(), 4);
+                assert_eq!(projection.is_zero(), zero);
+                assert_eq!(
+                    projection.expression().contains_symbol(AIND_SYMBOLS.scope),
+                    !zero
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn restored_vakint_dummies_start_above_the_source_dummies() -> Result<()> {
+        test_initialise()?;
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let slot = |number: usize| mink.to_symbolic([Aind::Dummy(number).to_atom()]);
+        // The source owns dummy 4. Vakint numbers its contractions from zero,
+        // and its projector index follows them.
+        let source = function!(tensor_symbol!("restored_offset_tensor"), slot(4), slot(4));
+        let backend = &source
+            * function!(VS.g, VS.dot_dummy_ind(0), VS.dot_dummy_ind(1))
+            * function!(VS.k, 1, 1)
+            * function!(VS.p, 0, VS.dot_dummy_ind(0))
+            * function!(VS.tensor_index, 1, 0);
+        let expected = &source
+            * function!(ETS.metric, slot(5), slot(6))
+            * function!(GS.loop_mom, 1, slot(6))
+            * function!(GS.emr_mom, 0, slot(5))
+            * slot(7);
+        assert_eq!(Integrated::restore_numerator(backend)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn restored_vakint_dummies_reject_invalid_numbers_before_allocating() -> Result<()> {
+        test_initialise()?;
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let pair = |left: i64, right: i64| {
+            function!(VS.g, VS.dot_dummy_ind(left), VS.dot_dummy_ind(right))
+        };
+        // A negative backend dummy would alias a source dummy below the offset.
+        let source = mink.to_symbolic([Aind::Dummy(3).to_atom()]);
+        assert!(Integrated::restore_numerator(&source * pair(-1, 0)).is_err());
+
+        let at = |number: i64| mink.to_symbolic([function!(GS.dummyaind, number)]);
+        // The last restored dummy may take the largest representable number.
+        let restored = Integrated::restore_numerator(at(i64::MAX - 2) * pair(0, 1))?;
+        assert_eq!(
+            restored,
+            at(i64::MAX - 2) * function!(ETS.metric, at(i64::MAX - 1), at(i64::MAX))
+        );
+        assert!(Integrated::restore_numerator(at(i64::MAX - 2) * pair(1, 2)).is_err());
+        // A source holding that number leaves no backend or projector dummy.
+        assert_eq!(Integrated::restore_numerator(at(i64::MAX))?, at(i64::MAX));
+        for backend in [pair(0, 1), function!(VS.tensor_index, 1, 0)] {
+            assert!(Integrated::restore_numerator(at(i64::MAX) * backend).is_err());
+        }
+        // Inspection never advanced the process-wide allocator.
+        assert!(matches!(
+            Aind::new_dummy(),
+            Aind::Dummy(number) if number < (i64::MAX - 2) as usize
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn restored_vakint_numerators_keep_integer_assumed_source_indices() -> Result<()> {
+        test_initialise()?;
+        let mink = Minkowski {}.new_rep(GS.dim);
+        // An integer assumption proves `is_integer`, but these remain symbolic
+        // source indices rather than backend dummy numbers.
+        let mu = Atom::var(symbol!("gammalooprs::restored_integer_mu"; Integer));
+        let nu = Atom::var(symbol!("gammalooprs::restored_integer_nu"; Integer));
+        assert!(mu.is_integer().is_true() && nu.is_integer().is_true());
+        let backend = function!(VS.k, 1, &mu) * function!(VS.p, 0, &nu) * function!(VS.g, &mu, &nu);
+        let [slot_mu, slot_nu] = [&mu, &nu].map(|index| mink.to_symbolic([index.clone()]));
+        let expected = function!(GS.loop_mom, 1, &slot_mu)
+            * function!(GS.emr_mom, 0, &slot_nu)
+            * function!(ETS.metric, &slot_mu, &slot_nu);
+        assert_eq!(Integrated::restore_numerator(backend.clone())?, expected);
+        // Literal backend dummies beside them are still checked.
+        let overflowing = parse!("9223372036854775808");
+        for invalid in [
+            function!(VS.k, 2, -1),
+            function!(VS.p, 1, &overflowing),
+            function!(VS.g, -1, 0),
+            function!(VS.g, VS.dot_dummy_ind(&overflowing), 0),
+        ] {
+            assert!(Integrated::restore_numerator(&backend * invalid).is_err());
+        }
+        Ok(())
+    }
+
     // Fixtures enter at the source-expression boundary; production sectors
     // already own an admitted tensor and never pass through these adapters.
     fn simplify(expression: &Atom) -> Result<Atom> {
@@ -2796,7 +3012,7 @@ mod tests {
             };
             term.tensor_reduce(vakint, &settings).unwrap();
             let resolved = Integrated::new(vakint, &settings)
-                .simplify_projected_numerator(&term.numerator, 0)
+                .simplify_projected_numerator(&term.numerator)
                 .unwrap();
             // Cancel the unchanged spectator and invariant powers literally;
             // only the rational coefficient in D is brought to a common denominator.
@@ -2956,7 +3172,7 @@ mod tests {
                 vectors: vec![("k".into(), 1), ("k".into(), 2)],
             };
             term.tensor_reduce(vakint, &settings)?;
-            let resolved = integrated.simplify_projected_numerator(&term.numerator, 0)?;
+            let resolved = integrated.simplify_projected_numerator(&term.numerator)?;
             assert!(
                 resolved
                     .pattern_match(&spectator.to_pattern(), None, None)
@@ -3061,7 +3277,7 @@ mod tests {
         };
         term.tensor_reduce(vakint, &settings).unwrap();
         let resolved = Integrated::new(vakint, &settings)
-            .simplify_projected_numerator(&term.numerator, 0)
+            .simplify_projected_numerator(&term.numerator)
             .unwrap();
         let retained = function!(
             vakint::symbols::S.p,
@@ -3085,7 +3301,7 @@ mod tests {
         let source = include_str!(
             "../../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
         );
-        let mut graphs = Graph::import_dot(source, &model)?;
+        let mut graphs = Graph::from_dot(source, &model)?;
         assert_eq!(graphs.len(), 1);
         let graph = graphs.remove(0);
         let external: SuBitGraph = graph.external_filter();
@@ -3138,7 +3354,7 @@ mod tests {
             .to_canonical_string(),
         )?;
         let nonminimal_model: crate::model::Model = serde_json::from_value(definition)?;
-        let mut graphs = Graph::import_dot(source, &nonminimal_model)?;
+        let mut graphs = Graph::from_dot(source, &nonminimal_model)?;
         assert_eq!(graphs.len(), 1);
         let mut nonminimal = graphs.remove(0);
         assert_ne!(
@@ -3153,7 +3369,7 @@ mod tests {
             &child
         ));
 
-        let mut graphs = Graph::import_dot(
+        let mut graphs = Graph::from_dot(
             include_str!(
                 "../../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
             ),
@@ -3219,15 +3435,16 @@ mod tests {
                 vectors: vec![("k".into(), 1)],
             };
             term.tensor_reduce(vakint, &settings)?;
+            let restored = Integrated::restore_numerator(term.numerator.clone())?;
             debug_tags!(#uv, #integrated, #vakint, #trace;
                 stage = "ward_reference_after_tensor_projection",
                 label,
                 file.numerator = %term.numerator.to_canonical_string(),
-                file.restored = %Integrated::restore_numerator(term.numerator.clone(), 0).to_canonical_string(),
+                file.restored = %restored.to_canonical_string(),
                 "Dimensional Ward reference at the native tensor boundary"
             );
             term.numerator = integrator
-                .simplify_projected_numerator(&term.numerator, 0)
+                .simplify_projected_numerator(&term.numerator)
                 .wrap_err_with(|| {
                     format!("{label}: dimensional algebra after tensor projection")
                 })?;
@@ -3534,10 +3751,9 @@ mod tests {
                         );
                         assert!(!converted.contains_symbol(SPENSO_TAG.dot));
                         assert_eq!(
-                            to_vakint_numerator(&Integrated::restore_numerator(
-                                converted.clone(),
-                                0
-                            ))
+                            to_vakint_numerator(
+                                &Integrated::restore_numerator(converted.clone()).unwrap()
+                            )
                             .unwrap(),
                             converted,
                             "native fixed-vector and momentum ports roundtrip exactly"
@@ -3650,7 +3866,7 @@ mod tests {
                         "mixed native input: backend={tensor_reduction_method:?}, compact={compact_fixed_vectors}, projected={project_onto_tensor_integrals}, dots={use_dot_product_notation}"
                     ))?;
                     let resolved = Integrated::new(&vakint, &settings)
-                        .simplify_projected_numerator(&term.numerator, 0)?;
+                        .simplify_projected_numerator(&term.numerator)?;
                     assert!(
                         resolved
                             .pattern_match(&spectator.to_pattern(), None, None)
@@ -3661,7 +3877,7 @@ mod tests {
                     // coefficient cancellation; never distribute its powered sum.
                     let difference = resolved.replace(spectator.to_pattern()).with(1)
                         - expected.replace(spectator.to_pattern()).with(1);
-                    let difference = Integrated::restore_numerator(difference, 0);
+                    let difference = Integrated::restore_numerator(difference).unwrap();
                     let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                     assert!(
                         SymbolicTensor::infer_indexed(
@@ -3703,8 +3919,9 @@ mod tests {
                     );
                     let difference = Integrated::restore_numerator(
                         term.numerator.replace(spectator.to_pattern()).with(1),
-                        0,
-                    ) - expected_integral.replace(spectator.to_pattern()).with(1);
+                    )
+                    .unwrap()
+                        - expected_integral.replace(spectator.to_pattern()).with(1);
                     let difference = simplify(&difference)?;
                     assert!(
                         SymbolicTensor::infer_indexed(cooking.try_cook(difference.as_view())?)?
@@ -3759,7 +3976,7 @@ mod tests {
         for power in 0..=2 {
             let numerator = &spectator * d_minus_four.pow(power) * &spin;
             let projected = to_vakint_numerator(&numerator)?;
-            let resolved = integrated.simplify_projected_numerator(&projected, 0)?;
+            let resolved = integrated.simplify_projected_numerator(&projected)?;
             let expected = &spectator * (Atom::num(-2) * &epsilon).pow(power) * &identity;
             // A literal equality certifies both slash(v)^2 = 1 and retained
             // scalar factorization; no expanded diagnostic copy is needed.
@@ -4072,7 +4289,7 @@ mod tests {
                 .to_atom()
         });
         let trace_projection = function!(ETS.metric, &ports[0], &ports[1])
-            * cooking.uncook(graph.global_prefactor.num.expression().as_view());
+            * cooking.uncook(graph.global_prefactor.scoped_num()?.expression().as_view());
         let strong_coupling = Atom::from(crate::model::UFOSymbol::from("G"));
         let vertex_coupling = Atom::from(crate::model::UFOSymbol::from("GC_11"));
         let coupling_at_unit_g = graph
@@ -4715,7 +4932,7 @@ mod tests {
                         };
                         term.tensor_reduce(&vakint, &settings).unwrap();
                         let result = integrated
-                            .simplify_projected_numerator(&term.numerator, 0)
+                            .simplify_projected_numerator(&term.numerator)
                             .unwrap();
                         let spin = if closed {
                             Atom::num(4)
@@ -4743,7 +4960,7 @@ mod tests {
         let integrated = Integrated::new(&vakint, &settings);
         let prepare = |numerator: &Atom| -> Result<Atom> {
             let backend = to_vakint_numerator(numerator)?;
-            integrated.simplify_projected_numerator(&backend, 0)
+            integrated.simplify_projected_numerator(&backend)
         };
         let epsilon = Atom::var(GS.dim_epsilon);
         let mink = Minkowski {}.new_rep(GS.dim);
@@ -4854,8 +5071,8 @@ mod tests {
                         &Integrated::restore_numerator(
                             Vakint::convert_to_dot_notation(&settings, term.numerator.as_view())
                                 .unwrap(),
-                            0,
                         )
+                        .unwrap()
                         .replace(GS.dim)
                         .with(4),
                     )
@@ -4878,9 +5095,7 @@ mod tests {
                     for evanescent_power in 0..=2 {
                         let projected = &term.numerator
                             * (Atom::var(GS.dim) - Atom::num(4)).pow(evanescent_power);
-                        let resolved = integrated
-                            .simplify_projected_numerator(&projected, 0)
-                            .unwrap();
+                        let resolved = integrated.simplify_projected_numerator(&projected).unwrap();
                         assert!(!resolved.contains_symbol(AGS.gamma));
                         assert!(!resolved.contains_symbol(SPENSO_TAG.trace));
                         assert!(!resolved.contains_symbol(GS.dim));
@@ -4947,7 +5162,6 @@ mod tests {
             projected.numerator = integrated
                 .simplify_projected_numerator(
                     &(&projected.numerator * (&d_minus_four + d_minus_four.pow(2))),
-                    0,
                 )
                 .unwrap();
             let epsilon = Atom::var(GS.dim_epsilon);
@@ -5023,7 +5237,7 @@ mod tests {
         let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         for backend in [backend, Atom::Zero] {
             let is_zero = backend.is_zero();
-            let restored = Integrated::restore_numerator(backend, 19);
+            let restored = Integrated::restore_numerator(backend)?;
             let result = protected
                 .with_checked_expression(cooking.try_cook(restored.as_view())?)?
                 .contract(ContractSettings::default())?
@@ -5043,20 +5257,19 @@ mod tests {
 
     #[test]
     fn integrated_backend_preserves_numeric_open_ports_in_both_projection_modes() -> Result<()> {
-        use crate::{
-            finalized_runtime_dot,
-            graph::Graph,
-            numerator::AppliedFeynmanRule,
-            uv::{Spinney, UVgenerationSettings, hedge_poset::OwnedForestNode},
-        };
+        use crate::dot;
+        use crate::graph::Graph;
+        use crate::numerator::AppliedFeynmanRule;
+        use crate::uv::hedge_poset::OwnedForestNode;
+        use crate::uv::{Spinney, UVgenerationSettings};
         use linnet::half_edge::subgraph::InternalSubGraph;
 
         test_initialise()?;
-        let graph: Graph = finalized_runtime_dot!(digraph numeric_open_vacuum {
+        let graph: Graph = dot!(digraph numeric_open_vacuum {
             graph [projector=1]
             edge [particle=scalar_1 num=1 mass=2]
             node [num=1]
-            a -> a [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:1}"]
+            a -> a [id=0 lmb_id=0]
         }, "scalars")?;
         let full = graph.full_filter();
         let current = OwnedForestNode {
@@ -5147,10 +5360,15 @@ mod tests {
         test_initialise()?;
         let mink = Minkowski {}.new_rep(GS.dim);
         let spectator = parse_lit!((restore_a + restore_b) ^ 11);
+        let scoped = function!(
+            AbstractIndex::scope_symbol(),
+            Atom::var(symbol!("restored_source_scope")),
+            Aind::Dummy(7).to_atom()
+        );
         for label in [
             Aind::new_dummy(),
             Aind::Vertex(2, 3),
-            Aind::UVTerm(5, 7),
+            Aind::peek(scoped.as_view())?,
             Aind::Symbol(symbol!("restored_source_slot")),
         ] {
             let index = label.to_atom();
@@ -5166,17 +5384,14 @@ mod tests {
                 let expected = &spectator
                     * (function!(ETS.metric, &left, &right)
                         + function!(GS.loop_mom, 1, &left) * function!(GS.emr_mom, 0, &right));
-                let restored = Integrated::restore_numerator(backend, 9);
+                let restored = Integrated::restore_numerator(backend)?;
                 assert_eq!(
                     restored, expected,
                     "label={label:?}, represented={represented_left}"
                 );
                 let canonical_backend = to_vakint_numerator(&expected)?;
                 assert_eq!(to_vakint_numerator(&restored)?, canonical_backend);
-                assert_eq!(
-                    Integrated::restore_numerator(canonical_backend, 9),
-                    expected
-                );
+                assert_eq!(Integrated::restore_numerator(canonical_backend)?, expected);
             }
         }
         Ok(())
@@ -5197,7 +5412,7 @@ mod tests {
         let second = spenso::tensor_symbol!("fresh_projector_port");
         let input = function!(first, regulated)
             * function!(second, function!(vakint::symbols::S.tensor_index, 1, 0));
-        let restored = Integrated::restore_numerator(input, 0);
+        let restored = Integrated::restore_numerator(input).unwrap();
         assert!(!restored.contains_symbol(vakint::symbols::S.tensor_index));
         assert!(
             restored
@@ -5231,7 +5446,7 @@ mod tests {
         let projected_slot = slot.replace(GS.dim).with(dimension);
         let evanescent = Atom::var(GS.dim) - Atom::num(4);
         assert_eq!(
-            Integrated::restore_numerator(&evanescent * function!(tensor, projected_slot), 0),
+            Integrated::restore_numerator(&evanescent * function!(tensor, projected_slot)).unwrap(),
             evanescent * function!(tensor, &slot),
             "restoration unifies Lorentz metadata without changing scalar d dependence"
         );
@@ -5300,7 +5515,7 @@ mod tests {
             for right in [vakint::symbols::S.k, vakint::symbols::S.p] {
                 let dot = function!(vakint::symbols::S.dot, left.call(1), right.call(2));
                 let source = &spectator * dot.pow(2);
-                let restored = Integrated::restore_numerator(source.clone(), 0);
+                let restored = Integrated::restore_numerator(source.clone()).unwrap();
                 let admitted = SymbolicTensor::infer_indexed(restored.clone()).unwrap();
                 assert_eq!(admitted.expression(), &restored);
                 assert_eq!(to_vakint_numerator(&restored).unwrap(), source);
@@ -5885,20 +6100,21 @@ mod tests {
 
     #[test]
     fn vakint_preparation_reduces_color_before_opening_traces() {
-        use crate::{finalized_runtime_dot, graph::Graph};
+        use crate::dot;
+        use crate::graph::Graph;
         use idenso::{coad, cof, color_cas, color_f, color_idx, color_t};
         use spenso::{g, trace_sym};
 
         test_initialise().unwrap();
-        let graph: Graph = finalized_runtime_dot!(digraph color_vakint_tadpole {
+        let graph: Graph = dot!(digraph color_vakint_tadpole {
             projector=1
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:0}"]
-            a -> a [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:2}"]
-            a -> outgoing [id=2 source="{ufo_order:3}"]
+            incoming -> a [particle=H id=0]
+            a -> a [particle=H id=1 lmb_id=0]
+            a -> outgoing [particle=H id=2]
         })
         .unwrap();
         let [a, b, c, d] = [
@@ -5945,18 +6161,19 @@ mod tests {
 
     #[test]
     fn vakint_additional_normalization_requires_a_scalar_interface() {
-        use crate::{finalized_runtime_dot, graph::Graph};
+        use crate::dot;
+        use crate::graph::Graph;
 
         test_initialise().unwrap();
-        let graph: Graph = finalized_runtime_dot!(digraph normalization_tadpole {
+        let graph: Graph = dot!(digraph normalization_tadpole {
             projector=1
             edge [num=1 mass=2]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:0}"]
-            a -> a [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:2}"]
-            a -> outgoing [id=2 source="{ufo_order:3}"]
+            incoming -> a [particle=H id=0]
+            a -> a [particle=H id=1 lmb_id=0]
+            a -> outgoing [particle=H id=2]
         })
         .unwrap();
         let momentum = function!(GS.emr_mom, 1);
@@ -6003,17 +6220,18 @@ mod tests {
 
     #[test]
     fn vakint_conversion_preserves_squared_masses() {
-        use crate::{finalized_runtime_dot, graph::Graph};
+        use crate::dot;
+        use crate::graph::Graph;
 
         test_initialise().unwrap();
-        let graph: Graph = finalized_runtime_dot!(digraph vakint_mass_tadpole { graph [projector=1]
+        let graph: Graph = dot!(digraph vakint_mass_tadpole { graph [projector=1]
             edge [num=1 mass=2]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:0}"]
-            a -> a [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:2}"]
-            a -> outgoing [id=2 source="{ufo_order:3}"]
+            incoming -> a [particle=H id=0]
+            a -> a [particle=H id=1 lmb_id=0]
+            a -> outgoing [particle=H id=2]
         })
         .unwrap();
         let momentum = function!(GS.emr_mom, 1);
@@ -6075,17 +6293,17 @@ mod tests {
 
     #[test]
     fn vakint_conversion_rejects_a_lost_active_loop() {
-        use crate::{finalized_runtime_dot, graph::Graph};
+        use crate::dot;
+        use crate::graph::Graph;
 
         test_initialise().unwrap();
-        let graph: Graph =
-            finalized_runtime_dot!(digraph cancelled_tadpole_loop { graph [projector=1]
-                edge [num=1 mass=2]
-                node [num=1]
-                a -> a [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:1}"]
-                a -> a [id=1 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:3}"]
-            })
-            .unwrap();
+        let graph: Graph = dot!(digraph cancelled_tadpole_loop { graph [projector=1]
+            edge [num=1 mass=2]
+            node [num=1]
+            a -> a [particle=H id=0 lmb_id=0]
+            a -> a [particle=H id=1 lmb_id=1]
+        })
+        .unwrap();
         let remaining = graph.get_edge_subgraph(EdgeIndex(1));
         // This is the denominator domain after the other tadpole propagator
         // cancels against its edge-local numerator. The original two-loop
@@ -6130,18 +6348,19 @@ mod tests {
 
     #[test]
     fn affine_vakint_routing_keeps_external_momenta_fixed() {
-        use crate::{finalized_runtime_dot, graph::Graph};
+        use crate::dot;
+        use crate::graph::Graph;
 
         test_initialise().unwrap();
-        let graph: Graph = finalized_runtime_dot!(digraph affine_vakint_tadpole {
+        let graph: Graph = dot!(digraph affine_vakint_tadpole {
             projector=1
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:0}"]
-            a -> a [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:2}"]
-            a -> outgoing [id=2 source="{ufo_order:3}"]
+            incoming -> a [particle=H id=0]
+            a -> a [particle=H id=1 lmb_id=0]
+            a -> outgoing [particle=H id=2]
         })
         .unwrap();
         let hard = function!(GS.emr_mom, 1) - function!(GS.emr_mom, 0);
@@ -6242,24 +6461,25 @@ mod tests {
 
     #[test]
     fn nested_active_sunset_keeps_its_two_loop_incidence() {
-        use crate::{finalized_runtime_dot, graph::Graph, momentum::sample::LoopIndex};
+        use crate::dot;
+        use crate::graph::Graph;
+        use crate::momentum::sample::LoopIndex;
 
         test_initialise().unwrap();
-        let graph: Graph =
-            finalized_runtime_dot!(digraph nested_active_sunset { graph [projector=1]
-                edge [num=1 mass=1]
-                node [num=1]
-                ext [style=invis]
-                ext -> a:0 [id=0 sink="{ufo_order:0}"]
-                d:1 -> ext [id=1 source="{ufo_order:0}"]
-                a -> b [id=2 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                b -> c [id=3 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                b -> c [id=4 source="{ufo_order:2}" sink="{ufo_order:1}"]
-                c -> d [id=5 source="{ufo_order:2}" sink="{ufo_order:1}"]
-                a -> d [id=6 lmb_id=2 source="{ufo_order:2}" sink="{ufo_order:2}"]
-                b -> c [id=7 lmb_id=1 source="{ufo_order:3}" sink="{ufo_order:3}"]
-            })
-            .unwrap();
+        let graph: Graph = dot!(digraph nested_active_sunset { graph [projector=1]
+            edge [num=1 mass=1]
+            node [num=1]
+            ext [style=invis]
+            ext -> a:0 [particle=H id=0]
+            d:1 -> ext [particle=H id=1]
+            a -> b [particle=H id=2]
+            b -> c [particle=H id=3 lmb_id=0]
+            b -> c [particle=H id=4]
+            c -> d [particle=H id=5]
+            a -> d [particle=H id=6 lmb_id=2]
+            b -> c [particle=H id=7 lmb_id=1]
+        })
+        .unwrap();
         let full = graph
             .full_filter()
             .subtract(&graph.external_filter::<SuBitGraph>());
@@ -6348,19 +6568,20 @@ mod tests {
 
     #[test]
     fn nested_vacuum_denominators_preserve_incidence_and_factorized_numerators() {
-        use crate::{finalized_runtime_dot, graph::Graph};
+        use crate::dot;
+        use crate::graph::Graph;
 
         test_initialise().unwrap();
-        let graph: Graph = finalized_runtime_dot!(digraph nested_vacuum_bubble {
+        let graph: Graph = dot!(digraph nested_vacuum_bubble {
             projector=1
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:0}"]
-            b -> outgoing [id=1 source="{ufo_order:0}"]
-            a -> b [id=2 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:1}"]
-            a -> b [id=3 source="{ufo_order:2}" sink="{ufo_order:2}"]
+            incoming -> a [particle=H id=0]
+            b -> outgoing [particle=H id=1]
+            a -> b [particle=H id=2 lmb_id=0]
+            a -> b [particle=H id=3]
         })
         .unwrap();
         let denominators = [(2, 1), (3, -1)].map(|(edge, sign)| {
@@ -6657,10 +6878,8 @@ mod tests {
 
     #[test]
     fn analytic_fixed_gamma_one_two_has_independent_nonzero_weyl_components() -> Result<()> {
-        use crate::{
-            numerator::symbolica_ext::NumeratorAtomExt,
-            utils::{FUN_LIB, TENSORLIB},
-        };
+        use crate::numerator::symbolica_ext::NumeratorAtomExt;
+        use crate::utils::{FUN_LIB, TENSORLIB};
         use idenso::shorthands::UndoShorthands;
         use spenso::network::{ExecutionResult, Sequential, SmallestDegree};
         test_initialise()?;

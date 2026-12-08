@@ -935,6 +935,11 @@ fn external_code_lines(source: &str) -> Vec<String> {
             }
             raw_string_hashes = Some(hashes);
             index += delimiter_length;
+        } else if source[index..].starts_with(b"'\"'") {
+            // A double quote inside a character literal does not start a string.
+            index += 3;
+        } else if source[index..].starts_with(b"'\\\"'") {
+            index += 4;
         } else if source[index] == b'"' {
             code[index] = b' ';
             quoted_string = true;
@@ -1967,6 +1972,17 @@ mod tests {
                 .to_string()
                 .contains("DocItemKind :: ExportedMacro")
         );
+    }
+
+    #[test]
+    fn external_source_line_handles_double_quote_characters() {
+        for literal in [r#"'"'"#, r#"'\"'"#] {
+            let source = format!("const QUOTE: char = {literal};\npub struct Documented;");
+            assert_eq!(
+                external_source_line(&source, "Documented", None, ExternalKind::Type).unwrap(),
+                2
+            );
+        }
     }
 
     #[test]

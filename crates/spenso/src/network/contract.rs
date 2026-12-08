@@ -5,37 +5,31 @@
 //! [`crate::contraction::Contract`], and replaces those operands with the
 //! result.
 
-use std::{
-    env,
-    fmt::{Debug, Display},
-    ops::{AddAssign, MulAssign},
-    sync::OnceLock,
-};
+use std::env;
+use std::fmt::{Debug, Display};
+use std::ops::{AddAssign, MulAssign};
+use std::sync::OnceLock;
 
 use eyre::eyre;
-use linnet::half_edge::{
-    NodeIndex,
-    subgraph::{SuBitGraph, SubSetLike},
-};
+use linnet::half_edge::NodeIndex;
+use linnet::half_edge::involution::Hedge;
+use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 
-use crate::{
-    algebra::ScalarMul,
-    contraction::Contract,
-    network::graph::{NetworkLeaf, NetworkNode, NetworkOp, NetworkOperation, ScaledTensorRef},
-    structure::{
-        Canonicalized, HasStructure, StructureContract, TensorStructure,
-        permuted::ApplyPendingIndexPermutation,
-        slot::{AbsInd, IsAbstractSlot},
-    },
+use crate::algebra::ScalarMul;
+use crate::contraction::Contract;
+use crate::network::graph::{
+    NetworkLeaf, NetworkNode, NetworkOp, NetworkOperation, ScaledTensorRef,
 };
+use crate::structure::permuted::ApplyPendingIndexPermutation;
+use crate::structure::slot::{AbsInd, IsAbstractSlot};
+use crate::structure::{Canonicalized, HasStructure, StructureContract, TensorStructure};
 
+use super::graph::NetworkGraph;
+use super::library::{Library, LibraryTensor};
+use super::store::NetworkStoreAccess;
 use super::{
     AtomComponentOptimizable, FastTensorSum, FastTensorSumContract, FastTensorSumContractible, Ref,
-    TensorCommonFactor, TensorContractionProfile, TensorNetworkError,
-    graph::NetworkGraph,
-    library::{Library, LibraryTensor},
-    profile,
-    store::NetworkStoreAccess,
+    TensorCommonFactor, TensorContractionProfile, TensorNetworkError, profile,
 };
 
 const MAX_LAZY_TENSOR_SUM_DISTRIBUTED_TERMS: usize = 96;
@@ -463,11 +457,13 @@ pub trait ContractionStrategy<E, L, K, FK, Aind>: Sized {
 #[derive(Debug, Clone)]
 /// One current operand in a ready product contraction.
 ///
-/// `source` identifies an original or incrementally rewritten graph node when
-/// one exists. A materialized intermediate may have no source node yet.
+/// `source` is a half-edge of the original or incrementally rewritten graph
+/// node when one exists. A materialized intermediate may have no source node
+/// yet. In-place rewrites renumber nodes but keep half-edges in place, so the
+/// node is resolved from this half-edge on use.
 pub struct ProductOperand<K, Aind> {
     leaf: NetworkLeaf<K, Aind>,
-    source: Option<NodeIndex>,
+    source: Option<Hedge>,
 }
 
 impl<K, Aind> ProductOperand<K, Aind> {
@@ -477,8 +473,8 @@ impl<K, Aind> ProductOperand<K, Aind> {
     }
 
     /// Returns the graph node from which this operand came, if retained.
-    pub fn source(&self) -> Option<NodeIndex> {
-        self.source
+    pub fn source<FK>(&self, graph: &NetworkGraph<K, FK, Aind>) -> Option<NodeIndex> {
+        self.source.map(|hedge| graph.graph.node_id(hedge))
     }
 }
 
@@ -493,7 +489,7 @@ pub struct ProductContraction<K, Aind> {
 }
 
 struct ProductPairReplacement<K, Aind> {
-    nodes: [NodeIndex; 2],
+    sources: [Hedge; 2],
     position: usize,
     leaf: NetworkLeaf<K, Aind>,
 }
@@ -539,7 +535,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             match &graph.graph[*child] {
                 NetworkNode::Leaf(leaf) => operands.push(ProductOperand {
                     leaf: leaf.clone(),
-                    source: Some(*child),
+                    source: graph.graph.iter_crown(*child).next(),
                 }),
                 NetworkNode::Op(op) => {
                     return Err(TensorNetworkError::Other(eyre!(
@@ -665,7 +661,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     {
         for operand in &mut self.operands {
             if matches!(operand.leaf, NetworkLeaf::LibraryKey { .. }) {
-                let source = operand.source.ok_or_else(|| {
+                let source = operand.source(graph).ok_or_else(|| {
                     TensorNetworkError::Other(eyre!("library product operand lost source node"))
                 })?;
                 let tensor = graph.get_lib_data(lib, source)?;
@@ -1084,24 +1080,26 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 let scalar_nodes = scalar_positions
                     .iter()
                     .map(|position| {
-                        self.operands[*position].source.ok_or_else(|| {
+                        self.operands[*position].source(graph).ok_or_else(|| {
                             TensorNetworkError::Other(eyre!(
                                 "scalar product operand lost source node"
                             ))
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let node = graph.identify_nodes_marking_self_edges_and_duplicate_heads(
+                graph.identify_nodes_marking_self_edges_and_duplicate_heads(
                     &scalar_nodes,
                     NetworkNode::Leaf(NetworkLeaf::Scalar(scalar)),
                     ignored,
                 );
                 graph.finish_deferred_node_identifications();
+                // Every merged source half-edge now belongs to the merged node.
+                let source = self.operands[scalar_positions[0]].source;
                 self.replace_operands(
                     &scalar_positions,
                     ProductOperand {
                         leaf: NetworkLeaf::Scalar(scalar),
-                        source: Some(node),
+                        source,
                     },
                 );
                 Ok(ProductRewriteProgress::UpdatedProduct)
@@ -1160,7 +1158,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 return Ok(NetworkLeaf::ScaledTensorSum(scaled));
             }
             NetworkLeaf::LibraryKey { .. } => {
-                let source = self.operands[operand].source.ok_or_else(|| {
+                let source = self.operands[operand].source(graph).ok_or_else(|| {
                     TensorNetworkError::Other(eyre!("library product operand lost source node"))
                 })?;
                 let tensor = graph.get_lib_data(lib, source)?;
@@ -1750,10 +1748,10 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         let Some((left, right, degree)) = self.best_degree_pair::<Store, LARGEST>(executor) else {
             return Ok(None);
         };
-        let left_node = self.operands[left].source.ok_or_else(|| {
+        let left_source = self.operands[left].source.ok_or_else(|| {
             TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
         })?;
-        let right_node = self.operands[right].source.ok_or_else(|| {
+        let right_source = self.operands[right].source.ok_or_else(|| {
             TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
         })?;
 
@@ -1802,7 +1800,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         }
 
         Ok(Some(ProductPairReplacement {
-            nodes: [left_node, right_node],
+            sources: [left_source, right_source],
             position: replacement_position,
             leaf: self.operands[replacement_position].leaf.clone(),
         }))
@@ -1869,14 +1867,18 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             return Ok(false);
         };
 
-        let node = graph.identify_nodes_marking_self_edges_and_duplicate_heads(
-            &replacement.nodes,
+        graph.identify_nodes_marking_self_edges_and_duplicate_heads(
+            &replacement
+                .sources
+                .map(|source| graph.graph.node_id(source)),
             NetworkNode::Leaf(replacement.leaf),
             ignored,
         );
+        // Both source half-edges now belong to the merged node.
+        let node = graph.graph.node_id(replacement.sources[0]);
         graph.set_stored_leaf_order(node, &*executor, Some(ignored))?;
         graph.finish_deferred_node_identifications();
-        self.operands[replacement.position].source = Some(node);
+        self.operands[replacement.position].source = Some(replacement.sources[0]);
         Ok(true)
     }
 
@@ -3005,8 +3007,19 @@ where
         Aind: AbsInd,
     {
         let mut product = ProductContraction::from_operation(graph, operation)?;
-        product.contract_one_by_degree_in_place::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            executor, graph, lib, ignored,
-        )
+        let paired = product
+            .contract_one_by_degree_in_place::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
+                executor, graph, lib, ignored,
+            )?;
+        if paired && product.operands.len() > 1 {
+            return Ok(true);
+        }
+        // Preserve single-pair steps while operands remain. Once no pair is
+        // available, finish the residual unary or scalar product.
+        product
+            .contract_scalars_in_place::<LT, T, L, Sc, FK, Store>(
+                executor, graph, operation, lib, ignored,
+            )
+            .map(|progress| paired || progress.made_progress())
     }
 }

@@ -1,4 +1,4 @@
-#:schema /Users/lcnbr/.config/gammaloop/schemas/runhistory.json
+#:schema ../../../assets/schemas/runhistory.json
 
 commands = [
   "import model sm",
@@ -6,9 +6,10 @@ commands = [
   # "import graphs ./tests/resources/graphs/epem_dd_dt.dot",
   # "generate",
   # "save dot",
-  # Native GL0 is the former GL2 vertex topology; preserve the same physical input.
+  # Select the vertex topology without repeated loop-dependent propagators.
   # The virtual cuts require the complementary real-gluon cuts for IR finiteness.
-  "generate xs e+ e- > {d~ d,d~ d g} | d~ d g e+ e- a QCD^2>=2 QED^2>=2 [{{2}}] --select-graphs GL0 --clear-existing-processes --only-diagrams",
+  "generate xs e+ e- > {d~ d,d~ d g} | d~ d g e+ e- a QCD^2>=2 QED^2>=2 [{{2}}] --clear-existing-processes --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0 --numerator-grouping group_identical_graphs_up_to_scalar_rescaling",
+  "select --without-raised-propagator-signatures ANY_RAISING",
   "save dot",
   "generate"
   # "integrate"

@@ -24,7 +24,10 @@ creates a fresh `ParseState`, reserves the original admitted input slot-index
 spellings without replaying their normalizers, and calls `try_from_view_impl`
 on the input `AtomView`. Parser
 clones share both the allocator and reservation set, so newly generated
-dummies cannot collide with written indices or each other.
+dummies cannot collide with written indices or with `fresh_index()`. Sibling
+summands in `AtomView::Add` reuse internal contracted shorthand dummy indices
+across sum branches while advancing past any exposed open positional port so
+open ports never collide.
 
 `Network::try_from_admitted_view` enters the same construction and dispatch path
 for an already validated expression. Its supported settings are

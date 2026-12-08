@@ -6,26 +6,22 @@ pub mod evaluation_comparison;
 
 use color_eyre::Result;
 
-use gammaloop_api::{
-    CLISettings, LoadedState,
-    commands::CommandExecution,
-    commands::save::SaveState,
-    session::{CliSession, CliSessionState},
-    state::{CommandHistory, RunHistory, State, SyncSettings},
-};
+use gammaloop_api::commands::CommandExecution;
+use gammaloop_api::commands::save::SaveState;
+use gammaloop_api::session::{CliSession, CliSessionState};
+use gammaloop_api::state::{CommandHistory, RunHistory, State, SyncSettings};
+use gammaloop_api::{CLISettings, LoadedState};
 
+use gammalooprs::initialisation::initialise;
+use gammalooprs::integrands::HasIntegrand;
 use gammalooprs::processes::{GenerationTimings, ProcessCollection};
-use gammalooprs::{
-    initialisation::initialise, integrands::HasIntegrand, utils::load_generic_model,
-};
-use std::{
-    env,
-    ffi::OsString,
-    fs,
-    ops::{ControlFlow, Deref, DerefMut},
-    path::{Path, PathBuf},
-    sync::{Arc, Once, OnceLock},
-};
+use gammalooprs::utils::load_generic_model;
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::ops::{ControlFlow, Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Once, OnceLock};
 use tempfile::Builder as TempDirBuilder;
 use tracing::{debug, warn};
 
@@ -569,7 +565,7 @@ pub fn setup_sm_differential_lu_cli(test_name: &str) -> Result<CLIState> {
             "import model sm-default",
             r#"set default-runtime kv kinematics.externals='{"type":"constant","data":{"momenta":[[32.0,0.0,0.0,32.0],[32.0,0.0,0.0,-32.0]],"helicities":[1,1]}}'"#,
             "set default-runtime kv subtraction.disable_threshold_subtraction=true",
-            "generate xs e+ e- > d d~ g | e- a d g QED^2==4 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_sign --clear-existing-processes --only-diagrams",
+            "generate xs e+ e- > d d~ g | e- a d g QED^2==4 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_sign --clear-existing-processes --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0",
             "generate",
         ],
     )?;

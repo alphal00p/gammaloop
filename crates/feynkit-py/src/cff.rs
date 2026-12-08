@@ -36,11 +36,9 @@ use crate::graph::PyFeynmanDiagram;
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import hepkit as hep
+/// >>> from symbolica.community import graph, hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.generate_diagrams(
-/// ...     loops=1, max_vertices=3, maximum_bridges=0, progress=None
-/// ... )
+/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> orientation = result.orientations[0]
@@ -273,11 +271,9 @@ impl PyCffOrientation {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import hepkit as hep
+/// >>> from symbolica.community import graph, hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.generate_diagrams(
-/// ...     loops=1, max_vertices=3, maximum_bridges=0, progress=None
-/// ... )
+/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> family = result.orientations[0].families[0]
@@ -490,11 +486,9 @@ impl PyCrossFreeFamily {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import hepkit as hep
+/// >>> from symbolica.community import graph, hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.generate_diagrams(
-/// ...     loops=1, max_vertices=3, maximum_bridges=0, progress=None
-/// ... )
+/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> report = result.report
@@ -671,11 +665,9 @@ impl PyCffReport {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import hepkit as hep
+/// >>> from symbolica.community import graph, hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.generate_diagrams(
-/// ...     loops=1, max_vertices=3, maximum_bridges=0, progress=None
-/// ... )
+/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> expression = result.to_expression()
@@ -1322,10 +1314,10 @@ impl PyCffRepresentation {
 /// Examples
 /// --------
 /// >>> from symbolica import S, E
-/// >>> from symbolica.community import hepkit as hep
+/// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.generate_diagrams(loops=1)
+/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> group = result.raised_surface_groups()[0]
@@ -1425,7 +1417,7 @@ fn expression_variable(value: ConvertibleToExpression) -> PyResult<Symbol> {
 /// Examples
 /// --------
 /// >>> from symbolica import S, E
-/// >>> from symbolica.community import hepkit as hep
+/// >>> from symbolica.community import hepkit as hep, graph
 /// >>> q0, energy = S("q0", "energy")
 /// >>> cut = hep.CutPropagator(q0, energy, power=2)
 /// >>> residue = cut.apply(q0**2, q0)

@@ -167,7 +167,8 @@ rather than through GammaLoop's application state:
     Python process initialization or global stream/logging
     configuration],
     [`feynkit-kinematics`], [Generic three-/four-momenta, boosts,
-    rotations, momentum signatures, and generalized-(k\_T) clustering],
+    rotations, momentum signatures, canonical Q/K/P momentum symbols and
+    their notation, and generalized-(k\_T) clustering],
     [`feynkit-graph`], [Linnet-backed finalized diagram IR, external/cut
     metadata, canonical symbolic numerators and factors, DOT/serde
     support, and selected loop-momentum routing],
@@ -194,11 +195,13 @@ rather than through GammaLoop's application state:
   , kind: table
   )
 
-Within this family, dependencies point from foundations to consumers:
+Selected dependencies within this family point from foundations to consumers.
+This sketch highlights shared owners and is not the complete Cargo graph:
 
 ```text
 feynkit-model ------> feynkit-graph, feynkit-generator, feynkit-ufo
-feynkit-kinematics -> feynkit-graph
+feynkit-kinematics -> feynkit-graph, feynkit-amplitude,
+                     feynkit-generator, feynkit-cff, feynkit-tensor
 feynkit-graph ------> feynkit-amplitude, feynkit-generator, feynkit-cff
 feynkit-amplitude -> feynkit-generator
 feynkit-graph,
@@ -225,20 +228,32 @@ presentation export will require a later explicit opt-in attachment.
 
 No FeynKit crate depends on `gammalooprs`, `gammaloop-api`,
 `GlobalSettings`, or GammaLoop `State`. Generation receives explicit
-`GenerationOptions`, and progress/cancellation are callback- and
-token-based. The CI metadata guard also checks this direction
+`Request`, with progress, threads and cancellation owned by a separate `Run`. The CI metadata guard also checks this direction
 transitively and rejects source references that bypass a Cargo
 dependency.
 
-An explicit `GenerationOptions::threads(1)` performs interaction assignment,
-diagram construction and numerator/group preparation on the calling thread.
-Unspecified and multi-worker native requests retain their dedicated Rayon pool;
+Cross-section preparation admits an assignment to CP-rule validation only when
+its available particle/antiparticle species can supply at least one expanded
+physical-cut target. Species membership is a necessary bound that ignores
+multiplicity and connectivity; exact cuts and the remaining physical filters
+still apply. Assignments lacking any such target are rejected before CP-rule
+validation, while those passing the bound retain their ordinary validation
+errors. Amplitude generation bypasses this admission bound.
+
+An explicit `Run::threads(1)` performs skeleton enumeration (linnet's search
+with its parallel mode off), interaction assignment, diagram construction,
+numerator preparation, zero-colour filtering and group preparation on the
+calling thread. Unspecified and multi-worker native runs reuse a lazy dedicated
+Rayon pool owned by Run and shared by its clones. Pool-build failures are cached for
+clones sharing that configuration; a new Run or a changed thread count gets a fresh pool.
+Worker re-entry and overlapping external executions use temporary pools so nested
+work has workers independent of the outer callback;
 browser kernels remain serial. This avoids acquiring a second Symbolica thread
 license for an otherwise serial caller. Numerical algorithms and input order
 remain unchanged; fresh paired measurements qualify any timing effect.
 
 Rust clients load the canonical `Model`, construct a generation request,
-and receive finalized `FeynmanDiagram` values. Enabling `feynkit/ufo`
+receive compact `DiagramSet` values, and explicitly build `FeynmanDiagram` values. Enabling `feynkit/ufo`
 exposes an attached-interpreter loader that returns the same model type
 directly. Python clients use this ownership flow through
 `symbolica.community.hepkit`; the curated PyO3 API does not expose
@@ -257,6 +272,13 @@ registered in declaration order, followed by coupling names in model order,
 before their expressions are parsed. Coupling expansion matches both names
 and replacement expressions literally. Propagator lookup, including
 antiparticle orientation, belongs to the model and is reused by generation.
+Accepted conjugate names exclude the literal `UFO::{}::complexconjugate` placeholder
+alias.
+The model lazily caches the fingerprint of its canonical definition, including qualified
+symbol names and function attributes. Model edits invalidate that cache; interchange
+printing remains a separate concern. Native Typst labels and shared particle line styles
+are also model metadata.
+
 Chemical potentials are optional validated parameter identifiers in that same
 model and survive JSON and binary round trips. Exact internal zero expressions
 are propagated through dependent masses and chemical potentials when the model
@@ -285,22 +307,41 @@ GammaLoop's vertex, edge, and rescaled-integrand checks use the same momentum-sc
 This bound excludes global projectors/prefactors and does not replace subdivergence analysis.
 
 Python's model-bound `Process` describes external states independently of calculation kind.
-Its `generate_diagrams()`, `generate_amplitude()`, and `generate_cross_section()` methods
-accept generation settings as keywords and construct the same Rust options.
-The corresponding Rust methods receive the model explicitly. Generation mode belongs to the
-method call; GammaLoop persists it on `ProcessDefinition` alongside the neutral process. Python dictionaries support reusable
-configurations; no mutable Python options builder accumulates filters. The Python boundary
-owns the process-dependent topology filter defaults. Explicit None disables a filter default;
-Ellipsis requests automatic filter settings. Numerator grouping defaults to None and must be
-enabled explicitly with a NumeratorGrouping value.
-Python permits tree exchanges and applies `LoopOneParticleIrreducible` to positive-loop
-individual graphs, including in mixed ranges; external legs are excluded from bridge counts.
-Explicit numeric bridge limits still apply to every graph, and None disables the default.
-When the requested minimum loop order is positive, the policy also prunes enumeration.
-Python permits self-loops; the reusable low-level Rust options remain explicit. Coupling upper bounds prune impossible vertex signatures before
-enumeration. Numerator construction reuses identical comparison/output diagrams, validation
-avoids expanding equal factored expressions, and unchanged cut inventories are retained. Coupling orders accept
-exact integers or inclusive ranges, while filter and grouping values wrap their Rust settings.
+Its `amplitude(loops=...)` and `cross_section(loops=...)` constructors produce a `Request` with
+native `Orders`, `Restrict`, `TopologyRules`, `Cuts` and `Symmetrize` values.
+`Classes` is an execution-only `Run` policy, not persisted `Request` data. Loops are explicit
+for every request, including vacuum requests. Both languages use the same minimal defaults;
+there are no Python-only topology presets or keyword-to-filter translators.
+Python count inputs reject booleans in scalar and container forms.
+
+`Request.generate` performs complete physics preparation while retaining compact diagrams and
+shared skeleton storage. `Request.count` uses the same physical acceptance with exact integer
+and rational accumulators, without building numerators. `DiagramSet.route(NumeratorOptions)` finalizes signed geometry and resolves loop bases
+into a `RoutedSet`, whose `select` can restrict identities and cuts before constructing
+local rules or projectors. `RoutedSet.numerators` constructs only retained sources; its
+zero count excludes sources rejected by routed selection. `DiagramSet.build` composes
+routing and numerator construction; the resulting `BuiltDiagramSet` owns subsequent `select` and
+`group` stages. Naming is opt-in. Complete discovery sorts canonical physical sources;
+CP orbits retain their least canonical accepted compact source independently of visit
+order and Classes. Selectors and named loop bases validate names, IDs and `name@ID` pins, rejecting
+unknown or ambiguous keys in complete inventories and preserving incomplete-set limits. Private collection storage keeps diagram/source/order-class
+alignment valid. Amplitude squared-order constraints resolve one common partner relation,
+which survives selection, grouping and conversion into `Amplitude`; symbolic squaring uses
+only permitted class pairs. Cross sections test squared powers on the summed forward graph.
+
+Native or deferred pruning hooks run before beam/CP aggregation. Each accepted member
+starts with multiplicity one, and rejected partners contribute no multiplicity. Discovery
+and counting use the same exact orbit keys without rerunning hooks on transformed images.
+Generation without pruning hooks retains its existing orbit admission.
+
+Generation exposes signed loop routing, strict selector diagnostics, execution-only
+`Classes` and class-aware callback deferral. Ghost CP partners are declared by the model;
+generation does not derive a general CP property from them. Discovery diagrams and
+skeletons share their original `Vec` owners through routing and building. A collapsed
+grouping releases the preparations, while `Grouping::None` retains them. Because sharing
+can keep spare discovery capacity alive after a caller drops discovery early, it is not a
+general memory saving.
+
 Numerical numerator preparation restricts symbolic contraction to color;
 complete Lorentz contraction follows momentum sampling. Canonical comparison
 retains its symbolic tensor view and honors the concrete-color option even
@@ -311,26 +352,63 @@ removed before cut transport, while surviving provenance retains original
 source identities. Graph numerator products and powers are not distributed by
 these scalar-normalization operations.
 
-Valid requests admitting no graphs return a completed empty result through the same generation
-pipeline; invalid settings remain errors, and token-cancelled requests are marked incomplete.
-Both Python entry points share signal-aware execution: native generation runs on a worker
-while the Python caller polls signals and cancels through the existing generator hook.
-Browser kernels poll the same hook on their calling thread. Signal-handler exceptions are
-preserved and re-raised, rather than being converted to partial generation results.
-The same execution boundary delivers coalesced `GenerationProgress` stage/count snapshots
-and synchronous partial-topology `filter` requests on the calling Python thread. A rejected
-filter prunes an enumeration branch; callback exceptions cancel and propagate. The filter
-receives Symbolica's existing `Graph`, with integer external-leg labels and particle PDG
-edge data. Until Symbolica exposes a Rust constructor for its Python graph, the bridge uses
-its Python node/edge construction API. Generation, topology queries and pruning remain
-owned by the existing Symbolica graph implementation.
+An explicit-leg slash source uses the same all-incoming momentum as `P` on that leg. An
+empty sum of active couplings is zero, and active symbolic couplings remain admitted.
+Sewn pairs require matching normalized particle species.
 
-The graph crate registers momentum and index symbols before parsing or
-generation. Index identities retain their source, sink, edge, or vertex head;
-label metadata drives Spenso's shared plain, LaTeX, and Typst printers,
-including portable render trees. Momentum heads retain their algebraic names and
-carry `spenso::tensor-label:q`; the shared indexed-symbol printer and portable
-Typst head resolver display them as $q$ with the edge identifier and tensor index.
+The execution-only `Run` field-search policy `Classes::Auto` first assigns safe directed-line flavour
+classes, then refines them to exact particles; `Classes::None` retains direct particle search.
+FeynKit supplies equality distinctions for spin and colour, active mass vetoes, cut and
+unresolved content, rule colour/Lorentz structures and coupling occupancy, plus active cut
+orders and left/right exchange. These distinctions only split Linnet's structural classes.
+The adapter indexes rules by their surviving Theory position, preserving sparse original
+model rule IDs. Class labels are search-local equality values, not model identities.
+
+Diagram names are optional; structural IDs and aggregate numerators are computed on demand. Both Rust
+accessors return `Result`: failed identity or tensor composition is propagated
+rather than cached as a successful value.
+The ID hashes Linnet's structural canonical form, including model particle/rule names,
+with BLAKE3; numerical model parameters, numerator expressions and display names do not
+enter it. Canonical forms remain comparable only within one Linnet version. Vertex IDs resolve
+only live nodes: an absorbed node slot cannot be read or assigned a numerator before compaction,
+and callers follow the compaction remap for renumbered vertices. Local
+numerator fragments stay attached to their edges and vertices; an explicitly supplied
+aggregate is checked against them. Validation and routing certificates are cached and
+invalidated at their owning edit boundaries. `FeynmanDiagram::validate` compares
+materialized ordered interaction signatures, besides the dense vertex inventory, endpoint
+checks, the dummy-gap guard and partition validation. The `u128` automorphism order records
+provenance; the symbolic overall factor already carries the physical weight.
+
+Three hereditary/terminal hooks use typed Linnet views: `prune_skeletons`, `prune_dressings`,
+and complete-assignment `select`. Particle fields are model records. User dressing hooks
+skip states containing unresolved flavour-class edges by default: a hereditary particle
+predicate can safely wait for refinement instead of interpreting a class as a particle.
+`Request::with_class_dressings(true)` (Python `request.class_dressings = True`)
+opts both native and deferred hooks into class states. An opted-in rejection must hold
+for every refinement; `Run::check_heredity(true)` checks this obligation. The preference
+is execution-local and is omitted with the callbacks from saved requests. Deferring a hook
+can increase the coarse search before particle refinement; the hook-free reference
+generation workloads do not measure this cost. Class-aware hooks can opt in to earlier pruning.
+Native workers join
+bounded search waves before a batch is dispatched; default Python callbacks, progress and
+signal checks execute on the invoking thread. Views expire after each callback, while explicit
+owned graph snapshots survive. `Run(thread_safe=True)` permits worker callbacks; mutable
+Graph snapshots require the calling-thread mode. Wasm always executes inline. Callback and
+signal exceptions cancel execution and propagate with their original identity. Valid empty
+requests return complete empty collections; cancellation produces explicitly incomplete
+reports. Runtime controls and Python callbacks are never serialized into process definitions.
+
+`feynkit-kinematics::symbols` owns the canonical generic, loop and external
+momentum heads `Q`, `K` and `P`. Their `gammalooprs` namespace and tensor identity
+tags are preserved. The constructors register the display labels $q$, $k$ and
+$p$ through process-local `symbolica-notation`; these labels are not serialized
+symbol tags. The shared tensor printer uses this notation with the object label
+and tensor index.
+
+`feynkit-graph` retains index and wavefunction symbols, edge-momentum assignment
+and graph-specific routing. Index identities retain their source, sink, edge or
+vertex head; label metadata drives Spenso's shared plain, LaTeX and Typst printers,
+including portable render trees.
 
 FeynKit graph figures and GammaLoop drawings share the canonical particle-to-style
 mapping and Typst physics callbacks. Line patterns and labels derive from model
@@ -344,34 +422,57 @@ and external-state metadata as annotated input even when the graph fingerprint
 is missing. That input must pass native model-fingerprint validation; ordinary
 compact labels and `num` expressions retain the compact-input boundary.
 
-GammaLoop's DOT importer selects one explicit source boundary: a canonical
-FeynKit diagram, a finalized GammaLoop runtime artifact, or compact model DOT.
-It validates that dialect without retrying malformed artifacts through another
-parser. Compact model input instantiates missing model rules and the default
-external-state projector while retaining explicitly supplied local factors,
-including literal zero or one. Native topology parsing alone does not apply
-Feynman rules; rule construction belongs to the generator's explicit extension.
-Compact and runtime source annotations pass graph-specific momentum checks
-before tensor admission. Graph-wide validation borrows the retained tensor
-payload and scalar overall factor, checking all `Q3` structures before `Q`
-edge bounds without rebuilding a raw numerator.
+GammaLoop imports DOT through `Graph::from_dot` in
+`crates/gammalooprs/src/graph/parse/from_dot.rs`; `from_dot_path` reads a file
+or the `.dot` files of a directory in file-name order. FeynKit's `DotDiagram`
+selects annotated or compact model DOT without retrying malformed input through
+another dialect. Annotated input requires the canonical model fingerprint;
+ambiguous legacy model-index input requires explicit conversion. There is no
+separate finalized GammaLoop artifact dialect.
+`DotDiagram::apply_feynman_rules` retains explicit local factors and projectors,
+including literal zero or one, and fills omitted fragments from the model.
+Native topology parsing alone does not apply Feynman rules; rule construction
+belongs to the generator's explicit extension.
+Rule construction first localizes and admits the unreduced interaction, checking
+all indices and additive tensor interfaces. Only then does vertex momentum
+conservation shorten its Lorentz structures
+(`LorentzStructure::reduced_by_momentum_conservation`): the FeynRules ghost rule
+`P(3,2) + P(3,3)` becomes `-P(3,1)`, while the model keeps the literal UFO
+expression. The checked rewrite retains the admitted interface and index history,
+including when a complete momentum sum becomes zero. Static templates retain the
+unreduced rule's label universe before this rewrite and localize it through the
+existing shared transport owner. Dynamic rules keep one unreduced actual-owner
+admission, preserving callback execution and fresh compact-index allocation;
+shortening is restricted to intrinsic templates.
+Reduction cannot hide malformed summands or invalid leg indices.
+GammaLoop requires explicitly indexed fragment interfaces, then checks that the
+aggregate numerator, prefactor and projector contract every index except the
+model's external colour ports. Runtime momentum validation borrows the retained
+tensor payload and scalar factor, checking `Q3` before `Q` edge bounds. If
+FeynKit import fails, source-expression momentum diagnosis reports malformed
+`Q` or `Q3` directly. GammaLoop applies its own group, parameter, degree, mass
+and threshold-counterterm attributes after native rule application; threshold
+edge references follow the finalization source map.
 Compact cross sections pair incoming/outgoing dangling legs using `is_cut` tags.
-Imported edge mass overrides are installed before the parameter and energy map
+An edge mass override changes its propagator denominator, while a numerator
+filled from the model keeps the model mass. Overrides are installed before the parameter and energy map
 is built; overridden mass evaluators use that completed parameter layout.
 Selection-only cross-section diagrams retain the spectator cuts that selected
-them. They support listing and canonical DOT/JSON export, while integrand
-generation rejects them. Import infers final states from physical cuts only
+them. They are generated only for a bounded spectator range admitting spectators,
+as on main. They support listing, grouping, canonical DOT/JSON export and saved
+states. Having no physical Cutkosky cut, they admit no integrand:
+`CrossSection::contributing_graphs` refuses integrand generation, before any
+preprocessing or mutation, whenever a cross section contains one, and names the
+graphs; amplitude construction also rejects them. Main also selects no
+Cutkosky cut for them, but preprocesses them and panics on their empty cut
+groups. Import infers final states from physical cuts only
 and never from selection metadata. A file in which every graph is
 selection-only therefore needs an explicit `--process-spec`; a file that also
 contains graphs with physical cuts reimports without one.
 
 A compact cross section's `final_state` attribute lists comma-separated particles, with `|` between
 allowed alternatives; physical cuts are the deduplicated union, while topology
-threshold candidates and the declared loop basis are independent of this filter. An optional
-`n_cut_blobs` attribute, one count or the ordered bounds `min,max` (default one), bounds the blobs
-on each side of a physical cut as `--n-cut-blobs` does in generation; threshold candidates found
-only by the external-leg search need connected sides whatever this range. Canonical DOT export
-keeps the resulting cut inventories, not this input filter.
+threshold candidates and the declared loop basis are independent of this filter.
 
 Cross-section construction transfers the finalized physical cut inventory to the
 runtime cross-section owner, and every generation reselects process cuts from
@@ -382,18 +483,30 @@ conversion checks every routing signature before export. No rule generation or
 cut enumeration occurs at this boundary. Native import also restores runtime
 metadata such as names, mass overrides and threshold directives.
 
-Compact GammaLoop expressions enter the native index frame before finalization.
-Only represented half-edge local index labels change from zero-based to
-one-based; momentum owners and other literal tags keep their meaning. The exact
-source map from finalization transports those fragments and their metadata into
-the runtime graph. Canonical and finalized artifact expressions already have
-their declared frame and do not receive that compact-input conversion. Runtime
-graph operations resolve particle and rule identifiers through the supplied
+DOT expressions use the native model frame: `hedge(h,k)` names local slot `k`
+of half-edge `h`, with model slots counted from one. Native local zero is valid
+and serializes as `hedge(h)`; it is not model slot one. Compact DOT and the
+command-line projector also accept the spelling of earlier compact files, which
+count every local slot from zero: an input written only with one-argument slots
+`hedge(h)` names model slot one with each and is renamed to `hedge(h,1)` before
+FeynKit reads it. An input mixing one- and two-argument slots is refused, since
+the earlier convention would make its `hedge(h,1)` model slot two. Annotated,
+runtime and FeynKit-level DOT keep their native slots. The finalization source map transports fragments and
+attributes. The graph owner shares immutable fragments and exports the finalization map
+for deferred tensor transport. During finalization only the exact crate-static `ONE`
+skips fragment translation; independent scalar ones and hidden index history are still
+translated. DOT import borrows vertex and edge tensors and keeps their interface checks. Runtime operations resolve particle and rule identifiers through the
 canonical model rather than retaining a second model representation.
-Process-level projector owners are external-leg labels. The generator resolves
-them to each topology's edge and attached half-edge before finalization, while
-the GammaLoop CLI applies the same local-slot conversion used by compact input.
+Process-level projector owners are external-leg labels. The generator retains
+the native slot spelling, and the model-aware CLI applies the compact rename
+above; the generator resolves each external label to its topology edge and
+attached half-edge.
 They must not be interpreted as provisional internal-edge identifiers.
+
+
+Resolved explicit LMB requests are tracked by prepared-source index through
+forced-cut selection and grouping. Group members retain their original pre-cut
+source identities rather than identities rebuilt from selected cut geometry.
 
 GammaLoop converts each finalized diagram once into its
 evaluator-oriented runtime graph. That conversion translates identifiers
@@ -406,13 +519,31 @@ its runtime surface classification and numerical behavior. Integrands, compiled 
 threshold/subtraction machinery, events, observables, and histogramming
 remain downstream.
 
+CFF symbolic surface lowering is shared through `feynkit-cff` borrowed-term
+owners. GammaLoop E/H surface adapters retain raw ordered shifts, duplicate
+energies, zero and cancelling terms; they do not normalize shifts or change
+runtime equality or cache keys.
+
 Model recipes and DOT/JSON expression strings remain source boundaries. Live
 `FeynmanDiagram` fragments, aggregate numerators, prefactors and projectors
 retain `SymbolicTensor<PartialStructure>`, as do the generator's localized
 factor caches and prepared grouping values. Diagram fragment products use
 `SymbolicTensor::multiply_many`: consecutive named interfaces share a metadata
 merge with canonical free-axis order, while positional factors use the existing
-tensor multiplication operation. Live typed reconstruction retains logical ports,
+tensor multiplication operation. Fragments are written independently, so each
+vertex and edge fragment claims its private contractions under its owner scope,
+and the numerator prefactor and projector do the same wherever they multiply a
+graph numerator; tensor multiplication wraps an owned private contraction in
+`spenso::index_scope(owner, idx)` only when another factor in the product spells
+that slot key, keeping non-colliding contractions unscoped so isomorphic sums
+combine. `feynkit_graph::symbols` owns these scopes, which GammaLoop's runtime
+fragments and `GlobalPrefactor` reuse; aggregate numerators, subgraph selections
+in Rust and Python, serialized aggregates and runtime numerators therefore name
+the same private contractions. Retained fragments keep their contractions as
+written. An explicit aggregate that agrees only with the unscoped or eagerly
+scoped product of its retained fragments, as in earlier serialized artifacts, is
+replaced by the collision-scoped product when the diagram is built; any other
+disagreement still fails validation. Live typed reconstruction retains logical ports,
 including those of ranked zero, and scoped index history. JSON/DOT serialization
 retains the expression and logical ports. Grouping samples which still carry
 color ports retain tensors; only completed scalar components and ratios are
@@ -431,19 +562,40 @@ it directly. `get_single_atom` is an explicit decoded expression view for
 exports, diagnostics and external algebra consumers, rather than the handoff
 between typed generation stages.
 
+JSON and DOT export reject source notation that would lose retained explicit-index
+collision history across aggregate, prefactor, projector, vertex and edge carriers: exact
+collision keys, totals and independent base and dual bounds must match, while the
+first-observed variance alone is ignored. This is not a full tensor identity check.
+Reversible index aliases are normalized through the source codec and the checked index
+transport before the comparison. Injectivity, exact collision counts and independent bounds
+are still required, and hidden history and alias collapse are rejected. DOT export reuses
+the checked snapshot's local notation in the same iteration order.
+
+JSON and annotated DOT record `numerator_source = derived | explicit`. Derived imports
+reconstruct the checked local edges, then the vertices. Export compares the exact collision
+history of the complete reconstructed local product and checks alias injectivity across it,
+including unchanged and hidden index identities; the aggregate expression and interface are
+an independently checked value and port summary. Explicit aggregates and every local
+factor, prefactor and projector keep independent source-reconstruction checks and
+hidden-history rejection, and global factors are checked independently. Runtime DOT is
+outside this source check.
+
 The generator's model-bound numerator cache retains admitted templates for rules
 whose explicit index identities can be localized injectively. Instantiation
 transports their logical ports and scoped index history, including identities
-absent from a normalized zero. After template transport or actual-owner
-admission, the generator canonicalizes fully named free interfaces. This changes
-their logical axis order without reordering leaf arguments or changing index
-identities and scoped history; unresolved interfaces retain positional order.
-`NumeratorInterface::translate` owns the index transport for
-both templates and existing graph factors, retaining checked callback boundaries
-and using Idenso's metadata-preserving index renaming. Rules with unresolved ports, callback-sensitive notation or
+absent from a normalized zero. Raw rules declare no axis order: interaction and
+edge constructors canonicalize named interfaces after template transport or
+actual-owner admission. `NumeratorInterface::translate` separately preserves an
+established declared logical port order, including zero and hidden-history ports,
+when transporting templates and existing graph factors. It retains checked
+callback boundaries and uses Idenso's metadata-preserving index renaming.
+Rules with unresolved ports, callback-sensitive notation or
 ambiguous scoped aliases remain source expressions until localized at their
 actual graph owner, where they undergo checked admission. The same cache retains
-the resulting localized vertex and propagator factors.
+the resulting localized vertex and propagator factors by their complete binding keys.
+Cache hits clone Arc handles and may outlive the generator; racing bound-factor misses
+compute outside locks and need not share allocation identity. This differs from the
+shared template publication winner described below.
 Template admission and symbolic callbacks run outside cache write guards.
 Concurrent cold callers may compute the same immutable template, but publication
 retains one shared value; all callers reuse that winner. Poisoned caches fail
@@ -477,6 +629,15 @@ The shared `NumeratorInterface` codec owns source admission and export. Live
 diagram-to-runtime conversion copies the existing carriers; it does not pass
 them through that codec again. Diagram DOT/JSON retains expression strings and
 adds ordered interface metadata only when the expression cannot recover it.
+Without a declared interface, admission orders explicit ports by decoded source
+notation rather than Symbolica's registration-dependent term order. Aggregate
+fragment products use the same inferred order. The native permutation owner
+retains index history and typed zeros; anonymous axes keep their positions.
+Translation preserves the established axis correspondence for both inferred and
+declared carriers, including canonical-looking declarations. A declaration's
+provenance cannot be inferred from its current sort order. Aggregate validation
+matches named ports by label, so differently ordered explicit declarations retain
+their order on import.
 `num_interface` describes node, edge and aggregate numerator ports;
 `numerator_prefactor_interface` and `projector_interface` describe the two
 graph-wide factors. `GlobalPrefactor`'s own JSON uses `num_interface` and
@@ -1071,11 +1232,10 @@ Within a running session, switch the preset with the existing command `set globa
 
 === 2. Process Generation Flow
 <process-generation-flow>
-+ `generate` resolves command syntax into a FeynKit `Process` and
-  `GenerationOptions`.
-+ FeynKit generates, canonicalizes, routes, constructs numerators,
-  removes zeroes, and groups diagrams before returning
-  `GenerationResult`.
++ `generate` uses the shared FeynKit parser to construct a required-loop `Request`,
+  then stores its separate numerator, selection and grouping settings.
++ FeynKit generates compact physical diagrams, builds their numerators, applies selection,
+  and groups them through the explicit staged API. `Run` supplies runtime controls only.
 + Each final diagram is converted once into a GammaLoop runtime graph,
   which adds only derived evaluator and integration state.
 + `ProcessList::preprocess` delegates to amplitude/cross-section
@@ -1117,6 +1277,14 @@ retain their existing treatment. Closed ghost loops receive their Grassmann
 sign. A directed self-loop's
 automorphism factor already includes its symmetry and receives no extra factor
 of two. Generation parses and validates the original graph before grouping.
+
+For uncut diagrams, the skeleton may colour internal lines by their propagator
+denominator alone (`GraphGroupingOptions::identify_equal_denominators`), so lines of
+different species with equal denominators, such as a W and its Goldstone boson or massless
+gluons, ghosts and quarks, can share a class; numerators are still compared. A medium
+weights each line by its statistics and chemical potential, which the denominator does not
+record, so GammaLoop turns the option off for non-vacuum generations. Their lines are then
+coloured by mass and spin.
 When flow normalization leaves its ordered vertices, edge IDs, particle data
 and directions unchanged, the normalized graph reuses that parsed state.
 Changed flows receive a separate parse with their own momentum chart.
@@ -1372,7 +1540,10 @@ this same catalogue; display never implements a second enumeration algorithm. Pr
 ==== Estimator and statistics
 
 Both amplitudes and cross sections map each selected cube point into the graph-group master's
-raw frame. Group members reuse that point. The bridge evaluates the partition in that same
+raw frame. Group members reuse that point. Antiparallel stored bundle edges are reflected through the
+existing signed affine map; external shifts stay fixed and numerator factors remain on
+their physical edges. The graph-derived weighted-sum regression certifies partition unity,
+not independent full-evaluator contribution multiplicity. The bridge evaluates the partition in that same
 frame, including foreign inverse densities. For channel c the body receives `J_c * w_c`,
 where `w_c = rho_c / sum_b rho_b`; adaptive cube/discrete-grid corrections remain with the
 integrator. This static-score partition is not a full adaptive balance heuristic. One channel's
@@ -1705,7 +1876,8 @@ performance-heavy data.
 
 Runtime graph fragments and retained numerator definitions encode the symbolic
 expression, its logical indexed interface, and its index history. This preserves
-axis order and the rank of a zero tensor. The same format covers the global
+axis order and the rank of a zero tensor, native composite slot dimensions and
+the producer scopes of private contractions. The same format covers the global
 numerator and projector. Runtime numerators require fully resolved ports.
 On load, the tensor decoder remaps symbols, checks the stored metadata for
 consistency, and restores the saved regional interfaces and raw leaf ports
@@ -1721,14 +1893,28 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 26` currently).
-- Version 26 records the originating representation for each amplitude Fermi-surface
-  evaluator. Earlier generated states must be regenerated before symbolic import
-  because the positional binary layout changed.
-- Version 25 stores authoritative regional interfaces and raw leaf ports in
-  Idenso tensor archive v2. The manifest check rejects full states through
-  version 24 before model parsing, Symbolica import or process decoding.
-  Regenerate those states from their source recipes.
+- State format is versioned with `state_manifest.toml` (`version = 28` currently).
+- Version 28 records the originating representation for each amplitude
+  Fermi-surface evaluator on top of the version-27 layout. States through
+  version 27 are incompatible predecessors and are rejected before model
+  parsing, Symbolica import or process decoding, because the positional binary
+  layout changed; regenerate states from their run cards or source recipes.
+- Version 27 combined version-26 tensor archive v3 (native composite tensor
+  dimensions such as `Nc^2-1` and producer-scoped private indices in place of
+  the retired topology-local UV index family) and the version-24 fixed on-shell
+  graph layout with staged generation requests, checked graph numerator data
+  and amplitude left/right symmetrization (process layout 5). Field-class search
+  belongs to execution-only `Run` settings.
+- Version 26 kept the version-25 tensor proofs and moved to Idenso tensor
+  archive v3 with native composite tensor dimensions and producer-scoped private
+  indices.
+- Version 25 stored authoritative regional interfaces and raw leaf ports in
+  Idenso tensor archive v2, with encoded composite dimensions and unscoped
+  private indices.
+- Graph artifacts without numerator provenance keep the legacy explicit meaning, and an
+  omitted DOT numerator still means one; unknown provenance modes fail. Current readers
+  accept legacy artifacts; older readers do not support derived artifacts, whose
+  provenance they would silently ignore.
 - Version 24 stores the full physical cut inventory, ordered CFF/LTD
   representation payloads and generated fixed OS frames together. Graphs carry
   a structural fingerprint and rebind to the state’s `model.json` on load. Cross sections select cuts from the full inventory on each
@@ -1818,10 +2004,17 @@ mode. Authoritative completed-iteration state lives in
 snapshots live under `state/observables/<process>@<integrand>/`.
 User-facing `integration_result.json` and observable files are derived
 snapshots, not the resume authority.
-Workspace manifest version 3 also retains the resolved Gaussian-reference request
+Since version 3, workspace manifests retain the resolved Gaussian-reference request
 and the convention for physical absolute contributions at distinct channel points.
 Earlier checkpoints require a fresh run; resume verifies the reference request
 before restoring settings or completed-iteration state.
+
+Workspace version 4 fingerprints the exact selected integrand collection after warm-up and
+before observable checkpoints are restored. Preparation restores saved non-model settings on
+private clones while preserving current model overrides, selects graph groups, and warms only
+that selection. Excluded groups do not enter the resume fingerprint. Settings and workspace
+writes occur only after preparation, fingerprint and compatibility checks succeed; rejection
+leaves the generated source intact. Older full-source-fingerprint workspaces require a restart.
 
 == Configuration Architecture
 <configuration-architecture>
@@ -1855,7 +2048,10 @@ vocabulary, and sink-routing contract implemented by these settings.
 <concurrency-model>
 Concurrency is explicit and use-case scoped:
 
-- Native generation and compile thread pools use configurable thread counts. FeynKit browser
+- Native generation reuses the Run-owned pool across stages and clones; compile thread
+  pools use configurable thread counts. Grouping samples run in parallel but publish
+  completed input prefixes and zero counts in order, outside the progress mutex; first
+  errors retain input order. FeynKit browser
   kernels process graph coloring serially with the same filtering and assignment pipeline.
 - Integrator parallelism is controlled via runtime/global settings.
 - Some loops over processes/integrands remain sequential at

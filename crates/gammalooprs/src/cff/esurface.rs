@@ -1,3 +1,5 @@
+use linnet::half_edge::involution::{Flow, HedgePair};
+use linnet::half_edge::subgraph::{Inclusion, ModifySubSet, SuBitGraph};
 use std::collections::VecDeque;
 use std::fmt::Display;
 use std::mem;
@@ -5,12 +7,14 @@ use std::mem;
 use bincode_trait_derive::{Decode, Encode};
 use derive_more::{From, Into};
 use eyre::eyre;
+use feynkit_cff::{CffError, EnergySurface};
 use itertools::Itertools;
 use linnet::half_edge::HedgeGraph;
-use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Flow, HedgePair};
-use linnet::half_edge::subgraph::{Inclusion, ModifySubSet, OrientedCut, SuBitGraph};
+use linnet::half_edge::involution::{EdgeIndex, EdgeVec};
+use linnet::half_edge::subgraph::OrientedCut;
 use ref_ops::RefNeg;
-use rug::{Float, float::Round};
+use rug::Float;
+use rug::float::Round;
 use serde::{Deserialize, Serialize};
 
 use symbolica::atom::{Atom, AtomCore};
@@ -729,7 +733,7 @@ impl Esurface {
     /// cut hosting a counterterm can orient spectator edges differently.
     fn oriented_boundary(&self, graph: &Graph) -> Result<OrientedCut, EsurfaceBoundaryError> {
         let initial_edges = graph.initial_state_cut.as_subgraph();
-        let mut sides = vec![None; graph.underlying.n_nodes()];
+        let mut sides = vec![None; graph.underlying.node_bound()];
         let mut components = vec![usize::MAX; sides.len()];
         let mut pending = VecDeque::new();
         for (root, _, _) in graph.underlying.iter_nodes() {
@@ -866,10 +870,10 @@ impl Esurface {
         crate::integrands::process::sampling::joint::SharedEnergyJointGeometryEvaluator<T>,
         crate::momentum::signature::LoopExtSignature,
     )> {
-        use crate::integrands::process::{
-            SharedEnergyJointGeometry, sampling::maps::SamplingEvaluationError,
-        };
-        use crate::momentum::{SignOrZero, signature::LoopExtSignature};
+        use crate::integrands::process::SharedEnergyJointGeometry;
+        use crate::integrands::process::sampling::maps::SamplingEvaluationError;
+        use crate::momentum::SignOrZero;
+        use crate::momentum::signature::LoopExtSignature;
         use std::sync::Arc;
 
         let lmb = subspace.get_lmb(all_lmbs);
@@ -1657,31 +1661,18 @@ impl Esurface {
     }
 
     pub(crate) fn to_atom(&self, cut_edges: &[EdgeIndex]) -> Atom {
-        let symbolic_energies = self
-            .energies
-            .iter()
-            .map(|i| {
-                if cut_edges.contains(i) {
-                    cut_energy(*i)
+        EnergySurface::terms_to_atom_with(
+            &self.energies,
+            self.external_shift.iter().map(|(edge, sign)| (edge, sign)),
+            |edge| {
+                if cut_edges.contains(&edge) {
+                    cut_energy(edge)
                 } else {
-                    ose_atom_from_index(*i)
+                    ose_atom_from_index(edge)
                 }
-            })
-            .collect_vec();
-
-        let symbolic_shift = self
-            .external_shift
-            .iter()
-            .fold(Atom::new(), |sum, (i, sign)| {
-                external_energy_atom_from_index(*i) * &Atom::num(*sign) + &sum
-            });
-
-        let builder_atom = Atom::new();
-        let energy_sum = symbolic_energies
-            .iter()
-            .fold(builder_atom, |acc, energy| acc + energy);
-
-        energy_sum + &symbolic_shift
+            },
+            external_energy_atom_from_index,
+        )
     }
 
     #[inline]
@@ -2543,45 +2534,22 @@ impl Esurface {
         graph: &HedgeGraph<E, V, H>,
         cut: &FinalizedCut,
         initial_state_cut: Option<&OrientedCut>,
-    ) -> Self {
-        let edges = graph
-            .iter_edges_of(&cut.cut)
-            .map(|(_, id, _)| id)
-            .sorted()
-            .collect();
-
-        let external_shift = if let Some(is_cut) = initial_state_cut {
-            graph
-                .iter_edges_of(is_cut)
-                .map(|(_, edge_index, __)| (edge_index, -1))
-                .sorted_by(|a, b| a.0.cmp(&b.0))
-                .collect()
-        } else {
-            graph
-                .iter_edges_of(&cut.left)
-                .filter_map(|(hedge_pair, edge_index, _)| match hedge_pair {
-                    HedgePair::Unpaired { flow, .. } => match flow {
-                        Flow::Sink => Some((edge_index, -1)),
-                        Flow::Source => Some((edge_index, 1)),
-                    },
-                    _ => None,
-                })
-                .sorted_by(|a, b| a.0.cmp(&b.0))
-                .collect()
-        };
-
-        let vertex_set = graph
-            .iter_nodes_of(&cut.left)
-            .map(|(node_id, _, _)| VertexSet::from_usize(node_id.into()))
-            .reduce(|acc, v| acc.join(&v))
-            .unwrap();
-
-        Self {
-            energies: edges,
-            external_shift,
-            vertex_set,
-            //subspace_graph: graph.full_graph(),
-        }
+    ) -> Result<Self, CffError> {
+        let surface = EnergySurface::from_cut_side(graph, &cut.cut, &cut.left, initial_state_cut)?;
+        Ok(Self {
+            energies: surface.energies,
+            external_shift: surface
+                .external_shift
+                .iter()
+                .map(|(&edge, &coefficient)| (edge, coefficient))
+                .collect(),
+            vertex_set: surface
+                .vertex_set
+                .iter()
+                .fold(VertexSet::dummy(), |vertices, vertex| {
+                    vertices.join(&VertexSet::from_usize(vertex.0))
+                }),
+        })
     }
 
     pub(crate) fn lmb_atom(
@@ -2844,48 +2812,91 @@ impl Graph {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::Path;
-
+    use crate::dot;
+    use crate::graph::FeynmanGraph;
+    use crate::momentum::sample::ExternalThreeMomenta;
+    use crate::processes::CrossSectionGraph;
+    use crate::utils;
     use eyre::Report;
+    use feynkit_cff::CffError;
     use itertools::Itertools;
     use linnet::half_edge::HedgeGraph;
     use linnet::half_edge::builder::HedgeGraphBuilder;
     use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair, Orientation};
-    use linnet::half_edge::nodestore::NodeStorageVec;
-    use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubGraphLike, SubSetLike};
+    use linnet::half_edge::subgraph::{Inclusion, SubGraphLike};
+    use linnet::half_edge::subgraph::{ModifySubSet, OrientedCut, SuBitGraph, SubSetLike};
+    use std::fs;
+    use std::path::Path;
     use symbolica::atom::{Atom, AtomCore};
     use symbolica::parse;
 
     use crate::cff::VertexSet;
-    use crate::graph::{FeynmanGraph, FinalizedCut, Graph, LmbIndex, LoopMomentumBasis};
+    use crate::cff::esurface::Esurface;
+    use crate::cff::generation::ShiftRewrite;
+    use crate::graph::FinalizedCut;
+    use crate::graph::{Graph, LmbIndex, LoopMomentumBasis};
     use crate::initialisation::test_initialise;
     use crate::integrands::process::SamplingMapAffine;
-    use crate::momentum::sample::ExternalThreeMomenta;
-    use crate::momentum::{
-        FourMomentum, ThreeMomentum,
-        sample::{ExternalFourMomenta, LoopMomenta, SubspaceData},
-        signature::LoopExtSignature,
+    use crate::momentum::sample::{ExternalFourMomenta, LoopMomenta, SubspaceData};
+    use crate::momentum::signature::LoopExtSignature;
+    use crate::momentum::{FourMomentum, ThreeMomentum};
+    use crate::utils::newton_solver::{
+        RadialRootDiagnostics, RadialRootIdentity, SafeguardedNewtonError,
+        safeguarded_newton_iteration_and_derivative,
     };
-    use crate::processes::CrossSectionGraph;
-    use crate::utils;
-    use crate::{
-        cff::{esurface::Esurface, generation::ShiftRewrite},
-        utils::{
-            ArbPrec, DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, ESURFACE_SHIFT_THRESHOLD, F, FloatLike,
-            QuadFloat,
-            newton_solver::{
-                RadialRootDiagnostics, RadialRootIdentity, SafeguardedNewtonError,
-                safeguarded_newton_iteration_and_derivative,
-            },
-            test_utils::dummy_hedge_graph,
-        },
+    use crate::utils::test_utils::dummy_hedge_graph;
+    use crate::utils::{
+        ArbPrec, DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, ESURFACE_SHIFT_THRESHOLD, F, FloatLike,
+        QuadFloat,
     };
     use typed_index_collections::ti_vec;
 
     use super::{
         EsurfaceBoundaryError, EsurfaceExistence, SamplingEvaluationError, add_external_shifts,
     };
+
+    #[test]
+    fn cut_surface_conversion_preserves_coefficients_and_original_vertices() {
+        let mut builder = HedgeGraphBuilder::<(), (), ()>::new();
+        let left = builder.add_node(());
+        let right = builder.add_node(());
+        builder.add_external_edge(left, (), Orientation::Undirected, Flow::Sink);
+        builder.add_edge(left, right, (), Orientation::Default);
+        builder.add_external_edge(right, (), Orientation::Undirected, Flow::Source);
+        let graph: HedgeGraph<(), (), ()> = builder.into();
+        let side = graph
+            .combine_to_single_hedgenode(&[left])
+            .internal_and_hairs();
+        let HedgePair::Paired { source, .. } = graph[&EdgeIndex(1)].1 else {
+            panic!("the middle edge must be internal");
+        };
+        let mut crossing: SuBitGraph = graph.empty_subgraph();
+        crossing.add(source);
+        let crossing = OrientedCut::from_underlying_strict(crossing, &graph).unwrap();
+        let mut cut = FinalizedCut {
+            cut: crossing,
+            left: side,
+            right: graph
+                .combine_to_single_hedgenode(&[right])
+                .internal_and_hairs(),
+        };
+        let surface = Esurface::new_from_cut_left(&graph, &cut, None).unwrap();
+        assert_eq!(surface.energies, vec![EdgeIndex(1)]);
+        assert_eq!(surface.external_shift, vec![(EdgeIndex(0), -1)]);
+        assert_eq!(surface.vertex_set, VertexSet::from_usize(left.0));
+
+        // Explicit initial-state shifts ignore the side's external flow.
+        let surface = Esurface::new_from_cut_left(&graph, &cut, Some(&cut.cut)).unwrap();
+        assert_eq!(surface.energies, vec![EdgeIndex(1)]);
+        assert_eq!(surface.external_shift, vec![(EdgeIndex(1), -1)]);
+        assert_eq!(surface.vertex_set, VertexSet::from_usize(left.0));
+
+        cut.left = graph.empty_subgraph();
+        assert!(matches!(
+            Esurface::new_from_cut_left(&graph, &cut, None),
+            Err(CffError::EmptyGraph)
+        ));
+    }
 
     #[test]
     fn canonical_ray_embedding_preserves_ordered_occurrences_and_native_coefficients() {
@@ -2954,20 +2965,20 @@ mod tests {
         test_initialise().unwrap();
         // Splitting the kite's common line through E gives distinct edge IDs
         // with opposite complete affine routes, without altering its two cycles.
-        let graph: Graph = crate::finalized_runtime_dot!(digraph joint_serial_energy {
+        let graph: Graph = dot!(digraph joint_serial_energy {
  graph [projector=1]
             ext_in [style=invis]
             ext_out [style=invis]
             node [num=1]
             edge [num=1 mass=1]
-            ext_in -> A:0 [id=0 mass=0 sink="{ufo_order:0}"]
-            C:1 -> ext_out [id=1 mass=0 source="{ufo_order:0}"]
-            A -> B [id=2 mass=2 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            B -> C [id=3 source="{ufo_order:1}" sink="{ufo_order:1}"]
-            C -> D [id=4 lmb_id=0 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            D -> A [id=5 mass=3 source="{ufo_order:1}" sink="{ufo_order:2}"]
-            B -> E [id=6 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            D -> E [id=7 source="{ufo_order:2}" sink="{ufo_order:1}"]
+            ext_in -> A:0 [particle=H id=0 mass=0]
+            C:1 -> ext_out [particle=H id=1 mass=0]
+            A -> B [particle=H id=2 mass=2]
+            B -> C [particle=H id=3]
+            C -> D [particle=H id=4 lmb_id=0]
+            D -> A [particle=H id=5 mass=3]
+            B -> E [particle=H id=6 lmb_id=1]
+            D -> E [particle=H id=7]
         }, &crate::utils::load_generic_model("sm"))
         .unwrap();
         let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
@@ -3083,8 +3094,10 @@ mod tests {
         // Changing only the symbolic mass distinguishes formal identity from
         // accidentally equal numeric values in a supplied mass cache.
         let mut different_mass_graph = graph.clone();
-        different_mass_graph.underlying[EdgeIndex(7)].particle =
-            crate::graph::edge::PossibleParticle::JustMass { expr: parse!("2") };
+        different_mass_graph.underlying[EdgeIndex(7)].particle = graph.underlying[EdgeIndex(7)]
+            .particle
+            .clone()
+            .override_mass(parse!("2"));
         assert!(
             left.sampling_joint_geometry_in_subspace(
                 &right,
@@ -3107,7 +3120,7 @@ mod tests {
         test_initialise().unwrap();
         // The two extra external ports between the distinct common-energy
         // edges sum to zero spatially in CM, but carry nonzero total energy.
-        let graph: Graph = crate::finalized_runtime_dot!(digraph joint_external_energy {
+        let graph: Graph = dot!(digraph joint_external_energy {
  graph [projector=1]
             ext_in [style=invis]
             ext_out [style=invis]
@@ -3115,16 +3128,16 @@ mod tests {
             beam_b [style=invis]
             node [num=1]
             edge [num=1 mass=1]
-            ext_in -> A:0 [id=0 mass=0 sink="{ufo_order:0}"]
-            C:1 -> ext_out [id=1 mass=0 source="{ufo_order:0}"]
-            A -> B [id=2 mass=2 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            B -> C [id=3 source="{ufo_order:1}" sink="{ufo_order:1}"]
-            C -> D [id=4 lmb_id=0 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            D -> A [id=5 mass=3 source="{ufo_order:1}" sink="{ufo_order:2}"]
-            B -> E [id=6 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            D -> E [id=7 source="{ufo_order:2}" sink="{ufo_order:1}"]
-            beam_a -> E [id=8 mass=0 sink="{ufo_order:2}"]
-            beam_b -> E [id=9 mass=0 sink="{ufo_order:3}"]
+            ext_in -> A:0 [particle=H id=0 mass=0]
+            C:1 -> ext_out [particle=H id=1 mass=0]
+            A -> B [particle=H id=2 mass=2]
+            B -> C [particle=H id=3]
+            C -> D [particle=H id=4 lmb_id=0]
+            D -> A [particle=H id=5 mass=3]
+            B -> E [particle=H id=6 lmb_id=1]
+            D -> E [particle=H id=7]
+            beam_a -> E [particle=H id=8 mass=0]
+            beam_b -> E [particle=H id=9 mass=0]
         }, &crate::utils::load_generic_model("sm"))
         .unwrap();
         fn check<T: FloatLike>(graph: &Graph) {
@@ -3472,10 +3485,8 @@ mod tests {
     #[test]
     fn retained_lu_candidate_requires_directed_native_agreement() {
         use super::EsurfaceRay;
-        use crate::{
-            integrands::process::sampling::maps::SamplingEvaluationError,
-            momentum::{Rotatable, Rotation, RotationMethod},
-        };
+        use crate::integrands::process::sampling::maps::SamplingEvaluationError;
+        use crate::momentum::{Rotatable, Rotation, RotationMethod};
         fn check<T: FloatLike>() {
             let one = F::<T>::default().one();
             let f = |n| one.from_usize(n);
@@ -3618,16 +3629,16 @@ mod tests {
         // A ttH cut with back-to-back tops and a Higgs at rest has the analytic root
         // sqrt(((Q-mH)/2)^2-mt^2)/|p|. The Higgs momentum vanishes by cancellation of
         // two nonzero basis momenta, not because its graph signature is constant.
-        let graph: Graph = crate::finalized_runtime_dot!(digraph massive_energy_at_rest {
+        let graph: Graph = dot!(digraph massive_energy_at_rest {
  graph [projector=1]
             ext [style=invis]
             node [num=1]
             edge [num=1 mass=0]
-            ext -> a:0 [id=0 sink="{ufo_order:0}"]
-            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            a -> b [id=2 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:1}"]
-            a -> b [id=3 source="{ufo_order:3}" sink="{ufo_order:2}"]
-            b:1 -> ext [id=4 source="{ufo_order:3}"]
+            ext -> a:0 [particle=H id=0]
+            a -> b [particle=H id=1 lmb_id=0]
+            a -> b [particle=H id=2 lmb_id=1]
+            a -> b [particle=H id=3]
+            b:1 -> ext [particle=H id=4]
         }, &crate::utils::load_generic_model("sm"))
         .unwrap();
         let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
@@ -4077,7 +4088,7 @@ mod tests {
         let one = point[0].one();
         let zero = one.zero();
         let model = crate::utils::load_generic_model("sm");
-        let graph: Graph = crate::graph::Graph::import_dot(
+        let graph: Graph = crate::graph::Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/GL638.dot"),
             &model,
         )
@@ -4324,7 +4335,7 @@ mod tests {
         let zero = one.zero();
         let f = |value| one.from_i64(value);
         let model = crate::utils::load_generic_model("sm");
-        let graph: Graph = crate::graph::Graph::import_dot(
+        let graph: Graph = crate::graph::Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/GL638.dot"),
             &model,
         )
@@ -4454,16 +4465,16 @@ mod tests {
     #[test]
     fn implicit_sampling_map_uses_graph_esurface_root_and_roundtrips() {
         test_initialise().unwrap();
-        let graph: Graph = crate::finalized_runtime_dot!(digraph implicit_sampling_esurface {
+        let graph: Graph = dot!(digraph implicit_sampling_esurface {
  graph [projector=1]
             ext [style=invis]
             node [num=1]
             edge [num=1 mass=0]
-            ext -> a:0 [id=0 sink="{ufo_order:0}"]
-            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            a -> b [id=2 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:1}"]
-            a -> b [id=3 source="{ufo_order:3}" sink="{ufo_order:2}"]
-            b:1 -> ext [id=4 source="{ufo_order:3}"]
+            ext -> a:0 [particle=H id=0]
+            a -> b [particle=H id=1 lmb_id=0]
+            a -> b [particle=H id=2 lmb_id=1]
+            a -> b [particle=H id=3]
+            b:1 -> ext [particle=H id=4]
         }, &crate::utils::load_generic_model("sm"))
         .unwrap();
         let lmb = graph.loop_momentum_basis.clone();
@@ -4618,7 +4629,7 @@ mod tests {
         );
         let mut boundary_count = 0;
         for path in &paths {
-            let graph = Graph::import_dot(&fs::read_to_string(path).unwrap(), &model)
+            let graph = Graph::from_dot(&fs::read_to_string(path).unwrap(), &model)
                 .unwrap()
                 .remove(0);
             for candidate in &graph.finalized_topology_threshold_candidates {
@@ -4634,7 +4645,8 @@ mod tests {
                     &graph.underlying,
                     &FinalizedCut { left, cut, right },
                     Some(&graph.initial_state_cut),
-                );
+                )
+                .unwrap();
                 surface.oriented_boundary(&graph).unwrap_or_else(|error| {
                     panic!("{}: {error}", path.display());
                 });
@@ -4651,7 +4663,7 @@ mod tests {
     fn surface_boundary_excludes_both_halves_of_sewn_initial_edges() {
         test_initialise().unwrap();
         let model = utils::load_generic_model("sm");
-        let graph: Graph = Graph::import_dot(
+        let graph: Graph = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL562.dot"),
             &model,
         )
@@ -4694,7 +4706,7 @@ mod tests {
     #[test]
     fn surface_boundary_rejects_independent_component_orientations() {
         test_initialise().unwrap();
-        let graph: Graph = crate::finalized_runtime_dot!(digraph disconnected_boundary {
+        let graph: Graph = crate::dot!(digraph disconnected_boundary {
             graph [projector=1]
             incoming_a [style=invis]
             outgoing_a [style=invis]
@@ -4727,7 +4739,7 @@ mod tests {
     fn projected_gl280_threshold_uses_its_own_signed_boundary() {
         test_initialise().unwrap();
         let model = utils::load_generic_model("sm");
-        let graph: Graph = Graph::import_dot(
+        let graph: Graph = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL280.dot"),
             &model,
         )
@@ -5006,7 +5018,7 @@ mod tests {
     fn projected_gl358_threshold_distinguishes_open_pinched_and_closed_fibres() {
         test_initialise().unwrap();
         let model = utils::load_generic_model("sm");
-        let graph: Graph = Graph::import_dot(
+        let graph: Graph = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL358.dot"),
             &model,
         )
@@ -5338,6 +5350,21 @@ mod tests {
     }
 
     #[test]
+    fn shift_rewrite_without_dependent_edge_preserves_explicit_zero() {
+        let mut surface = Esurface {
+            energies: vec![],
+            external_shift: vec![(EdgeIndex::from(0), 0)],
+            vertex_set: VertexSet::dummy(),
+        };
+        surface.canonicalize_shift(&ShiftRewrite {
+            dependent_momentum: EdgeIndex::from(1),
+            dependent_momentum_expr: vec![],
+        });
+        // A canonical edge map would discard this accepted vector entry.
+        assert_eq!(surface.external_shift, vec![(EdgeIndex::from(0), 0)]);
+    }
+
+    #[test]
     fn test_esurface() {
         let dummy_graph = dummy_hedge_graph(5);
 
@@ -5485,10 +5512,9 @@ mod tests {
                 Flow::Source,
             );
 
-            let double_triangle: HedgeGraph<(), (), ()> =
-                hedge_graph_builder.build::<NodeStorageVec<()>>();
-            let node_0 = double_triangle.iter_crown(nodes[0]).into();
-            let node_3 = double_triangle.iter_crown(nodes[3]).into();
+            let double_triangle: HedgeGraph<(), (), ()> = hedge_graph_builder.build();
+            let node_0 = double_triangle.combine_to_single_hedgenode(&[nodes[0]]);
+            let node_3 = double_triangle.combine_to_single_hedgenode(&[nodes[3]]);
 
             let cuts = double_triangle.all_cuts(node_0, node_3);
 
@@ -5499,7 +5525,7 @@ mod tests {
                     left: node_l,
                     right: node_r,
                 })
-                .map(|cut| Esurface::new_from_cut_left(&double_triangle, &cut, None))
+                .map(|cut| Esurface::new_from_cut_left(&double_triangle, &cut, None).unwrap())
                 .collect_vec();
 
             let expected_esurfaces = vec![
@@ -5571,11 +5597,10 @@ mod tests {
                 Flow::Sink,
             );
 
-            let box_graph: HedgeGraph<(), (), ()> =
-                hedge_graph_builder.build::<NodeStorageVec<()>>();
+            let box_graph: HedgeGraph<(), (), ()> = hedge_graph_builder.build();
 
-            let node_0 = box_graph.iter_crown(nodes[0]).into();
-            let node_2 = box_graph.iter_crown(nodes[2]).into();
+            let node_0 = box_graph.combine_to_single_hedgenode(&[nodes[0]]);
+            let node_2 = box_graph.combine_to_single_hedgenode(&[nodes[2]]);
 
             let cuts = box_graph.all_cuts(node_0, node_2);
             assert_eq!(cuts.len(), 4);
@@ -5587,7 +5612,7 @@ mod tests {
                     left: node_l,
                     right: node_r,
                 })
-                .map(|cut| Esurface::new_from_cut_left(&box_graph, &cut, None))
+                .map(|cut| Esurface::new_from_cut_left(&box_graph, &cut, None).unwrap())
                 .collect_vec();
 
             let expected_esurfaces = vec![

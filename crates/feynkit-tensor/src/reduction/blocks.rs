@@ -170,7 +170,7 @@ impl TensorReducer {
                             .add_arg(representation)
                             .finish();
                         probe_index += 1;
-                        if !self.external_vectors.contains(&candidate) {
+                        if !self.is_external(&candidate) {
                             break candidate;
                         }
                     }
@@ -180,19 +180,11 @@ impl TensorReducer {
                 scalar: Atom::one(),
                 integrated: probes.clone(),
                 outside: slots
-                    .iter()
-                    .map(|slot| {
-                        let AtomView::Fun(function) = slot.as_view() else {
-                            unreachable!()
-                        };
-                        let index = function.iter().last().unwrap().to_owned();
-                        Outside::Index {
-                            slot: slot.clone(),
-                            index,
-                        }
-                    })
+                    .into_iter()
+                    .map(|slot| Outside::Index { slot })
                     .collect(),
             };
+            ensure_uniform_minkowski_representation(&monomial)?;
             let projected = if let Some(external) = external {
                 self.reduce_external_monomial(monomial, external)?
             } else if rank % 2 == 0 {
@@ -229,13 +221,7 @@ impl TensorReducer {
                             } else {
                                 args[1]
                             };
-                            let AtomView::Fun(slot) = fresh[*position].as_view() else {
-                                unreachable!()
-                            };
-                            indexed_vector(
-                                &other.to_owned(),
-                                &slot.iter().last().unwrap().to_owned(),
-                            )
+                            vector_with_representation(&other.to_owned(), &fresh[*position])
                         }
                         _ => return,
                     };
@@ -287,7 +273,7 @@ impl TensorReducer {
             .all(|slot| slot.rep().rep != LibraryRep::from(Minkowski {}));
         Ok(TensorReduction {
             terms,
-            zero: source.with_produced_expression(Atom::Zero)?,
+            source: source.clone(),
             max_rank,
             fully_contracted,
         })

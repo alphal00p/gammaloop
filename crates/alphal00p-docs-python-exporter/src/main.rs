@@ -12,7 +12,7 @@ use std::path::PathBuf;
     feature = "linnet"
 ))]
 use pyo3::types::{PyAnyMethods as _, PyDictMethods as _, PyModuleMethods as _};
-#[cfg(feature = "linnet")]
+#[cfg(any(feature = "feynkit", feature = "linnet"))]
 use pyo3::types::{PyStringMethods as _, PyTypeMethods as _};
 #[cfg(any(
     feature = "feynkit",
@@ -117,14 +117,27 @@ fn validate_runtime_stub_surface(
         public_module_names(&module)
     })?;
     let stub = stub_names(module);
-    #[cfg(feature = "linnet")]
-    let stub = if module_name == "symbolica.community.graph" {
-        // Macro-generated classes need the same name normalization as the shipped stub.
+    #[cfg(any(feature = "linnet", feature = "feynkit"))]
+    let rendered = match module_name {
+        #[cfg(feature = "linnet")]
+        "symbolica.community.graph" => Some(linnet_py::canonical_stub(module)?),
+        #[cfg(feature = "feynkit")]
+        "symbolica.community.hepkit" => Some(feynkit_py::stub_source(module)),
+        _ => None,
+    };
+    #[cfg(any(feature = "linnet", feature = "feynkit"))]
+    let stub = if let Some(source) = rendered {
+        // Validate the shipped names, including macro-generated declarations
+        // and FeynKit's explicit reexports of shared graph classes.
         pyo3::Python::attach(|py| -> pyo3::PyResult<BTreeSet<String>> {
-            let source = linnet_py::canonical_stub(module)
-                .map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))?;
             let ast = py.import("ast")?;
-            let mut names = BTreeSet::new();
+            let mut names = if module_name == "symbolica.community.hepkit" {
+                // Keep the existing inventory check for local declarations.
+                // Only explicit reexports need to be read from rendered imports.
+                stub.clone()
+            } else {
+                BTreeSet::new()
+            };
             for node in ast
                 .call_method1("parse", (source,))?
                 .getattr("body")?
@@ -132,15 +145,35 @@ fn validate_runtime_stub_surface(
             {
                 let node = node?;
                 let kind = node.get_type().name()?;
-                if matches!(kind.to_str()?, "ClassDef" | "FunctionDef") {
+                if module_name == "symbolica.community.graph"
+                    && matches!(kind.to_str()?, "ClassDef" | "FunctionDef")
+                {
                     let name: String = node.getattr("name")?.extract()?;
                     if !name.starts_with('_') {
                         names.insert(name);
                     }
-                } else if kind.to_str()? == "AnnAssign" {
+                } else if module_name == "symbolica.community.graph"
+                    && kind.to_str()? == "AnnAssign"
+                {
                     let name: String = node.getattr("target")?.getattr("id")?.extract()?;
                     if !name.starts_with('_') {
                         names.insert(name);
+                    }
+                } else if module_name == "symbolica.community.hepkit"
+                    && kind.to_str()? == "ImportFrom"
+                    && node
+                        .getattr("module")?
+                        .extract::<Option<String>>()?
+                        .as_deref()
+                        == Some("symbolica.community.graph")
+                {
+                    for alias in node.getattr("names")?.try_iter()? {
+                        let alias = alias?;
+                        let name: String = alias.getattr("name")?.extract()?;
+                        let asname: Option<String> = alias.getattr("asname")?.extract()?;
+                        if !name.starts_with('_') && asname.as_deref() == Some(name.as_str()) {
+                            names.insert(name);
+                        }
                     }
                 }
             }
@@ -168,7 +201,7 @@ fn render(
         #[cfg(feature = "spenso")]
         "spynso3" => Ok(spynso3::SpensoModule::stub_source(module)),
         #[cfg(feature = "feynkit")]
-        "feynkit-community" => Ok(feynkit_py::FeynkitModule::stub_source(module)),
+        "feynkit-community" => Ok(feynkit_py::stub_source(module)),
         #[cfg(feature = "linnet")]
         "linnet-graph" => Ok(linnet_py::canonical_stub(module)?),
         _ => Ok(module.to_string()),

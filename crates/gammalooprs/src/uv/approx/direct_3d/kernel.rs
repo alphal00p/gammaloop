@@ -21,7 +21,7 @@ use crate::{
     numerator::symbolica_ext::NumeratorAtomExt,
     utils::{GS, W_},
     uv::{
-        ApproximationType, UltravioletGraph,
+        ApproximationType, PrivateIndexOwner, UltravioletGraph,
         approx::{ForestNodeLike, OrientationProjection, UVCtx},
         uv_graph::UVE,
     },
@@ -353,13 +353,19 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
         .map(|active| active.intersection(current.subgraph()));
     let reduced = current.reduced_subgraph(given);
     let numerator = ctx.graph.numerator(&reduced, given.subgraph())?.state.expr;
-    let mut numerator = numerator.simplify_algebra(&AlgebraSettings {
+    let numerator = numerator.simplify_algebra(&AlgebraSettings {
         color: Some(ColorSimplifySettings::default()),
         // Match numerator and cograph preparation: color prerequisites only.
         // Keep momentum and Dirac factors opaque until Taylor/residue mapping.
         contract: AlgebraContraction::None,
         ..Default::default()
     })?;
+    // The color dummies allocated above are private to this Taylor factor.
+    let mut numerator = PrivateIndexOwner::Numerator {
+        reduced: &reduced,
+        without: given.subgraph(),
+    }
+    .own(&numerator)?;
     let lmb_id = lmb
         .loop_edges
         .first()

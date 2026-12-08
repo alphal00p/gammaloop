@@ -217,21 +217,34 @@ def prepare_vector(payload, mass, gluon_mass_squared="0"):
     p = vector["symbols"]["p"]
     loop_symbols = {name: vector["symbols"][name] for name in (l, k, "p")}
     l, k = (loop_symbols[name] for name in (l, k))
-    for pole, (edge, momentum, mass_squared) in zip(
+    canonical_propagators = []
+    for pole, (edge, momentum, canonical_text, mass_squared, undirected) in zip(
         source["propagators"],
         [
-            (2, l, "1"),
-            (3, k - l, gluon_mass_squared),
-            (4, k, "1"),
-            (5, k, "1"),
-            (6, k - p, gluon_mass_squared),
+            (2, l, "k0", "1", False),
+            (3, k - l, "-1*k0+k1", gluon_mass_squared, True),
+            (4, k, "k1", "1", False),
+            (5, k, "k1", "1", False),
+            (6, k - p, "-1*p+k1", gluon_mass_squared, True),
         ],
         strict=True,
     ):
         assert pole["edge"] == edge and pole["mass_squared"] == mass_squared
-        assert sp.Poly(
-            polynomial(pole["momentum"], loop_symbols) - momentum, l, k, p
+        pole_momentum = polynomial(pole["momentum"], loop_symbols)
+        matches_signed = sp.Poly(pole_momentum - momentum, l, k, p).is_zero
+        matches_reversed = undirected and sp.Poly(
+            pole_momentum + momentum, l, k, p
         ).is_zero
+        assert matches_signed or matches_reversed
+        # Undirected gluon propagators depend only on q^2 - m^2 (verified by
+        # prepare() above); normalize an oppositely oriented gluon edge to the
+        # canonical chart so backend inputs and historical SHA-256 digests
+        # remain invariant under arbitrary undirected edge orientation.
+        chosen = canonical_text if matches_reversed else pole["momentum"]
+        canonical_propagators.append(
+            f"({chosen.replace('^', '**')})**2-({pole['mass_squared']})"
+        )
+    vector["propagators"] = canonical_propagators
     dots = vector["dots"]
     kk = dots[(str(k), str(k))]
     kl = dots[tuple(sorted((str(k), str(l))))]

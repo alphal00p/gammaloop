@@ -255,6 +255,12 @@ performance limitation, not an algebraic equivalence assumption.
 Contraction, rule application and polynomial materialization are separate
 operations. `TensorExpression.expand()` explicitly materializes arithmetic
 sums and products while preserving the checked external tensor interface.
+When distributing a sum or positive integer power separates conflicting internal
+contractions with temporary dummies (`idenso::temp_k`), `SymbolicTensor::expanded`
+compacts any surviving temporary dummy back to its original label or the earliest
+non-colliding temporary slot in `temp`-erased factor-skeleton order before
+normalizing the sum, so cross-terms from independent product orders combine and
+cancel without invoking graph canonicalization.
 User normalization callbacks must preserve free indices. Metadata-authoritative
 fast paths trust this contract in release builds and check it with debug
 assertions; intrinsic normalization skips this observation. Diagnostics name
@@ -531,6 +537,15 @@ domain scheduler. Their settings are independent: structural permissions and
 connection filters belong to contraction, while identity families, conventions
 and algebraic output forms belong to algebra reduction. An enabled identity
 authorizes its required contractions without enabling unrelated identities.
+`AlgebraContraction` selects additional structural work: `Fully` (the default),
+`Dots`, `Minimal`, a `Selected` representation list, or `None`. Enabled identities
+still authorize their own prerequisites. `Minimal` and `ContractSettings.expand = false`
+retain independent sum alternatives while allowing existing-branch substitutions;
+they do not suppress distribution required by an enabled identity. Exact generated
+coefficients are collected by default, independently of expanding unrelated input sums.
+Both settings types have an optional `max_passes`; `None` is unlimited. Completion
+is relative to the requested policy.
+
 Each family retains its internal kernel:
 
 - `IndexTooling` parses enough structure to canonicalize tensor indices, list dangling slots,
@@ -551,6 +566,8 @@ Each family retains its internal kernel:
 - the epsilon kernel owns epsilon contractions and reductions;
 - `Cookable` replaces selected functions or representation-index payloads with compact symbols,
   either as readable flattened names or reversible Symbolica `UserData::Atom` encodings.
+  Repeated representation-index payloads share one cooked symbol within an expression,
+  preserving their identity across tensor ports and leaving unselected spectators alone.
 
 Collection gives parser-lowered power arms independent internal labels in both
 monomial and factored modes before tape coalescence. Public boundary labels still
@@ -592,7 +609,8 @@ Regression tests vary index-registration order, label order, contraction mode
 and spectators, and check completion, exact disabled-trace results,
 factorization and retained logical interfaces.
 
-Color and Dirac completion share the exact polynomial collector in tensor
+Color and Dirac completion share `CollectedOutput` in
+`crates/idenso/src/tensor/collection/collected.rs`, reached through tensor
 collection. With coefficient collection enabled, completed color rows register
 their terminal results after output contraction. The single-product path finishes
 its row through this same owner before reattaching scalar spectators. Factored
@@ -797,6 +815,16 @@ scope rules. Public `ReductionStatus` distinguishes `Complete`, `Deferred` and
 when its inputs change; an exhausted frontier is retained exactly. Neither
 state is certified complete merely because its algebraic output is valid.
 
+A producer may certify a terminal polynomial region without enumerating every
+leaf. That proof retains surviving ports and pending dot notation; arbitrary
+collector predicates still inspect unknown leaves. Composing new connections or
+crossing a callback boundary invalidates unsupported facts. Exact syntax
+observations are shared across regional updates, and changed representations
+conservatively identify identity families that must run again. A certified color
+fixed point survives another intrinsic or notation-only rewrite only when the
+retained head counts prove that it introduces no color work. Each settled-region cache
+limits retained entries to 64 MiB; that bounds memoization, not reduction or frontier work.
+
 Epsilon simplification uses the same selected collector. It exposes epsilon
 bodies and their incident metric/vector factors. Unrelated factors and
 callback-sensitive templates remain opaque.
@@ -841,12 +869,20 @@ abstract index, and dual orientation. Products contract matching dual slots; add
 expose compatible external structure. `chain`, `trace`, `dot`, metrics, and bracket-like syntax
 are parser-owned shorthands rather than arbitrary opaque functions.
 
-Index canonicalization temporarily gives composite dimensions such as `Nc^2-1`
-reversible symbols so the tensor parser can recognize their slots. Each symbol
-stores its defining expression inside an `idenso::representation_dimension`
-wrapper in Symbolica user data. Canonicalization restores only those dimension
-payloads afterward; separately cooked spectator functions remain cooked. This
-preserves formal dimensions without expanding the graph numerator.
+Spenso parses composite dimensions such as `Nc^2-1` natively: `Dimension::Expr`
+holds a `CompositeDimension`, which interns a sum, product or exact integer
+power of real rational numbers and plain symbols. Its conversion and its serde
+and bincode decoding enforce that form, so a bare number or symbol is always a
+concrete or symbolic dimension. Inference, canonicalization, antisymmetric pruning and color
+simplification therefore recognize these slots without encoding them, and
+canonicalization relabels their contractions while preserving the formal
+dimension and the factorized graph numerator. Within a composite dimension,
+functions, tagged or user-data symbols, normalization callbacks and non-integer
+powers are rejected; a bare symbol is a symbolic dimension whatever its tags,
+which preserves encoded atomic dimension symbols.
+Explicit reversible dimension cooking remains available to callers that need
+portable atomic dimension symbols; dimension mapping keeps a native source
+dimension native.
 
 `UndoShorthands` selects Spenso `ShorthandParsing::Expand` modes, parses a symbolic network, and
 executes it to reconstruct explicit tensor products with fresh parse-local dummies. The
@@ -855,24 +891,34 @@ simplify contraction boundaries selectively. These two modes are intentionally d
 expansion exposes topology but can grow expressions, while opaque inference preserves compact
 syntax and validates its declared boundary.
 
-Compact inner products may retain explicit spectator ports. The shared slot
+Metric inner products may retain explicit spectator ports. The shared slot
 matcher identifies the contracted implicit axis in each operand; both ordered
-and partial inference retain the other ports. Gamma chain assembly exposes only
+and partial inference retain the other ports. Scalar `dot` syntax instead
+requires two compatible compact rank-one operands with no spectator ports. Gamma chain assembly exposes only
 inner products containing a selected gamma or chain endpoint, through Spenso's
 existing shorthand materializer. Scalar dot coefficients and unrelated sectors
 remain opaque.
 
 Index wrapping is an ownership operation. `list_dangling` discovers external slots through the
-shared parser's structure-only construction; `wrap_indices(scope, dummies_only=True)` scopes non-external explicit indices; its default scopes all explicit indices while leaving unresolved
-open-port markers intact. Independently created expressions should be wrapped before multiplication when
-same-spelled dummy names must not contract.
+shared parser's structure-only construction; `wrap_indices(scope, dummies_only=True)` eagerly scopes non-external explicit indices, while `claim_private_indices(scope)` records deferred ownership of non-external indices (including closed names retained only in index history) without rewriting the expression until a product brings an owned slot key into collision with another factor; `wrap_indices`'s default scopes all explicit indices while leaving unresolved
+open-port markers intact. Deferred private ownership propagates through scalar algebra, index/symbol remapping and additive sums, so non-colliding summands combine and cancel while multi-stage products still wrap colliding private contractions under their original producer scopes. The tensor operands of `spenso::dot` write an
+explicit contraction: index history counts it, and wrapping, deferred collision scoping, renaming and scalar multiplication
+scope or rename it like any other pair, while Scalar metadata keeps its index-shaped data.
+Wrapping that would change no index, interface or history entry returns the tensor with its
+established regional and raw-port proofs shared rather than projected again.
 Unbound chain endpoints do not yet have named indices, so `list_dangling`
 rejects them. Scalar metadata stays opaque to that check.
 
 Index canonicalization reconstructs the admitted operation graph without
 executing tensor algebra. Closed scalar inverse powers keep their own dummy
 scope while their interior indices are canonicalized. These preparation and
-conjugation operations remain orthogonal to the reduction planner.
+conjugation operations remain orthogonal to the reduction planner. Admitted
+index labels remain literal even when their spelling resembles a wildcard.
+Canonicalization uses literal replacements; adjoint construction reserves the
+parser-materialized channels and shares one collision-free dummy allocator.
+Colour reduction applies antisymmetry to literal structure-constant slots and
+uses Spenso's intrinsic metric rule for closed colour metrics. An open metric
+can still serve as a prerequisite when it connects to another colour identity.
 Dual-index wrappers remain in the canonical graph. The base index links both
 occurrences, while `dind(...)` retains the variance of each occurrence. Erasing
 variance and restoring it by function name can turn oppositely oriented metrics
@@ -947,8 +993,12 @@ pairs survive cloning and archive round trips even when the payload is `0` or
 serialized. These are trusted GammaLoop state files: decode trusts the stored
 metadata without observing the payload again, consistently with Symbolica's Atom
 decoder, which is not safe for untrusted bytes. A fixed eight-byte magic
-(`d9 49 44 45 4e 53 4f 00`) precedes version `1`. Legacy or unknown formats are
-rejected before their bytes can become an Atom allocation length. Explicit indexed
+(`d9 49 44 45 4e 53 4f 00`) precedes the format version. Version 2 added the
+retained regional interfaces and raw leaf ports. Version 3, the current format,
+keeps that layout and adds native composite slot dimensions (`Dimension::Expr`),
+producer-scoped private indices, and factored branch occurrence histories. Legacy or unknown formats, including
+versions 1 and 2, are rejected before their bytes can become an Atom allocation
+length. Explicit indexed
 slots were introduced in GammaLoop full-state version 21. Other runtime fields
 can require later state versions;
 #link("architecture-current.typ#persistence-compatibility-contract")[GammaLoop's persistence contract]

@@ -798,11 +798,23 @@ impl From<usize> for AbstractIndex {
 /// aliases a written index.
 #[cfg(feature = "symbolica")]
 fn dummy_symbol(counter: usize) -> Symbol {
+    use std::cell::RefCell;
+    thread_local! {
+        static DUMMY_SYMBOL_CACHE: RefCell<ahash::AHashMap<usize, Symbol>> =
+            RefCell::new(ahash::AHashMap::new());
+    }
+    if let Some(symbol) = DUMMY_SYMBOL_CACHE.with(|cache| cache.borrow().get(&counter).copied()) {
+        return symbol;
+    }
     let name = format!("d_{counter}");
-    iter::once(name.clone())
+    let symbol = iter::once(name.clone())
         .chain((1..).map(|k| format!("{name}_{k}")))
         .find_map(|spelling| try_symbol!(spelling.as_str(), tag = DUMMY_INDEX_TAG).ok())
-        .expect("an unbounded sequence of spellings contains an undefined one")
+        .expect("an unbounded sequence of spellings contains an undefined one");
+    DUMMY_SYMBOL_CACHE.with(|cache| {
+        cache.borrow_mut().insert(counter, symbol);
+    });
+    symbol
 }
 
 #[cfg(feature = "symbolica")]
@@ -973,6 +985,48 @@ pub enum AbstractIndexError {
 }
 
 #[cfg(feature = "symbolica")]
+impl AbstractIndex {
+    /// Recognize named index syntax without formatting a rejected payload.
+    ///
+    /// ```
+    /// use spenso::network::tags::SPENSO_TAG;
+    /// use spenso::structure::abstract_index::AbstractIndex;
+    /// use symbolica::{function, symbol};
+    ///
+    /// let tag = symbol!("named_source_index", tags = [SPENSO_TAG.index.clone()]);
+    /// let named = function!(tag, 3);
+    /// assert_eq!(
+    ///     AbstractIndex::from_named_source(named.as_view()),
+    ///     Some(AbstractIndex::Named(tag.into(), 3, 0)),
+    /// );
+    /// ```
+    #[must_use]
+    pub fn from_named_source(view: AtomView<'_>) -> Option<Self> {
+        let AtomView::Fun(function) = view else {
+            return None;
+        };
+        let head = function.get_symbol();
+        if !head.has_tag(&SPENSO_TAG.index)
+            || head == Self::scope_symbol()
+            || head == AIND_SYMBOLS.openind
+        {
+            return None;
+        }
+        let mut args = function.iter();
+        let owner = usize::try_from(args.next()?).ok()?;
+        let local = args
+            .next()
+            .map(usize::try_from)
+            .transpose()
+            .ok()?
+            .unwrap_or(0);
+        args.next()
+            .is_none()
+            .then_some(Self::Named(head.into(), owner, local))
+    }
+}
+
+#[cfg(feature = "symbolica")]
 impl TryFrom<AtomView<'_>> for AbstractIndex {
     type Error = AbstractIndexError;
 
@@ -1038,22 +1092,8 @@ impl TryFrom<AtomView<'_>> for AbstractIndex {
                 })
             }
             AtomView::Fun(function) if function.get_symbol().has_tag(&SPENSO_TAG.index) => {
-                let args = function.iter().collect::<Vec<_>>();
-                let (owner, local) = match args.as_slice() {
-                    [owner] => (*owner, 0),
-                    [owner, local] => (
-                        *owner,
-                        usize::try_from(*local)
-                            .map_err(|_| AbstractIndexError::NotIndex(view.to_string()))?,
-                    ),
-                    _ => return Err(AbstractIndexError::NotIndex(view.to_string())),
-                };
-                Ok(AbstractIndex::Named(
-                    function.get_symbol().into(),
-                    usize::try_from(owner)
-                        .map_err(|_| AbstractIndexError::NotIndex(view.to_string()))?,
-                    local,
-                ))
+                Self::from_named_source(view)
+                    .ok_or_else(|| AbstractIndexError::NotIndex(view.to_string()))
             }
             _ => Err(AbstractIndexError::NotIndex(view.to_string())),
         }

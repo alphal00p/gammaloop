@@ -3,6 +3,7 @@ use self::inference::{InterfaceInference, LeafInference, TensorInferenceError, T
 use self::raw_leaves::RawLeafInterfaces;
 use self::regions::AdmittedInterfaces;
 use crate::NetworkToolingError;
+use ahash::AHashMap;
 use delegate::delegate;
 use eyre::eyre;
 use linnet::half_edge::subgraph::subset::SubSet;
@@ -30,7 +31,7 @@ use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, LibrarySlot, Representation};
 use spenso::structure::slot::{
-    AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotError, SlotMatch, SlotMatcher,
+    AbsInd, DummyAind, IsAbstractSlot, ParseableAind, Slot, SlotError, SlotMatch, SlotMatcher,
 };
 use spenso::structure::{
     ApplyPendingIndexPermutation, CanonicalLayout, Canonicalized, HasName, HasStructure,
@@ -47,7 +48,7 @@ use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Sym
 use symbolica::function;
 use symbolica_utils::{AtomPrintExt, IntoArgs, IntoSymbol};
 
-mod canonicalize;
+pub(crate) mod canonicalize;
 mod collection;
 pub(crate) mod planning;
 #[cfg(test)]
@@ -310,6 +311,91 @@ pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractIndex>, E = A
     pub(crate) work: simplification::ReductionCache,
 }
 
+/// Deferred producer ownership for private dummy indices. Non-colliding
+/// private contractions remain unscoped across sums and single-factor
+/// transformations, and receive their producer scope only when a product
+/// brings two factors with the same explicit slot key together.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PrivateIndexOwners {
+    pub(crate) default_owner: Option<Symbol>,
+    pub(crate) slots: AHashMap<Slot<LibraryRep, AbstractIndex>, Symbol>,
+}
+
+impl PrivateIndexOwners {
+    pub(crate) fn owner_of(&self, base_key: Slot<LibraryRep, AbstractIndex>) -> Option<Symbol> {
+        self.slots.get(&base_key).copied().or(self.default_owner)
+    }
+
+    pub(crate) fn try_map_slots<E>(
+        &self,
+        mut map: impl FnMut(
+            Slot<LibraryRep, AbstractIndex>,
+        ) -> Result<Slot<LibraryRep, AbstractIndex>, E>,
+    ) -> Result<Self, E> {
+        let mut slots = AHashMap::with_capacity(self.slots.len());
+        for (&slot, &owner) in &self.slots {
+            let mapped = map(slot)?;
+            slots.insert(mapped.rep().base().slot(mapped.aind()), owner);
+        }
+        Ok(Self {
+            default_owner: self.default_owner,
+            slots,
+        })
+    }
+
+    pub(crate) fn try_map_symbols<E>(
+        &self,
+        renaming: &HashMap<Symbol, Symbol>,
+        mut map_slot: impl FnMut(
+            Slot<LibraryRep, AbstractIndex>,
+        ) -> Result<Slot<LibraryRep, AbstractIndex>, E>,
+    ) -> Result<Self, E> {
+        let map_sym = |sym: Symbol| renaming.get(&sym).copied().unwrap_or(sym);
+        let mut slots = AHashMap::with_capacity(self.slots.len());
+        for (&slot, &owner) in &self.slots {
+            let mapped = map_slot(slot)?;
+            slots.insert(mapped.rep().base().slot(mapped.aind()), map_sym(owner));
+        }
+        Ok(Self {
+            default_owner: self.default_owner.map(map_sym),
+            slots,
+        })
+    }
+
+    pub(crate) fn after_wrapping(
+        &self,
+        scope: Symbol,
+        dummies_only: bool,
+        wrap_all: bool,
+        select: &impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
+    ) -> Option<Arc<Self>> {
+        if !dummies_only && wrap_all {
+            return None;
+        }
+        let mut slots = AHashMap::new();
+        for (&slot_key, &owner) in &self.slots {
+            if !select(slot_key) {
+                slots.insert(slot_key, owner);
+            } else if owner != scope {
+                slots.insert(
+                    slot_key.rep().base().slot(slot_key.aind().scoped(scope)),
+                    owner,
+                );
+            }
+        }
+        let default_owner = match self.default_owner {
+            Some(owner) if wrap_all && owner == scope => None,
+            other => other,
+        };
+        (default_owner.is_some() || !slots.is_empty()).then(|| {
+            Arc::new(Self {
+                default_owner,
+                slots,
+            })
+        })
+    }
+}
+
 /// Admitted indices, regional interfaces, and the contracts for rewriting this payload.
 /// This opaque type supplies parser admission context.
 #[derive(Clone, Default)]
@@ -322,6 +408,7 @@ pub struct TensorProofs {
     /// transformations; changed expressions cannot reuse another key's facts.
     pub(crate) admitted_interfaces: OnceLock<Arc<AdmittedInterfaces>>,
     pub(super) leaf_interfaces: RawLeafInterfaces,
+    pub(crate) private_owners: Option<Arc<PrivateIndexOwners>>,
 }
 
 impl std::fmt::Debug for TensorProofs {

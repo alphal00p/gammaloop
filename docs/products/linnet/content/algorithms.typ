@@ -132,6 +132,77 @@ paths.
   adding post-enumeration filters.
 ])
 
+== Canonicalization and isomorphism
+
+Linnet provides native half-edge graph canonicalization, isomorphism witnesses, and automorphism
+group computation in `linnet::half_edge::canon` (Rust) and on `symbolica.community.graph.Graph`
+(Python). Equivalence compares topology, edge orientation, and element keys derived from node,
+edge, and half-edge payloads; names and drawing metadata are preserved by `canonize()` without
+affecting equivalence.
+
+- `canonize(*, node_key=None, edge_key=None, half_edge_key=None)` returns
+  `(canonical_graph, vertex_map, automorphism_order, vertex_orbits)`.
+- `canonical_form(*, node_key=None, edge_key=None, half_edge_key=None)` returns a hashable
+  4-tuple `(words, node_keys, edge_keys, half_edge_keys)` for deduplicating graphs in sets or
+  dictionaries without materializing a reordered graph.
+- `is_isomorphic(other, ...)` tests equivalence, while `isomorphism_to(other, ...)` returns an
+  `Isomorphism` carrying `nodes`, `edges`, and `half_edges` index maps (or `None`).
+- `automorphism_generators(...)` returns a generating set of `Automorphism` objects (`nodes` and
+  `half_edges` permutations) whose generated group has order `canonize(...)[2]`.
+- `canonize_edges(*, edge_key=None, half_edge_key=None)` canonically orders edges in place while
+  keeping vertex indices fixed.
+
+```python
+from symbolica.community import graph as g
+
+canonical, vertex_map, sym_order, orbits = graph_a.canonize(edge_key=lambda d: d)
+assert graph_a.canonical_form() == graph_b.canonical_form()
+
+iso = graph_a.isomorphism_to(graph_b)
+if iso is not None:
+    node_images = iso.nodes
+    edge_images = iso.edges
+    half_edge_images = iso.half_edges
+
+generators = graph_a.automorphism_generators()
+```
+
+== Staged diagram generation
+
+`linnet::half_edge::generate` (exposed in Python through `symbolica.community.graph`) generates
+canonical half-edge graphs in stages: topological skeletons, field-dressed graphs, and final
+canonical diagrams with exact symmetry factors.
+
+Compile vertex rules once with `Theory`, build a reusable `Plan` with `theory.query(...)`, and
+either count without materializing graphs (`plan.count()`) or stream `Diagram` objects with
+`plan.diagrams()`:
+
+```python
+from symbolica import S
+from symbolica.community import graph as g
+
+gluon = g.EdgeSignature(S("g"))
+quark = g.EdgeSignature(S("q"), direction=False)
+
+theory = g.Theory([[gluon] * 3, [quark.flip(), quark, gluon], [gluon] * 4])
+plan = theory.query(
+    g.Legs([(1, gluon), (2, gluon)]),
+    loops=range(3),
+    structure=g.Structure(bridges=g.Bridges.one_pi(), self_loops=False),
+    classes=g.Classes.auto(),
+)
+
+counts = plan.count()
+for diagram in plan.diagrams(g.Run()):
+    sym = diagram.symmetry_factor()
+    key = diagram.canonical_form()
+    graph = diagram.graph()
+```
+
+Pruning callbacks receive borrowed generation views (`SkeletonView`, `DressingView`,
+`GenerationDiagramView`) that expire immediately after the callback returns. In `linnet-py`,
+callbacks always run on the Python thread driving iteration, including under `Run(parallel=True)`.
+
 == Mutation boundaries
 
 Insertion extends a graph with the same declarative node and edge specs accepted by the builder.

@@ -278,7 +278,7 @@ fn rqft_alignment_normalizes_positive_uv_scale_logs() {
 #[test]
 fn scalar_pole_part() {
     test_initialise().unwrap();
-    let sunrise: Vec<Graph> = Graph::import_dot(
+    let sunrise: Vec<Graph> = Graph::from_dot(
         stringify!(digraph sunrise {
             edge [particle=scalar_1]
             A -> B [id=0]
@@ -378,10 +378,10 @@ fn finite_part_quark_lo() {
     )
     .unwrap();
     model.simplify(&mut restriction).unwrap();
-    let g: Vec<Graph> = Graph::import_dot(
+    let g: Vec<Graph> = Graph::from_dot(
         r#"digraph d1 {
           overall_factor= "+1"
-          projector = "spenso::g(spenso::cof(3,hedge(2)),spenso::dind(spenso::cof(3,hedge(1))))/4/3*(Q(0,spenso::mink(4,1))*spenso::gamma(spenso::bis(4,hedge(1)),spenso::bis(4,hedge(2)),spenso::mink(4,1)))"
+          projector = "spenso::g(spenso::cof(3,hedge(2,1)),spenso::dind(spenso::cof(3,hedge(1,1))))/4/3*(Q(0,spenso::mink(4,1))*spenso::gamma(spenso::bis(4,hedge(1,1)),spenso::bis(4,hedge(2,1)),spenso::mink(4,1)))"
 
           in1 [style=invis];
           in1 -> v1:1
@@ -495,10 +495,10 @@ fn finite_part_quark_lo() {
 fn finite_part_ghost_2loop() {
     test_initialise().unwrap();
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::import_dot(
+    let g: Vec<Graph> = Graph::from_dot(
         r#"digraph d1 {//0
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -515,7 +515,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d2 {//1
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
       in1 [style=invis];
       in1 -> v1:0
@@ -533,7 +533,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d3 {//2
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
       in1 [style=invis];
       in1 -> v1:0
@@ -551,7 +551,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d4 {//3
       overall_factor= "-1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -568,7 +568,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d5 {//4
       overall_factor= "+1/2"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -585,7 +585,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d6 {//5
       overall_factor= "-1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -602,11 +602,11 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL00{//6
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2 particle="c"];
         0:4	-> 1:5	 [id=3 particle="c"];
         0:6	-> 3:7	 [id=4 particle="g"];
@@ -615,78 +615,78 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL01{//7
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2  particle="t"];
         0:4	-> 1:5	 [id=3 particle="t"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 2:11	 [id=6 particle="ghG"];
     }
 
     digraph GL02{//8
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         0:2	-> 1:3	 [id=2 dir=none particle="g"];
-        0:4	-> 1:5	 [id=3 dir=none particle="ghG"];
-        3:6	-> 0:7	 [id=4 dir=none particle="ghG"];
-        1:8	-> 2:9	 [id=5 dir=none particle="ghG"];
+        0:4	-> 1:5	 [id=3 particle="ghG"];
+        3:6	-> 0:7	 [id=4 particle="ghG"];
+        1:8	-> 2:9	 [id=5 particle="ghG"];
         2:10-> 3:11	 [id=6 dir=none particle="g"];
     }
 
     digraph GL03{//9
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none particle="ghG"];
-        0:4	-> 1:5	 [id=3 dir=none particle="ghG"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
+        0:4	-> 1:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 2:11	 [id=6 particle="ghG"];
     }
 
     digraph GL04{//10
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none  particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none particle="ghG"];
-        0:4	-> 2:5	 [id=3 dir=none particle="ghG"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
+        0:4	-> 2:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 1:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 1:11	 [id=6 particle="ghG"];
     }
 
 
     digraph GL05{//11
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 2:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 2:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        1:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        0:2	-> 1:3	 [id=2 dir=none particle="ghG"];
-        2:4	-> 0:5	 [id=3 dir=none particle="ghG"];
+        1:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        0:2	-> 1:3	 [id=2 particle="ghG"];
+        2:4	-> 0:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 3:9	 [id=5 dir=none particle="g"];
         2:10	-> 3:11	 [id=6 dir=none particle="g"];
     }
 
     digraph GL06{//12
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
           exte0	 [style=invis];
-        exte0	-> 1:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 1:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        0:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none  particle="ghG"];
+        0:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
         0:4	-> 3:5	 [id=3 dir=none  particle="g"];
         1:6	-> 2:7	 [id=4 dir=none  particle="g"];
         3:8	-> 2:9	 [id=5 particle="u"];
@@ -694,28 +694,28 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL07{//13
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 1:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 1:0	 [id=0 particle="ghG" pin="x:@-left"];
            exte1	 [style=invis];
-        0:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none   particle="ghG"];
+        0:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
         0:4	-> 3:5	 [id=3 dir=none    particle="g"];
         1:6	-> 2:7	 [id=4 dir=none    particle="g"];
         2:8	-> 3:9	 [id=5 dir=none   particle="g"];
         2:10	-> 3:11	 [id=6 dir=none  particle="g"];
     }
     digraph GL10{//14
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2  particle="b"];
         0:4	-> 1:5	 [id=3  particle="b"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none   particle="ghG"];
+        3:10	-> 2:11	 [id=6 particle="ghG"];
     }"#,
         &model,
     )
@@ -891,10 +891,10 @@ fn finit_part_ghlo() {
     test_initialise().unwrap();
 
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::import_dot(
+    let g: Vec<Graph> = Graph::from_dot(
         r#"digraph d1 {
 
-        projector = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        projector = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
           in1 [style=invis];
           in1 -> v1:0
@@ -973,7 +973,7 @@ fn finite_part_ghost_3loop_developed() {
     test_initialise().unwrap();
 
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::import_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
+    let g: Vec<Graph> = Graph::from_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
     assert_eq!(amp.graphs.len(), 78);
@@ -1073,27 +1073,7 @@ fn finite_part_ghost_3loop_developed() {
     let a = amp.graphs[3]
         .renormalization_part(&model, &settings)
         .unwrap();
-    // d4: SM-UFO counterpart of RQFT `ghost_nnlo_4` (RQFT d5).
-    // H = p1.p1*gs^6*ca^3
-    // F0/H = rat(9/32*ep^-2 + 33/64*ep^-1)
-    //        + cl2*sqrt3*rat(-3/4*ep^-1)
-    // F7/H = rat(-27/64*ep^-2 - 45/128*ep^-1)
-    //        + cl2*sqrt3*rat(3/4*ep^-1)
-    // F1..F6, F8..F13 = 0
-    // sum(Fi)/H = rat(-9/64*ep^-2 + 21/128*ep^-1)
-    // RQFT uses the ghost momentum at a ghost-gluon vertex, whereas the SM UFO
-    // now uses the antighost momentum. This still exchanges the mirror pair d4/d5:
-    // Hedge terminals {H2y}=F0 and {Fyy}{H2y}=F7, while the others are zero.
-    // Their historical common i*GC_10^4*GC_12 gave a relative -1.
-    // Correcting the three UUV1 vertices gives native GammaLoop / RQFT = +1.
-    insta::assert_snapshot!(
-       align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-9/64+21/128*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-2)"
-    );
-
-    let a = amp.graphs[4]
-        .renormalization_part(&model, &settings)
-        .unwrap();
-    // d5: SM-UFO counterpart of RQFT `ghost_nnlo_3` (RQFT d4).
+    // d4: RQFT `ghost_nnlo_3`.
     // H = p1.p1*gs^6*ca^3
     // F0/H = rat(9/128*ep^-3 + 15/256*ep^-2 + 99/512*ep^-1)
     //        + cl2*sqrt3*rat(-3/32*ep^-1)
@@ -1108,10 +1088,27 @@ fn finite_part_ghost_3loop_developed() {
     // F1..F4, F6, F8..F12 = 0
     // sum(Fi)/H = rat(9/128*ep^-3 - 39/256*ep^-2 + 27/128*ep^-1)
     // Hedge terminals {H2y}=F0, {GqO}{H2y}=F5, {Fyy}{H2y}=F7, and
-    // {Fyy}{GqO}{H2y}=F13. The mirror mapping and three corrected UUV1
-    // vertices give native GammaLoop / RQFT = +1.
+    // {Fyy}{GqO}{H2y}=F13. The FeynRules ghost vertex gives
+    // native GammaLoop / RQFT = +1.
     insta::assert_snapshot!(
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-39/256*ε+27/128*ε^2+9/128)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-3)"
+    );
+
+    let a = amp.graphs[4]
+        .renormalization_part(&model, &settings)
+        .unwrap();
+    // d5: RQFT `ghost_nnlo_4`.
+    // H = p1.p1*gs^6*ca^3
+    // F0/H = rat(9/32*ep^-2 + 33/64*ep^-1)
+    //        + cl2*sqrt3*rat(-3/4*ep^-1)
+    // F7/H = rat(-27/64*ep^-2 - 45/128*ep^-1)
+    //        + cl2*sqrt3*rat(3/4*ep^-1)
+    // F1..F6, F8..F13 = 0
+    // sum(Fi)/H = rat(-9/64*ep^-2 + 21/128*ep^-1)
+    // Hedge terminals {H2y}=F0 and {Fyy}{H2y}=F7. The other terms vanish.
+    // The FeynRules ghost vertex gives native GammaLoop / RQFT = +1.
+    insta::assert_snapshot!(
+       align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-9/64+21/128*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-2)"
     );
 
     let a = amp.graphs[5]
@@ -1231,7 +1228,7 @@ fn rqft_ghost_diagram_dot(diagram: usize) -> &'static str {
 fn rqft_single_ghost_diagram_import_matches_full_fixture() {
     test_initialise().unwrap();
     let model = load_generic_model("sm");
-    let full_graphs = Graph::import_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
+    let full_graphs = Graph::from_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
     assert_eq!(full_graphs.len(), 78);
     let dot_settings = DotExportSettings {
         include_autogenerated_fields: true,
@@ -1239,7 +1236,7 @@ fn rqft_single_ghost_diagram_import_matches_full_fixture() {
     };
     for (index, full) in full_graphs.iter().enumerate() {
         let diagram = index + 1;
-        let single = Graph::import_dot(rqft_ghost_diagram_dot(diagram), &model).unwrap();
+        let single = Graph::from_dot(rqft_ghost_diagram_dot(diagram), &model).unwrap();
         let [single] = single.as_slice() else {
             panic!("expected one graph for d{diagram}");
         };
@@ -1255,11 +1252,10 @@ fn rqft_single_ghost_diagram_import_matches_full_fixture() {
     }
 }
 
-// RQFT 6ac3a8a56b4e supplies an independent forest for each diagram. The
-// current-UFO replay changes only certified primitive conventions; the exact
-// polynomials below never come from GammaLoop's numerical or symbolic output.
-// Adjacent Fi comments retain the original RQFT convention; each literal uses
-// the independently replayed current-UFO forest sum.
+// RQFT 6ac3a8a56b4e supplies an independent forest for each diagram.
+// The FeynRules ghost vertex uses the momentum sum P(3,2) + P(3,3).
+// Each literal uses the corresponding independent forest sum, with the
+// color conventions documented beside the individual diagrams.
 macro_rules! rqft_ghost_reference {
     (@expression $reference:literal) => {
         parse!($reference)
@@ -1277,7 +1273,7 @@ macro_rules! rqft_ghost_reference {
         fn $name() {
             test_initialise().unwrap();
             let model = load_generic_model("sm");
-            let graphs = Graph::import_dot(rqft_ghost_diagram_dot($diagram), &model).unwrap();
+            let graphs = Graph::from_dot(rqft_ghost_diagram_dot($diagram), &model).unwrap();
             let mut amp = Amplitude::from_graph_list("bub", graphs).unwrap();
             assert_eq!(amp.graphs.len(), 1);
             assert_eq!(amp.graphs[0].graph.name, format!("d{}", $diagram));
@@ -1291,7 +1287,7 @@ macro_rules! rqft_ghost_reference {
             let difference = (aligned - expected).expand();
             assert!(
                 difference.is_zero(),
-                "d{} disagrees with its independent current-UFO forest sum: {}",
+                "d{} disagrees with its independent RQFT forest sum: {}",
                 $diagram,
                 difference.to_plain_string(),
             );
@@ -1410,17 +1406,14 @@ mod slow {
     fn finite_part_photon_3loop_no_ghost() {
         test_initialise().unwrap();
 
-        // RQFT's Feynman rules set the down-quark mass to zero; the reference
-        // below is therefore the massless-quark forest sum.
+        // The RQFT forest uses massless quarks. Restrict the model before
+        // building the numerator and propagators.
         let mut model = load_generic_model("sm");
-        let mut restriction = InputParamCard::from_str(
-            include_str!("../../../assets/models/json/sm/restrict_light_quarks_massless.json")
-                .to_owned(),
-            "json",
-        )
-        .unwrap();
-        model.simplify(&mut restriction).unwrap();
-        let g: Vec<Graph> = Graph::import_dot(
+        let mut parameters = model.default_param_card();
+        parameters.insert("MD".into(), Default::default());
+        model.simplify(&mut parameters).unwrap();
+        assert!(model.particle_is_massless(model.get_particle("d")));
+        let g: Vec<Graph> = Graph::from_dot(
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../tests/resources/graphs/uv_tests/rqft_a_3l_no_ghost.dot"
@@ -1592,7 +1585,7 @@ fn finite_part_ghost_3loop_quark_bubble() {
     test_initialise().unwrap();
 
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::import_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
+    let g: Vec<Graph> = Graph::from_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
     assert_eq!(amp.graphs.len(), 78);
@@ -1754,11 +1747,10 @@ rqft_ghost_reference!(
 //         + pi^2*rat(-1/512*ep^-1)
 // F3, F6..F8, F12..F14 = 0
 // sum(Fi)/H = rat(-1/64*ep^-3 + 1/384*ep^-2 - 17/1536*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d16,
     16,
-    "gs^6*ca^3*( - 1/64*ep^-3 + 7/384*ep^-2 - 9/512*ep^-1)"
+    "gs^6*ca^3*(-1/64*ep^-3 + 1/384*ep^-2 - 17/1536*ep^-1)"
 );
 
 // d17: RQFT `ghost_nnlo_16`.
@@ -1784,11 +1776,10 @@ rqft_ghost_reference!(
 //         + pi^2*rat(-1/512*ep^-1)
 // F3, F6..F8, F12..F14 = 0
 // sum(Fi)/H = rat(-1/64*ep^-3 + 7/384*ep^-2 - 9/512*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d17,
     17,
-    "gs^6*ca^3*( - 1/64*ep^-3 + 1/384*ep^-2 - 17/1536*ep^-1)"
+    "gs^6*ca^3*(-1/64*ep^-3 + 7/384*ep^-2 - 9/512*ep^-1)"
 );
 
 // d18: RQFT `ghost_nnlo_17`.
@@ -1861,11 +1852,10 @@ rqft_ghost_reference!(
 //         + pi^2*rat(-1/512*ep^-1)
 // F2..F4, F6..F7, F9..F10, F12..F16, F18 = 0
 // sum(Fi)/H = rat(-1/128*ep^-3 + 1/768*ep^-2 - 5/128*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d20,
     20,
-    "gs^6*ca^3*( - 1/128*ep^-3 + 1/768*ep^-2 - 1/128*ep^-1)"
+    "gs^6*ca^3*(-1/128*ep^-3 + 1/768*ep^-2 - 5/128*ep^-1)"
 );
 
 // d21: RQFT `ghost_nnlo_20`.
@@ -1910,11 +1900,10 @@ rqft_ghost_reference!(
 //         + pi^2*rat(-1/512*ep^-1)
 // F2..F4, F6..F7, F9..F10, F12..F16, F18 = 0
 // sum(Fi)/H = rat(-1/128*ep^-3 + 1/768*ep^-2 - 1/128*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d22,
     22,
-    "gs^6*ca^3*( - 1/128*ep^-3 + 1/768*ep^-2 - 5/128*ep^-1)"
+    "gs^6*ca^3*(-1/128*ep^-3 + 1/768*ep^-2 - 1/128*ep^-1)"
 );
 
 // d23: RQFT `ghost_nnlo_22`.
@@ -2113,11 +2102,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(1/192*ep^-1)
 // F4, F7 = 0
 // sum(Fi)/H = rat(1/48*ep^-3 - 1/48*ep^-2 - 1/48*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d30,
     30,
-    "gs^6*ca^2*nf*(1/48*ep^-3 - 1/96*ep^-2 - 5/192*ep^-1)"
+    "gs^6*ca^2*nf*(1/48*ep^-3 - 1/48*ep^-2 - 1/48*ep^-1)"
 );
 
 // d31: RQFT `ghost_nnlo_30`.
@@ -2139,11 +2127,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(-5/384*ep^-1)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-19/384*ep^-3 + 15/256*ep^-2 + 19/384*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d31,
     31,
-    "gs^6*ca^3*( - 19/384*ep^-3 + 23/768*ep^-2 + 65/768*ep^-1)"
+    "gs^6*ca^3*(-19/384*ep^-3 + 15/256*ep^-2 + 19/384*ep^-1)"
 );
 
 // d32: RQFT `ghost_nnlo_31`.
@@ -2163,11 +2150,10 @@ rqft_ghost_reference!(
 // F9/H = rat(-1/48*ep^-2)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-1/384*ep^-3 + 1/256*ep^-2 - 1/384*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d32,
     32,
-    "gs^6*ca^3*( - 1/384*ep^-3 + 5/768*ep^-2 - 1/256*ep^-1)"
+    "gs^6*ca^3*(-1/384*ep^-3 + 1/256*ep^-2 - 1/384*ep^-1)"
 );
 
 // d33: RQFT `ghost_nnlo_32`.
@@ -2212,11 +2198,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(1/64*ep^-1)
 // F4, F7 = 0
 // sum(Fi)/H = rat(1/16*ep^-3 - 5/48*ep^-2 - 1/24*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d34,
     34,
-    "gs^6*ca^2*nf*(1/12*ep^-3 - 5/48*ep^-2 - 1/192*ep^-1)"
+    "gs^6*ca^2*nf*(1/16*ep^-3 - 5/48*ep^-2 - 1/24*ep^-1)"
 );
 
 // d35: RQFT `ghost_nnlo_34`.
@@ -2238,11 +2223,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(-5/128*ep^-1)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-19/128*ep^-3 + 211/768*ep^-2 + 11/384*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d35,
     35,
-    "gs^6*ca^3*( - 79/384*ep^-3 + 81/256*ep^-2 - 31/768*ep^-1)"
+    "gs^6*ca^3*(-19/128*ep^-3 + 211/768*ep^-2 + 11/384*ep^-1)"
 );
 
 // d36: RQFT `ghost_nnlo_35`.
@@ -2262,11 +2246,10 @@ rqft_ghost_reference!(
 // F9/H = rat(-1/16*ep^-2)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-1/128*ep^-3 + 13/768*ep^-2 - 3/128*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d36,
     36,
-    "gs^6*ca^3*( - 1/384*ep^-3 + 13/768*ep^-2 - 11/768*ep^-1)"
+    "gs^6*ca^3*(-1/128*ep^-3 + 13/768*ep^-2 - 3/128*ep^-1)"
 );
 
 // d37: RQFT `ghost_nnlo_36`.
@@ -2311,11 +2294,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(1/192*ep^-1)
 // F4, F7 = 0
 // sum(Fi)/H = rat(1/48*ep^-3 - 1/96*ep^-2 - 5/192*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d38,
     38,
-    "gs^6*ca^2*nf*(1/48*ep^-3 - 1/48*ep^-2 - 1/48*ep^-1)"
+    "gs^6*ca^2*nf*(1/48*ep^-3 - 1/96*ep^-2 - 5/192*ep^-1)"
 );
 
 // d39: RQFT `ghost_nnlo_38`.
@@ -2337,11 +2319,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(-5/384*ep^-1)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-19/384*ep^-3 + 23/768*ep^-2 + 65/768*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d39,
     39,
-    "gs^6*ca^3*( - 19/384*ep^-3 + 15/256*ep^-2 + 19/384*ep^-1)"
+    "gs^6*ca^3*(-19/384*ep^-3 + 23/768*ep^-2 + 65/768*ep^-1)"
 );
 
 // d40: RQFT `ghost_nnlo_39`.
@@ -2361,11 +2342,10 @@ rqft_ghost_reference!(
 // F9/H = rat(-1/48*ep^-2)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-1/384*ep^-3 + 5/768*ep^-2 - 1/256*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d40,
     40,
-    "gs^6*ca^3*( - 1/384*ep^-3 + 1/256*ep^-2 - 1/384*ep^-1)"
+    "gs^6*ca^3*(-1/384*ep^-3 + 5/768*ep^-2 - 1/256*ep^-1)"
 );
 
 // d41: RQFT `ghost_nnlo_40`.
@@ -2412,11 +2392,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(1/64*ep^-1)
 // F4, F7 = 0
 // sum(Fi)/H = rat(1/12*ep^-3 - 5/48*ep^-2 - 1/192*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d42,
     42,
-    "gs^6*ca^2*nf*(1/16*ep^-3 - 5/48*ep^-2 - 1/24*ep^-1)"
+    "gs^6*ca^2*nf*(1/12*ep^-3 - 5/48*ep^-2 - 1/192*ep^-1)"
 );
 
 // d43: RQFT `ghost_nnlo_42`.
@@ -2438,11 +2417,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(-5/128*ep^-1)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-79/384*ep^-3 + 81/256*ep^-2 - 31/768*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d43,
     43,
-    "gs^6*ca^3*( - 19/128*ep^-3 + 211/768*ep^-2 + 11/384*ep^-1)"
+    "gs^6*ca^3*(-79/384*ep^-3 + 81/256*ep^-2 - 31/768*ep^-1)"
 );
 
 // d44: RQFT `ghost_nnlo_43`.
@@ -2462,11 +2440,10 @@ rqft_ghost_reference!(
 // F9/H = rat(-1/16*ep^-2)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-1/384*ep^-3 + 13/768*ep^-2 - 11/768*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d44,
     44,
-    "gs^6*ca^3*( - 1/128*ep^-3 + 13/768*ep^-2 - 3/128*ep^-1)"
+    "gs^6*ca^3*(-1/384*ep^-3 + 13/768*ep^-2 - 11/768*ep^-1)"
 );
 
 // d45: RQFT `ghost_nnlo_44`.

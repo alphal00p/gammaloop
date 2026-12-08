@@ -1,40 +1,33 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Neg,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Neg;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use color_eyre::Result;
 use eyre::{ensure, eyre};
 use idenso::tensor::SymbolicTensor;
 use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
 use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, Indeterminate, Symbol, SymbolAttribute, SymbolBuilder},
-    domains::{atom::AtomField, rational::Rational},
-    id::Replacement,
-    poly::series::{Series, SeriesDepth},
-    symbol,
+use symbolica::atom::{
+    Atom, AtomCore, AtomView, Indeterminate, Symbol, SymbolAttribute, SymbolBuilder,
 };
+use symbolica::domains::atom::AtomField;
+use symbolica::domains::rational::Rational;
+use symbolica::id::Replacement;
+use symbolica::poly::series::{Series, SeriesDepth};
+use symbolica::symbol;
 
-use crate::{
-    cff::{
-        expression::{OrientationID, energy_map_replacements_gs},
-        surface::LinearEnergyExpr,
-    },
-    debug_tags,
-    graph::Graph,
-    integrands::process::param_builder::{FnMapEntry, NumeratorDefinition},
-    numerator::symbolica_ext::NumeratorAtomExt,
-    utils::{GS, external_energy_atom_from_index, ose_atom_from_index},
-    uv::{
-        Integrands,
-        approx::{OrientationProjection, local_3d::OrientationIntegrands},
-    },
-};
+use crate::cff::expression::{OrientationID, energy_map_replacements_gs};
+use crate::cff::surface::LinearEnergyExpr;
+use crate::debug_tags;
+use crate::graph::Graph;
+use crate::integrands::process::param_builder::{FnMapEntry, NumeratorDefinition};
+use crate::numerator::symbolica_ext::NumeratorAtomExt;
+use crate::utils::{GS, external_energy_atom_from_index, ose_atom_from_index};
+use crate::uv::Integrands;
+use crate::uv::approx::OrientationProjection;
+use crate::uv::approx::local_3d::OrientationIntegrands;
 
 use super::coefficients::ScalarCoefficients;
 
@@ -392,11 +385,8 @@ impl DirectResidueBranches {
     }
 
     pub(crate) fn zip_mul_unmapped(&self, other: &Integrands) -> Result<Self> {
-        Self::from_keyed(
-            self.iter_keys()
-                .map(|(key, integrands)| Ok((key.clone(), integrands.zip_mul(other)?)))
-                .collect::<Result<Vec<_>>>()?,
-        )
+        let products = Integrands::zip_mul_rows(self.0.iter().map(|(_, row)| row), other)?;
+        Self::from_keyed(self.0.iter().map(|(key, _)| key.clone()).zip(products))
     }
 
     pub(crate) fn map(&self, mut map: impl FnMut(&Atom) -> Atom) -> Self {
@@ -531,8 +521,42 @@ impl DirectResidueBranches {
         if factor.is_scalar() && matches!(factor.expression().as_view(), AtomView::Num(_)) {
             return Ok(self.map(|atom| atom * factor.expression()));
         }
-        let (rhs, parameters, rows) =
+        let (mut rhs, parameters, rows) =
             self.prepare_numerator(orientation, graph, factor, scope.0)?;
+        let mut existing_defs: BTreeMap<Atom, Arc<NumeratorDefinition>> = BTreeMap::new();
+        for (_, integrands) in self.iter_keys() {
+            for existing in integrands.numerators() {
+                existing_defs
+                    .entry(existing.lhs.clone())
+                    .or_insert_with(|| Arc::clone(existing));
+            }
+        }
+        let mut updated_existing: BTreeMap<Atom, Arc<NumeratorDefinition>> = BTreeMap::new();
+        if !existing_defs.is_empty() {
+            let existing_list = existing_defs.values().cloned().collect::<Vec<_>>();
+            let existing_refs = existing_list.iter().map(|def| &def.rhs).collect::<Vec<_>>();
+            let (resolved_left, mut resolved_right) =
+                SymbolicTensor::resolve_private_collisions_between(&existing_refs, &[&rhs])?;
+            for (def, resolved) in existing_list.iter().zip(resolved_left) {
+                if let Cow::Owned(new_rhs) = resolved {
+                    updated_existing.insert(
+                        def.lhs.clone(),
+                        Arc::new(FnMapEntry {
+                            rhs: new_rhs,
+                            ..def.as_ref().clone()
+                        }),
+                    );
+                }
+            }
+            let new_rhs = match resolved_right.pop() {
+                Some(Cow::Owned(updated_rhs)) => Some(updated_rhs),
+                _ => None,
+            };
+            drop(resolved_right);
+            if let Some(updated_rhs) = new_rhs {
+                rhs = updated_rhs;
+            }
+        }
         let lhs = symbol!("gammalooprs::uv::numerator_family")
             .call_args(std::iter::once(scope.1.clone()).chain(parameters.iter().cloned()));
         let entry = Arc::new(FnMapEntry {
@@ -569,7 +593,12 @@ impl DirectResidueBranches {
                             integrands
                                 .numerators()
                                 .iter()
-                                .cloned()
+                                .map(|def| {
+                                    updated_existing
+                                        .get(&def.lhs)
+                                        .cloned()
+                                        .unwrap_or_else(|| Arc::clone(def))
+                                })
                                 .chain([Arc::clone(&entry)]),
                         )?,
                     ))
@@ -1240,20 +1269,18 @@ impl Neg for DirectResidueBranches {
 mod tests {
     use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
     use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
-    use symbolica::{domains::rational::Rational, function, id::Replacement};
+    use symbolica::domains::rational::Rational;
+    use symbolica::function;
+    use symbolica::id::Replacement;
     use typed_index_collections::TiVec;
 
-    use crate::{
-        cff::{
-            CutCFFIndex,
-            expression::{OrientationData, OrientationExpression},
-        },
-        finalized_runtime_dot,
-        graph::Graph,
-        initialisation::test_initialise,
-        settings::global::OrientationPattern,
-        utils::GS,
-    };
+    use crate::cff::CutCFFIndex;
+    use crate::cff::expression::{OrientationData, OrientationExpression};
+    use crate::dot;
+    use crate::graph::Graph;
+    use crate::initialisation::test_initialise;
+    use crate::settings::global::OrientationPattern;
+    use crate::utils::GS;
 
     use super::*;
     use crate::numerator::AppliedFeynmanRule;
@@ -2183,13 +2210,13 @@ mod tests {
     #[test]
     fn prepared_numerator_keeps_full_affine_rows_and_independent_sampling_nodes() -> Result<()> {
         test_initialise()?;
-        let graph: Graph = finalized_runtime_dot!(
+        let graph: Graph = dot!(
             digraph G {
                 projector=1;
                 edge [particle="scalar_1" num=1];
                 node [num=1];
-                a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"];
-                a -> b [id=1 source="{ufo_order:1}" sink="{ufo_order:1}"];
+                a -> b [id=0 lmb_id=0];
+                a -> b [id=1];
             },
             "scalars"
         )?;
@@ -2340,15 +2367,15 @@ mod tests {
     #[test]
     fn prepared_numerator_reuses_vector_loop_and_external_mapping_rules() -> Result<()> {
         test_initialise()?;
-        let graph: Graph = finalized_runtime_dot!(digraph G {
+        let graph: Graph = dot!(digraph G {
             projector=1;
             edge [num=1 mass=0]
             node [num=1]
             ext [style=invis]
-            ext -> a:0 [id=0 sink="{ufo_order:0}"]
-            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            a -> b [id=2 source="{ufo_order:2}" sink="{ufo_order:1}"]
-            b:1 -> ext [id=3 source="{ufo_order:2}"]
+            ext -> a:0 [particle=H id=0]
+            a -> b [particle=H id=1 lmb_id=0]
+            a -> b [particle=H id=2]
+            b:1 -> ext [particle=H id=3]
         })?;
         let production = vec![OrientationExpression {
             data: OrientationData::new(EdgeVec::from_iter([
@@ -2428,13 +2455,13 @@ mod tests {
     #[test]
     fn one_source_residue_map_is_a_homomorphism_for_all_factorized_factors() -> Result<()> {
         test_initialise()?;
-        let graph: Graph = finalized_runtime_dot!(
+        let graph: Graph = dot!(
             digraph G {
                 projector=1;
                 edge [particle="scalar_1" num=1];
                 node [num=1];
-                a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"];
-                a -> b [id=1 source="{ufo_order:1}" sink="{ufo_order:1}"];
+                a -> b [id=0 lmb_id=0];
+                a -> b [id=1];
             },
             "scalars"
         )?;
@@ -2588,7 +2615,7 @@ mod tests {
         )))?;
         // The historical graph records model vertices rather than finalized
         // numerator/port metadata. Import it through that source's owner.
-        let graph = Graph::import_dot(
+        let graph = Graph::from_dot(
             fixture["graph"].as_str().unwrap(),
             &crate::utils::load_generic_model("sm"),
         )?

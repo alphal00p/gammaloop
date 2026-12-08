@@ -10,13 +10,14 @@ use color_eyre::{
     eyre::{ensure, eyre},
 };
 use feynkit_generator::{
-    FeynmanDiagramRulesExt, GenerationFilter, GenerationOptions, NumeratorGrouping, Process,
+    Bridges, FeynmanDiagramRulesExt, Loops, Naming, NumeratorOptions, Orders, Process, Request,
+    Run, TopologyRules,
 };
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::{
     DiagramEndpoint, DiagramHalfEdge, ExternalState, FeynmanDiagram, IntegralFamily, symbols,
 };
-use feynkit_kinematics::Kinematics;
+use feynkit_kinematics::{Kinematics, symbols as kinematics_symbols};
 use feynkit_model::Model;
 use idenso::color::{CS, ColorCasimirSettings, ColorSimplifier, ColorSimplifySettings};
 use idenso::dirac::GammaSimplifySettings;
@@ -154,7 +155,7 @@ impl D09VacuumFrame {
                         .map(|index| index.to_owned())
                         .collect::<Vec<_>>();
                     **output = GS.indexed_momentum(point, &indices);
-                } else if ![EdgeIndex(2), EdgeIndex(4)].contains(&edge) {
+                } else if ![EdgeIndex(2), EdgeIndex(5)].contains(&edge) {
                     unexpected = true;
                 }
             }
@@ -706,35 +707,91 @@ impl QcdMassReference {
     }
 
     pub(in crate::uv) fn sources(&self, loops: usize) -> Result<Vec<FeynmanDiagram>> {
-        let options = GenerationOptions::default()
-            .threads(1)
-            .max_vertices(2 * loops)
-            .with_loop_count(loops, loops)?
-            .allow_self_loops(true)
-            .numerator_grouping(NumeratorGrouping::None)
-            .with_graph_filter(GenerationFilter::LoopOneParticleIrreducible)
-            .with_graph_filter(GenerationFilter::CouplingOrders(BTreeMap::from([
-                ("QCD".to_owned(), (2 * loops, Some(2 * loops))),
-                ("QED".to_owned(), (0, Some(0))),
-            ])));
-        let result = Process::new(["t"], ["t"]).generate_diagrams(self.model.clone(), &options)?;
+        let request = Request::amplitude(Process::new(["t"], ["t"]), Loops::total(loops..=loops))
+            .with_topology(
+                TopologyRules::new()
+                    .with_bridges(Bridges::OnePIInLoops)
+                    .with_max_vertices(2 * loops)
+                    .with_self_loops(true),
+            )
+            .with_orders(Orders::new().exact("QCD", 2 * loops).exact("QED", 0));
+        let run = Run::default().threads(1);
+        let result = request
+            .generate(std::sync::Arc::new(self.model.clone()), &run)?
+            .build(
+                &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+                &run,
+            )?;
         result.validate_groups()?;
-        ensure!(result.report.completed);
-        ensure!(result.diagrams.len() == if loops == 1 { 1 } else { 12 });
-        for (index, diagram) in result.diagrams.iter().enumerate() {
+        ensure!(result.report().completed);
+        ensure!(result.diagrams().len() == if loops == 1 { 1 } else { 12 });
+        for (index, diagram) in result.diagrams().iter().enumerate() {
             diagram.validate()?;
             ensure!(diagram.loop_momentum_basis().loop_edges.len() == loops);
             let groups = result
-                .groups
+                .groups()
                 .iter()
                 .filter(|group| group.master == index)
                 .collect::<Vec<_>>();
             ensure!(groups.len() == 1 && groups[0].members.len() == 1);
             let member = &groups[0].members[0];
-            ensure!(member.source_id == diagram.id() && member.ratio.is_one());
+            ensure!(member.diagram == index && member.ratio.is_one());
             ensure!(member.overall_factor == *diagram.overall_factor());
         }
-        Ok(result.diagrams)
+        let mut diagrams = result.diagrams().to_vec();
+        if loops == 2 {
+            // Preserve the documented two-loop mass-reference labels (D00..D11)
+            // independently of staged generation's canonical enumeration order.
+            let mut labeled = Vec::with_capacity(diagrams.len());
+            for diagram in diagrams {
+                let mut internal_pdgs = Vec::new();
+                let mut parallel_pairs: BTreeMap<(usize, usize), Vec<i64>> = BTreeMap::new();
+                for (_, endpoints, edge) in diagram.edges() {
+                    if edge.external.is_some() || edge.is_dummy {
+                        continue;
+                    }
+                    let pdg = self.model.particle_by_id(edge.particle)?.pdg_code.abs();
+                    internal_pdgs.push(pdg);
+                    if let (Some(u), Some(v)) = (endpoints.source, endpoints.target) {
+                        let pair = (u.0.min(v.0), u.0.max(v.0));
+                        parallel_pairs.entry(pair).or_default().push(pdg);
+                    }
+                }
+                internal_pdgs.sort_unstable();
+                let has_parallel = |mut want: Vec<i64>| {
+                    want.sort_unstable();
+                    parallel_pairs.values().any(|pdgs| {
+                        let mut sorted = pdgs.clone();
+                        sorted.sort_unstable();
+                        sorted == want
+                    })
+                };
+                let label = match internal_pdgs.as_slice() {
+                    [6, 21, 21, 9000005, 9000005] => "D00",
+                    [6, 21, 21, 21, 21] => "D01",
+                    [6, 6, 21, 21, 21] => "D02",
+                    [6, 21, 21, 21] => "D03",
+                    [1, 1, 6, 21, 21] => "D04",
+                    [2, 2, 6, 21, 21] => "D05",
+                    [3, 3, 6, 21, 21] => "D06",
+                    [4, 4, 6, 21, 21] => "D07",
+                    [5, 5, 6, 21, 21] => "D08",
+                    [6, 6, 6, 21, 21] if has_parallel(vec![6, 21]) => "D09",
+                    [6, 6, 6, 21, 21] if has_parallel(vec![6, 6]) => "D10",
+                    [6, 6, 6, 21, 21] => "D11",
+                    other => {
+                        return Err(eyre!(
+                            "unexpected two-loop QCD top self-energy internal species: {other:?}"
+                        ));
+                    }
+                };
+                let diagram = diagram.with_name(label);
+                labeled.push((label, diagram));
+            }
+            labeled.sort_by_key(|(label, _)| *label);
+            diagrams = labeled.into_iter().map(|(_, diagram)| diagram).collect();
+        }
+        Ok(diagrams)
     }
 
     pub(in crate::uv) fn mass_projector(
@@ -823,15 +880,15 @@ impl QcdMassReference {
             incoming.ok_or_else(|| eyre!("incoming t missing"))?;
         let (_, outgoing_spin, outgoing_index) =
             outgoing.ok_or_else(|| eyre!("outgoing t missing"))?;
-        let p_native = symbols::momentum().call(incoming_edge.0);
+        let p_native = kinematics_symbols::momentum().call(incoming_edge.0);
         let indices =
             spenso::network::parsing::ParseState::<crate::numerator::aind::Aind>::default();
-        let source_numerator = cooking.uncook(diagram.numerator().expression().as_view());
+        let source_numerator = cooking.uncook(diagram.numerator()?.expression().as_view());
         indices.reserve_indices(source_numerator.as_view());
         let lorentz = Minkowski {}
             .new_rep(dimension)
             .to_symbolic([Atom::from(indices.fresh_index())]);
-        let p_vector = function!(symbols::momentum(), incoming_edge.0, &lorentz);
+        let p_vector = function!(kinematics_symbols::momentum(), incoming_edge.0, &lorentz);
         let color_closure = spenso::g!(
             function!(CS.fundamental_rep, &nc, outgoing_index),
             spenso::dind!(function!(CS.fundamental_rep, &nc, incoming_index))
@@ -874,7 +931,7 @@ impl QcdMassReference {
             let width = model.parameter_by_id(particle.width)?;
             ensure!(width.name == "ZERO" || width.expression.as_ref().is_some_and(Atom::is_zero));
             let mass_squared = particle.symbolic_mass(model).pow(2);
-            let momentum = basis.route_expression(&symbols::momentum().call(edge.0));
+            let momentum = basis.route_expression(&kinematics_symbols::momentum().call(edge.0));
             let expected =
                 family.kinematics().scalar_product(&momentum, &momentum)? - &mass_squared;
             ensure!(
@@ -904,14 +961,15 @@ impl QcdMassReference {
                     eyre!("the massless self-loop needs its native independent coordinate")
                 })?;
             let loop_momentum = &family.loop_momenta()[position];
-            let routed = basis.route_expression(&symbols::momentum().call(edge.0));
+            let routed = basis.route_expression(&kinematics_symbols::momentum().call(edge.0));
             ensure!(
                 (&routed - loop_momentum).is_zero() || (&routed + loop_momentum).is_zero(),
                 "the self-loop must be an unshifted native loop coordinate"
             );
             for (other, _, _) in &internal_edges {
                 if other != edge {
-                    let momentum = basis.route_expression(&symbols::momentum().call(other.0));
+                    let momentum =
+                        basis.route_expression(&kinematics_symbols::momentum().call(other.0));
                     ensure!(
                         !momentum.contains(loop_momentum.as_view()),
                         "the proposed scaleless self-loop is coupled to another propagator"
@@ -973,7 +1031,7 @@ impl QcdMassReference {
     ) -> Result<MassProjection> {
         let model = &self.model;
         let loops = diagram.loop_momentum_basis().loop_edges.len();
-        let name = diagram.name();
+        let name = diagram.name().expect("named native diagram");
         let d = Atom::var(symbol!("native_mass_reference::d"));
         let nc = Atom::var(CS.nc);
         let cf = Atom::var(symbol!("native_mass_reference::CF"));
@@ -1001,7 +1059,7 @@ impl QcdMassReference {
         let external_ordering = symbol!("feynkit_generator_factor::ExternalFermionOrderingSign");
         let (mass_projector, p_native) = self.mass_projector(diagram, &d)?;
         let dimensional = diagram
-            .numerator()
+            .numerator()?
             .map_representation_dimensions(|rep, current| {
                 if rep == (Minkowski {}).into() {
                     d.clone()
@@ -1109,7 +1167,11 @@ impl QcdMassReference {
                 ensure!((trace(&source_kinetic)? - Atom::one()).together().is_zero());
                 let shifted = source.try_add(&source_kinetic)?;
                 let difference = shifted.try_sub(&source)?;
-                ensure!(difference.same_value(&source_kinetic));
+                ensure!(
+                    difference.expression() == source_kinetic.expression()
+                        && difference.structure().canonical().external_structure()
+                            == source_kinetic.structure().canonical().external_structure()
+                );
                 ensure!((trace(&difference)? - Atom::one()).together().is_zero());
                 vector.into()
             }
@@ -1162,7 +1224,7 @@ impl QcdMassReference {
         let routed_edges = diagram
             .edges()
             .map(|(edge, _, _)| {
-                let native = symbols::momentum().call(edge.0);
+                let native = kinematics_symbols::momentum().call(edge.0);
                 (edge.0, native.clone(), basis.route_expression(&native))
             })
             .collect::<Vec<_>>();
@@ -1179,7 +1241,7 @@ impl QcdMassReference {
         }
         let phi = edge_kin.apply(&trace).collect_compact_factors();
         ensure!(
-            !phi.contains_symbol(symbols::momentum()),
+            !phi.contains_symbol(kinematics_symbols::momentum()),
             "edge scalar products were not completely routed"
         );
         ensure!(
@@ -1188,12 +1250,12 @@ impl QcdMassReference {
         );
 
         let expanded_phi = model.expand_couplings(&phi);
+        let diagram_numerator = diagram.numerator()?;
         let coupling_definitions = model
             .couplings()
             .iter()
             .filter(|coupling| {
-                diagram
-                    .numerator()
+                diagram_numerator
                     .expression()
                     .contains_symbol(symbol!(&format!("UFO::{}", coupling.name)))
             })
@@ -1258,9 +1320,9 @@ impl QcdMassReference {
         .replace_multiple(&coordinate_rules)
         .collect_compact_factors();
         for head in [
-            symbols::momentum(),
-            symbols::loop_momentum(),
-            symbols::external_momentum(),
+            kinematics_symbols::momentum(),
+            kinematics_symbols::loop_momentum(),
+            kinematics_symbols::external_momentum(),
             spenso::network::tags::SPENSO_TAG.dot,
             spenso::network::library::symbolic::ETS.metric,
             idenso::dirac::AGS.gamma,
@@ -1552,7 +1614,7 @@ fn native_qcd_mass_projections_certify_all_one_and_two_loop_sources() -> Result<
         .with_mode(CookMode::ReversibleEncoding)
         .with_representation_payloads(true, true);
     for (diagram, _) in &sources {
-        let source = diagram.numerator().clone().try_into_indexed()?;
+        let source = diagram.numerator()?.clone().try_into_indexed()?;
         let (projector, _) = reference.mass_projector(diagram, &Atom::var(crate::utils::GS.dim))?;
         let projector = projector.map_representation_dimensions(|_, d| d.replace(CS.nc).with(3))?;
         let projector = projector
@@ -1847,7 +1909,7 @@ fn native_d09_vector_projection_exports_original_scalar_coordinates() -> Result<
     let diagrams = reference.sources(2)?;
     let diagram = diagrams
         .iter()
-        .find(|diagram| diagram.name() == "D09")
+        .find(|diagram| diagram.name() == Some("D09"))
         .ok_or_else(|| eyre!("native rainbow D09 is missing"))?;
     let vector = reference.project_quark_trace(diagram, NativeQuarkTrace::Vector)?;
     vector.certify_rainbow(NativeQuarkTrace::Vector)?;
@@ -1928,25 +1990,43 @@ fn native_d09_vector_projection_exports_original_scalar_coordinates() -> Result<
     );
 
     let basis = diagram.loop_momentum_basis();
+    let edge3_momentum = basis.route_expression(&kinematics_symbols::momentum().call(3));
+    ensure!(
+        edge3_momentum == k - l || edge3_momentum == l - k,
+        "D09 source edge 3 has a different undirected native chart: {edge3_momentum}"
+    );
+    let edge6_momentum = basis.route_expression(&kinematics_symbols::momentum().call(6));
+    ensure!(
+        edge6_momentum == k - p || edge6_momentum == p - k,
+        "D09 source edge 6 has a different undirected native chart: {edge6_momentum}"
+    );
     for (edge, expected_momentum) in [
         (0, p.clone()),
         (2, l.clone()),
-        (3, k - l),
         (4, k.clone()),
         (5, k.clone()),
-        (6, k - p),
     ] {
         ensure!(
-            basis.route_expression(&symbols::momentum().call(edge)) == expected_momentum,
+            basis.route_expression(&kinematics_symbols::momentum().call(edge)) == expected_momentum,
             "D09 source edge {edge} has a different signed native chart"
         );
     }
     let expected_poles = vec![
         (2, l.clone(), Atom::one(), &ll - Atom::one()),
-        (3, k - l, Atom::Zero, &ll - Atom::num(2) * &kl + &kk),
+        (
+            3,
+            edge3_momentum,
+            Atom::Zero,
+            &ll - Atom::num(2) * &kl + &kk,
+        ),
         (4, k.clone(), Atom::one(), &kk - Atom::one()),
         (5, k.clone(), Atom::one(), &kk - Atom::one()),
-        (6, k - p, Atom::Zero, &kk - Atom::num(2) * &pk + Atom::one()),
+        (
+            6,
+            edge6_momentum,
+            Atom::Zero,
+            &kk - Atom::num(2) * &pk + Atom::one(),
+        ),
     ];
     ensure!(vector.poles == expected_poles);
 
@@ -2064,6 +2144,70 @@ fn native_d09_vector_projection_exports_original_scalar_coordinates() -> Result<
     Ok(())
 }
 
+#[test]
+fn native_d09_vector_reference_binding_accepts_undirected_gluon_orientation() -> Result<()> {
+    use serde_json::json;
+    use symbolica_utils::AtomPrintExt;
+
+    crate::initialisation::test_initialise()?;
+    let reference = QcdMassReference::new()?;
+    let diagrams = reference.sources(2)?;
+    let diagram = diagrams
+        .iter()
+        .find(|diagram| diagram.name() == Some("D09"))
+        .ok_or_else(|| eyre!("native rainbow D09 is missing"))?;
+    let vector = reference.project_quark_trace(diagram, NativeQuarkTrace::Vector)?;
+    vector.certify_rainbow(NativeQuarkTrace::Vector)?;
+
+    let unregulated_inner = vector.numeric_input(diagram, &reference.model)?;
+    let mut regulated_inner = unregulated_inner.clone();
+    for pole in regulated_inner["propagators"]
+        .as_array_mut()
+        .ok_or_else(|| eyre!("D09 propagators must be an array"))?
+    {
+        if matches!(pole["edge"].as_u64(), Some(3 | 6)) {
+            pole["mass_squared"] = json!("1");
+            let polynomial = pole["polynomial"]
+                .as_str()
+                .ok_or_else(|| eyre!("D09 propagator polynomial must be a string"))?;
+            pole["polynomial"] = json!(format!("({polynomial})-1"));
+        }
+    }
+    let wrap = |inner: serde_json::Value| {
+        json!({
+            "projection": "pslash/(4*Nc*p_squared)",
+            "source_kernel_weight": vector.kernel_weight.to_bare_ordered_string(),
+            "external_ordering": vector.external_ordering.to_bare_ordered_string(),
+            "numerator_prefactor": vector.numerator_prefactor.to_bare_ordered_string(),
+            "propagator_prescription": "Feynman+i0",
+            "source": inner,
+        })
+    };
+    let emitted = json!({
+        "unregulated_source": wrap(unregulated_inner),
+        "regulated_source": wrap(regulated_inner),
+    });
+    QcdMassReference::certify_emitted_vector_reference(&emitted)?;
+
+    // Negative control: flipping a directed quark edge (edge 2) must be rejected.
+    let mut flipped_quark = emitted.clone();
+    flipped_quark["unregulated_source"]["source"]["propagators"][0]["momentum"] = json!("-1*k0");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&flipped_quark).is_err());
+
+    // Negative control: changing a gluon edge to a non-negated momentum must be rejected.
+    let mut wrong_gluon = emitted.clone();
+    wrong_gluon["unregulated_source"]["source"]["propagators"][1]["momentum"] = json!("k0+k1");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&wrong_gluon).is_err());
+
+    // Negative control: altering a gluon denominator polynomial must be rejected.
+    let mut wrong_poly = emitted.clone();
+    wrong_poly["unregulated_source"]["source"]["propagators"][1]["polynomial"] =
+        json!("2*sp1+sp0+sp3");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&wrong_poly).is_err());
+
+    Ok(())
+}
+
 impl QcdMassReference {
     /// Admit an independent numerical datum only for its exact original source.
     /// The fixture owns the shared Rust/Python datum and its retained provenance.
@@ -2076,12 +2220,73 @@ impl QcdMassReference {
             ("unregulated_source", "native_unregulated_source"),
             ("regulated_source", "native_regulated_source"),
         ] {
-            ensure!(
-                source[actual] == reference[expected],
-                "the emitted {actual} changed its native numerator, projector, phase or prescribed poles"
-            );
+            Self::ensure_d09_vector_source_matches(&source[actual], &reference[expected], actual)?;
         }
         Ok(reference)
+    }
+
+    /// Require exact equality of the D09 vector source with the retained
+    /// reference, allowing only an opposite orientation (`q -> -q`) on the two
+    /// undirected gluon lines (edges 3 and 6) whose propagator polynomials
+    /// (`q^2 - m^2`) remain identical.
+    fn ensure_d09_vector_source_matches(
+        actual: &serde_json::Value,
+        expected: &serde_json::Value,
+        label: &str,
+    ) -> Result<()> {
+        let mut normalized = actual.clone();
+        if let (Some(actual_poles), Some(expected_poles)) = (
+            normalized
+                .get_mut("source")
+                .and_then(|source| source.get_mut("propagators"))
+                .and_then(serde_json::Value::as_array_mut),
+            expected
+                .get("source")
+                .and_then(|source| source.get("propagators"))
+                .and_then(serde_json::Value::as_array),
+        ) && actual_poles.len() == expected_poles.len()
+        {
+            for (actual_pole, expected_pole) in actual_poles.iter_mut().zip(expected_poles) {
+                let is_undirected_gluon = matches!(
+                    expected_pole
+                        .get("edge")
+                        .and_then(serde_json::Value::as_u64),
+                    Some(3 | 6)
+                );
+                if !is_undirected_gluon
+                    || actual_pole.get("edge") != expected_pole.get("edge")
+                    || actual_pole.get("mass_squared") != expected_pole.get("mass_squared")
+                    || actual_pole.get("power") != expected_pole.get("power")
+                    || actual_pole.get("polynomial") != expected_pole.get("polynomial")
+                    || actual_pole.get("momentum") == expected_pole.get("momentum")
+                {
+                    continue;
+                }
+                if let (Some(actual_text), Some(expected_text)) = (
+                    actual_pole
+                        .get("momentum")
+                        .and_then(serde_json::Value::as_str),
+                    expected_pole
+                        .get("momentum")
+                        .and_then(serde_json::Value::as_str),
+                ) {
+                    let actual_momentum =
+                        Atom::parse(actual_text, "native_mass_reference", Default::default())
+                            .map_err(|error| eyre!(error))?;
+                    let expected_momentum =
+                        Atom::parse(expected_text, "native_mass_reference", Default::default())
+                            .map_err(|error| eyre!(error))?;
+                    if (&actual_momentum + &expected_momentum).expand().is_zero() {
+                        actual_pole["momentum"] = expected_pole["momentum"].clone();
+                    }
+                }
+            }
+        }
+        ensure!(
+            normalized == *expected,
+            "the emitted {label} changed its native numerator, projector, phase or prescribed poles"
+        );
+        Ok(())
     }
 
     fn numerical_reference_input(&self) -> Result<serde_json::Value> {
@@ -2094,7 +2299,7 @@ impl QcdMassReference {
             .collect::<Result<Vec<_>>>()?;
         let (diagram, _) = projections
             .iter()
-            .find(|(diagram, _)| diagram.name() == "D09")
+            .find(|(diagram, _)| diagram.name() == Some("D09"))
             .ok_or_else(|| eyre!("native rainbow D09 is missing"))?;
         let vector = reference.project_quark_trace(diagram, NativeQuarkTrace::Vector)?;
         vector.certify_rainbow(NativeQuarkTrace::Vector)?;
@@ -2362,10 +2567,7 @@ impl QcdMassReference {
                 let boundary = crown.included_iter().collect::<Vec<_>>();
                 eyre::ensure!(boundary.len() == 3);
                 let boundary_pdg = |hedge: Hedge| -> Result<i64> {
-                    let particle = graph[graph[&hedge]]
-                        .particle
-                        .particle()
-                        .ok_or_else(|| eyre!("physical crown particle required"))?;
+                    let particle = graph[graph[&hedge]].particle.particle();
                     let particle = model.particle_by_id(particle)?;
                     Ok(if graph.flow(hedge) == Flow::Source {
                         model.antiparticle(particle)?.pdg_code
@@ -2381,12 +2583,7 @@ impl QcdMassReference {
                             .vakint_edge_power
                             .is_none_or(|power| power == 1)
                     );
-                    let particle = model.particle_by_id(
-                        data.data
-                            .particle
-                            .particle()
-                            .ok_or_else(|| eyre!("physical propagator required"))?,
-                    )?;
+                    let particle = model.particle_by_id(data.data.particle.particle())?;
                     eyre::ensure!(particle.propagator.is_none());
                     actual_internal_pdgs.push(particle.pdg_code.abs());
                     if particle.pdg_code == 21 {
@@ -2557,7 +2754,7 @@ impl QcdMassReference {
                 let equivalent = same_tensor(&difference)?;
                 count += 1;
                 records.push(serde_json::json!({
-                "source":diagram.name(), "id":diagram.id().to_string(),
+                "source":diagram.name(), "id":diagram.id()?.to_string(),
                 "edges":graph.paired_edges(current.subgraph()).iter().map(|edge|edge.0).collect::<Vec<_>>(),
                 "kind":if abelian { "Abelian" } else { "non-Abelian" },
                 "internal_pdgs":actual_internal_pdgs, "vertices":vertex_owners,
@@ -2579,7 +2776,7 @@ impl QcdMassReference {
                 ensure!(
                     equivalent,
                     "isolated native logarithmic child differs from independent open-tree Laurent tensor: {} {:?}",
-                    diagram.name(),
+                    diagram.name().expect("named native diagram"),
                     actual_internal_pdgs
                 );
                 certified.push(CertifiedVertexChild {
@@ -2653,7 +2850,7 @@ impl QcdMassReference {
         use linnet::half_edge::subgraph::{Inclusion, SubSetLike, SubSetOps};
 
         let reference = self;
-        ensure!(GS.emr_mom == symbols::momentum());
+        ensure!(GS.emr_mom == kinematics_symbols::momentum());
         let one_sources = reference.sources(1)?;
         let [one_source] = one_sources.as_slice() else {
             return Err(eyre!("one native one-loop source"));
@@ -2749,7 +2946,7 @@ impl QcdMassReference {
             for edge in &edges {
                 match graph
                     .model
-                    .particle_by_id(graph[*edge].particle.particle().unwrap())?
+                    .particle_by_id(graph[*edge].particle.particle())?
                     .pdg_code
                     .abs()
                 {
@@ -2935,7 +3132,7 @@ impl QcdMassReference {
                 })?
                 .contract(ContractSettings::default())?;
             crate::debug_tags!(#uv, #integrated, #inspect;
-                stage = "native_vertex_proper_prefix_trace", source = %record.diagram.name(),
+                stage = "native_vertex_proper_prefix_trace", source = %record.diagram.name().expect("named native diagram"),
                 child = %child.subgraph().string_label(),
                 contraction_complete = contracted.contraction_complete(), rank = contracted.rank(),
                 file.closed_source = %closed_source.to_canonical_string(),
@@ -2976,7 +3173,7 @@ impl QcdMassReference {
                 .filter(|edge| {
                     graph
                         .model
-                        .particle_by_id(graph[**edge].particle.particle().unwrap())
+                        .particle_by_id(graph[**edge].particle.particle())
                         .is_ok_and(|particle| particle.pdg_code.abs() == 6)
                 })
                 .count()
@@ -2984,7 +3181,7 @@ impl QcdMassReference {
             let vertex_pole = Atom::num(if is_abelian { (1, 6) } else { (-9, 2) }) / &eps;
             let expected = &vertex_pole * &reference_numerator;
             crate::debug_tags!(#uv, #integrated, #inspect;
-                stage = "native_vertex_proper_prefix_density", source = %record.diagram.name(),
+                stage = "native_vertex_proper_prefix_density", source = %record.diagram.name().expect("named native diagram"),
                 child = %child.subgraph().string_label(),
                 file.actual = %actual.to_canonical_string(), file.expected = %expected.to_canonical_string(),
                 file.poles = %serde_json::to_string(&poles)?,
@@ -3005,14 +3202,18 @@ impl QcdMassReference {
                     + &eps * (Atom::num(8) + pi.pow(2) / Atom::num(4)));
             let integrated_reference = (&vertex_pole * f).series(GS.dim_epsilon, 0, 0)?.to_atom();
             crate::debug_tags!(#uv, #integrated, #summary;
-                stage = "native_vertex_proper_prefix_certificate", source = %record.diagram.name(),
+                stage = "native_vertex_proper_prefix_certificate", source = %record.diagram.name().expect("named native diagram"),
                 child = %child.subgraph().string_label(),
                 file.integrated_reference = %integrated_reference.to_canonical_string(),
                 highest_one_loop_epsilon_power = 1, public_parent_admitted = false,
                 "Exact SU(3) density certificate transfers the independently integrated one-loop reference"
             );
             let key = (
-                record.diagram.name().to_owned(),
+                record
+                    .diagram
+                    .name()
+                    .expect("named native diagram")
+                    .to_owned(),
                 graph
                     .paired_edges(child.subgraph())
                     .iter()
@@ -3038,7 +3239,15 @@ impl QcdMassReference {
                     .is_none(),
                 "a native vertex occurrence was counted twice"
             );
-            *counts.entry(record.diagram.name().to_owned()).or_default() += 1;
+            *counts
+                .entry(
+                    record
+                        .diagram
+                        .name()
+                        .expect("named native diagram")
+                        .to_owned(),
+                )
+                .or_default() += 1;
         }
         ensure!(counts.values().copied().collect::<Vec<_>>() == [2, 2]);
         ensure!(prefixes.len() == 4);
@@ -3094,25 +3303,45 @@ impl QcdMassReference {
                 );
             }
         }
-        let expected_keys = BTreeSet::from([
-            ("D00".to_owned(), vec![5, 6]),
-            ("D01".to_owned(), vec![5, 6]),
-            ("D02".to_owned(), vec![2, 4, 5]),
-            ("D02".to_owned(), vec![3, 4, 6]),
-            ("D03".to_owned(), vec![5]),
-            ("D04".to_owned(), vec![5, 6]),
-            ("D05".to_owned(), vec![5, 6]),
-            ("D06".to_owned(), vec![5, 6]),
-            ("D07".to_owned(), vec![5, 6]),
-            ("D08".to_owned(), vec![5, 6]),
+        let d03_tadpole = prefixes
+            .keys()
+            .find_map(|(name, edges)| (name == "D03" && edges.len() == 1).then_some(edges[0]))
+            .ok_or_else(|| eyre!("certified D03 single-edge tadpole missing"))?;
+        let mut actual_inventory: Vec<(String, usize)> = prefixes
+            .keys()
+            .map(|(name, edges)| (name.clone(), edges.len()))
+            .collect();
+        actual_inventory.sort();
+        let expected_inventory: Vec<(String, usize)> = vec![
+            ("D00".to_owned(), 2),
+            ("D01".to_owned(), 2),
+            ("D02".to_owned(), 3),
+            ("D02".to_owned(), 3),
+            ("D03".to_owned(), 1),
+            ("D04".to_owned(), 2),
+            ("D05".to_owned(), 2),
+            ("D06".to_owned(), 2),
+            ("D07".to_owned(), 2),
+            ("D08".to_owned(), 2),
+            ("D09".to_owned(), 2),
+            ("D10".to_owned(), 2),
+            ("D11".to_owned(), 3),
+            ("D11".to_owned(), 3),
+        ];
+        ensure!(actual_inventory == expected_inventory);
+        for key in [
+            ("D02".to_owned(), vec![2, 3, 5]),
+            ("D02".to_owned(), vec![2, 4, 6]),
             ("D09".to_owned(), vec![2, 3]),
-            ("D10".to_owned(), vec![2, 3]),
             ("D11".to_owned(), vec![2, 3, 5]),
             ("D11".to_owned(), vec![2, 4, 6]),
-        ]);
-        ensure!(prefixes.keys().cloned().collect::<BTreeSet<_>>() == expected_keys);
+        ] {
+            ensure!(prefixes.contains_key(&key), "missing expected key {key:?}");
+        }
         ensure!(
-            prefixes[&("D03".to_owned(), vec![5])].coefficient.is_zero(),
+            prefixes[&("D03".to_owned(), vec![d03_tadpole])]
+                .coefficient
+                .is_zero(),
             "the certified zero tadpole remains in the forest inventory"
         );
         let actual = super::series(
@@ -3177,7 +3406,7 @@ impl QcdMassReference {
             "Actual native child/cograph certificates transfer all fourteen proper insertions to independent P2"
         );
         for ((source, edges), record) in &prefixes {
-            ensure!(record.diagram.name() == source && record.graph.name == *source);
+            ensure!(record.diagram.name() == Some(source.as_str()) && record.graph.name == *source);
             ensure!(
                 record
                     .graph
@@ -3238,7 +3467,7 @@ fn native_d09_bare_and_completed_child_preserve_overall_mass_condition() -> Resu
         .remove(&("D09".to_owned(), vec![2, 3]))
         .ok_or_else(|| eyre!("the certified native D09 child is missing"))?;
     let graph = &record.graph;
-    ensure!(record.diagram.name() == "D09" && graph.name == "D09");
+    ensure!(record.diagram.name() == Some("D09") && graph.name == "D09");
     let settings = &record.settings;
     ensure!(settings.generate_integrated && !settings.add_marker);
     ensure!(settings.on_shell_velocity()? == [Atom::one(), Atom::Zero, Atom::Zero, Atom::Zero]);
@@ -3254,7 +3483,7 @@ fn native_d09_bare_and_completed_child_preserve_overall_mass_condition() -> Resu
         ("completed OS child", &record.given, &record.completed),
     ] {
         crate::debug_tags!(#uv, #integrated, #inspect;
-            stage = "native_d09_overall_input", label, source = %record.diagram.name(),
+            stage = "native_d09_overall_input", label, source = %record.diagram.name().expect("named native diagram"),
             given = %given.subgraph().string_label(),
             file.prefix = %cooking.uncook(prefix.atom().expression().as_view()).to_canonical_string(),
             file.velocity = ?settings.on_shell_velocity()?,
@@ -3723,7 +3952,7 @@ impl QcdMassReference {
                 .to_cof_dimension_invariants(),
         )?;
         crate::debug_tags!(#uv, #integrated, #summary;
-            stage = "native_overall_kinetic_pole_input", source = %diagram.name(),
+            stage = "native_overall_kinetic_pole_input", source = %diagram.name().expect("named native diagram"),
             generic_external_affine = true, exact_open_frame = true, su3_color_invariants_evaluated = true,
             file.external_signs = ?signs, file.scalar_source_weight = %(&projection.kernel_weight * &projection.numerator_prefactor).to_canonical_string(),
             file.constant_pole = %cooking.uncook(constant.as_view()).to_canonical_string(),
@@ -4035,7 +4264,7 @@ impl QcdMassReference {
         for (diagram, projected) in two_loop {
             let matching = prefixes
                 .iter()
-                .filter(|((source, _), _)| source == diagram.name())
+                .filter(|((source, _), _)| Some(source.as_str()) == diagram.name())
                 .collect::<Vec<_>>();
             ensure!(
                 !matching.is_empty(),
@@ -4047,15 +4276,15 @@ impl QcdMassReference {
                 .chain([Vec::new()])
                 .collect::<BTreeSet<_>>();
             ensure!(expected_given.len() == matching.len() + 1);
-            ensure!(source_keys.insert(diagram.name().to_owned()));
+            ensure!(source_keys.insert(diagram.name().expect("named native diagram").to_owned()));
             for ((source, edges), record) in &matching {
                 // These checks relate each retained occurrence to the same
                 // native13 source. They never rebuild its runtime graph or
                 // replace the already-completed prefix's index scopes.
                 let actual = &record.diagram;
-                ensure!(actual.name() == diagram.name() && source.as_str() == diagram.name());
+                ensure!(actual.name() == diagram.name() && Some(source.as_str()) == diagram.name());
                 ensure!(actual.loop_momentum_basis() == diagram.loop_momentum_basis());
-                ensure!(actual.numerator() == diagram.numerator());
+                ensure!(actual.numerator()? == diagram.numerator()?);
                 ensure!(actual.projector() == diagram.projector());
                 ensure!(actual.overall_factor() == diagram.overall_factor());
                 ensure!(actual.numerator_prefactor() == diagram.numerator_prefactor());
@@ -4087,7 +4316,7 @@ impl QcdMassReference {
                     );
                 }
                 let graph = &record.graph;
-                ensure!(graph.name == diagram.name());
+                ensure!(Some(graph.name.as_str()) == diagram.name());
                 ensure!(graph.overall_factor == *diagram.overall_factor());
                 let source_prefactor = diagram.numerator_prefactor().clone().try_into_indexed()?;
                 let source_projector = diagram.projector().clone().try_into_indexed()?;
@@ -4110,7 +4339,7 @@ impl QcdMassReference {
                     .state
                     .expr;
                 let reference_numerator = actual
-                    .numerator()
+                    .numerator()?
                     .map_representation_dimensions(|rep, dimension| {
                         if rep == (Minkowski {}).into() {
                             Atom::var(GS.dim)
@@ -4186,7 +4415,7 @@ impl QcdMassReference {
                         .with_representation_payloads(true, true);
                     crate::debug_tags!(#uv, #integrated, #inspect;
                         stage = "native_inventory_source_numerator_mismatch",
-                        source = %diagram.name(), file.given_edges = ?edges,
+                        source = %diagram.name().expect("named native diagram"), file.given_edges = ?edges,
                         expression_equal = runtime_numerator.expression() == reference_numerator.expression(),
                         runtime_rank = runtime_numerator.rank(), reference_rank = reference_numerator.rank(),
                         runtime_contracted = runtime_numerator.contraction_complete(),
@@ -4280,7 +4509,10 @@ impl QcdMassReference {
                     .unwrap_or_default();
                 ensure!(operation.key.op_count() == if given.is_empty() { 1 } else { 2 });
                 ensure!(found.insert(given.clone()));
-                let unique_input = all_inputs.insert((diagram.name().to_owned(), given));
+                let unique_input = all_inputs.insert((
+                    diagram.name().expect("named native diagram").to_owned(),
+                    given,
+                ));
                 ensure!(unique_input);
             }
             ensure!(
@@ -4302,9 +4534,13 @@ impl QcdMassReference {
             .cloned()
             .collect::<BTreeSet<_>>();
         ensure!(proper_keys == prefixes.keys().cloned().collect::<BTreeSet<_>>());
+        let d03_tadpole = prefixes
+            .keys()
+            .find_map(|(name, edges)| (name == "D03" && edges.len() == 1).then_some(edges[0]))
+            .ok_or_else(|| eyre!("D03 tadpole key missing"))?;
         ensure!(
             all_inputs.contains(&("D03".to_owned(), Vec::new()))
-                && all_inputs.contains(&("D03".to_owned(), vec![5]))
+                && all_inputs.contains(&("D03".to_owned(), vec![d03_tadpole]))
         );
 
         // Same serializer and pretty-JSON boundary as the existing numerical
@@ -4407,7 +4643,7 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
     {
         let matching = prefixes
             .iter()
-            .filter(|((source, _), _)| source == diagram.name())
+            .filter(|((source, _), _)| Some(source.as_str()) == diagram.name())
             .collect::<Vec<_>>();
         ensure!(!matching.is_empty());
         // Every source has at least one retained proper occurrence. Its first
@@ -4427,7 +4663,7 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
                 (&record.given, &record.completed)
             };
             let key = (
-                diagram.name().to_owned(),
+                diagram.name().expect("named native diagram").to_owned(),
                 graph
                     .paired_edges(given.subgraph())
                     .into_iter()
@@ -4437,7 +4673,7 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
             ensure!(!completed.contains(&key));
             crate::debug_tags!(#uv, #integrated, #summary;
                 stage = "native_overall_mass_input", file.key = ?key,
-                ordinal = completed.len() + 1, source = %record.diagram.name(),
+                ordinal = completed.len() + 1, source = %record.diagram.name().expect("named native diagram"),
                 given_scheme = %given.renormalization_scheme(),
                 "Starting one retained native bare/proper overall mass input"
             );
@@ -4484,9 +4720,13 @@ fn native_two_loop_overall_os_mass_condition_matches_independent_reference() -> 
             .collect::<BTreeSet<_>>()
             == prefixes.keys().cloned().collect::<BTreeSet<_>>()
     );
+    let d03_tadpole = prefixes
+        .keys()
+        .find_map(|(name, edges)| (name == "D03" && edges.len() == 1).then_some(edges[0]))
+        .ok_or_else(|| eyre!("D03 tadpole key missing"))?;
     ensure!(
         completed.contains(&("D03".to_owned(), Vec::new()))
-            && completed.contains(&("D03".to_owned(), vec![5]))
+            && completed.contains(&("D03".to_owned(), vec![d03_tadpole]))
     );
 
     // Independent MS field reference, with a=alpha_s/(4*pi), psi_B=sqrt(Zpsi)psi_R,
@@ -5667,7 +5907,7 @@ fn native_d09_positive_gluon_mass_preserves_all_three_vacuum_inputs() -> Result<
         let particle = graph[edge].particle.particle();
         let numerator = graph[edge].num.clone();
         let target = &mut regulated.underlying[edge];
-        target.particle = target.particle.clone().override_mass(Some(lambda.clone()));
+        target.particle = target.particle.clone().override_mass(lambda.clone());
         target.mass = EdgeMass::from_atom(lambda.clone(), &graph.model, &graph.param_builder)?;
         ensure!(target.particle.particle() == particle);
         ensure!(

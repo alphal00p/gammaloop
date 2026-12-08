@@ -42,16 +42,13 @@ commands = [
   """generate xs e+ e- > d d~ | e+ e- d d~ g ghG ghG~ a QCD^2==0 QED^2==4 [{{1}} QCD=0]
       --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
       --symmetrize-left-right-states false
-      -p epem_a_ddx -i LO""",
+      -p epem_a_ddx -i LO --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0""",
 ]
 
 [[command_blocks]]
 name = "integrate"
 commands = [
   "run set_model_parameters",
-  "run set_differential_quantities",
-  "run set_differential_observables",
-  "run set_differential_selectors",
 
   """set process string '
     [sampling]
@@ -79,7 +76,7 @@ commands = [
   # 		 --sort-contributions integral
   # 		 --show-max-weight-info
   # 		 --renderer tabled
-  """integrate -p epem_a_ddx -i LO -p epem_a_ddx -i LO_semi_inclusive --n-cores 5
+  """integrate -p epem_a_ddx -i LO --n-cores 5
                  --target epem_a_ddx@LO=3.097e-02,0.0
 				 --renderer ratatui
 				 --batch-size 10000

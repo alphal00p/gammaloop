@@ -53,7 +53,7 @@ pub(crate) fn fixture(massless: bool) -> Result<(Graph, OwnedForestNode, OwnedFo
             "the massless OS fixture requires an exact zero quark mass"
         );
     }
-    let mut graphs = Graph::import_dot(source, &model)?;
+    let mut graphs = Graph::from_dot(source, &model)?;
     assert_eq!(graphs.len(), 1, "the OS fixture contains one graph");
     let graph = graphs.remove(0);
     let external: SuBitGraph = graph.external_filter();
@@ -657,6 +657,8 @@ fn production_os_removes_all_one_loop_ultraviolet_tensor_coefficients() -> Resul
             .to_atom()
     });
     let scale = Atom::var(GS.rescale);
+    // Production attaches the prefactor with its private indices owned.
+    let prefactor = NumeratorInterface::export(&graph.global_prefactor.scoped_num()?).0;
     for velocity in [
         ["1", "0", "0", "0"],
         ["5/4", "3/4", "0", "0"],
@@ -684,11 +686,10 @@ fn production_os_removes_all_one_loop_ultraviolet_tensor_coefficients() -> Resul
                     let component = numerator
                         * function!(GS.delta_vec, GS.cind(row), &ports[0])
                         * function!(GS.delta_vec, GS.cind(column), &ports[1]);
-                    let scalar = scalar_component(
-                        &(component * NumeratorInterface::export(&graph.global_prefactor.num).0),
-                    )? / denominators
-                        .iter()
-                        .fold(Atom::one(), |product, factor| product * factor);
+                    let scalar = scalar_component(&(component * &prefactor))?
+                        / denominators
+                            .iter()
+                            .fold(Atom::one(), |product, factor| product * factor);
                     let scaled = scalar
                         .replace(GS.emr_mom(EdgeIndex(2), W_.x___))
                         .with(GS.emr_mom(EdgeIndex(2), W_.x___) / &scale)
@@ -1167,7 +1168,7 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
             3,
         ),
     ] {
-        let mut graphs = Graph::import_dot(source, &crate::utils::load_generic_model("sm"))?;
+        let mut graphs = Graph::from_dot(source, &crate::utils::load_generic_model("sm"))?;
         assert_eq!(graphs.len(), 1);
         let graph = graphs.remove(0);
         let mut selected = graph.empty_subgraph::<SuBitGraph>();
@@ -1577,7 +1578,7 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
                 .numerator(&remaining.subtract(&adjacent), current.subgraph())?
                 .state
                 .expr
-                .multiply(graph.global_prefactor.num.clone())?
+                .multiply(graph.global_prefactor.scoped_num()?)?
                 .multiply(overall_factor)?;
             let pinched_prefix = current
                 .subgraph()

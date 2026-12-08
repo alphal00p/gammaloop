@@ -11,6 +11,9 @@ commands = [
 logfile_directive = "off"
 display_directive = "info"
 
+[cli_settings.global.n_cores]
+integrate = 48
+
 [cli_settings.global.generation.uv]
 generate_integrated = false
 softct = false
@@ -24,6 +27,10 @@ enable_thresholds = true
 iterative_orientation_optimization = false
 compile = true
 
+[cli_settings.global.generation.tropical_subgraph_table]
+# Correlate the hard scales of UV subgraphs in the graph-aware proposal (#328).
+target_omega = 0.75
+
 [default_runtime_settings.kinematics]
 e_cm = 1
 
@@ -31,12 +38,13 @@ e_cm = 1
 type = "constant"
 
 [default_runtime_settings.kinematics.externals.data]
+# Use the zero-energy spacelike frame with -p^2 = 12.
 momenta = [
   [
-    3.0,
-    1.0,
-    2.0,
-    4.0,
+    0.0,
+    0.0,
+    0.0,
+    3.4641016151377544,
   ],
   "dependent",
 ]
@@ -48,8 +56,8 @@ rotation_axis = [
   { type = "euler_angles", alpha = 0.1, beta = 0.2, gamma = 0.3 },
 ]
 check_on_norm = true
-escalate_if_exact_zero = true
-loop_momenta_norm_escalation_factor = 0.9
+escalate_if_exact_zero = false
+loop_momenta_norm_escalation_factor = 100.0
 # levels = [
 #   { precision = "Arb", required_precision_for_re = 1e-5, required_precision_for_im = 1e-5, escalate_for_large_weight_threshold = -1.0 },
 # ]
@@ -85,19 +93,15 @@ m_uv = 1.0
 disable_threshold_subtraction = false
 
 [default_runtime_settings.sampling]
-graphs = "summed"
+graphs = "monte_carlo"
 orientations = "summed"
-lmb_multichanneling = false
-lmb_channels = "summed"
-coordinate_system = "spherical"
-mapping = "linear"
+coordinate_system = "tropical"
 
 [default_runtime_settings.integrator]
 integrated_phase = "imag"
 seed = 42
-n_increase = 0
-n_start = 10000
-n_max = 1000000
-discrete_dim_learning_rate = 1.5
-continuous_dim_learning_rate = 1.5
-max_prob_ratio = 0.01
+n_increase = 12000
+n_start = 12000
+n_max = 480000000
+continuous_dim_learning_rate = 0.15
+n_bins = 12

@@ -9,6 +9,7 @@ use spenso::structure::partial::{PartialIndex, PartialSlot, PartialStructure};
 use spenso::structure::representation::{LibraryRep, RepName};
 use spenso::structure::slot::{IsAbstractSlot, Slot};
 use spenso::structure::{Canonicalized, OrderedStructure, SlotIndex};
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::iter;
@@ -195,6 +196,7 @@ impl ProductPlan {
         let mut offsets = Vec::with_capacity(sources.len());
         let mut source_ports = 0;
         let mut occurrences = ExplicitIndexOccurrences::default();
+        let mut has_branches = false;
         for (factor, source) in sources.iter().enumerate() {
             offsets.push(source_ports);
             source_ports += source.rank();
@@ -222,6 +224,7 @@ impl ProductPlan {
             }
             let history = source.explicit_index_occurrences()?;
             occurrences.selected_pair |= history.selected_pair;
+            has_branches |= history.has_branch_expr();
             let stream = NamedStream::History(history);
             if let Some(key) = stream.key(0) {
                 cursors.push(Reverse(NamedCursor {
@@ -278,6 +281,13 @@ impl ProductPlan {
             }
             Self::named_group_survivors(&ports, &mut steps, &mut survivors, &mut dual_survivors);
             occurrences.push_product_occurrence(occurrence);
+        }
+        if has_branches {
+            occurrences.set_product_expr(
+                sources
+                    .iter()
+                    .map(|source| source.explicit_index_occurrences().expect("checked above")),
+            );
         }
         let interface = Canonicalized::identity(OrderedStructure::from_sorted_slots(
             survivors.into_iter().chain(dual_survivors),
@@ -411,6 +421,21 @@ impl SymbolicTensor<PartialStructure> {
                     && !factor.proofs.leaf_interfaces.is_present())
             })
             .collect::<Vec<_>>();
+        let resolve_private = factors.len() >= 2
+            && factors
+                .iter()
+                .any(|factor| factor.proofs.private_owners.is_some());
+        let resolved;
+        let resolved_refs;
+        let (factors, merged_owners) = if resolve_private {
+            let (owned_or_borrowed, owners) =
+                Self::resolve_private_collisions_for_product(&factors)?;
+            resolved = owned_or_borrowed;
+            resolved_refs = resolved.iter().map(Cow::as_ref).collect::<Vec<_>>();
+            (&resolved_refs, owners)
+        } else {
+            (&factors, None)
+        };
         let mut product = Self::from_validated_parts(
             Atom::one(),
             Canonicalized::identity(OrderedStructure::default()),
@@ -460,6 +485,9 @@ impl SymbolicTensor<PartialStructure> {
                 product = product.multiply(factors[position])?;
                 position += 1;
             }
+        }
+        if resolve_private {
+            product.proofs.private_owners = merged_owners;
         }
         Ok(product)
     }

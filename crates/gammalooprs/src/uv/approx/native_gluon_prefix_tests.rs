@@ -548,7 +548,11 @@ impl QcdMassReference {
                     + &epsilon * (Atom::num(8) + pi.pow(2) / Atom::num(4)));
             let integral = super::super::series(&(Atom::num((2, 3)) / &epsilon * f), 0)?.to_atom();
             let key = (
-                record.diagram.name().to_owned(),
+                record
+                    .diagram
+                    .name()
+                    .expect("named native diagram")
+                    .to_owned(),
                 graph
                     .paired_edges(child.subgraph())
                     .iter()
@@ -573,7 +577,7 @@ impl QcdMassReference {
                 .is_none();
             ensure!(unique_source);
             crate::debug_tags!(#uv, #integrated, #summary;
-                stage = "native_fermion_gluon_prefix_certificate", source = %record.diagram.name(), flavour,
+                stage = "native_fermion_gluon_prefix_certificate", source = %record.diagram.name().expect("named native diagram"), flavour,
                 file.child_edges = ?graph.paired_edges(child.subgraph()), file.crown_edges = ?record.crown_edges,
                 file.actual_pole = %cooking.uncook(record.actual_child.expression().as_view()).to_canonical_string(),
                 file.actual_numerator = %record.actual_numerator.to_canonical_string(),
@@ -695,7 +699,7 @@ impl QcdMassReference {
                 (21, 1) => ("tadpole", "D03", Atom::num((1, 2))),
                 _ => return Err(eyre!("unexpected native pure-gauge child")),
             };
-            ensure!(record.diagram.name() == name && record.weight == weight);
+            ensure!(record.diagram.name() == Some(name) && record.weight == weight);
             ensure!(inventory.insert(kind) && record.mass.is_zero());
             ensure!(
                 !record.local.atom().is_zero(),
@@ -909,7 +913,11 @@ impl QcdMassReference {
             )?
             .to_atom();
             let key = (
-                record.diagram.name().to_owned(),
+                record
+                    .diagram
+                    .name()
+                    .expect("named native diagram")
+                    .to_owned(),
                 edges.iter().map(|edge| edge.0).collect(),
             );
             let previous = transferred.insert(
@@ -932,7 +940,7 @@ impl QcdMassReference {
             sum_b += &coefficient_b;
             density_sum += &record.actual_numerator;
             crate::debug_tags!(#uv, #integrated, #summary;
-                stage = "native_pure_gauge_gluon_prefix", source = %record.diagram.name(), kind,
+                stage = "native_pure_gauge_gluon_prefix", source = %record.diagram.name().expect("named native diagram"), kind,
                 file.weight = %record.weight.to_canonical_string(), file.child_edges = ?edges,
                 file.native_pole = %actual_source.to_canonical_string(), file.aligned_pole = %aligned_source.to_canonical_string(),
                 file.coefficient_a = %coefficient_a.to_canonical_string(), file.coefficient_b = %coefficient_b.to_canonical_string(),
@@ -1141,7 +1149,7 @@ fn longitudinal_gluon_mass_trace_has_only_an_odd_vacuum_remainder() -> Result<()
             vectors: vec![("k".into(), 1)],
         };
         even.tensor_reduce(vakint, &settings)?;
-        let reduced = integrator.simplify_projected_numerator(&even.numerator, 0)?;
+        let reduced = integrator.simplify_projected_numerator(&even.numerator)?;
         assert!(!reduced.is_zero());
         assert!(
             reduced

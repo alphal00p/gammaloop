@@ -1,10 +1,13 @@
+use crate::processes::GraphGenerationStats;
+use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use color_eyre::Result;
 use eyre::{WrapErr, eyre};
-use idenso::{CookMode, CookSettings, IndexTooling, tensor::SymbolicTensor};
+use idenso::tensor::SymbolicTensor;
+use idenso::{CookMode, CookSettings, IndexTooling};
 use linnet::half_edge::subgraph::{Inclusion, InternalSubGraph, SubSetLike, SubSetOps};
 use spenso::structure::IndexedStructure;
 use spenso::structure::partial::PartialStructure;
@@ -14,26 +17,22 @@ use symbolica::symbol;
 use three_dimensional_reps::RepresentationMode;
 use vakint::Vakint;
 
+use crate::graph::Graph;
+use crate::graph::cuts::CutSet;
+use crate::graph::feynman_graph::FeynmanGraph;
 use crate::integrands::process::param_builder::NumeratorDefinition;
-
-use crate::{
-    graph::{Graph, cuts::CutSet, feynman_graph::FeynmanGraph},
-    model::Model,
-    numerator::aind::Aind,
-    processes::GraphGenerationStats,
-    settings::global::GenerationSettings,
-    uv::{
-        Integrands, RenormalizationPart, UVOrchestrator, UVgenerationSettings, UltravioletGraph,
-        approx::{
-            CutStructure, OrientationProjection, local_3d::Localizer,
-            projected_4d::Local4dProjectionContext,
-        },
-        forest::ParametricIntegrands,
-        hedge_poset::Wood as HedgePosetWood,
-        marker::UvMarker,
-        settings::FinalIntegrandDimension,
-        wood::CutWoods,
-    },
+use crate::model::Model;
+use crate::numerator::aind::Aind;
+use crate::settings::global::GenerationSettings;
+use crate::uv::approx::local_3d::Localizer;
+use crate::uv::approx::{CutStructure, OrientationProjection};
+use crate::uv::forest::ParametricIntegrands;
+use crate::uv::hedge_poset::Wood as HedgePosetWood;
+use crate::uv::marker::UvMarker;
+use crate::uv::settings::FinalIntegrandDimension;
+use crate::uv::wood::CutWoods;
+use crate::uv::{
+    Integrands, RenormalizationPart, UVOrchestrator, UVgenerationSettings, UltravioletGraph,
 };
 
 impl Graph {
@@ -805,7 +804,7 @@ impl<'a> ComparableExpr<'a> {
         let left = self.normalized()?;
         let right = other.normalized()?;
 
-        // Backend-local topology labels may differ on contracted indices.
+        // Separately scoped producers may label contracted indices differently.
         if left.collect_factors() == right.collect_factors() {
             return Ok(true);
         }
@@ -840,18 +839,20 @@ impl<'a> ComparableExpr<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        finalized_runtime_dot,
-        initialisation::test_initialise,
-        utils::load_generic_model,
-        uv::{ApproximationType, CTRenormalizationRule, RenormalizationPrescriptionSettings},
+    use crate::dot;
+    use crate::initialisation::test_initialise;
+    use crate::utils::load_generic_model;
+    use crate::uv::{
+        ApproximationType, CTRenormalizationRule, RenormalizationPrescriptionSettings,
     };
     use idenso::{bis, gamma};
-    use linnet::half_edge::{involution::EdgeIndex, subgraph::SubSetLike};
+    use linnet::half_edge::involution::EdgeIndex;
+    use linnet::half_edge::subgraph::SubSetLike;
+    use spenso::structure::abstract_index::AbstractIndex;
     use spenso::{chain, mink};
     use std::collections::BTreeSet;
     use symbolica::evaluate::InliningPolicy;
-    use symbolica::symbol;
+    use symbolica::{function, symbol};
 
     use crate::integrands::process::param_builder::FnMapEntry;
 
@@ -860,7 +861,15 @@ mod tests {
         crate::initialisation::test_initialise().unwrap();
         let spectator = symbolica::parse!("2*(compare_a+compare_b)*(compare_c+compare_d)");
         let expression = |topology| {
-            let contracted = mink!(4, Atom::from(Aind::UVTerm(topology, 2)));
+            let scope = symbol!(&format!("orchestrator_test::topology_{topology}"));
+            let contracted = mink!(
+                4,
+                function!(
+                    AbstractIndex::scope_symbol(),
+                    Atom::var(scope),
+                    Atom::from(Aind::Dummy(2))
+                )
+            );
             let fixed = mink!(4, Atom::from(Aind::Edge(2, 1)));
             let start = bis!(4, Atom::from(Aind::Hedge(0, 0)));
             let end = bis!(4, Atom::from(Aind::Hedge(1, 0)));
@@ -911,7 +920,15 @@ mod tests {
             .with_representation_payloads(true, true);
         let start = bis!(4, Atom::from(Aind::Hedge(0, 0)));
         let end = bis!(4, Atom::from(Aind::Hedge(1, 0)));
-        let index = mink!(4, Atom::from(Aind::UVTerm(0, 2)));
+        // An integration's private contraction, owned by its producer scope.
+        let index = mink!(
+            4,
+            function!(
+                AbstractIndex::scope_symbol(),
+                Atom::var(symbol!("orchestrator_test::retained_family_scope")),
+                Atom::from(Aind::Dummy(2))
+            )
+        );
         let raw = chain!(start, end, gamma!(index.clone()))
             * crate::utils::GS.emr_vec(EdgeIndex::from(0), index);
         let parameter = symbol!("compare_retained_parameter");
@@ -952,7 +969,7 @@ mod tests {
     fn integrated_soft_scheme_is_allowed_before_forest_generation() {
         test_initialise().unwrap();
         let model = load_generic_model("scalars");
-        let graph: Graph = Graph::import_dot(
+        let graph: Graph = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/scalar/dod2_bubble.dot"),
             &model,
         )
@@ -980,7 +997,7 @@ mod tests {
     fn incompatible_selected_spinney_route_is_reported_with_context() {
         test_initialise().unwrap();
         let model = load_generic_model("scalars");
-        let mut graph: Graph = Graph::import_dot(
+        let mut graph: Graph = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/scalar/dod2_bubble.dot"),
             &model,
         )
@@ -1040,7 +1057,7 @@ mod tests {
     fn on_shell_scheme_rejects_nonfermionic_degree_before_forest_generation() {
         test_initialise().unwrap();
         let model = load_generic_model("scalars");
-        let graph: Graph = Graph::import_dot(
+        let graph: Graph = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/scalar/dod2_bubble.dot"),
             &model,
         )
@@ -1086,7 +1103,7 @@ mod tests {
                 "../../../../tests/resources/graphs/local_disjoint_os_top_self_energies.dot"
             ),
         ] {
-            let graph: Graph = Graph::import_dot(source, &model).unwrap().remove(0);
+            let graph: Graph = Graph::from_dot(source, &model).unwrap().remove(0);
             let baseline = UVgenerationSettings::default();
             let components = graph
                 .classified_spinneys(
@@ -1147,7 +1164,7 @@ mod tests {
     fn direct_on_shell_dispatch_limits_disjoint_os_history_only() {
         test_initialise().unwrap();
         let model = load_generic_model("sm");
-        let graph: Graph = Graph::import_dot(r#"digraph three_disjoint_os_components {
+        let graph: Graph = Graph::from_dot(r#"digraph three_disjoint_os_components {
             num = "1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0))),spenso::cof(3,gammalooprs::hedge(1)))"
             ext [style=invis]
             ext -> left_in:0 [id=0 particle=t]
@@ -1263,7 +1280,7 @@ mod tests {
                 assert_eq!(source.matches(&original).count(), 1);
                 source = source.replace(&original, &format!("[id={edge} particle={particle}]"));
             }
-            let mut graphs = Graph::import_dot(&source, &model)?;
+            let mut graphs = Graph::from_dot(&source, &model)?;
             assert_eq!(graphs.len(), 1);
             let graph = graphs.remove(0);
             for edge in [3, 4] {
@@ -1350,7 +1367,7 @@ mod tests {
     fn integrated_on_shell_self_energy_accepts_all_three_d_routes() {
         test_initialise().unwrap();
         let model = load_generic_model("sm");
-        let mut graphs = Graph::import_dot(
+        let mut graphs = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/local_os_top_self_energy.dot"),
             &model,
         )
@@ -1395,7 +1412,7 @@ mod tests {
         // Insert a primitive quark self-energy into the left bubble of the
         // existing disjoint pair. Each component is supported separately,
         // but their product exceeds the primitive disjoint replay history.
-        let graph: Graph = Graph::import_dot(r#"digraph disjoint_nested_os_components {
+        let graph: Graph = Graph::from_dot(r#"digraph disjoint_nested_os_components {
             num = "1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0))),spenso::cof(3,gammalooprs::hedge(1)))"
             ext [style=invis]
             ext -> left_in:0 [id=0 particle=t]
@@ -1515,7 +1532,7 @@ mod tests {
             "../../../../tests/resources/graphs/local_os_three_loop_top_self_energy.dot"
         )
         .replace("[id=5 particle=g]", "[id=5 particle=a]");
-        let graph: Graph = Graph::import_dot(&negative_source, &load_generic_model("sm"))
+        let graph: Graph = Graph::from_dot(&negative_source, &load_generic_model("sm"))
             .unwrap()
             .remove(0);
         let cuts = CutStructure::empty(&graph);
@@ -1579,7 +1596,7 @@ mod tests {
     #[test]
     fn direct_on_shell_dispatch_rejects_multiple_proper_os_descendants() {
         test_initialise().unwrap();
-        let graph: Graph = Graph::import_dot(r#"digraph uncertified_proper_os_history {
+        let graph: Graph = Graph::from_dot(r#"digraph uncertified_proper_os_history {
             num = "1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0))),spenso::cof(3,gammalooprs::hedge(1)))"
             ext [style=invis]
             ext -> v1:0 [id=0 particle=t]
@@ -1641,17 +1658,17 @@ mod tests {
     #[test]
     fn soft_child_rejects_positive_degree_muv_parent() {
         test_initialise().unwrap();
-        let graph: Graph = finalized_runtime_dot!(digraph nested_positive_degree_hu { graph [projector=1]
+        let graph: Graph = dot!(digraph nested_positive_degree_hu { graph [projector=1]
                 edge [particle=scalar_1 num=1]
                 node [num=1]
                 ext [style=invis]
-                ext -> v1:0 [id=0 sink="{ufo_order:0}"]
-                v4:1 -> ext [id=1 source="{ufo_order:0}"]
-                v1 -> v2 [id=2 lmb_id=1 num="Q(2,spenso::cind(0))^2" source="{ufo_order:1}" sink="{ufo_order:0}"]
-                v2 -> v3 [id=3 particle=scalar_2 lmb_id=0 num="Q(3,spenso::cind(0))" source="{ufo_order:1}" sink="{ufo_order:0}"]
-                v2 -> v3 [id=4 particle=scalar_2 source="{ufo_order:2}" sink="{ufo_order:1}"]
-                v3 -> v4 [id=5 source="{ufo_order:2}" sink="{ufo_order:1}"]
-                v1 -> v4 [id=6 source="{ufo_order:2}" sink="{ufo_order:2}"]
+                ext -> v1:0 [id=0]
+                v4:1 -> ext [id=1]
+                v1 -> v2 [id=2 lmb_id=1 num="Q(2,spenso::cind(0))^2"]
+                v2 -> v3 [id=3 particle=scalar_2 lmb_id=0 num="Q(3,spenso::cind(0))"]
+                v2 -> v3 [id=4 particle=scalar_2]
+                v3 -> v4 [id=5]
+                v1 -> v4 [id=6]
             }, "scalars")
         .unwrap();
         let baseline = UVgenerationSettings {
@@ -1737,7 +1754,7 @@ mod tests {
     fn soft_and_pole_part_components_cannot_share_a_wood() {
         test_initialise().unwrap();
         let model = load_generic_model("sm");
-        let graph: Graph = Graph::import_dot(
+        let graph: Graph = Graph::from_dot(
             include_str!("../../../../tests/resources/graphs/dgse.dot"),
             &model,
         )
@@ -1785,7 +1802,7 @@ mod tests {
     #[test]
     fn disjoint_soft_and_pole_part_components_cannot_share_a_wood() {
         test_initialise().unwrap();
-        let graph: Graph = Graph::import_dot(
+        let graph: Graph = Graph::from_dot(
             stringify!(digraph asymmetric_scalar_spectacles {
                 num = "-1𝑖/2"
                 node [num = "1"]

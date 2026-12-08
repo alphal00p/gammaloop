@@ -1637,7 +1637,9 @@ impl SpensoTags {
     /// `dot` is scalar-valued, but its operands must still be validated and
     /// materialized by the tensor parser.
     pub fn is_scalar_metadata(&self, symbol: Symbol) -> bool {
-        symbol.is_scalar() && symbol != self.dot
+        (symbol.is_scalar() && symbol != self.dot)
+            || symbol == self.scalar
+            || symbol == self.pure_scalar
     }
 
     fn print_chain_factor(value: AtomView<'_>, opt: &PrintOptions) -> Option<String> {
@@ -1801,12 +1803,6 @@ impl SpensoTags {
                 .map(|factor| Self::print_chain_factor(*factor, opt))
                 .collect::<Option<Vec<_>>>()?
                 .join(" ");
-            let mut body = if settings.parens {
-                format!("lr([{factor_source}])")
-            } else {
-                factor_source
-            };
-
             let mut columns = Vec::new();
             let mut prefix = None;
             let mut suffix = None;
@@ -1854,7 +1850,14 @@ impl SpensoTags {
                 suffix = Some(typst_source(*end, opt)?);
             }
 
-            body = typst_attachment(body, columns);
+            // Only compact vector endpoints supply both a label and a port column.
+            let mut body = factor_source;
+            if !(prefix.is_some() && suffix.is_some() && columns.len() == 2) {
+                if settings.parens {
+                    body = format!("lr([{body}])");
+                }
+                body = typst_attachment(body, columns);
+            }
             if let Some(prefix) = prefix {
                 body = format!(r#"upright("⟨") {prefix} upright("|") {body}"#);
             }
@@ -3062,7 +3065,7 @@ mod tests {
             prepare_tensor_print(&chain)
                 .printer(SpensoPrintSettings::typst_options())
                 .to_string(),
-            "upright(\"⟨\") attach(#($u$,std.hide($zws$)).join(),t:std.hide(1),b:1) upright(\"|\") attach(#($lr([attach(#($gamma$,std.hide($zws$)).join(),t:mu,b:std.hide(mu))])$,std.hide($zws$)).join(),t:std.hide(●) std.hide(●),b:● ●) upright(\"|\") attach(#($v$,std.hide($zws$)).join(),t:std.hide(2),b:2) upright(\"⟩\")"
+            "upright(\"⟨\") attach(#($u$,std.hide($zws$)).join(),t:std.hide(1),b:1) upright(\"|\") attach(#($gamma$,std.hide($zws$)).join(),t:mu,b:std.hide(mu)) upright(\"|\") attach(#($v$,std.hide($zws$)).join(),t:std.hide(2),b:2) upright(\"⟩\")"
         );
     }
 
