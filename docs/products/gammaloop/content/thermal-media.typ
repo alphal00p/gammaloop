@@ -149,7 +149,10 @@ integrates such a contribution.
 
 Set `global.generation.medium.phase_quenched_difference = true` to generate a connected graph's
 phase-quenched minus unquenched contribution. For a QCD vacuum graph this is its contribution to
-$Delta p = p_"PQ" - p_"QCD"$:
+$Delta p = p_"PQ" - p_"QCD"$. At finite density and sufficiently high temperature this
+difference is a small perturbative correction relating phase-quenched lattice simulations to QCD
+(#link("https://arxiv.org/abs/2511.09627")[Gorda et al., Phys. Rev. D 114 (2026) 054056]).
+For example:
 
 // docs-example: syntax
 ```toml
