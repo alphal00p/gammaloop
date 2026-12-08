@@ -86,7 +86,7 @@ implicit first-entry choices. A description includes:
 - FeynKit observable definitions and resolved histogram schemas, keyed by stable
   observable names. Display titles may repeat. Uniform continuous axes are encoded
   by their endpoints and bin count, rather than allocating an array of edges.
-  Covariance, smoothing, legacy mitigation and selections remain user choices.
+  Covariance, legacy or cluster mitigation, and selections remain user choices.
   There are no bin contents, accumulated moments or covariance matrices.
 - Output components, supported details/diagnostics, and separate observable-support
   and observables-configured flags. Numeric values exclude the outer sampler weight;
@@ -287,8 +287,8 @@ connected workflows rather than forty unrelated entry points:
   Pass all correlated entries from one independent draw together to
   `HistogramAccumulator.fill_continuous_sample` or `fill_discrete_sample`.
   Each call counts as one sample, including empty calls. Splitting one draw across calls
-  incorrectly treats its parts as independent. Cross-bin covariance recording and fixed
-  smoothing are configured through the standalone FeynKit observable definitions.
+  incorrectly treats its parts as independent. Configure covariance and group-local
+  mitigation through the standalone FeynKit observable definitions.
 ])
 
 === Aggregate independent histogram samples
@@ -336,7 +336,7 @@ with the receiving definition is checked at merge.
 To assemble contributions from the same draw, use `accumulator.prepare_sample(result, coefficient)`
 on raw evaluation results, `accumulator.combine_same_draw(parts)`, and
 `accumulator.accumulate_contribution(complete)`. `ObservableSample` also supports binary and JSON
-transport. Each part must contain complete legacy-mitigation groups and its complete weight.
+transport. Each part must contain complete mitigation groups and its complete weight.
 Independent draws must not use this operation; merge their deltas instead. No group- or draw-ID
 inference, scheduling, or retry deduplication is performed by the observable layer.
 

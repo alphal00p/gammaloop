@@ -15,14 +15,14 @@ pub mod support;
 fn definition(
     bins: usize,
     covariance: CovarianceMode,
-    smoothing: bool,
+    cluster: bool,
     legacy: bool,
 ) -> ObservableBundleDefinition {
     let settings: EventProcessingSettings = serde_json::from_value(json!({
         "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
         "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": bins as f64, "n_bins": bins,
-            "covariance": covariance, "local_smoothing": if smoothing { Some(json!({"lambda": 0.25})) } else { None },
-            "misbinning_max_normalized_distance": if legacy { Some(0.5) } else { None }}}
+            "covariance": covariance, "misbinning_mode": if cluster { "cluster" } else { "legacy" },
+            "misbinning_max_normalized_distance": if cluster { Some(0.75) } else if legacy { Some(0.5) } else { None }}}
     })).unwrap();
     ObservableBundleDefinition::new(&settings).unwrap()
 }
@@ -49,8 +49,8 @@ fn same_draw_combination_preserves_cancellations_cross_products_and_groups() {
         },
         CovarianceMode::Dyadic,
     ] {
-        for (smoothing, legacy) in [(false, false), (true, false), (false, true)] {
-            let definition = definition(8, covariance, smoothing, legacy);
+        for (cluster, legacy) in [(false, false), (true, false), (false, true)] {
+            let definition = definition(8, covariance, cluster, legacy);
             let mut worker = definition.worker();
             let left_groups = vec![vec![event(0.75, 10.0), event(1.25, -6.0)]];
             let right_groups = vec![vec![event(0.75, -9.0), event(1.25, 7.0), event(-1.0, 2.0)]];
@@ -143,8 +143,8 @@ fn sample_batch_tree_and_serial_accumulation_share_all_statistics() {
         },
         CovarianceMode::Dyadic,
     ] {
-        for (smoothing, legacy) in [(false, false), (true, false), (false, true)] {
-            let definition = definition(8, mode, smoothing, legacy);
+        for (cluster, legacy) in [(false, false), (true, false), (false, true)] {
+            let definition = definition(8, mode, cluster, legacy);
             let mut serial = definition.worker();
             let mut left = definition.worker();
             let mut right = definition.worker();
@@ -197,7 +197,14 @@ fn million_bin_full_covariance_worker_does_not_allocate_a_matrix() {
     let definition = definition(1_000_000, CovarianceMode::Full, true, false);
     let mut worker = definition.worker();
     worker
-        .accumulate_sample(&[vec![event(50.5, 2.0)]], &1.0)
+        .accumulate_sample(
+            &[vec![
+                event(50.875, 2.0),
+                event(51.5, -1.0),
+                event(52.125, 5.0),
+            ]],
+            &1.0,
+        )
         .unwrap();
     worker.accumulate_sample(&Vec::new(), &1.0).unwrap();
     let delta = worker.take_delta();

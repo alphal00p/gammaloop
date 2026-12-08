@@ -1,11 +1,12 @@
-//! Centered sample moments and fixed, conservative histogram smoothing.
+//! Centered sample moments and histogram estimator provenance.
 //! Cross rows retain the jointly nonzero subset; full-population queries combine
 //! it with the marginal populations and the zero-product remainder. This keeps
 //! sparse workers independent of the number of untouched histogram bins.
 
-use crate::{HistogramSnapshotKind, ObservableError, RebinningDescriptor, Result};
+use crate::{ObservableError, RebinningDescriptor, Result};
 use bincode_trait_derive::{Decode, Encode};
 use schemars::JsonSchema;
+use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::alloc::Layout;
 use std::ops::Range;
@@ -60,28 +61,8 @@ impl CovarianceMode {
     }
 }
 
-/// Fixed nearest-neighbour diffusion with reflecting boundaries. The coefficient
-/// must lie in [0, 1/4]. Flows are untouched and original entry counts are retained.
-/// See [`crate::HistogramAccumulatorState::configure_statistics`] for usage.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Encode, Decode, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LocalSmoothing {
-    pub lambda: f64,
-}
-
-impl LocalSmoothing {
-    pub(crate) fn validate(self) -> Result<()> {
-        if !self.lambda.is_finite() || !(0.0..=0.25).contains(&self.lambda) {
-            return Err(ObservableError::InvalidDefinition(
-                "local smoothing lambda must be finite and in [0, 0.25]".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
 /// The estimator whose Monte Carlo errors are represented, not a claim of
-/// accuracy relative to the original unsmoothed histogram.
+/// accuracy relative to the original histogram.
 /// Inspect this through [`crate::HistogramSnapshot::statistical_status`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -91,20 +72,37 @@ pub enum HistogramEstimator {
     LegacyMisbinning {
         max_normalized_distance: f64,
     },
-    LocalSmoothing {
-        lambda: f64,
+    ClusterMisbinning {
+        max_normalized_distance: f64,
     },
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "HistogramEstimator")]
 enum EstimatorCheckpoint {
     Unmodified,
-    LegacyMisbinning { max_normalized_distance: f64 },
-    LocalSmoothing { lambda: f64 },
+    LegacyMisbinning {
+        max_normalized_distance: f64,
+    },
+    /// Binary discriminant 2 belonged to the retired linear estimator.
+    Retired,
+    ClusterMisbinning {
+        max_normalized_distance: f64,
+    },
 }
 
 impl HistogramEstimator {
+    pub(crate) fn cluster(max_normalized_distance: f64) -> Result<Self> {
+        if max_normalized_distance.is_finite() && max_normalized_distance >= 0.0 {
+            Ok(Self::ClusterMisbinning {
+                max_normalized_distance,
+            })
+        } else {
+            Err(ObservableError::InvalidDefinition(
+                "cluster misbinning distance must be finite and nonnegative".into(),
+            ))
+        }
+    }
+
     pub(crate) fn serialize_checkpoint<Output: Serializer>(
         &self,
         serializer: Output,
@@ -112,7 +110,20 @@ impl HistogramEstimator {
         if serializer.is_human_readable() {
             self.serialize(serializer)
         } else {
-            EstimatorCheckpoint::serialize(self, serializer)
+            match *self {
+                Self::Unmodified => EstimatorCheckpoint::Unmodified,
+                Self::LegacyMisbinning {
+                    max_normalized_distance,
+                } => EstimatorCheckpoint::LegacyMisbinning {
+                    max_normalized_distance,
+                },
+                Self::ClusterMisbinning {
+                    max_normalized_distance,
+                } => EstimatorCheckpoint::ClusterMisbinning {
+                    max_normalized_distance,
+                },
+            }
+            .serialize(serializer)
         }
     }
 
@@ -120,19 +131,42 @@ impl HistogramEstimator {
         deserializer: Input,
     ) -> StdResult<Self, Input::Error> {
         if deserializer.is_human_readable() {
-            Self::deserialize(deserializer)
+            match Self::deserialize(deserializer)? {
+                Self::ClusterMisbinning {
+                    max_normalized_distance,
+                } => Self::cluster(max_normalized_distance).map_err(Input::Error::custom),
+                estimator => Ok(estimator),
+            }
         } else {
-            EstimatorCheckpoint::deserialize(deserializer)
+            match EstimatorCheckpoint::deserialize(deserializer)? {
+                EstimatorCheckpoint::Unmodified => Ok(Self::Unmodified),
+                EstimatorCheckpoint::LegacyMisbinning {
+                    max_normalized_distance,
+                } => Ok(Self::LegacyMisbinning {
+                    max_normalized_distance,
+                }),
+                EstimatorCheckpoint::ClusterMisbinning {
+                    max_normalized_distance,
+                } => Self::cluster(max_normalized_distance).map_err(Input::Error::custom),
+                EstimatorCheckpoint::Retired => {
+                    Err(Input::Error::custom("retired linear histogram estimator"))
+                }
+            }
         }
     }
 
     pub(crate) fn same_definition(self, other: Self) -> bool {
         match (self, other) {
             (Self::Unmodified, Self::Unmodified) => true,
-            (Self::LocalSmoothing { lambda: left }, Self::LocalSmoothing { lambda: right }) => {
-                left.to_bits() == right.to_bits()
-            }
             (
+                Self::ClusterMisbinning {
+                    max_normalized_distance: left,
+                },
+                Self::ClusterMisbinning {
+                    max_normalized_distance: right,
+                },
+            )
+            | (
                 Self::LegacyMisbinning {
                     max_normalized_distance: left,
                 },
@@ -904,38 +938,6 @@ impl HistogramCorrelations {
         }
     }
 
-    pub(crate) fn configure(
-        &mut self,
-        bins: usize,
-        kind: HistogramSnapshotKind,
-        mode: CovarianceMode,
-        smoothing: Option<LocalSmoothing>,
-        legacy_distance: Option<f64>,
-    ) -> Result<()> {
-        Self::validate_storage(bins, mode)?;
-        if let Some(smoothing) = smoothing {
-            smoothing.validate()?;
-            if kind == HistogramSnapshotKind::Discrete || legacy_distance.is_some() {
-                return Err(ObservableError::InvalidDefinition(
-                    "local smoothing requires continuous bins and cannot accompany legacy mitigation".into(),
-                ));
-            }
-        }
-        *self = Self::new(bins, mode);
-        self.estimator = if let Some(smoothing) = smoothing {
-            HistogramEstimator::LocalSmoothing {
-                lambda: smoothing.lambda,
-            }
-        } else if let Some(max_normalized_distance) = legacy_distance {
-            HistogramEstimator::LegacyMisbinning {
-                max_normalized_distance,
-            }
-        } else {
-            HistogramEstimator::Unmodified
-        };
-        Ok(())
-    }
-
     pub(crate) fn cross_product(&self, left: usize, right: usize) -> Option<f64> {
         let (left, right) = (left.min(right), left.max(right));
         self.rows
@@ -1236,7 +1238,50 @@ impl HistogramCorrelations {
 
 #[cfg(test)]
 mod tests {
-    use super::CenteredMoment;
+    use super::{CenteredMoment, HistogramEstimator};
+    use bincode::{config, serde as bincode_serde};
+    use serde::{Deserialize, Serialize};
+
+    #[test]
+    fn binary_estimator_tags_preserve_legacy_and_reject_retired_smoothing() {
+        #[derive(Deserialize, Serialize)]
+        struct Checkpoint(
+            #[serde(
+                serialize_with = "HistogramEstimator::serialize_checkpoint",
+                deserialize_with = "HistogramEstimator::deserialize_checkpoint"
+            )]
+            HistogramEstimator,
+        );
+        let mut retired = vec![2];
+        retired.extend(0.125_f64.to_le_bytes());
+        assert!(
+            bincode_serde::decode_from_slice::<Checkpoint, _>(&retired, config::standard())
+                .is_err()
+        );
+        for (tag, estimator) in [
+            (0, HistogramEstimator::Unmodified),
+            (
+                1,
+                HistogramEstimator::LegacyMisbinning {
+                    max_normalized_distance: 0.125,
+                },
+            ),
+            (
+                3,
+                HistogramEstimator::ClusterMisbinning {
+                    max_normalized_distance: 0.125,
+                },
+            ),
+        ] {
+            let bytes =
+                bincode_serde::encode_to_vec(Checkpoint(estimator), config::standard()).unwrap();
+            assert_eq!(bytes[0], tag);
+            let (restored, consumed): (Checkpoint, usize) =
+                bincode_serde::decode_from_slice(&bytes, config::standard()).unwrap();
+            assert_eq!(consumed, bytes.len());
+            assert_eq!(restored.0, estimator);
+        }
+    }
 
     #[test]
     fn centered_spread_survives_large_offsets_and_population_merges() {

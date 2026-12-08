@@ -884,7 +884,7 @@ impl PyObservableBundle {
     /// Parameters
     /// ----------
     /// sample : ObservableSample
-    ///     One complete independent draw after weighting and smoothing.
+    ///     One complete independent draw after weighting and group-local mitigation.
     fn accumulate_sample(&mut self, sample: &PyObservableSample) -> PyResult<()> {
         self.inner
             .accumulate_sample(&sample.inner)
@@ -907,7 +907,7 @@ impl PyObservableBundle {
 #[pymethods]
 impl PyObservableAccumulator {
     /// Combine disjoint parts of one draw, not independent samples. Each part must
-    /// contain complete legacy-mitigation groups. Weights and smoothing are not reapplied.
+    /// contain complete mitigation groups. Weights and mitigation have already been applied.
     ///
     /// Examples
     /// --------

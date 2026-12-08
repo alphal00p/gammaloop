@@ -25,7 +25,7 @@ pub use feynkit_observables::{
     HistogramProcessInfo, HistogramSettings, HistogramSnapshot, HistogramSnapshotKind,
     HistogramStatisticalStatus, HistogramStatisticsSnapshot, IndependentEstimate,
     IndependentEstimateAccumulator, IndependentEstimateContribution, IndependentEstimateLayout,
-    JetAlgorithm, JetClustering, JetClusteringSettings, JetQuantitySettings, LocalSmoothing,
+    JetAlgorithm, JetClustering, JetClusteringSettings, JetQuantitySettings, MisbinningMode,
     ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
     ObservableBinAccumulator, ObservableBinEntry, ObservableBundleDefinition,
     ObservableDefinitionId, ObservableError, ObservableFileFormat, ObservableHistogramStatistics,

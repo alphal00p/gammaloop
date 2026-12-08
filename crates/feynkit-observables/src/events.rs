@@ -135,7 +135,7 @@ impl<Scalar> Event<Scalar> {
     }
 }
 
-/// Correlated contributions within which misbinning mitigation may pair entries.
+/// Correlated contributions within which misbinning mitigation may combine entries.
 /// See [`crate::EventProcessingRuntime::prepare_sample`] for processing grouped events.
 pub type EventGroup<Scalar> = Vec<Event<Scalar>>;
 /// All groups belonging to one independent statistical sample.

@@ -1414,7 +1414,7 @@ class HistogramSnapshot:
     @property
     def supports_misbinning_mitigation(self) -> builtins.bool:
         r"""
-        Whether this histogram supports legacy boundary mitigation.
+        Whether this histogram supports group-local boundary mitigation.
         """
     @property
     def x_min(self) -> typing.Optional[builtins.float]:
@@ -2008,8 +2008,8 @@ class ObservableAccumulator:
         """
     def combine_same_draw(self, parts: typing.Sequence[ObservableSample]) -> ObservableSample:
         r"""
-        Assemble disjoint parts of one draw, each containing complete legacy-mitigation
-        groups. Does not reapply weights or smoothing. Independent draws must not use this.
+        Assemble disjoint parts of one draw, each containing complete mitigation
+        groups. Weights and group-local mitigation have already been applied.
         Example: complete = accumulator.combine_same_draw([left, right]).
         """
     def accumulate_contribution(self, sample: ObservableSample) -> None:

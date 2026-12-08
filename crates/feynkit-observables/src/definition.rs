@@ -9,8 +9,8 @@ use crate::{
     ContinuousHistogramConfig, ContinuousHistogramSettings, CovarianceMode, DiscreteBinOrdering,
     DiscreteHistogramSettings, EventProcessingRuntime, EventProcessingSettings,
     HistogramAccumulatorState, HistogramEstimator, HistogramProcessInfo, HistogramSnapshot,
-    HistogramSnapshotKind, LocalSmoothing, ObservableAccumulatorBundle, ObservableError,
-    ObservablePhase, ObservableValueTransform, Result,
+    HistogramSnapshotKind, ObservableAccumulatorBundle, ObservableError, ObservablePhase,
+    ObservableValueTransform, Result,
 };
 use bincode::config;
 use bincode::serde as bincode_serde;
@@ -324,7 +324,7 @@ pub struct HistogramDefinition {
     pub bin_labels: Vec<Option<String>>,
     /// Cross-bin statistical information retained during sampling.
     pub covariance: CovarianceMode,
-    /// Original, legacy-mitigated, or locally smoothed estimator.
+    /// Original or group-mitigated estimator.
     pub estimator: HistogramEstimator,
 }
 
@@ -462,8 +462,7 @@ impl HistogramDefinition {
     pub(crate) fn configure(
         &mut self,
         covariance: CovarianceMode,
-        smoothing: Option<LocalSmoothing>,
-        legacy: Option<f64>,
+        estimator: HistogramEstimator,
     ) -> Result<()> {
         binning::validate_bin_count(self.n_bins)?;
         HistogramCorrelations::validate_storage(self.n_bins, covariance)?;
@@ -478,24 +477,8 @@ impl HistogramDefinition {
                     .into(),
             ));
         }
-        if let Some(smoothing) = smoothing {
-            smoothing.validate()?;
-            if self.kind == HistogramSnapshotKind::Discrete || legacy.is_some() {
-                return Err(ObservableError::InvalidDefinition(
-                    "local smoothing requires continuous bins without legacy mitigation".into(),
-                ));
-            }
-        }
         self.covariance = covariance;
-        self.estimator = match (smoothing, legacy) {
-            (Some(smoothing), _) => HistogramEstimator::LocalSmoothing {
-                lambda: smoothing.lambda,
-            },
-            (_, Some(max_normalized_distance)) => HistogramEstimator::LegacyMisbinning {
-                max_normalized_distance,
-            },
-            _ => HistogramEstimator::Unmodified,
-        };
+        self.estimator = estimator;
         Ok(())
     }
 
@@ -579,7 +562,7 @@ mod tests {
                     ObservableSettings {
                         quantity: "total".into(),
                         covariance: CovarianceMode::None,
-                        local_smoothing: None,
+                        misbinning_mode: Default::default(),
                         selections: Vec::new(),
                         entry_selection: EntrySelection::All,
                         entry_index: 0,

@@ -10,7 +10,7 @@ use std::ops::Range;
 
 impl HistogramSnapshot {
     /// Report marginal uncertainty availability separately from recording policy
-    /// and smoothing provenance. Availability does not establish convergence.
+    /// and mitigation provenance. Availability does not establish convergence.
     ///
     /// ```
     /// use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState, UncertaintyStatus};

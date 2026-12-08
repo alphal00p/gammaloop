@@ -16,7 +16,7 @@ fn snapshot(mode: CovarianceMode, weights: &[f64]) -> ObservableSnapshotBundle {
         ..ContinuousHistogramConfig::default()
     })
     .unwrap();
-    histogram.configure_statistics(mode, None).unwrap();
+    histogram.configure_statistics(mode).unwrap();
     for &weight in weights {
         histogram
             .fill_continuous_sample(&[(0.5, weight), (1.5, -weight * 0.5), (3.5, weight * 0.25)])
@@ -195,7 +195,7 @@ fn discrete_full_and_dyadic_union_uses_canonical_range_statistics() {
             vec![],
         )
         .unwrap();
-        histogram.configure_statistics(mode, None).unwrap();
+        histogram.configure_statistics(mode).unwrap();
         for weight in [1.0, 3.0] {
             histogram
                 .fill_discrete_sample(&[
@@ -247,7 +247,7 @@ fn discrete_dyadic_integrals_preserve_display_order_and_inferred_pairs() {
         )
         .unwrap();
         histogram
-            .configure_statistics(CovarianceMode::Dyadic, None)
+            .configure_statistics(CovarianceMode::Dyadic)
             .unwrap();
         for weight in [1.0, 3.0] {
             histogram
@@ -322,12 +322,9 @@ fn large_sparse_rebin_retains_linear_statistical_storage() {
     })
     .unwrap();
     histogram
-        .configure_statistics(
-            CovarianceMode::Banded {
-                max_bin_distance: 1,
-            },
-            None,
-        )
+        .configure_statistics(CovarianceMode::Banded {
+            max_bin_distance: 1,
+        })
         .unwrap();
     histogram
         .fill_continuous_sample(&[(0.5, 1.0), (1.5, 2.0), (2.5, 3.0)])
@@ -366,7 +363,7 @@ fn rebin_reconstructs_consistent_reporting_sums_from_centered_statistics() {
             ..ContinuousHistogramConfig::default()
         })
         .unwrap();
-        histogram.configure_statistics(mode, None).unwrap();
+        histogram.configure_statistics(mode).unwrap();
         for value in [1e8, 1e8 + 1.0] {
             histogram
                 .fill_continuous_sample(&[(0.5, value), (1.5, -1e8 + 1.0)])
@@ -414,7 +411,7 @@ fn discrete_order_is_not_identity_and_titles_are_not_keys() {
     )
     .unwrap();
     histogram
-        .configure_statistics(CovarianceMode::Full, None)
+        .configure_statistics(CovarianceMode::Full)
         .unwrap();
     histogram
         .fill_discrete_sample(&[(-2, 3.0), (1, -2.0)])

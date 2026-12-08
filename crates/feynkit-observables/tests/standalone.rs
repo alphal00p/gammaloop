@@ -2,7 +2,7 @@ use feynkit_kinematics::{FourMomentum, JetAlgorithm};
 use feynkit_observables::{
     ContinuousHistogramSettings, CovarianceMode, EntrySelection, Event, EventMetadata,
     EventProcessingRuntime, EventProcessingSettings, FilterQuantity, HistogramSettings,
-    HistogramSnapshot, JetClustering, JetClusteringSettings, JetQuantitySettings, LocalSmoothing,
+    HistogramSnapshot, JetClustering, JetClusteringSettings, JetQuantitySettings, MisbinningMode,
     ObservableCoordinate, ObservablePhase, ObservableSettings, ObservableSnapshotBundle,
     ObservableValueTransform, ParticleQuantitySettings, QuantityComputationSettings,
     QuantityEvaluator, QuantitySettings,
@@ -174,7 +174,7 @@ fn settings(distance: Option<f64>) -> EventProcessingSettings {
                 phase: ObservablePhase::Real,
                 misbinning_max_normalized_distance: distance,
                 covariance: Default::default(),
-                local_smoothing: None,
+                misbinning_mode: Default::default(),
                 histogram: HistogramSettings::Continuous(ContinuousHistogramSettings {
                     x_min: 0.0,
                     x_max: 3.0,
@@ -582,11 +582,12 @@ fn misbinning_rebin_retains_inclusive_sample_moments() {
 }
 
 #[test]
-fn local_smoothing_is_sample_local_and_independent_of_event_splitting() {
+fn cluster_mitigation_respects_groups_and_survives_merge_and_restore() {
     let mut definitions = settings(None);
     let observable = definitions.observables.get_mut("x").unwrap();
     observable.covariance = CovarianceMode::Full;
-    observable.local_smoothing = Some(LocalSmoothing { lambda: 0.25 });
+    observable.misbinning_mode = MisbinningMode::Cluster;
+    observable.misbinning_max_normalized_distance = Some(1.0);
     let mut unsplit = EventProcessingRuntime::from_settings(&definitions).unwrap();
     let mut split = EventProcessingRuntime::from_settings(&definitions).unwrap();
     let mut worker = unsplit.cleared_observable_clone();
@@ -605,18 +606,10 @@ fn local_smoothing_is_sample_local_and_independent_of_event_splitting() {
     }
     let left = &unsplit.snapshot_bundle().unwrap().histograms["x"];
     let right = &split.snapshot_bundle().unwrap().histograms["x"];
-    for left_index in 0..3 {
-        assert_eq!(
-            left.bins[left_index].sum_weights_squared,
-            right.bins[left_index].sum_weights_squared
-        );
-        for right_index in 0..3 {
-            assert_eq!(
-                left.covariance(left_index, right_index).unwrap(),
-                right.covariance(left_index, right_index).unwrap()
-            );
-        }
-    }
+    assert_eq!(left.bins[0].sum_weights_squared, 8.0);
+    assert_eq!(right.bins[0].sum_weights_squared, 200.0);
+    assert_eq!(left.covariance(0, 1).unwrap(), 4.0 / 3.0);
+    assert_eq!(right.covariance(0, 1).unwrap(), -20.0);
     worker.accumulate_sample(&unsplit_groups, &2.0).unwrap();
     let mut reference = EventProcessingRuntime::from_settings(&definitions).unwrap();
     reference
@@ -634,10 +627,4 @@ fn local_smoothing_is_sample_local_and_independent_of_event_splitting() {
         .rebin(3)
         .unwrap();
     assert_eq!(rebinned.bins[0].sum_weights_squared, 96.0);
-    definitions
-        .observables
-        .get_mut("x")
-        .unwrap()
-        .misbinning_max_normalized_distance = Some(0.1);
-    assert!(EventProcessingRuntime::from_settings(&definitions).is_err());
 }

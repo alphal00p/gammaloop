@@ -250,33 +250,33 @@ anchor = "pub struct EventProcessingRuntime {"
 # Reviewed 2026-11-17: Architecture records sparse sample-level reduction, explicit outer weights and independent-population estimates; raw snapshots remain checkpoints.
 # Reviewed 2026-12-05: The standalone boundary, per-call clustering, and unchanged group-local mitigation are documented.
 # Reviewed 2026-12-07: typed draws, borrowed recovery and independent campaign algebra are documented in section 3.4.
-digest = "0c6f0381dd2ba4e3c86da4f174f800799b353069"
+digest = "96cc6a55c2c4a470ac94814bfc1cadea3bd1c349"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/definition.rs"
 symbol = "feynkit_observables::ObservableBundleDefinition"
 anchor = "pub struct ObservableBundleDefinition {"
-digest = "7956b1eada7d76f0ce20b026ab079ef291187e97"
+digest = "2fd4ea8499add0a90164f25989d97f5c88d7d45b"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/classification.rs"
 symbol = "feynkit_observables::EventClassifier"
 anchor = "pub struct EventClassifier<'event, Scalar: ObservableScalar> {"
 # Reviewed 2026-12-08: weight-independent classification shares the compiled histogram program and caches clustering per event.
-digest = "d1ff4a18a3098191dd936191e13170b25596bead"
+digest = "727000aaff47d5304f81ec75a8b5aa08b77b9dca"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/legacy.rs"
 symbol = "feynkit_observables::IndependentEstimateAccumulator::import_legacy_json"
 anchor = "pub fn import_legacy_json("
 # Reviewed 2026-12-08: explicit analysis-only legacy import preserves means, not unrecorded covariance or raw-resume state.
-digest = "8ab7870f81c0d033c52604989dc8069bb3c30e35"
+digest = "e1e76ce518afad2ce19fb6fb1b8ce4b9209b6ffb"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/sparse.rs"
 symbol = "feynkit_observables::ObservableBatchDelta"
 anchor = "pub struct ObservableBatchDelta {"
-digest = "c786a3eed0c323d4ce03ebb768ee544fcbb23834"
+digest = "6d5215b3802ce08ce28c63543a43864301052823"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/pending.rs"
@@ -288,7 +288,8 @@ digest = "7ad22700605016d116a25f83d82aee7df151de53"
 path = "crates/feynkit-observables/src/processing.rs"
 symbol = "feynkit_observables::processing::HistogramObservable"
 anchor = "pub(crate) struct HistogramObservable {"
-digest = "9aa3b978a34f4f5a9716710768fcedd6b5275015"
+# Reviewed 2026-12-08: group-local cluster averaging and its estimator provenance are documented alongside the legacy rule.
+digest = "2e698c81c9df2b278491753805a40bdd7b98ff83"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
@@ -300,7 +301,7 @@ digest = "8100f74791bfd6f56741c0e3c26d54ebcd051b78"
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"
 symbol = "feynkit_observables::RebinningDescriptor"
 anchor = "pub struct RebinningDescriptor {"
-digest = "9336d966d178c83ac4b1ead374d6c77b4f23c00b"
+digest = "e4799bfde9c5ccf881c20cf5431b0827656c7bcc"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/transport.rs"
@@ -318,7 +319,7 @@ digest = "f116a1f6f5f52e6cdffcf06ed0a3b7e37cb5ac14"
 path = "crates/feynkit-observables/src/independent/layout.rs"
 symbol = "feynkit_observables::IndependentEstimateLayout"
 anchor = "pub struct IndependentEstimateLayout {"
-digest = "481feb27af8f6b086055257deebea45347b32437"
+digest = "e52f810558ffe30fa8a5c82f2df4a5a610f45b0a"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/numbers.rs"
@@ -343,7 +344,7 @@ path = "crates/feynkit-py/src/observables.rs"
 symbol = "feynkit_py::observables"
 anchor = "pub struct PyObservableSnapshot {"
 # Reviewed 2026-12-06: executable Python reference examples declare their worker and histogram prerequisites.
-digest = "29a501f66f45218bedd3faecb37561fb9217804d"
+digest = "868cc248ffa666bcb864d136f5781397dc339937"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/observables.rs"
@@ -355,50 +356,50 @@ digest = "96b59a6f73d7284deb8323b5b84166c6e0c7788d"
 path = "crates/gammalooprs/src/observables/mod.rs"
 symbol = "gammalooprs::observables::EventProcessingRuntime"
 anchor = "pub struct EventProcessingRuntime {"
-digest = "2b7644f94794cea7b175f94f73c53ca8a4fc0b4d"
+digest = "166149c1bcacee6f6428b5661cef3457495f305c"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/events.rs"
 symbol = "feynkit_observables::Event"
 anchor = "pub struct Event<Scalar> {"
-digest = "7268b4d03abc14b049b584ab91ce9d85633ae400"
+digest = "111576c6860d14a583a5b8729be9016816d901f3"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/settings.rs"
 symbol = "feynkit_observables::ObservableSettings"
 anchor = "pub struct ObservableSettings {"
-digest = "a77f35d7e3ee57bbf182d540ae6170ce190ac40f"
+digest = "58ba7863841d419db39551f1aaa8b39098eebbae"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/statistics.rs"
 symbol = "feynkit_observables::HistogramAccumulatorState"
 anchor = "pub struct HistogramAccumulatorState {"
-digest = "15eb8485aff3e3b95cef61f68e19d70d6f9bae02"
+digest = "02b9e00512e0ea1c82c0423a1a558b48656d8e51"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/correlations.rs"
 symbol = "feynkit_observables::CovarianceMode"
 anchor = "pub enum CovarianceMode {"
 # Reviewed 2026-12-06: binary histogram checkpoints use discriminants without changing tagged JSON or compiled-definition fingerprints.
-digest = "0abb5a62605cbb47d2af93168fdda73425fbc21d"
+digest = "0f37db6b993aa97b90f9559d1a25961bb50dd685"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning.rs"
 symbol = "feynkit_observables::HistogramSnapshot"
 anchor = "impl HistogramSnapshot {"
-digest = "fbc04ebf2062b7b2ecbcc3fca7ce036d888fd59a"
+digest = "c718de8bcc6fcf7726b746ceb5615356e16a178c"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/memory.rs"
 symbol = "feynkit_observables::ObservableMemoryEstimate"
 anchor = "pub struct ObservableMemoryEstimate {"
-digest = "2b8c81bea82e9a2895af05a74562343d69c5f06c"
+digest = "3aa1939b3f590e5c04b36ee2f440a27334fcc161"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/sample.rs"
 symbol = "feynkit_observables::HistogramAccumulatorState"
 anchor = "impl HistogramAccumulatorState {"
-digest = "31033aa38b6f3955981b0560f151cf4791e7dbb6"
+digest = "990ab47b81d160de4e0150744fb1b4bc3b7595a6"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/python.rs"
@@ -426,7 +427,7 @@ anchor = "struct GammaLoopAPI {"
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
 # Reviewed 2026-12-05: No public event-schema impact: only the removed, nonserialized clustering cache initializer changes.
 # Reviewed 2026-12-06: the independent StateMetadataReader is registered without constructing GammaLoopAPI.
-digest = "08ff8abb6effa712c7a9169e19a9457669756309"
+digest = "6048679a5c35636c4ef37f79553394649ee3319e"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"

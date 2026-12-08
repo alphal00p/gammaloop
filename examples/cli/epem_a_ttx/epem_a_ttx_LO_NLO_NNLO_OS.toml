@@ -78,7 +78,7 @@
 # Jets retain anti-kt R=0.4, min_jpt=20 GeV. Omitted clustered_pdgs resolves
 # massless QCD species from the model, including its ghosts (not legacy +/-82).
 # The reference histogram ranges also include the LO top-energy endpoint.
-# No Higgs observables, covariance override, smoothing, or legacy mitigation.
+# No Higgs observables, covariance override, or misbinning mitigation.
 
 [cli_settings.state]
 folder = "./examples/cli/epem_a_ttx/state_LO_NLO_NNLO_OS"

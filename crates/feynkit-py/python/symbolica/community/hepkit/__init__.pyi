@@ -9142,7 +9142,7 @@ class ObservableAccumulator:
     def combine_same_draw(self, parts: typing.Sequence[ObservableSample]) -> ObservableSample:
         r"""
         Combine disjoint parts of one draw, not independent samples. Each part must
-        contain complete legacy-mitigation groups. Weights and smoothing are not reapplied.
+        contain complete mitigation groups. Weights and mitigation have already been applied.
 
         Examples
         --------
@@ -9460,7 +9460,7 @@ class ObservableBundle:
         Parameters
         ----------
         sample : ObservableSample
-            One complete independent draw after weighting and smoothing.
+            One complete independent draw after weighting and group-local mitigation.
         """
     def snapshot(self) -> ObservableSnapshot:
         r"""

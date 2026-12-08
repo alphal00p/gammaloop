@@ -1807,8 +1807,8 @@ configured slots, including when an incoming batch already reaches that occupanc
 never uses marginal occupancy to allocate cross moments. Draining clears adaptive storage and
 still produces the identical sparse protocol; no full snapshot or definition is sent per batch.
 
-Every retained draw becomes an `ObservableSample` after group-local legacy mitigation and
-complete-sample smoothing. One moment kernel converts this into sparse sufficient statistics
+Every retained draw becomes an `ObservableSample` after group-local mitigation and
+complete-draw aggregation. One moment kernel converts this into sparse sufficient statistics
 for both serial and worker accumulation. Worker batches use `ObservableBatchDelta`: sorted
 numeric identifiers, marginal/cross/dyadic moments, totals, and diagnostics. Compatible receivers
 validate all updates before mutation. Draining a worker excludes committed history. Full
@@ -1833,8 +1833,8 @@ unchanged. Status rendering does not construct histogram snapshots merely to ins
 
 `ObservableBundleDefinition::combine_same_draw` assembles prepared, fully weighted contributions
 before the shared moment kernel. It validates contributions without squaring partial weights;
-inputs must belong to one draw and contain complete legacy-mitigation groups. Fixed linear
-smoothing is not repeated. Only the final assembled sample advances the attempt count.
+inputs must belong to one draw and contain complete mitigation groups.
+Only the final assembled sample advances the attempt count.
 Binary sample and delta transport share one versioned codec across Rust and both Python hosts;
 decoding rejects wrong payload kinds, unsupported versions, truncation, and trailing bytes.
 Definition compatibility and moment structure remain checked at the receiving statistical boundary.
@@ -1877,7 +1877,7 @@ during current snapshot decoding. Current-format fields in a legacy import are r
 `RebinningDescriptor` represents current coverage with per-start contiguous end limits and
 canonical extra aggregate ranges. It is computed from retained moments, not the original policy
 name or observed values. Rebinning and capability queries share its structural checks. This does
-not assert sufficient sample counts, numerical conditioning, or unbiasedness of smoothing.
+not assert sufficient sample counts, numerical conditioning, or absence of mitigation bias.
 GammaLoop Python histogram snapshots retain the full standalone snapshot, including covariance,
 so they can expose the descriptor and subsequent statistical transformations without information loss.
 
@@ -1931,15 +1931,17 @@ Centered moments are authoritative for uncertainty queries, parallel merging and
 removal; raw sums are retained for reporting and validated for consistency. Integral
 statistics retain their own first moments to preserve their original signed summation order.
 
-The port preserves `misbinning_max_normalized_distance` without algorithmic changes:
+The default legacy mode preserves `misbinning_max_normalized_distance`:
 within each group it greedily pairs nearest opposite-sign nonzero fills in adjacent
 in-range bins, using an inclusive normalized-distance cutoff and stable tie order.
 Each fill participates at most once and both weights become their arithmetic mean.
 Underflow/overflow are not paired; pair and mitigated-fill counters retain their meaning.
 
 Optional full and banded cross moments, or dyadic aggregate moments, are accumulated
-after complete sample reduction. Fixed local smoothing is a separate, mutually exclusive
-alternative to legacy mitigation and also precedes moment accumulation. Covariance uses
+after complete sample reduction. Cluster mitigation sorts the finite fills of each group by
+transformed coordinate and links consecutive fills separated by less than the configured
+fraction of a bin width. Each connected cluster shares its weight equally among its original
+entries, including flow entries, before any second moments are formed. Covariance uses
 sample means and includes zero/empty attempts. Full mode includes flow correlations;
 every mode records inclusive moments with and without flows. New and committed moments
 follow the same worker-transfer, checkpoint, rescaling, and merge lifecycle as bin moments.

@@ -1596,8 +1596,8 @@ impl PyObservableAccumulator {
         })
     }
 
-    /// Assemble disjoint parts of one draw, each containing complete legacy-mitigation
-    /// groups. Does not reapply weights or smoothing. Independent draws must not use this.
+    /// Assemble disjoint parts of one draw, each containing complete mitigation
+    /// groups. Weights and group-local mitigation have already been applied.
     /// Example: complete = accumulator.combine_same_draw([left, right]).
     fn combine_same_draw(
         &self,
@@ -2055,7 +2055,7 @@ impl PyHistogramSnapshot {
     fn value_transform(&self) -> String {
         format!("{:?}", self.inner.value_transform).to_lowercase()
     }
-    /// Whether this histogram supports legacy boundary mitigation.
+    /// Whether this histogram supports group-local boundary mitigation.
     #[getter]
     fn supports_misbinning_mitigation(&self) -> bool {
         self.inner.supports_misbinning_mitigation

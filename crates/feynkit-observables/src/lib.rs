@@ -1,6 +1,6 @@
 //! Event quantities, selectors, and sparse correlated histogram statistics.
 //!
-//! Each event-group list is one independent sample. Legacy mitigation is confined
+//! Each event-group list is one independent sample. Misbinning mitigation is confined
 //! to complete groups; statistical moments combine all groups in the draw.
 //! See [`ObservableBundleDefinition`] for sparse workers and receiving bundles.
 //! Quantities retain input scalar precision; histogram storage and persisted
@@ -42,7 +42,7 @@ pub use binning::{CanonicalBinIndex, DisplayBinIndex, HistogramBinPosition};
 pub use classification::{EventClassifier, ObservableBinEntry};
 pub use clustering::JetClustering;
 pub use correlations::{
-    CenteredMoment, CovarianceMode, HistogramEstimator, HistogramStatisticalStatus, LocalSmoothing,
+    CenteredMoment, CovarianceMode, HistogramEstimator, HistogramStatisticalStatus,
     UncertaintyStatus,
 };
 pub use definition::{HistogramDefinition, ObservableBundleDefinition, ObservableDefinitionId};
@@ -66,12 +66,12 @@ pub use settings::{
     ContinuousHistogramSettings, CountRangeSelectorSettings, DiscreteBinDomainSettings,
     DiscreteBinLabelsSettings, DiscreteBinOrdering, DiscreteHistogramSettings,
     DiscreteRangeSelectorSettings, EntrySelection, FilterQuantity, HistogramProcessInfo,
-    HistogramSettings, JetClusteringSettings, JetQuantitySettings, ObservableFileFormat,
-    ObservablePhase, ObservableSettings, ObservableValueTransform, ObservablesSettings,
-    PairQuantity, PairingMode, ParticleQuantitySettings, QuantitiesSettings, QuantityComputation,
-    QuantityComputationSettings, QuantityOrder, QuantityOrdering, QuantitySettings,
-    SelectorDefinitionSettings, SelectorReduction, SelectorSettings, SelectorsSettings,
-    ValueRangeSelectorSettings,
+    HistogramSettings, JetClusteringSettings, JetQuantitySettings, MisbinningMode,
+    ObservableFileFormat, ObservablePhase, ObservableSettings, ObservableValueTransform,
+    ObservablesSettings, PairQuantity, PairingMode, ParticleQuantitySettings, QuantitiesSettings,
+    QuantityComputation, QuantityComputationSettings, QuantityOrder, QuantityOrdering,
+    QuantitySettings, SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
+    SelectorsSettings, ValueRangeSelectorSettings,
 };
 pub use sparse::{
     BinContribution, BinMomentDelta, CrossMomentDelta, DyadicMomentDelta, HistogramDelta,
