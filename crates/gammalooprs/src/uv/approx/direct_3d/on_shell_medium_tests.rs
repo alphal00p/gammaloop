@@ -18,7 +18,7 @@ use crate::cff::CutCFFIndex;
 use crate::cff::expression::OrientationID;
 use crate::graph::cuts::CutSet;
 use crate::graph::{Graph, LMBext};
-use crate::initialisation::test_initialise;
+use crate::initialisation;
 use crate::integrands::process::fermi_surface::FermiSurfaceSector;
 use crate::integrands::process::param_builder::ParamBuilderGraph;
 use crate::integrands::process::{MomentumSpaceEvaluationInput, ProcessIntegrand};
@@ -30,15 +30,13 @@ use crate::processes::Amplitude;
 use crate::settings::global::{GenerationSettings, OrientationPattern};
 use crate::settings::runtime::HFunction;
 use crate::settings::{GlobalSettings, RuntimeSettings};
-use crate::utils::{F, GS, W_, load_generic_model, test_utils, vakint};
+use crate::utils::{self, F, GS, W_, test_utils};
 use crate::uv::approx::final_integrand::FinalIntegrandBuilder;
 use crate::uv::approx::integrated::{Integrated, IntegratedCts};
 use crate::uv::approx::local_3d::Localizer;
-use crate::uv::approx::local_4d::on_shell_forest_tests::{
-    disjoint_quark_fixture, nested_gluon_fixture, nested_quark_fixture, three_loop_quark_fixture,
+use crate::uv::approx::local_4d::{
+    self, Full4dCts, Local4dCts, on_shell_forest_tests, on_shell_tests,
 };
-use crate::uv::approx::local_4d::on_shell_tests::fixture;
-use crate::uv::approx::local_4d::{Full4dCts, Local4dCts, uv_limit};
 use crate::uv::approx::{ForestNodeLike, OrientationProjection, Rooted, UVCtx};
 use crate::uv::hedge_poset::OwnedForestNode;
 use crate::uv::overlap_numerators::NumeratorJetCache;
@@ -52,7 +50,7 @@ use super::{Direct3dApproximation, Direct3dCts, DirectResidueBranches};
 type EvalValue = Complex<F<f64>>;
 
 fn sm_thermal_model(top_mass: f64, baryon_mu: f64) -> Result<Model> {
-    let mut model = load_generic_model("sm");
+    let mut model = utils::load_generic_model("sm");
     let mut card = InputParamCard::from_file(
         test_utils::workspace_root().join("assets/models/json/sm/restrict_thermal.json"),
     )?;
@@ -220,10 +218,7 @@ struct KinematicPoint<'a> {
 }
 
 fn evaluate_canonical_at_point(graph: &Graph, canonical: &Atom, point: KinematicPoint<'_>) -> Atom {
-    let mut replacements = vec![
-        (Atom::var(GS.m_uv_vacuum), Atom::num(point.m_uv)),
-        (Atom::var(GS.pi), Atom::num(1)),
-    ];
+    let mut replacements = vec![(Atom::var(GS.m_uv_vacuum), Atom::num(point.m_uv))];
     for (_, edge, _) in graph.iter_edges_of(&graph.full_filter()) {
         let edge_mass = graph[edge].mass_atom(&graph.model);
         if !edge_mass.is_zero() {
@@ -287,7 +282,7 @@ fn integrate_one_loop_os(
     settings: &UVgenerationSettings,
 ) -> Result<IntegratedCts> {
     let ctx = UVCtx::new(graph, &graph.model, settings);
-    let local = uv_limit(
+    let local = local_4d::uv_limit(
         &Full4dCts::from_factorized_local(&Local4dCts::root()),
         &ctx,
         component,
@@ -299,7 +294,7 @@ fn integrate_one_loop_os(
         number_of_terms_in_epsilon_expansion: 4,
         ..settings.vakint.true_settings()
     };
-    let integrated = Integrated::new(vakint()?, &vakint_settings)
+    let integrated = Integrated::new(utils::vakint()?, &vakint_settings)
         .run(&local, &ctx, component, root, component, root)?;
     assert!(
         !integrated
@@ -373,8 +368,8 @@ fn reconstruct_fermi_sectors(graph: &Graph, expression: &Atom) -> Result<(usize,
 
 #[test]
 fn complete_domain_direct_os_is_vacuum_and_temperature_independent() -> Result<()> {
-    test_initialise()?;
-    let (base_graph, current, root) = fixture(false)?;
+    initialisation::test_initialise()?;
+    let (base_graph, current, root) = on_shell_tests::fixture(false)?;
     let uv_settings = os_uv_settings();
     let pattern = OrientationPattern::default();
     let cutset = CutSet::empty(base_graph.n_hedges());
@@ -551,8 +546,8 @@ sampling_multichanneling = false
 
 #[test]
 fn proper_direct_os_component_keeps_medium_only_on_outer_cograph() -> Result<()> {
-    test_initialise()?;
-    let (base_graph, _parent, child, root) = nested_gluon_fixture()?;
+    initialisation::test_initialise()?;
+    let (base_graph, _parent, child, root) = on_shell_forest_tests::nested_gluon_fixture()?;
     let uv_settings = os_uv_settings();
     let pattern = OrientationPattern::default();
     let cutset = CutSet::empty(base_graph.n_hedges());
@@ -743,7 +738,7 @@ fn proper_direct_os_component_keeps_medium_only_on_outer_cograph() -> Result<()>
 
 #[test]
 fn production_amplitude_proper_os_medium_and_fermi_surface() -> Result<()> {
-    test_initialise()?;
+    initialisation::test_initialise()?;
     // End-to-end production Amplitude check on Appendix B.1 with massive top quark
     // in finite-temperature and zero-temperature dense media (mu_t = 5 > MT = 2,
     // k_F = sqrt(21) ~ 4.58). Leaving the outer gluon self-energy and box
@@ -889,8 +884,8 @@ sampling_multichanneling = false
 
 #[test]
 fn proper_two_loop_direct_os_replay_keeps_medium_only_on_spectator_cograph() -> Result<()> {
-    test_initialise()?;
-    let (base_graph, parent, child, root) = three_loop_quark_fixture()?;
+    initialisation::test_initialise()?;
+    let (base_graph, parent, child, root) = on_shell_forest_tests::three_loop_quark_fixture()?;
     let uv_settings = os_uv_settings();
     let pattern = OrientationPattern::default();
     let cutset = CutSet::empty(base_graph.n_hedges());
@@ -993,14 +988,14 @@ fn proper_two_loop_direct_os_replay_keeps_medium_only_on_spectator_cograph() -> 
 
 #[test]
 fn disjoint_and_nested_complete_direct_os_stay_vacuum_in_medium_modes() -> Result<()> {
-    test_initialise()?;
+    initialisation::test_initialise()?;
     let uv_settings = os_uv_settings();
     let pattern = OrientationPattern::default();
 
     // 1. Disjoint 1-loop OS components spanning both loops with a tree bridge:
     // exercises `disjoint_on_shell_source` and `run_integrated` disjoint OS.
     {
-        let (base_graph, left, right, root) = disjoint_quark_fixture()?;
+        let (base_graph, left, right, root) = on_shell_forest_tests::disjoint_quark_fixture()?;
         let cutset = CutSet::empty(base_graph.n_hedges());
         let union = OwnedForestNode {
             spinney: Spinney::with_scheme(
@@ -1141,7 +1136,7 @@ fn disjoint_and_nested_complete_direct_os_stay_vacuum_in_medium_modes() -> Resul
     // 2. Nested 2-loop complete-domain OS parent over 1-loop OS child:
     // exercises `on_shell_source` complete-domain path in both `run_local` and `run_integrated`.
     {
-        let (base_graph, parent, child, root) = nested_quark_fixture(false)?;
+        let (base_graph, parent, child, root) = on_shell_forest_tests::nested_quark_fixture(false)?;
         let cutset = CutSet::empty(base_graph.n_hedges());
         let child_integrated = integrate_one_loop_os(&base_graph, &child, &root, &uv_settings)?;
         let child_finite = child_integrated.physical_finite_counterterm()?;
