@@ -209,7 +209,7 @@ pub(crate) fn observable_template() -> ObservableSettings {
         phase: ObservablePhase::Real,
         misbinning_max_normalized_distance: None,
         covariance: Default::default(),
-        local_smoothing: None,
+        misbinning_mode: Default::default(),
         histogram: HistogramSettings::Continuous(ContinuousHistogramSettings::default()),
     }
 }

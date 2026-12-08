@@ -74,7 +74,7 @@ impl EstimateHistogramLayout {
     pub fn title(&self) -> &str {
         &self.title
     }
-    /// Estimator provenance, including smoothing bias; see [`IndependentEstimateLayout`].
+    /// Estimator provenance, including mitigation bias; see [`IndependentEstimateLayout`].
     pub fn estimator(&self) -> HistogramEstimator {
         self.estimator
     }

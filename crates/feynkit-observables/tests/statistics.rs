@@ -2,20 +2,16 @@ use bincode::config;
 use bincode::serde as bincode_serde;
 use feynkit_observables::{
     ContinuousHistogramConfig, CovarianceMode, DiscreteBinOrdering, EventProcessingSettings,
-    HistogramAccumulatorState, HistogramEstimator, HistogramSnapshot, LocalSmoothing,
-    ObservableBundleDefinition, ObservableError, ObservablePhase, ObservableSettings,
-    ObservableValueTransform, UncertaintyStatus,
+    HistogramAccumulatorState, HistogramEstimator, HistogramSnapshot, ObservableBundleDefinition,
+    ObservableError, ObservablePhase, ObservableSettings, ObservableValueTransform,
+    UncertaintyStatus,
 };
 use serde_json::json;
 use support::{RawSecondMoments, assert_statistics_close};
 
 pub mod support;
 
-fn histogram(
-    bins: usize,
-    mode: CovarianceMode,
-    smoothing: Option<LocalSmoothing>,
-) -> HistogramAccumulatorState {
+fn histogram(bins: usize, mode: CovarianceMode) -> HistogramAccumulatorState {
     let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
         title: "test".into(),
         type_description: "AL".into(),
@@ -28,7 +24,7 @@ fn histogram(
         n_bins: bins,
     })
     .unwrap();
-    histogram.configure_statistics(mode, smoothing).unwrap();
+    histogram.configure_statistics(mode).unwrap();
     histogram
 }
 
@@ -62,7 +58,7 @@ fn samples() -> [[f64; 4]; 4] {
 
 #[test]
 fn full_covariance_matches_sample_oracle_and_includes_empty_samples_and_flows() {
-    let mut state = histogram(4, CovarianceMode::Full, None);
+    let mut state = histogram(4, CovarianceMode::Full);
     let samples = samples();
     for weights in samples {
         state
@@ -114,7 +110,7 @@ fn full_covariance_matches_sample_oracle_and_includes_empty_samples_and_flows() 
         coarse.covariance(0, 2).unwrap(),
         snapshot.covariance(0, 4).unwrap() + snapshot.covariance(1, 4).unwrap(),
     );
-    let mut direct = histogram(1, CovarianceMode::None, None);
+    let mut direct = histogram(1, CovarianceMode::None);
     for weights in samples {
         fill(
             &mut direct,
@@ -127,8 +123,8 @@ fn full_covariance_matches_sample_oracle_and_includes_empty_samples_and_flows() 
 
 #[test]
 fn rebin_propagates_covariance_and_preserves_source_and_repeated_operations() {
-    let mut state = histogram(4, CovarianceMode::Full, None);
-    let mut direct = histogram(2, CovarianceMode::Full, None);
+    let mut state = histogram(4, CovarianceMode::Full);
+    let mut direct = histogram(2, CovarianceMode::Full);
     for weights in samples() {
         fill(&mut state, &weights);
         fill(
@@ -171,7 +167,6 @@ fn banded_coverage_is_not_reset_after_rebinning() {
         CovarianceMode::Banded {
             max_bin_distance: 1,
         },
-        None,
     );
     for sign in [1.0, -1.0] {
         fill(&mut banded, &[sign; 8]);
@@ -197,8 +192,8 @@ fn banded_coverage_is_not_reset_after_rebinning() {
 #[test]
 fn dyadic_moments_support_aligned_repeated_merges_not_arbitrary_unions() {
     for count in [5, 8] {
-        let mut dyadic = histogram(count, CovarianceMode::Dyadic, None);
-        let mut full = histogram(count, CovarianceMode::Full, None);
+        let mut dyadic = histogram(count, CovarianceMode::Dyadic);
+        let mut full = histogram(count, CovarianceMode::Full);
         for sign in [1.0, -1.0, 2.0] {
             let values = (0..count)
                 .map(|index| sign * (index as f64 - 2.0))
@@ -233,7 +228,7 @@ fn dyadic_moments_support_aligned_repeated_merges_not_arbitrary_unions() {
 
 #[test]
 fn covariance_disabled_retains_marginal_errors_and_inclusive_integral() {
-    let mut state = histogram(4, CovarianceMode::None, None);
+    let mut state = histogram(4, CovarianceMode::None);
     for weights in samples() {
         fill(&mut state, &weights);
     }
@@ -252,69 +247,6 @@ fn covariance_disabled_retains_marginal_errors_and_inclusive_integral() {
 }
 
 #[test]
-fn smoothing_uses_complete_samples_and_preserves_sum_and_flow_bins() {
-    let mut state = histogram(
-        4,
-        CovarianceMode::Full,
-        Some(LocalSmoothing { lambda: 0.25 }),
-    );
-    let mut direct = histogram(4, CovarianceMode::Full, None);
-    for weights in samples() {
-        let smoothed = [
-            0.75 * weights[0] + 0.25 * weights[1],
-            0.25 * weights[0] + 0.5 * weights[1] + 0.25 * weights[2],
-            0.25 * weights[1] + 0.5 * weights[2] + 0.25 * weights[3],
-            0.25 * weights[2] + 0.75 * weights[3],
-        ];
-        fill(&mut state, &weights);
-        fill(&mut direct, &smoothed);
-    }
-    let snapshot = state.snapshot();
-    for left in 0..4 {
-        close(
-            snapshot.bins[left].sum_weights,
-            direct.snapshot().bins[left].sum_weights,
-        );
-        for right in 0..4 {
-            close(
-                snapshot.covariance(left, right).unwrap(),
-                direct.snapshot().covariance(left, right).unwrap(),
-            );
-        }
-    }
-    assert_eq!(
-        snapshot.statistical_status().estimator,
-        HistogramEstimator::LocalSmoothing { lambda: 0.25 }
-    );
-    let raw_variance_sum = (0..4)
-        .map(|index| {
-            let mut raw = histogram(4, CovarianceMode::None, None);
-            for weights in samples() {
-                fill(&mut raw, &weights);
-            }
-            raw.snapshot().variance(index).unwrap()
-        })
-        .sum::<f64>();
-    assert!(
-        (0..4)
-            .map(|index| snapshot.variance(index).unwrap())
-            .sum::<f64>()
-            <= raw_variance_sum
-    );
-    let mut flows = histogram(
-        1,
-        CovarianceMode::None,
-        Some(LocalSmoothing { lambda: 0.25 }),
-    );
-    flows
-        .fill_continuous_sample(&[(-1.0, 4.0), (0.5, 8.0), (2.0, -2.0)])
-        .unwrap();
-    assert_eq!(flows.snapshot().underflow_bin.sum_weights, 4.0);
-    assert_eq!(flows.snapshot().overflow_bin.sum_weights, -2.0);
-    assert_eq!(flows.snapshot().bins[0].sum_weights, 8.0);
-}
-
-#[test]
 fn moments_survive_serialization_resume_merge_commit_and_scaling() {
     for mode in [
         CovarianceMode::None,
@@ -324,9 +256,9 @@ fn moments_survive_serialization_resume_merge_commit_and_scaling() {
         },
         CovarianceMode::Dyadic,
     ] {
-        let mut combined = histogram(4, mode, Some(LocalSmoothing { lambda: 0.125 }));
-        let mut left = histogram(4, mode, Some(LocalSmoothing { lambda: 0.125 }));
-        let mut right = histogram(4, mode, Some(LocalSmoothing { lambda: 0.125 }));
+        let mut combined = histogram(4, mode);
+        let mut left = histogram(4, mode);
+        let mut right = histogram(4, mode);
         for (index, weights) in samples().iter().enumerate() {
             fill(&mut combined, weights);
             fill(if index < 2 { &mut left } else { &mut right }, weights);
@@ -371,38 +303,36 @@ fn binary_checkpoints_preserve_pending_histogram_statistics() {
         },
         CovarianceMode::Dyadic,
     ] {
-        for smoothing in [None, Some(LocalSmoothing { lambda: 0.125 })] {
-            let mut original = histogram(4, mode, smoothing);
-            for weights in samples() {
-                fill(&mut original, &weights);
-            }
-            original
-                .fill_continuous_sample(&[(-1.0, 2.0), (5.0, -3.0)])
-                .unwrap();
-            let encoded = bincode_serde::encode_to_vec(&original, config::standard()).unwrap();
-            let (mut restored, consumed): (HistogramAccumulatorState, usize) =
-                bincode_serde::decode_from_slice(&encoded, config::standard()).unwrap();
-            assert_eq!(consumed, encoded.len());
-            assert_eq!(
-                serde_json::to_value(&original).unwrap(),
-                serde_json::to_value(&restored).unwrap()
-            );
-            fill(&mut original, &[2.0, -1.0, 3.0, -4.0]);
-            fill(&mut restored, &[2.0, -1.0, 3.0, -4.0]);
-            original.update_results();
-            restored.update_results();
-            assert_eq!(original.snapshot(), restored.snapshot());
-
-            let snapshot = restored.snapshot();
-            let json = serde_json::to_value(&snapshot).unwrap();
-            assert!(json["correlations"]["mode"].get("type").is_some());
-            assert!(json["correlations"]["estimator"].get("type").is_some());
-            let encoded = bincode_serde::encode_to_vec(&snapshot, config::standard()).unwrap();
-            let (decoded, consumed): (HistogramSnapshot, usize) =
-                bincode_serde::decode_from_slice(&encoded, config::standard()).unwrap();
-            assert_eq!(consumed, encoded.len());
-            assert_eq!(snapshot, decoded);
+        let mut original = histogram(4, mode);
+        for weights in samples() {
+            fill(&mut original, &weights);
         }
+        original
+            .fill_continuous_sample(&[(-1.0, 2.0), (5.0, -3.0)])
+            .unwrap();
+        let encoded = bincode_serde::encode_to_vec(&original, config::standard()).unwrap();
+        let (mut restored, consumed): (HistogramAccumulatorState, usize) =
+            bincode_serde::decode_from_slice(&encoded, config::standard()).unwrap();
+        assert_eq!(consumed, encoded.len());
+        assert_eq!(
+            serde_json::to_value(&original).unwrap(),
+            serde_json::to_value(&restored).unwrap()
+        );
+        fill(&mut original, &[2.0, -1.0, 3.0, -4.0]);
+        fill(&mut restored, &[2.0, -1.0, 3.0, -4.0]);
+        original.update_results();
+        restored.update_results();
+        assert_eq!(original.snapshot(), restored.snapshot());
+
+        let snapshot = restored.snapshot();
+        let json = serde_json::to_value(&snapshot).unwrap();
+        assert!(json["correlations"]["mode"].get("type").is_some());
+        assert!(json["correlations"]["estimator"].get("type").is_some());
+        let encoded = bincode_serde::encode_to_vec(&snapshot, config::standard()).unwrap();
+        let (decoded, consumed): (HistogramSnapshot, usize) =
+            bincode_serde::decode_from_slice(&encoded, config::standard()).unwrap();
+        assert_eq!(consumed, encoded.len());
+        assert_eq!(snapshot, decoded);
     }
 }
 
@@ -439,7 +369,7 @@ fn binary_checkpoints_preserve_legacy_estimator() {
 
 #[test]
 fn statuses_and_definition_validation_are_explicit() {
-    let mut state = histogram(2, CovarianceMode::Full, None);
+    let mut state = histogram(2, CovarianceMode::Full);
     assert_eq!(
         state.snapshot().statistical_status().marginal_uncertainties,
         UncertaintyStatus::InsufficientSamples
@@ -448,19 +378,8 @@ fn statuses_and_definition_validation_are_explicit() {
         state.snapshot().variance(0),
         Err(ObservableError::InsufficientSamples { samples: 0 })
     ));
-    for lambda in [f64::NAN, f64::INFINITY, -0.1, 0.3] {
-        assert!(
-            state
-                .configure_statistics(CovarianceMode::Full, Some(LocalSmoothing { lambda }))
-                .is_err()
-        );
-    }
     fill(&mut state, &[1.0, 2.0]);
-    assert!(
-        state
-            .configure_statistics(CovarianceMode::None, None)
-            .is_err()
-    );
+    assert!(state.configure_statistics(CovarianceMode::None).is_err());
     fill(&mut state, &[1.0, 2.0]);
     let mut invalid = state.snapshot();
     invalid.bins[0].sum_weights_squared = -1.0;
@@ -510,14 +429,7 @@ fn discrete_covariance_tracks_identifiers_not_display_positions() {
         vec![],
     )
     .unwrap();
-    assert!(
-        state
-            .configure_statistics(CovarianceMode::Full, Some(LocalSmoothing { lambda: 0.1 }))
-            .is_err()
-    );
-    state
-        .configure_statistics(CovarianceMode::Full, None)
-        .unwrap();
+    state.configure_statistics(CovarianceMode::Full).unwrap();
     state
         .fill_discrete_sample(&[(10, 1.0), (11, 4.0), (12, -2.0)])
         .unwrap();
@@ -539,7 +451,7 @@ fn discrete_covariance_tracks_identifiers_not_display_positions() {
 
 #[test]
 fn malformed_recording_layout_cannot_be_resumed() {
-    let state = histogram(4, CovarianceMode::Full, None);
+    let state = histogram(4, CovarianceMode::Full);
     let mut json = serde_json::to_value(state.snapshot()).unwrap();
     json["correlations"]["rows"] = serde_json::json!([]);
     let invalid: HistogramSnapshot = serde_json::from_value(json).unwrap();
@@ -547,12 +459,8 @@ fn malformed_recording_layout_cannot_be_resumed() {
 }
 
 #[test]
-fn rebin_preserves_smoothing_grid_provenance() {
-    let mut left = histogram(
-        4,
-        CovarianceMode::Full,
-        Some(LocalSmoothing { lambda: 0.25 }),
-    );
+fn rebin_preserves_original_grid_provenance() {
+    let mut left = histogram(4, CovarianceMode::Full);
     let mut right = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
         title: "test".into(),
         type_description: "AL".into(),
@@ -565,9 +473,7 @@ fn rebin_preserves_smoothing_grid_provenance() {
         n_bins: 8,
     })
     .unwrap();
-    right
-        .configure_statistics(CovarianceMode::Full, Some(LocalSmoothing { lambda: 0.25 }))
-        .unwrap();
+    right.configure_statistics(CovarianceMode::Full).unwrap();
     for state in [&mut left, &mut right] {
         state
             .fill_continuous_sample(&[(0.5, 1.0), (3.5, -1.0)])

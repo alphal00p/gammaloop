@@ -89,7 +89,7 @@ mod tests {
             })
             .unwrap();
             histogram
-                .configure_statistics(CovarianceMode::Full, None)
+                .configure_statistics(CovarianceMode::Full)
                 .unwrap();
             for weight in weights {
                 histogram.fill_continuous_sample(&[(0.5, weight)]).unwrap();

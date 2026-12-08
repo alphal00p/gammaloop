@@ -7,7 +7,7 @@ use super::layout::{
 };
 use crate::{
     DiscreteBinOrdering, HistogramEstimator, HistogramSnapshotKind, HistogramStatisticsSnapshot,
-    LocalSmoothing, ObservableError, ObservablePhase, ObservableValueTransform, Result,
+    ObservableError, ObservablePhase, ObservableValueTransform, Result,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -132,13 +132,10 @@ impl LegacyHistogram {
                     ));
                 }
             }
-            HistogramEstimator::LocalSmoothing { lambda } => {
-                LocalSmoothing { lambda }.validate()?;
-                if self.kind != HistogramSnapshotKind::Continuous {
-                    return Err(ObservableError::InvalidDefinition(
-                        "local smoothing provenance requires continuous bins".into(),
-                    ));
-                }
+            HistogramEstimator::ClusterMisbinning { .. } => {
+                return Err(ObservableError::InvalidDefinition(
+                    "pre-correlation snapshots predate cluster misbinning".into(),
+                ));
             }
         }
         match self.kind {
@@ -254,7 +251,7 @@ impl IndependentEstimateAccumulator {
     /// Explicitly import pre-correlation GammaLoop snapshot JSON for analysis.
     /// Every legacy histogram must have an exact-name entry in `estimators`;
     /// these are caller assertions because the old format did not record which
-    /// mitigation or smoothing was applied. Quantity semantics and physical units
+    /// mitigation was applied. Quantity semantics and physical units
     /// likewise remain caller assertions, as for other unbound estimates.
     ///
     /// Means are normalized by each histogram's original sample count. Names,

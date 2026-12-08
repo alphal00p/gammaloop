@@ -541,7 +541,7 @@ const GAMMALOOPRS: &[RustExampleSpec] = &[
     example!(
         "HistogramSnapshot::rebin",
         "rust",
-        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState, CovarianceMode}; let mut accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig { title: \"energy\".into(), type_description: \"weighted events\".into(), x_max: 4.0, n_bins: 4, ..ContinuousHistogramConfig::default() })?; accumulator.configure_statistics(CovarianceMode::Full, None)?; let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState, CovarianceMode}; let mut accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig { title: \"energy\".into(), type_description: \"weighted events\".into(), x_max: 4.0, n_bins: 4, ..ContinuousHistogramConfig::default() })?; accumulator.configure_statistics(CovarianceMode::Full)?; let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
     ),
     example!(
         "HistogramAccumulatorState",
@@ -1365,7 +1365,18 @@ mod tests {
             .values()
             .flat_map(|item| item.members.iter().map(move |member| (item, member)))
             .collect::<Vec<_>>();
-        assert_eq!(members.len(), 67);
+        assert!(
+            supported.items["HistogramAccumulatorState"]
+                .members
+                .is_empty(),
+            "live histogram fields are private"
+        );
+        assert_eq!(
+            supported.items["HistogramSnapshot"].members.len(),
+            17,
+            "published snapshot fields belong in the member catalogue"
+        );
+        assert_eq!(members.len(), 49);
         let undocumented = members
             .iter()
             .filter(|(_, member)| {

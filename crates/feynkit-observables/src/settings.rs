@@ -2,7 +2,11 @@
 
 use crate::projections;
 use crate::quantities::ResolvedQuantityComputation;
-use crate::{CovarianceMode, LocalSmoothing, ObservableError, ObservableScalar, Result};
+use crate::{CovarianceMode, HistogramEstimator, ObservableError, ObservableScalar, Result};
+use bincode::de::Decoder;
+use bincode::enc::Encoder;
+use bincode::error::{DecodeError, EncodeError};
+use bincode::{Decode as BinaryDecode, Encode as BinaryEncode};
 use bincode_trait_derive::{Decode, Encode};
 use feynkit_kinematics::{FourMomentum, JetAlgorithm};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -1081,24 +1085,74 @@ impl Default for HistogramSettings {
     }
 }
 
+/// How nearby fills within a complete event group share weight.
+/// See [`ObservableSettings::misbinning_max_normalized_distance`] for the distance units.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum MisbinningMode {
+    /// Pair opposite-sign fills from adjacent in-range bins.
+    #[default]
+    Legacy = 0,
+    /// Average all fills in each distance-connected component, including flow bins.
+    Cluster = 2,
+}
+
+/// Preserve the old options byte: 0 meant no smoothing and 1 preceded its coefficient.
+impl BinaryEncode for MisbinningMode {
+    fn encode<Output: Encoder>(&self, encoder: &mut Output) -> StdResult<(), EncodeError> {
+        (*self as u8).encode(encoder)
+    }
+}
+
+impl<Context> BinaryDecode<Context> for MisbinningMode {
+    fn decode<Input: Decoder<Context = Context>>(
+        decoder: &mut Input,
+    ) -> StdResult<Self, DecodeError> {
+        match u8::decode(decoder)? {
+            0 => Ok(Self::Legacy),
+            2 => Ok(Self::Cluster),
+            _ => Err(DecodeError::Other("unsupported histogram mitigation mode")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Encode, Decode, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 /// One histogram's source, selectors, moments and resolution policy.
 /// See [`EventProcessingSettings`] for a complete serialized definition.
 pub struct ObservableSettings {
     pub covariance: CovarianceMode,
-    pub local_smoothing: Option<LocalSmoothing>,
+    /// Group-local mitigation rule. Legacy is the default for existing distance settings.
+    pub misbinning_mode: MisbinningMode,
     pub quantity: String,
     pub selections: Vec<String>,
     pub entry_selection: EntrySelection,
     pub entry_index: usize,
     pub value_transform: ObservableValueTransform,
     pub phase: ObservablePhase,
-    /// Preserve the group-local opposite-sign adjacent-bin averaging policy.
-    /// Distances are normalized by bin width and compared inclusively. Each fill
-    /// participates once at most; None or nonpositive values disable pairing.
+    /// Maximum separation in units of the transformed histogram's bin width.
+    /// Legacy pairing uses an inclusive cutoff. Cluster links use a strict cutoff.
     pub misbinning_max_normalized_distance: Option<f64>,
     pub histogram: HistogramSettings,
+}
+
+impl ObservableSettings {
+    pub(crate) fn estimator(&self) -> Result<HistogramEstimator> {
+        match (self.misbinning_mode, self.misbinning_max_normalized_distance) {
+            (MisbinningMode::Legacy, None) => Ok(HistogramEstimator::Unmodified),
+            (_, Some(_)) if matches!(self.histogram, HistogramSettings::Discrete(_)) => {
+                Err(ObservableError::InvalidDefinition("misbinning requires a continuous histogram".into()))
+            }
+            (MisbinningMode::Legacy, Some(max_normalized_distance)) => {
+                Ok(HistogramEstimator::LegacyMisbinning { max_normalized_distance })
+            }
+            (MisbinningMode::Cluster, Some(distance)) => HistogramEstimator::cluster(distance),
+            (MisbinningMode::Cluster, None) => Err(ObservableError::InvalidDefinition(
+                "cluster misbinning requires a finite, nonnegative misbinning_max_normalized_distance".into(),
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1112,10 +1166,14 @@ enum HistogramKindSerde {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ObservableSettingsSerde {
+    /// Old definitions written with all defaults may include an explicit null here.
+    #[serde(default, rename = "local_smoothing", skip_serializing)]
+    #[schemars(skip)]
+    _retired_smoothing: (),
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     covariance: CovarianceMode,
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
-    local_smoothing: Option<LocalSmoothing>,
+    misbinning_mode: MisbinningMode,
     quantity: String,
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     selections: Vec<String>,
@@ -1169,8 +1227,9 @@ impl Serialize for ObservableSettings {
         S: Serializer,
     {
         let mut raw = ObservableSettingsSerde {
+            _retired_smoothing: (),
             covariance: self.covariance,
-            local_smoothing: self.local_smoothing,
+            misbinning_mode: self.misbinning_mode,
             quantity: self.quantity.clone(),
             selections: self.selections.clone(),
             entry_selection: self.entry_selection,
@@ -1271,7 +1330,7 @@ impl<'de> Deserialize<'de> for ObservableSettings {
         };
         Ok(ObservableSettings {
             covariance: raw.covariance,
-            local_smoothing: raw.local_smoothing,
+            misbinning_mode: raw.misbinning_mode,
             quantity: raw.quantity,
             selections: raw.selections,
             entry_selection: raw.entry_selection,

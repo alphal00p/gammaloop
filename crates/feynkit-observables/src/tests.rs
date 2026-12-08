@@ -295,7 +295,7 @@ fn observable_settings_serialize_flat_histogram_fields() {
         phase: ObservablePhase::Real,
         misbinning_max_normalized_distance: None,
         covariance: Default::default(),
-        local_smoothing: None,
+        misbinning_mode: Default::default(),
         histogram: HistogramSettings::Continuous(ContinuousHistogramSettings {
             x_min: 0.0,
             x_max: 1.0,

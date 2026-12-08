@@ -574,7 +574,7 @@ mod tests {
                 phase: crate::observables::ObservablePhase::Real,
                 misbinning_max_normalized_distance: None,
                 covariance: Default::default(),
-                local_smoothing: None,
+                misbinning_mode: Default::default(),
                 histogram: crate::observables::HistogramSettings::Continuous(
                     crate::observables::ContinuousHistogramSettings {
                         x_min: 0.0,
@@ -622,7 +622,7 @@ mod tests {
                 phase: crate::observables::ObservablePhase::Real,
                 misbinning_max_normalized_distance: None,
                 covariance: Default::default(),
-                local_smoothing: None,
+                misbinning_mode: Default::default(),
                 histogram: crate::observables::HistogramSettings::Continuous(
                     crate::observables::ContinuousHistogramSettings {
                         x_min: 0.0,

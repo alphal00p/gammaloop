@@ -20,8 +20,7 @@ pub struct ObservableBinEntry<Scalar: ObservableScalar> {
 /// Construct it with [`crate::EventProcessingRuntime::event_classifier`].
 ///
 /// Classification uses histogram-local selections, entry selection, coordinate
-/// transformations and canonical binning, but not local smoothing or legacy
-/// misbinning. Those operations require weighted, complete event groups.
+/// transformations and canonical binning. Misbinning mitigation runs later on weighted, complete event groups.
 #[derive(Debug)]
 pub struct EventClassifier<'event, Scalar: ObservableScalar> {
     compiled: &'event CompiledBundle,

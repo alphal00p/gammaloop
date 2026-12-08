@@ -146,7 +146,7 @@ fn runtime_settings() -> RuntimeSettings {
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            local_smoothing: None,
+            misbinning_mode: Default::default(),
             histogram: continuous_histogram(0.0, 1.0, 2),
         },
     );
@@ -162,7 +162,7 @@ fn runtime_settings() -> RuntimeSettings {
             phase: ObservablePhase::Imag,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            local_smoothing: None,
+            misbinning_mode: Default::default(),
             histogram: continuous_histogram(0.0, 1.0, 2),
         },
     );
@@ -208,7 +208,7 @@ fn jet_count_runtime_settings(with_misbinning: bool) -> RuntimeSettings {
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: with_misbinning.then_some(0.1),
             covariance: Default::default(),
-            local_smoothing: None,
+            misbinning_mode: Default::default(),
             histogram: discrete_histogram(0, 6),
         },
     );
@@ -234,7 +234,7 @@ fn insert_histogram_observable(
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            local_smoothing: None,
+            misbinning_mode: Default::default(),
             histogram: continuous_histogram(x_min, x_max, n_bins),
         },
     );
@@ -475,7 +475,7 @@ fn leading_particle_quantity_runtime_settings(
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            local_smoothing: None,
+            misbinning_mode: Default::default(),
             histogram: continuous_histogram(x_min, x_max, n_bins),
         },
     );
@@ -502,7 +502,7 @@ fn leading_pair_quantity_runtime_settings(order: QuantityOrder) -> RuntimeSettin
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            local_smoothing: None,
+            misbinning_mode: Default::default(),
             histogram: continuous_histogram(0.0, 6.0, 6),
         },
     );
@@ -1062,7 +1062,7 @@ fn leading_only_uses_pt_for_default_jet_ordering() -> Result<()> {
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            local_smoothing: None,
+            misbinning_mode: Default::default(),
             histogram: continuous_histogram(0.0, 3.0, 6),
         },
     );

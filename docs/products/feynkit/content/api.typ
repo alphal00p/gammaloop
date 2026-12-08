@@ -76,7 +76,7 @@ global-selector results. Unknown names are errors; rejected events return `None`
 from a selected event with no valid entries. Results preserve repeated entries and their
 precision-generic complex weight modifiers, sorted by canonical bin position including flows.
 Classification shares histogram-local selection, coordinate transforms and binning with
-accumulation, but never applies the event weight, local smoothing or legacy pairing.
+accumulation, but never applies the event weight, group-local misbinning mitigation.
 GammaLoop's native adapter forwards this context API: convert a diagnostic event once with
 `to_observable_event`, then pass the converted event to its runtime's `event_classifier`.
 
@@ -88,7 +88,8 @@ quarks and beam PDG 11; they no longer select the first quark or incoming slot 1
 the exact cosine: for an identity-transformed AFB histogram ending at 1, exact +1 belongs to
 the last in-range bin. Other upper edges and transformed histograms remain half-open.
 
-`misbinning_max_normalized_distance` retains its original behavior: within each group,
+With `misbinning_mode = "legacy"` (the default), `misbinning_max_normalized_distance`
+selects the original pairing rule. Within each complete group,
 opposite-sign nonzero contributions in adjacent in-range bins are considered in increasing
 normalized-distance order, with stable ties. Each contribution participates at most once;
 both paired weights become their arithmetic mean. Underflow and overflow are excluded.
@@ -97,7 +98,30 @@ mitigation counters are unchanged. This extraction does not correct or reinterpr
 Separate complete groups, such as antithetic spatial-parity partners, may belong to the same
 statistical draw. They retain draw-level cross-bin covariance without pairing across groups.
 
-=== Covariance, smoothing, and rebinning
+Set both fields on a continuous observable to average connected clusters instead:
+```toml
+misbinning_mode = "cluster"
+misbinning_max_normalized_distance = 0.1
+```
+For each complete event group the worker sorts selected finite fills by their transformed
+coordinate. Consecutive fills link when their gap is strictly less than the configured
+distance in bin-width units. Links are transitive: the cutoff bounds the gap, not the
+cluster diameter. All signs, zero weights, repeated bins and finite flow entries participate.
+A zero cutoff disables links. Each entry in a non-singleton cluster receives the arithmetic
+mean of the cluster's projected weights and fills its own original bin. For instance, weights
+`[10, 10, -17]` split across two bins with multiplicities 2 and 1 give bin contributions 2 and 1.
+This conserves the inclusive group weight up to floating-point rounding and may move weight
+across a flow boundary. Clustering trades bin resolution for cancellation near edges.
+Entry counts retain their original multiplicities; `mitigated_fill_count` counts entries in
+non-singleton clusters and `mitigated_pair_count` counts only legacy pairs. Contributions
+from all groups of one draw are combined before its covariance or variance is accumulated.
+
+The former `local_smoothing` option has been removed. To switch an analysis that used it,
+configure the desired mitigation rule and replay its draws. Smoothed checkpoints cannot
+be restored as cluster-mitigated statistics. Direct histogram accumulators now take only
+the covariance mode in `configure_statistics(mode)`.
+
+=== Covariance and rebinning
 
 Each observable accepts `covariance = { type = "none" | "full" | "banded" | "dyadic" }`.
 `none` is the default. `banded` also requires `max_bin_distance`, measured in ascending
@@ -111,13 +135,6 @@ flow cancellations do not depend on a later reconstruction's summation order.
 Untouched draws remain implicit zeros. Raw sums and squares remain available for
 reporting and are checked against the centered state at ingestion.
 
-`local_smoothing = { lambda = 0.125 }` selects fixed nearest-neighbour smoothing with a
-coefficient in $[0, 1/4]$. It acts on complete per-sample bin sums before any statistical
-moments are recorded. Reflecting boundaries conserve the in-range integral and leave
-flows untouched. It cannot be combined with legacy mitigation or used on discrete bins.
-Entry counters retain their original, unsmoothed interpretation. Smoothing changes the
-observable definition; its uncertainty does not include bias relative to a sharp histogram.
-
 `HistogramSnapshot.rebin(factor)`, `rebin_at(boundary_indices)`, and `rebin_to_edges(edges)`
 return fresh analysis snapshots. They merge existing continuous bins, preserve the full
 range, and never infer sub-bin information. Missing cross moments produce a typed error
@@ -125,7 +142,7 @@ rather than an independence assumption. Full recording supports arbitrary aligne
 coarsening; banded recording supports groups whose required pairs are all available;
 dyadic recording supports stored aligned blocks. Repeated coarsening retains the remaining
 coverage instead of reinterpreting the original distance. The original grid size is retained
-as provenance: matching output edges do not make differently smoothed source grids compatible.
+as provenance: matching output edges do not make differently mitigated source grids compatible.
 Every mode can merge the entire
 in-range histogram using its directly accumulated total moment. Discrete category grouping
 is not yet supported. Derived snapshots cannot be restored as live accumulators.
@@ -157,7 +174,7 @@ requested covariance and dyadic/range coverage is explicit; it does not change w
 policies. Observable names identify members, while titles and labels are presentation. Bound
 snapshots additionally check resolved quantity, selector and clustering semantics. Unbound
 snapshots cannot prove common physical meaning or units: the caller must assert them. Source
-grid size and estimator provenance are retained, including legacy mitigation and local smoothing.
+grid size and estimator provenance are retained, including legacy and cluster mitigation.
 
 `layout.contribution(snapshot, coefficient)` normalizes each population by its own sample count.
 Means scale by the signed coefficient and estimate covariances by its square. An external
@@ -301,8 +318,7 @@ fn accumulate_draws(
 
 Global selectors still apply when collecting retained events. `prepare_sample` instead returns
 one `ObservableSample` without updating worker statistics. Its sparse bins already include
-the outer weight, group-local legacy mitigation, complete-sample aggregation, and optional
-smoothing. Pass it to `receiver.accumulate_sample` or `worker.accumulate_contribution`, once,
+the outer weight, group-local mitigation and complete-sample aggregation. Pass it to `receiver.accumulate_sample` or `worker.accumulate_contribution`, once,
 without applying any of those transformations again.
 
 `take_delta` moves only pending statistics into an `ObservableBatchDelta` and clears the batch.
@@ -400,13 +416,12 @@ The caller owns scheduling, transport, batch/retry identifiers, and separation o
 populations. A delta must be delivered exactly once. If multiple workers evaluate parts of
 one correlated draw, call `definition.combine_same_draw(parts)` on their prepared contributions,
 then accumulate that result once. This sums bin weights before squaring or forming cross moments;
-it neither reapplies weights nor repeats smoothing. Even an empty collection represents one
+each group's weights and mitigation have already been applied. Even an empty collection represents one
 empty draw when accumulated. Inputs are validated without first squaring them, so individually
 large, cancelling contributions do not prematurely overflow their second moments.
 
-Each part must contain complete legacy-mitigation groups. Lost pairings from a split group cannot
-be reconstructed from binned contributions. Fixed linear smoothing commutes with combining parts,
-up to floating-point rounding. The caller establishes draw identity and prevents duplicates;
+Each part must contain complete event groups. Pairs or clusters that straddle two parts cannot
+be reconstructed from binned contributions. The caller establishes draw identity and prevents duplicates;
 the method name is an explicit statistical operation, not automatic inference from graph IDs.
 Independent draws instead use delta merging. Arbitrary batching does not promise bitwise equality.
 

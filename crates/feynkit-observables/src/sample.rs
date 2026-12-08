@@ -48,7 +48,7 @@ impl HistogramAccumulatorState {
     /// See [`Self::fill_discrete_sample`] for the discrete counterpart.
     ///
     /// # Errors
-    /// Rejects a discrete histogram, legacy mitigation, invalid moments, or counter overflow.
+    /// Rejects a discrete histogram, group-based mitigation, invalid moments, or counter overflow.
     ///
     /// # Examples
     /// ```
@@ -76,9 +76,10 @@ impl HistogramAccumulatorState {
         if matches!(
             self.correlations.estimator,
             HistogramEstimator::LegacyMisbinning { .. }
+                | HistogramEstimator::ClusterMisbinning { .. }
         ) {
             return Err(ObservableError::IncompatibleState(
-                "legacy mitigation must be resumed through event-group processing".into(),
+                "misbinning mitigation must be resumed through event-group processing".into(),
             )
             .into());
         }
@@ -145,7 +146,7 @@ impl HistogramAccumulatorState {
             contribution.projected_weight += weight;
             contribution.entry_count += 1;
         }
-        let mut sample = HistogramSample {
+        let sample = HistogramSample {
             observable_index: 0,
             bins: grouped
                 .iter()
@@ -153,7 +154,6 @@ impl HistogramAccumulatorState {
                 .collect(),
             statistics,
         };
-        sample.smooth(self.bins.len(), self.correlations.estimator);
         let delta = HistogramDelta::from_sample(&sample, self.bins.len(), self.correlations.mode)?;
         delta.validate_add_to(self)?;
         self.total_sample_count()

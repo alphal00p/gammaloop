@@ -5,9 +5,9 @@ use crate::definition::PROTOCOL_VERSION;
 use crate::pending::PendingMoments;
 use crate::processing::GroupBinContribution;
 use crate::{
-    CovarianceMode, HistogramAccumulatorState, HistogramDefinition, HistogramEstimator,
-    HistogramStatisticsSnapshot, ObservableAccumulatorBundle, ObservableBundleDefinition,
-    ObservableDefinitionId, ObservableError, ObservableStorageUsage, Result,
+    CovarianceMode, HistogramAccumulatorState, HistogramDefinition, HistogramStatisticsSnapshot,
+    ObservableAccumulatorBundle, ObservableBundleDefinition, ObservableDefinitionId,
+    ObservableError, ObservableStorageUsage, Result,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -76,61 +76,12 @@ impl HistogramSample {
         }
         Ok(())
     }
-
-    pub(crate) fn smooth(&mut self, bin_count: usize, estimator: HistogramEstimator) {
-        let HistogramEstimator::LocalSmoothing { lambda } = estimator else {
-            return;
-        };
-        let mut expanded = Vec::with_capacity(self.bins.len().saturating_mul(3));
-        for bin in self.bins.drain(..) {
-            if bin.index >= bin_count {
-                expanded.push(bin);
-                continue;
-            }
-            let left = bin.index > 0;
-            let right = bin.index + 1 < bin_count;
-            if left {
-                expanded.push(BinContribution {
-                    index: bin.index - 1,
-                    weight: lambda * bin.weight,
-                    ..BinContribution::default()
-                });
-            }
-            if right {
-                expanded.push(BinContribution {
-                    index: bin.index + 1,
-                    weight: lambda * bin.weight,
-                    ..BinContribution::default()
-                });
-            }
-            expanded.push(BinContribution {
-                weight: (1.0 - lambda * (usize::from(left) + usize::from(right)) as f64)
-                    * bin.weight,
-                ..bin
-            });
-        }
-        expanded.sort_by_key(|bin| bin.index);
-        for bin in expanded {
-            if let Some(previous) = self.bins.last_mut()
-                && previous.index == bin.index
-            {
-                previous.weight += bin.weight;
-                previous.entry_count += bin.entry_count;
-                previous.mitigated_fill_count += bin.mitigated_fill_count;
-            } else {
-                self.bins.push(bin);
-            }
-        }
-        self.bins.retain(|bin| {
-            bin.weight != 0.0 || bin.entry_count != 0 || bin.mitigated_fill_count != 0
-        });
-    }
 }
 
 /// Prepared sparse contributions, counted as one independent draw on accumulation.
 /// Complete-group fragments of the same draw must first be assembled with
 /// [`ObservableBundleDefinition::combine_same_draw`]. Empty histograms still count
-/// as one sample. Group boundaries have already served legacy mitigation and
+/// as one sample. Group boundaries have already served mitigation and
 /// cannot be reconstructed here.
 ///
 /// ```
@@ -1165,14 +1116,12 @@ impl DeltaBuilder {
 
 impl ObservableBundleDefinition {
     /// Assemble disjoint contributions from the same Monte Carlo draw before
-    /// forming moments. Inputs already contain their complete weights and any
-    /// smoothing: neither is applied again. The output counts as exactly one
+    /// forming moments. Inputs already contain their complete, group-mitigated weights. The output counts as exactly one
     /// draw when accumulated, even for an empty iterator.
     ///
     /// The caller must guarantee that inputs belong to the same draw and are
-    /// delivered once. Each input must contain complete legacy-mitigation groups;
-    /// splitting a group loses pairing information and cannot be repaired here.
-    /// Fixed linear smoothing commutes with this sum, up to floating-point rounding.
+    /// delivered once. Each input must contain complete mitigation groups;
+    /// splitting a group loses proximity information and cannot be repaired here.
     /// Inputs and definition are unchanged on failure. No second moments are formed.
     ///
     /// ```

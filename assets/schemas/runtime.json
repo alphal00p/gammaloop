@@ -120,6 +120,69 @@
         "min_count"
       ]
     },
+    "CovarianceMode": {
+      "description": "Which additional sample moments to record. Full mode includes both flow bins;\nbanded distance and dyadic alignment refer to ascending in-range bin indices.\nSee [`crate::HistogramAccumulatorState::configure_statistics`] for an example.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "full"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "max_bin_distance": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "banded"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "max_bin_distance"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "dyadic"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
     "Dep": {
       "type": "string",
       "enum": [
@@ -127,6 +190,7 @@
       ]
     },
     "DiscreteBinDomainSettings": {
+      "description": "Explicit or producer-inferred categorical bin domain. See [`EventProcessingSettings`].",
       "oneOf": [
         {
           "type": "object",
@@ -213,6 +277,7 @@
       ]
     },
     "DiscreteBinLabelsSettings": {
+      "description": "Explicit or producer-inferred display labels. See [`EventProcessingSettings`].",
       "oneOf": [
         {
           "type": "object",
@@ -296,6 +361,7 @@
       ]
     },
     "DiscreteBinOrdering": {
+      "description": "Display ordering, independent of canonical bin identifiers. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "ascending_bin_id",
@@ -351,6 +417,7 @@
       ]
     },
     "EntrySelection": {
+      "description": "Choose all, the leading, or one indexed quantity entry. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "all",
@@ -434,6 +501,7 @@
       "format": "double"
     },
     "FilterQuantity": {
+      "description": "Scalar momentum projection for particle and jet quantities. See [`QuantityComputationSettings::scalar`].",
       "type": "string",
       "enum": [
         "E",
@@ -769,11 +837,23 @@
       "additionalProperties": false
     },
     "JetAlgorithm": {
-      "type": "string",
-      "enum": [
-        "kt",
-        "cambridge_aachen",
-        "anti_kt"
+      "description": "Generalized-kt exponent choices supported by FastJet's standard algorithms.",
+      "oneOf": [
+        {
+          "description": "`p = 1`: soft particles cluster first.",
+          "type": "string",
+          "const": "kt"
+        },
+        {
+          "description": "`p = 0`: clustering is ordered only by angular separation.",
+          "type": "string",
+          "const": "cambridge_aachen"
+        },
+        {
+          "description": "`p = -1`: hard particles act as stable clustering seeds.",
+          "type": "string",
+          "const": "anti_kt"
+        }
       ]
     },
     "KinematicsSettings": {
@@ -801,7 +881,23 @@
       },
       "additionalProperties": false
     },
+    "MisbinningMode": {
+      "description": "How nearby fills within a complete event group share weight.\nSee [`ObservableSettings::misbinning_max_normalized_distance`] for the distance units.",
+      "oneOf": [
+        {
+          "description": "Pair opposite-sign fills from adjacent in-range bins.",
+          "type": "string",
+          "const": "legacy"
+        },
+        {
+          "description": "Average all fills in each distance-connected component, including flow bins.",
+          "type": "string",
+          "const": "cluster"
+        }
+      ]
+    },
     "ObservableFileFormat": {
+      "description": "Histogram export format; see [`crate::ObservableSnapshotBundle::to_json_file`].",
       "type": "string",
       "enum": [
         "none",
@@ -810,6 +906,7 @@
       ]
     },
     "ObservablePhase": {
+      "description": "Real or imaginary component of the weighted contribution. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "real",
@@ -819,6 +916,9 @@
     "ObservableSettings": {
       "type": "object",
       "properties": {
+        "covariance": {
+          "$ref": "#/$defs/CovarianceMode"
+        },
         "domain": {
           "anyOf": [
             {
@@ -876,6 +976,9 @@
             "null"
           ],
           "format": "double"
+        },
+        "misbinning_mode": {
+          "$ref": "#/$defs/MisbinningMode"
         },
         "n_bins": {
           "type": [
@@ -943,6 +1046,7 @@
       ]
     },
     "ObservableValueTransform": {
+      "description": "Coordinate transformation applied before bin assignment. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "identity",
@@ -1014,12 +1118,14 @@
       "additionalProperties": false
     },
     "PairQuantity": {
+      "description": "Pairwise momentum projection; DeltaR uses pseudorapidity and wrapped azimuth.\nSee [`EventProcessingSettings`] for quantity configuration.",
       "type": "string",
       "enum": [
         "DeltaR"
       ]
     },
     "PairingMode": {
+      "description": "Pair selection before computing a pairwise quantity. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "all_pairs"
@@ -1073,6 +1179,7 @@
       ]
     },
     "QuantityComputation": {
+      "description": "Produce one scalar per object, a count, or pairwise coordinates. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "scalar",
@@ -1081,6 +1188,7 @@
       ]
     },
     "QuantityOrder": {
+      "description": "Ascending or descending entry order. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "Ascending",
@@ -1088,6 +1196,7 @@
       ]
     },
     "QuantityOrdering": {
+      "description": "Key used to order quantity entries before entry selection. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "PT",
@@ -1097,8 +1206,10 @@
       ]
     },
     "QuantitySettings": {
+      "description": "Named quantity source and computation. See [`EventProcessingSettings`].",
       "oneOf": [
         {
+          "description": "PDG-filtered outgoing-particle quantity. See [`EventProcessingSettings`].",
           "type": "object",
           "properties": {
             "computation": {
@@ -1187,13 +1298,14 @@
           ]
         },
         {
+          "description": "Quantity of clustered outgoing jets. See [`EventProcessingSettings`].",
           "type": "object",
           "properties": {
             "algorithm": {
               "$ref": "#/$defs/JetAlgorithm"
             },
             "clustered_pdgs": {
-              "description": "Optional list of PDG IDs allowed to be clustered. Use null to derive the default from the model, or a compact list like [-1,1,21,82] in CLI key-value assignments.",
+              "description": "Optional list of PDG IDs allowed to be clustered. Use null for caller-supplied defaults, or a compact list like [-1,1,21,82] in CLI key-value assignments.",
               "type": [
                 "array",
                 "null"
@@ -1297,11 +1409,23 @@
           ]
         },
         {
+          "description": "Cosines of all selected outgoing particles relative to the first incoming\nparticle with `beam_pdg`, independent of incoming/outgoing ordering.\nDefaults select positive-PDG quarks and the electron beam (`11`), not\na fixed incoming slot. Exact `+1` belongs to the last bin of an untransformed\nhistogram ending at the physical endpoint `1`.\n\n```\nuse feynkit_observables::QuantitySettings;\nlet settings: QuantitySettings = serde_json::from_str(\n    r#\"{\"type\":\"afb\",\"pdgs\":[5],\"beam_pdg\":11}\"#,\n)?;\nassert!(matches!(settings, QuantitySettings::AFB { beam_pdg: 11, .. }));\n# Ok::<(), serde_json::Error>(())\n```",
           "type": "object",
           "properties": {
+            "beam_pdg": {
+              "type": "integer",
+              "format": "int"
+            },
+            "pdgs": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int"
+              }
+            },
             "type": {
               "type": "string",
-              "const": "a_f_b"
+              "const": "afb"
             }
           },
           "required": [
@@ -1742,6 +1866,7 @@
       "additionalProperties": false
     },
     "SelectorReduction": {
+      "description": "Whether any or every selected entry must pass a continuous cut. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "any_in_range",

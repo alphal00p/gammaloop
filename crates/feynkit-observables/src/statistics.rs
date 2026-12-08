@@ -4,8 +4,8 @@ use crate::binning;
 use crate::binning::HistogramBinPosition;
 use crate::correlations::{CenteredMoment, HistogramCorrelations};
 use crate::{
-    CovarianceMode, DiscreteBinOrdering, LocalSmoothing, ObservableAccumulationError,
-    ObservableBundleDefinition, ObservableError, ObservablePhase, ObservableValueTransform, Result,
+    CovarianceMode, DiscreteBinOrdering, ObservableAccumulationError, ObservableBundleDefinition,
+    ObservableError, ObservablePhase, ObservableValueTransform, Result,
 };
 use bincode_trait_derive::{Decode, Encode};
 use schemars::JsonSchema;
@@ -189,6 +189,7 @@ impl HistogramBinSnapshot {
 pub struct HistogramStatisticsSnapshot {
     pub in_range_entry_count: usize,
     pub nan_value_count: usize,
+    /// Pairs formed by the legacy estimator. Cluster participation is recorded per bin.
     pub mitigated_pair_count: usize,
 }
 
@@ -218,7 +219,7 @@ pub struct HistogramSnapshot {
     pub phase: ObservablePhase,
     /// Transformation applied to observable coordinates before continuous binning.
     pub value_transform: ObservableValueTransform,
-    /// Whether the observable supports paired fills that mitigate boundary misbinning.
+    /// Whether the observable supports group-local misbinning mitigation.
     pub supports_misbinning_mitigation: bool,
     /// Lower bound of a continuous histogram, or `None` for a discrete histogram.
     pub x_min: Option<f64>,
@@ -739,7 +740,7 @@ pub struct HistogramAccumulatorState {
     pub(crate) phase: ObservablePhase,
     /// Transformation applied to observable coordinates before continuous binning.
     pub(crate) value_transform: ObservableValueTransform,
-    /// Whether the observable supports paired fills that mitigate boundary misbinning.
+    /// Whether the observable supports group-local misbinning mitigation.
     pub(crate) supports_misbinning_mitigation: bool,
     /// Lower continuous bound, or the smallest discrete bin identifier as an `f64`.
     pub(crate) x_min: f64,
@@ -851,7 +852,7 @@ impl HistogramAccumulatorState {
         self.value_transform
     }
 
-    /// Whether legacy paired mitigation applies; see [`Self::configure_statistics`].
+    /// Whether this quantity supports group-local misbinning mitigation.
     pub fn supports_misbinning_mitigation(&self) -> bool {
         self.supports_misbinning_mitigation
     }
@@ -1013,14 +1014,14 @@ impl HistogramAccumulatorState {
     pub fn total_sample_count(&self) -> usize {
         self.sample_count + self.new_sample_count
     }
-    /// Configure optional cross moments and smoothing before the first sample.
+    /// Configure cross-bin moment recording before the first sample.
     ///
     /// ```
     /// use feynkit_observables::{ContinuousHistogramConfig, CovarianceMode, HistogramAccumulatorState};
     /// let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
     ///     title: "x".into(), x_max: 2.0, n_bins: 2, ..Default::default()
     /// })?;
-    /// histogram.configure_statistics(CovarianceMode::Full, None)?;
+    /// histogram.configure_statistics(CovarianceMode::Full)?;
     /// histogram.fill_continuous_sample(&[(0.5, 1.0), (1.5, -1.0)])?;
     /// histogram.fill_continuous_sample(&[])?;
     /// assert_eq!(histogram.snapshot().covariance(0, 1)?, -0.25);
@@ -1028,19 +1029,18 @@ impl HistogramAccumulatorState {
     /// ```
     ///
     /// # Errors
-    /// Rejects changes after sampling and invalid or discrete smoothing.
-    pub fn configure_statistics(
-        &mut self,
-        mode: CovarianceMode,
-        smoothing: Option<LocalSmoothing>,
-    ) -> Result<()> {
+    /// Rejects changes after sampling or an unrepresentable recording layout.
+    pub fn configure_statistics(&mut self, mode: CovarianceMode) -> Result<()> {
         if self.sample_count + self.new_sample_count != 0 {
             return Err(ObservableError::IncompatibleState(
                 "configure statistics before accumulating samples".into(),
             ));
         }
-        self.correlations
-            .configure(self.bins.len(), self.kind, mode, smoothing, None)
+        HistogramCorrelations::validate_storage(self.bins.len(), mode)?;
+        let estimator = self.correlations.estimator;
+        self.correlations = HistogramCorrelations::new(self.bins.len(), mode);
+        self.correlations.estimator = estimator;
+        Ok(())
     }
     /// Create a validated uniform histogram; see [`ContinuousHistogramConfig`].
     ///
@@ -1937,7 +1937,7 @@ mod tests {
     fn invalid_scaling_preserves_receiver_and_snapshot() {
         let mut histogram = continuous();
         histogram
-            .configure_statistics(CovarianceMode::Full, None)
+            .configure_statistics(CovarianceMode::Full)
             .unwrap();
         histogram.fill_continuous_sample(&[(0.5, 1.0)]).unwrap();
         histogram.update_results();
@@ -1980,7 +1980,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-            histogram.configure_statistics(mode, None).unwrap();
+            histogram.configure_statistics(mode).unwrap();
             histogram
                 .fill_continuous_sample(&[(0.5, 2.0), (1.5, 3.0)])
                 .unwrap();

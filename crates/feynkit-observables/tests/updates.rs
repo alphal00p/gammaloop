@@ -472,7 +472,7 @@ fn discrete_publication_views_preserve_order_labels_and_pending_moments() {
         )
         .unwrap();
         histogram
-            .configure_statistics(CovarianceMode::Full, None)
+            .configure_statistics(CovarianceMode::Full)
             .unwrap();
         histogram
             .fill_discrete_sample(&[(-2, -2.0), (0, 1.0), (3, 5.0)])

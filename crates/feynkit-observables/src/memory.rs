@@ -56,7 +56,7 @@ impl ObservableSettings {
     /// ```
     ///
     /// # Errors
-    /// Rejects unresolved/invalid bin counts, invalid smoothing or address-space overflow.
+    /// Rejects unresolved/invalid bin counts, invalid mitigation settings or address-space overflow.
     pub fn estimate_memory(
         &self,
         resolved_discrete_bins: Option<usize>,
@@ -85,16 +85,7 @@ impl ObservableSettings {
                 "bin count must be positive".into(),
             ));
         }
-        if let Some(smoothing) = self.local_smoothing {
-            smoothing.validate()?;
-            if self.misbinning_max_normalized_distance.is_some()
-                || matches!(self.histogram, HistogramSettings::Discrete(_))
-            {
-                return Err(ObservableError::InvalidDefinition(
-                    "local smoothing requires continuous bins without legacy mitigation".into(),
-                ));
-            }
-        }
+        self.estimator()?;
         let count = bins as u128;
         let pairs = match self.covariance {
             CovarianceMode::None | CovarianceMode::Dyadic => 0,

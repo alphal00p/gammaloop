@@ -208,7 +208,7 @@ impl EventProcessingRuntime {
         Ok(())
     }
 
-    /// Reduce an already prepared sample without recalculating quantities or smoothing.
+    /// Reduce an already prepared sample without recalculating quantities or mitigation.
     /// See [`ObservableSample`] for preparing such a sample.
     ///
     /// # Errors

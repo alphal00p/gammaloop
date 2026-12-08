@@ -13,7 +13,7 @@ use std::ops::Range;
 /// selection of individually permitted boundaries. Flow bins remain unchanged.
 ///
 /// Coverage is structural: it does not certify convergence, sufficient sample
-/// counts, finite moments, or absence of smoothing bias. No moments are inspected
+/// counts, finite moments, or absence of mitigation bias. No moments are inspected
 /// and no partitions are enumerated. See [`HistogramSnapshot::rebinning_descriptor`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RebinningDescriptor {

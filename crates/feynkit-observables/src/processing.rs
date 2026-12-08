@@ -11,10 +11,10 @@ use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, Observab
 use crate::selectors::ConfiguredSelector;
 use crate::sparse::{BinContribution, HistogramSample};
 use crate::{
-    EntrySelection, EventProcessingSettings, HistogramProcessInfo, HistogramSettings,
-    HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableBinEntry, ObservableCoordinate,
-    ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings, Result,
-    SelectorsSettings,
+    EntrySelection, EventProcessingSettings, HistogramEstimator, HistogramProcessInfo,
+    HistogramSettings, HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableBinEntry,
+    ObservableCoordinate, ObservableError, ObservableScalar, ObservableSettings,
+    QuantitiesSettings, Result, SelectorsSettings,
 };
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -27,6 +27,36 @@ struct PendingBinContribution {
     bin_index: usize,
     projected_weight: f64,
     mitigated: bool,
+}
+
+impl PendingBinContribution {
+    /// Compensated sum preserves the small remainder of cancelling cut weights.
+    /// If partial sums overflow, a power-of-two divisor leaves room for every term.
+    fn cluster_mean(entries: &[Self], members: &[usize]) -> f64 {
+        let sum = |divisor: f64| {
+            let mut total = 0.0_f64;
+            let mut correction = 0.0;
+            for &index in members {
+                let weight = entries[index].projected_weight / divisor;
+                let next = total + weight;
+                correction += if total.abs() >= weight.abs() {
+                    (total - next) + weight
+                } else {
+                    (weight - next) + total
+                };
+                total = next;
+            }
+            total + correction
+        };
+        let count = members.len() as f64;
+        let total = sum(1.0);
+        if total.is_finite() {
+            total / count
+        } else {
+            let divisor = members.len().next_power_of_two() as f64;
+            sum(divisor) * (divisor / count)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -199,11 +229,7 @@ impl HistogramObservable {
                 )));
             }
         };
-        histogram.configure(
-            settings.covariance,
-            settings.local_smoothing,
-            settings.misbinning_max_normalized_distance,
-        )?;
+        histogram.configure(settings.covariance, settings.estimator()?)?;
         Ok(Self {
             definition,
             selections,
@@ -324,8 +350,7 @@ pub(crate) struct HistogramScratch {
     candidate_pairs: Vec<(f64, usize, usize)>,
     used_contributions: Vec<bool>,
     grouped_contributions: BTreeMap<usize, GroupBinContribution>,
-    grouped_underflow: GroupBinContribution,
-    grouped_overflow: GroupBinContribution,
+    sorted_entries: Vec<usize>,
     statistics: HistogramStatisticsSnapshot,
 }
 
@@ -367,24 +392,30 @@ impl HistogramScratch {
                     continue;
                 }
 
-                match bin_position {
-                    HistogramBinPosition::Underflow => {
-                        self.grouped_underflow.projected_weight += projected_weight;
-                        self.grouped_underflow.entry_count += 1;
-                    }
-                    HistogramBinPosition::Overflow => {
-                        self.grouped_overflow.projected_weight += projected_weight;
-                        self.grouped_overflow.entry_count += 1;
-                    }
-                    HistogramBinPosition::InRange(bin_index) => {
+                let bin_index = match bin_position {
+                    HistogramBinPosition::Underflow => observable.histogram.n_bins,
+                    HistogramBinPosition::Overflow => observable.histogram.n_bins + 1,
+                    HistogramBinPosition::InRange(index) => {
                         self.statistics.in_range_entry_count += 1;
-                        self.pending_contributions.push(PendingBinContribution {
-                            value,
-                            bin_index,
-                            projected_weight,
-                            mitigated: false,
-                        });
+                        index
                     }
+                };
+                if bin_index >= observable.histogram.n_bins
+                    && !matches!(
+                        observable.histogram.estimator,
+                        HistogramEstimator::ClusterMisbinning { .. }
+                    )
+                {
+                    let bin = self.grouped_contributions.entry(bin_index).or_default();
+                    bin.entry_count += 1;
+                    bin.projected_weight += projected_weight;
+                } else {
+                    self.pending_contributions.push(PendingBinContribution {
+                        value,
+                        bin_index,
+                        projected_weight,
+                        mitigated: false,
+                    });
                 }
             }
         }
@@ -398,19 +429,23 @@ impl HistogramScratch {
             return;
         };
 
-        if self.pending_contributions.len() < 2
-            || observable.histogram.n_bins < 2
-            || max_distance <= 0.0
-        {
+        if self.pending_contributions.len() < 2 || max_distance <= 0.0 {
             return;
         }
 
-        let bin_width = (observable.histogram.x_max - observable.histogram.x_min)
-            / observable.histogram.n_bins as f64;
-        if !bin_width.is_finite() || bin_width <= 0.0 {
+        let span = observable.histogram.x_max - observable.histogram.x_min;
+        let bin_count = observable.histogram.n_bins as f64;
+        if matches!(
+            observable.histogram.estimator,
+            HistogramEstimator::ClusterMisbinning { .. }
+        ) {
+            self.average_clusters(span, bin_count, max_distance);
             return;
         }
-
+        let bin_width = span / bin_count;
+        if observable.histogram.n_bins < 2 || !bin_width.is_finite() || bin_width <= 0.0 {
+            return;
+        }
         self.candidate_pairs.clear();
         for left_index in 0..self.pending_contributions.len() {
             for right_index in (left_index + 1)..self.pending_contributions.len() {
@@ -474,6 +509,49 @@ impl HistogramScratch {
         }
     }
 
+    fn average_clusters(&mut self, span: f64, bin_count: f64, max_distance: f64) {
+        let bin_width = span / bin_count;
+        let entries = &mut self.pending_contributions;
+        self.sorted_entries.clear();
+        self.sorted_entries.extend(0..entries.len());
+        self.sorted_entries.sort_unstable_by(|&left, &right| {
+            entries[left]
+                .value
+                .total_cmp(&entries[right].value)
+                .then(left.cmp(&right))
+        });
+
+        let mut start = 0;
+        while start < entries.len() {
+            let mut end = start + 1;
+            while end < entries.len() {
+                let left = entries[self.sorted_entries[end - 1]].value;
+                let right = entries[self.sorted_entries[end]].value;
+                let gap = right - left;
+                let normalized_gap = if !gap.is_finite() {
+                    (right / span - left / span) * bin_count
+                } else if bin_width.is_normal() {
+                    gap / bin_width
+                } else {
+                    (gap / span) * bin_count
+                };
+                if normalized_gap >= max_distance {
+                    break;
+                }
+                end += 1;
+            }
+            let members = &self.sorted_entries[start..end];
+            if members.len() > 1 {
+                let mean = PendingBinContribution::cluster_mean(entries, members);
+                for &index in members {
+                    entries[index].projected_weight = mean;
+                    entries[index].mitigated = true;
+                }
+            }
+            start = end;
+        }
+    }
+
     pub(crate) fn process<Scalar: ObservableScalar>(
         &mut self,
         observable: &HistogramObservable,
@@ -483,8 +561,6 @@ impl HistogramScratch {
         observable_index: usize,
     ) -> HistogramSample {
         self.statistics = HistogramStatisticsSnapshot::default();
-        self.grouped_underflow = GroupBinContribution::default();
-        self.grouped_overflow = GroupBinContribution::default();
         self.grouped_contributions.clear();
         if coefficient != &coefficient.zero() {
             for event_group in event_groups {
@@ -506,26 +582,16 @@ impl HistogramScratch {
                 }
             }
         }
-        let mut bins = self
+        let bins = self
             .grouped_contributions
             .iter()
             .map(|(&index, contribution)| BinContribution::new(index, contribution))
             .collect::<Vec<_>>();
-        for (index, contribution) in [
-            (observable.histogram.n_bins, &self.grouped_underflow),
-            (observable.histogram.n_bins + 1, &self.grouped_overflow),
-        ] {
-            if contribution.projected_weight != 0.0 || contribution.entry_count != 0 {
-                bins.push(BinContribution::new(index, contribution));
-            }
-        }
-        let mut sample = HistogramSample {
+        HistogramSample {
             observable_index,
             bins,
             statistics: self.statistics.clone(),
-        };
-        sample.smooth(observable.histogram.n_bins, observable.histogram.estimator);
-        sample
+        }
     }
 }
 

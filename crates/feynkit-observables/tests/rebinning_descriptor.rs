@@ -17,7 +17,7 @@ fn snapshot(bins: usize, mode: CovarianceMode) -> HistogramSnapshot {
         n_bins: bins,
     })
     .unwrap();
-    histogram.configure_statistics(mode, None).unwrap();
+    histogram.configure_statistics(mode).unwrap();
     histogram.snapshot()
 }
 
