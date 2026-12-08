@@ -1,21 +1,22 @@
 use feynkit_observables::{
-    CovarianceMode, DiscreteBinOrdering, HistogramAccumulatorState, HistogramSnapshot,
-    ObservablePhase, ObservableValueTransform,
+    ContinuousHistogramConfig, CovarianceMode, DiscreteBinOrdering, HistogramAccumulatorState,
+    HistogramSnapshot, ObservablePhase, ObservableValueTransform,
 };
 use serde_json::json;
 
 fn snapshot(bins: usize, mode: CovarianceMode) -> HistogramSnapshot {
-    let mut histogram = HistogramAccumulatorState::continuous(
-        "x".into(),
-        "AL".into(),
-        ObservablePhase::Real,
-        ObservableValueTransform::Identity,
-        0.0,
-        bins as f64,
-        false,
-        false,
-        bins,
-    );
+    let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+        title: "x".into(),
+        type_description: "AL".into(),
+        phase: ObservablePhase::Real,
+        value_transform: ObservableValueTransform::Identity,
+        x_min: 0.0,
+        x_max: bins as f64,
+        log_x_axis: false,
+        log_y_axis: false,
+        n_bins: bins,
+    })
+    .unwrap();
     histogram.configure_statistics(mode, None).unwrap();
     histogram.snapshot()
 }

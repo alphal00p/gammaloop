@@ -21,8 +21,8 @@ use std::cmp::Ordering;
 /// use feynkit_observables::{Event, EventMetadata, QuantityEvaluator, QuantitySettings};
 /// use spenso::algebra::complex::Complex;
 /// let quantity = QuantityEvaluator::new(&QuantitySettings::Integral {}, None)?;
-/// let event = Event { incoming: vec![], outgoing: vec![], incoming_pdgs: vec![],
-///     outgoing_pdgs: vec![], weight: Complex::new(1.0_f64, 0.0), metadata: EventMetadata::default() };
+/// let event = Event::new(vec![], vec![], vec![], vec![],
+///     Complex::new(1.0_f64, 0.0), EventMetadata::default())?;
 /// assert_eq!(quantity.evaluate(&event).len(), 1);
 /// # Ok::<(), feynkit_observables::ObservableError>(())
 /// ```
@@ -81,14 +81,14 @@ pub(crate) enum ObservableCoordinateKind {
 }
 
 /// Continuous value or categorical bin identifier produced by [`QuantityEvaluator`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ObservableCoordinate<Scalar: ObservableScalar> {
     Continuous(Scalar),
     Discrete(isize),
 }
 
 /// Quantity output and its multiplicative event-weight modifier; see [`QuantityEvaluator`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ObservableEntry<Scalar: ObservableScalar> {
     pub coordinate: ObservableCoordinate<Scalar>,
     pub weight_modifier: Complex<Scalar>,
@@ -120,8 +120,8 @@ impl IntegralDefinition {
         &self,
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
-        let reference = event.weight.re.clone();
-        smallvec![ObservableEntry::unit_discrete(0, &reference)]
+        let reference = &event.weight().re;
+        smallvec![ObservableEntry::unit_discrete(0, reference)]
     }
 }
 
@@ -231,10 +231,10 @@ impl QuantitySourceDefinition {
     ) -> SmallVec<[&'a FourMomentum<Scalar>; 8]> {
         match self {
             QuantitySourceDefinition::Particle { pdgs } => event
-                .outgoing_pdgs
+                .outgoing_pdgs()
                 .iter()
                 .copied()
-                .zip(event.outgoing.iter())
+                .zip(event.outgoing())
                 .filter(|(pdg, _)| pdgs.contains(pdg))
                 .map(|(_, momentum)| momentum)
                 .collect(),
@@ -287,7 +287,7 @@ impl ObjectQuantityDefinition {
         &self,
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
-        let incoming_beam = event.incoming.get(1);
+        let incoming_beam = event.incoming().get(1);
         let momenta = self.source.collect_momenta(event);
         self.computation
             .process_momenta(&momenta, incoming_beam, event)
@@ -307,12 +307,15 @@ impl ObjectQuantityDefinition {
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
-#[allow(clippy::enum_variant_names)]
 enum MetadataQuantityKind {
-    GraphId,
-    GraphGroupId,
-    OrientationID,
-    SamplingChannelId,
+    #[serde(rename = "GraphId")]
+    Graph,
+    #[serde(rename = "GraphGroupId")]
+    GraphGroup,
+    #[serde(rename = "OrientationID")]
+    Orientation,
+    #[serde(rename = "SamplingChannelId")]
+    SamplingChannel,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -326,10 +329,10 @@ impl MetadataQuantityDefinition {
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
         let value = match self.kind {
-            MetadataQuantityKind::GraphId => event.metadata.graph_id,
-            MetadataQuantityKind::GraphGroupId => event.metadata.graph_group_id,
-            MetadataQuantityKind::OrientationID => event.metadata.orientation_id,
-            MetadataQuantityKind::SamplingChannelId => event.metadata.sampling_channel_id,
+            MetadataQuantityKind::Graph => event.metadata().graph_id,
+            MetadataQuantityKind::GraphGroup => event.metadata().graph_group_id,
+            MetadataQuantityKind::Orientation => event.metadata().orientation_id,
+            MetadataQuantityKind::SamplingChannel => event.metadata().sampling_channel_id,
         };
         let Some(bin_id) = value else {
             return ObservableEntries::new();
@@ -347,25 +350,25 @@ impl ForwardBackwardDefinition {
         &self,
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
-        let Some(beam) = event.incoming.get(1).cloned() else {
+        let Some(beam) = event.incoming().get(1) else {
             return ObservableEntries::new();
         };
 
         let Some(outgoing) = event
-            .outgoing_pdgs
+            .outgoing_pdgs()
             .iter()
             .copied()
-            .zip(event.outgoing.iter().cloned())
+            .zip(event.outgoing())
             .find(|(pdg, _)| (1..=6).contains(pdg))
             .map(|(_, momentum)| momentum)
         else {
             return ObservableEntries::new();
         };
 
-        let beam_spatial = beam.spatial.clone();
-        let outgoing_spatial = outgoing.spatial.clone();
+        let beam_spatial = &beam.spatial;
+        let outgoing_spatial = &outgoing.spatial;
         smallvec![ObservableEntry::unit_continuous(
-            beam_spatial.dot(&outgoing_spatial) / (beam_spatial.norm() * outgoing_spatial.norm()),
+            beam_spatial.dot(outgoing_spatial) / (beam_spatial.norm() * outgoing_spatial.norm()),
         )]
     }
 }
@@ -401,22 +404,22 @@ impl ObservableDefinition {
             QuantitySettings::Integral {} => ObservableDefinition::Integral(IntegralDefinition),
             QuantitySettings::GraphId {} => {
                 ObservableDefinition::Metadata(MetadataQuantityDefinition {
-                    kind: MetadataQuantityKind::GraphId,
+                    kind: MetadataQuantityKind::Graph,
                 })
             }
             QuantitySettings::GraphGroupId {} => {
                 ObservableDefinition::Metadata(MetadataQuantityDefinition {
-                    kind: MetadataQuantityKind::GraphGroupId,
+                    kind: MetadataQuantityKind::GraphGroup,
                 })
             }
             QuantitySettings::OrientationId {} => {
                 ObservableDefinition::Metadata(MetadataQuantityDefinition {
-                    kind: MetadataQuantityKind::OrientationID,
+                    kind: MetadataQuantityKind::Orientation,
                 })
             }
             QuantitySettings::SamplingChannelId {} => {
                 ObservableDefinition::Metadata(MetadataQuantityDefinition {
-                    kind: MetadataQuantityKind::SamplingChannelId,
+                    kind: MetadataQuantityKind::SamplingChannel,
                 })
             }
         })
@@ -466,16 +469,16 @@ impl ObservableDefinition {
 
 fn event_representative_one<Scalar: ObservableScalar>(event: &PreparedEvent<'_, Scalar>) -> Scalar {
     event
-        .incoming
+        .incoming()
         .first()
         .map(|momentum| momentum.temporal.value.one())
         .or_else(|| {
             event
-                .outgoing
+                .outgoing()
                 .first()
                 .map(|momentum| momentum.temporal.value.one())
         })
-        .unwrap_or_else(|| event.weight.re.one())
+        .unwrap_or_else(|| event.weight().re.one())
 }
 
 #[derive(Debug, Clone)]
@@ -511,11 +514,13 @@ pub(crate) fn apply_entry_selection<Scalar: ObservableScalar>(
     entries: &[ObservableEntry<Scalar>],
     selection: EntrySelection,
     entry_index: usize,
-) -> ObservableEntries<Scalar> {
+) -> &[ObservableEntry<Scalar>] {
     match selection {
-        EntrySelection::All => entries.iter().cloned().collect(),
-        EntrySelection::LeadingOnly => entries.first().into_iter().cloned().collect(),
-        EntrySelection::NthOnly => entries.get(entry_index).into_iter().cloned().collect(),
+        EntrySelection::All => entries,
+        EntrySelection::LeadingOnly => &entries[..entries.len().min(1)],
+        EntrySelection::NthOnly => entries
+            .get(entry_index..entry_index.saturating_add(1))
+            .unwrap_or_default(),
     }
 }
 
@@ -533,7 +538,7 @@ pub(crate) fn combined_entry_weight<Scalar: ObservableScalar>(
     event: &PreparedEvent<'_, Scalar>,
     entry: &ObservableEntry<Scalar>,
 ) -> Complex<Scalar> {
-    event.weight.clone() * entry.weight_modifier.clone()
+    event.weight().clone() * entry.weight_modifier.clone()
 }
 
 impl ObservablePhase {

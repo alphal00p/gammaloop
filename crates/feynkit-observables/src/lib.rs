@@ -37,9 +37,10 @@ mod statistics;
 mod transport;
 mod views;
 
+pub use binning::{CanonicalBinIndex, DisplayBinIndex};
 pub use clustering::JetClustering;
 pub use correlations::{
-    CovarianceMode, HistogramEstimator, HistogramStatisticalStatus, LocalSmoothing,
+    CenteredMoment, CovarianceMode, HistogramEstimator, HistogramStatisticalStatus, LocalSmoothing,
     UncertaintyStatus,
 };
 pub use definition::{HistogramDefinition, ObservableBundleDefinition, ObservableDefinitionId};
@@ -75,9 +76,10 @@ pub use sparse::{
     HistogramSample, ObservableBatchDelta, ObservableSample, PreparedObservableMerge,
 };
 pub use statistics::{
-    HistogramAccumulatorState, HistogramBinSnapshot, HistogramMedianPosition, HistogramSnapshot,
-    HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableAccumulatorBundle,
-    ObservableBinAccumulator, ObservableHistogramStatistics, ObservableSnapshotBundle,
+    ContinuousHistogramConfig, HistogramAccumulatorState, HistogramBinSnapshot,
+    HistogramMedianPosition, HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticsSnapshot,
+    ObservableAccumulatorBundle, ObservableBinAccumulator, ObservableHistogramStatistics,
+    ObservableSnapshotBundle,
 };
 pub use views::{
     HistogramSnapshotView, ObservableSnapshotView, ObservableStatisticsSnapshot,

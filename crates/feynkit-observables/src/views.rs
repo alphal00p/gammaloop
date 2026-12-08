@@ -1,6 +1,7 @@
 //! Borrowed publication and definition-reusing recovery formats.
 
-use crate::correlations::{AggregateMoment, HistogramCorrelations, Moment};
+use crate::binning;
+use crate::correlations::{AggregateMoment, CenteredMoment, HistogramCorrelations, Moment};
 use crate::definition::PROTOCOL_VERSION;
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramEstimator, HistogramSnapshot,
@@ -17,8 +18,10 @@ use std::result::Result as StdResult;
 /// [`ObservableSnapshotBundle`], including all pending moments. Serialization
 /// does not allocate bin/covariance arrays. Discrete display sorting uses O(B)
 /// indices. The receiver cannot mutate while this view is borrowed.
+/// Scalar moments include implicit zero draws exactly as in owned snapshots;
+/// cross-bin moments retain their jointly observed draw counts.
 /// See [`ObservableAccumulatorBundle::snapshot_view`].
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct ObservableSnapshotView<'state>(&'state ObservableAccumulatorBundle);
 
 impl Serialize for ObservableSnapshotView<'_> {
@@ -33,7 +36,7 @@ impl Serialize for ObservableSnapshotView<'_> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct HistogramMap<'state>(&'state BTreeMap<String, HistogramAccumulatorState>);
 
 impl Serialize for HistogramMap<'_> {
@@ -52,7 +55,7 @@ impl Serialize for HistogramMap<'_> {
 /// Partial display-only publication. `complete: false` is explicit; this type
 /// cannot be decoded as a recovery checkpoint. Only named histograms are visited.
 /// See [`ObservableAccumulatorBundle::selected_snapshot_view`].
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct SelectedObservableView<'state> {
     state: &'state ObservableAccumulatorBundle,
     names: &'state [&'state str],
@@ -87,7 +90,7 @@ impl Serialize for SelectedHistograms<'_> {
 /// Complete statistical checkpoint without a compiled/source definition. Decode
 /// this type cheaply, then supply an existing shared definition to [`Self::restore`].
 /// See [`ObservableAccumulatorBundle::statistics_view`].
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObservableStatisticsSnapshot {
     version: u32,
@@ -133,7 +136,7 @@ impl ObservableStatisticsSnapshot {
 
 /// Borrowed counterpart of [`ObservableStatisticsSnapshot`], containing no
 /// repeated source definition. See [`ObservableAccumulatorBundle::statistics_view`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub struct ObservableStatisticsView<'state> {
     version: u32,
     definition_id: ObservableDefinitionId,
@@ -209,7 +212,7 @@ impl ObservableAccumulatorBundle {
 
 /// Borrowed pending-inclusive histogram serialization. See
 /// [`HistogramAccumulatorState::snapshot_view`] and [`ObservableSnapshotView`].
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct HistogramSnapshotView<'state>(&'state HistogramAccumulatorState);
 
 impl HistogramAccumulatorState {
@@ -228,7 +231,13 @@ impl Serialize for HistogramSnapshotView<'_> {
         let histogram = self.0;
         let continuous = histogram.kind == HistogramSnapshotKind::Continuous;
         let mut state = serializer.serialize_struct("HistogramSnapshot", 18)?;
-        state.serialize_field("correlations", &CorrelationView(&histogram.correlations))?;
+        state.serialize_field(
+            "correlations",
+            &CorrelationView {
+                correlations: &histogram.correlations,
+                sample_count: histogram.total_sample_count(),
+            },
+        )?;
         state.serialize_field("kind", &histogram.kind)?;
         state.serialize_field("title", &histogram.title)?;
         state.serialize_field("type_description", &histogram.type_description)?;
@@ -250,6 +259,7 @@ impl Serialize for HistogramSnapshotView<'_> {
             "underflow_bin",
             &BinView::new(
                 &histogram.underflow_bin,
+                histogram.total_sample_count(),
                 None,
                 continuous.then_some(histogram.x_min),
                 None,
@@ -260,6 +270,7 @@ impl Serialize for HistogramSnapshotView<'_> {
             "overflow_bin",
             &BinView::new(
                 &histogram.overflow_bin,
+                histogram.total_sample_count(),
                 continuous.then_some(histogram.x_max),
                 None,
                 None,
@@ -283,6 +294,7 @@ impl Serialize for HistogramSnapshotView<'_> {
 
 #[derive(Serialize)]
 struct BinView<'state> {
+    centered: CenteredMoment,
     x_min: Option<f64>,
     x_max: Option<f64>,
     bin_id: Option<isize>,
@@ -296,12 +308,17 @@ struct BinView<'state> {
 impl<'state> BinView<'state> {
     fn new(
         bin: &ObservableBinAccumulator,
+        sample_count: usize,
         x_min: Option<f64>,
         x_max: Option<f64>,
         bin_id: Option<isize>,
         label: Option<&'state str>,
     ) -> Self {
         Self {
+            centered: bin
+                .centered
+                .padded(sample_count)
+                .expect("validated histogram bins have at most the population draw count"),
             x_min,
             x_max,
             bin_id,
@@ -325,14 +342,21 @@ impl Serialize for BinsView<'_> {
         match histogram.kind {
             HistogramSnapshotKind::Continuous => {
                 for (index, bin) in histogram.bins.iter().enumerate() {
-                    let min = (histogram.x_max - histogram.x_min) * index as f64
-                        / histogram.bins.len() as f64
-                        + histogram.x_min;
-                    let max = (histogram.x_max - histogram.x_min) * (index + 1) as f64
-                        / histogram.bins.len() as f64
-                        + histogram.x_min;
+                    let min = binning::continuous_bin_edge(
+                        histogram.x_min,
+                        histogram.x_max,
+                        index,
+                        histogram.bins.len(),
+                    );
+                    let max = binning::continuous_bin_edge(
+                        histogram.x_min,
+                        histogram.x_max,
+                        index + 1,
+                        histogram.bins.len(),
+                    );
                     sequence.serialize_element(&BinView::new(
                         bin,
+                        histogram.total_sample_count(),
                         Some(min),
                         Some(max),
                         None,
@@ -344,6 +368,7 @@ impl Serialize for BinsView<'_> {
                 for index in histogram.discrete_display_indices() {
                     sequence.serialize_element(&BinView::new(
                         &histogram.bins[index],
+                        histogram.total_sample_count(),
                         None,
                         None,
                         Some(
@@ -361,27 +386,50 @@ impl Serialize for BinsView<'_> {
     }
 }
 
-struct CorrelationView<'state>(&'state HistogramCorrelations);
+struct CorrelationView<'state> {
+    correlations: &'state HistogramCorrelations,
+    sample_count: usize,
+}
 impl Serialize for CorrelationView<'_> {
     fn serialize<Output: Serializer>(
         &self,
         serializer: Output,
     ) -> StdResult<Output::Ok, Output::Error> {
-        let correlations = self.0;
+        let correlations = self.correlations;
         let mut state = serializer.serialize_struct("HistogramCorrelations", 8)?;
         state.serialize_field("original_bin_count", &correlations.original_bin_count)?;
         state.serialize_field("mode", &CovarianceView(correlations.mode))?;
         state.serialize_field("estimator", &EstimatorView(correlations.estimator))?;
         state.serialize_field("rebinned", &correlations.rebinned)?;
         state.serialize_field("rows", &RowsView(&correlations.rows))?;
-        state.serialize_field("aggregates", &AggregatesView(&correlations.aggregates))?;
+        state.serialize_field(
+            "aggregates",
+            &AggregatesView {
+                aggregates: &correlations.aggregates,
+                sample_count: self.sample_count,
+            },
+        )?;
         state.serialize_field(
             "in_range_total",
-            &Moment::new(correlations.in_range_total.total()),
+            &Moment::with_centered(
+                correlations.in_range_total.total(),
+                correlations
+                    .in_range_total
+                    .centered
+                    .padded(self.sample_count)
+                    .expect("validated scalar totals have at most the population draw count"),
+            ),
         )?;
         state.serialize_field(
             "including_flows_total",
-            &Moment::new(correlations.including_flows_total.total()),
+            &Moment::with_centered(
+                correlations.including_flows_total.total(),
+                correlations
+                    .including_flows_total
+                    .centered
+                    .padded(self.sample_count)
+                    .expect("validated scalar totals have at most the population draw count"),
+            ),
         )?;
         state.end()
     }
@@ -426,23 +474,33 @@ impl Serialize for RowView<'_> {
     ) -> StdResult<Output::Ok, Output::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
         for moment in self.0 {
-            sequence.serialize_element(&Moment::new(moment.total()))?;
+            sequence.serialize_element(&Moment::with_centered(moment.total(), moment.centered))?;
         }
         sequence.end()
     }
 }
-struct AggregatesView<'state>(&'state [AggregateMoment]);
+struct AggregatesView<'state> {
+    aggregates: &'state [AggregateMoment],
+    sample_count: usize,
+}
 impl Serialize for AggregatesView<'_> {
     fn serialize<Output: Serializer>(
         &self,
         serializer: Output,
     ) -> StdResult<Output::Ok, Output::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for aggregate in self.0 {
+        let mut sequence = serializer.serialize_seq(Some(self.aggregates.len()))?;
+        for aggregate in self.aggregates {
             sequence.serialize_element(&AggregateMoment {
                 start: aggregate.start,
                 end: aggregate.end,
-                moment: Moment::new(aggregate.moment.total()),
+                moment: Moment::with_centered(
+                    aggregate.moment.total(),
+                    aggregate
+                        .moment
+                        .centered
+                        .padded(self.sample_count)
+                        .expect("validated dyadic totals have at most the population draw count"),
+                ),
             })?;
         }
         sequence.end()

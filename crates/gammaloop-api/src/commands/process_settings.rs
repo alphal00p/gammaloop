@@ -372,10 +372,12 @@ pub(crate) fn summarize_quantity(settings: &QuantitySettings) -> String {
 }
 
 fn summarize_particle_quantity(settings: &ParticleQuantitySettings) -> String {
-    let QuantitySettings::Particle(settings) =
-        QuantitySettings::Particle(settings.clone()).normalized()
-    else {
-        unreachable!("particle quantity normalization must preserve its variant");
+    let normalized = match QuantitySettings::Particle(settings.clone()).try_normalized() {
+        Ok(normalized) => normalized,
+        Err(error) => return format!("invalid quantity: {error}"),
+    };
+    let QuantitySettings::Particle(settings) = normalized else {
+        return "invalid particle quantity normalization".to_string();
     };
     format!(
         "{} pdgs={}",
@@ -385,9 +387,12 @@ fn summarize_particle_quantity(settings: &ParticleQuantitySettings) -> String {
 }
 
 fn summarize_jet_quantity(settings: &JetQuantitySettings) -> String {
-    let QuantitySettings::Jet(settings) = QuantitySettings::Jet(settings.clone()).normalized()
-    else {
-        unreachable!("jet quantity normalization must preserve its variant");
+    let normalized = match QuantitySettings::Jet(settings.clone()).try_normalized() {
+        Ok(normalized) => normalized,
+        Err(error) => return format!("invalid quantity: {error}"),
+    };
+    let QuantitySettings::Jet(settings) = normalized else {
+        return "invalid jet quantity normalization".to_string();
     };
     format!(
         "{} algorithm={:?} dR={} min_jpt={} clustered_pdgs={}",

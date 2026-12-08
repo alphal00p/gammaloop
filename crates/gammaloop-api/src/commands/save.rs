@@ -1,5 +1,6 @@
 use std::{fs, path::PathBuf};
 
+use crate::state_metadata::StateWriteGuard;
 use clap::{Args, Subcommand};
 use color_eyre::{
     eyre::{eyre, Context},
@@ -350,6 +351,7 @@ impl SaveState {
             .unwrap_or(global_settings.state.folder.clone());
         global_settings
             .ensure_write_target_outside_active_state(&selected_root_folder, "save state")?;
+        StateWriteGuard::validate_paths(&selected_root_folder)?;
         let state_folder_kind = classify_state_folder(&selected_root_folder)?;
         if matches!(state_folder_kind, StateFolderKind::Missing) {
             fs::create_dir_all(&selected_root_folder)?;

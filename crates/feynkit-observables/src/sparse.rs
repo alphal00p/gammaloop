@@ -1,5 +1,6 @@
 //! Sparse sample contributions and addable batch sufficient statistics.
 
+use crate::correlations::{CenteredMoment, Moment};
 use crate::definition::PROTOCOL_VERSION;
 use crate::pending::PendingMoments;
 use crate::processing::GroupBinContribution;
@@ -227,17 +228,21 @@ pub struct BinMomentDelta {
     pub index: usize,
     pub sum_weights: f64,
     pub sum_weights_squared: f64,
+    pub centered: CenteredMoment,
     pub entry_count: usize,
     pub mitigated_fill_count: usize,
 }
 
-/// A recorded raw cross-product sum, not a centered covariance.
+/// A raw cross-product sum with centered moments of the jointly nonzero subset.
+/// Omitted pairs have an empty joint subset, not zero centered covariance.
+/// Full-population covariance also uses the two marginal populations.
 /// See [`ObservableBatchDelta`] for the sparse omission convention.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CrossMomentDelta {
     pub left: usize,
     pub right: usize,
     pub sum_products: f64,
+    pub centered: CenteredMoment,
 }
 
 /// A squared sample-sum at an internal node of the fixed dyadic tree.
@@ -246,6 +251,7 @@ pub struct CrossMomentDelta {
 pub struct DyadicMomentDelta {
     pub node: usize,
     pub sum_weights_squared: f64,
+    pub centered: CenteredMoment,
 }
 
 /// Sparse sufficient statistics for one histogram. See [`ObservableBatchDelta`].
@@ -257,13 +263,15 @@ pub struct HistogramDelta {
     pub dyadic_moments: Vec<DyadicMomentDelta>,
     pub in_range_sum_squared: f64,
     pub including_flows_sum_squared: f64,
+    pub in_range_centered: CenteredMoment,
+    pub including_flows_centered: CenteredMoment,
     pub statistics: HistogramStatisticsSnapshot,
 }
 
 impl HistogramDelta {
     pub(crate) fn validate_add_to(&self, state: &HistogramAccumulatorState) -> Result<()> {
-        self.validate(state.bins.len(), state.correlations.mode)?;
-        HistogramDeltaBuilder::default().check_add(self, Some(state))
+        self.validate(state.bins.len(), state.correlations.mode, 1)?;
+        HistogramDeltaBuilder::default().check_add(self, Some(state), 0, 1)
     }
     pub(crate) fn from_sample(
         sample: &HistogramSample,
@@ -278,6 +286,7 @@ impl HistogramDelta {
                 index: bin.index,
                 sum_weights: bin.weight,
                 sum_weights_squared: bin.weight * bin.weight,
+                centered: CenteredMoment::from_value(bin.weight),
                 entry_count: bin.entry_count,
                 mitigated_fill_count: bin.mitigated_fill_count,
             })
@@ -305,12 +314,12 @@ impl HistogramDelta {
                 {
                     break;
                 }
-                let product = left.weight * right.weight;
-                if product != 0.0 {
+                if right.weight != 0.0 {
                     cross_moments.push(CrossMomentDelta {
                         left: left.index,
                         right: right.index,
-                        sum_products: product,
+                        sum_products: left.weight * right.weight,
+                        centered: CenteredMoment::from_pair(left.weight, right.weight),
                     });
                 }
             }
@@ -340,17 +349,25 @@ impl HistogramDelta {
                 .map(|(node, sum)| DyadicMomentDelta {
                     node,
                     sum_weights_squared: sum * sum,
+                    centered: CenteredMoment::from_value(sum),
                 })
                 .collect(),
             in_range_sum_squared: in_range * in_range,
             including_flows_sum_squared: total * total,
+            in_range_centered: CenteredMoment::from_value(in_range),
+            including_flows_centered: CenteredMoment::from_value(total),
             statistics: sample.statistics.clone(),
         };
-        delta.validate(bin_count, covariance)?;
+        delta.validate(bin_count, covariance, 1)?;
         Ok(delta)
     }
 
-    pub(crate) fn validate(&self, bins: usize, covariance: CovarianceMode) -> Result<()> {
+    pub(crate) fn validate(
+        &self,
+        bins: usize,
+        covariance: CovarianceMode,
+        samples: usize,
+    ) -> Result<()> {
         let invalid = || {
             ObservableError::InvalidContribution(
                 "invalid, duplicate, unsorted, or unrecorded moment entry".into(),
@@ -374,6 +391,39 @@ impl HistogramDelta {
         {
             return Err(invalid());
         }
+        let mut in_range_entries = 0usize;
+        for bin in &self.bins {
+            bin.centered
+                .validate_raw(bin.sum_weights, bin.sum_weights_squared, samples)?;
+            if bin.index < bins {
+                in_range_entries = in_range_entries
+                    .checked_add(bin.entry_count)
+                    .ok_or(ObservableError::InvalidCount)?;
+            }
+        }
+        if in_range_entries != self.statistics.in_range_entry_count {
+            return Err(invalid());
+        }
+        self.in_range_centered.validate_raw(
+            self.in_range_centered.mean_left() * self.in_range_centered.count() as f64,
+            self.in_range_sum_squared,
+            samples,
+        )?;
+        self.including_flows_centered.validate_raw(
+            self.including_flows_centered.mean_left()
+                * self.including_flows_centered.count() as f64,
+            self.including_flows_sum_squared,
+            samples,
+        )?;
+        self.in_range_centered.validate_sum(
+            self.bins
+                .iter()
+                .filter(|bin| bin.index < bins)
+                .map(|bin| bin.centered),
+            samples,
+        )?;
+        self.including_flows_centered
+            .validate_sum(self.bins.iter().map(|bin| bin.centered), samples)?;
         if self
             .cross_moments
             .windows(2)
@@ -393,6 +443,25 @@ impl HistogramDelta {
         {
             return Err(invalid());
         }
+        for moment in &self.cross_moments {
+            moment
+                .centered
+                .validate_product(moment.sum_products, moment.centered.count())?;
+            let marginal = |index| {
+                self.bins
+                    .binary_search_by_key(&index, |bin| bin.index)
+                    .map_or(CenteredMoment::default(), |position| {
+                        self.bins[position].centered
+                    })
+                    .padded(samples)
+            };
+            moment.centered.validate_marginals(
+                marginal(moment.left)?,
+                marginal(moment.right)?,
+                samples,
+            )?;
+        }
+        self.validate_missing_pairs(covariance, bins, samples)?;
         if self
             .dyadic_moments
             .windows(2)
@@ -407,10 +476,85 @@ impl HistogramDelta {
         {
             return Err(invalid());
         }
+        for moment in &self.dyadic_moments {
+            moment.centered.validate_raw(
+                moment.centered.mean_left() * moment.centered.count() as f64,
+                moment.sum_weights_squared,
+                samples,
+            )?;
+        }
+        if covariance == CovarianceMode::Dyadic {
+            let mut node_bins = self
+                .dyadic_moments
+                .iter()
+                .map(|moment| (moment.node, Vec::<&BinMomentDelta>::new()))
+                .collect::<BTreeMap<_, _>>();
+            let leaves = bins.next_power_of_two();
+            for bin in self.bins.iter().filter(|bin| bin.index < bins) {
+                let mut node = (leaves + bin.index) / 2;
+                while node != 0 {
+                    node_bins.entry(node).or_default().push(bin);
+                    node /= 2;
+                }
+            }
+            for (node, parts) in node_bins {
+                let centered = self
+                    .dyadic_moments
+                    .binary_search_by_key(&node, |moment| moment.node)
+                    .map_or(CenteredMoment::default(), |index| {
+                        self.dyadic_moments[index].centered
+                    });
+                centered.validate_sum(parts.into_iter().map(|bin| bin.centered), samples)?;
+            }
+        }
         Ok(())
     }
 
-    pub(crate) fn apply(&self, state: &mut HistogramAccumulatorState) {
+    fn validate_missing_pairs(
+        &self,
+        covariance: CovarianceMode,
+        bins: usize,
+        samples: usize,
+    ) -> Result<()> {
+        if matches!(covariance, CovarianceMode::None | CovarianceMode::Dyadic) {
+            return Ok(());
+        }
+        let mut candidates = Vec::new();
+        for bin in &self.bins {
+            let centered = bin.centered.padded(samples)?;
+            if centered.mean_left() != 0.0 {
+                let deviation =
+                    centered.spread_upper_bound().sqrt() / (samples.max(1) as f64).sqrt();
+                candidates.push((bin.index, centered.mean_left().abs() / deviation));
+            }
+        }
+        candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
+        let limit = 1.0 + 128.0 * f64::EPSILON * samples.max(1) as f64;
+        for (position, &(left, left_ratio)) in candidates.iter().enumerate() {
+            for &(right, right_ratio) in &candidates[position + 1..] {
+                if left_ratio * right_ratio <= limit {
+                    break;
+                }
+                let pair = (left.min(right), left.max(right));
+                if let CovarianceMode::Banded { max_bin_distance } = covariance
+                    && (pair.1 >= bins || pair.1 - pair.0 > max_bin_distance)
+                {
+                    continue;
+                }
+                if self
+                    .cross_moments
+                    .binary_search_by_key(&pair, |moment| (moment.left, moment.right))
+                    .is_err()
+                {
+                    return Err(ObservableError::InvalidMoments);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply(&self, state: &mut HistogramAccumulatorState, samples: usize) {
+        let previous_samples = state.total_sample_count();
         for delta in &self.bins {
             let bin = if delta.index < state.bins.len() {
                 &mut state.bins[delta.index]
@@ -423,24 +567,48 @@ impl HistogramDelta {
             bin.new_sum_weights_squared += delta.sum_weights_squared;
             bin.new_entry_count += delta.entry_count;
             bin.new_mitigated_fill_count += delta.mitigated_fill_count;
+            bin.centered = bin
+                .centered
+                .padded(previous_samples)
+                .and_then(|current| current.merged(delta.centered.padded(samples)?))
+                .expect("preflighted centered bin merge");
         }
         for moment in &self.cross_moments {
-            state.correlations.rows[moment.left][moment.right - moment.left - 1]
-                .add(moment.sum_products);
+            let target = &mut state.correlations.rows[moment.left][moment.right - moment.left - 1];
+            *target = target
+                .merged_joint(Moment::with_centered(moment.sum_products, moment.centered))
+                .expect("preflighted centered cross merge");
         }
         for moment in &self.dyadic_moments {
-            state.correlations.aggregates[moment.node - 1]
-                .moment
-                .add(moment.sum_weights_squared);
+            let target = &mut state.correlations.aggregates[moment.node - 1].moment;
+            *target = target
+                .merged(
+                    Moment::with_centered(moment.sum_weights_squared, moment.centered),
+                    previous_samples,
+                    samples,
+                )
+                .expect("preflighted centered dyadic merge");
         }
-        state
-            .correlations
-            .in_range_total
-            .add(self.in_range_sum_squared);
-        state
-            .correlations
-            .including_flows_total
-            .add(self.including_flows_sum_squared);
+        for (target, raw, centered) in [
+            (
+                &mut state.correlations.in_range_total,
+                self.in_range_sum_squared,
+                self.in_range_centered,
+            ),
+            (
+                &mut state.correlations.including_flows_total,
+                self.including_flows_sum_squared,
+                self.including_flows_centered,
+            ),
+        ] {
+            *target = target
+                .merged(
+                    Moment::with_centered(raw, centered),
+                    previous_samples,
+                    samples,
+                )
+                .expect("preflighted centered total merge");
+        }
         state.statistics.new_in_range_entry_count += self.statistics.in_range_entry_count;
         state.statistics.new_nan_value_count += self.statistics.nan_value_count;
         state.statistics.new_mitigated_pair_count += self.statistics.mitigated_pair_count;
@@ -510,7 +678,7 @@ impl ObservableBatchDelta {
                     ObservableError::InvalidContribution("unknown observable index".into())
                 })?;
             let layout = &observable.histogram;
-            histogram.validate(layout.n_bins, layout.covariance)?;
+            histogram.validate(layout.n_bins, layout.covariance, self.sample_count)?;
         }
         Ok(())
     }
@@ -519,12 +687,12 @@ impl ObservableBatchDelta {
 #[derive(Debug, Clone, Default)]
 struct HistogramDeltaBuilder {
     bins: PendingMoments<usize, BinMomentDelta>,
-    cross: PendingMoments<(usize, usize), f64>,
-    dyadic: PendingMoments<usize, f64>,
+    cross: PendingMoments<(usize, usize), Moment>,
+    dyadic: PendingMoments<usize, Moment>,
     cross_rows: usize,
     cross_width: usize,
-    in_range: f64,
-    including_flows: f64,
+    in_range: Moment,
+    including_flows: Moment,
     statistics: HistogramStatisticsSnapshot,
 }
 
@@ -598,6 +766,8 @@ impl HistogramDeltaBuilder {
         &self,
         delta: &HistogramDelta,
         base: Option<&HistogramAccumulatorState>,
+        pending_samples: usize,
+        incoming_samples: usize,
     ) -> Result<()> {
         for bin in &delta.bins {
             let pending = self.bins.get(&bin.index, |index| *index);
@@ -635,6 +805,16 @@ impl HistogramDeltaBuilder {
                 pending.map_or(0, |value| value.mitigated_fill_count),
                 bin.mitigated_fill_count,
             )?;
+            let combined = pending
+                .map_or(CenteredMoment::default(), |value| value.centered)
+                .padded(pending_samples)?
+                .merged(bin.centered.padded(incoming_samples)?)?;
+            if let Some(state) = base {
+                current
+                    .map_or(CenteredMoment::default(), |value| value.centered)
+                    .padded(state.total_sample_count())?
+                    .merged(combined)?;
+            }
         }
         for moment in &delta.cross_moments {
             let current = base
@@ -652,10 +832,22 @@ impl HistogramDeltaBuilder {
                     .get(&(moment.left, moment.right), |pair| {
                         Self::cross_index(self.cross_rows, self.cross_width, pair)
                     })
-                    .copied()
-                    .unwrap_or(0.0),
+                    .map_or(0.0, |value| value.total()),
                 moment.sum_products,
             )?;
+            let pending = self
+                .cross
+                .get(&(moment.left, moment.right), |pair| {
+                    Self::cross_index(self.cross_rows, self.cross_width, pair)
+                })
+                .copied()
+                .unwrap_or_default();
+            let combined = pending
+                .merged_joint(Moment::with_centered(moment.sum_products, moment.centered))?;
+            if let Some(state) = base {
+                state.correlations.rows[moment.left][moment.right - moment.left - 1]
+                    .merged_joint(combined)?;
+            }
         }
         for moment in &delta.dyadic_moments {
             let current = base
@@ -673,23 +865,68 @@ impl HistogramDeltaBuilder {
                 current,
                 self.dyadic
                     .get(&moment.node, |node| node - 1)
-                    .copied()
-                    .unwrap_or(0.0),
+                    .map_or(0.0, |value| value.total()),
                 moment.sum_weights_squared,
             )?;
+            let pending = self
+                .dyadic
+                .get(&moment.node, |node| node - 1)
+                .copied()
+                .unwrap_or_default();
+            let combined = pending.merged(
+                Moment::with_centered(moment.sum_weights_squared, moment.centered),
+                pending_samples,
+                incoming_samples,
+            )?;
+            if let Some(state) = base {
+                state.correlations.aggregates[moment.node - 1]
+                    .moment
+                    .merged(
+                        combined,
+                        state.total_sample_count(),
+                        pending_samples + incoming_samples,
+                    )?;
+            }
         }
         Self::check_sum(
             base.map_or(0.0, |state| state.correlations.in_range_total.total()),
-            self.in_range,
+            self.in_range.total(),
             delta.in_range_sum_squared,
         )?;
         Self::check_sum(
             base.map_or(0.0, |state| {
                 state.correlations.including_flows_total.total()
             }),
-            self.including_flows,
+            self.including_flows.total(),
             delta.including_flows_sum_squared,
         )?;
+        for (pending, raw, centered, current) in [
+            (
+                self.in_range,
+                delta.in_range_sum_squared,
+                delta.in_range_centered,
+                base.map(|state| state.correlations.in_range_total),
+            ),
+            (
+                self.including_flows,
+                delta.including_flows_sum_squared,
+                delta.including_flows_centered,
+                base.map(|state| state.correlations.including_flows_total),
+            ),
+        ] {
+            let combined = pending.merged(
+                Moment::with_centered(raw, centered),
+                pending_samples,
+                incoming_samples,
+            )?;
+            if let (Some(current), Some(state)) = (current, base) {
+                current.merged(
+                    combined,
+                    state.total_sample_count(),
+                    pending_samples + incoming_samples,
+                )?;
+            }
+        }
         Self::check_count(
             base.map_or(0, |state| {
                 state.statistics.in_range_entry_count + state.statistics.new_in_range_entry_count
@@ -714,7 +951,7 @@ impl HistogramDeltaBuilder {
         Ok(())
     }
 
-    fn add(&mut self, delta: &HistogramDelta) {
+    fn add(&mut self, delta: &HistogramDelta, previous_samples: usize, samples: usize) {
         for bin in &delta.bins {
             let target = self.bins.get_or_insert_with(
                 bin.index,
@@ -728,55 +965,105 @@ impl HistogramDeltaBuilder {
             target.sum_weights_squared += bin.sum_weights_squared;
             target.entry_count += bin.entry_count;
             target.mitigated_fill_count += bin.mitigated_fill_count;
+            target.centered = target
+                .centered
+                .padded(previous_samples)
+                .and_then(|current| current.merged(bin.centered.padded(samples)?))
+                .expect("preflighted centered bin merge");
         }
         for moment in &delta.cross_moments {
             let target = self.cross.get_or_insert_with(
                 (moment.left, moment.right),
                 |pair| Self::cross_index(self.cross_rows, self.cross_width, pair),
-                || 0.0,
+                Moment::default,
             );
-            *target += moment.sum_products;
+            *target = target
+                .merged_joint(Moment::with_centered(moment.sum_products, moment.centered))
+                .expect("preflighted centered cross merge");
         }
         for moment in &delta.dyadic_moments {
-            let target = self
-                .dyadic
-                .get_or_insert_with(moment.node, |node| node - 1, || 0.0);
-            *target += moment.sum_weights_squared;
+            let target =
+                self.dyadic
+                    .get_or_insert_with(moment.node, |node| node - 1, Moment::default);
+            *target = target
+                .merged(
+                    Moment::with_centered(moment.sum_weights_squared, moment.centered),
+                    previous_samples,
+                    samples,
+                )
+                .expect("preflighted centered dyadic merge");
         }
-        self.in_range += delta.in_range_sum_squared;
-        self.including_flows += delta.including_flows_sum_squared;
+        self.in_range = self
+            .in_range
+            .merged(
+                Moment::with_centered(delta.in_range_sum_squared, delta.in_range_centered),
+                previous_samples,
+                samples,
+            )
+            .expect("preflighted centered total merge");
+        self.including_flows = self
+            .including_flows
+            .merged(
+                Moment::with_centered(
+                    delta.including_flows_sum_squared,
+                    delta.including_flows_centered,
+                ),
+                previous_samples,
+                samples,
+            )
+            .expect("preflighted centered total merge");
         self.statistics.in_range_entry_count += delta.statistics.in_range_entry_count;
         self.statistics.nan_value_count += delta.statistics.nan_value_count;
         self.statistics.mitigated_pair_count += delta.statistics.mitigated_pair_count;
     }
 
-    fn finish(self, observable_index: usize) -> HistogramDelta {
+    fn finish(self, observable_index: usize, samples: usize) -> HistogramDelta {
         let rows = self.cross_rows;
         let width = self.cross_width;
         let pairs = (0..rows).flat_map(|left| {
             (left + 1..rows.min(left.saturating_add(width).saturating_add(1)))
                 .map(move |right| (left, right))
         });
-        let mut cross_moments = self
-            .cross
-            .into_mapped(pairs, |(left, right), sum_products| CrossMomentDelta {
-                left,
-                right,
-                sum_products,
-            });
-        cross_moments.retain(|moment| moment.sum_products != 0.0);
+        let cross_moments =
+            self.cross
+                .into_mapped(pairs, |(left, right), moment| CrossMomentDelta {
+                    left,
+                    right,
+                    sum_products: moment.total(),
+                    centered: moment.centered,
+                });
         HistogramDelta {
             observable_index,
-            bins: self.bins.into_mapped(0.., |_, bin| bin),
-            cross_moments,
-            dyadic_moments: self.dyadic.into_mapped(1.., |node, sum_weights_squared| {
-                DyadicMomentDelta {
-                    node,
-                    sum_weights_squared,
-                }
+            bins: self.bins.into_mapped(0.., |_, mut bin| {
+                bin.centered = bin
+                    .centered
+                    .padded(samples)
+                    .expect("validated implicit zero draws");
+                bin
             }),
-            in_range_sum_squared: self.in_range,
-            including_flows_sum_squared: self.including_flows,
+            cross_moments,
+            dyadic_moments: self
+                .dyadic
+                .into_mapped(1.., |node, moment| DyadicMomentDelta {
+                    node,
+                    sum_weights_squared: moment.total(),
+                    centered: moment
+                        .centered
+                        .padded(samples)
+                        .expect("validated implicit zero draws"),
+                }),
+            in_range_sum_squared: self.in_range.total(),
+            including_flows_sum_squared: self.including_flows.total(),
+            in_range_centered: self
+                .in_range
+                .centered
+                .padded(samples)
+                .expect("validated implicit zero draws"),
+            including_flows_centered: self
+                .including_flows
+                .centered
+                .padded(samples)
+                .expect("validated implicit zero draws"),
             statistics: self.statistics,
         }
     }
@@ -832,7 +1119,7 @@ impl DeltaBuilder {
                 .get(&histogram.observable_index)
                 .unwrap_or(&empty);
             let base = committed.and_then(|bundle| bundle.histograms.get(name));
-            builder.check_add(histogram, base)?;
+            builder.check_add(histogram, base, self.sample_count, delta.sample_count)?;
         }
         let mut layouts = definition.compiled.histograms.values().enumerate();
         for histogram in &delta.histograms {
@@ -845,7 +1132,7 @@ impl DeltaBuilder {
                 .entry(histogram.observable_index)
                 .or_insert_with(|| HistogramDeltaBuilder::new(layout));
             builder.promote(layout, histogram);
-            builder.add(histogram);
+            builder.add(histogram, self.sample_count, delta.sample_count);
             builder.promote(layout, histogram);
         }
         self.sample_count = sample_count;
@@ -859,13 +1146,14 @@ impl DeltaBuilder {
     }
 
     pub(crate) fn take(&mut self, definition_id: ObservableDefinitionId) -> ObservableBatchDelta {
+        let sample_count = mem::take(&mut self.sample_count);
         ObservableBatchDelta {
             version: PROTOCOL_VERSION,
             definition_id,
-            sample_count: mem::take(&mut self.sample_count),
+            sample_count,
             histograms: mem::take(&mut self.histograms)
                 .into_iter()
-                .map(|(index, histogram)| histogram.finish(index))
+                .map(|(index, histogram)| histogram.finish(index, sample_count))
                 .collect(),
         }
     }
@@ -1103,6 +1391,8 @@ impl ObservableAccumulatorBundle {
                 HistogramDeltaBuilder::default().check_add(
                     updates.next().expect("validated sparse histogram index"),
                     Some(state),
+                    0,
+                    delta.sample_count,
                 )?;
             }
         }
@@ -1126,7 +1416,6 @@ impl PreparedObservableMerge<'_> {
     pub fn commit(self) {
         let mut updates = self.delta.histograms.iter().peekable();
         for (index, histogram) in self.receiver.histograms.values_mut().enumerate() {
-            histogram.new_sample_count += self.delta.sample_count;
             if updates
                 .peek()
                 .is_some_and(|update| update.observable_index == index)
@@ -1134,8 +1423,317 @@ impl PreparedObservableMerge<'_> {
                 updates
                     .next()
                     .expect("validated sparse histogram index")
-                    .apply(histogram);
+                    .apply(histogram, self.delta.sample_count);
+            }
+            histogram.new_sample_count += self.delta.sample_count;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BinContribution, HistogramSample, ObservableSample};
+    use crate::correlations::CenteredMoment;
+    use crate::{
+        CovarianceMode, EventProcessingSettings, HistogramStatisticsSnapshot, ObservableBatchDelta,
+        ObservableBundleDefinition,
+    };
+    use serde_json::json;
+
+    fn definition(mode: CovarianceMode) -> ObservableBundleDefinition {
+        let settings: EventProcessingSettings = serde_json::from_value(json!({
+            "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+            "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 2.0,
+                "n_bins": 2, "covariance": mode}}
+        }))
+        .unwrap();
+        ObservableBundleDefinition::new(&settings).unwrap()
+    }
+
+    fn sample(
+        definition: &ObservableBundleDefinition,
+        entries: &[(usize, f64)],
+    ) -> ObservableSample {
+        ObservableSample::new(
+            definition,
+            vec![HistogramSample {
+                observable_index: 0,
+                bins: entries
+                    .iter()
+                    .map(|&(index, weight)| BinContribution {
+                        index,
+                        weight,
+                        entry_count: 1,
+                        mitigated_fill_count: 0,
+                    })
+                    .collect(),
+                statistics: HistogramStatisticsSnapshot {
+                    in_range_entry_count: entries.iter().filter(|(index, _)| *index < 2).count(),
+                    ..HistogramStatisticsSnapshot::default()
+                },
+            }],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn worker_receiver_and_checkpoint_keep_large_offset_uncertainty() {
+        for mode in [
+            CovarianceMode::None,
+            CovarianceMode::Full,
+            CovarianceMode::Banded {
+                max_bin_distance: 1,
+            },
+            CovarianceMode::Dyadic,
+        ] {
+            let definition = definition(mode);
+            let mut worker = definition.worker();
+            for weight in [1e8, 1e8 + 1.0] {
+                worker
+                    .accumulate_contribution(&sample(&definition, &[(0, weight), (1, -weight)]))
+                    .unwrap();
+            }
+            let bytes = worker.take_delta().to_bytes().unwrap();
+            let delta = ObservableBatchDelta::from_bytes(&bytes).unwrap();
+            delta.validate(&definition).unwrap();
+            let mut receiver = definition.accumulator();
+            receiver.merge_delta(&delta).unwrap();
+            let snapshot = receiver.snapshot_bundle();
+            let histogram = &snapshot.histograms["x"];
+            assert_eq!(histogram.variance(0).unwrap(), 0.25);
+            assert_eq!(histogram.integral(0..2).unwrap().error, Some(0.0));
+            if mode != CovarianceMode::None {
+                assert_eq!(histogram.covariance(0, 1).unwrap(), -0.25);
+            }
+            let restored = snapshot.clone().into_accumulator_bundle().unwrap();
+            assert_eq!(restored.snapshot_bundle(), snapshot);
+        }
+    }
+
+    #[test]
+    fn constant_long_run_and_sparse_zeros_validate() {
+        let definition = definition(CovarianceMode::Full);
+        let mut worker = definition.worker();
+        let draw = sample(&definition, &[(0, 0.1)]);
+        for _ in 0..10_000 {
+            worker.accumulate_contribution(&draw).unwrap();
+        }
+        let delta = worker.take_delta();
+        delta.validate(&definition).unwrap();
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&delta).unwrap();
+        assert_eq!(
+            receiver.snapshot_bundle().histograms["x"]
+                .variance(0)
+                .unwrap(),
+            0.0
+        );
+        let empty = ObservableSample::new(&definition, vec![]).unwrap();
+        worker.accumulate_contribution(&empty).unwrap();
+        receiver.merge_delta(&worker.take_delta()).unwrap();
+        assert!(
+            receiver.snapshot_bundle().histograms["x"]
+                .variance(0)
+                .unwrap()
+                > 0.0
+        );
+    }
+
+    #[test]
+    fn signed_flow_total_preserves_its_own_first_moment() {
+        let definition = definition(CovarianceMode::Full);
+        let mut worker = definition.worker();
+        worker
+            .accumulate_contribution(&sample(&definition, &[(0, 1e16), (2, -1e16), (3, 1.0)]))
+            .unwrap();
+        let delta = worker.take_delta();
+        delta.validate(&definition).unwrap();
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&delta).unwrap();
+        let snapshot = receiver.snapshot_bundle();
+        snapshot.validate().unwrap();
+        assert_eq!(
+            snapshot.histograms["x"]
+                .integral_including_flows()
+                .unwrap()
+                .mean,
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn impossible_transported_moments_and_counts_leave_receiver_unchanged() {
+        let definition = definition(CovarianceMode::Full);
+        let mut worker = definition.worker();
+        let draw = sample(&definition, &[(0, 1.0), (1, 1.0)]);
+        worker.accumulate_contribution(&draw).unwrap();
+        worker.accumulate_contribution(&draw).unwrap();
+        let valid = worker.take_delta();
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&valid).unwrap();
+        let before = receiver.snapshot_bundle();
+        let mut invalid = valid.clone();
+        invalid.histograms[0].bins[0].sum_weights_squared = 0.0;
+        assert!(invalid.validate(&definition).is_err());
+        assert!(receiver.merge_delta(&invalid).is_err());
+        assert_eq!(receiver.snapshot_bundle(), before);
+        let mut invalid = valid.clone();
+        invalid.histograms[0].statistics.in_range_entry_count += 1;
+        assert!(receiver.merge_delta(&invalid).is_err());
+        assert_eq!(receiver.snapshot_bundle(), before);
+        let mut invalid = valid.clone();
+        invalid.histograms[0].in_range_centered = CenteredMoment::from_value(100.0)
+            .merged(CenteredMoment::from_value(100.0))
+            .unwrap();
+        invalid.histograms[0].in_range_sum_squared = 20_000.0;
+        assert!(receiver.merge_delta(&invalid).is_err());
+        assert_eq!(receiver.snapshot_bundle(), before);
+        let mut invalid = valid.clone();
+        invalid.histograms[0].cross_moments[0].centered = CenteredMoment::from_pair(100.0, 1.0);
+        invalid.histograms[0].cross_moments[0].sum_products = 100.0;
+        assert!(receiver.merge_delta(&invalid).is_err());
+        assert_eq!(receiver.snapshot_bundle(), before);
+        let mut invalid = valid;
+        invalid.histograms[0].cross_moments.clear();
+        assert!(receiver.merge_delta(&invalid).is_err());
+        assert_eq!(receiver.snapshot_bundle(), before);
+    }
+
+    #[test]
+    fn sparse_joint_and_disjoint_batches_match_full_pair_and_remove_exact_draws() {
+        let definition = definition(CovarianceMode::Full);
+        let draws = [
+            (1e8, 1e8),
+            (1e8 + 1.0, 1e8 + 1.0),
+            (0.0, 1.0),
+            (1.0, 0.0),
+            (0.0, 0.0),
+        ];
+        let mut direct = CenteredMoment::default();
+        let mut receiver = definition.accumulator();
+        let mut serial = definition.worker();
+        let mut removed = None;
+        for (index, &(left, right)) in draws.iter().enumerate() {
+            direct = direct
+                .merged(CenteredMoment::from_pair(left, right))
+                .unwrap();
+            let entries = [(0, left), (1, right)]
+                .into_iter()
+                .filter(|(_, value)| *value != 0.0)
+                .collect::<Vec<_>>();
+            let draw = sample(&definition, &entries);
+            serial.accumulate_contribution(&draw).unwrap();
+            let mut worker = definition.worker();
+            worker.accumulate_contribution(&draw).unwrap();
+            let delta = worker.take_delta();
+            if index == 2 {
+                removed = Some(delta.clone());
+            }
+            receiver.merge_delta(&delta).unwrap();
+        }
+        for snapshot in [
+            receiver.snapshot_bundle(),
+            serial.snapshot_bundle().unwrap(),
+        ] {
+            snapshot.validate().unwrap();
+            let measured = snapshot.histograms["x"].covariance(0, 1).unwrap();
+            let expected = direct.covariance(draws.len()).unwrap();
+            assert!((measured / expected - 1.0).abs() < 1e-13);
+        }
+        receiver.remove_delta(&removed.unwrap()).unwrap();
+        let expected = draws
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != 2)
+            .try_fold(CenteredMoment::default(), |total, (_, &(left, right))| {
+                total.merged(CenteredMoment::from_pair(left, right))
+            })
+            .unwrap();
+        let snapshot = receiver.snapshot_bundle();
+        snapshot.validate().unwrap();
+        let restored = snapshot.into_accumulator_bundle().unwrap();
+        let measured = restored.snapshot_bundle().histograms["x"]
+            .covariance(0, 1)
+            .unwrap();
+        assert!((measured / expected.covariance(draws.len() - 1).unwrap() - 1.0).abs() < 1e-13);
+    }
+
+    #[test]
+    fn representable_cross_covariance_survives_underflowed_marginal_spread() {
+        let definition = definition(CovarianceMode::Full);
+        let mut worker = definition.worker();
+        for sign in [1.0, -1.0] {
+            worker
+                .accumulate_contribution(&sample(
+                    &definition,
+                    &[(0, sign * 1e-200), (1, sign * 1e150)],
+                ))
+                .unwrap();
+        }
+        let delta = worker.take_delta();
+        delta.validate(&definition).unwrap();
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&delta).unwrap();
+        let snapshot = receiver.snapshot_bundle();
+        snapshot.validate().unwrap();
+        assert_eq!(snapshot.histograms["x"].variance(0).unwrap(), 0.0);
+        let covariance = snapshot.histograms["x"].covariance(0, 1).unwrap();
+        assert!((covariance / 1e-50 - 1.0).abs() < 1e-14);
+    }
+
+    #[test]
+    fn impossible_total_and_dyadic_spreads_are_rejected_atomically() {
+        for mode in [CovarianceMode::None, CovarianceMode::Dyadic] {
+            let definition = definition(mode);
+            let mut worker = definition.worker();
+            for _ in 0..2 {
+                worker
+                    .accumulate_contribution(&sample(&definition, &[(0, 1.0)]))
+                    .unwrap();
+            }
+            let valid = worker.take_delta();
+            let mut receiver = definition.accumulator();
+            receiver.merge_delta(&valid).unwrap();
+            let before = receiver.snapshot_bundle();
+            let impossible = CenteredMoment::from_parts(2, 1.0, 1.0, 2.0).unwrap();
+            for inclusive in [false, true] {
+                let mut invalid = valid.clone();
+                if inclusive {
+                    invalid.histograms[0].including_flows_centered = impossible;
+                    invalid.histograms[0].including_flows_sum_squared = 4.0;
+                } else {
+                    invalid.histograms[0].in_range_centered = impossible;
+                    invalid.histograms[0].in_range_sum_squared = 4.0;
+                }
+                assert!(invalid.validate(&definition).is_err());
+                assert!(receiver.merge_delta(&invalid).is_err());
+                assert_eq!(receiver.snapshot_bundle(), before);
+            }
+            if mode == CovarianceMode::Dyadic {
+                let mut invalid = valid;
+                invalid.histograms[0].dyadic_moments[0].centered = impossible;
+                invalid.histograms[0].dyadic_moments[0].sum_weights_squared = 4.0;
+                assert!(receiver.merge_delta(&invalid).is_err());
+                assert_eq!(receiver.snapshot_bundle(), before);
             }
         }
+    }
+
+    #[test]
+    fn missing_total_spread_cannot_hide_a_single_varying_bin() {
+        let definition = definition(CovarianceMode::None);
+        let mut worker = definition.worker();
+        for weight in [-1.0, 1.0] {
+            worker
+                .accumulate_contribution(&sample(&definition, &[(0, weight)]))
+                .unwrap();
+        }
+        let mut invalid = worker.take_delta();
+        invalid.histograms[0].in_range_centered = CenteredMoment::default().padded(2).unwrap();
+        invalid.histograms[0].in_range_sum_squared = 0.0;
+        let mut receiver = definition.accumulator();
+        let before = receiver.snapshot_bundle();
+        assert!(receiver.merge_delta(&invalid).is_err());
+        assert_eq!(receiver.snapshot_bundle(), before);
     }
 }

@@ -1180,6 +1180,11 @@ class HistogramAccumulator:
             Request logarithmic horizontal-axis rendering.
         log_y_axis : bool, default=True
             Request logarithmic vertical-axis rendering.
+
+        Raises
+        ------
+        ValueError
+            If bounds are nonfinite or unordered, the bin count is zero, or allocation fails.
         """
     @staticmethod
     def discrete(title: builtins.str, min_bin_id: builtins.int, max_bin_id: builtins.int, ordering: builtins.str = 'ascending_bin_id', labels: typing.Optional[typing.Sequence[builtins.str]] = None, type_description: builtins.str = 'AL', phase: builtins.str = 'real', log_y_axis: builtins.bool = True) -> HistogramAccumulator:
@@ -1248,6 +1253,11 @@ class HistogramAccumulator:
         ----------
         factor : float
             Scale applied to weight sums; squared-weight sums use its square.
+
+        Raises
+        ------
+        ValueError
+            If the factor is nonfinite or scaled moments overflow. The accumulator is unchanged.
         """
     def change_bin_ordering(self, ordering: builtins.str) -> None:
         r"""

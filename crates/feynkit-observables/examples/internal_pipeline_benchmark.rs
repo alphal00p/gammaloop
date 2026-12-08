@@ -3,9 +3,10 @@
 //! Build with `just build feynkit-observables --example internal_pipeline_benchmark`.
 
 use feynkit_observables::{
-    BinContribution, CovarianceMode, EventProcessingSettings, HistogramAccumulatorState,
-    HistogramSample, HistogramStatisticsSnapshot, ObservableAccumulatorBundle,
-    ObservableBundleDefinition, ObservablePhase, ObservableSample, ObservableValueTransform,
+    BinContribution, ContinuousHistogramConfig, CovarianceMode, EventProcessingSettings,
+    HistogramAccumulatorState, HistogramSample, HistogramStatisticsSnapshot,
+    ObservableAccumulatorBundle, ObservableBundleDefinition, ObservablePhase, ObservableSample,
+    ObservableValueTransform,
 };
 use serde_json::json;
 use std::error::Error;
@@ -34,17 +35,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("Quad", 34.0, 140),
         ("ArbPrec", 1000.0, 100),
     ] {
-        let mut histogram = HistogramAccumulatorState::continuous(
-            name.into(),
-            "accuracy".into(),
-            ObservablePhase::Real,
-            ObservableValueTransform::Identity,
-            -1.0,
-            maximum,
-            false,
-            false,
-            bins,
-        );
+        let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+            title: name.into(),
+            type_description: "accuracy".into(),
+            phase: ObservablePhase::Real,
+            value_transform: ObservableValueTransform::Identity,
+            x_min: -1.0,
+            x_max: maximum,
+            log_x_axis: false,
+            log_y_axis: false,
+            n_bins: bins,
+        })?;
         histogram.fill_continuous_sample(&[(4.0, 1.0)])?;
         histogram.fill_continuous_sample(&[(maximum + 1.0, 1.0)])?;
         source.histograms.insert(name.into(), histogram);
@@ -101,8 +102,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?;
         runtime.accumulate_contribution(&sample)?;
         runtime.accumulate_contribution(&ObservableSample::new(&definition, vec![])?)?;
-        runtime.update_results(0);
-        let committed = runtime.accumulator_view();
+        runtime.update_results(0)?;
+        let committed = runtime.accumulator_view()?;
         let previous_publication = median_ns(
             || {
                 let checkpoint = committed.as_ref().clone().snapshot_bundle();
@@ -123,7 +124,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             || {
                 serde_json::to_writer_pretty(
                     io::sink(),
-                    &runtime.accumulator_view().snapshot_view(),
+                    &runtime.accumulator_view().unwrap().snapshot_view(),
                 )
                 .unwrap();
             },

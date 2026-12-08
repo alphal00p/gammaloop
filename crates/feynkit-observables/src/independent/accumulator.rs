@@ -3,9 +3,12 @@ use super::layout::{
     IndependentEstimateLayout, NormalizedHistogram, VERSION,
 };
 use super::numbers::{EstimateValue, Sum};
-use crate::{IndependentEstimate, ObservableError, RebinningDescriptor, Result};
+use crate::{
+    HistogramSnapshotKind, IndependentEstimate, ObservableError, RebinningDescriptor, Result,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::ops::Range;
 
 /// Mutable sum of independent population estimates, using compensated arithmetic.
@@ -556,7 +559,8 @@ impl IndependentHistogram {
     }
 
     /// Return a fresh normalized histogram on a coarser continuous grid, preserving
-    /// all supported cross/range/flow statistics. Unknown exact variances error.
+    /// all supported cross/range/flow statistics. Coarsening requires known exact
+    /// variances; the identity partition preserves uncertainty availability unchanged.
     /// The source is unchanged; display/rebin objects are not campaign memberships.
     /// See [`Self::rebinning_descriptor`] to discover valid partitions.
     ///
@@ -564,8 +568,13 @@ impl IndependentHistogram {
     /// Rejects invalid partitions, discrete grouping and unavailable exact errors.
     pub fn rebin_at(&self, boundaries: &[usize]) -> Result<Self> {
         self.validate()?;
-        self.rebinning_descriptor().check_boundaries(boundaries)?;
         let old_count = self.layout.bins.len();
+        if self.layout.kind == HistogramSnapshotKind::Continuous
+            && boundaries.iter().copied().eq(0..=old_count)
+        {
+            return Ok(self.clone());
+        }
+        self.rebinning_descriptor().check_boundaries(boundaries)?;
         let new_count = boundaries.len() - 1;
         let ranges = boundaries
             .windows(2)
@@ -602,21 +611,40 @@ impl IndependentHistogram {
                 },
                 variance,
             );
-            for (right, other) in ranges.iter().enumerate().skip(index + 1) {
-                let values = range
-                    .clone()
-                    .flat_map(|left| other.clone().map(move |right| (left, right)))
-                    .map(|(left, right)| {
-                        self.statistic(&EstimateStatistic::Covariance { left, right })
-                            .map(|value| (value, 1.0))
-                    })
-                    .collect::<Option<Vec<_>>>();
-                if let Some(values) = values {
-                    moments.insert(
-                        EstimateStatistic::Covariance { left: index, right },
-                        Sum::combined(values, self.contributors, false)?,
-                    );
+        }
+        let mut destinations = vec![0; old_count + 2];
+        for (index, range) in ranges.iter().enumerate() {
+            destinations[range.clone()].fill(index);
+        }
+        let mut pairs = BTreeMap::<(usize, usize), (Sum, usize)>::new();
+        for (key, value) in self.layout.statistics.iter().zip(&self.statistics) {
+            if let EstimateStatistic::Covariance { left, right } = key {
+                let destination = (destinations[*left], destinations[*right]);
+                if destination.0 != destination.1 {
+                    match pairs.entry(destination) {
+                        Entry::Vacant(entry) => {
+                            entry.insert((*value, 1));
+                        }
+                        Entry::Occupied(mut entry) => {
+                            let (sum, count) = entry.get_mut();
+                            *sum = Sum::combined(
+                                [(*sum, 1.0), (*value, 1.0)],
+                                self.contributors,
+                                false,
+                            )?;
+                            *count += 1;
+                        }
+                    }
                 }
+            }
+        }
+        for ((left, right), (value, count)) in pairs {
+            let required = ranges[left]
+                .len()
+                .checked_mul(ranges[right].len())
+                .ok_or(ObservableError::InvalidCount)?;
+            if count == required {
+                moments.insert(EstimateStatistic::Covariance { left, right }, value);
             }
         }
         for (key, value) in self.layout.statistics.iter().zip(&self.statistics) {

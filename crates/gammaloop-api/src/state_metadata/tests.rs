@@ -1,20 +1,30 @@
 use super::*;
 use gammalooprs::integrands::process;
 use gammalooprs::integrands::process::sampling::SamplingCatalogueInputs;
-use gammalooprs::observables::ObservableBundleDefinition;
+use gammalooprs::observables::{
+    CovarianceMode, EventProcessingSettings, ObservableBundleDefinition,
+};
+use gammalooprs::settings::global::RepresentationMode;
 use gammalooprs::settings::runtime::SamplingSettings;
 use gammalooprs::utils;
+use gammalooprs::utils::serde_utils::ShowDefaultsGuard;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
+use std::fs::Permissions;
 use std::fs::{File, OpenOptions};
+#[cfg(unix)]
+use std::os::unix::fs as unix_fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tempfile::{self, TempDir};
 
 fn fixture_metadata() -> StateMetadata {
     let groups = (0..2)
         .map(|index| GroupMetadata {
-            original_id: index,
+            original_id: OriginalGroupIndex(index),
             master_name: format!("graph_{index}"),
             graph_ids: vec![index],
             graph_names: vec![format!("graph_{index}")],
@@ -50,7 +60,7 @@ fn fixture_metadata() -> StateMetadata {
         processes: vec![ProcessMetadata {
             id: 7,
             name: "fixture".into(),
-            kind: "amplitude".into(),
+            kind: ProcessKind::Amplitude,
             integrands: vec![IntegrandMetadata {
                 name: "default".into(),
                 integrand_id: String::new(),
@@ -60,9 +70,9 @@ fn fixture_metadata() -> StateMetadata {
                 baseline_loop_momenta: 1,
                 settings: json!({ "sampling": { "graphs": "monte_carlo", "orientations": "monte_carlo", "sampling_multichanneling": true, "sampling_channels": "monte_carlo" }, "general": { "evaluator_method": "SingleParametric" }, "quantities": {}, "observables": {}, "selectors": {} }),
                 groups,
-                observables: Some(ObservableMetadata::from_definition(&definition).unwrap()),
+                observables: Some(ObservableMetadata::from_definition(&definition)),
                 output: OutputCapabilities {
-                    components: vec!["real".into(), "imag".into()],
+                    components: vec![OutputComponent::Real, OutputComponent::Imag],
                     supports_observable_accumulation: true,
                     has_observables_configured: false,
                     supports_details: true,
@@ -70,7 +80,7 @@ fn fixture_metadata() -> StateMetadata {
                     numeric_weighting: "unweighted".into(),
                     observable_weighting: "weighted".into(),
                 },
-                representations: vec!["cff".into()],
+                representations: vec![RepresentationMode::Cff],
                 compilation: json!("Eager"),
                 external_artifact_paths: Vec::new(),
                 external_compilation_required: false,
@@ -89,7 +99,8 @@ fn fixture_metadata() -> StateMetadata {
 }
 
 fn save_fixture(root: &Path, metadata: StateMetadata) {
-    let publication = StateWriteGuard::begin(root).unwrap();
+    let publication = StateWriteGuard::acquire(root).unwrap();
+    publication.start_mutation().unwrap();
     let program = root.join(&metadata.processes[0].integrands[0].program_file);
     fs::create_dir_all(program.parent().unwrap()).unwrap();
     fs::write(program, b"not a decodable evaluator").unwrap();
@@ -116,8 +127,12 @@ fn metadata_does_not_decode_programs_archives_or_models() {
         .unwrap();
     assert_eq!(description.process_id, 7);
     assert_eq!(
-        description.domain.axes,
-        ["graph_group", "orientation", "channel"]
+        description.domain.axes(),
+        [
+            SamplingAxis::GraphGroup,
+            SamplingAxis::Orientation,
+            SamplingAxis::Channel
+        ]
     );
     assert_eq!(
         reader.read_json_artifact("model.json").unwrap()["name"],
@@ -149,7 +164,7 @@ fn domain_matches_shared_discrete_validation_and_dimension_rules() {
             .unwrap();
         let sampling: SamplingSettings =
             serde_json::from_value(description.effective_settings["sampling"].clone()).unwrap();
-        for (index, branch) in description.domain.branches.iter().enumerate() {
+        for (index, branch) in description.domain.branches().iter().enumerate() {
             let group = &description.groups[index];
             let mut discrete = Vec::new();
             if branch.local_group.is_some() {
@@ -205,7 +220,10 @@ fn selections_preserve_saved_ids_and_reject_ambiguity() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(selected.domain.branches[0].original_group, Some(1));
+    assert_eq!(
+        selected.domain.branches()[0].original_group,
+        Some(OriginalGroupIndex(1))
+    );
     assert_eq!(selected.domain.dimension(&[0, 0, 0]).unwrap(), 6);
     assert_eq!(selected.domain.dimension(&[1, 0, 0]).unwrap(), 3);
     let named = reader
@@ -215,7 +233,7 @@ fn selections_preserve_saved_ids_and_reject_ambiguity() {
         })
         .unwrap();
     assert_eq!(named.groups.len(), 1);
-    assert_eq!(named.groups[0].original_id, 1);
+    assert_eq!(named.groups[0].original_id, OriginalGroupIndex(1));
     for request in [
         DescribeRequest {
             process_id: Some(0),
@@ -302,22 +320,18 @@ fn observable_definitions_preserve_keys_titles_and_user_covariance() {
     assert!(description.output.has_observables_configured);
     let observables = description.observables.unwrap();
     assert_eq!(observables.histograms.len(), 2);
-    assert_eq!(observables.histograms["first"]["title"], "same");
-    assert_eq!(observables.histograms["second"]["title"], "same");
+    assert_eq!(observables.histograms["first"].title, "same");
+    assert_eq!(observables.histograms["second"].title, "same");
     assert_eq!(
-        observables.histograms["first"]["covariance"]["type"],
-        "full"
+        observables.histograms["first"].covariance,
+        CovarianceMode::Full
     );
     assert_eq!(
-        observables.histograms["second"]["covariance"]["type"],
-        "none"
+        observables.histograms["second"].covariance,
+        CovarianceMode::None
     );
-    let compiled: ObservableBundleDefinition =
-        serde_json::from_value(observables.definition).unwrap();
-    assert_eq!(
-        serde_json::to_value(compiled.id()).unwrap(),
-        observables.definition_id
-    );
+    let compiled = observables.definition;
+    assert_eq!(compiled.id(), observables.definition_id);
     assert!(!serde_json::to_string(&observables.histograms)
         .unwrap()
         .contains("sum_weights"));
@@ -486,7 +500,7 @@ fn identities_distinguish_coordinate_maps_but_normalize_aliases() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(base.domain.branches, cartesian.domain.branches);
+    assert_eq!(base.domain.branches(), cartesian.domain.branches());
     assert_ne!(base.domain_id, cartesian.domain_id);
     assert_eq!(base.physics_id, cartesian.physics_id);
     let reordered = reader
@@ -527,6 +541,124 @@ fn identities_distinguish_coordinate_maps_but_normalize_aliases() {
 }
 
 #[test]
+fn sampling_domains_reject_malformed_axes_and_branch_invariants() {
+    let (_folder, reader) = reader();
+    let domain = reader
+        .describe_integrand(&DescribeRequest::default())
+        .unwrap()
+        .domain;
+    let source = serde_json::to_value(&domain).unwrap();
+    assert_eq!(
+        serde_json::from_value::<SamplingDomain>(source.clone()).unwrap(),
+        domain
+    );
+    for malformed in [
+        json!(["orientation", "graph_group", "channel"]),
+        json!(["graph_group", "channel", "channel"]),
+        json!(["orientation"]),
+        json!([]),
+    ] {
+        let mut invalid = source.clone();
+        invalid["axes"] = malformed;
+        assert!(serde_json::from_value::<SamplingDomain>(invalid).is_err());
+    }
+    for (key, value) in [
+        ("local_group", json!(1)),
+        ("orientation_count", json!(0)),
+        ("channel_count", json!(null)),
+        ("evaluation_group", json!(null)),
+        ("original_group", json!(null)),
+    ] {
+        let mut invalid = source.clone();
+        invalid["branches"][0][key] = value;
+        assert!(serde_json::from_value::<SamplingDomain>(invalid).is_err());
+    }
+}
+
+#[test]
+fn physical_context_reports_effective_runtime_general_flags() {
+    let (_folder, reader) = reader();
+    let description = reader
+        .describe_integrand(&DescribeRequest {
+            overrides: json!({"general":{"enable_cache": false, "generate_events": false}}),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        description.physical_context["general"],
+        description.effective_settings["general"]
+    );
+    assert_eq!(
+        description.physical_context["general"]["generate_events"],
+        false
+    );
+    assert_eq!(
+        description.physical_context["general"]["enable_cache"],
+        false
+    );
+    assert_eq!(
+        description.physical_context["parameters"],
+        json!({"mass":1.0})
+    );
+}
+
+#[test]
+fn metadata_revision_survives_observable_default_serialization_policy_changes() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut metadata = fixture_metadata();
+    let settings: EventProcessingSettings = serde_json::from_value(json!({
+        "quantities":{"total":{"type":"integral"}},
+        "observables":{"total":{"quantity":"total", "domain":{"type":"single_bin"}}}
+    }))
+    .unwrap();
+    let definition = ObservableBundleDefinition::new(&settings).unwrap();
+    metadata.processes[0].integrands[0].observables =
+        Some(ObservableMetadata::from_definition(&definition));
+    {
+        let _defaults = ShowDefaultsGuard::new(true);
+        save_fixture(folder.path(), metadata);
+    }
+    let _defaults = ShowDefaultsGuard::new(false);
+    let reader = StateMetadataReader::open(folder.path()).unwrap();
+    reader.ensure_current().unwrap();
+    assert_eq!(
+        reader.metadata().processes[0].integrands[0]
+            .observables
+            .as_ref()
+            .unwrap()
+            .definition_id,
+        definition.id()
+    );
+}
+
+#[test]
+fn preparation_requirements_are_scoped_to_the_selected_integrand() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut metadata = fixture_metadata();
+    let mut broken = metadata.processes[0].integrands[0].clone();
+    broken.name = "broken".into();
+    broken
+        .preparation_requirements
+        .push("generation-point constraint violated".into());
+    metadata.processes[0].integrands.push(broken);
+    save_fixture(folder.path(), metadata);
+    let reader = StateMetadataReader::open(folder.path()).unwrap();
+    assert!(reader
+        .describe_integrand(&DescribeRequest {
+            integrand_name: Some("default".into()),
+            ..Default::default()
+        })
+        .is_ok());
+    assert!(matches!(
+        reader.describe_integrand(&DescribeRequest {
+            integrand_name: Some("broken".into()),
+            ..Default::default()
+        }),
+        Err(MetadataError::RequiresPreparation { .. })
+    ));
+}
+
+#[test]
 fn mutable_integration_outputs_are_not_saved_state_inputs() {
     let (folder, reader) = reader();
     let workspace = folder.path().join("integration_workspace");
@@ -549,14 +681,153 @@ fn failed_preflight_does_not_invalidate_the_previous_revision() {
 }
 
 #[test]
-fn metadata_without_a_lease_file_is_not_silently_read_unlocked() {
+fn metadata_without_a_lease_file_has_explicit_platform_semantics() {
     let (folder, _reader) = reader();
     let lock = folder.path().join("state_metadata.lock");
     fs::remove_file(&lock).unwrap();
+    #[cfg(unix)]
+    {
+        let permissions = fs::metadata(folder.path()).unwrap().permissions();
+        fs::set_permissions(folder.path(), Permissions::from_mode(0o555)).unwrap();
+        StateMetadataReader::open(folder.path())
+            .unwrap()
+            .verify_integrity()
+            .unwrap();
+        let lease = StateReadGuard::acquire(folder.path()).unwrap();
+        let directory = File::open(folder.path()).unwrap();
+        assert!(directory.try_lock().is_err());
+        drop(lease);
+        assert!(directory.try_lock().is_ok());
+        fs::set_permissions(folder.path(), permissions).unwrap();
+    }
+    #[cfg(not(unix))]
     assert!(matches!(
         StateMetadataReader::open(folder.path()),
-        Err(MetadataError::Missing)
+        Err(MetadataError::ReadLeaseUnavailable)
     ));
     assert!(!lock.exists());
-    assert!(StateReadGuard::acquire(folder.path()).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn publication_rejects_symlink_ancestors_and_controls_before_writing() {
+    for name in [
+        "processes",
+        "processes/amplitudes",
+        "processes/cross_sections",
+        "state_metadata.lock",
+        "state_metadata.pending",
+        "state_manifest.toml",
+        "model.json",
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let protected = outside.path().join("protected");
+        fs::write(&protected, b"untouched").unwrap();
+        let link = folder.path().join(name);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        unix_fs::symlink(outside.path(), &link).unwrap();
+        assert!(
+            matches!(
+                StateWriteGuard::begin(folder.path()),
+                Err(MetadataError::ArtifactPath(_))
+            ),
+            "{name}"
+        );
+        assert_eq!(fs::read(&protected).unwrap(), b"untouched");
+        assert!(!outside.path().join("state_metadata.lock").exists());
+        assert!(!outside.path().join("state_metadata.pending").exists());
+        if name != "state_metadata.lock" {
+            assert!(!folder.path().join("state_metadata.lock").exists());
+        }
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let link = folder.path().join("redirect");
+    unix_fs::symlink(outside.path(), &link).unwrap();
+    assert!(matches!(
+        StateWriteGuard::validate_paths(&link),
+        Err(MetadataError::ArtifactPath(_))
+    ));
+    assert!(!outside.path().join("state_metadata.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn parent_directory_aliases_are_resolved_and_read_root_aliases_are_allowed() {
+    let parent = tempfile::tempdir().unwrap();
+    let aliases = tempfile::tempdir().unwrap();
+    let root = parent.path().join("saved_state");
+    fs::create_dir(&root).unwrap();
+    let parent_alias = aliases.path().join("parent_alias");
+    unix_fs::symlink(parent.path(), &parent_alias).unwrap();
+    save_fixture(&parent_alias.join("saved_state"), fixture_metadata());
+    let original = StateMetadataReader::open(&root).unwrap();
+    let root_alias = aliases.path().join("root_alias");
+    unix_fs::symlink(&root, &root_alias).unwrap();
+    let aliased = StateMetadataReader::open(&root_alias).unwrap();
+    assert_eq!(original.metadata().revision, aliased.metadata().revision);
+    aliased.verify_integrity().unwrap();
+    assert!(matches!(
+        StateWriteGuard::begin(&root_alias),
+        Err(MetadataError::ArtifactPath(_))
+    ));
+    original.verify_integrity().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn publication_rechecks_symlinks_before_pruning_obsolete_processes() {
+    let (folder, _) = reader();
+    let outside = tempfile::tempdir().unwrap();
+    let publication = StateWriteGuard::begin(folder.path()).unwrap();
+    fs::rename(
+        folder.path().join("processes"),
+        outside.path().join("processes"),
+    )
+    .unwrap();
+    let process = outside.path().join("processes/amplitudes/fixture");
+    fs::write(process.join("def.bin"), b"process definition").unwrap();
+    unix_fs::symlink(
+        outside.path().join("processes"),
+        folder.path().join("processes"),
+    )
+    .unwrap();
+    let mut metadata = fixture_metadata();
+    metadata.processes.clear();
+    assert!(matches!(
+        publication.publish(metadata),
+        Err(MetadataError::ArtifactPath(_))
+    ));
+    assert_eq!(
+        fs::read(process.join("def.bin")).unwrap(),
+        b"process definition"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn metadata_reader_rejects_symlinked_control_files() {
+    for name in [
+        "state_metadata.lock",
+        "state_metadata.pending",
+        "state_metadata.json",
+        "state_manifest.toml",
+    ] {
+        let (folder, _) = reader();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("control");
+        fs::write(&target, b"unchanged").unwrap();
+        let path = folder.path().join(name);
+        if path.exists() {
+            fs::remove_file(&path).unwrap();
+        }
+        unix_fs::symlink(&target, &path).unwrap();
+        assert!(matches!(
+            StateMetadataReader::open(folder.path()),
+            Err(MetadataError::ArtifactPath(_))
+        ));
+        assert_eq!(fs::read(&target).unwrap(), b"unchanged");
+    }
 }

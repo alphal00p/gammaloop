@@ -5,8 +5,7 @@ use crate::settings::RuntimeSettings;
 use crate::utils::{F, FloatLike};
 use eyre::Result;
 use feynkit_observables::EventProcessingRuntime as ObservableRuntime;
-use feynkit_observables::EventProcessingSettings;
-use std::ops::{Deref, DerefMut};
+use std::borrow::Cow;
 use std::result::Result as StdResult;
 
 pub mod events;
@@ -17,16 +16,17 @@ pub use events::{
     ThresholdCountertermComponentOccurrence,
 };
 pub use feynkit_observables::{
-    ContinuousHistogramSettings, CountRangeSelectorSettings, CovarianceMode,
-    DiscreteBinDomainSettings, DiscreteBinLabelsSettings, DiscreteBinOrdering,
-    DiscreteHistogramSettings, DiscreteRangeSelectorSettings, EntrySelection, FilterQuantity,
-    HistogramAccumulatorState, HistogramBinSnapshot, HistogramEstimator, HistogramMedianPosition,
-    HistogramProcessInfo, HistogramSettings, HistogramSnapshot, HistogramSnapshotKind,
-    HistogramStatisticalStatus, HistogramStatisticsSnapshot, IndependentEstimate,
-    IndependentEstimateAccumulator, IndependentEstimateContribution, IndependentEstimateLayout,
-    JetAlgorithm, JetClustering, JetClusteringSettings, JetQuantitySettings, LocalSmoothing,
-    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
-    ObservableBinAccumulator, ObservableBundleDefinition, ObservableError, ObservableFileFormat,
+    ContinuousHistogramConfig, ContinuousHistogramSettings, CountRangeSelectorSettings,
+    CovarianceMode, DiscreteBinDomainSettings, DiscreteBinLabelsSettings, DiscreteBinOrdering,
+    DiscreteHistogramSettings, DiscreteRangeSelectorSettings, EntrySelection,
+    EventProcessingSettings, FilterQuantity, HistogramAccumulatorState, HistogramBinSnapshot,
+    HistogramDefinition, HistogramEstimator, HistogramMedianPosition, HistogramProcessInfo,
+    HistogramSettings, HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticalStatus,
+    HistogramStatisticsSnapshot, IndependentEstimate, IndependentEstimateAccumulator,
+    IndependentEstimateContribution, IndependentEstimateLayout, JetAlgorithm, JetClustering,
+    JetClusteringSettings, JetQuantitySettings, LocalSmoothing, ObservableAccumulationError,
+    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBinAccumulator,
+    ObservableBundleDefinition, ObservableDefinitionId, ObservableError, ObservableFileFormat,
     ObservableHistogramStatistics, ObservableMemoryEstimate, ObservablePhase, ObservableSample,
     ObservableSettings, ObservableSnapshotBundle, ObservableValueTransform, ObservablesSettings,
     PairQuantity, PairingMode, ParticleQuantitySettings, PreparedObservableMerge,
@@ -37,33 +37,51 @@ pub use feynkit_observables::{
 };
 
 /// Application adapter: resolves model defaults and translates diagnostic events.
-#[derive(Clone, Default)]
+///
+/// ```
+/// use gammalooprs::observables::{EventProcessingRuntime, GenericEvent};
+/// use gammalooprs::settings::RuntimeSettings;
+/// use gammalooprs::utils::F;
+/// let mut worker = EventProcessingRuntime::from_settings(&RuntimeSettings::default())?;
+/// assert!(worker.process_event(&GenericEvent::<f64>::default())?);
+/// worker.accumulate_sample::<f64>(&[], &F(1.0))?;
+/// let mut other = worker.cleared_observable_clone();
+/// other.accumulate_sample::<f64>(&[], &F(1.0))?;
+/// worker.merge_samples(&mut other)?;
+/// worker.update_results(1)?;
+/// let snapshot = worker.snapshot_bundle()?;
+/// let mut restored = worker.cleared_observable_clone();
+/// restored.restore_snapshot_bundle(&snapshot)?;
+/// assert_eq!(restored.snapshot_bundle()?, snapshot);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Debug, Default)]
 pub struct EventProcessingRuntime {
     inner: ObservableRuntime,
 }
 
-impl Deref for EventProcessingRuntime {
-    type Target = ObservableRuntime;
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl DerefMut for EventProcessingRuntime {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inner
-    }
-}
-
 impl EventProcessingRuntime {
+    /// Resolve settings without model-dependent defaults; see the type-level example.
+    ///
+    /// # Errors
+    /// Rejects invalid quantities, selectors, or histogram definitions.
     pub fn from_settings(settings: &RuntimeSettings) -> Result<Self> {
         Self::from_settings_inner(settings, None, None)
     }
 
+    /// Resolve model-dependent jet defaults; see the type-level worker example.
+    ///
+    /// # Errors
+    /// Propagates model resolution and observable definition errors.
     pub fn from_settings_with_model(settings: &RuntimeSettings, model: &Model) -> Result<Self> {
         Self::from_settings_inner(settings, Some(model), None)
     }
 
+    /// Resolve definitions and process-dependent discrete domains.
+    /// See the type-level example for subsequent worker operations.
+    ///
+    /// # Errors
+    /// Propagates model resolution, domain and observable definition errors.
     pub fn from_settings_with_model_and_process_info(
         settings: &RuntimeSettings,
         model: &Model,
@@ -98,21 +116,27 @@ impl EventProcessingRuntime {
         })
     }
 
-    pub fn process_event<Scalar: FloatLike>(&mut self, event: &mut GenericEvent<Scalar>) -> bool {
-        !self.inner.has_selectors() || self.inner.process_event(&event.to_observable_event())
-    }
-
-    pub(crate) fn process_event_for_selectors<Scalar: FloatLike>(
+    /// Apply configured selectors without changing the diagnostic event.
+    /// See [`Self::prepare_sample`] for the independent observable accumulation path.
+    ///
+    /// # Errors
+    /// When selectors are configured, rejects events with mismatched momentum
+    /// and particle-identity lengths.
+    pub fn process_event<Scalar: FloatLike>(
         &mut self,
-        event: &mut GenericEvent<Scalar>,
-    ) -> bool {
-        self.process_event(event)
+        event: &GenericEvent<Scalar>,
+    ) -> StdResult<bool, ObservableError> {
+        Ok(!self.inner.has_selectors() || self.inner.process_event(&event.to_observable_event()?))
     }
 
     /// Accumulate the full retained graph-group list as one statistical sample.
+    /// See the type-level example for independent worker reduction.
+    ///
+    /// # Errors
+    /// Rejects malformed events, nonfinite coefficients, and invalid moments.
     pub fn accumulate_sample<Scalar: FloatLike>(
         &mut self,
-        event_groups: &GenericEventGroupList<Scalar>,
+        event_groups: &[GenericEventGroup<Scalar>],
         coefficient: &F<Scalar>,
     ) -> StdResult<(), ObservableAccumulationError> {
         let sample = self.prepare_sample(event_groups, coefficient)?;
@@ -127,7 +151,7 @@ impl EventProcessingRuntime {
     /// Rejects nonfinite coefficients and invalid observable contributions.
     pub fn prepare_sample<Scalar: FloatLike>(
         &mut self,
-        event_groups: &GenericEventGroupList<Scalar>,
+        event_groups: &[GenericEventGroup<Scalar>],
         coefficient: &F<Scalar>,
     ) -> StdResult<ObservableSample, ObservableAccumulationError> {
         if !coefficient.0.is_finite() {
@@ -142,17 +166,117 @@ impl EventProcessingRuntime {
                     group
                         .iter()
                         .map(GenericEvent::to_observable_event)
-                        .collect()
+                        .collect::<StdResult<Vec<_>, _>>()
                 })
-                .collect()
+                .collect::<StdResult<Vec<_>, _>>()?
         };
         self.inner.prepare_sample(&groups, coefficient)
     }
 
+    /// Start an independent worker sharing only immutable definitions.
+    /// See the type-level example for merging its pending draws.
     pub fn cleared_observable_clone(&self) -> Self {
         Self {
             inner: self.inner.cleared_observable_clone(),
         }
+    }
+
+    /// Borrow the immutable program; see [`Self::prepare_sample`] for its use.
+    pub fn definition(&self) -> &ObservableBundleDefinition {
+        self.inner.definition()
+    }
+
+    /// Whether selector processing is configured; see [`Self::process_event`].
+    pub fn has_selectors(&self) -> bool {
+        self.inner.has_selectors()
+    }
+
+    /// Whether histogram processing is configured; see [`Self::accumulate_sample`].
+    pub fn has_observables(&self) -> bool {
+        self.inner.has_observables()
+    }
+
+    /// Drain pending draws for independent receiving; see [`Self::accumulate_sample`].
+    pub fn take_delta(&mut self) -> ObservableBatchDelta {
+        self.inner.take_delta()
+    }
+
+    /// Accumulate a validated same-draw contribution; see [`Self::prepare_sample`].
+    ///
+    /// # Errors
+    /// Rejects incompatible definitions, invalid moments, and counter overflow.
+    pub fn accumulate_contribution(
+        &mut self,
+        sample: &ObservableSample,
+    ) -> StdResult<(), ObservableError> {
+        self.inner.accumulate_contribution(sample)
+    }
+
+    /// Receive an independent batch; see [`Self::take_delta`] for production.
+    ///
+    /// # Errors
+    /// Rejects incompatible definitions, invalid moments, and counter overflow.
+    pub fn merge_delta(&mut self, delta: &ObservableBatchDelta) -> StdResult<(), ObservableError> {
+        self.inner.merge_delta(delta)
+    }
+
+    /// Merge independent pending draws, leaving committed history untouched.
+    /// See [`Self::take_delta`] for the equivalent transport boundary.
+    ///
+    /// # Errors
+    /// Rejects incompatible definitions or invalid moments.
+    pub fn merge_samples(&mut self, other: &mut Self) -> StdResult<(), ObservableError> {
+        self.inner.merge_samples(&mut other.inner)
+    }
+
+    /// Commit pending draws; see [`Self::snapshot_bundle`] for inspecting results.
+    ///
+    /// # Errors
+    /// Rejects invalid moments or counter overflow without draining pending draws.
+    pub fn update_results(&mut self, iteration: usize) -> StdResult<(), ObservableError> {
+        self.inner.update_results(iteration)
+    }
+
+    /// Borrow committed statistics, materializing only when draws remain pending.
+    /// See [`ObservableRuntime::accumulator_view`] for an example.
+    ///
+    /// # Errors
+    /// Rejects invalid pending moments or counter overflow without changing the worker.
+    pub fn accumulator_view(
+        &self,
+    ) -> StdResult<Cow<'_, ObservableAccumulatorBundle>, ObservableError> {
+        self.inner.accumulator_view()
+    }
+
+    /// Publish all completed and pending draws; see [`ObservableRuntime::snapshot_bundle`].
+    ///
+    /// # Errors
+    /// Rejects invalid pending moments or counter overflow without changing the worker.
+    pub fn snapshot_bundle(&self) -> StdResult<ObservableSnapshotBundle, ObservableError> {
+        self.inner.snapshot_bundle()
+    }
+
+    /// Replace statistics from a compatible checkpoint.
+    /// See [`ObservableRuntime::restore_snapshot_bundle`] for the restore contract.
+    ///
+    /// # Errors
+    /// Rejects incompatible definitions and malformed moments.
+    pub fn restore_snapshot_bundle(
+        &mut self,
+        bundle: &ObservableSnapshotBundle,
+    ) -> StdResult<(), ObservableError> {
+        self.inner.restore_snapshot_bundle(bundle)
+    }
+
+    /// Merge independent checkpoint draws; see [`ObservableRuntime::merge_snapshot`].
+    ///
+    /// # Errors
+    /// Rejects incompatible definitions and malformed moments.
+    pub fn merge_snapshot(
+        &mut self,
+        bundle: &ObservableSnapshotBundle,
+    ) -> StdResult<(), ObservableAccumulationError> {
+        self.inner.merge_snapshot(bundle)
     }
 }
 

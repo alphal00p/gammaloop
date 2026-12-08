@@ -1,20 +1,70 @@
 //! Publication and read leases for the existing state layout.
 
-use super::{ArtifactMetadata, MetadataError, StateMetadata, METADATA_SCHEMA_VERSION};
+use super::{ArtifactMetadata, MetadataError, ProcessKind, StateMetadata, METADATA_SCHEMA_VERSION};
 use crate::{DEFAULT_RUNTIME_SETTINGS_FILENAME, GLOBAL_SETTINGS_FILENAME};
 use blake3::Hasher;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::mem;
 use std::path::{Component, Path, PathBuf};
-use walkdir::WalkDir;
+use walkdir::{DirEntry, Error as WalkError, WalkDir};
 
 const METADATA: &str = "state_metadata.json";
 const LOCK: &str = "state_metadata.lock";
 const PENDING: &str = "state_metadata.pending";
+
+#[derive(Deserialize)]
+struct MetadataHeader {
+    schema_version: u32,
+}
+
+fn reject_symlink(path: &Path) -> Result<(), MetadataError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(MetadataError::ArtifactPath(path.display().to_string()))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn managed_entries(root: &Path) -> impl Iterator<Item = Result<DirEntry, WalkError>> {
+    WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() != 1
+                || matches!(
+                    entry.file_name().to_str(),
+                    Some(
+                        "processes"
+                            | "state_manifest.toml"
+                            | "state_manifest.toml.tmp"
+                            | "symbolica_state.bin"
+                            | "model.json"
+                            | "model_parameters.json"
+                            | "run.toml"
+                            | METADATA
+                            | LOCK
+                            | PENDING
+                            | "state_metadata.json.tmp"
+                            | DEFAULT_RUNTIME_SETTINGS_FILENAME
+                            | GLOBAL_SETTINGS_FILENAME
+                    )
+                )
+        })
+}
+
+fn validate_control_paths(root: &Path) -> Result<(), MetadataError> {
+    for name in [LOCK, PENDING, METADATA, "state_manifest.toml"] {
+        reject_symlink(&root.join(name))?;
+    }
+    Ok(())
+}
 
 pub(super) fn identity(value: &impl Serialize) -> Result<String, MetadataError> {
     let mut value = serde_json::to_value(value)?;
@@ -40,11 +90,25 @@ fn file_identity(path: &Path) -> Result<String, MetadataError> {
 
 pub(crate) struct StateReadGuard {
     root: PathBuf,
-    lock: Option<File>,
+    _lock: Option<File>,
+    #[cfg(unix)]
+    _directory: File,
 }
 
 impl StateReadGuard {
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(crate) fn acquire(root: &Path) -> Result<Self, MetadataError> {
+        let root = root.canonicalize()?;
+        validate_control_paths(&root)?;
+        #[cfg(unix)]
+        let directory = {
+            let directory = File::open(&root)?;
+            directory.lock_shared()?;
+            directory
+        };
         let lock = match File::open(root.join(LOCK)) {
             Ok(file) => {
                 file.lock_shared()?;
@@ -53,12 +117,18 @@ impl StateReadGuard {
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
+        #[cfg(not(unix))]
+        if lock.is_none() {
+            return Err(MetadataError::ReadLeaseUnavailable);
+        }
         if root.join(PENDING).exists() {
             return Err(MetadataError::IncompleteSave);
         }
         Ok(Self {
-            root: root.to_path_buf(),
-            lock,
+            root,
+            _lock: lock,
+            #[cfg(unix)]
+            _directory: directory,
         })
     }
 }
@@ -66,16 +136,29 @@ impl StateReadGuard {
 pub(crate) struct StateWriteGuard {
     root: PathBuf,
     _lock: File,
+    #[cfg(unix)]
+    _directory: File,
 }
 
 impl StateWriteGuard {
     pub(crate) fn begin(root: &Path) -> Result<Self, MetadataError> {
         let guard = Self::acquire(root)?;
+        if guard.root.join(PENDING).try_exists()? {
+            return Err(MetadataError::IncompleteSave);
+        }
         guard.start_mutation()?;
         Ok(guard)
     }
 
     pub(crate) fn acquire(root: &Path) -> Result<Self, MetadataError> {
+        Self::validate_paths(root)?;
+        let root = root.canonicalize()?;
+        #[cfg(unix)]
+        let directory = {
+            let directory = File::open(&root)?;
+            directory.lock()?;
+            directory
+        };
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
@@ -84,17 +167,37 @@ impl StateWriteGuard {
             .open(root.join(LOCK))?;
         lock.lock()?;
         Ok(Self {
-            root: root.canonicalize()?,
+            root,
             _lock: lock,
+            #[cfg(unix)]
+            _directory: directory,
         })
     }
 
+    pub(crate) fn validate_paths(root: &Path) -> Result<(), MetadataError> {
+        reject_symlink(root)?;
+        if !root.exists() {
+            return Ok(());
+        }
+        for entry in managed_entries(root) {
+            let entry = entry.map_err(|error| MetadataError::Io(error.into()))?;
+            if entry.file_type().is_symlink() {
+                return Err(MetadataError::ArtifactPath(
+                    entry.path().display().to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn start_mutation(&self) -> Result<(), MetadataError> {
+        Self::validate_paths(&self.root)?;
         File::create(self.root.join(PENDING))?.sync_all()?;
         Self::sync_directory(&self.root)
     }
 
     pub(crate) fn publish(self, mut metadata: StateMetadata) -> Result<(), MetadataError> {
+        Self::validate_paths(&self.root)?;
         self.prune_obsolete(&metadata)?;
         metadata.artifacts = ArtifactMetadata::inventory(&self.root)?;
         let root = self.root.canonicalize()?;
@@ -164,21 +267,38 @@ impl StateWriteGuard {
             Self::sync_directory(&directory)?;
         }
         metadata.revision.clear();
-        metadata.revision = identity(&metadata)?;
-        let temporary = self.root.join("state_metadata.json.tmp");
+        let mut document = serde_json::to_value(&metadata)?;
+        document["revision"] = Value::String(identity(&document)?);
+        Self::write_atomic_file(&self.root, METADATA, &serde_json::to_vec_pretty(&document)?)?;
+        fs::remove_file(self.root.join(PENDING))?;
+        Self::sync_directory(&self.root)?;
+        Ok(())
+    }
+
+    pub(crate) fn write_atomic_file(
+        root: &Path,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(), MetadataError> {
+        reject_symlink(root)?;
+        let root = root.canonicalize()?;
+        let temporary = root.join(format!("{name}.tmp"));
         match fs::remove_file(&temporary) {
             Ok(()) => (),
             Err(error) if error.kind() == ErrorKind::NotFound => (),
             Err(error) => return Err(error.into()),
         }
-        let mut file = File::create_new(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(&metadata)?)?;
-        file.sync_all()?;
-        fs::rename(&temporary, self.root.join(METADATA))?;
-        Self::sync_directory(&self.root)?;
-        fs::remove_file(self.root.join(PENDING))?;
-        Self::sync_directory(&self.root)?;
-        Ok(())
+        let result = (|| {
+            let mut file = File::create_new(&temporary)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            fs::rename(&temporary, root.join(name))?;
+            Self::sync_directory(&root)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result
     }
 
     pub(crate) fn invalidate(self) -> Result<(), MetadataError> {
@@ -202,8 +322,8 @@ impl StateWriteGuard {
 
     fn prune_obsolete(&self, metadata: &StateMetadata) -> Result<(), MetadataError> {
         for (kind, directory, record) in [
-            ("amplitude", "amplitudes", "amp.bin"),
-            ("cross_section", "cross_sections", "cs.bin"),
+            (ProcessKind::Amplitude, "amplitudes", "amp.bin"),
+            (ProcessKind::CrossSection, "cross_sections", "cs.bin"),
         ] {
             let path = self.root.join("processes").join(directory);
             if !path.is_dir() {
@@ -248,26 +368,7 @@ impl StateWriteGuard {
 impl ArtifactMetadata {
     fn inventory(root: &Path) -> Result<BTreeMap<String, ArtifactMetadata>, MetadataError> {
         let mut artifacts = BTreeMap::new();
-        for entry in WalkDir::new(root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|entry| {
-                entry.depth() != 1
-                    || matches!(
-                        entry.file_name().to_str(),
-                        Some(
-                            "processes"
-                                | "state_manifest.toml"
-                                | "symbolica_state.bin"
-                                | "model.json"
-                                | "model_parameters.json"
-                                | "run.toml"
-                                | DEFAULT_RUNTIME_SETTINGS_FILENAME
-                                | GLOBAL_SETTINGS_FILENAME
-                        )
-                    )
-            })
-        {
+        for entry in managed_entries(root) {
             let entry = entry.map_err(|error| MetadataError::Io(error.into()))?;
             if entry.file_type().is_symlink() {
                 return Err(MetadataError::ArtifactPath(
@@ -285,7 +386,7 @@ impl ArtifactMetadata {
                 .replace('\\', "/");
             if matches!(
                 name.as_str(),
-                METADATA | LOCK | PENDING | "state_metadata.json.tmp"
+                METADATA | LOCK | PENDING | "state_metadata.json.tmp" | "state_manifest.toml.tmp"
             ) {
                 continue;
             }
@@ -318,7 +419,7 @@ impl ArtifactMetadata {
                         .metadata()
                         .map_err(|error| MetadataError::Io(error.into()))?
                         .len(),
-                    kind: extension.to_string(),
+                    kind: extension.into(),
                 },
             );
         }
@@ -329,6 +430,10 @@ impl ArtifactMetadata {
 /// A cheap, owned snapshot of one committed metadata revision. Opening and describing
 /// never construct a State or mutate files. Official writers cooperate through a lock;
 /// external edits require [`Self::verify_integrity`].
+/// Unix readers additionally lease the state directory, so a copied read-only state
+/// does not need a lockfile. Other platforms require the copied lockfile to be retained.
+/// Readers may open a root-directory alias. Writers require a non-symlink root entry,
+/// resolve its parent aliases once, and reject symlinks in managed descendants.
 ///
 /// ```no_run
 /// use gammaloop_api::state_metadata::{DescribeRequest, MetadataError, StateMetadataReader};
@@ -352,34 +457,36 @@ impl StateMetadataReader {
         if !root.is_dir() {
             return Err(MetadataError::Missing);
         }
-        let root = root.canonicalize()?;
-        let guard = StateReadGuard::acquire(&root)?;
+        let guard = StateReadGuard::acquire(root)?;
         Self::read_under_lease(&guard)
     }
 
     pub(crate) fn read_under_lease(guard: &StateReadGuard) -> Result<Self, MetadataError> {
-        if guard.lock.is_none() {
-            return Err(MetadataError::Missing);
-        }
+        let document = Self::read_verified_document(guard)?;
+        let metadata = serde_json::from_value(document)?;
+        Ok(Self {
+            root: guard.root.clone(),
+            metadata,
+        })
+    }
+
+    fn read_verified_document(guard: &StateReadGuard) -> Result<Value, MetadataError> {
         let root = &guard.root;
         if !root.join("state_manifest.toml").is_file() || !root.join(METADATA).is_file() {
             return Err(MetadataError::Missing);
         }
-        let document: Value = serde_json::from_slice(&fs::read(root.join(METADATA))?)?;
-        let schema_version = serde_json::from_value(document["schema_version"].clone())?;
+        let document = fs::read(root.join(METADATA))?;
+        let MetadataHeader { schema_version } = serde_json::from_slice(&document)?;
         if schema_version != METADATA_SCHEMA_VERSION {
             return Err(MetadataError::UnsupportedSchema(schema_version));
         }
-        let mut metadata: StateMetadata = serde_json::from_value(document)?;
-        let revision = mem::take(&mut metadata.revision);
-        if revision != identity(&metadata)? {
+        let mut document: Value = serde_json::from_slice(&document)?;
+        let revision = mem::replace(&mut document["revision"], Value::String(String::new()));
+        if revision.as_str() != Some(identity(&document)?.as_str()) {
             return Err(MetadataError::RevisionMismatch);
         }
-        metadata.revision = revision;
-        Ok(Self {
-            root: root.canonicalize()?,
-            metadata,
-        })
+        document["revision"] = revision;
+        Ok(document)
     }
 
     /// Inspect the saved catalogue. See the type-level example.
@@ -396,7 +503,9 @@ impl StateMetadataReader {
     }
 
     fn ensure_current_under_lease(&self, guard: &StateReadGuard) -> Result<(), MetadataError> {
-        if Self::read_under_lease(guard)?.metadata.revision != self.metadata.revision {
+        if Self::read_verified_document(guard)?["revision"].as_str()
+            != Some(self.metadata.revision.as_str())
+        {
             return Err(MetadataError::RevisionMismatch);
         }
         Ok(())

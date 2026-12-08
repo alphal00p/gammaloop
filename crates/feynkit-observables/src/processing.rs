@@ -11,9 +11,9 @@ use crate::quantities::{ObservableCoordinateKind, ObservableDefinition};
 use crate::selectors::ConfiguredSelector;
 use crate::sparse::{BinContribution, HistogramSample};
 use crate::{
-    EntrySelection, HistogramProcessInfo, HistogramSettings, HistogramSnapshotKind,
-    HistogramStatisticsSnapshot, ObservableCoordinate, ObservableError, ObservableScalar,
-    ObservableSettings, QuantitiesSettings, Result, SelectorsSettings,
+    EntrySelection, EventProcessingSettings, HistogramProcessInfo, HistogramSettings,
+    HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableCoordinate, ObservableError,
+    ObservableScalar, ObservableSettings, QuantitiesSettings, Result, SelectorsSettings,
 };
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -67,23 +67,24 @@ impl HistogramObservable {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_settings(
         name: &str,
         settings: &ObservableSettings,
-        quantities: &QuantitiesSettings,
-        selector_settings: &SelectorsSettings,
+        processing_settings: &EventProcessingSettings,
         selector_registry: &BTreeMap<String, ConfiguredSelector>,
         process_info: Option<&HistogramProcessInfo>,
         clustering_registry: &mut CompiledClusteringRegistry,
         default_clustered_pdgs: Option<&[isize]>,
     ) -> Result<Self> {
-        let quantity = quantities.get(&settings.quantity).ok_or_else(|| {
-            ObservableError::InvalidDefinition(format!(
-                "Observable '{}' references unknown quantity '{}'",
-                name, settings.quantity
-            ))
-        })?;
+        let quantity = processing_settings
+            .quantities
+            .get(&settings.quantity)
+            .ok_or_else(|| {
+                ObservableError::InvalidDefinition(format!(
+                    "Observable '{}' references unknown quantity '{}'",
+                    name, settings.quantity
+                ))
+            })?;
         let selections = settings
             .selections
             .iter()
@@ -107,11 +108,11 @@ impl HistogramObservable {
                 default_clustered_pdgs,
             )?,
             selections,
-            quantities,
+            quantities: &processing_settings.quantities,
             quantity_settings: quantity,
             observable_name: name,
             settings,
-            selector_settings,
+            selector_settings: &processing_settings.selectors,
             process_info,
         })
     }
@@ -143,15 +144,10 @@ impl HistogramObservable {
                         .title
                         .clone()
                         .unwrap_or_else(|| observable_name.to_string()),
-                    histogram.type_description.clone(),
+                    histogram,
                     settings.phase,
                     settings.value_transform,
                     supports_misbinning_mitigation,
-                    histogram.x_min,
-                    histogram.x_max,
-                    histogram.log_x_axis,
-                    histogram.log_y_axis,
-                    histogram.n_bins,
                 )
             }
             (HistogramSettings::Discrete(histogram), ObservableCoordinateKind::Discrete) => {
@@ -182,13 +178,10 @@ impl HistogramObservable {
                         .title
                         .clone()
                         .unwrap_or_else(|| observable_name.to_string()),
-                    histogram.type_description.clone(),
+                    histogram,
                     settings.phase,
-                    settings.value_transform,
                     min_bin_id,
                     max_bin_id,
-                    histogram.ordering,
-                    histogram.log_y_axis,
                     bin_labels,
                 )?
             }
@@ -312,7 +305,7 @@ impl HistogramScratch {
                 let projected_weight = (observable
                     .histogram
                     .phase
-                    .project(&quantities::combined_entry_weight(event, &entry))
+                    .project(&quantities::combined_entry_weight(event, entry))
                     * coefficient)
                     .to_f64();
                 if !projected_weight.is_finite() {

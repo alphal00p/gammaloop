@@ -9121,6 +9121,747 @@ class NumeratorOptions:
         """
 
 @typing.final
+class ObservableAccumulator:
+    r"""
+    Correlated histogram accumulator independent of GammaLoop.
+
+    Settings JSON contains named quantities, selectors, and observables. Apply
+    passes_selectors when collecting events, then pass all retained groups from
+    one independent draw together to accumulate_sample.
+
+    Examples
+    --------
+    >>> import json
+    >>> from symbolica.community import hepkit as hep
+    >>> settings = json.dumps({"quantities": {"pt": {"type": "particle", "pdgs": [1], "quantity": "PT"}}, "observables": {"pt": {"quantity": "pt", "kind": "continuous", "x_min": 0, "x_max": 10, "n_bins": 2}}})
+    >>> accumulator = hep.ObservableAccumulator(settings)
+    >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    >>> accumulator.accumulate_sample([[event]])
+    >>> snapshot = accumulator.snapshot()
+    """
+    def combine_same_draw(self, parts: typing.Sequence[ObservableSample]) -> ObservableSample:
+        r"""
+        Combine disjoint parts of one draw, not independent samples. Each part must
+        contain complete legacy-mitigation groups. Weights and smoothing are not reapplied.
+
+        Examples
+        --------
+        >>> parts = [accumulator.prepare_sample([]), accumulator.prepare_sample([])]
+        >>> combined = accumulator.combine_same_draw(parts)
+        >>> accumulator.accumulate_contribution(combined)
+
+        Parameters
+        ----------
+        parts : list[ObservableSample]
+            Disjoint contributions from the same draw, each containing complete mitigation groups.
+        """
+    def accumulate_contribution(self, sample: ObservableSample) -> None:
+        r"""
+        Accumulate one assembled draw without recalculating quantities or weights.
+        See combine_same_draw for an example.
+
+        Examples
+        --------
+        >>> worker = hep.ObservableAccumulator('{}')
+        >>> worker.accumulate_contribution(worker.prepare_sample([]))
+
+        Parameters
+        ----------
+        sample : ObservableSample
+            Complete, already weighted contribution to count as one independent draw.
+        """
+    def definition_json(self) -> builtins.str:
+        r"""
+        Export definitions without any accumulated statistics.
+
+        Examples
+        --------
+        >>> source = accumulator.definition_json()
+        """
+    @staticmethod
+    def from_definition_json(source: builtins.str) -> ObservableAccumulator:
+        r"""
+        Construct a sparse worker from a resolved standalone or GammaLoop definition.
+
+        Examples
+        --------
+        >>> worker = hep.ObservableAccumulator.from_definition_json(accumulator.definition_json())
+
+        Parameters
+        ----------
+        source : str
+            Exported bundle definition, not a snapshot.
+        """
+    def take_delta(self) -> ObservableBatchDelta:
+        r"""
+        Transfer only new sparse statistics and reset the pending worker batch.
+
+        Examples
+        --------
+        >>> delta = accumulator.take_delta()
+        """
+    def merge_delta(self, delta: ObservableBatchDelta) -> None:
+        r"""
+        Reduce a compatible sparse batch, for example in a tree of workers.
+
+        Examples
+        --------
+        >>> definition = accumulator.definition_json()
+        >>> worker = hep.ObservableAccumulator.from_definition_json(definition)
+        >>> worker.accumulate_sample([[event]])
+        >>> accumulator.merge_delta(worker.take_delta())
+
+        Parameters
+        ----------
+        delta : ObservableBatchDelta
+            Independent batch to add exactly once.
+        """
+    def prepare_sample(self, event_groups: typing.Sequence[typing.Sequence[ObservableEvent]], coefficient: builtins.float = 1.0) -> ObservableSample:
+        r"""
+        Finalize one retained draw without accumulating its moments.
+
+        Examples
+        --------
+        >>> contribution = accumulator.prepare_sample([[event]])
+
+        Parameters
+        ----------
+        event_groups : list[list[ObservableEvent]]
+            All retained correlated groups from one independent draw.
+        coefficient : float, optional
+            Complete finite outer sampling weight.
+        """
+    @staticmethod
+    def estimate_memory(definition_json: builtins.str, resolved_discrete_bins: typing.Optional[builtins.int] = None) -> builtins.str:
+        r"""
+        Explicitly estimate one definition's statistical storage, without allocation.
+        The JSON report excludes event-dependent buffers and allocator overhead.
+
+        Examples
+        --------
+        >>> import json
+        >>> from symbolica.community import hepkit as hep
+        >>> report = hep.ObservableAccumulator.estimate_memory('{"quantity":"x","n_bins":100,"covariance":{"type":"full"}}')
+        >>> assert json.loads(report)["bin_count"] == 100
+
+        Parameters
+        ----------
+        definition_json : str
+            One observable definition, not an entire processing configuration.
+        resolved_discrete_bins : int, optional
+            Bin count for a process-dependent discrete domain.
+        """
+    def __new__(cls, settings_json: builtins.str, default_clustered_pdgs: typing.Optional[typing.Sequence[builtins.int]] = None) -> ObservableAccumulator:
+        r"""
+        Compile settings, supplying explicit jet defaults when no model is present.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> accumulator = hep.ObservableAccumulator(settings)
+
+        Parameters
+        ----------
+        settings_json : str
+            Named quantities, selectors, and observables in the Rust settings schema.
+        default_clustered_pdgs : list[int], optional
+            Application-resolved defaults for jet definitions with no explicit PDGs.
+        """
+    def passes_selectors(self, event: ObservableEvent) -> builtins.bool:
+        r"""
+        Test active global selectors without adding a statistical sample.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> assert accumulator.passes_selectors(event)
+
+        Parameters
+        ----------
+        event : ObservableEvent
+            Candidate event to select before collecting a sample's retained groups.
+        """
+    def accumulate_sample(self, event_groups: typing.Sequence[typing.Sequence[ObservableEvent]], coefficient: builtins.float = 1.0) -> None:
+        r"""
+        Accumulate one complete independent draw; a zero coefficient still counts.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> accumulator.accumulate_sample([[event]], coefficient=2.0)
+
+        Parameters
+        ----------
+        event_groups : list[list[ObservableEvent]]
+            All retained groups from one draw, with mitigation confined to each group.
+        coefficient : float
+            Finite complete outer sampling weight; it is not already in event weights.
+        """
+    def snapshot(self) -> ObservableSnapshot:
+        r"""
+        Return complete raw statistics.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> snapshot = accumulator.snapshot()
+
+        Raises
+        ------
+        ObservableError
+            If pending and committed moments cannot be combined. The worker is unchanged.
+        """
+    def restore_snapshot(self, snapshot: ObservableSnapshot) -> None:
+        r"""
+        Resume compatible raw statistics without accumulating an extra sample.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> accumulator.restore_snapshot(snapshot)
+
+        Parameters
+        ----------
+        snapshot : ObservableSnapshot
+            Complete raw statistics to replace the current accumulator state.
+        """
+    def merge_snapshot(self, snapshot: ObservableSnapshot) -> None:
+        r"""
+        Merge the complete statistics of another independent sample batch.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> accumulator.merge_snapshot(snapshot)
+
+        Parameters
+        ----------
+        snapshot : ObservableSnapshot
+            Compatible raw statistics to add to the current state.
+        """
+
+@typing.final
+class ObservableBatchDelta:
+    r"""
+    A compact batch of sufficient statistics, independently mergeable once.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> worker = hep.ObservableAccumulator('{}')
+    >>> worker.accumulate_sample([])
+    >>> delta = worker.take_delta()
+    """
+    @property
+    def sample_count(self) -> builtins.int:
+        r"""
+        Attempt count including empty draws. See the class example.
+
+        Examples
+        --------
+        >>> assert delta.sample_count == 1
+        """
+    def to_bytes(self) -> bytes:
+        r"""
+        Encode the compact, versioned format shared with GammaLoop.
+
+        Examples
+        --------
+        >>> payload = delta.to_bytes()
+        """
+    @staticmethod
+    def from_bytes(source: bytes) -> ObservableBatchDelta:
+        r"""
+        Restore exactly one binary delta; malformed or unsupported payloads raise ObservableError.
+
+        Examples
+        --------
+        >>> restored = hep.ObservableBatchDelta.from_bytes(delta.to_bytes())
+
+        Parameters
+        ----------
+        source : bytes
+            One payload encoded by to_bytes in either FeynKit or GammaLoop.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize only touched moments and the definition identity.
+
+        Examples
+        --------
+        >>> source = delta.to_json()
+        """
+    @staticmethod
+    def from_json(source: builtins.str) -> ObservableBatchDelta:
+        r"""
+        Restore a payload; compatibility and structure are checked when merging.
+
+        Examples
+        --------
+        >>> restored = hep.ObservableBatchDelta.from_json(delta.to_json())
+
+        Parameters
+        ----------
+        source : str
+            Serialized sparse batch, including its version and definition identity.
+        """
+
+@typing.final
+class ObservableBundle:
+    r"""
+    Persistent receiver instantiated separately from sparse evaluation workers.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> worker = hep.ObservableAccumulator('{}')
+    >>> bundle = hep.ObservableBundle(worker.definition_json())
+    """
+    def __new__(cls, definition_json: builtins.str) -> ObservableBundle:
+        r"""
+        Instantiate an exported definition, including application-resolved domains.
+
+        Examples
+        --------
+        >>> bundle = hep.ObservableBundle(worker.definition_json())
+
+        Parameters
+        ----------
+        definition_json : str
+            A definition exported by a worker or GammaLoop's observable_bundle_definition.
+        """
+    def merge_delta(self, delta: ObservableBatchDelta) -> None:
+        r"""
+        Merge one independent sparse batch; the caller prevents duplicate delivery.
+
+        Examples
+        --------
+        >>> bundle.merge_delta(worker.take_delta())
+
+        Parameters
+        ----------
+        delta : ObservableBatchDelta
+            Compatible worker statistics, to be added exactly once.
+        """
+    def accumulate_sample(self, sample: ObservableSample) -> None:
+        r"""
+        Accumulate a complete prepared sample without evaluating quantities again.
+
+        Examples
+        --------
+        >>> bundle.accumulate_sample(worker.prepare_sample([]))
+
+        Parameters
+        ----------
+        sample : ObservableSample
+            One complete independent draw after weighting and smoothing.
+        """
+    def snapshot(self) -> ObservableSnapshot:
+        r"""
+        Inspect complete statistics, including covariance and transformation provenance.
+
+        Examples
+        --------
+        >>> snapshot = bundle.snapshot()
+        """
+
+@typing.final
+class ObservableEntry:
+    r"""
+    One continuous or discrete quantity entry with its weight modifier.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    >>> quantity = hep.ObservableQuantity('{"type":"particle","pdgs":[1],"quantity":"PT"}')
+    >>> entry = quantity.evaluate(event)[0]
+    """
+    @property
+    def value(self) -> typing.Optional[builtins.float]:
+        r"""
+        Continuous coordinate, or None for discrete entries.
+
+        Examples
+        --------
+        Using the ``ObservableEntry`` class example:
+
+        >>> assert entry.value == 5.0
+        """
+    @property
+    def bin_id(self) -> typing.Optional[builtins.int]:
+        r"""
+        Exact integer coordinate, or None for continuous entries.
+
+        Examples
+        --------
+        Using the ``ObservableEntry`` class example:
+
+        >>> assert entry.bin_id is None
+        """
+    @property
+    def weight_modifier(self) -> tuple[builtins.float, builtins.float]:
+        r"""
+        Multiplicative entry weight as (real, imaginary).
+
+        Examples
+        --------
+        Using the ``ObservableEntry`` class example:
+
+        >>> assert entry.weight_modifier == (1.0, 0.0)
+        """
+
+class ObservableError(FeynkitError):
+    r"""
+    Invalid observable definitions, sample coefficients, or incompatible histogram snapshots.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> try:
+    ...     hep.ObservableAccumulator("invalid JSON")
+    ... except hep.ObservableError as error:
+    ...     message = str(error)
+    """
+    ...
+
+@typing.final
+class ObservableEvent:
+    r"""
+    Producer-neutral double-precision event; momenta are HEPkit FourMomentum objects.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    """
+    @property
+    def weight(self) -> tuple[builtins.float, builtins.float]:
+        r"""
+        Return the event weight without an outer sampling coefficient.
+
+        Examples
+        --------
+        Using the ``ObservableEvent`` class example:
+
+        >>> assert event.weight == (1.0, 0.0)
+        """
+    def __new__(cls, incoming: typing.Sequence[FourMomentum], outgoing: typing.Sequence[FourMomentum], incoming_pdgs: typing.Sequence[builtins.int], outgoing_pdgs: typing.Sequence[builtins.int], weight: tuple[builtins.float, builtins.float] = (1.0, 0.0), metadata_json: typing.Optional[builtins.str] = None) -> ObservableEvent:
+        r"""
+        Construct an event with a complex weight expressed as (real, imaginary).
+
+        Metadata JSON optionally supplies graph_id, graph_group_id, orientation_id,
+        and sampling_channel_id. No generator state or precomputed jets are required.
+        Mismatched momentum and PDG-code lengths raise ObservableError.
+
+        Examples
+        --------
+        >>> from symbolica.community import hepkit as hep
+        >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+
+        Parameters
+        ----------
+        incoming : list[FourMomentum]
+            Incoming momenta in beam order.
+        outgoing : list[FourMomentum]
+            Outgoing momenta in particle order.
+        incoming_pdgs : list[int]
+            PDG codes corresponding to incoming momenta.
+        outgoing_pdgs : list[int]
+            PDG codes corresponding to outgoing momenta.
+        weight : tuple[float, float]
+            Complex event contribution before the sampling coefficient.
+        metadata_json : str, optional
+            Optional categorical coordinates as a JSON object.
+        """
+
+@typing.final
+class ObservableQuantity:
+    r"""
+    Compile and evaluate a quantity without histogramming.
+
+    Examples
+    --------
+    >>> import json
+    >>> from symbolica.community import hepkit as hep
+    >>> quantity = hep.ObservableQuantity(json.dumps({"type": "particle", "pdgs": [1], "quantity": "PT"}))
+    >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    """
+    def __new__(cls, definition_json: builtins.str, default_clustered_pdgs: typing.Optional[typing.Sequence[builtins.int]] = None) -> ObservableQuantity:
+        r"""
+        Use the same quantity-definition schema as the Rust settings API.
+
+        Examples
+        --------
+        Using the ``ObservableQuantity`` class example:
+
+        >>> quantity = hep.ObservableQuantity('{"type":"integral"}')
+
+        Parameters
+        ----------
+        definition_json : str
+            One serialized quantity definition.
+        default_clustered_pdgs : list[int], optional
+            Allowed constituent PDGs when a jet definition omits its own list.
+        """
+    def evaluate(self, event: ObservableEvent) -> builtins.list[ObservableEntry]:
+        r"""
+        Evaluate entries; clustering belongs to this definition, never another processor.
+
+        Examples
+        --------
+        Using the ``ObservableQuantity`` class example:
+
+        >>> entries = quantity.evaluate(event)
+
+        Parameters
+        ----------
+        event : ObservableEvent
+            Event to analyze without accumulating statistics.
+        """
+
+@typing.final
+class ObservableSample:
+    r"""
+    Prepared sparse contributions before second-moment reduction. Accumulation
+    counts one draw; combine_same_draw assembles complete-group parts first.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> worker = hep.ObservableAccumulator('{}')
+    >>> contribution = worker.prepare_sample([])
+    """
+    def to_bytes(self) -> bytes:
+        r"""
+        Encode a contribution for same-draw assembly before moment reduction.
+
+        Examples
+        --------
+        >>> payload = contribution.to_bytes()
+        """
+    @staticmethod
+    def from_bytes(source: bytes) -> ObservableSample:
+        r"""
+        Restore one versioned contribution; its structure is checked on use.
+
+        Examples
+        --------
+        >>> restored = hep.ObservableSample.from_bytes(contribution.to_bytes())
+
+        Parameters
+        ----------
+        source : bytes
+            One payload encoded by to_bytes in either FeynKit or GammaLoop.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize one sample without losing its statistical boundary.
+
+        Examples
+        --------
+        >>> source = contribution.to_json()
+        """
+    @staticmethod
+    def from_json(source: builtins.str) -> ObservableSample:
+        r"""
+        Restore sample data for validation and accumulation by a compatible receiver.
+
+        Examples
+        --------
+        >>> restored = hep.ObservableSample.from_json(contribution.to_json())
+
+        Parameters
+        ----------
+        source : str
+            One serialized complete sample contribution.
+        """
+
+@typing.final
+class ObservableSnapshot:
+    r"""
+    Raw mergeable histogram statistics, including sample and misbinning counters.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> snapshot = hep.ObservableAccumulator('{}').snapshot()
+    """
+    def rebinning_descriptor(self, name: builtins.str) -> RebinningDescriptor:
+        r"""
+        Describe supported merges on the current grid, independently of sample values.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> options = snapshot.rebinning_descriptor("pt")
+        >>> factors = options.uniform_factors()
+
+        Parameters
+        ----------
+        name : str
+            Histogram whose current recorded coverage should be described.
+        """
+    def rebin_at(self, name: builtins.str, boundaries: typing.Sequence[builtins.int]) -> ObservableSnapshot:
+        r"""
+        Merge at current bin-boundary indices after checking the descriptor.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> coarse = snapshot.rebin_at("pt", [0, 2])
+
+        Parameters
+        ----------
+        name : str
+            Histogram to coarsen.
+        boundaries : list[int]
+            Increasing current boundary indices, starting at zero and ending at the bin count.
+        """
+    def rebin(self, name: builtins.str, factor: builtins.int) -> ObservableSnapshot:
+        r"""
+        Return a fresh bundle with one named histogram rebinned. Required cross
+        moments must have been recorded. Derived histograms cannot be resumed.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> coarse = snapshot.rebin("pt", 2)
+
+        Parameters
+        ----------
+        name : str
+            Histogram to coarsen, leaving other histograms unchanged.
+        factor : int
+            Positive divisor of the current bin count.
+        """
+    def rebin_to_edges(self, name: builtins.str, edges: typing.Sequence[builtins.float]) -> ObservableSnapshot:
+        r"""
+        Coarsen one histogram at existing coordinate edges, allowing unequal widths.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> coarse = snapshot.rebin_to_edges("pt", [0.0, 10.0])
+
+        Parameters
+        ----------
+        name : str
+            Histogram to coarsen.
+        edges : list[float]
+            Increasing existing edges covering the full original range.
+        """
+    def covariance(self, name: builtins.str, left: builtins.int, right: builtins.int) -> builtins.float:
+        r"""
+        Covariance of estimated bin means; unavailable statistics raise ObservableError.
+        Diagonal entries are variances. Indices B and B+1 denote the two flow bins.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> accumulator.accumulate_sample([])
+        >>> variance = accumulator.snapshot().covariance("pt", 1, 1)
+
+        Parameters
+        ----------
+        name : str
+            Histogram name.
+        left : int
+            First bin index in snapshot display order.
+        right : int
+            Second bin index in snapshot display order.
+        """
+    def statistical_status_json(self, name: builtins.str) -> builtins.str:
+        r"""
+        Return uncertainty availability, recording policy and estimator provenance as JSON.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> status = json.loads(snapshot.statistical_status_json("pt"))
+        >>> assert status["estimator"]["type"] == "unmodified"
+
+        Parameters
+        ----------
+        name : str
+            Histogram name.
+        """
+    def integral(self, name: builtins.str, start: builtins.int = 0, end: typing.Optional[builtins.int] = None) -> tuple[typing.Optional[builtins.float], typing.Optional[builtins.float]]:
+        r"""
+        Return the in-range integral as (mean, standard error). Insufficient samples
+        produce None; missing covariance raises ObservableError.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> mean, error = snapshot.integral("pt")
+        >>> assert mean == 1.0
+
+        Parameters
+        ----------
+        name : str
+            Histogram name.
+        start : int, optional
+            First included bin in display order.
+        end : int, optional
+            Exclusive end, defaulting to the bin count.
+        """
+    @staticmethod
+    def from_json(source: builtins.str) -> ObservableSnapshot:
+        r"""
+        Restore a raw JSON snapshot without a process or an integrator.
+
+        Examples
+        --------
+        Using the ``ObservableSnapshot`` class example:
+
+        >>> restored = hep.ObservableSnapshot.from_json(snapshot.to_json())
+
+        Parameters
+        ----------
+        source : str
+            Complete raw snapshot JSON, including sample counts and bin moments.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize complete raw statistics for later merging or resumption.
+
+        Examples
+        --------
+        Using the ``ObservableSnapshot`` class example:
+
+        >>> source = snapshot.to_json()
+        """
+    def merge(self, other: ObservableSnapshot) -> ObservableSnapshot:
+        r"""
+        Merge independent sample batches without modifying either source.
+
+        Examples
+        --------
+        Using the ``ObservableSnapshot`` class example:
+
+        >>> merged = snapshot.merge(snapshot)
+
+        Parameters
+        ----------
+        other : ObservableSnapshot
+            Compatible raw statistics from another independent batch.
+        """
+
+@typing.final
 class OnShellEnergy:
     r"""
     A symbolic on-shell energy shared by CFF and LTD.
@@ -11098,6 +11839,114 @@ class Range:
         Examples
         --------
         >>> assert "Range" in repr(hep.Range.exact(2))
+        """
+
+@typing.final
+class RebinningDescriptor:
+    r"""
+    Compact supported-merge rules. Obtain this from snapshot.rebinning_descriptor(name).
+    Coverage does not certify numerical accuracy or sufficient independent samples.
+
+    Examples
+    --------
+    Using the setup in the ``ObservableAccumulator`` class example:
+
+    >>> options = snapshot.rebinning_descriptor("pt")
+    >>> assert options.allows([0, options.bin_count])
+    """
+    @property
+    def bin_count(self) -> builtins.int:
+        r"""
+        Number of current in-range bins. See the class example.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.bin_count == 2
+        """
+    @property
+    def supported(self) -> builtins.bool:
+        r"""
+        Whether this histogram kind supports contiguous rebinning.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.supported
+        """
+    @property
+    def contiguous_end_limits(self) -> builtins.list[builtins.int]:
+        r"""
+        For each start, every exclusive end up to this limit is supported.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> limits = options.contiguous_end_limits
+        """
+    @property
+    def aggregate_ranges(self) -> builtins.list[tuple[builtins.int, builtins.int]]:
+        r"""
+        Additional supported (start, exclusive end) ranges, sorted and unique.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> ranges = options.aggregate_ranges
+        """
+    def uniform_factors(self) -> builtins.list[builtins.int]:
+        r"""
+        Supported equal-size merge factors, in ascending order.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.uniform_factors() == [1, 2]
+        """
+    def allows(self, boundaries: typing.Sequence[builtins.int]) -> builtins.bool:
+        r"""
+        Test a full partition without constructing statistics or raising for unsupported merges.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.allows([0, 2])
+
+        Parameters
+        ----------
+        boundaries : list[int]
+            Increasing boundary indices covering the complete current grid.
+        """
+    def rejection_reason(self, boundaries: typing.Sequence[builtins.int]) -> typing.Optional[builtins.str]:
+        r"""
+        Explain an unsupported partition; None means structurally supported.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.rejection_reason([0, 2]) is None
+
+        Parameters
+        ----------
+        boundaries : list[int]
+            Increasing boundary indices covering the complete current grid.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize the canonical index-based descriptor, not histogram moments.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> source = options.to_json()
         """
 
 @typing.final

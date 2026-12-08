@@ -1,29 +1,33 @@
 use bincode::config;
 use bincode::serde as bincode_serde;
 use feynkit_observables::{
-    CovarianceMode, DiscreteBinOrdering, EventProcessingSettings, HistogramAccumulatorState,
-    HistogramEstimator, HistogramSnapshot, LocalSmoothing, ObservableBundleDefinition,
-    ObservableError, ObservablePhase, ObservableSettings, ObservableValueTransform,
-    UncertaintyStatus,
+    ContinuousHistogramConfig, CovarianceMode, DiscreteBinOrdering, EventProcessingSettings,
+    HistogramAccumulatorState, HistogramEstimator, HistogramSnapshot, LocalSmoothing,
+    ObservableBundleDefinition, ObservableError, ObservablePhase, ObservableSettings,
+    ObservableValueTransform, UncertaintyStatus,
 };
 use serde_json::json;
+use support::{RawSecondMoments, assert_statistics_close};
+
+pub mod support;
 
 fn histogram(
     bins: usize,
     mode: CovarianceMode,
     smoothing: Option<LocalSmoothing>,
 ) -> HistogramAccumulatorState {
-    let mut histogram = HistogramAccumulatorState::continuous(
-        "test".into(),
-        "AL".into(),
-        ObservablePhase::Real,
-        ObservableValueTransform::Identity,
-        0.0,
-        bins as f64,
-        false,
-        false,
-        bins,
-    );
+    let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+        title: "test".into(),
+        type_description: "AL".into(),
+        phase: ObservablePhase::Real,
+        value_transform: ObservableValueTransform::Identity,
+        x_min: 0.0,
+        x_max: bins as f64,
+        log_x_axis: false,
+        log_y_axis: false,
+        n_bins: bins,
+    })
+    .unwrap();
     histogram.configure_statistics(mode, smoothing).unwrap();
     histogram
 }
@@ -208,10 +212,17 @@ fn dyadic_moments_support_aligned_repeated_merges_not_arbitrary_unions() {
             vec![0, 2, 4, 6, 8]
         };
         let coarse = dyadic.snapshot().rebin_at(&edges).unwrap();
-        assert_eq!(coarse.bins, full.snapshot().rebin_at(&edges).unwrap().bins);
-        assert_eq!(
-            coarse.rebin_at(&[0, 2, edges.len() - 1]).unwrap().bins,
-            full.snapshot().rebin_at(&[0, 4, count]).unwrap().bins
+        assert_statistics_close(
+            &coarse.bins,
+            &full.snapshot().rebin_at(&edges).unwrap().bins,
+            Some(coarse.sample_count),
+            RawSecondMoments::Reconstructed,
+        );
+        assert_statistics_close(
+            &coarse.rebin_at(&[0, 2, edges.len() - 1]).unwrap().bins,
+            &full.snapshot().rebin_at(&[0, 4, count]).unwrap().bins,
+            Some(coarse.sample_count),
+            RawSecondMoments::Reconstructed,
         );
         assert!(matches!(
             dyadic.snapshot().rebin_at(&[0, 1, 3, count]),
@@ -326,13 +337,23 @@ fn moments_survive_serialization_resume_merge_commit_and_scaling() {
             serde_json::from_str(&serde_json::to_string(&right.snapshot()).unwrap()).unwrap();
         let mut restored = restored.into_accumulator_state().unwrap();
         left.merge_in_place(&mut restored).unwrap();
-        assert_eq!(left.snapshot(), combined.snapshot());
+        assert_statistics_close(
+            &left.snapshot(),
+            &combined.snapshot(),
+            None,
+            RawSecondMoments::Exact,
+        );
         assert_eq!(restored.snapshot().sample_count, 0);
         let mut resumed = left.snapshot().into_accumulator_state().unwrap();
         fill(&mut resumed, &[1.0, 2.0, -3.0, 4.0]);
         fill(&mut combined, &[1.0, 2.0, -3.0, 4.0]);
-        assert_eq!(resumed.snapshot(), combined.snapshot());
-        let scaled = combined.snapshot().rescaled(-3.0);
+        assert_statistics_close(
+            &resumed.snapshot(),
+            &combined.snapshot(),
+            None,
+            RawSecondMoments::Exact,
+        );
+        let scaled = combined.snapshot().rescaled(-3.0).unwrap();
         close(
             scaled.integral(0..4).unwrap().error.unwrap(),
             3.0 * combined.snapshot().integral(0..4).unwrap().error.unwrap(),
@@ -532,12 +553,21 @@ fn rebin_preserves_smoothing_grid_provenance() {
         CovarianceMode::Full,
         Some(LocalSmoothing { lambda: 0.25 }),
     );
-    let mut right = histogram(
-        8,
-        CovarianceMode::Full,
-        Some(LocalSmoothing { lambda: 0.25 }),
-    );
-    right.x_max = 4.0;
+    let mut right = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+        title: "test".into(),
+        type_description: "AL".into(),
+        phase: ObservablePhase::Real,
+        value_transform: ObservableValueTransform::Identity,
+        x_min: 0.0,
+        x_max: 4.0,
+        log_x_axis: false,
+        log_y_axis: false,
+        n_bins: 8,
+    })
+    .unwrap();
+    right
+        .configure_statistics(CovarianceMode::Full, Some(LocalSmoothing { lambda: 0.25 }))
+        .unwrap();
     for state in [&mut left, &mut right] {
         state
             .fill_continuous_sample(&[(0.5, 1.0), (3.5, -1.0)])

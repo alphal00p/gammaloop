@@ -2027,12 +2027,13 @@ fn save_state_manifest(save_path: &Path) -> Result<()> {
     };
     let raw_manifest =
         toml::to_string_pretty(&manifest).context("Trying to serialize state manifest to TOML")?;
-    fs::write(save_path.join(STATE_MANIFEST_FILE), raw_manifest).with_context(|| {
-        format!(
-            "Trying to write state manifest file {}",
-            save_path.join(STATE_MANIFEST_FILE).display()
-        )
-    })?;
+    StateWriteGuard::write_atomic_file(save_path, STATE_MANIFEST_FILE, raw_manifest.as_bytes())
+        .with_context(|| {
+            format!(
+                "Trying to write state manifest file {}",
+                save_path.join(STATE_MANIFEST_FILE).display()
+            )
+        })?;
     Ok(())
 }
 
@@ -2054,6 +2055,7 @@ fn integrand_generation_summary_path(
         .join(INTEGRAND_GENERATION_SUMMARY_FILE)
 }
 
+#[cfg(test)]
 fn process_kind_folder(root_folder: &Path, process: &Process) -> PathBuf {
     let process_kind_folder = match &process.collection {
         ProcessCollection::Amplitudes(_) => "amplitudes",
@@ -2063,10 +2065,12 @@ fn process_kind_folder(root_folder: &Path, process: &Process) -> PathBuf {
     root_folder.join("processes").join(process_kind_folder)
 }
 
+#[cfg(test)]
 fn process_artifact_folder(root_folder: &Path, process: &Process) -> PathBuf {
     process_kind_folder(root_folder, process).join(&process.definition.folder_name)
 }
 
+#[cfg(test)]
 fn integrand_artifact_folder(
     root_folder: &Path,
     process: &Process,
@@ -2075,92 +2079,13 @@ fn integrand_artifact_folder(
     process_artifact_folder(root_folder, process).join(integrand_name)
 }
 
+#[cfg(test)]
 fn generated_integrand_artifact_path(
     root_folder: &Path,
     process: &Process,
     integrand_name: &str,
 ) -> PathBuf {
     integrand_artifact_folder(root_folder, process, integrand_name).join("integrand")
-}
-
-fn ensure_existing_path_under_root(path: &Path, root: &Path, description: &str) -> Result<PathBuf> {
-    let canonical_root = root
-        .canonicalize()
-        .with_context(|| format!("Trying to resolve artifact cleanup root {}", root.display()))?;
-    let canonical_path = path.canonicalize().with_context(|| {
-        format!(
-            "Trying to resolve {} path {} before removal",
-            description,
-            path.display()
-        )
-    })?;
-    if !canonical_path.starts_with(&canonical_root) {
-        return Err(eyre!(
-            "Refusing to remove {} path {} because it resolves outside {}",
-            description,
-            canonical_path.display(),
-            canonical_root.display()
-        ));
-    }
-    Ok(canonical_path)
-}
-
-fn remove_file_if_exists_under_root(path: &Path, root: &Path, description: &str) -> Result<bool> {
-    if !path.try_exists().with_context(|| {
-        format!(
-            "Trying to check whether {} path {} exists",
-            description,
-            path.display()
-        )
-    })? {
-        return Ok(false);
-    }
-    let canonical_path = ensure_existing_path_under_root(path, root, description)?;
-    fs::remove_file(path).with_context(|| {
-        format!(
-            "Trying to remove {} path {}",
-            description,
-            canonical_path.display()
-        )
-    })?;
-    Ok(true)
-}
-
-fn remove_dir_if_exists_under_root(path: &Path, root: &Path, description: &str) -> Result<bool> {
-    if !path.try_exists().with_context(|| {
-        format!(
-            "Trying to check whether {} path {} exists",
-            description,
-            path.display()
-        )
-    })? {
-        return Ok(false);
-    }
-    let canonical_path = ensure_existing_path_under_root(path, root, description)?;
-    fs::remove_dir_all(path).with_context(|| {
-        format!(
-            "Trying to remove {} path {}",
-            description,
-            canonical_path.display()
-        )
-    })?;
-    Ok(true)
-}
-
-fn remove_saved_process_artifacts(root_folder: &Path, process: &Process) -> Result<bool> {
-    let root = process_kind_folder(root_folder, process);
-    let path = process_artifact_folder(root_folder, process);
-    remove_dir_if_exists_under_root(&path, &root, "saved process artifacts")
-}
-
-fn remove_saved_integrand_artifacts(
-    root_folder: &Path,
-    process: &Process,
-    integrand_name: &str,
-) -> Result<bool> {
-    let root = process_artifact_folder(root_folder, process);
-    let path = integrand_artifact_folder(root_folder, process, integrand_name);
-    remove_dir_if_exists_under_root(&path, &root, "saved integrand artifacts")
 }
 
 fn validate_output_name(value: &str, flag_name: &str) -> Result<()> {
@@ -2654,7 +2579,6 @@ impl State {
             payload,
             false,
             false,
-            None,
             false,
         )?;
         self.copy_generation_summary(
@@ -2799,48 +2723,16 @@ impl State {
                 &plan,
                 report,
                 target,
-                context.state_folder,
                 context.read_only_state,
             );
         }
 
-        let mut removed_generated_artifacts = false;
-        let mut removed_generation_summary = false;
-        if discarded_generated_integrand {
-            if context.read_only_state {
-                return Err(eyre!(
-                    "Cannot select graph groups for generated integrand '{}' in process '{}' because this session was started with --read-only-state. Restart without --read-only-state or select before generation.",
-                    source.integrand_name,
-                    source.process_name
-                ));
-            }
-
-            let process_entry = &self.process_list.processes[source.process_id];
-            let integrand_artifact_root = integrand_artifact_folder(
-                context.state_folder,
-                process_entry,
-                &source.integrand_name,
-            );
-            let generated_artifact_path = generated_integrand_artifact_path(
-                context.state_folder,
-                process_entry,
-                &source.integrand_name,
-            );
-            removed_generated_artifacts = remove_dir_if_exists_under_root(
-                &generated_artifact_path,
-                &integrand_artifact_root,
-                "generated integrand artifact",
-            )?;
-            let generation_summary_path = integrand_generation_summary_path(
-                context.state_folder,
-                process_entry,
-                &source.integrand_name,
-            );
-            removed_generation_summary = remove_file_if_exists_under_root(
-                &generation_summary_path,
-                &integrand_artifact_root,
-                "integrand generation summary",
-            )?;
+        if discarded_generated_integrand && context.read_only_state {
+            return Err(eyre!(
+                "Cannot select graph groups for generated integrand '{}' in process '{}' because this session was started with --read-only-state. Restart without --read-only-state or select before generation.",
+                source.integrand_name,
+                source.process_name
+            ));
         }
 
         {
@@ -2893,8 +2785,8 @@ impl State {
             replaced_existing_target: false,
             removed_target_artifacts: false,
             discarded_generated_integrand,
-            removed_generated_artifacts,
-            removed_generation_summary,
+            removed_generated_artifacts: false,
+            removed_generation_summary: false,
         })
     }
 
@@ -2904,7 +2796,6 @@ impl State {
         plan: &GraphGroupSelectionPlan,
         report: GraphGroupSelectionReport,
         target: &GraphGroupSelectionTarget,
-        state_folder: &Path,
         read_only_state: bool,
     ) -> Result<SelectedGraphGroups> {
         let output_process_name = target
@@ -2951,7 +2842,6 @@ impl State {
             payload,
             target.clear_existing_processes,
             replace_existing_process,
-            Some(state_folder),
             read_only_state,
         )?;
         self.copy_generation_summary(
@@ -3008,7 +2898,6 @@ impl State {
         payload: IntegrandCopyPayload,
         clear_existing_processes: bool,
         replace_existing_process: bool,
-        state_folder: Option<&Path>,
         read_only_state: bool,
     ) -> Result<IntegrandCopyInsertion> {
         if let Some(destination_process_id) = self
@@ -3024,14 +2913,6 @@ impl State {
                         output_process_name
                     ));
                 }
-                let removed_target_artifacts = if let Some(state_folder) = state_folder {
-                    remove_saved_process_artifacts(
-                        state_folder,
-                        &self.process_list.processes[destination_process_id],
-                    )?
-                } else {
-                    false
-                };
                 self.remove_generation_summaries_for_process_without_shifting(
                     destination_process_id,
                 );
@@ -3047,7 +2928,7 @@ impl State {
                     process_name: output_process_name.to_string(),
                     integrand_name: output_integrand_name.to_string(),
                     replaced_existing_target: true,
-                    removed_target_artifacts,
+                    removed_target_artifacts: false,
                 });
             }
 
@@ -3110,20 +2991,6 @@ impl State {
                 ));
             }
 
-            let removed_target_artifacts = if target_exists {
-                if let Some(state_folder) = state_folder {
-                    remove_saved_integrand_artifacts(
-                        state_folder,
-                        &self.process_list.processes[destination_process_id],
-                        output_integrand_name,
-                    )?
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
             if target_exists {
                 self.generation_summaries
                     .remove(&IntegrandGenerationSummaryKey {
@@ -3141,7 +3008,7 @@ impl State {
                 process_name: output_process_name.to_string(),
                 integrand_name: output_integrand_name.to_string(),
                 replaced_existing_target: target_exists,
-                removed_target_artifacts,
+                removed_target_artifacts: false,
             })
         } else {
             let process_id = self.process_list.processes.len();
@@ -3511,25 +3378,28 @@ impl State {
         integrand_name: Option<String>,
     ) -> Result<Vec<GeneratedGraphReport>> {
         let folder = folder.as_ref();
-        let publication = folder
-            .join(STATE_MANIFEST_FILE)
-            .is_file()
-            .then(|| StateWriteGuard::begin(folder))
-            .transpose()?;
+        StateWriteGuard::validate_paths(folder)?;
+        fs::create_dir_all(folder)?;
+        let folder = folder.canonicalize()?;
         let compile_pool = rayon::ThreadPoolBuilder::new()
             .num_threads(global_settings.n_cores.compile)
             .build()?;
+        let publication = folder
+            .join(STATE_MANIFEST_FILE)
+            .is_file()
+            .then(|| StateWriteGuard::begin(&folder))
+            .transpose()?;
         let reports = self.process_list.compile(
-            folder,
+            &folder,
             override_existing,
             process_id,
             integrand_name,
             &compile_pool,
-        )?;
+        );
         if let Some(publication) = publication {
             publication.invalidate()?;
         }
-        Ok(reports)
+        reports
     }
 
     pub fn generation_summary(
@@ -3782,30 +3652,40 @@ impl State {
     /// the state cannot be verified as unchanged, so it is refused.
     pub(crate) fn ensure_generation_points_kept(&self) -> Result<()> {
         for (process_id, process) in self.process_list.processes.iter().enumerate() {
-            let folder = &process.definition.folder_name;
             for name in process.collection.get_integrand_names() {
-                let resolved = self.process_list.get_integrand(process_id, name)?;
-                if let Some(settings) = resolved.get_settings() {
-                    if self.recorded_generation_point(process_id, name).is_none()
-                        && process.generation_depends_on_model_values()
-                    {
-                        return Err(eyre!(
-                            "integrand '{name}' of process '{folder}' was generated with model \
-                             values and kinematics deciding which threshold counterterms exist, \
-                             but its generation point was not recorded, so the loaded model \
-                             values and kinematics cannot be verified as unchanged; regenerate \
-                             it, loading the other processes with `--processes` if needed"
-                        ));
-                    }
-                    self.ensure_generation_point_kept(
-                        process_id,
-                        name,
-                        &self.model,
-                        &self.model_parameters,
-                        settings,
-                    )?;
-                }
+                self.ensure_generation_point_kept_for_integrand(process_id, name)?;
             }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ensure_generation_point_kept_for_integrand(
+        &self,
+        process_id: usize,
+        name: &str,
+    ) -> Result<()> {
+        let resolved = self.process_list.get_integrand(process_id, name)?;
+        let process = &self.process_list.processes[process_id];
+        let folder = &process.definition.folder_name;
+        if let Some(settings) = resolved.get_settings() {
+            if self.recorded_generation_point(process_id, name).is_none()
+                && process.generation_depends_on_model_values()
+            {
+                return Err(eyre!(
+                    "integrand '{name}' of process '{folder}' was generated with model \
+                     values and kinematics deciding which threshold counterterms exist, \
+                     but its generation point was not recorded, so the loaded model \
+                     values and kinematics cannot be verified as unchanged; regenerate \
+                     it, loading the other processes with `--processes` if needed"
+                ));
+            }
+            self.ensure_generation_point_kept(
+                process_id,
+                name,
+                &self.model,
+                &self.model_parameters,
+                settings,
+            )?;
         }
         Ok(())
     }
@@ -4073,6 +3953,7 @@ impl State {
         expected_revision: Option<&str>,
     ) -> Result<Self> {
         let revision_guard = StateReadGuard::acquire(&save_path)?;
+        let save_path = revision_guard.root();
         if let Some(expected_revision) = expected_revision {
             let reader = StateMetadataReader::read_under_lease(&revision_guard)?;
             if reader.metadata().revision != expected_revision {
@@ -4083,12 +3964,12 @@ impl State {
         }
         Model::with_parameter_display_transaction(|| {
             // let root_folder = root_folder.join("gammaloop_state");
-            let manifest = load_state_manifest(&save_path)?;
-            validate_state_layout(&manifest, &save_path)?;
+            let manifest = load_state_manifest(save_path)?;
+            validate_state_layout(&manifest, save_path)?;
             // Install GammaLoop's subscriber before importing Symbolica state. Symbolica warnings
             // initialize its fallback subscriber on first use, which would otherwise claim the global
             // tracing dispatch and escape ANSI styling in all subsequent GammaLoop output.
-            let mut loaded_state = State::new(&save_path, trace_logs_filename);
+            let mut loaded_state = State::new(save_path, trace_logs_filename);
             debug!("Loading state manifest version {}", manifest.version);
 
             // Restore even symbols absent from the restricted model before parsing expressions
@@ -4143,14 +4024,14 @@ impl State {
                 model: &model,
             };
 
-            let process_list = ProcessList::load_with_selection(&save_path, context, selection)
+            let process_list = ProcessList::load_with_selection(save_path, context, selection)
                 .context("Trying to load processList")?;
 
             loaded_state.process_list = process_list;
             loaded_state.model = Arc::unwrap_or_clone(model);
             loaded_state.model_parameters = input_param_card;
             loaded_state.generation_summaries =
-                load_integrand_generation_summaries(&save_path, &loaded_state.process_list)?;
+                load_integrand_generation_summaries(save_path, &loaded_state.process_list)?;
             // A card edited on disk must not silently move value-dependent integrands.
             loaded_state
                 .ensure_generation_points_kept()
@@ -4173,22 +4054,25 @@ impl State {
         override_compiled: bool,
         settings: &GlobalSettings,
     ) -> Result<()> {
+        StateWriteGuard::validate_paths(root_folder)?;
         fs::create_dir_all(root_folder)?;
-        let publication = root_folder
-            .join(STATE_MANIFEST_FILE)
-            .is_file()
-            .then(|| StateWriteGuard::begin(root_folder))
-            .transpose()?;
-
+        let root_folder = root_folder.canonicalize()?;
         let compile_pool = rayon::ThreadPoolBuilder::new()
             .num_threads(settings.n_cores.compile)
             .build()?;
-        self.process_list
-            .compile(root_folder, override_compiled, None, None, &compile_pool)?;
+        let publication = root_folder
+            .join(STATE_MANIFEST_FILE)
+            .is_file()
+            .then(|| StateWriteGuard::begin(&root_folder))
+            .transpose()?;
+
+        let result =
+            self.process_list
+                .compile(&root_folder, override_compiled, None, None, &compile_pool);
         if let Some(publication) = publication {
             publication.invalidate()?;
         }
-        Ok(())
+        result.map(|_| ())
     }
 
     fn save_generation_summaries(&self, root_folder: &Path) -> Result<()> {
@@ -4253,6 +4137,7 @@ impl State {
         // check if the export root exists, if not create it, if it does return error
         let mut selected_root_folder = PathBuf::from(root_folder);
         let mut user_input = String::new();
+        StateWriteGuard::validate_paths(root_folder)?;
         if !root_folder.exists() {
             fs::create_dir_all(root_folder)?;
         } else {
@@ -4287,7 +4172,9 @@ impl State {
             }
         }
 
+        StateWriteGuard::validate_paths(&selected_root_folder)?;
         fs::create_dir_all(&selected_root_folder)?;
+        selected_root_folder = selected_root_folder.canonicalize()?;
         let publication = StateWriteGuard::acquire(&selected_root_folder)?;
         if selected_root_folder.join(STATE_MANIFEST_FILE).exists() {
             load_state_manifest(&selected_root_folder)?;
@@ -4335,11 +4222,11 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::process::Command;
     use crate::state_metadata::{DescribeRequest, MetadataError};
     use gammalooprs::settings::runtime::SamplingSettings;
     use serde_json::json;
+    use std::fs;
+    use std::process::Command;
 
     use crate::commands::generate::ProcessArgs;
     use crate::commands::set::{KvPair, ModelSetValue};
@@ -4612,10 +4499,10 @@ mod tests {
             integrand.get_mut_settings().sampling = serde_json::from_value::<SamplingSettings>(
                 description.effective_settings["sampling"].clone(),
             )?;
-            for branch in &description.domain.branches {
+            for branch in description.domain.branches() {
                 let mut discrete = Vec::new();
                 if let Some(group) = branch.evaluation_group {
-                    discrete.push(group);
+                    discrete.push(group.0);
                 }
                 if branch.orientation_count.is_some() {
                     discrete.push(0);
@@ -5353,14 +5240,17 @@ mod tests {
             )
             .unwrap();
         assert!(selected.replaced_existing_target);
-        assert!(selected.removed_target_artifacts);
-        assert!(!stale_integrand_folder.exists());
+        assert!(!selected.removed_target_artifacts);
+        assert!(stale_integrand_folder.join("integrand").exists());
         assert!(!state
             .generation_summaries
             .contains_key(&IntegrandGenerationSummaryKey {
                 process_id: 0,
                 integrand_name: "selected".to_string(),
             }));
+
+        state.save(temp.path(), true, false).unwrap();
+        assert!(!stale_integrand_folder.join("integrand").exists());
 
         let err = state
             .select_integrand_graph_groups(
@@ -6060,6 +5950,110 @@ commands = ["quit -n"]
 
         let err = load_state_manifest(temp.path()).unwrap_err();
         assert!(format!("{err}").contains("newer than this binary supports"));
+    }
+
+    #[test]
+    fn failed_manifest_publication_preserves_previous_manifest_and_can_retry() {
+        let folder = tempdir().unwrap();
+        save_state_manifest(folder.path()).unwrap();
+        let manifest_path = folder.path().join(STATE_MANIFEST_FILE);
+        let original = fs::read(&manifest_path).unwrap();
+        let temporary = folder.path().join(format!("{STATE_MANIFEST_FILE}.tmp"));
+        fs::create_dir(&temporary).unwrap();
+        assert!(save_state_manifest(folder.path()).is_err());
+        assert_eq!(fs::read(&manifest_path).unwrap(), original);
+        load_state_manifest(folder.path()).unwrap();
+        fs::remove_dir(&temporary).unwrap();
+        save_state_manifest(folder.path()).unwrap();
+        load_state_manifest(folder.path()).unwrap();
+        assert!(!temporary.exists());
+    }
+
+    #[test]
+    fn failed_compilation_invalidates_metadata_without_wedging_full_load() {
+        let _guard = LOG_TEST_MUTEX.lock().unwrap();
+        for selected in [false, true] {
+            let mut state = build_scalar_bubble_diagram_state();
+            let folder = tempdir().unwrap();
+            state.save(folder.path(), true, false).unwrap();
+            let process = &mut state.process_list.processes[0];
+            let record = match process.collection {
+                ProcessCollection::Amplitudes(_) => "amp.bin",
+                ProcessCollection::CrossSections(_) => "cs.bin",
+            };
+            process
+                .definition
+                .folder_name
+                .push_str(&format!("/default/{record}"));
+            let result = if selected {
+                state
+                    .compile_integrands(
+                        folder.path(),
+                        true,
+                        &GlobalSettings::default(),
+                        Some(0),
+                        None,
+                    )
+                    .map(|_| ())
+            } else {
+                state.compile(folder.path(), true, &GlobalSettings::default())
+            };
+            assert!(result.is_err());
+            assert!(!folder.path().join("state_metadata.pending").exists());
+            assert!(!folder.path().join("state_metadata.json").exists());
+            let loaded = State::load(folder.path().to_path_buf(), None, None).unwrap();
+            assert_eq!(loaded.process_list.processes.len(), 1);
+            assert_eq!(
+                loaded.process_list.processes[0].definition.folder_name,
+                "scalar_bubble"
+            );
+        }
+    }
+
+    #[test]
+    fn compilation_preserves_a_pending_save_until_explicit_save_recovers() {
+        let _guard = LOG_TEST_MUTEX.lock().unwrap();
+        let mut state = build_scalar_bubble_diagram_state();
+        let folder = tempdir().unwrap();
+        state.save(folder.path(), true, false).unwrap();
+        let metadata_path = folder.path().join("state_metadata.json");
+        let original_metadata = fs::read(&metadata_path).unwrap();
+        let pending_path = folder.path().join("state_metadata.pending");
+        fs::write(&pending_path, b"unfinished save").unwrap();
+        for selected in [false, true] {
+            let error = if selected {
+                state
+                    .compile_integrands(
+                        folder.path(),
+                        true,
+                        &GlobalSettings::default(),
+                        Some(0),
+                        None,
+                    )
+                    .unwrap_err()
+            } else {
+                state
+                    .compile(folder.path(), true, &GlobalSettings::default())
+                    .unwrap_err()
+            };
+            assert!(matches!(
+                error.downcast_ref::<MetadataError>(),
+                Some(MetadataError::IncompleteSave)
+            ));
+            assert_eq!(fs::read(&pending_path).unwrap(), b"unfinished save");
+            assert_eq!(fs::read(&metadata_path).unwrap(), original_metadata);
+            assert!(matches!(
+                StateReadGuard::acquire(folder.path()),
+                Err(MetadataError::IncompleteSave)
+            ));
+        }
+        state.save(folder.path(), true, false).unwrap();
+        assert!(!pending_path.exists());
+        StateMetadataReader::open(folder.path())
+            .unwrap()
+            .verify_integrity()
+            .unwrap();
+        State::load(folder.path().to_path_buf(), None, None).unwrap();
     }
 
     #[test]
@@ -7077,6 +7071,74 @@ helicities = [0, 0]
         assert_eq!(point.depends_on_model_values, check_esurface_at_generation);
         assert_graphs_share_session_model(&state);
         Ok(state)
+    }
+
+    #[test]
+    fn graph_selection_defers_saved_artifact_removal_until_explicit_save() -> Result<()> {
+        let _guard = LOG_TEST_MUTEX.lock().unwrap();
+        let mut state = generated_threshold_cross_section(false)?;
+        let folder = tempdir()?;
+        state.save(folder.path(), true, false)?;
+        let reader = StateMetadataReader::open(folder.path())?;
+        let lease = StateReadGuard::acquire(folder.path())?;
+        let process = &state.process_list.processes[0];
+        let artifact = generated_integrand_artifact_path(folder.path(), process, "default");
+        let summary = integrand_generation_summary_path(folder.path(), process, "default");
+        assert!(artifact.is_dir());
+        assert!(summary.is_file());
+        let graph_name = scalar_bubble_master_graph_name(&state, "default");
+        let selection = GraphGroupSelectionSpec::new().with_master_graph_names(vec![graph_name]);
+        let selected = state.select_integrand_graph_groups(
+            None,
+            None,
+            &selection,
+            &GraphGroupSelectionTarget::in_place(),
+            GraphGroupSelectionContext::new(&GenerationSettings::default(), folder.path(), false),
+        )?;
+        assert!(selected.discarded_generated_integrand);
+        assert!(!selected.removed_generated_artifacts);
+        assert!(!selected.removed_generation_summary);
+        assert!(artifact.is_dir());
+        assert!(summary.is_file());
+        reader.ensure_current()?;
+        reader.verify_integrity()?;
+        drop(lease);
+        state.save(folder.path(), true, false)?;
+        assert!(!artifact.exists());
+        assert!(!summary.exists());
+        assert!(matches!(
+            reader.ensure_current(),
+            Err(MetadataError::RevisionMismatch)
+        ));
+        StateMetadataReader::open(folder.path())?.verify_integrity()?;
+        Ok(())
+    }
+
+    #[test]
+    fn metadata_capture_scopes_generation_point_failures_to_each_integrand() -> Result<()> {
+        let _guard = LOG_TEST_MUTEX.lock().unwrap();
+        let mut state = threshold_cross_section_state(&["invalid", "valid"])?;
+        state.generate_integrands(
+            &cheap_generation_settings(true)?,
+            (&RuntimeSettings::default()).into(),
+        )?;
+        state
+            .generation_summaries
+            .remove(&IntegrandGenerationSummaryKey {
+                process_id: 0,
+                integrand_name: "default".into(),
+            });
+        let metadata = StateMetadata::capture(&mut state, CURRENT_STATE_MANIFEST_VERSION)?;
+        assert_eq!(
+            metadata.processes[0].integrands[0]
+                .preparation_requirements
+                .len(),
+            1
+        );
+        assert!(metadata.processes[1].integrands[0]
+            .preparation_requirements
+            .is_empty());
+        Ok(())
     }
 
     /// A generation which fails after installing some integrands must not

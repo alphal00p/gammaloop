@@ -28,7 +28,7 @@ use colored::Colorize;
 use gammalooprs::integrands::{HasIntegrand, Integrand};
 use gammalooprs::integrate::{
     build_integration_result, emit_integration_status_via_tracing, havana_integrate,
-    latest_observable_resume_state_path, print_integral_result, render_saved_integration_summary,
+    observable_resume_state_path, print_integral_result, render_saved_integration_summary,
     render_status_update_tabled, slot_workspace_path, workspace_manifest_path,
     workspace_state_path, ContributionSortMode, HavanaIntegrateRequest, IntegrationSlot,
     IntegrationState, IntegrationStatusKind, IntegrationStatusPhaseDisplay,
@@ -1504,8 +1504,11 @@ impl Integrate {
                 continue;
             }
 
-            let snapshot_path =
-                latest_observable_resume_state_path(workspace_path, &slot.slot_meta);
+            let snapshot_path = observable_resume_state_path(
+                workspace_path,
+                &slot.slot_meta,
+                integration_state.iter,
+            );
             let snapshot =
                 ObservableSnapshotBundle::from_json_file(&snapshot_path).map_err(|err| {
                     eyre!(
@@ -1626,8 +1629,13 @@ impl Integrate {
         slot_metas: impl IntoIterator<Item = SlotMeta>,
     ) -> Result<BTreeMap<String, ObservableSnapshotBundle>> {
         let mut observables = BTreeMap::new();
+        if !workspace_state_path(workspace_path).exists() {
+            return Ok(observables);
+        }
+        let (_, committed) = read_existing_workspace_state(workspace_path)?;
         for slot_meta in slot_metas {
-            let snapshot_path = latest_observable_resume_state_path(workspace_path, &slot_meta);
+            let snapshot_path =
+                observable_resume_state_path(workspace_path, &slot_meta, committed.iter);
             if !snapshot_path.exists() {
                 continue;
             }

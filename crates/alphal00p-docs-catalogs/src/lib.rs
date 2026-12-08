@@ -536,22 +536,22 @@ const GAMMALOOPRS: &[RustExampleSpec] = &[
     example!(
         "HistogramSnapshot::merge",
         "rust",
-        "let left = gammalooprs::observables::HistogramAccumulatorState::default().snapshot(); let right = gammalooprs::observables::HistogramAccumulatorState::default().snapshot(); let merged = left.merge(&right)?;"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let left = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?.snapshot(); let right = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?.snapshot(); let merged = left.merge(&right)?;"
     ),
     example!(
         "HistogramSnapshot::rebin",
         "rust",
-        "let mut accumulator = gammalooprs::observables::HistogramAccumulatorState::continuous(\"energy\".into(), \"weighted events\".into(), gammalooprs::observables::ObservablePhase::Real, gammalooprs::observables::ObservableValueTransform::Identity, 0.0, 4.0, false, false, 4); accumulator.configure_statistics(gammalooprs::observables::CovarianceMode::Full, None)?; let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState, CovarianceMode}; let mut accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig { title: \"energy\".into(), type_description: \"weighted events\".into(), x_max: 4.0, n_bins: 4, ..ContinuousHistogramConfig::default() })?; accumulator.configure_statistics(CovarianceMode::Full, None)?; let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
     ),
     example!(
         "HistogramAccumulatorState",
         "rust",
-        "let accumulator = gammalooprs::observables::HistogramAccumulatorState::default();"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?;"
     ),
     example!(
         "HistogramAccumulatorState::snapshot",
         "rust",
-        "let accumulator = gammalooprs::observables::HistogramAccumulatorState::default(); let snapshot = accumulator.snapshot();"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?; let snapshot = accumulator.snapshot();"
     ),
     example!(
         "set_interrupt_handler",

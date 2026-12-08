@@ -76,24 +76,18 @@ pub(super) fn sum(
 mod tests {
     use super::*;
     use gammalooprs::observables::{
-        CovarianceMode, HistogramAccumulatorState, ObservablePhase, ObservableValueTransform,
+        ContinuousHistogramConfig, CovarianceMode, HistogramAccumulatorState,
     };
     use serde_json::json;
 
     #[test]
     fn observable_python_presentation_keeps_counts_and_binwise_shape() {
         let snapshots = [vec![2.0, 4.0], vec![-3.0; 3]].map(|weights| {
-            let mut histogram = HistogramAccumulatorState::continuous(
-                "x".into(),
-                "AL".into(),
-                ObservablePhase::Real,
-                ObservableValueTransform::Identity,
-                0.0,
-                1.0,
-                false,
-                false,
-                1,
-            );
+            let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+                title: "x".into(),
+                ..ContinuousHistogramConfig::default()
+            })
+            .unwrap();
             histogram
                 .configure_statistics(CovarianceMode::Full, None)
                 .unwrap();

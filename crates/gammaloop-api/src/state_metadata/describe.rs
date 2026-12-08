@@ -2,9 +2,9 @@
 
 use super::storage;
 use super::{
-    CoordinateSpace, DescribeRequest, DomainBranch, GroupMetadata, IntegrandDescription,
-    IntegrandMetadata, MetadataError, ObservableMetadata, ProcessMetadata, SamplingDomain,
-    StateMetadataReader,
+    CoordinateSpace, DescribeRequest, DomainBranch, EvaluationGroupIndex, GroupMetadata,
+    IntegrandDescription, IntegrandMetadata, LocalGroupIndex, MetadataError, ObservableMetadata,
+    ProcessMetadata, SamplingAxis, SamplingDomain, StateMetadataReader,
 };
 use gammalooprs::graph::GroupId;
 use gammalooprs::integrands::process::sampling;
@@ -12,7 +12,7 @@ use gammalooprs::integrands::process::sampling::{
     SamplingCatalogueEntry, SamplingChannelCatalogue,
 };
 use gammalooprs::observables::{
-    HistogramProcessInfo, ObservableBundleDefinition, QuantitiesSettings,
+    EventProcessingSettings, HistogramProcessInfo, ObservableBundleDefinition, QuantitiesSettings,
 };
 use gammalooprs::processes::GraphGroupSelectionSpec;
 use gammalooprs::settings::global::RepresentationMode;
@@ -22,6 +22,7 @@ use gammalooprs::settings::runtime::{
 };
 use gammalooprs::utils;
 use gammalooprs::utils::serde_utils::ShowDefaultsGuard;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -61,9 +62,14 @@ impl StateMetadataReader {
             });
         }
         let mut settings = integrand.settings.clone();
+        if !settings.is_object() {
+            return Err(MetadataError::Configuration(
+                "saved runtime settings must be an object".into(),
+            ));
+        }
         request.apply_overrides(&mut settings)?;
         integrand.validate_effective_settings(&mut settings)?;
-        let sampling: SamplingSettings = serde_json::from_value(settings["sampling"].clone())?;
+        let sampling = SamplingSettings::deserialize(&settings["sampling"])?;
         let _defaults = ShowDefaultsGuard::new(true);
         settings["sampling"] = serde_json::to_value(&sampling)?;
         let parser = sampling.as_parser();
@@ -218,12 +224,21 @@ impl StateMetadataReader {
             "host_loading_verified": false,
             "runtime_preparation": ["activate selected backend", "validate effective model and frozen generation point", "warm evaluators and sampling maps"],
         });
+        let mut physical_context = integrand.physical_context.clone();
+        let context_fields = physical_context.as_object_mut().ok_or_else(|| {
+            MetadataError::Configuration("saved physical context must be an object".into())
+        })?;
+        for key in ["kinematics", "general", "subtraction"] {
+            if let Some(value) = settings.get(key) {
+                context_fields.insert(key.into(), value.clone());
+            }
+        }
         Ok(IntegrandDescription {
             saved_revision: self.metadata.revision.clone(),
             process_id: process.id,
             process_name: process.name.clone(),
             integrand_name: integrand.name.clone(),
-            kind: process.kind.clone(),
+            kind: process.kind,
             integrand_id: integrand.integrand_id.clone(),
             physics_id,
             domain_id,
@@ -235,7 +250,7 @@ impl StateMetadataReader {
             observables,
             output,
             requirements,
-            physical_context: integrand.physical_context.clone(),
+            physical_context,
             generation_constraint: integrand.generation_constraint.clone(),
         })
     }
@@ -347,17 +362,18 @@ impl DescribeRequest {
                 }
             }
         }
-        Self::merge(settings, &normalized);
+        Self::merge(settings, normalized);
         Ok(())
     }
 
-    fn merge(target: &mut Value, patch: &Value) {
-        if let (Some(target), Some(patch)) = (target.as_object_mut(), patch.as_object()) {
-            for (key, value) in patch {
-                Self::merge(target.entry(key).or_insert(Value::Null), value);
+    fn merge(target: &mut Value, patch: Value) {
+        match (target, patch) {
+            (Value::Object(target), Value::Object(patch)) => {
+                for (key, value) in patch {
+                    Self::merge(target.entry(key).or_insert(Value::Null), value);
+                }
             }
-        } else {
-            *target = patch.clone();
+            (target, patch) => *target = patch,
         }
     }
 }
@@ -376,11 +392,9 @@ impl IntegrandMetadata {
                 "stability.levels cannot be empty".into(),
             ));
         }
-        let representations: Vec<RepresentationMode> =
-            serde_json::from_value(serde_json::to_value(&self.representations)?)?;
         for level in &stability.levels {
             level
-                .resolved_representation(&representations)
+                .resolved_representation(&self.representations)
                 .map_err(|error| MetadataError::ConfigurationResolution(error.into()))?;
             if (level.ecm_relative_tolerance_for_re > 0.0
                 || level.ecm_relative_tolerance_for_im > 0.0)
@@ -401,8 +415,7 @@ impl IntegrandMetadata {
                 .unwrap_or_else(|| json!({})),
         )?;
         settings["integrator"] = serde_json::to_value(integrator)?;
-        let quantities: QuantitiesSettings =
-            serde_json::from_value(settings["quantities"].clone())?;
+        let quantities = QuantitiesSettings::deserialize(&settings["quantities"])?;
         let quantities = quantities
             .into_iter()
             .map(|(name, quantity)| quantity.try_normalized().map(|quantity| (name, quantity)))
@@ -423,7 +436,7 @@ impl IntegrandMetadata {
                     name,
                     self.groups.iter().map(|group| {
                         (
-                            GroupId(group.original_id),
+                            GroupId(group.original_id.0),
                             group.master_name.as_str(),
                             group.graph_names.as_slice(),
                         )
@@ -436,7 +449,7 @@ impl IntegrandMetadata {
         Ok(self
             .groups
             .iter()
-            .filter(|group| selected.contains(&group.original_id))
+            .filter(|group| selected.contains(&group.original_id.0))
             .collect())
     }
 
@@ -466,20 +479,17 @@ impl IntegrandMetadata {
             _ => (false, false, false, false),
         };
         if discrete {
-            axes.push("graph_group".into());
+            axes.push(SamplingAxis::GraphGroup);
         }
         if orientations {
-            axes.push("orientation".into());
+            axes.push(SamplingAxis::Orientation);
         }
         if channels {
-            axes.push("channel".into());
+            axes.push(SamplingAxis::Channel);
         }
         if orientations
             && (self.explicit_orientation_sum_only
-                || self
-                    .representations
-                    .iter()
-                    .any(|mode| mode.eq_ignore_ascii_case("ltd"))
+                || self.representations.contains(&RepresentationMode::Ltd)
                 || groups
                     .iter()
                     .any(|group| !group.orientation_sampling_supported))
@@ -525,8 +535,9 @@ impl IntegrandMetadata {
                     ),
                 };
                 Ok(DomainBranch {
-                    local_group: discrete.then_some(index),
-                    evaluation_group: discrete.then_some(evaluation_indices[index]),
+                    local_group: discrete.then_some(LocalGroupIndex(index)),
+                    evaluation_group: discrete
+                        .then_some(EvaluationGroupIndex(evaluation_indices[index])),
                     original_group: discrete.then_some(group.original_id),
                     continuous_dimensions: dimensions,
                     orientation_count: orientations.then_some(group.orientation_labels.len()),
@@ -534,25 +545,25 @@ impl IntegrandMetadata {
                 })
             })
             .collect::<Result<Vec<_>, MetadataError>>()?;
-        Ok(SamplingDomain {
-            coordinate_space: space,
+        SamplingDomain::new(
+            space,
             axes,
             branches,
-            continuous_bounds: match space {
+            match space {
                 CoordinateSpace::XSpace => {
                     "(0,1); finite exterior points return zero; nonfinite inputs error"
                 }
                 CoordinateSpace::MomentumSpace => "finite real numbers",
             }
             .into(),
-            component_order: match space {
+            match space {
                 CoordinateSpace::XSpace => "coordinates of the effective sampling parameterization",
                 CoordinateSpace::MomentumSpace => {
                     "loop-major [px, py, pz] in the parent loop-momentum basis"
                 }
             }
             .into(),
-        })
+        )
     }
 
     fn observable_definition(
@@ -564,10 +575,11 @@ impl IntegrandMetadata {
         let Some(saved) = &self.observables else {
             return Ok(None);
         };
-        let mut source = saved.definition.clone();
-        for key in ["quantities", "selectors", "observables"] {
-            source["settings"][key] = settings[key].clone();
-        }
+        let settings = EventProcessingSettings {
+            quantities: Deserialize::deserialize(&settings["quantities"])?,
+            selectors: Deserialize::deserialize(&settings["selectors"])?,
+            observables: Deserialize::deserialize(&settings["observables"])?,
+        };
         let mut context = HistogramProcessInfo::default();
         let mut graphs = Vec::new();
         for (local, (group, catalogue)) in groups.iter().zip(catalogues).enumerate() {
@@ -597,26 +609,24 @@ impl IntegrandMetadata {
             context.graph_names.push(name.clone());
             context.graph_to_group_id.push(local);
         }
-        source["process_info"] = serde_json::to_value(context)?;
-        let definition: ObservableBundleDefinition = serde_json::from_value(source)?;
-        Ok(Some(ObservableMetadata::from_definition(&definition)?))
+        let definition = saved
+            .definition
+            .rebuild(&settings, Some(&context))
+            .map_err(|error| MetadataError::ConfigurationResolution(Box::new(error)))?;
+        Ok(Some(ObservableMetadata::from_definition(&definition)))
     }
 }
 
 impl ObservableMetadata {
-    pub(super) fn from_definition(
-        definition: &ObservableBundleDefinition,
-    ) -> Result<Self, MetadataError> {
-        Ok(Self {
-            definition: serde_json::to_value(definition)?,
-            definition_id: serde_json::to_value(definition.id())?,
+    pub(super) fn from_definition(definition: &ObservableBundleDefinition) -> Self {
+        Self {
+            definition: definition.clone(),
+            definition_id: definition.id(),
             histograms: definition
                 .histograms()
-                .map(|(name, histogram)| {
-                    serde_json::to_value(histogram).map(|value| (name.to_string(), value))
-                })
-                .collect::<Result<_, _>>()?,
-        })
+                .map(|(name, histogram)| (name.to_string(), histogram.clone()))
+                .collect(),
+        }
     }
 }
 
@@ -626,26 +636,26 @@ impl SamplingDomain {
     /// # Errors
     /// Rejects wrong depth or out-of-range graph, orientation, and channel indices.
     pub fn dimension(&self, discrete: &[usize]) -> Result<usize, MetadataError> {
-        if discrete.len() != self.axes.len() {
+        if discrete.len() != self.axes().len() {
             return Err(MetadataError::Selection(format!(
                 "expected {} discrete indices, got {}",
-                self.axes.len(),
+                self.axes().len(),
                 discrete.len()
             )));
         }
         let branch = self
-            .branches
+            .branches()
             .get(discrete.first().copied().unwrap_or(0))
             .ok_or_else(|| MetadataError::Selection("graph-group index out of range".into()))?;
-        for (axis, index) in self.axes.iter().zip(discrete).skip(1) {
-            let count = match axis.as_str() {
-                "orientation" => branch.orientation_count,
-                "channel" => branch.channel_count,
-                _ => None,
+        for (axis, index) in self.axes().iter().zip(discrete).skip(1) {
+            let count = match axis {
+                SamplingAxis::Orientation => branch.orientation_count,
+                SamplingAxis::Channel => branch.channel_count,
+                SamplingAxis::GraphGroup => None,
             };
             if count.is_none_or(|count| *index >= count) {
                 return Err(MetadataError::Selection(format!(
-                    "{axis} index {index} out of range"
+                    "{axis:?} index {index} out of range"
                 )));
             }
         }

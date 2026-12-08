@@ -163,6 +163,17 @@ compilation invalidates metadata rather than publishing an in-memory configurati
 that has not been saved. Overwriting a state prunes obsolete managed process and
 integrand records so catalogue and subsequent loading agree. Read-only checks stay
 at command boundaries and metadata reads never create locks or repair files.
+Write preflight rejects symlink roots and managed descendants before any payload mutation
+or pruning; canonicalized parent aliases remain usable. Unix readers additionally lock the
+directory, so copied read-only states do not require the optional legacy lockfile. Other
+platforms require a retained lockfile and report a lease error when it is absent.
+Graph selection and copy replacement defer artifact deletion until explicit save. A failed
+artifact compilation invalidates the sidecar and clears its pending marker so the saved
+payload remains loadable. Manifests are published atomically, as are metadata sidecars.
+Schema 2 hashes the exact serialized metadata document before typed reconstruction, avoiding
+dependence on the process-wide show-defaults policy. Generation constraints are checked for
+each described integrand independently. Typed axes and distinct group-index types enforce
+domain layout; effective physical context reflects supported runtime overrides.
 
 Descriptions distinguish sampler-local, named-filtered evaluation and saved group
 indices. Frozen generation-point data is a validity constraint. Unsupported
@@ -1479,7 +1490,10 @@ The differential pipeline is split into three layers:
 
 The runtime-only cache is intentionally not serialized in binary state
 dumps. It is wrapped in a no-op `Encode` / default-empty `Decode`
-container and is always rebuilt from settings at warm-up time.
+container. Warm-up rebuilds the compiled definition, but retains the existing runtime and
+accumulated statistics when that definition is unchanged. Definition queries and detached
+delta evaluation therefore preserve live moments, including for empty requests. Scoped
+event-export overrides do not invalidate observable statistics and restore the original flag.
 
 The same pattern is now also used for evaluator execution backends:
 
@@ -1825,6 +1839,10 @@ Writer-based encoding reuses caller-owned buffers. Complete borrowed snapshot vi
 pending state, while selected views are explicitly display-only. The statistics-only checkpoint
 references a shared definition and restores without recompiling its worker program. Full borrowed
 JSON matches owned snapshot output; flattened settings are not a binary recovery format.
+Worker commits and combined committed/pending views are fallible; rejected merges retain both
+populations. Conditional sparse covariance may require rebuilding from original or finer-grained
+contributions after inverse-mean cancellation. Local feasibility validation does not certify the
+entire covariance matrix's positive semidefiniteness or finite-sample rank.
 
 `IndependentEstimateLayout` fixes requested statistical coverage before campaign ingestion.
 `IndependentEstimateAccumulator` adds normalized child means and estimate covariances, scaling
@@ -1888,6 +1906,7 @@ Histogram accumulation is based on:
   - `sum_weights`
   - `sum_weights_squared`
   - `mitigated_fill_count`
+  - centered means and second/co-moments, including lazy implicit-zero counts
 - `HistogramAccumulatorState` / `ObservableAccumulatorBundle` for
   mergeable runtime state
 - `ObservableSnapshotBundle` for JSON / HwU output and API responses
@@ -1896,6 +1915,9 @@ Each Monte Carlo sample contributes exactly one statistical sample to a
 histogram. Contributions from all retained event groups are summed first
 per bin, and untouched bins are handled implicitly through the
 histogram-level `sample_count` rather than explicit zero fills.
+Centered moments are authoritative for uncertainty queries, parallel merging and checked
+removal; raw sums are retained for reporting and validated for consistency. Integral
+statistics retain their own first moments to preserve their original signed summation order.
 
 The port preserves `misbinning_max_normalized_distance` without algorithmic changes:
 within each group it greedily pairs nearest opposite-sign nonzero fills in adjacent
@@ -2106,22 +2128,28 @@ mode. Authoritative completed-iteration state lives in
 snapshots live under `state/observables/<process>@<integrand>/`.
 User-facing `integration_result.json` and observable files are derived
 snapshots, not the resume authority.
-Workspace manifest version 5 includes covariance/estimator metadata in binary diagnostic
-histogram checkpoints. Its binary enum encoding does not require self-describing Serde input;
-the JSON metadata and sparse-worker transport remain unchanged. The manifest retains the
+Workspace manifest version 5 includes centered covariance/estimator metadata in binary
+diagnostic histogram checkpoints and iteration-addressed observable checkpoints. It rejects
+both incompatible version-4 layouts (main's selected-group fingerprints and this branch's
+earlier raw covariance histograms). Binary enum encoding does not require self-describing
+Serde input. Standalone observable transport separately uses protocol version 2. The manifest retains the
 resolved Gaussian-reference request and version-3 convention for physical absolute
 contributions at distinct channel points. Earlier workspaces require a fresh run with
 `--restart`; resume verifies the version and reference request before restoring settings
 or completed-iteration state. This is separate from the saved-generation-state format.
 
-Observable publication keeps that format and the existing authority ordering: write per-slot
-resume statistics, commit `integration_state.bin`, then refresh derived outputs. JSON is streamed
+Observable publication writes per-slot `checkpoint_NNNN.json` resume statistics before
+atomically publishing `integration_state.bin`, whose iteration selects the committed files.
+A failure between slot writes leaves the previous committed iteration intact. Only after
+that commit does publication refresh `latest.json`, prune obsolete internal checkpoints when
+archives are disabled, and refresh derived outputs. JSON is streamed
 from the borrowed receiver once per slot and copied atomically to the requested archive and
 user-facing JSON paths. HwU is rendered once per slot and copied for its archive. Archive files
 are independent files, not links to mutable latest output. Failed writes leave existing targets
 in place and remove their incomplete temporary file. Numerical-stability output likewise reuses
-its encoded latest files for archives. Resume tests still read the same full-definition JSON
-checkpoints; statistics-only checkpoint formats are not adopted here.
+its encoded latest files for archives. Resume reads the committed iteration's full-definition
+JSON checkpoints, never the mutable convenience latest files; statistics-only checkpoint
+formats are not adopted here.
 
 Workspace version 5 retains main's version-4 fingerprinting of the exact selected integrand collection after warm-up and
 before observable checkpoints are restored. Preparation restores saved non-model settings on

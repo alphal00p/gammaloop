@@ -2,12 +2,15 @@ use bincode::config;
 use bincode::serde as bincode_serde;
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::{
-    CovarianceMode, Event, EventMetadata, EventProcessingSettings, ObservableBatchDelta,
-    ObservableBundleDefinition, ObservableSample,
+    CenteredMoment, CovarianceMode, Event, EventMetadata, EventProcessingSettings,
+    ObservableBatchDelta, ObservableBundleDefinition, ObservableSample,
 };
 use serde_json::json;
 use spenso::algebra::complex::Complex;
 use std::time::Instant;
+use support::{RawSecondMoments, assert_statistics_close};
+
+pub mod support;
 
 fn definition(
     bins: usize,
@@ -25,14 +28,15 @@ fn definition(
 }
 
 fn event(value: f64, weight: f64) -> Event<f64> {
-    Event {
-        incoming: vec![],
-        incoming_pdgs: vec![],
-        outgoing: vec![FourMomentum::from_args(4.0, value, 0.0, 0.0)],
-        outgoing_pdgs: vec![1],
-        weight: Complex::new(weight, 0.0),
-        metadata: EventMetadata::default(),
-    }
+    Event::new(
+        vec![],
+        vec![FourMomentum::from_args(4.0, value, 0.0, 0.0)],
+        vec![],
+        vec![1],
+        Complex::new(weight, 0.0),
+        EventMetadata::default(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -53,7 +57,10 @@ fn same_draw_combination_preserves_cancellations_cross_products_and_groups() {
             let left = worker.prepare_sample(&left_groups, &2.0).unwrap();
             let right = worker.prepare_sample(&right_groups, &2.0).unwrap();
             let combined = definition.combine_same_draw([&left, &right]).unwrap();
-            let all_groups = left_groups.into_iter().chain(right_groups).collect();
+            let all_groups = left_groups
+                .into_iter()
+                .chain(right_groups)
+                .collect::<Vec<_>>();
             let complete = worker.prepare_sample(&all_groups, &2.0).unwrap();
             assert_eq!(combined, complete);
             worker.accumulate_contribution(&combined).unwrap();
@@ -74,10 +81,10 @@ fn same_draw_combination_never_squares_partial_weights() {
     let definition = definition(4, CovarianceMode::Full, false, false);
     let mut worker = definition.worker();
     let left = worker
-        .prepare_sample(&vec![vec![event(0.5, 1.0e200)]], &1.0)
+        .prepare_sample(&[vec![event(0.5, 1.0e200)]], &1.0)
         .unwrap();
     let right = worker
-        .prepare_sample(&vec![vec![event(0.5, -1.0e200)]], &1.0)
+        .prepare_sample(&[vec![event(0.5, -1.0e200)]], &1.0)
         .unwrap();
     assert!(worker.accumulate_contribution(&left).is_err());
     let combined = definition.combine_same_draw([&left, &right]).unwrap();
@@ -98,7 +105,7 @@ fn binary_payloads_are_versioned_typed_and_exactly_framed() {
     let definition = definition(4, CovarianceMode::Full, false, false);
     let mut worker = definition.worker();
     let sample = worker
-        .prepare_sample(&vec![vec![event(0.5, 2.0)]], &1.0)
+        .prepare_sample(&[vec![event(0.5, 2.0)]], &1.0)
         .unwrap();
     worker.accumulate_contribution(&sample).unwrap();
     let delta = worker.take_delta();
@@ -115,10 +122,10 @@ fn binary_payloads_are_versioned_typed_and_exactly_framed() {
     trailing.push(0);
     assert!(ObservableBatchDelta::from_bytes(&trailing).is_err());
     let mut wrong_version = bytes.clone();
-    wrong_version[7] = 2;
+    wrong_version[7] = 1;
     assert!(ObservableBatchDelta::from_bytes(&wrong_version).is_err());
     wrong_version = bytes;
-    wrong_version[8] = 2;
+    wrong_version[8] = 1;
     assert!(ObservableBatchDelta::from_bytes(&wrong_version).is_err());
 }
 
@@ -162,8 +169,18 @@ fn sample_batch_tree_and_serial_accumulation_share_all_statistics() {
             left.merge_delta(&decoded).unwrap();
             let mut receiver = definition.accumulator();
             receiver.merge_delta(&left.take_delta()).unwrap();
-            assert_eq!(receiver.snapshot_bundle(), serial.snapshot_bundle());
-            assert_eq!(receiver.snapshot_bundle(), direct.snapshot_bundle());
+            assert_statistics_close(
+                &receiver.snapshot_bundle(),
+                &serial.snapshot_bundle().unwrap(),
+                None,
+                RawSecondMoments::Exact,
+            );
+            assert_statistics_close(
+                &receiver.snapshot_bundle(),
+                &direct.snapshot_bundle(),
+                None,
+                RawSecondMoments::Exact,
+            );
             assert_eq!(left.take_delta().sample_count(), 0);
             assert_eq!(right.take_delta().sample_count(), 0);
         }
@@ -176,7 +193,7 @@ fn million_bin_full_covariance_worker_does_not_allocate_a_matrix() {
     let definition = definition(1_000_000, CovarianceMode::Full, true, false);
     let mut worker = definition.worker();
     worker
-        .accumulate_sample(&vec![vec![event(50.5, 2.0)]], &1.0)
+        .accumulate_sample(&[vec![event(50.5, 2.0)]], &1.0)
         .unwrap();
     worker.accumulate_sample(&Vec::new(), &1.0).unwrap();
     let delta = worker.take_delta();
@@ -197,10 +214,10 @@ fn omitted_cross_products_are_not_zero_centered_covariance() {
     let definition = definition(4, CovarianceMode::Full, false, false);
     let mut worker = definition.worker();
     worker
-        .accumulate_sample(&vec![vec![event(0.5, 1.0)]], &1.0)
+        .accumulate_sample(&[vec![event(0.5, 1.0)]], &1.0)
         .unwrap();
     worker
-        .accumulate_sample(&vec![vec![event(1.5, 1.0)]], &1.0)
+        .accumulate_sample(&[vec![event(1.5, 1.0)]], &1.0)
         .unwrap();
     let delta = worker.take_delta();
     assert!(delta.histograms()[0].cross_moments.is_empty());
@@ -237,7 +254,7 @@ fn malformed_batch_rejection_is_atomic() {
     let definition = definition(8, CovarianceMode::Full, false, false);
     let mut worker = definition.worker();
     worker
-        .accumulate_sample(&vec![vec![event(0.5, 1.0), event(1.5, 2.0)]], &1.0)
+        .accumulate_sample(&[vec![event(0.5, 1.0), event(1.5, 2.0)]], &1.0)
         .unwrap();
     let delta = worker.take_delta();
     let mut receiver = definition.accumulator();
@@ -264,17 +281,23 @@ fn checkpoints_are_not_resent_and_workers_remain_independent() {
     let definition = definition(8, CovarianceMode::Full, false, false);
     let mut runtime = definition.worker();
     runtime
-        .accumulate_sample(&vec![vec![event(0.5, 1.0)]], &1.0)
+        .accumulate_sample(&[vec![event(0.5, 1.0)]], &1.0)
         .unwrap();
-    runtime.update_results(0);
+    runtime.update_results(0).unwrap();
     let mut cloned = runtime.clone();
     cloned
-        .accumulate_sample(&vec![vec![event(1.5, 2.0)]], &1.0)
+        .accumulate_sample(&[vec![event(1.5, 2.0)]], &1.0)
         .unwrap();
     runtime.merge_delta(&cloned.take_delta()).unwrap();
-    assert_eq!(runtime.snapshot_bundle().histograms["x"].sample_count, 2);
-    assert_eq!(cloned.snapshot_bundle().histograms["x"].sample_count, 1);
-    let checkpoint = runtime.snapshot_bundle();
+    assert_eq!(
+        runtime.snapshot_bundle().unwrap().histograms["x"].sample_count,
+        2
+    );
+    assert_eq!(
+        cloned.snapshot_bundle().unwrap().histograms["x"].sample_count,
+        1
+    );
+    let checkpoint = runtime.snapshot_bundle().unwrap();
     let mut resumed = definition.worker();
     resumed.restore_snapshot_bundle(&checkpoint).unwrap();
     assert_eq!(resumed.take_delta().sample_count(), 0);
@@ -295,11 +318,11 @@ fn moment_overflow_rejects_updates_without_losing_previous_samples() {
     assert!(receiver.merge_delta(&delta).is_err());
     assert_eq!(receiver.snapshot_bundle(), before);
     worker.merge_delta(&delta).unwrap();
-    worker.update_results(0);
-    let checkpoint = worker.snapshot_bundle();
+    worker.update_results(0).unwrap();
+    let checkpoint = worker.snapshot_bundle().unwrap();
     assert!(worker.accumulate_sample(&groups, &1.0).is_err());
     assert_eq!(worker.pending_sample_count(), 0);
-    assert_eq!(worker.snapshot_bundle(), checkpoint);
+    assert_eq!(worker.snapshot_bundle().unwrap(), checkpoint);
 }
 
 #[test]
@@ -344,7 +367,17 @@ fn occupied_workers_match_receivers_across_promotion_drain_and_clone() {
                 let sample = worker.prepare_sample(&groups, &1.0).unwrap();
                 worker.accumulate_contribution(&sample).unwrap();
                 receiver.accumulate_sample(&sample).unwrap();
-                assert_eq!(worker.snapshot_bundle(), receiver.snapshot_bundle());
+                let pending = worker.clone().take_delta();
+                assert!(
+                    pending.validate(&definition).is_ok(),
+                    "invalid pending delta: bins={bins}, mode={mode:?}, attempt={attempt}: {pending:#?}"
+                );
+                assert_statistics_close(
+                    &worker.snapshot_bundle().unwrap(),
+                    &receiver.snapshot_bundle(),
+                    None,
+                    RawSecondMoments::Exact,
+                );
             }
             let before = worker.clone().take_delta();
             let mut reduced = definition.worker();
@@ -374,9 +407,35 @@ fn dense_pending_moments_reject_overflow_atomically() {
         for mutation in 0..3 {
             let mut value = serde_json::to_value(&delta).unwrap();
             match mutation {
-                0 => value["histograms"][0]["bins"][0]["entry_count"] = json!(usize::MAX),
-                1 => value["histograms"][0]["in_range_sum_squared"] = json!(1e308),
-                _ => value["sample_count"] = json!(usize::MAX),
+                0 => {
+                    for bin in value["histograms"][0]["bins"].as_array_mut().unwrap() {
+                        bin["entry_count"] = json!(usize::MAX / 10);
+                    }
+                    value["histograms"][0]["statistics"]["in_range_entry_count"] =
+                        json!(8 * (usize::MAX / 10));
+                }
+                1 => {
+                    let mut weighted = definition.worker();
+                    weighted.accumulate_sample(&groups, &1e153).unwrap();
+                    value = serde_json::to_value(weighted.take_delta()).unwrap();
+                }
+                _ => {
+                    value["sample_count"] = json!(usize::MAX);
+                    for family in ["bins", "dyadic_moments"] {
+                        for entry in value["histograms"][0][family].as_array_mut().unwrap() {
+                            let centered: CenteredMoment =
+                                serde_json::from_value(entry["centered"].clone()).unwrap();
+                            entry["centered"] =
+                                serde_json::to_value(centered.padded(usize::MAX).unwrap()).unwrap();
+                        }
+                    }
+                    for field in ["in_range_centered", "including_flows_centered"] {
+                        let centered: CenteredMoment =
+                            serde_json::from_value(value["histograms"][0][field].clone()).unwrap();
+                        value["histograms"][0][field] =
+                            serde_json::to_value(centered.padded(usize::MAX).unwrap()).unwrap();
+                    }
+                }
             }
             let incoming: ObservableBatchDelta = serde_json::from_value(value).unwrap();
             incoming.validate(&definition).unwrap();
@@ -393,7 +452,7 @@ fn prepared_merge_only_changes_the_receiver_on_commit() {
     let definition = definition(8, CovarianceMode::Full, false, false);
     let mut worker = definition.worker();
     worker
-        .accumulate_sample(&vec![vec![event(0.5, 2.0)]], &1.0)
+        .accumulate_sample(&[vec![event(0.5, 2.0)]], &1.0)
         .unwrap();
     worker.accumulate_sample(&Vec::new(), &1.0).unwrap();
     let delta = worker.take_delta();
@@ -424,7 +483,7 @@ fn sparse_histogram_indices_can_skip_untouched_definitions() {
     let definition = ObservableBundleDefinition::new(&settings).unwrap();
     let mut worker = definition.worker();
     let sample = worker
-        .prepare_sample(&vec![vec![event(0.5, 2.0)]], &1.0)
+        .prepare_sample(&[vec![event(0.5, 2.0)]], &1.0)
         .unwrap();
     let mut receiver = definition.accumulator();
     for indices in [vec![1], vec![0, 2], vec![]] {
@@ -441,7 +500,12 @@ fn sparse_histogram_indices_can_skip_untouched_definitions() {
     delta.validate(&definition).unwrap();
     let mut reduced = definition.worker();
     reduced.merge_delta(&delta).unwrap();
-    assert_eq!(reduced.snapshot_bundle(), receiver.snapshot_bundle());
+    assert_statistics_close(
+        &reduced.snapshot_bundle().unwrap(),
+        &receiver.snapshot_bundle(),
+        None,
+        RawSecondMoments::Exact,
+    );
     for histogram in receiver.snapshot_bundle().histograms.values() {
         assert_eq!(histogram.sample_count, 3);
         assert_eq!(histogram.bins[2].sum_weights, 2.0);
@@ -454,7 +518,7 @@ fn filled_marginals_do_not_populate_unobserved_cross_moments() {
     let mut worker = definition.worker();
     for index in 0..4096 {
         worker
-            .accumulate_sample(&vec![vec![event(index as f64 + 0.5, 1.0)]], &1.0)
+            .accumulate_sample(&[vec![event(index as f64 + 0.5, 1.0)]], &1.0)
             .unwrap();
     }
     assert_eq!(worker.pending_moment_count(), 4096);

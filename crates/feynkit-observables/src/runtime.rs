@@ -5,10 +5,9 @@ use crate::events::{PreparedEvent, PreparedEventGroupList};
 use crate::processing::HistogramScratch;
 use crate::sparse::DeltaBuilder;
 use crate::{
-    Event, EventGroupList, EventProcessingSettings, HistogramProcessInfo,
-    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
-    ObservableBundleDefinition, ObservableError, ObservableSample, ObservableScalar,
-    ObservableSnapshotBundle, ObservableStorageUsage, Result,
+    Event, EventGroup, EventProcessingSettings, HistogramProcessInfo, ObservableAccumulationError,
+    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBundleDefinition, ObservableError,
+    ObservableSample, ObservableScalar, ObservableSnapshotBundle, ObservableStorageUsage, Result,
 };
 use std::borrow::Cow;
 use std::result::Result as StdResult;
@@ -17,6 +16,32 @@ use std::sync::Arc;
 /// Evaluate complete samples into sparse contributions or batch deltas. Workers
 /// share only immutable definitions and committed checkpoints; new statistics and
 /// scratch buffers are local. See [`ObservableBundleDefinition`] for usage.
+///
+/// ```
+/// use feynkit_kinematics::FourMomentum;
+/// use feynkit_observables::{Event, EventMetadata, EventProcessingRuntime, EventProcessingSettings};
+/// use spenso::algebra::complex::Complex;
+/// let settings: EventProcessingSettings = serde_json::from_str(r#"{
+///   "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+///   "selectors": {"positive": {"quantity": "x", "selector": "value_range", "min": 0.0}},
+///   "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 2.0, "n_bins": 2}}
+/// }"#)?;
+/// let mut worker = EventProcessingRuntime::from_settings(&settings)?;
+/// let event = Event::new(vec![], vec![FourMomentum::from_args(1.0, 1.0, 0.0, 0.0)],
+///     vec![], vec![1], Complex::new(1.0, 0.0), EventMetadata::default())?;
+/// assert!(worker.has_selectors());
+/// assert!(worker.process_event(&event));
+/// worker.accumulate_sample(&[vec![event]], &1.0)?;
+/// let mut receiver = worker.cleared_observable_clone();
+/// receiver.merge_samples(&mut worker)?;
+/// assert_eq!(worker.pending_sample_count(), 0);
+/// let checkpoint = receiver.snapshot_bundle()?;
+/// worker.restore_snapshot_bundle(&checkpoint)?;
+/// receiver.update_results(0)?;
+/// worker.merge_snapshot(&receiver.snapshot_bundle()?)?;
+/// assert_eq!(worker.snapshot_bundle()?.histograms["x"].sample_count, 2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, Default)]
 pub struct EventProcessingRuntime {
     definition: ObservableBundleDefinition,
@@ -36,10 +61,19 @@ impl EventProcessingRuntime {
         }
     }
 
+    /// Compile independent worker state from settings. See the type-level example.
+    ///
+    /// # Errors
+    /// Rejects inconsistent settings and quantities requiring missing producer context.
     pub fn from_settings(settings: &EventProcessingSettings) -> Result<Self> {
         Ok(ObservableBundleDefinition::new(settings)?.worker())
     }
 
+    /// Compile with constituent PDG defaults and producer catalogues.
+    /// See [`ObservableBundleDefinition::with_context`].
+    ///
+    /// # Errors
+    /// Rejects inconsistent settings or unresolved categorical domains.
     pub fn from_settings_with_context(
         settings: &EventProcessingSettings,
         default_clustered_pdgs: Option<&[isize]>,
@@ -59,14 +93,17 @@ impl EventProcessingRuntime {
         &self.definition
     }
 
+    /// Whether global event selectors are configured. See the type-level example.
     pub fn has_selectors(&self) -> bool {
         !self.definition.compiled.selectors.is_empty()
     }
+    /// Whether any histograms are configured, without materializing statistics.
+    /// See [`EventProcessingSettings`].
     pub fn has_observables(&self) -> bool {
         !self.definition.compiled.histograms.is_empty()
     }
 
-    /// Apply global selectors before retaining an event. See [`Self::prepare_sample`].
+    /// Apply global selectors before retaining an event. See the type-level example.
     pub fn process_event<Scalar: ObservableScalar>(&mut self, event: &Event<Scalar>) -> bool {
         let compiled = &self.definition.compiled;
         let mut prepared = PreparedEvent::new(event, compiled.clustering.len());
@@ -88,7 +125,7 @@ impl EventProcessingRuntime {
     /// Rejects nonfinite coefficients and invalid numerical contributions.
     pub fn prepare_sample<Scalar: ObservableScalar>(
         &mut self,
-        event_groups: &EventGroupList<Scalar>,
+        event_groups: &[EventGroup<Scalar>],
         coefficient: &Scalar,
     ) -> StdResult<ObservableSample, ObservableAccumulationError> {
         if !coefficient.is_finite() {
@@ -157,7 +194,7 @@ impl EventProcessingRuntime {
     /// Propagates invalid coefficients, contributions and statistical overflow.
     pub fn accumulate_sample<Scalar: ObservableScalar>(
         &mut self,
-        event_groups: &EventGroupList<Scalar>,
+        event_groups: &[EventGroup<Scalar>],
         coefficient: &Scalar,
     ) -> StdResult<(), ObservableAccumulationError> {
         let sample = self.prepare_sample(event_groups, coefficient)?;
@@ -216,6 +253,11 @@ impl EventProcessingRuntime {
             .merge(delta, &self.definition, self.committed.as_deref())
     }
 
+    /// Transfer another worker's pending draws, excluding its committed history.
+    /// See the type-level example, or [`Self::take_delta`] for explicit transport.
+    ///
+    /// # Errors
+    /// Rejects incompatible definitions or invalid statistics, restoring the source on failure.
     pub fn merge_samples(&mut self, other: &mut Self) -> Result<()> {
         if self.definition != other.definition {
             return Err(ObservableError::IncompatibleDefinition);
@@ -228,18 +270,29 @@ impl EventProcessingRuntime {
         Ok(())
     }
 
-    pub fn update_results(&mut self, _iteration: usize) {
-        let delta = self.take_delta();
-        let committed = self
-            .committed
-            .get_or_insert_with(|| Arc::new(self.definition.accumulator()));
-        let accumulator = Arc::make_mut(committed);
-        accumulator
-            .merge_delta(&delta)
-            .expect("internally generated statistics match their immutable definition");
-        accumulator.update_results();
+    /// Commit pending draws to the worker's retained checkpoint. See the type-level example.
+    ///
+    /// # Errors
+    /// Rejects counter overflow or invalid merged moments, retaining both pending
+    /// draws and committed statistics unchanged.
+    pub fn update_results(&mut self, _iteration: usize) -> Result<()> {
+        let delta = self.pending.snapshot(self.definition.id());
+        if let Some(committed) = &mut self.committed {
+            let accumulator = Arc::make_mut(committed);
+            accumulator.merge_delta(&delta)?;
+            accumulator.update_results();
+        } else {
+            let mut accumulator = self.definition.accumulator();
+            accumulator.merge_delta(&delta)?;
+            accumulator.update_results();
+            self.committed = Some(Arc::new(accumulator));
+        }
+        self.pending = DeltaBuilder::default();
+        Ok(())
     }
 
+    /// Create an independent empty worker sharing this definition. See the type-level example.
+    #[must_use]
     pub fn cleared_observable_clone(&self) -> Self {
         self.definition.worker()
     }
@@ -252,33 +305,44 @@ impl EventProcessingRuntime {
     /// ```
     /// use feynkit_observables::ObservableBundleDefinition;
     /// let mut worker = ObservableBundleDefinition::default().worker();
-    /// worker.update_results(0);
-    /// let receiver = worker.accumulator_view();
+    /// worker.update_results(0)?;
+    /// let receiver = worker.accumulator_view()?;
     /// assert_eq!(serde_json::to_value(receiver.snapshot_view())?,
-    ///     serde_json::to_value(worker.snapshot_bundle())?);
+    ///     serde_json::to_value(worker.snapshot_bundle()?)?);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn accumulator_view(&self) -> Cow<'_, ObservableAccumulatorBundle> {
+    ///
+    /// # Errors
+    /// Reports counter overflow or invalid combined moments without changing the worker.
+    pub fn accumulator_view(&self) -> Result<Cow<'_, ObservableAccumulatorBundle>> {
         if self.pending.sample_count == 0
             && let Some(committed) = self.committed.as_deref()
         {
-            return Cow::Borrowed(committed);
+            return Ok(Cow::Borrowed(committed));
         }
         let mut accumulator = self
             .committed
             .as_deref()
             .cloned()
             .unwrap_or_else(|| self.definition.accumulator());
-        accumulator
-            .merge_delta(&self.pending.snapshot(self.definition.id()))
-            .expect("internally generated statistics match their immutable definition");
-        Cow::Owned(accumulator)
+        accumulator.merge_delta(&self.pending.snapshot(self.definition.id()))?;
+        Ok(Cow::Owned(accumulator))
     }
 
-    pub fn snapshot_bundle(&self) -> ObservableSnapshotBundle {
-        self.accumulator_view().snapshot_bundle()
+    /// Materialize all committed and pending moments without changing either.
+    /// See [`Self::accumulator_view`] for borrowed publication.
+    ///
+    /// # Errors
+    /// Reports counter overflow or invalid combined moments without changing the worker.
+    pub fn snapshot_bundle(&self) -> Result<ObservableSnapshotBundle> {
+        Ok(self.accumulator_view()?.snapshot_bundle())
     }
 
+    /// Replace retained and pending statistics with a validated full checkpoint.
+    /// See the type-level example for checkpoint creation and restoration.
+    ///
+    /// # Errors
+    /// Rejects incompatible definitions or malformed statistics without changing the worker.
     pub fn restore_snapshot_bundle(&mut self, bundle: &ObservableSnapshotBundle) -> Result<()> {
         if bundle.definition.as_ref() != Some(&self.definition) {
             return Err(ObservableError::IncompatibleDefinition);
@@ -289,6 +353,11 @@ impl EventProcessingRuntime {
         Ok(())
     }
 
+    /// Add independent snapshot draws to retained and pending statistics.
+    /// See the type-level example for snapshot reduction.
+    ///
+    /// # Errors
+    /// Rejects incompatible or invalid snapshots without changing the worker.
     pub fn merge_snapshot(
         &mut self,
         other: &ObservableSnapshotBundle,
@@ -303,5 +372,47 @@ impl EventProcessingRuntime {
         self.committed = Some(Arc::new(combined));
         self.pending = DeltaBuilder::default();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejected_commit_preserves_pending_draws_and_committed_statistics() {
+        let settings: EventProcessingSettings = serde_json::from_str(
+            r#"{
+            "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+            "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 1.0, "n_bins": 1}}
+        }"#,
+        )
+        .unwrap();
+        let mut worker = EventProcessingRuntime::from_settings(&settings).unwrap();
+        worker.accumulate_sample::<f64>(&[], &1.0).unwrap();
+        worker.update_results(0).unwrap();
+        let before_committed = worker.committed.as_ref().unwrap().snapshot_bundle();
+        worker.pending.sample_count = usize::MAX;
+        let before_pending = worker.pending.snapshot(worker.definition.id());
+        assert!(matches!(
+            worker.accumulator_view(),
+            Err(ObservableError::InvalidContribution(message)) if message == "sample count overflow"
+        ));
+        assert!(matches!(
+            worker.snapshot_bundle(),
+            Err(ObservableError::InvalidContribution(message)) if message == "sample count overflow"
+        ));
+        assert!(matches!(
+            worker.update_results(1),
+            Err(ObservableError::InvalidContribution(message)) if message == "sample count overflow"
+        ));
+        assert_eq!(
+            worker.pending.snapshot(worker.definition.id()),
+            before_pending
+        );
+        assert_eq!(
+            worker.committed.as_ref().unwrap().snapshot_bundle(),
+            before_committed
+        );
     }
 }

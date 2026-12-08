@@ -494,7 +494,9 @@ impl ProcessIntegrandImpl for CrossSectionIntegrand {
     }
 
     fn warm_up(&mut self, model: &Model) -> Result<()> {
-        self.invalidate_runtime_caches();
+        for term in &mut self.data.graph_terms {
+            term.multi_channeling_setup.invalidate_sampling();
+        }
         if self.data.symmetrize_left_right_states {
             warn!(
                 "This integrand was generated with symmetrize_left_right_states=true, which assumes CP symmetry. Complex couplings or model updates can invalidate that assumption; verifying it at the current parameter point is the user's responsibility"
@@ -533,13 +535,18 @@ impl ProcessIntegrandImpl for CrossSectionIntegrand {
             &self.data.graph_terms,
             &self.data.graph_group_structure,
         )?;
-        self.event_processing_runtime.set(
-            EventProcessingRuntime::from_settings_with_model_and_process_info(
-                &self.settings,
-                model,
-                &histogram_process_info_for_integrand(self)?,
-            )?,
-        );
+        let runtime = EventProcessingRuntime::from_settings_with_model_and_process_info(
+            &self.settings,
+            model,
+            &histogram_process_info_for_integrand(self)?,
+        )?;
+        if !self
+            .event_processing_runtime
+            .as_ref()
+            .is_some_and(|existing| existing.definition() == runtime.definition())
+        {
+            self.event_processing_runtime.set(runtime);
+        }
         self.warm_up_sampling()
     }
 
@@ -2800,7 +2807,7 @@ impl GraphTerm for CrossSectionGraphTerm {
             if let Some(runtime) = context.event_processing_runtime.as_deref_mut()
                 && runtime.has_selectors()
             {
-                let mut event = self.generate_event_for_cut(
+                let event = self.generate_event_for_cut(
                     CutEventGenerationContext {
                         model: context.model,
                         channel_id: context.sampling_channel,
@@ -2810,7 +2817,7 @@ impl GraphTerm for CrossSectionGraphTerm {
                     cut_id,
                     &self.cuts[cut_id],
                 )?;
-                if !runtime.process_event_for_selectors(&mut event) {
+                if !runtime.process_event(&event)? {
                     continue;
                 }
             }

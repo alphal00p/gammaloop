@@ -2,7 +2,8 @@
 
 use super::{
     GenerationConstraint, GroupMetadata, IntegrandMetadata, ModelReference, ObservableMetadata,
-    OutputCapabilities, ProcessMetadata, StateMetadata, METADATA_SCHEMA_VERSION,
+    OriginalGroupIndex, OutputCapabilities, OutputComponent, ProcessKind, ProcessMetadata,
+    StateMetadata, METADATA_SCHEMA_VERSION,
 };
 use crate::state::{IntegrandGenerationSummaryKey, State};
 use eyre::{eyre, Result};
@@ -11,7 +12,7 @@ use gammalooprs::integrands::process;
 use gammalooprs::integrands::process::{GraphTerm, ProcessIntegrand, ProcessIntegrandImpl};
 use gammalooprs::model::Model;
 use gammalooprs::observables;
-use gammalooprs::observables::EventProcessingRuntime;
+use gammalooprs::observables::{EventProcessingSettings, ObservableBundleDefinition};
 use gammalooprs::processes::ProcessCollection;
 use gammalooprs::utils::serde_utils::ShowDefaultsGuard;
 use serde_json::{json, Value};
@@ -28,10 +29,6 @@ struct ProgramDescription {
 impl StateMetadata {
     pub(crate) fn capture(state: &mut State, state_format_version: u32) -> Result<Self> {
         let _defaults = ShowDefaultsGuard::new(true);
-        let generation_failure = state
-            .ensure_generation_points_kept()
-            .err()
-            .map(|error| format!("saved state violates a generation-point constraint: {error:#}"));
         let mut external_artifacts = BTreeMap::new();
         for process in &mut state.process_list.processes {
             let names = process
@@ -61,9 +58,11 @@ impl StateMetadata {
         let mut processes = Vec::new();
         for process in &state.process_list.processes {
             let (kind, directory, record) = match process.collection {
-                ProcessCollection::Amplitudes(_) => ("amplitude", "amplitudes", "amp.bin"),
+                ProcessCollection::Amplitudes(_) => {
+                    (ProcessKind::Amplitude, "amplitudes", "amp.bin")
+                }
                 ProcessCollection::CrossSections(_) => {
-                    ("cross_section", "cross_sections", "cs.bin")
+                    (ProcessKind::CrossSection, "cross_sections", "cs.bin")
                 }
             };
             let mut integrands = Vec::new();
@@ -84,10 +83,10 @@ impl StateMetadata {
                     observables: None,
                     output: OutputCapabilities {
                         components: vec![
-                            "real".into(),
-                            "imag".into(),
-                            "absolute_real".into(),
-                            "absolute_imag".into(),
+                            OutputComponent::Real,
+                            OutputComponent::Imag,
+                            OutputComponent::AbsoluteReal,
+                            OutputComponent::AbsoluteImag,
                         ],
                         supports_observable_accumulation: true,
                         has_observables_configured: false,
@@ -107,8 +106,13 @@ impl StateMetadata {
                     preparation_requirements: Vec::new(),
                 };
                 if let Some(integrand) = resolved.integrand {
-                    if let Some(reason) = &generation_failure {
-                        metadata.preparation_requirements.push(reason.clone());
+                    if let Err(error) = state.ensure_generation_point_kept_for_integrand(
+                        process.definition.process_id,
+                        name,
+                    ) {
+                        metadata.preparation_requirements.push(format!(
+                            "saved integrand violates a generation-point constraint: {error:#}"
+                        ));
                     }
                     metadata.program_file = format!(
                         "processes/{directory}/{}/{name}/integrand/integrand.bin",
@@ -133,9 +137,7 @@ impl StateMetadata {
                         .into_iter()
                         .map(|path| path.map(|path| path.to_string_lossy().into_owned()))
                         .collect();
-                    metadata.representations = serde_json::from_value(serde_json::to_value(
-                        integrand.generated_representations(),
-                    )?)?;
+                    metadata.representations = integrand.generated_representations().to_vec();
                     let key = IntegrandGenerationSummaryKey {
                         process_id: process.definition.process_id,
                         integrand_name: name.into(),
@@ -187,7 +189,7 @@ impl StateMetadata {
             processes.push(ProcessMetadata {
                 id: process.definition.process_id,
                 name: process.definition.folder_name.clone(),
-                kind: kind.into(),
+                kind,
                 integrands,
             });
         }
@@ -225,7 +227,7 @@ impl ProgramDescription {
             .map(|(group_id, group)| {
                 let master = integrand.get_master_graph(group_id);
                 GroupMetadata {
-                    original_id: usize::from(group_id),
+                    original_id: OriginalGroupIndex(usize::from(group_id)),
                     master_name: master.name(),
                     graph_ids: group.into_iter().collect(),
                     graph_names: group
@@ -247,15 +249,18 @@ impl ProgramDescription {
                 }
             })
             .collect();
-        let worker = EventProcessingRuntime::from_settings_with_model_and_process_info(
-            integrand.get_settings(),
-            model,
-            &context,
+        let runtime = integrand.get_settings();
+        let settings = EventProcessingSettings {
+            quantities: runtime.quantities.clone(),
+            selectors: runtime.selectors.clone(),
+            observables: runtime.observables.clone(),
+        };
+        let definition = ObservableBundleDefinition::with_context(
+            &settings,
+            Some(&observables::default_clustered_pdgs(model)?),
+            Some(&context),
         )?;
-        let definition = worker.definition();
-        let mut observable_metadata = ObservableMetadata::from_definition(definition)?;
-        observable_metadata.definition["default_clustered_pdgs"] =
-            serde_json::to_value(observables::default_clustered_pdgs(model)?)?;
+        let observable_metadata = ObservableMetadata::from_definition(&definition);
         Ok(Self {
             groups,
             observables: observable_metadata,

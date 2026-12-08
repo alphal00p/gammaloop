@@ -5,7 +5,9 @@ use gammalooprs::integrands::evaluation::{
     PreciseSampleEvaluationResult, PreciseSingleSampleEvaluationResult, SampleEvaluationResult,
     SingleSampleEvaluationResult, StatisticsCounter,
 };
-use gammalooprs::integrands::process::{MomentumSpaceEvaluationInput, ProcessIntegrand};
+use gammalooprs::integrands::process::{
+    MomentumSpaceEvaluationInput, ProcessIntegrand, ResolvedDiscreteSelection,
+};
 use gammalooprs::integrands::HasIntegrand;
 use gammalooprs::model::Model;
 use gammalooprs::momentum::ThreeMomentum;
@@ -230,9 +232,14 @@ impl<'a> EvaluateSamples<'a> {
             samples.push(sample);
             Ok(())
         })?;
-        let numerical_stability = (!self.minimal_output).then(|| {
-            StatisticsCounter::from_evaluation_results(&samples).numerical_stability_snapshot()
-        });
+        let numerical_stability = if self.minimal_output {
+            None
+        } else {
+            Some(
+                StatisticsCounter::from_evaluation_results(&samples)?
+                    .numerical_stability_snapshot(),
+            )
+        };
         Ok(BatchSampleEvaluationResult {
             samples: samples
                 .into_iter()
@@ -526,11 +533,11 @@ fn with_return_generated_events_override<R>(
 ) -> Result<R> {
     let previous_generate_events = integrand.get_settings().general.generate_events;
     if let Some(return_generated_events) = return_generated_events {
-        integrand.get_mut_settings().general.generate_events = return_generated_events;
+        integrand.set_generate_events(return_generated_events);
     }
     let result = run(integrand);
     if integrand.get_settings().general.generate_events != previous_generate_events {
-        integrand.get_mut_settings().general.generate_events = previous_generate_events;
+        integrand.set_generate_events(previous_generate_events);
     }
     result
 }
@@ -748,8 +755,12 @@ pub(crate) fn build_momentum_input(
                 });
             }
 
-            let (group_from_dims, orientation_from_dims, channel_id) = if discrete_dim.is_empty() {
-                (None, None, None)
+            let ResolvedDiscreteSelection {
+                group_id: group_from_dims,
+                orientation_id: orientation_from_dims,
+                channel_id,
+            } = if discrete_dim.is_empty() {
+                ResolvedDiscreteSelection::default()
             } else {
                 integrand.resolve_discrete_selection(discrete_dim)?
             };

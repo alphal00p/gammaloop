@@ -1,11 +1,13 @@
-//! Sample-level cross moments and fixed, conservative histogram smoothing.
-//! Histogram checkpoints retain tagged JSON metadata but use enum discriminants
-//! in non-self-describing binary formats. Compiled-definition fingerprints are unchanged.
+//! Centered sample moments and fixed, conservative histogram smoothing.
+//! Cross rows retain the jointly nonzero subset; full-population queries combine
+//! it with the marginal populations and the zero-product remainder. This keeps
+//! sparse workers independent of the number of untouched histogram bins.
 
 use crate::{HistogramSnapshotKind, ObservableError, RebinningDescriptor, Result};
 use bincode_trait_derive::{Decode, Encode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::alloc::Layout;
 use std::ops::Range;
 use std::result::Result as StdResult;
 
@@ -164,23 +166,590 @@ pub struct HistogramStatisticalStatus {
     pub rebinned: bool,
 }
 
+/// Mergeable centered moments of a scalar or a pair of scalar observations.
+/// Missing scalar draws are zero observations, incorporated by [`Self::padded`].
+/// Sparse cross rows instead describe a conditional joint subset; histogram
+/// queries combine it with both complete marginal populations.
+/// Raw sums remain available elsewhere for reporting; uncertainty is determined
+/// by this centered state, never by subtracting two large raw moments.
+///
+/// ```
+/// use feynkit_observables::CenteredMoment;
+/// let moments = CenteredMoment::from_value(1e8)
+///     .merged(CenteredMoment::from_value(1e8 + 1.0))?;
+/// assert_eq!(moments.variance(2)?, 0.25);
+/// # Ok::<(), feynkit_observables::ObservableError>(())
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CenteredMoment {
+    count: usize,
+    mean_left: f64,
+    mean_right: f64,
+    co_moment: f64,
+}
+
+impl CenteredMoment {
+    /// One observation of a scalar. See the type example; ingestion validates finiteness.
+    pub fn from_value(value: f64) -> Self {
+        Self::from_pair(value, value)
+    }
+
+    /// One paired observation. See [`Self::covariance`]; ingestion validates finiteness.
+    pub fn from_pair(left: f64, right: f64) -> Self {
+        Self {
+            count: 1,
+            mean_left: left,
+            mean_right: right,
+            co_moment: 0.0,
+        }
+    }
+
+    /// Construct a centered population, for example after summing correlated bins.
+    /// See the type example for ordinary observation accumulation.
+    ///
+    /// # Errors
+    /// Rejects nonfinite moments and nonzero centered spread with fewer than two draws.
+    pub fn from_parts(
+        count: usize,
+        mean_left: f64,
+        mean_right: f64,
+        co_moment: f64,
+    ) -> Result<Self> {
+        let moments = Self {
+            count,
+            mean_left,
+            mean_right,
+            co_moment,
+        };
+        moments.validate()?;
+        Ok(moments)
+    }
+
+    /// Represented observations before implicit-zero padding. See [`Self::padded`].
+    pub fn count(self) -> usize {
+        self.count
+    }
+    /// Left population mean, not an independently normalized contribution. See [`Self::merged`].
+    pub fn mean_left(self) -> f64 {
+        self.mean_left
+    }
+    /// Right population mean. Scalar populations have equal means. See [`Self::from_value`].
+    pub fn mean_right(self) -> f64 {
+        self.mean_right
+    }
+    /// Sum of centered products, before division by sample counts. See [`Self::covariance`].
+    pub fn co_moment(self) -> f64 {
+        self.co_moment
+    }
+
+    /// Validate stored centered coordinates. See the type example.
+    ///
+    /// # Errors
+    /// Rejects nonfinite values and inconsistent empty/single-observation populations.
+    pub fn validate(self) -> Result<()> {
+        if !self.mean_left.is_finite()
+            || !self.mean_right.is_finite()
+            || !self.co_moment.is_finite()
+            || (self.count == 0 && (self.mean_left != 0.0 || self.mean_right != 0.0))
+            || (self.count < 2 && self.co_moment != 0.0)
+        {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(())
+    }
+
+    /// Include zero-valued draws omitted by sparse storage. See the type example.
+    ///
+    /// # Errors
+    /// Rejects a smaller target count or nonfinite centered arithmetic.
+    pub fn padded(self, samples: usize) -> Result<Self> {
+        let missing = samples
+            .checked_sub(self.count)
+            .ok_or(ObservableError::InvalidCount)?;
+        self.merged(Self {
+            count: missing,
+            ..Self::default()
+        })
+    }
+
+    /// Pool independent raw draws using the parallel centered-moment formula.
+    /// This is not addition of independently normalized estimates. See the type example.
+    ///
+    /// # Errors
+    /// Rejects invalid moments, count overflow, or nonfinite arithmetic.
+    pub fn merged(self, other: Self) -> Result<Self> {
+        self.validate()?;
+        other.validate()?;
+        let count = self
+            .count
+            .checked_add(other.count)
+            .ok_or(ObservableError::InvalidCount)?;
+        if self.count == 0 {
+            return Ok(other);
+        }
+        if other.count == 0 {
+            return Ok(self);
+        }
+        let fraction = other.count as f64 / count as f64;
+        let left_difference = other.mean_left - self.mean_left;
+        let right_difference = other.mean_right - self.mean_right;
+        let correction = (left_difference * fraction) * (right_difference * self.count as f64);
+        let (mean_left, mean_right) = if self.count < other.count {
+            let fraction = self.count as f64 / count as f64;
+            (
+                (-left_difference).mul_add(fraction, other.mean_left),
+                (-right_difference).mul_add(fraction, other.mean_right),
+            )
+        } else {
+            (
+                left_difference.mul_add(fraction, self.mean_left),
+                right_difference.mul_add(fraction, self.mean_right),
+            )
+        };
+        Self::from_parts(
+            count,
+            mean_left,
+            mean_right,
+            self.co_moment + other.co_moment + correction,
+        )
+    }
+
+    /// Remove an exact previously included raw population using centered moments.
+    /// Callers must retain that population and enforce membership themselves.
+    /// See [`Self::merged`] for the inverse operation.
+    ///
+    /// # Errors
+    /// Rejects invalid counts, impossible residual moments, or cancellation requiring a rebuild.
+    pub fn removed(self, other: Self) -> Result<Self> {
+        self.remove_population(other, false)
+    }
+
+    /// Remove a scalar population, checking nonnegative residual spread.
+    /// See [`Self::removed`] for ownership and reconstruction requirements.
+    ///
+    /// # Errors
+    /// Rejects non-scalar moments and impossible residual variance.
+    pub fn removed_scalar(self, other: Self) -> Result<Self> {
+        if self.mean_left != self.mean_right
+            || other.mean_left != other.mean_right
+            || self.co_moment < 0.0
+            || other.co_moment < 0.0
+        {
+            return Err(ObservableError::InvalidMoments);
+        }
+        self.remove_population(other, true)
+    }
+
+    fn remove_population(self, other: Self, scalar: bool) -> Result<Self> {
+        self.validate()?;
+        other.validate()?;
+        let count = self
+            .count
+            .checked_sub(other.count)
+            .ok_or(ObservableError::InvalidCount)?;
+        if other.count == 0 {
+            return Ok(self);
+        }
+        if count == 0 {
+            let spread_scale =
+                (self.co_moment.abs().max(other.co_moment.abs()) / self.count.max(1) as f64).sqrt();
+            if !Self::agrees(self.mean_left, other.mean_left, spread_scale, self.count)
+                || !Self::agrees(self.mean_right, other.mean_right, spread_scale, self.count)
+                || !Self::agrees(self.co_moment, other.co_moment, 0.0, self.count)
+            {
+                return Err(ObservableError::RebuildRequired);
+            }
+            return Ok(Self::default());
+        }
+        let ratio = other.count as f64 / count as f64;
+        let mean_left = (self.mean_left - other.mean_left).mul_add(ratio, self.mean_left);
+        let mean_right = (self.mean_right - other.mean_right).mul_add(ratio, self.mean_right);
+        let correction = ((other.mean_left - mean_left) * (other.count as f64 / self.count as f64))
+            * ((other.mean_right - mean_right) * count as f64);
+        let mut co_moment = self.co_moment - other.co_moment - correction;
+        let tolerance =
+            64.0 * f64::EPSILON * (self.co_moment.abs() + other.co_moment.abs() + correction.abs());
+        if scalar {
+            if co_moment < -tolerance {
+                return Err(ObservableError::RebuildRequired);
+            }
+            co_moment = co_moment.max(0.0);
+        }
+        if count == 1 {
+            if co_moment.abs() > tolerance {
+                return Err(ObservableError::RebuildRequired);
+            }
+            co_moment = 0.0;
+        }
+        Self::from_parts(count, mean_left, mean_right, co_moment)
+    }
+
+    /// Scale both coordinates without prematurely squaring the coefficient.
+    /// See [`Self::merged`]. Ingestion validates the resulting finite values.
+    #[must_use]
+    pub fn rescaled(self, factor: f64) -> Self {
+        Self {
+            count: self.count,
+            mean_left: self.mean_left * factor,
+            mean_right: self.mean_right * factor,
+            co_moment: (self.co_moment * factor) * factor,
+        }
+    }
+
+    fn agrees(actual: f64, expected: f64, scale: f64, count: usize) -> bool {
+        let tolerance = (64.0 * f64::EPSILON * count.max(1) as f64)
+            * actual.abs().max(expected.abs()).max(scale);
+        actual.is_finite() && expected.is_finite() && (actual - expected).abs() <= tolerance
+    }
+
+    /// Check raw reporting sums against the authoritative scalar centered state.
+    /// See the type example. This does not obtain variance by raw subtraction.
+    ///
+    /// # Errors
+    /// Rejects malformed counters, nonfinite/negative squares, and inconsistent reporting sums.
+    pub fn validate_raw(self, sum: f64, square: f64, samples: usize) -> Result<()> {
+        let centered = self.padded(samples)?;
+        if centered.mean_left != centered.mean_right || centered.co_moment < 0.0 || square < 0.0 {
+            return Err(ObservableError::InvalidMoments);
+        }
+        let expected_sum = centered.mean_left * samples as f64;
+        let expected_square = centered.co_moment + expected_sum * centered.mean_left;
+        let cancellation_scale = square.sqrt() * (samples as f64).sqrt();
+        if !Self::agrees(sum, expected_sum, cancellation_scale, samples)
+            || !Self::agrees(square, expected_square, 0.0, samples)
+        {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(())
+    }
+
+    /// Check a raw cross-product sum against its centered pair. See [`Self::validate_raw`].
+    ///
+    /// # Errors
+    /// Rejects malformed counts, nonfinite products and inconsistent raw reporting state.
+    pub fn validate_product(self, product: f64, samples: usize) -> Result<()> {
+        let centered = self.padded(samples)?;
+        let centering = (centered.mean_left * samples as f64) * centered.mean_right;
+        if !Self::agrees(
+            product,
+            centered.co_moment + centering,
+            centered.co_moment.abs().max(centering.abs()),
+            samples,
+        ) {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_marginals(self, left: Self, right: Self, samples: usize) -> Result<()> {
+        let pair = self.population(left, right, samples)?;
+        let left = left.padded(samples)?;
+        let right = right.padded(samples)?;
+        if left.co_moment < 0.0 || right.co_moment < 0.0 {
+            return Err(ObservableError::InvalidMoments);
+        }
+        let scale_left = (left.co_moment / samples.max(1) as f64).sqrt();
+        let scale_right = (right.co_moment / samples.max(1) as f64).sqrt();
+        let bound = left.spread_upper_bound().sqrt() * right.spread_upper_bound().sqrt();
+        let tolerance = 128.0 * f64::EPSILON * samples.max(1) as f64 * bound;
+        if !Self::agrees(pair.mean_left, left.mean_left, scale_left, samples)
+            || !Self::agrees(pair.mean_right, right.mean_left, scale_right, samples)
+            || pair.co_moment.abs() > bound + tolerance
+        {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(())
+    }
+
+    /// Validation-only upper bound when a spread can have rounded to zero through
+    /// underflow. The reported scalar variance remains unchanged. A mean whose
+    /// representable spacing has a nonzero square distinguishes a resolved
+    /// constant from a potentially underflowed fluctuating population.
+    pub(crate) fn spread_upper_bound(self) -> f64 {
+        if self.co_moment == 0.0 && !self.is_resolved_constant() {
+            f64::from_bits(1)
+        } else {
+            self.co_moment
+        }
+    }
+
+    fn is_resolved_constant(self) -> bool {
+        let magnitude = self.mean_left.abs();
+        let spacing = magnitude.next_up() - magnitude;
+        self.co_moment == 0.0 && spacing * spacing > 2.0 * f64::from_bits(1)
+    }
+
+    /// Check the linear mean identity and the triangle bounds on centered spread.
+    /// Magnitude/RMS bounds allow floating-point summation under cancellation;
+    /// they validate compatibility without changing the reported variance.
+    pub(crate) fn validate_sum(
+        self,
+        parts: impl Iterator<Item = Self>,
+        samples: usize,
+    ) -> Result<()> {
+        let total = self.padded(samples)?;
+        let mut expected = 0.0;
+        let mut scale = 0.0;
+        let mut components = 0usize;
+        let mut sum_spreads = 0.0;
+        let mut largest_spread = 0.0_f64;
+        let mut varying = false;
+        for part in parts {
+            let part = part.padded(samples)?;
+            if part.co_moment < 0.0 {
+                return Err(ObservableError::InvalidMoments);
+            }
+            let spread = part.spread_upper_bound().sqrt();
+            expected += part.mean_left;
+            scale += part.mean_left.abs() + spread / (samples.max(1) as f64).sqrt();
+            sum_spreads += spread;
+            largest_spread = largest_spread.max(part.co_moment.sqrt());
+            varying |= part.co_moment > 0.0;
+            components += 1;
+        }
+        let tolerance = 64.0 * f64::EPSILON * (samples as f64 + components as f64) * scale;
+        if !expected.is_finite()
+            || !scale.is_finite()
+            || (total.mean_left - expected).abs() > tolerance
+        {
+            return Err(ObservableError::InvalidMoments);
+        }
+        if total.co_moment < 0.0 || !sum_spreads.is_finite() {
+            return Err(ObservableError::InvalidMoments);
+        }
+        let total_spread = total.co_moment.sqrt();
+        let arithmetic_scale = if varying {
+            sum_spreads + (samples as f64).sqrt() * scale
+        } else {
+            sum_spreads
+        };
+        let spread_tolerance =
+            64.0 * f64::EPSILON * (samples as f64 + components as f64) * arithmetic_scale
+                + f64::from_bits(1).sqrt() * (components as f64 + 1.0);
+        let minimum_spread = (largest_spread - (sum_spreads - largest_spread)).max(0.0);
+        if total_spread > sum_spreads + spread_tolerance
+            || total_spread + spread_tolerance < minimum_spread
+        {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(())
+    }
+
+    /// Complete a conditional joint population using both full marginals. All
+    /// nonzero sample products are represented in the joint subset; the omitted
+    /// complement has zero raw product. Its centered product is consequently
+    /// determined by its two inverse-weighted means, without subtracting large
+    /// raw moments. Between-group and within-group variance budgets validate
+    /// this decomposition. Ambiguous cancellation is reported, not set to zero.
+    pub(crate) fn population(self, left: Self, right: Self, samples: usize) -> Result<Self> {
+        self.validate()?;
+        let left = left.padded(samples)?;
+        let right = right.padded(samples)?;
+        let remaining = samples
+            .checked_sub(self.count)
+            .ok_or(ObservableError::InvalidCount)?;
+        let left_available = self.subset_spread(left, self.mean_left, samples)?;
+        let right_available = self.subset_spread(right, self.mean_right, samples)?;
+        let bound = left_available.sqrt() * right_available.sqrt();
+        let tolerance = 128.0 * f64::EPSILON * samples.max(1) as f64 * bound;
+        if self.co_moment.abs() > bound + tolerance {
+            return Err(ObservableError::InvalidMoments);
+        }
+        if remaining == 0 {
+            if !Self::agrees(
+                self.mean_left,
+                left.mean_left,
+                (left.co_moment / samples.max(1) as f64).sqrt(),
+                samples,
+            ) || !Self::agrees(
+                self.mean_right,
+                right.mean_left,
+                (right.co_moment / samples.max(1) as f64).sqrt(),
+                samples,
+            ) {
+                return Err(ObservableError::InvalidMoments);
+            }
+            return Ok(Self {
+                mean_left: left.mean_left,
+                mean_right: right.mean_left,
+                ..self
+            });
+        }
+        let ratio = self.count as f64 / remaining as f64;
+        let mut mean_left = (left.mean_left - self.mean_left).mul_add(ratio, left.mean_left);
+        let mut mean_right = (right.mean_left - self.mean_right).mul_add(ratio, right.mean_left);
+        let error_left = 64.0
+            * f64::EPSILON
+            * (1.0 + ratio)
+            * (left.mean_left.abs()
+                + self.mean_left.abs()
+                + left.spread_upper_bound().sqrt() / (samples.max(1) as f64).sqrt());
+        let error_right = 64.0
+            * f64::EPSILON
+            * (1.0 + ratio)
+            * (right.mean_left.abs()
+                + self.mean_right.abs()
+                + right.spread_upper_bound().sqrt() / (samples.max(1) as f64).sqrt());
+        if left.is_resolved_constant() || right.is_resolved_constant() {
+            if (left.is_resolved_constant()
+                && left.mean_left != 0.0
+                && mean_right.abs() > error_right)
+                || (right.is_resolved_constant()
+                    && right.mean_left != 0.0
+                    && mean_left.abs() > error_left)
+            {
+                return Err(ObservableError::InvalidMoments);
+            }
+            return Self::from_parts(samples, left.mean_left, right.mean_left, 0.0);
+        }
+        let mut ambiguous_singleton = false;
+        if remaining == 1 {
+            match (mean_left.abs() > error_left, mean_right.abs() > error_right) {
+                (true, true) => return Err(ObservableError::InvalidMoments),
+                (true, false) => mean_right = 0.0,
+                (false, true) => mean_left = 0.0,
+                (false, false) => ambiguous_singleton = mean_left != 0.0 || mean_right != 0.0,
+            }
+        }
+        let remainder_cross = -(mean_left * remaining as f64) * mean_right;
+        if self.co_moment.abs() + remainder_cross.abs() > bound + tolerance {
+            return Err(ObservableError::InvalidMoments);
+        }
+        let correction = ((mean_left - self.mean_left) * (remaining as f64 / samples as f64))
+            * ((mean_right - self.mean_right) * self.count as f64);
+        let co_moment = self.co_moment + remainder_cross + correction;
+        if ambiguous_singleton {
+            let uncertainty = remaining as f64
+                * (mean_left.abs() * error_right
+                    + mean_right.abs() * error_left
+                    + error_left * error_right)
+                + (remaining as f64 * (self.count as f64 / samples as f64))
+                    * ((mean_left - self.mean_left).abs() * error_right
+                        + (mean_right - self.mean_right).abs() * error_left
+                        + error_left * error_right);
+            if co_moment.abs() <= uncertainty {
+                return Err(ObservableError::RebuildRequired);
+            }
+        }
+        Self::from_parts(samples, left.mean_left, right.mean_left, co_moment)
+    }
+
+    /// Upper bound on the spread available within the joint/complement partition
+    /// after removing its between-group spread. Mean-reconstruction roundoff is
+    /// propagated into this validation bound, never into stored moments.
+    fn subset_spread(self, marginal: Self, joint_mean: f64, samples: usize) -> Result<f64> {
+        if marginal.co_moment < 0.0 {
+            return Err(ObservableError::InvalidMoments);
+        }
+        let remaining = samples
+            .checked_sub(self.count)
+            .ok_or(ObservableError::InvalidCount)?;
+        if remaining == 0 || self.count == 0 {
+            return Ok(marginal.spread_upper_bound());
+        }
+        let difference = joint_mean - marginal.mean_left;
+        let between =
+            (difference * self.count as f64) * (difference * (samples as f64 / remaining as f64));
+        let mean_error = 64.0 * f64::EPSILON * (joint_mean.abs() + marginal.mean_left.abs());
+        let tolerance =
+            128.0 * f64::EPSILON * samples.max(1) as f64 * marginal.co_moment.max(between)
+                + (self.count as f64 * (samples as f64 / remaining as f64))
+                    * (2.0 * difference.abs() * mean_error + mean_error * mean_error);
+        if !between.is_finite() || between > marginal.co_moment + tolerance {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok((marginal.spread_upper_bound() - between).max(0.0) + tolerance)
+    }
+
+    /// Variance of the estimated scalar mean, including implicit zero draws.
+    /// See the type example.
+    ///
+    /// # Errors
+    /// Rejects fewer than two draws, paired non-scalar moments or invalid spread.
+    pub fn variance(self, samples: usize) -> Result<f64> {
+        let centered = self.padded(samples)?;
+        if centered.mean_left != centered.mean_right || centered.co_moment < 0.0 {
+            return Err(ObservableError::InvalidMoments);
+        }
+        centered.covariance(samples)
+    }
+
+    /// Covariance of the estimated paired means. See the type example and [`Self::from_pair`].
+    ///
+    /// # Errors
+    /// Rejects fewer than two draws and invalid centered state.
+    pub fn covariance(self, samples: usize) -> Result<f64> {
+        if samples < 2 {
+            return Err(ObservableError::InsufficientSamples { samples });
+        }
+        let centered = self.padded(samples)?;
+        Ok((centered.co_moment / samples as f64) / (samples - 1) as f64)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Moment {
     sum: f64,
     pending: f64,
+    pub(crate) centered: CenteredMoment,
 }
 
 impl Moment {
-    pub(crate) fn new(sum: f64) -> Self {
-        Self { sum, pending: 0.0 }
+    pub(crate) fn with_centered(sum: f64, centered: CenteredMoment) -> Self {
+        Self {
+            sum,
+            pending: 0.0,
+            centered,
+        }
     }
 
     pub(crate) fn total(self) -> f64 {
         self.sum + self.pending
     }
 
-    pub(crate) fn add(&mut self, value: f64) {
-        self.pending += value;
+    pub(crate) fn first_sum(self) -> f64 {
+        self.centered.mean_left() * self.centered.count() as f64
+    }
+
+    pub(crate) fn merged_joint(self, other: Self) -> Result<Self> {
+        let total = self.total() + other.total();
+        if !total.is_finite() {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(Self::with_centered(
+            total,
+            self.centered.merged(other.centered)?,
+        ))
+    }
+
+    pub(crate) fn removed_joint(self, other: Self) -> Result<Self> {
+        let total = self.total() - other.total();
+        if !total.is_finite() {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(Self::with_centered(
+            total,
+            self.centered.removed(other.centered)?,
+        ))
+    }
+
+    pub(crate) fn merged(
+        self,
+        other: Self,
+        left_samples: usize,
+        right_samples: usize,
+    ) -> Result<Self> {
+        let total = self.total() + other.total();
+        if !total.is_finite() {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(Self::with_centered(
+            total,
+            self.centered
+                .padded(left_samples)?
+                .merged(other.centered.padded(right_samples)?)?,
+        ))
     }
 
     fn commit(&mut self) {
@@ -189,22 +758,21 @@ impl Moment {
     }
 
     fn rescale(&mut self, factor: f64) {
-        self.sum *= factor * factor;
-        self.pending *= factor * factor;
+        self.sum = (self.sum * factor) * factor;
+        self.pending = (self.pending * factor) * factor;
+        self.centered = self.centered.rescaled(factor);
     }
 
-    pub(crate) fn variance(sum: f64, square_sum: f64, samples: usize) -> Result<f64> {
-        if samples < 2 {
-            return Err(ObservableError::InsufficientSamples { samples });
-        }
-        let count = samples as f64;
-        let centering = (sum / count) * sum;
-        let numerator = square_sum - centering;
-        let tolerance = 32.0 * f64::EPSILON * square_sum.abs().max(centering.abs());
-        if !numerator.is_finite() || square_sum < 0.0 || numerator < -tolerance {
+    fn try_rescaled(mut self, factor: f64) -> Result<Self> {
+        if !factor.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
-        Ok((numerator.max(0.0) / count) / (count - 1.0))
+        self.rescale(factor);
+        if !self.sum.is_finite() || !self.pending.is_finite() || !self.total().is_finite() {
+            return Err(ObservableError::InvalidMoments);
+        }
+        self.centered.validate()?;
+        Ok(self)
     }
 }
 
@@ -236,6 +804,30 @@ pub(crate) struct HistogramCorrelations {
 }
 
 impl HistogramCorrelations {
+    pub(crate) fn validate_storage(bins: usize, mode: CovarianceMode) -> Result<()> {
+        let invalid =
+            || ObservableError::InvalidDefinition("covariance storage is not addressable".into());
+        if bins == 0 {
+            return Err(invalid());
+        }
+        let rows = bins.checked_add(2).ok_or_else(invalid)?;
+        Layout::array::<Vec<Moment>>(rows).map_err(|_| invalid())?;
+        let pairs = match mode {
+            CovarianceMode::Full => rows as u128 * (rows - 1) as u128 / 2,
+            CovarianceMode::Banded { max_bin_distance } => {
+                let width = max_bin_distance.min(bins - 1) as u128;
+                bins as u128 * width - width * (width + 1) / 2
+            }
+            _ => 0,
+        };
+        Layout::array::<Moment>(usize::try_from(pairs).map_err(|_| invalid())?)
+            .map_err(|_| invalid())?;
+        if mode == CovarianceMode::Dyadic {
+            let count = bins.checked_next_power_of_two().ok_or_else(invalid)? - 1;
+            Layout::array::<AggregateMoment>(count).map_err(|_| invalid())?;
+        }
+        Ok(())
+    }
     pub(crate) fn validate_original_layout(&self, bins: usize) -> Result<()> {
         let valid_rows = self.original_bin_count == bins
             && bins.checked_add(2) == Some(self.rows.len())
@@ -320,6 +912,7 @@ impl HistogramCorrelations {
         smoothing: Option<LocalSmoothing>,
         legacy_distance: Option<f64>,
     ) -> Result<()> {
+        Self::validate_storage(bins, mode)?;
         if let Some(smoothing) = smoothing {
             smoothing.validate()?;
             if kind == HistogramSnapshotKind::Discrete || legacy_distance.is_some() {
@@ -351,66 +944,109 @@ impl HistogramCorrelations {
             .map(|moment| moment.total())
     }
 
-    pub(crate) fn inferred_cross_product(
+    pub(crate) fn cross_centered(
         &self,
         left: usize,
         right: usize,
-        left_square: f64,
-        right_square: f64,
-    ) -> Option<f64> {
-        if let Some(product) = self.cross_product(left, right) {
-            return Some(product);
+        left_centered: CenteredMoment,
+        right_centered: CenteredMoment,
+        samples: usize,
+    ) -> Option<Result<f64>> {
+        let (left, right, left_centered, right_centered) = if left < right {
+            (left, right, left_centered, right_centered)
+        } else {
+            (right, left, right_centered, left_centered)
+        };
+        self.rows
+            .get(left)?
+            .get(right.checked_sub(left + 1)?)
+            .map(|moment| {
+                Ok(moment
+                    .centered
+                    .population(left_centered, right_centered, samples)?
+                    .co_moment())
+            })
+    }
+
+    pub(crate) fn inferred_cross_centered(
+        &self,
+        left: usize,
+        right: usize,
+        left_centered: CenteredMoment,
+        right_centered: CenteredMoment,
+        samples: usize,
+    ) -> Option<Result<f64>> {
+        if let Some(value) =
+            self.cross_centered(left, right, left_centered, right_centered, samples)
+        {
+            return Some(value);
         }
         let (start, end) = (left.min(right), left.max(right) + 1);
         if end != start + 2 || end + 2 > self.rows.len() {
             return None;
         }
         let combined = if start == 0 && end + 2 == self.rows.len() {
-            self.in_range_total.total()
+            self.in_range_total.centered
         } else {
             self.aggregates
                 .iter()
                 .find(|node| node.start == start && node.end == end)?
                 .moment
-                .total()
+                .centered
         };
-        Some(0.5 * (combined - left_square - right_square))
+        Some(combined.padded(samples).and_then(|moment| {
+            Ok(0.5
+                * (moment.co_moment()
+                    - left_centered.padded(samples)?.co_moment()
+                    - right_centered.padded(samples)?.co_moment()))
+        }))
     }
 
-    pub(crate) fn range_square(
+    pub(crate) fn range_centered(
         &self,
         range: Range<usize>,
-        diagonals: &[f64],
+        diagonals: &[CenteredMoment],
         coverage: &RebinningDescriptor,
+        samples: usize,
     ) -> Result<f64> {
-        coverage.check_range(range.clone())?;
+        coverage.check_statistical_range(range.clone())?;
         if range.len() == 1 {
-            return Ok(diagonals[range.start]);
+            return Ok(diagonals[range.start].padded(samples)?.co_moment());
         }
         if range.start == 0 && range.end + 2 == self.rows.len() {
-            return Ok(self.in_range_total.total());
+            return Ok(self.in_range_total.centered.padded(samples)?.co_moment());
         }
         if let Some(aggregate) = self
             .aggregates
             .iter()
             .find(|node| node.start == range.start && node.end == range.end)
         {
-            return Ok(aggregate.moment.total());
+            return Ok(aggregate.moment.centered.padded(samples)?.co_moment());
         }
-        let mut square = diagonals[range.clone()].iter().sum::<f64>();
+        let mut centered = diagonals[range.clone()]
+            .iter()
+            .try_fold(0.0, |sum, diagonal| {
+                Ok::<_, ObservableError>(sum + diagonal.padded(samples)?.co_moment())
+            })?;
         for left in range.clone() {
             for right in left + 1..range.end {
-                square += 2.0
+                centered += 2.0
                     * self
-                        .cross_product(left, right)
-                        .ok_or(ObservableError::MissingCovariance { left, right })?;
+                        .cross_centered(left, right, diagonals[left], diagonals[right], samples)
+                        .ok_or(ObservableError::MissingCovariance { left, right })??;
             }
         }
-        Ok(square)
+        Ok(centered)
     }
 
-    pub(crate) fn rebin(&self, boundaries: &[usize], diagonals: &[f64]) -> Self {
-        let old_bins = diagonals.len();
+    pub(crate) fn rebin(
+        &self,
+        boundaries: &[usize],
+        old_marginals: &[CenteredMoment],
+        means: &[f64],
+        samples: usize,
+    ) -> Result<Self> {
+        let old_bins = self.rows.len() - 2;
         let new_bins = boundaries.len() - 1;
         let ranges = boundaries
             .windows(2)
@@ -423,19 +1059,35 @@ impl HistogramCorrelations {
             .map(|(left_index, left)| {
                 ranges
                     .iter()
+                    .enumerate()
                     .skip(left_index + 1)
-                    .map_while(|right| {
-                        let mut total = 0.0;
+                    .map_while(|(right_index, right)| {
+                        let mut centered = 0.0;
                         for left_bin in left.clone() {
                             for right_bin in right.clone() {
-                                total += self.cross_product(left_bin, right_bin)?;
+                                match self.cross_centered(
+                                    left_bin,
+                                    right_bin,
+                                    old_marginals[left_bin],
+                                    old_marginals[right_bin],
+                                    samples,
+                                )? {
+                                    Ok(value) => centered += value,
+                                    Err(error) => return Some(Err(error)),
+                                }
                             }
                         }
-                        Some(Moment::new(total))
+                        let mean_left = means[left_index];
+                        let mean_right = means[right_index];
+                        let total = centered + (mean_left * samples as f64) * mean_right;
+                        Some(
+                            CenteredMoment::from_parts(samples, mean_left, mean_right, centered)
+                                .map(|centered| Moment::with_centered(total, centered)),
+                        )
                     })
-                    .collect()
+                    .collect::<Result<Vec<_>>>()
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         let aggregates = self
             .aggregates
             .iter()
@@ -450,7 +1102,7 @@ impl HistogramCorrelations {
             })
             .collect();
         debug_assert_eq!(ranges.len(), new_bins + 2);
-        Self {
+        Ok(Self {
             original_bin_count: self.original_bin_count,
             mode: self.mode,
             estimator: self.estimator,
@@ -459,7 +1111,7 @@ impl HistogramCorrelations {
             aggregates,
             in_range_total: self.in_range_total,
             including_flows_total: self.including_flows_total,
-        }
+        })
     }
 
     pub(crate) fn compatible(&self, other: &Self) -> bool {
@@ -493,9 +1145,23 @@ impl HistogramCorrelations {
         self.moments_mut().for_each(Moment::commit);
     }
 
-    pub(crate) fn snapshot(&self) -> Self {
+    pub(crate) fn snapshot(&self, samples: usize) -> Self {
         let mut snapshot = self.clone();
         snapshot.commit();
+        for moment in snapshot
+            .aggregates
+            .iter_mut()
+            .map(|node| &mut node.moment)
+            .chain([
+                &mut snapshot.in_range_total,
+                &mut snapshot.including_flows_total,
+            ])
+        {
+            moment.centered = moment
+                .centered
+                .padded(samples)
+                .expect("validated scalar population count");
+        }
         snapshot
     }
 
@@ -504,19 +1170,306 @@ impl HistogramCorrelations {
             .for_each(|moment| *moment = Moment::default());
     }
 
-    pub(crate) fn merge(&mut self, other: &Self) {
-        let other_moments = other
+    pub(crate) fn merge(
+        &mut self,
+        other: &Self,
+        left_samples: usize,
+        right_samples: usize,
+    ) -> Result<()> {
+        for (left, right) in self
             .rows
-            .iter()
+            .iter_mut()
             .flatten()
-            .chain(other.aggregates.iter().map(|node| &node.moment))
-            .chain([&other.in_range_total, &other.including_flows_total]);
-        for (left, right) in self.moments_mut().zip(other_moments) {
-            left.sum += right.total();
+            .zip(other.rows.iter().flatten())
+        {
+            *left = left.merged_joint(*right)?;
         }
+        let other_moments = other
+            .aggregates
+            .iter()
+            .map(|node| &node.moment)
+            .chain([&other.in_range_total, &other.including_flows_total]);
+        let moments = self
+            .aggregates
+            .iter_mut()
+            .map(|node| &mut node.moment)
+            .chain([&mut self.in_range_total, &mut self.including_flows_total]);
+        for (left, right) in moments.zip(other_moments) {
+            *left = left.merged(*right, left_samples, right_samples)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn rescale(&mut self, factor: f64) {
         self.moments_mut().for_each(|moment| moment.rescale(factor));
+        if factor == 0.0 {
+            for moment in self.rows.iter_mut().flatten() {
+                moment.centered = CenteredMoment::default();
+            }
+        }
+    }
+
+    pub(crate) fn validate_rescale(&self, factor: f64, samples: usize) -> Result<()> {
+        if !factor.is_finite() {
+            return Err(ObservableError::InvalidMoments);
+        }
+        for moment in self.rows.iter().flatten() {
+            let scaled = moment.try_rescaled(factor)?;
+            scaled
+                .centered
+                .validate_product(scaled.total(), scaled.centered.count())?;
+        }
+        for moment in self
+            .aggregates
+            .iter()
+            .map(|node| node.moment)
+            .chain([self.in_range_total, self.including_flows_total])
+        {
+            let scaled = moment.try_rescaled(factor)?;
+            scaled
+                .centered
+                .validate_raw(scaled.first_sum(), scaled.total(), samples)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CenteredMoment;
+
+    #[test]
+    fn centered_spread_survives_large_offsets_and_population_merges() {
+        let first = CenteredMoment::from_value(1e8);
+        let second = CenteredMoment::from_value(1e8 + 1.0);
+        let combined = first.merged(second).unwrap();
+        assert_eq!(combined.variance(2).unwrap(), 0.25);
+        assert_eq!(combined.removed_scalar(first).unwrap(), second);
+        assert!(combined.padded(3).unwrap().variance(3).unwrap() > 1e14);
+    }
+
+    #[test]
+    fn constant_populations_have_exact_zero_centered_spread() {
+        let mut combined = CenteredMoment::default();
+        let mut raw_sum = 0.0;
+        let mut raw_square = 0.0;
+        for _ in 0..10_000 {
+            combined = combined.merged(CenteredMoment::from_value(0.1)).unwrap();
+            raw_sum += 0.1;
+            raw_square += 0.1 * 0.1;
+        }
+        assert_eq!(combined.variance(10_000).unwrap(), 0.0);
+        combined.validate_raw(raw_sum, raw_square, 10_000).unwrap();
+    }
+
+    #[test]
+    fn cross_removal_keeps_negative_covariance_despite_equal_means() {
+        let first = CenteredMoment::from_pair(1.0, -1.0);
+        let second = CenteredMoment::from_pair(-1.0, 1.0);
+        let anticorrelated = first.merged(second).unwrap();
+        let independent = CenteredMoment::from_pair(0.0, 0.0);
+        let total = anticorrelated.merged(independent).unwrap();
+        assert_eq!(total.removed(independent).unwrap(), anticorrelated);
+        assert_eq!(anticorrelated.covariance(2).unwrap(), -1.0);
+    }
+
+    #[test]
+    fn rescaling_preserves_representable_second_moments() {
+        assert_eq!(
+            CenteredMoment::from_value(0.0).rescaled(1e200).co_moment(),
+            0.0
+        );
+        let centered = CenteredMoment::from_parts(2, 0.0, 0.0, 1e300).unwrap();
+        let scaled = centered.rescaled(1e-200);
+        assert!((scaled.co_moment() / 1e-100 - 1.0).abs() < 1e-14);
+    }
+
+    #[test]
+    fn sparse_joint_population_preserves_centered_cancellation() {
+        let joint = CenteredMoment::from_pair(1e8, -1e8)
+            .merged(CenteredMoment::from_pair(1e8 + 1.0, -1e8 - 1.0))
+            .unwrap();
+        let left = CenteredMoment::from_value(1e8)
+            .merged(CenteredMoment::from_value(1e8 + 1.0))
+            .unwrap();
+        let right = left.rescaled(-1.0);
+        assert_eq!(
+            joint
+                .population(left, right, 2)
+                .unwrap()
+                .covariance(2)
+                .unwrap(),
+            -0.25
+        );
+        joint.validate_marginals(left, right, 3).unwrap();
+        let population = joint.population(left, right, 3).unwrap();
+        assert!(
+            (population.covariance(3).unwrap() / -left.variance(3).unwrap() - 1.0).abs() < 1e-14
+        );
+        assert!(
+            CenteredMoment::from_pair(100.0, 0.0)
+                .validate_marginals(CenteredMoment::default(), CenteredMoment::default(), 2)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn disjoint_nonzero_populations_have_negative_covariance_without_rows() {
+        let left = CenteredMoment::from_value(1.0).padded(2).unwrap();
+        let right = left;
+        let conditional = CenteredMoment::default();
+        conditional.validate_marginals(left, right, 2).unwrap();
+        assert_eq!(
+            conditional
+                .population(left, right, 2)
+                .unwrap()
+                .covariance(2)
+                .unwrap(),
+            -0.25
+        );
+    }
+
+    #[test]
+    fn very_sparse_population_preserves_mean_when_zero_fraction_rounds_to_one() {
+        let count = usize::MAX / 2;
+        let moments = CenteredMoment::from_value(1.0).padded(count).unwrap();
+        assert_eq!(moments.mean_left(), 1.0 / count as f64);
+        moments.validate_raw(1.0, 1.0, count).unwrap();
+    }
+
+    #[test]
+    fn impossible_joint_and_disjoint_covariances_are_rejected() {
+        let marginal = CenteredMoment::from_value(-1.0)
+            .merged(CenteredMoment::from_value(1.0))
+            .unwrap()
+            .merged(CenteredMoment::from_value(1.0))
+            .unwrap();
+        let joint = CenteredMoment::from_pair(-1.0, -1.0)
+            .merged(CenteredMoment::from_pair(1.0, 1.0))
+            .unwrap();
+        assert!(joint.validate_marginals(marginal, marginal, 3).is_err());
+    }
+
+    #[test]
+    fn a_constant_marginal_has_exact_zero_covariance_after_sparse_reconstruction() {
+        let joint = CenteredMoment::from_pair(0.1, 0.1)
+            .merged(CenteredMoment::from_pair(0.1, 0.2))
+            .unwrap();
+        let left = CenteredMoment::from_value(0.1)
+            .merged(CenteredMoment::from_value(0.1))
+            .unwrap()
+            .merged(CenteredMoment::from_value(0.1))
+            .unwrap();
+        let right = CenteredMoment::from_value(0.1)
+            .merged(CenteredMoment::from_value(0.2))
+            .unwrap()
+            .padded(3)
+            .unwrap();
+        joint.validate_marginals(left, right, 3).unwrap();
+        assert_eq!(
+            joint
+                .population(left, right, 3)
+                .unwrap()
+                .covariance(3)
+                .unwrap(),
+            0.0
+        );
+    }
+
+    #[test]
+    fn removing_all_remaining_draws_accepts_inverse_mean_roundoff() {
+        let first = CenteredMoment::from_pair(-2.0, -1.0);
+        let second = CenteredMoment::from_pair(4.0, 2.0)
+            .merged(CenteredMoment::from_pair(-6.0, -3.0))
+            .unwrap();
+        let remaining = first.merged(second).unwrap().removed(second).unwrap();
+        assert_eq!(remaining.removed(first).unwrap(), CenteredMoment::default());
+        assert!(
+            remaining
+                .removed(CenteredMoment::from_pair(-2.1, -1.0))
+                .is_err()
+        );
+        let fluctuating = CenteredMoment::from_value(1e8)
+            .merged(CenteredMoment::from_value(1e8 + 1.0))
+            .unwrap();
+        let constant = CenteredMoment::from_value(1e8 + 0.5)
+            .merged(CenteredMoment::from_value(1e8 + 0.5))
+            .unwrap();
+        assert!(fluctuating.removed_scalar(constant).is_err());
+    }
+
+    #[test]
+    fn near_constant_joint_subsets_allow_inverse_mean_roundoff() {
+        for count in [3, 10] {
+            let joint = CenteredMoment::from_pair(0.1, 0.1)
+                .merged(CenteredMoment::from_pair(0.1 + 1e-15, 0.2))
+                .unwrap();
+            let mut left = CenteredMoment::from_value(0.1)
+                .merged(CenteredMoment::from_value(0.1 + 1e-15))
+                .unwrap();
+            for _ in 2..count {
+                left = left.merged(CenteredMoment::from_value(0.1)).unwrap();
+            }
+            let right = CenteredMoment::from_value(0.1)
+                .merged(CenteredMoment::from_value(0.2))
+                .unwrap()
+                .padded(count)
+                .unwrap();
+            joint.validate_marginals(left, right, count).unwrap();
+            assert!(
+                joint
+                    .population(left, right, count)
+                    .unwrap()
+                    .covariance(count)
+                    .unwrap()
+                    .is_finite()
+            );
+        }
+    }
+
+    #[test]
+    fn inverse_mean_roundoff_uses_population_scale_when_means_cancel() {
+        let mut left = CenteredMoment::default();
+        let mut right = CenteredMoment::default();
+        let mut joint = CenteredMoment::default();
+        for (left_value, right_value) in [(-2.0, 1.0), (1.0, -2.0), (-2.0, 1.0), (1.0, 0.0)] {
+            left = left.merged(CenteredMoment::from_value(left_value)).unwrap();
+            right = right
+                .merged(CenteredMoment::from_value(right_value))
+                .unwrap();
+            if right_value != 0.0 {
+                joint = joint
+                    .merged(CenteredMoment::from_pair(left_value, right_value))
+                    .unwrap();
+            }
+        }
+        joint.validate_marginals(left, right, 4).unwrap();
+        assert!(
+            (joint
+                .population(left, right, 4)
+                .unwrap()
+                .covariance(4)
+                .unwrap()
+                + 0.5)
+                .abs()
+                < 1e-15
+        );
+    }
+
+    #[test]
+    fn total_spread_validation_allows_pointwise_summation_rounding() {
+        let constant = CenteredMoment::from_value(1e16)
+            .merged(CenteredMoment::from_value(1e16))
+            .unwrap();
+        let varying = CenteredMoment::from_value(1.0)
+            .merged(CenteredMoment::from_value(3.0))
+            .unwrap();
+        let total = CenteredMoment::from_value(1e16 + 1.0)
+            .merged(CenteredMoment::from_value(1e16 + 3.0))
+            .unwrap();
+        assert!(total.co_moment() > varying.co_moment());
+        total
+            .validate_sum([constant, varying].into_iter(), 2)
+            .unwrap();
     }
 }

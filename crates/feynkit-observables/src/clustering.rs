@@ -12,7 +12,8 @@ use std::cmp::Ordering;
 ///
 /// Invalid radii or clustering failures retain the existing unrecombined-input
 /// behavior. This policy is distinct from the strict kinematics kernel.
-#[derive(Debug, Clone, Default)]
+/// See [`Self::new`] for a constituent-filtering example.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct JetClustering {
     algorithm: JetAlgorithm,
     clustered_pdgs: Vec<isize>,
@@ -21,12 +22,30 @@ pub struct JetClustering {
 }
 
 impl JetClustering {
+    /// Configure clustering; constituent identifiers are sorted and deduplicated.
+    ///
+    /// ```
+    /// use feynkit_observables::{Event, EventMetadata, JetClustering};
+    /// use feynkit_kinematics::{FourMomentum, JetAlgorithm};
+    /// use spenso::algebra::complex::Complex;
+    /// let clustering = JetClustering::new(JetAlgorithm::AntiKt, 0.4, 0.0, vec![21, 1, 21]);
+    /// let event = Event::new(vec![], vec![
+    ///     FourMomentum::from_args(5.0, 3.0, 4.0, 0.0),
+    ///     FourMomentum::from_args(5.0, -3.0, -4.0, 0.0),
+    /// ], vec![], vec![1, 11], Complex::new(1.0, 0.0), EventMetadata::default())?;
+    /// let jets = clustering.process_event(&event);
+    /// assert_eq!(jets.jets.len(), 1);
+    /// assert_eq!(clustering.cluster_momenta(event.outgoing()).jets.len(), 2);
+    /// # Ok::<(), feynkit_observables::ObservableError>(())
+    /// ```
     pub fn new(
         algorithm: JetAlgorithm,
         radius: f64,
         minimum_pt: f64,
-        clustered_pdgs: Vec<isize>,
+        mut clustered_pdgs: Vec<isize>,
     ) -> Self {
+        clustered_pdgs.sort_unstable();
+        clustered_pdgs.dedup();
         Self {
             algorithm,
             clustered_pdgs,
@@ -35,14 +54,15 @@ impl JetClustering {
         }
     }
 
+    /// Cluster only allowed outgoing constituents of a validated event. See [`Self::new`].
     pub fn process_event<Scalar: KinematicScalar>(
         &self,
         event: &Event<Scalar>,
     ) -> ClusteringResult<Scalar> {
         let candidates = event
-            .outgoing_pdgs
+            .outgoing_pdgs()
             .iter()
-            .zip(&event.outgoing)
+            .zip(event.outgoing())
             .enumerate()
             .filter(|(_, (pdg, _))| self.clustered_pdgs.binary_search(pdg).is_ok())
             .map(|(index, (_, momentum))| (index, momentum.clone()))
@@ -50,6 +70,7 @@ impl JetClustering {
         self.cluster_candidates(candidates)
     }
 
+    /// Cluster all supplied momenta without PDG filtering. See [`Self::new`].
     pub fn cluster_momenta<Scalar: KinematicScalar>(
         &self,
         momenta: &[FourMomentum<Scalar>],
