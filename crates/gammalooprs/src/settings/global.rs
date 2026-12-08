@@ -1362,9 +1362,10 @@ pub struct MediumSettings {
     pub vacuum_subtraction: bool,
     /// Generate the phase-quenched minus unquenched difference; requires a non-vacuum mode.
     /// Every fermion must lie on a closed quark loop, and no boson, including the external
-    /// legs, may carry an adjustable chemical potential. The result is established as this
-    /// difference only for vector and scalar quark couplings; axial and pseudoscalar ones
-    /// (Z, G0) are accepted. For QCD vacuum graphs this is the contribution to
+    /// legs, may carry an adjustable chemical potential. This interpretation holds when
+    /// `det D_f(-mu_f) = det D_f(mu_f)^*` for each quark flavor, as with vector gauge and
+    /// scalar couplings; axial and pseudoscalar quark couplings (Z, G0) are accepted but
+    /// need separate justification. For QCD vacuum graphs this is the contribution to
     /// `p_PQ - p_QCD`, with the usual Minkowski pressure conversion.
     #[serde(skip_serializing_if = "is_false")]
     pub phase_quenched_difference: bool,
