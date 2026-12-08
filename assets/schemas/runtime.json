@@ -379,6 +379,31 @@
           },
           "maxItems": 4,
           "minItems": 4
+        },
+        {
+          "description": "A complex energy [real, imaginary] followed by three real spatial components.",
+          "type": "array",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/F"
+              },
+              "maxItems": 2,
+              "minItems": 2
+            },
+            {
+              "$ref": "#/$defs/F"
+            },
+            {
+              "$ref": "#/$defs/F"
+            },
+            {
+              "$ref": "#/$defs/F"
+            }
+          ]
         }
       ]
     },

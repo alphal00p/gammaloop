@@ -831,22 +831,17 @@ fn render_integrand_thresholds_table(
                 .to_string()
             };
             let status = match integrand_kind {
-                IntegrandKind::Amplitude => match threshold.classification.ok_or_else(|| {
-                    eyre!(
-                        "Amplitude threshold E-surface #{} in graph group #{} has no classification",
-                        threshold.esurface_id,
-                        group.group_id,
-                    )
-                })? {
-                    IntegrandEsurfaceClassification::Existing => {
+                IntegrandKind::Amplitude => match threshold.classification {
+                    Some(IntegrandEsurfaceClassification::Existing) => {
                         "existing".cyan().to_string()
                     }
-                    IntegrandEsurfaceClassification::Pinched => {
+                    Some(IntegrandEsurfaceClassification::Pinched) => {
                         "pinched".yellow().to_string()
                     }
-                    IntegrandEsurfaceClassification::NonExisting => {
+                    Some(IntegrandEsurfaceClassification::NonExisting) => {
                         "non-existing".dimmed().to_string()
                     }
+                    None => "unclassified".dimmed().to_string(),
                 },
                 IntegrandKind::CrossSection => {
                     if threshold.active_cuts.is_empty() {
@@ -2259,7 +2254,7 @@ mod test {
 
     #[test]
     fn amplitude_threshold_inventory_reports_source_graph_and_classification() {
-        let group = IntegrandGraphGroupInfo {
+        let mut group = IntegrandGraphGroupInfo {
             group_id: 0,
             graphs: vec![
                 IntegrandGraphInfo {
@@ -2301,6 +2296,12 @@ mod test {
         assert!(!rendered.contains("Active in cuts"));
         assert!(rendered.contains("#1 : member"));
         assert!(rendered.contains("pinched"));
+
+        group.threshold_esurfaces[0].classification = None;
+        let rendered = render_integrand_thresholds_table(&[&group], IntegrandKind::Amplitude)
+            .unwrap()
+            .unwrap();
+        assert!(rendered.contains("unclassified"));
     }
 
     #[test]

@@ -4605,6 +4605,10 @@ pub mod test {
                 inspect_ownership(integrand);
 
                 let evaluate_members = |integrand: &mut ProcessIntegrand| {
+                    let disabled = integrand
+                        .get_settings()
+                        .subtraction
+                        .disable_threshold_subtraction;
                     (0..2)
                         .map(|graph_id| {
                             let registry = match integrand {
@@ -4648,7 +4652,12 @@ pub mod test {
                                 .as_ref()
                                 .expect("each grouped member must record its own decomposition");
                             assert_eq!(decomposition.total(), event.weight);
-                            assert!(!decomposition.components.is_empty());
+                            if disabled {
+                                assert!(decomposition.components.is_empty());
+                                assert_eq!(decomposition.original, event.weight);
+                            } else {
+                                assert!(!decomposition.components.is_empty());
+                            }
                             let expected_multiplier = F(if graph_id == 0 { 1.0 } else { 2.0 });
                             for component in &decomposition.components {
                                 let metadata = &registry.components[component.component_id];
@@ -4707,6 +4716,12 @@ pub mod test {
                 inspect_ownership(loaded_integrand);
                 let after_load = evaluate_members(loaded_integrand);
                 assert_eq!(after_load, before_save);
+                loaded_integrand
+                    .get_mut_settings()
+                    .subtraction
+                    .disable_threshold_subtraction = true;
+                loaded_integrand.warm_up(&model).unwrap();
+                evaluate_members(loaded_integrand);
                 fs::remove_dir_all(&save_root).unwrap();
             })
             .expect("grouped-amplitude threshold ownership test thread must start")

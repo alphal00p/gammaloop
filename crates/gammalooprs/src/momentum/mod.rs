@@ -1221,6 +1221,12 @@ pub enum ExternalMomenta<T> {
     ComplexEnergy(([T; 2], T, T, T)),
 }
 
+impl ExternalMomenta<F<f64>> {
+    pub(crate) fn has_imaginary_energy(&self) -> bool {
+        matches!(self, Self::ComplexEnergy((energy, ..)) if energy[1].0 != 0.0)
+    }
+}
+
 impl<T: Copy> ExternalMomenta<T> {
     /// Real coordinates used for spatial sampling.
     pub fn real_components(&self) -> Option<[T; 4]> {
