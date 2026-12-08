@@ -6,7 +6,7 @@ use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::{EdgeIndex, Hedge};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::{AbstractIndex, ScopedIndex};
-use spenso::structure::representation::LibraryRep;
+use spenso::structure::representation::{LibraryRep, LibrarySlot};
 use spenso::structure::slot::{
     AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotError, SlotMatcher,
 };
@@ -86,6 +86,76 @@ impl Aind {
             .unwrap_or_else(|| expression.clone()))
     }
 
+    /// Transport an explicitly compact DOT's represented local slots into the
+    /// model frame. Canonical and finalized runtime artifacts bypass this chart.
+    /// See [`Self::validate_model_projector_slots`] for both input boundaries.
+    ///
+    /// # Errors
+    /// Returns the offending compact slot if its one-based model index overflows.
+    pub fn compact_to_model_hedge_slots(expression: &Atom) -> Result<Atom, AindError> {
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
+        Ok(
+            map_explicit_slots(expression.as_view(), &mut slots, &mut |part, slot| {
+                let PeekAind(Self::Hedge(hedge, local)) = slot.aind else {
+                    return Ok(None);
+                };
+                let local = local
+                    .checked_add(1)
+                    .ok_or_else(|| AindError::CompactSlotOverflow(part.to_owned()))?;
+                Ok(Some(
+                    slot.rep()
+                        .slot::<Self, _>(Self::Hedge(hedge, local))
+                        .to_atom(),
+                ))
+            })?
+            .unwrap_or_else(|| expression.clone()),
+        )
+    }
+
+    /// Validate the one-based local slots of a user-supplied model projector.
+    ///
+    /// This boundary does not change the native index codec: local zero remains
+    /// valid internally, with `hedge(h)` its canonical spelling. Model projectors
+    /// instead use `hedge(h, 1)` for the first slot, as the UFO rules do. A
+    /// command-line projector written only with `hedge(h)` slots is first renamed
+    /// by [`CompactSlotSpelling::normalize`].
+    ///
+    /// ```
+    /// use eyre::Result;
+    /// use gammalooprs::initialisation;
+    /// use gammalooprs::numerator::aind::Aind;
+    /// use symbolica::parse;
+    /// # fn main() -> Result<()> {
+    /// initialisation::initialise()?;
+    /// let compact = parse!("spenso::mink(4,gammalooprs::hedge(7))");
+    /// assert!(Aind::validate_model_projector_slots(compact.as_view()).is_err());
+    /// let model = Aind::compact_to_model_hedge_slots(&compact)?;
+    /// assert_eq!(model, parse!("spenso::mink(4,gammalooprs::hedge(7,1))"));
+    /// Aind::validate_model_projector_slots(model.as_view())?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns the offending represented half-edge slot when its local index is zero.
+    pub fn validate_model_projector_slots(expression: AtomView<'_>) -> Result<(), AindError> {
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
+        let mut zero_slot = None;
+        visit_explicit_slots(expression, &mut slots, &mut |part, slot| {
+            if let PeekAind(Self::Hedge(_, 0)) = slot.aind {
+                zero_slot = Some(part.to_owned());
+                return false;
+            }
+            true
+        });
+        match zero_slot {
+            Some(slot) => Err(AindError::ZeroProjectorSlot(slot)),
+            None => Ok(()),
+        }
+    }
+
     /// Parse an index as [`TryFrom`] does, without reserving a parsed dummy in
     /// the process-wide allocator, so inspection never changes later allocations.
     pub(crate) fn peek(view: AtomView<'_>) -> Result<Self, AindError> {
@@ -150,6 +220,134 @@ impl Aind {
         });
         next
     }
+}
+
+/// The half-edge slot spellings of one compact input, such as a compact DOT graph
+/// or a command-line projector.
+///
+/// Current input writes `hedge(h, k)` for model slot `k` of half-edge `h`, counted
+/// from one. Compact files of GammaLoop's earlier convention count every local slot
+/// from zero, so their `hedge(h)` is model slot one and their `hedge(h, 1)` model
+/// slot two. An input that writes only one-argument slots is therefore renamed slot
+/// by slot to `hedge(h, 1)`. An input that writes only two-argument slots keeps
+/// them. An input that mixes the two spellings is refused: renaming its `hedge(h)`
+/// would merge distinct slots of the earlier convention.
+///
+/// Only represented slots, such as `spenso::mink(4, hedge(h))`, count; other
+/// owners, momenta and literal indices keep their meaning.
+///
+/// ```
+/// use eyre::Result;
+/// use gammalooprs::initialisation;
+/// use gammalooprs::numerator::aind::{AindError, CompactSlotSpelling};
+/// use symbolica::parse;
+/// # fn main() -> Result<()> {
+/// initialisation::initialise()?;
+/// let compact = parse!("gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(7)))");
+/// let model = parse!("gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(7,1)))");
+/// assert_eq!(CompactSlotSpelling::normalize(compact.clone())?, model);
+/// assert_eq!(CompactSlotSpelling::normalize(model.clone())?, model);
+/// let mixed = compact * parse!("gammalooprs::ϵ(1,spenso::mink(4,gammalooprs::hedge(8,1)))");
+/// assert!(matches!(
+///     CompactSlotSpelling::normalize(mixed),
+///     Err(AindError::MixedCompactSlots { .. })
+/// ));
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct CompactSlotSpelling {
+    one_argument: Option<Atom>,
+    two_argument: Option<Atom>,
+}
+
+impl CompactSlotSpelling {
+    /// Record the spelling of every represented half-edge slot of `expression`.
+    /// See [`CompactSlotSpelling`] for an example.
+    pub fn record(&mut self, expression: AtomView<'_>) {
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
+        visit_explicit_slots(expression, &mut slots, &mut |part, slot| {
+            if let PeekAind(Aind::Hedge(..)) = slot.aind {
+                let first = match hedge_index_arguments(part) {
+                    Some(1) => &mut self.one_argument,
+                    Some(_) => &mut self.two_argument,
+                    None => return true,
+                };
+                first.get_or_insert_with(|| part.to_owned());
+            }
+            true
+        });
+    }
+
+    /// Whether the recorded input writes its slots in the one-argument spelling,
+    /// which [`Self::rename`] converts. See [`CompactSlotSpelling`] for an example.
+    ///
+    /// # Errors
+    /// Returns [`AindError::MixedCompactSlots`], with one slot of each spelling,
+    /// when the input mixes them.
+    pub fn is_one_argument(&self) -> Result<bool, AindError> {
+        match (&self.one_argument, &self.two_argument) {
+            (Some(one_argument), Some(two_argument)) => Err(AindError::MixedCompactSlots {
+                one_argument: one_argument.clone(),
+                two_argument: two_argument.clone(),
+            }),
+            (one_argument, _) => Ok(one_argument.is_some()),
+        }
+    }
+
+    /// Rename every represented one-argument slot `hedge(h)` of `expression` to
+    /// `hedge(h, 1)`. See [`CompactSlotSpelling`] for an example.
+    pub fn rename(expression: &Atom) -> Atom {
+        let _ = GS.hedgeaind;
+        let mut slots = SlotMatcher::default();
+        map_explicit_slots::<std::convert::Infallible>(
+            expression.as_view(),
+            &mut slots,
+            &mut |part, slot| {
+                if let PeekAind(Aind::Hedge(hedge, 0)) = slot.aind
+                    && hedge_index_arguments(part) == Some(1)
+                {
+                    return Ok(Some(
+                        slot.rep().slot::<Aind, _>(Aind::Hedge(hedge, 1)).to_atom(),
+                    ));
+                }
+                Ok(None)
+            },
+        )
+        .unwrap_or_else(|never| match never {})
+        .unwrap_or_else(|| expression.clone())
+    }
+
+    /// Normalize the slots of one self-contained compact expression, such as a
+    /// command-line projector. See [`CompactSlotSpelling`] for an example.
+    ///
+    /// # Errors
+    /// Returns [`AindError::MixedCompactSlots`] when `expression` mixes the spellings.
+    pub fn normalize(expression: Atom) -> Result<Atom, AindError> {
+        let mut spelling = Self::default();
+        spelling.record(expression.as_view());
+        Ok(if spelling.is_one_argument()? {
+            Self::rename(&expression)
+        } else {
+            expression
+        })
+    }
+}
+
+/// The number of arguments of the half-edge index function inside a represented slot.
+fn hedge_index_arguments(slot: AtomView<'_>) -> Option<usize> {
+    let mut arguments = None;
+    slot.visitor(&mut |part| {
+        if arguments.is_none()
+            && let AtomView::Fun(index) = part
+            && (index.get_symbol() == GS.hedgeaind || index.get_symbol() == symbol!("hedge"))
+        {
+            arguments = Some(index.get_nargs());
+        }
+        arguments.is_none()
+    });
+    arguments
 }
 
 pub trait NewAind {
@@ -366,8 +564,27 @@ impl<'a> From<Aind> for AtomOrView<'a> {
     }
 }
 
-#[derive(Error, Debug)]
+#[derive(Error, Debug, PartialEq, Eq)]
 pub enum AindError {
+    /// Compact-to-model overflow; see [`Aind::validate_model_projector_slots`].
+    #[error("compact half-edge slot {0} exceeds the one-based model index range")]
+    CompactSlotOverflow(Atom),
+    /// A zero local model-projector slot; see [`Aind::validate_model_projector_slots`].
+    #[error(
+        "{0} uses half-edge index 0; model projector indices are hedge(h, k) with k counted from one"
+    )]
+    ZeroProjectorSlot(Atom),
+    /// A compact input mixing half-edge slot spellings; see [`CompactSlotSpelling`].
+    #[error(
+        "{one_argument} and {two_argument} mix the one- and two-argument half-edge slot \
+         spellings. Compact files of the earlier convention shift every slot by one, so \
+         hedge(h) is model slot one and hedge(h, 1) model slot two there; write every slot \
+         as hedge(h, k), with k counted from one"
+    )]
+    MixedCompactSlots {
+        one_argument: Atom,
+        two_argument: Atom,
+    },
     #[error("Argument is not a natural number")]
     NotNatural,
     #[error("Argument  {0} is not a valid index")]
@@ -448,10 +665,64 @@ impl ParseableAind for PeekAind {
     }
 }
 
-fn transport_hedge_slots(
+fn visit_explicit_slots(
     expression: AtomView<'_>,
     slots: &mut SlotMatcher,
-) -> eyre::Result<Option<Atom>> {
+    visit: &mut impl FnMut(AtomView<'_>, LibrarySlot<PeekAind>) -> bool,
+) -> bool {
+    if expression
+        .get_symbol()
+        .is_some_and(|head| SPENSO_TAG.is_scalar_metadata(head))
+    {
+        return true;
+    }
+    if let Ok(slot) = slots.parse::<LibraryRep, PeekAind>(expression) {
+        return visit(expression, slot);
+    }
+    if slots.parse_representation::<LibraryRep>(expression).is_ok() {
+        return true;
+    }
+    match expression {
+        AtomView::Add(sum) => {
+            for term in sum.iter() {
+                if !visit_explicit_slots(term, slots, visit) {
+                    return false;
+                }
+            }
+            true
+        }
+        AtomView::Mul(product) => {
+            for factor in product.iter() {
+                if !visit_explicit_slots(factor, slots, visit) {
+                    return false;
+                }
+            }
+            true
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            visit_explicit_slots(base, slots, visit) && visit_explicit_slots(exponent, slots, visit)
+        }
+        AtomView::Fun(function) => {
+            let symbol = function.get_symbol();
+            for argument in function.iter() {
+                if InterfaceInference::explicit_index_argument(symbol, argument, slots)
+                    && !visit_explicit_slots(argument, slots, visit)
+                {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+fn map_explicit_slots<E>(
+    expression: AtomView<'_>,
+    slots: &mut SlotMatcher,
+    map: &mut impl FnMut(AtomView<'_>, LibrarySlot<PeekAind>) -> Result<Option<Atom>, E>,
+) -> Result<Option<Atom>, E> {
     if expression
         .get_symbol()
         .is_some_and(|head| SPENSO_TAG.is_scalar_metadata(head))
@@ -459,29 +730,19 @@ fn transport_hedge_slots(
         return Ok(None);
     }
     if let Ok(slot) = slots.parse::<LibraryRep, PeekAind>(expression) {
-        let PeekAind(Aind::Hedge(hedge, local)) = slot.aind else {
-            return Ok(None);
-        };
-        let local = local.checked_add(1).ok_or_else(|| {
-            eyre::eyre!("compact half-edge index exceeds the native UFO index range")
-        })?;
-        return Ok(Some(
-            slot.rep()
-                .slot::<Aind, _>(Aind::Hedge(hedge, local))
-                .to_atom(),
-        ));
+        return map(expression, slot);
     }
     if slots.parse_representation::<LibraryRep>(expression).is_ok() {
         return Ok(None);
     }
     let mut children = |children: Vec<AtomView<'_>>,
                         indexed: &dyn Fn(AtomView<'_>, &mut SlotMatcher) -> bool|
-     -> eyre::Result<Option<Vec<Atom>>> {
+     -> Result<Option<Vec<Atom>>, E> {
         let mut changed = false;
         let mut replaced = Vec::with_capacity(children.len());
         for &child in &children {
             if indexed(child, slots)
-                && let Some(mapped) = transport_hedge_slots(child, slots)?
+                && let Some(mapped) = map_explicit_slots(child, slots, map)?
             {
                 changed = true;
                 replaced.push(mapped);
@@ -508,6 +769,25 @@ fn transport_hedge_slots(
         }
         _ => Ok(None),
     }
+}
+
+fn transport_hedge_slots(
+    expression: AtomView<'_>,
+    slots: &mut SlotMatcher,
+) -> eyre::Result<Option<Atom>> {
+    map_explicit_slots(expression, slots, &mut |_, slot| {
+        let PeekAind(Aind::Hedge(hedge, local)) = slot.aind else {
+            return Ok(None);
+        };
+        let local = local.checked_add(1).ok_or_else(|| {
+            eyre::eyre!("compact half-edge index exceeds the native UFO index range")
+        })?;
+        Ok(Some(
+            slot.rep()
+                .slot::<Aind, _>(Aind::Hedge(hedge, local))
+                .to_atom(),
+        ))
+    })
 }
 
 impl TryFrom<AtomView<'_>> for Aind {
@@ -541,7 +821,7 @@ mod tests {
     use spenso::structure::dimension::Dimension;
     use spenso::structure::representation::{LibrarySlot, Minkowski, RepName};
     use symbolica::atom::{Atom, AtomCore};
-    use symbolica::{function, parse_lit, symbol};
+    use symbolica::{function, parse, parse_lit, symbol};
 
     use crate::initialisation::{self, initialise};
 
@@ -556,8 +836,101 @@ mod tests {
     }
 
     #[test]
+    fn compact_slot_transport_is_distinct_from_model_projector_validation() {
+        initialisation::initialise().unwrap();
+        let compact = parse!("gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(7)))");
+        let model = parse!("gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(7,1)))");
+        assert_eq!(Aind::compact_to_model_hedge_slots(&compact).unwrap(), model);
+        Aind::validate_model_projector_slots(model.as_view()).unwrap();
+        assert!(matches!(
+            Aind::validate_model_projector_slots(compact.as_view()),
+            Err(AindError::ZeroProjectorSlot(_))
+        ));
+        let overflow = parse!("spenso::mink(4,gammalooprs::hedge(7,65535))");
+        assert!(matches!(
+            Aind::compact_to_model_hedge_slots(&overflow),
+            Err(AindError::CompactSlotOverflow(_))
+        ));
+    }
+
+    #[test]
+    fn compact_slot_spellings_are_renamed_kept_or_refused() {
+        initialisation::initialise().unwrap();
+        let spelled = |local: &str| {
+            parse!(format!(
+                "gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0{local})))\
+                 *spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(1{local}))),\
+                 spenso::cof(3,gammalooprs::hedge(2{local})))\
+                 *gammalooprs::Q(3,spenso::mink(4,gammalooprs::edge(3)))"
+            ))
+        };
+        let model = spelled(",1");
+        // One-argument slots, dual ones included, become model slot one.
+        assert_eq!(CompactSlotSpelling::normalize(spelled("")).unwrap(), model);
+        assert_eq!(
+            CompactSlotSpelling::normalize(model.clone()).unwrap(),
+            model
+        );
+        // An explicit local zero is a two-argument slot and stays for validation.
+        let zero = spelled(",0");
+        assert_eq!(CompactSlotSpelling::normalize(zero.clone()).unwrap(), zero);
+        let without_slots = parse!("gammalooprs::Q(3,spenso::mink(4,gammalooprs::edge(3)))");
+        assert_eq!(
+            CompactSlotSpelling::normalize(without_slots.clone()).unwrap(),
+            without_slots
+        );
+        for second in ["gammalooprs::hedge(1,1)", "gammalooprs::hedge(1,0)"] {
+            let mixed = spelled("") * parse!(format!("spenso::mink(4,{second})"));
+            let Err(AindError::MixedCompactSlots {
+                one_argument,
+                two_argument,
+            }) = CompactSlotSpelling::normalize(mixed)
+            else {
+                panic!("mixed spellings must be refused");
+            };
+            assert_eq!(
+                one_argument,
+                parse!("spenso::mink(4,gammalooprs::hedge(0))")
+            );
+            assert_eq!(two_argument, parse!(format!("spenso::mink(4,{second})")));
+        }
+    }
+
+    #[test]
+    fn projector_boundary_preserves_native_zero_serialization() {
+        initialisation::initialise().unwrap();
+        let zero = Aind::Hedge(17, 0);
+        let short = function!(GS.hedgeaind, 17);
+        let explicit_zero = function!(GS.hedgeaind, 17, 0);
+        assert_eq!(zero.to_atom(), short);
+        assert_eq!(Aind::from_view(explicit_zero.as_view()).unwrap(), zero);
+        assert_eq!(Aind::from_view(short.as_view()).unwrap(), zero);
+        for local in [1, 2, u16::MAX] {
+            let expression = function!(
+                symbol!("spenso::mink"),
+                4,
+                function!(GS.hedgeaind, 0, i64::from(local))
+            );
+            Aind::validate_model_projector_slots(expression.as_view()).unwrap();
+        }
+        for zero in [short, explicit_zero] {
+            let expression = function!(symbol!("spenso::mink"), 4, zero);
+            assert!(matches!(
+                Aind::validate_model_projector_slots(expression.as_view()),
+                Err(AindError::ZeroProjectorSlot(_))
+            ));
+        }
+        // A zero-valued owner, scalar coefficient or non-half-edge local index
+        // is outside this boundary and must not be shifted or rejected.
+        Aind::validate_model_projector_slots(
+            parse!("gammalooprs::Q(0,spenso::mink(4,gammalooprs::edge(3)))").as_view(),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn parses_gammaloop_owned_aind_symbols() {
-        initialise().unwrap();
+        initialisation::initialise().unwrap();
 
         let cases = [
             (Aind::Dummy(111), function!(GS.dummyaind, 111i64)),
@@ -676,7 +1049,7 @@ mod tests {
 
     #[test]
     fn parses_indexed_gammaloop_tensors_without_compact_rewrite() {
-        initialise().unwrap();
+        initialisation::initialise().unwrap();
 
         let bis0 = function!(symbol!("spenso::bis"), 4i64, Atom::from(Aind::Hedge(0, 0)));
         let bis1 = function!(symbol!("spenso::bis"), 4i64, Atom::from(Aind::Hedge(1, 0)));
@@ -700,7 +1073,7 @@ mod tests {
 
     #[test]
     fn test_structure_parsing() {
-        initialise().unwrap();
+        initialisation::initialise().unwrap();
         let _ = spenso::tensor_symbol!("gammalooprs::tests::index_fixture");
         let expr = parse_lit!(gammalooprs::tests::index_fixture(
             spenso::mink(4, edge(1, 1)),

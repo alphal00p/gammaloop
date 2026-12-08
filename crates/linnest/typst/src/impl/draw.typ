@@ -1748,7 +1748,7 @@
 // The native batch receives actual canonical geometry, not an approximate head
 // envelope. Context-dependent hooks and shapes retain their drawing semantics.
 #let _mark-carrier-footprint-spec(ctx, packets, style) = {
-  if (not _has-mark(style) or _has-pattern(style) or ctx.debug
+  if ("footprints" not in cetz.mark or not _has-mark(style) or _has-pattern(style) or ctx.debug
     or (type(ctx.resolve-coordinate) == array and ctx.resolve-coordinate.len() > 0)
     or cetz.mark.check-mark(cetz.styles.resolve(ctx.style, root: "line").mark)
     or cetz.mark.check-mark(cetz.styles.resolve(ctx.style, root: "bezier").mark)
@@ -1846,9 +1846,103 @@
   )
 }
 
+// Pure-Typst contact placement and shaft trimming fallback when CeTZ does not
+// provide the optional native `cetz.mark.geometry` batch kernel.
+#let _mark-carrier-geometry(carrier) = {
+  let total = carrier.total
+  let cuts = (none, none)
+  let marks = ()
+  for entry in carrier.marks {
+    let (tip, back, length, at, side) = (entry.tip, entry.back, entry.length, entry.at, entry.side)
+    let axis = cetz.vector.sub(back, tip)
+    let compression = if length == 0 { 1 } else { calc.min(1, total / length) }
+    let direction = if axis.first() < 0 { -1 } else { 1 }
+    let stations = ()
+    for point in (tip, back) {
+      stations.push(at + if length == 0 { 0 } else {
+        cetz.vector.dot(point, axis) / length * direction * compression
+      })
+    }
+    let low = calc.min(..stations)
+    let span = calc.abs(stations.last() - stations.first())
+    let inward = calc.clamp(low, 0, calc.max(0, total - span)) - low
+    stations = (
+      calc.clamp(stations.first() + inward, 0, total),
+      calc.clamp(stations.last() + inward, 0, total),
+    )
+    let contacts = ()
+    for station in stations {
+      contacts.push(cetz.path-util.point-at(carrier.segments, if side == 1 { total - station } else { station }))
+    }
+    let chord = cetz.vector.sub(contacts.last().point, contacts.first().point)
+    let angle = if cetz.vector.len(chord) == 0 { 0deg } else { calc.atan2(..chord.slice(0, 2)) }
+    let reference-angle = if length == 0 { 0deg } else { calc.atan2(..axis.slice(0, 2)) }
+    let alignment = cetz.matrix.mul-mat(
+      cetz.matrix.transform-translate(..contacts.first().point),
+      cetz.matrix.transform-rotate-z(angle),
+      cetz.matrix.transform-scale((if length == 0 { 1 } else { cetz.vector.len(chord) / length }, 1, 1)),
+      cetz.matrix.transform-rotate-z(-reference-angle),
+      cetz.matrix.transform-translate(..cetz.vector.scale(tip, -1)),
+    )
+    marks.push((alignment: alignment))
+    if entry.shorten {
+      let contact = if entry.straight { 0 } else { if stations.first() > stations.last() { 0 } else { 1 } }
+      cuts.at(side) = contacts.at(contact)
+    }
+  }
+  let painted = carrier.segments
+  if carrier.paint and cuts != (none, none) {
+    let (origin, closed, commands) = carrier.segments.first()
+    let bezier = cetz.path-util.bezier
+    let bounds = cuts.enumerate().map(((side, cut)) => {
+      if cut == none { return side * commands.len() }
+      let (kind, ..args) = commands.at(cut.segment-index)
+      let t = if kind == "l" {
+        cut.distance / cetz.vector.dist(cut.previous-point, args.last())
+      } else {
+        bezier.cubic-t-for-distance(cut.previous-point, args.last(), ..args.slice(0, 2), cut.distance, samples: cetz.path-util.number-of-samples(auto))
+      }
+      cut.segment-index + calc.clamp(t, 0, 1)
+    })
+    painted = ()
+    if bounds.first() < bounds.last() {
+      let first = calc.floor(bounds.first())
+      let last = calc.ceil(bounds.last()) - 1
+      if first > 0 { origin = commands.at(first - 1).last() }
+      commands = commands.slice(first, last + 1)
+      let end = bounds.last() - last
+      let start = (bounds.first() - first) / if first == last { end } else { 1 }
+      for (side, t) in (end, start).enumerate() {
+        let index = if side == 0 { commands.len() - 1 } else { 0 }
+        let previous = if index == 0 { origin } else { commands.at(index - 1).last() }
+        let (kind, ..args) = commands.at(index)
+        if kind == "c" {
+          let (s, e, c1, c2) = bezier.split(previous, args.last(), ..args.slice(0, 2), t).at(side)
+          if side == 1 { origin = s }
+          args = (c1, c2, e)
+        } else if side == 0 {
+          args = (cetz.vector.lerp(previous, args.last(), t),)
+        } else { origin = cetz.vector.lerp(previous, args.last(), t) }
+        commands.at(index) = (kind, ..args)
+      }
+      painted = ((origin, closed, commands),)
+    }
+  }
+  (segments: painted, marks: marks)
+}
+
+#let _resolve-mark-carriers(carriers) = {
+  if carriers.len() == 0 { return () }
+  if "geometry" in cetz.mark {
+    cetz.mark.geometry(carriers)
+  } else {
+    carriers.map(_mark-carrier-geometry)
+  }
+}
+
 #let _mark-carrier(draw-style, element, paint, ratio, shift, ctx) = {
   let plan = _prepare-mark-carrier(draw-style, element, paint, ratio, shift, ctx)
-  _paint-mark-carrier(plan, cetz.mark.geometry((plan.geometry,)).first())
+  _paint-mark-carrier(plan, _resolve-mark-carriers((plan.geometry,)).first())
 }
 
 #let _mark-carrier-input(path, style, paint: false) = {
@@ -2087,7 +2181,7 @@
     prepared.push((painted: painted.drawables, marker: plan))
     if plan != none { carriers.push(plan.geometry) }
   }
-  let placements = if carriers.len() == 0 { () } else { cetz.mark.geometry(carriers) }
+  let placements = _resolve-mark-carriers(carriers)
   let next = 0
   let results = ()
   for path in prepared {
@@ -2105,7 +2199,9 @@
 // The general rendering owner remains the reference for geometry whose custom
 // callbacks depend on the individual carrier or on CeTZ's evolving context.
 #let _annotation-candidate-bounds(ctx, packets, style) = {
-  let spec = _mark-carrier-footprint-spec(ctx, packets, style)
+  let spec = if "footprints" in cetz.mark {
+    _mark-carrier-footprint-spec(ctx, packets, style)
+  } else { none }
   if spec == none {
     let paths = packets.map(packet => cbor(packet.layers).map(layer =>
       layer.path + (offset: packet.offset))).flatten()

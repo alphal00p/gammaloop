@@ -303,6 +303,7 @@ pub struct ParseState<Aind = AbstractIndex, View = ()> {
     metric: Symbol,
     next_dummy: Rc<Cell<usize>>,
     reserved_indices: Rc<RefCell<HashSet<Atom>>>,
+    parser_dummies: Rc<RefCell<HashSet<Atom>>>,
     _aind: PhantomData<fn() -> Aind>,
 }
 
@@ -330,6 +331,7 @@ impl<Aind> Default for ParseState<Aind> {
             metric: crate::network::library::symbolic::ETS.metric,
             next_dummy: Rc::new(Cell::new(1_000_000)),
             reserved_indices: Rc::default(),
+            parser_dummies: Rc::default(),
             _aind: PhantomData,
         }
     }
@@ -383,6 +385,7 @@ impl<Aind, View> ParseState<Aind, View> {
             metric: self.metric,
             next_dummy: self.next_dummy,
             reserved_indices: self.reserved_indices,
+            parser_dummies: self.parser_dummies,
             _aind: self._aind,
         }
     }
@@ -434,7 +437,9 @@ impl<Aind: DummyAind + ParseableAind, View> ParseState<Aind, View> {
     pub fn fresh_index(&self) -> Aind {
         loop {
             let atom = Aind::new_dummy().to_atom();
-            if self.reserved_indices.borrow_mut().insert(atom.clone()) {
+            if !self.parser_dummies.borrow().contains(&atom)
+                && self.reserved_indices.borrow_mut().insert(atom.clone())
+            {
                 return Aind::from_view(atom.as_view()).unwrap_or_else(|_| {
                     panic!("fresh dummy atoms must remain valid abstract indices")
                 });
@@ -447,7 +452,9 @@ impl<Aind: DummyAind + ParseableAind, View> ParseState<Aind, View> {
             let index = self.next_dummy.get();
             self.next_dummy.set(index + 1);
             let dummy = Aind::new_dummy_at(index);
-            if self.reserved_indices.borrow_mut().insert(dummy.to_atom()) {
+            let atom = dummy.to_atom();
+            if !self.reserved_indices.borrow().contains(&atom) {
+                self.parser_dummies.borrow_mut().insert(atom);
                 return dummy;
             }
         }
@@ -1541,6 +1548,7 @@ where
         }
 
         state.depth += 1;
+        let mut base_next_dummy = state.next_dummy.get();
         let mut iter = value.iter();
 
         let first_atom = iter.next().unwrap();
@@ -1555,6 +1563,28 @@ where
             settings,
             retain,
         )?;
+        let first_end = state.next_dummy.get();
+        let mut high_next_dummy = first_end;
+        let exposes_allocated_dummy = |construction: &Construction<Str, K, Aind, T::Admission>,
+                                       node: NodeIndex,
+                                       start: usize,
+                                       end: usize| {
+            if start == end {
+                return false;
+            }
+            let slots = construction.slots(node);
+            !slots.is_empty()
+                && (start..end).any(|index| {
+                    let candidate = Aind::new_dummy_at(index);
+                    slots.iter().any(|slot| slot.aind() == candidate)
+                })
+        };
+        // Only reuse internal shorthand dummies across sibling summands; if a
+        // summand exposed a newly minted bare/positional port, keep advancing
+        // so distinct open positional ports never collide across summands.
+        if exposes_allocated_dummy(construction, first, base_next_dummy, first_end) {
+            base_next_dummy = first_end;
+        }
         if settings.take_first_term_from_sum {
             Ok(first)
         } else if settings.precontract_scalars {
@@ -1562,7 +1592,8 @@ where
 
             let rest: Result<Vec<_>, _> = iter
                 .filter_map(|a| {
-                    match Self::try_from_view_impl(
+                    state.next_dummy.set(base_next_dummy);
+                    let parsed = Self::try_from_view_impl(
                         construction,
                         a,
                         state.clone(),
@@ -1570,8 +1601,19 @@ where
                         function_library,
                         settings,
                         retain,
-                    ) {
+                    );
+                    let summand_end = state.next_dummy.get();
+                    high_next_dummy = high_next_dummy.max(summand_end);
+                    match parsed {
                         Ok(n) => {
+                            if exposes_allocated_dummy(
+                                construction,
+                                n,
+                                base_next_dummy,
+                                summand_end,
+                            ) {
+                                base_next_dummy = high_next_dummy;
+                            }
                             profile::bump(Counter::AddTerm, 1);
                             if construction
                                 .state(n)
@@ -1597,6 +1639,7 @@ where
                     }
                 })
                 .collect();
+            state.next_dummy.set(high_next_dummy);
 
             let mut res = rest?;
 
@@ -1653,7 +1696,8 @@ where
         } else {
             let rest: Result<Vec<_>, _> = iter
                 .map(|a| {
-                    match Self::try_from_view_impl(
+                    state.next_dummy.set(base_next_dummy);
+                    let parsed = Self::try_from_view_impl(
                         construction,
                         a,
                         state.clone(),
@@ -1661,8 +1705,19 @@ where
                         function_library,
                         settings,
                         retain,
-                    ) {
+                    );
+                    let summand_end = state.next_dummy.get();
+                    high_next_dummy = high_next_dummy.max(summand_end);
+                    match parsed {
                         Ok(n) => {
+                            if exposes_allocated_dummy(
+                                construction,
+                                n,
+                                base_next_dummy,
+                                summand_end,
+                            ) {
+                                base_next_dummy = high_next_dummy;
+                            }
                             profile::bump(Counter::AddTerm, 1);
                             if construction
                                 .state(n)
@@ -1683,6 +1738,7 @@ where
                     }
                 })
                 .collect();
+            state.next_dummy.set(high_next_dummy);
 
             construction.sum(std::iter::once(first).chain(rest?).collect())
         }

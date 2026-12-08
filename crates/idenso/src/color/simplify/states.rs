@@ -372,10 +372,11 @@ impl ColorAlgebraSimplifier {
         if let Some(canonical) = hit {
             return Some(canonical);
         }
-        let canonical = match relabelled.canonize_tensors(pool) {
-            Ok(canonical) => canonical.canonical_form,
-            Err(_) => relabelled.clone(),
-        };
+        let canonical =
+            match crate::tensor::canonicalize::canonize_tensor_atoms(relabelled.as_view(), pool) {
+                Ok(canonical) => canonical.canonical_form,
+                Err(_) => relabelled.clone(),
+            };
         self.canonical_cache
             .borrow_mut()
             .insert(relabelled, canonical.clone());

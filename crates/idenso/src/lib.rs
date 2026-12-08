@@ -1394,7 +1394,7 @@ pub mod test {
                     CanonicalOrderingSettings::new()
                         .include_attributes(false)
                         .include_namespace(false)
-                ),@"(conj(p(1,mink(4,d_0)))*gamma(bis(4,d_1),bis(4,d_2),mink(4,d_0))+g(bis(4,d_1),bis(4,d_2)))*conj(u(2,bis(4,d_3)))*gamma0(bis(4,d_1),bis(4,d_3))*u(1,bis(4,d_2))"
+                ),@"(conj(p(1,mink(4,d_0)))*gamma(bis(4,d_2),bis(4,d_1),mink(4,d_0))+g(bis(4,d_1),bis(4,d_2)))*conj(u(2,bis(4,d_3)))*gamma0(bis(4,d_2),bis(4,d_3))*u(1,bis(4,d_1))"
         );
     }
 
@@ -1421,7 +1421,7 @@ pub mod test {
             .expect("test expression should canonicalize");
 
         assert_snapshot!(
-            can.to_bare_ordered_string(),@"-1*f(coad(8,d_0),coad(8,d_1),coad(8,d_2))*t(coad(8,d_0),cof(3,d_4),dind(cof(3,d_3)))*t(coad(8,d_1),cof(3,d_5),dind(cof(3,d_4)))*t(coad(8,d_2),cof(3,d_3),dind(cof(3,d_5)))"
+            can.to_bare_ordered_string(),@"f(coad(8,d_0),coad(8,d_1),coad(8,d_2))*t(coad(8,d_0),cof(3,d_3),dind(cof(3,d_4)))*t(coad(8,d_1),cof(3,d_4),dind(cof(3,d_5)))*t(coad(8,d_2),cof(3,d_5),dind(cof(3,d_3)))"
         );
 
         //  gives

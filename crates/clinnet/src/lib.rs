@@ -900,7 +900,7 @@ mod tests {
                 .is_some()
         );
         assert!(KURVST_PACKAGE_ASSETS.get_file("src/impl.typ").is_some());
-        for name in ["ec-layout.wasm", "LICENSE.ec-layout", "LICENSE.clarabel"] {
+        for name in ["ec-layout.wasm", "LICENSE.ec-layout"] {
             assert!(
                 !LINNEST_PACKAGE_ASSETS
                     .get_file(name)
@@ -922,7 +922,6 @@ mod tests {
                                 | "kurvst.wasm"
                                 | "ec-layout.wasm"
                                 | "LICENSE.ec-layout"
-                                | "LICENSE.clarabel"
                         )
                     )
             }));

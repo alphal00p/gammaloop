@@ -132,6 +132,31 @@ impl GenerationSettings {
         Ok(())
     }
 
+    /// Reject stored processes whose diagram grouping identified internal lines by
+    /// propagator denominator alone when preprocessing or generating integrands in a
+    /// non-vacuum medium, where thermal statistics and chemical potentials depend on
+    /// line species and orientation.
+    pub fn validate_for_grouping(&self, grouping: &feynkit_generator::Grouping) -> EyreResult<()> {
+        if self.medium.mode == MediumMode::Vacuum {
+            return Ok(());
+        }
+        let identifies_equal_denominators = match grouping {
+            feynkit_generator::Grouping::Identical(options)
+            | feynkit_generator::Grouping::UpToSign(options)
+            | feynkit_generator::Grouping::UpToScalar(options) => {
+                options.identify_equal_denominators
+            }
+            feynkit_generator::Grouping::None => false,
+        };
+        if identifies_equal_denominators {
+            return Err(eyre!(
+                "Cannot preprocess or generate integrands in medium mode `{:?}` for a process whose diagrams were grouped with `identify_equal_denominators = true` (vacuum grouping may have merged species with different thermal statistics, chemical potentials, or line orientations); regenerate the diagrams with the medium mode active or with `--numerator-grouping no_grouping`",
+                self.medium.mode
+            ));
+        }
+        Ok(())
+    }
+
     fn deserialize_three_dimensional_representations<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Vec<RepresentationMode>, D::Error> {

@@ -195,6 +195,13 @@ depends = []
 depends = []
 setup = "from symbolica.community.graph import Graph, DotCodec\ngraph = Graph.from_dot(\"digraph { a -> b; b -> c; c -> a; }\", DotCodec.topology())"
 
+[cell."docs/products/linnet/content/algorithms.typ:2"]
+depends = []
+setup = "from symbolica.community import graph as g\ngraph_a = g.build(g.node('a', data='x'), g.node('b', data='y'), g.edge(g.source('a'), second=g.sink('b'), data='e', orientation=g.Orientation.Undirected))\ngraph_b = g.build(g.node('n0', data='y'), g.node('n1', data='x'), g.edge(g.source('n1'), second=g.sink('n0'), data='e', orientation=g.Orientation.Undirected))"
+
+[cell."docs/products/linnet/content/algorithms.typ:3"]
+depends = []
+
 [cell."docs/products/linnet/content/api.typ:1"]
 depends = []
 

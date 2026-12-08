@@ -48,7 +48,7 @@ use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Sym
 use symbolica::function;
 use symbolica_utils::{AtomPrintExt, IntoArgs, IntoSymbol};
 
-mod canonicalize;
+pub(crate) mod canonicalize;
 mod collection;
 pub(crate) mod planning;
 #[cfg(test)]

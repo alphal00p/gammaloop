@@ -56,7 +56,9 @@ before `generate`:
 
 The mode is fixed at generation; changing it requires regenerating the integrand. The inverse
 temperature and chemical potentials are runtime values that can change per integrand without
-regeneration.
+regeneration. Numerator grouping in a medium keeps lines of different species apart even when
+their propagator denominators agree, since their statistics and chemical potentials weight them
+differently; vacuum generation may group such lines.
 #link("reference/cli/settings/cli/global/generation/threshold-subtraction/#setting-cli-global-generation-threshold-subtraction-enable-thresholds-39fd8091d536c278")[`enable_thresholds`]
 defaults to `true` and is rejected in medium modes, so disable it explicitly:
 

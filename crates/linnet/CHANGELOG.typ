@@ -18,10 +18,21 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 === Added
 
+- Add half-edge graph canonization and isomorphism (`half_edge::canon`), including
+  keyed `canonize_by`, `is_isomorphic_by`, automorphism group counts and generators,
+  node/edge/half-edge orbits, and `CanonicalForm`.
+- Add staged diagram generation (`half_edge::generate`: `Theory`, `Query`, `Plan`,
+  `Skeleton`, `Dressed`, `Diagram`, `Classes`, and batched parallel execution hooks).
 - Add `Permutation::try_from_map`, `try_from_inv`, `try_from_cycles`, and
   `try_from_cycles_ordered` for fallible construction with `PermutationError`.
 - Add `TryFrom<Vec<usize>>` for `Permutation`, with `PermutationError` as its error type.
 - Add `Copy` and `Hash` implementations for `PermutationError`.
+
+=== Removed
+
+- *Breaking:* remove `all_s_t_cuts_impl`; use `all_cuts` / `all_cuts_from_ids`, which
+  return an empty result when no terminal-rooted partition exists (including graphs with
+  live isolated nodes).
 
 === Other
 

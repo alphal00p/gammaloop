@@ -39,11 +39,7 @@ let
 
   docsTypst = typst015.withPackages (
     typstPackages: with typstPackages; [
-      # Linnest's marker batching uses the same reviewed CeTZ extension as
-      # the embedded renderer and Python wheels.
-      (cetz_0_5_1.overrideAttrs (_: {
-        src = workspaceRoot + "/vendor/typst-packages/preview/cetz/0.5.1";
-      }))
+      cetz_0_5_1
       mitex_0_2_6
       parsely_0_1_0
       parsely_0_1_1
@@ -422,7 +418,8 @@ let
         (workspaceRoot + "/crates/kurvst/typst/examples/knot-logo.typ")
         (workspaceRoot + "/scripts/update-docs-pages.sh")
         (workspaceRoot + "/scripts/prepare-documentation-cells.py")
-        # The SM conventions audit links to a test excluded from production sources.
+        # The SM conventions audit links to tests excluded from production sources.
+        (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/gauge_sewing_tests.rs")
         (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/sewing_tests.rs")
         # Published Idenso documentation validates links to these test sources.
         (workspaceRoot + "/crates/idenso/src/color/test/form_reference.rs")

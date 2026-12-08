@@ -1,24 +1,18 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    env, fs,
-    path::{Path, PathBuf},
-    process::Command,
-    time::{Duration, Instant},
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+use std::{env, fs};
 
 use color_eyre::Result;
-use gammaloop_api::commands::{
-    Commands, Profile,
-    evaluate_samples::{
-        EvaluateSamples, EvaluateSamplesPrecise, evaluate_sample, evaluate_sample_precise,
-    },
-    integrate::Integrate,
-    profile::{InfraRedProfile, UltraVioletProfile},
+use gammaloop_api::StateLoadOption;
+use gammaloop_api::commands::evaluate_samples::{
+    EvaluateSamples, EvaluateSamplesPrecise, evaluate_sample, evaluate_sample_precise,
 };
-use gammaloop_api::{
-    StateLoadOption,
-    state::{CommandHistory, ProcessRef},
-};
+use gammaloop_api::commands::integrate::Integrate;
+use gammaloop_api::commands::profile::{InfraRedProfile, UltraVioletProfile};
+use gammaloop_api::commands::{Commands, Profile};
+use gammaloop_api::state::{CommandHistory, ProcessRef};
 use gammaloop_integration_tests::{
     CLIState, clean_test, get_test_cli, get_tests_workspace_path, new_test_artifact_dir,
     unique_test_workspace, workspace_root,
@@ -35,17 +29,17 @@ use gammalooprs::settings::{
     runtime::{IntegralEstimate, SlotIntegrationResult},
 };
 use gammalooprs::utils::{ArbPrec, F, FloatLike};
+use gammalooprs::uv::settings::FinalIntegrandDimension;
 use gammalooprs::uv::{
     ApproximationType, CTIdentifier, CTRenormalizationRule, UVOrchestrator, UVProfileAnalysis,
-    UltravioletGraph, settings::FinalIntegrandDimension,
+    UltravioletGraph,
 };
 use ndarray::Array2;
 use serde_json::{Map, Value, json};
-use spenso::algebra::{algebraic_traits::IsZero, complex::Complex};
-use symbolica::{
-    atom::{Atom, AtomCore},
-    domains::float::Real,
-};
+use spenso::algebra::algebraic_traits::IsZero;
+use spenso::algebra::complex::Complex;
+use symbolica::atom::{Atom, AtomCore};
+use symbolica::domains::float::Real;
 use tabled::{Table, Tabled};
 
 const INSPECT_DEPENDENCE_ACCURACY_FACTOR: f64 = 1000.0;
@@ -2340,7 +2334,8 @@ impl GraphUvRichInspectCase {
         integrand_name: &str,
         point: &[f64],
     ) -> Result<()> {
-        use gammalooprs::{integrands::process::ProcessIntegrand, uv::UltravioletGraph};
+        use gammalooprs::integrands::process::ProcessIntegrand;
+        use gammalooprs::uv::UltravioletGraph;
         use linnet::half_edge::subgraph::SubSetLike;
         use std::collections::BTreeSet;
 
@@ -3229,9 +3224,9 @@ fn genuine_vacuum_tadpole_matches_all_local_uv_routes_and_vakint_inputs() -> Res
     const VACUUM_TADPOLE: &str = r#"
         digraph vacuum_tadpole {
             projector=1
-            edge [num=1 mass=2]
+            edge [particle=scalar_1 num=1 mass=2]
             node [num=1]
-            a -> a [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:1}"]
+            a -> a [id=0 lmb_id=0]
         }
     "#;
     const VACUUM_RUNTIME: &str = r#"
@@ -4020,6 +4015,100 @@ fn local_os_fixed_boosted_rotation_policy_survives_state_reload() -> Result<()> 
                 .contains("fixed on-shell subtraction velocity")
         );
     }
+    Ok(())
+}
+
+#[test]
+fn staged_massive_fermion_os_counterterm_survives_state_reload() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    use gammalooprs::settings::runtime::RotationSetting;
+
+    const STAGED_OS_NAME: &str = "staged_os_top";
+    let workspace = unique_test_workspace("staged_os_top_state")?;
+    let state_path = workspace.path().join("state");
+    let mut cli = get_test_cli(
+        Some("local_os_top_self_energy_boosted.toml".into()),
+        &state_path,
+        None,
+        true,
+    )?;
+    cli.run_command("import model sm-default")?;
+    cli.run_command("set model MT=173.0 WT=0.0")?;
+    cli.run_command("remove processes")?;
+    cli.run_command(&format!(
+        "generate amp t > t | g t t~ [{{1}}] --filter-tadpoles true --global-prefactor-projector '1/3*gammalooprs::u(0,spenso::bis(4,gammalooprs::hedge(0,1)))*gammalooprs::ubar(1,spenso::bis(4,gammalooprs::hedge(1,1)))*spenso::g(spenso::cof(3,gammalooprs::hedge(1,1)),spenso::dind(spenso::cof(3,gammalooprs::hedge(0,1))))' -p {STAGED_OS_NAME} -i {STAGED_OS_NAME}"
+    ))?;
+
+    let point = [19.0, -29.0, 37.0];
+    let expected = evaluate_momentum_sample(
+        &mut cli,
+        STAGED_OS_NAME,
+        STAGED_OS_NAME,
+        &point,
+        None,
+        f64::EPSILON,
+    )?;
+    let scale = expected.value.re.hypot(expected.value.im);
+    assert!(scale.is_finite() && scale > 0.0, "scale={scale}");
+
+    cli.save_state()?;
+    let manifest = std::fs::read_to_string(state_path.join("state_manifest.toml"))?;
+    assert!(
+        manifest.contains("version = 27"),
+        "expected state manifest version 27, got:\n{manifest}"
+    );
+
+    let loaded = StateLoadOption {
+        state_folder: Some(state_path.clone()),
+        ..Default::default()
+    }
+    .load()?;
+    assert!(loaded.state_load_summary.is_some());
+    let mut loaded = CLIState::from(loaded);
+    let actual = evaluate_momentum_sample(
+        &mut loaded,
+        STAGED_OS_NAME,
+        STAGED_OS_NAME,
+        &point,
+        None,
+        f64::EPSILON,
+    )?;
+    let difference =
+        (actual.value.re - expected.value.re).hypot(actual.value.im - expected.value.im);
+    assert!(
+        difference
+            <= INSPECT_DEPENDENCE_ACCURACY_FACTOR
+                * actual.relative_accuracy.max(expected.relative_accuracy)
+                * scale,
+        "expected={:?}, actual={:?}",
+        expected.value,
+        actual.value
+    );
+    for state in [&mut cli, &mut loaded] {
+        let process = state
+            .state
+            .resolve_process_ref(Some(&ProcessRef::Unqualified(STAGED_OS_NAME.into())))?;
+        let model = state.state.model.clone();
+        let mut integrand = state
+            .state
+            .process_list
+            .get_integrand_mut(process, STAGED_OS_NAME)?
+            .clone();
+        integrand.get_mut_settings().stability.rotation_axis = vec![RotationSetting::EulerAngles {
+            alpha: 0.1,
+            beta: 0.2,
+            gamma: 0.3,
+        }];
+        let error = integrand.warm_up(&model).expect_err(
+            "a probe moving the generated OS reference must be rejected before evaluation",
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("fixed on-shell subtraction velocity")
+        );
+    }
+    clean_test(state_path);
     Ok(())
 }
 
@@ -6035,7 +6124,7 @@ fn local_ir_disconnected_completed_components_form_nonzero_union() -> Result<()>
         .name("local-ir-disconnected-replay".to_string())
         .stack_size(64 * 1024 * 1024)
         .spawn(move || -> Result<()> {
-            use gammalooprs::graph::parse::IntoFinalizedRuntimeGraph;
+            use gammalooprs::graph::parse::IntoGraph;
 
             const NAME: &str = "local_ir_dod2_scalar_spectacles";
             let mut spectacles =
@@ -6078,7 +6167,7 @@ fn local_ir_disconnected_completed_components_form_nonzero_union() -> Result<()>
             let mut nodes = BTreeMap::<String, Atom>::new();
             for term in export.node_terms {
                 let graph: gammalooprs::graph::Graph =
-                    term.dot.as_str().into_finalized_runtime_graph(&spectacles.state.model)?;
+                    term.dot.as_str().into_graph(&spectacles.state.model)?;
                 let numerator =
                     feynkit_graph::NumeratorInterface::export(&graph.global_prefactor.num).0;
                 nodes
@@ -6204,7 +6293,7 @@ fn consecutive_soft_components_have_exact_forest_and_cli_profile() -> Result<()>
         .name("consecutive-soft-components".to_string())
         .stack_size(64 * 1024 * 1024)
         .spawn(move || -> Result<()> {
-            use gammalooprs::graph::parse::IntoFinalizedRuntimeGraph;
+            use gammalooprs::graph::parse::IntoGraph;
 
             const NAME: &str = "local_consecutive_soft_scalar_bubbles";
             const CARD: &str = "local_consecutive_soft_scalar_bubbles.toml";
@@ -6267,7 +6356,7 @@ fn consecutive_soft_components_have_exact_forest_and_cli_profile() -> Result<()>
             let mut atoms_by_identity = BTreeMap::new();
             for term in &export.node_terms {
                 let graph: gammalooprs::graph::Graph =
-                    term.dot.as_str().into_finalized_runtime_graph(&subtracted.state.model)?;
+                    term.dot.as_str().into_graph(&subtracted.state.model)?;
                 let identity = UVForestTermIdentity::from(term);
                 assert!(
                     atoms_by_identity
@@ -7913,7 +8002,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                 );
                 assert!(
                     fixture_source.contains(
-                        "num = \"1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0))),spenso::cof(3,gammalooprs::hedge(1)))\""
+                        "num = \"1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0,1))),spenso::cof(3,gammalooprs::hedge(1,1)))\""
                     ),
                     "the top-bubble fixture must close the external fundamental string with delta_i^j/N_c",
                 );

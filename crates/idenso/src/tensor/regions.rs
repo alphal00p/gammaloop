@@ -1780,6 +1780,7 @@ impl TensorProofs {
                             Symbol::SIN,
                             Symbol::COS,
                             Symbol::SQRT,
+                            Symbol::CONJ,
                         ]
                         .contains(&function.get_symbol()) =>
                 {

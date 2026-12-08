@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::{
     collections::BTreeMap,
     hash::Hash,
@@ -439,33 +441,48 @@ impl Integrands {
     pub fn checked_zip(
         &self,
         other: &Integrands,
-        mut map: impl FnMut(&CutCFFIndex, &Atom, &Atom) -> Result<Atom>,
+        map: impl FnMut(&CutCFFIndex, &Atom, &Atom) -> Result<Atom>,
     ) -> Result<Integrands> {
-        let atoms = self
-            .iter()
-            .merge_join_by(other.iter(), |(left_key, _), (right_key, _)| {
-                left_key.cmp(right_key)
-            })
-            .map(|pair| match pair {
-                EitherOrBoth::Both((key, left), (_, right)) => Ok((*key, map(key, left, right)?)),
-                EitherOrBoth::Left((key, _)) => {
-                    Err(eyre!("right integrands are missing key {key:?}"))
-                }
-                EitherOrBoth::Right((key, _)) => {
-                    Err(eyre!("left integrands are missing key {key:?}"))
-                }
-            })
-            .collect::<Result<_>>()?;
-        Self {
-            atoms,
-            numerators: Vec::new(),
-            scalars: Vec::new(),
-        }
-        .with_numerators(self.numerators.iter().chain(&other.numerators).cloned())?
-        .with_scalar_definitions(self.scalars.iter().chain(&other.scalars).cloned())
+        self.zip_roots(other, map)?
+            .with_scalar_definitions(self.scalars.iter().chain(&other.scalars).cloned())
     }
 
     pub fn zip_mul(&self, other: &Integrands) -> Result<Integrands> {
+        self.zip_mul_roots(other)?
+            .with_scalar_definitions(self.scalars.iter().chain(&other.scalars).cloned())
+    }
+
+    /// Multiply every residue row by `other`, as [`Self::zip_mul`] does per row.
+    /// Rows of one residue scope normally share a scalar store, so each distinct
+    /// store is merged with `other` and validated once rather than once per row.
+    /// Stores are identified by their entry handles, which `rows` keeps alive.
+    pub(crate) fn zip_mul_rows<'a>(
+        rows: impl IntoIterator<Item = &'a Integrands>,
+        other: &Integrands,
+    ) -> Result<Vec<Integrands>> {
+        let mut merged: HashMap<Vec<*const FnMapEntry>, Vec<Arc<FnMapEntry>>> = HashMap::new();
+        rows.into_iter()
+            .map(|row| {
+                let roots = row.zip_mul_roots(other)?;
+                let identity = row.scalars.iter().map(Arc::as_ptr).collect();
+                let scalars = match merged.entry(identity) {
+                    Entry::Occupied(store) => store.get().clone(),
+                    Entry::Vacant(store) => {
+                        let validated = Self::from_iter([]).with_scalar_definitions(
+                            row.scalars.iter().chain(&other.scalars).cloned(),
+                        )?;
+                        store.insert(validated.scalars).clone()
+                    }
+                };
+                Ok(Self { scalars, ..roots })
+            })
+            .collect()
+    }
+
+    /// Multiply root expressions with equal cut keys and merge both numerator
+    /// stores while resolving private-index collisions between the two sides.
+    /// The scalar store is left empty for the caller to validate.
+    fn zip_mul_roots(&self, other: &Integrands) -> Result<Integrands> {
         let atoms = self
             .iter()
             .merge_join_by(other.iter(), |(left_key, _), (right_key, _)| {
@@ -511,8 +528,37 @@ impl Integrands {
             numerators: Vec::new(),
             scalars: Vec::new(),
         }
-        .with_numerators(combined_numerators)?
-        .with_scalar_definitions(self.scalars.iter().chain(&other.scalars).cloned())
+        .with_numerators(combined_numerators)
+    }
+
+    /// Combine root expressions with equal cut keys and merge both numerator
+    /// stores. The scalar store is left empty for the caller to validate.
+    fn zip_roots(
+        &self,
+        other: &Integrands,
+        mut map: impl FnMut(&CutCFFIndex, &Atom, &Atom) -> Result<Atom>,
+    ) -> Result<Integrands> {
+        let atoms = self
+            .iter()
+            .merge_join_by(other.iter(), |(left_key, _), (right_key, _)| {
+                left_key.cmp(right_key)
+            })
+            .map(|pair| match pair {
+                EitherOrBoth::Both((key, left), (_, right)) => Ok((*key, map(key, left, right)?)),
+                EitherOrBoth::Left((key, _)) => {
+                    Err(eyre!("right integrands are missing key {key:?}"))
+                }
+                EitherOrBoth::Right((key, _)) => {
+                    Err(eyre!("left integrands are missing key {key:?}"))
+                }
+            })
+            .collect::<Result<_>>()?;
+        Self {
+            atoms,
+            numerators: Vec::new(),
+            scalars: Vec::new(),
+        }
+        .with_numerators(self.numerators.iter().chain(&other.numerators).cloned())
     }
 
     /// Validate every cut-key shape, then merge each symbolic sum once. Pairwise

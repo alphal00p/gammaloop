@@ -2,7 +2,8 @@ use super::*;
 use ahash::AHashMap;
 use eyre::eyre;
 
-use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::atom::representation::FunView;
+use symbolica::atom::{Atom, AtomCore, AtomView, MulView, Symbol};
 use symbolica::atom::{AtomOrView, FunctionBuilder};
 use symbolica::printer::{PrintState, PrintUserData};
 #[cfg(test)]
@@ -34,6 +35,11 @@ pub type LibraryKey<Aind> = Canonicalized<ExplicitKey<Aind>>;
 /// have normalized, so traces also compose correctly inside scalar powers.
 pub(crate) struct MetricNormalization;
 
+struct CompactMetricVector<'a> {
+    vector: FunView<'a>,
+    product: Option<(MulView<'a>, usize)>,
+}
+
 impl MetricNormalization {
     fn normalize(value: AtomView<'_>, literal: bool) -> Option<Atom> {
         let AtomView::Fun(function) = value else {
@@ -53,17 +59,9 @@ impl MetricNormalization {
         }
         match (slots.classify(first), slots.classify(second)) {
             (SlotMatch::Explicit(first_slot), SlotMatch::Explicit(second_slot)) => {
-                if first_slot.index() == second_slot.index()
-                    && first_slot
-                        .representation()
-                        .matches(second_slot.representation())
-                    && !first_slot.is_concrete_index()
-                    && (literal || !Self::has_wildcard(value))
-                {
-                    Some(first_slot.dimension().to_owned())
-                } else {
-                    None
-                }
+                let dimension =
+                    ExplicitTensorSymbols::metric_trace_dimension(first_slot, second_slot)?;
+                (literal || !Self::has_wildcard(value)).then(|| dimension.to_owned())
             }
             (SlotMatch::Explicit(slot), SlotMatch::Other) => {
                 Self::compact_vector(value, first, slot, second, &mut slots, literal)
@@ -120,7 +118,35 @@ impl MetricNormalization {
         slots: &mut SlotMatcher,
         literal: bool,
     ) -> Option<Atom> {
-        if let AtomView::Mul(product) = vector {
+        let matched = Self::compact_vector_match(slot, vector, slots)?;
+        if !literal && Self::has_wildcard(metric) {
+            return None;
+        }
+        let mut result = FunctionBuilder::new(matched.vector.get_symbol());
+        let mut arguments = matched.vector.iter();
+        while arguments.len() > 1 {
+            result = result.add_arg(arguments.next().unwrap());
+        }
+        let contracted = result.add_arg(slot_value).finish();
+        match matched.product {
+            Some((product, position)) => Some(
+                Atom::mul_many(
+                    product
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, factor)| (index != position).then_some(factor)),
+                ) * contracted,
+            ),
+            None => Some(contracted),
+        }
+    }
+
+    fn compact_vector_match<'a>(
+        slot: SlotView<'_>,
+        vector: AtomView<'a>,
+        slots: &mut SlotMatcher,
+    ) -> Option<CompactMetricVector<'a>> {
+        let (vector, product) = if let AtomView::Mul(product) = vector {
             // This intrinsic substitution also accepts symbolic representation
             // heads. It does not require a concrete component-library entry.
             let (position, vector) = product.iter().enumerate().find(|(_, factor)| {
@@ -134,16 +160,10 @@ impl MetricNormalization {
             }) {
                 return None;
             }
-            let contracted =
-                Self::compact_vector(metric, slot_value, slot, vector, slots, literal)?;
-            let coefficient = Atom::mul_many(
-                product
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, factor)| (index != position).then_some(factor)),
-            );
-            return Some(coefficient * contracted);
-        }
+            (vector, Some((product, position)))
+        } else {
+            (vector, None)
+        };
         let AtomView::Fun(vector) = vector else {
             return None;
         };
@@ -160,16 +180,10 @@ impl MetricNormalization {
                 || (representation.head().has_tag(&SPENSO_TAG.dualizable)
                     && (representation.is_base() || representation.is_dual())))
             || slot.is_concrete_index()
-            || (!literal && Self::has_wildcard(metric))
         {
             return None;
         }
-        let mut result = FunctionBuilder::new(vector.get_symbol());
-        let mut arguments = vector.iter();
-        while arguments.len() > 1 {
-            result = result.add_arg(arguments.next().unwrap());
-        }
-        Some(result.add_arg(slot_value).finish())
+        Some(CompactMetricVector { vector, product })
     }
 
     fn has_wildcard(value: AtomView<'_>) -> bool {
@@ -370,6 +384,47 @@ pub struct ExplicitTensorSymbols {
 }
 
 impl ExplicitTensorSymbols {
+    /// Check the compact-vector case of [`Self::metric_literal`] without
+    /// constructing the substituted vector or calling its normalizer.
+    ///
+    /// ```
+    /// use spenso::network::library::symbolic::ExplicitTensorSymbols;
+    /// use spenso::structure::slot::{SlotMatch, SlotMatcher};
+    /// use spenso::{mink, vector_symbol};
+    /// use symbolica::atom::{Atom, AtomCore};
+    /// use symbolica::{function, symbol};
+    ///
+    /// let port = mink!(4, Atom::var(symbol!("metric_example::mu")));
+    /// let vector = function!(vector_symbol!("metric_example::v"), mink!(4));
+    /// let mut slots = SlotMatcher::default();
+    /// let SlotMatch::Explicit(port) = slots.classify(port.as_view()) else {
+    ///     panic!("expected a named Minkowski port");
+    /// };
+    /// assert!(ExplicitTensorSymbols::metric_compact_vector_matches(
+    ///     port, vector.as_view(), &mut slots,
+    /// ));
+    /// ```
+    pub fn metric_compact_vector_matches(
+        slot: SlotView<'_>,
+        vector: AtomView<'_>,
+        slots: &mut SlotMatcher,
+    ) -> bool {
+        MetricNormalization::compact_vector_match(slot, vector, slots).is_some()
+    }
+
+    /// Return the dimension of a metric trace on two explicit, literal slots.
+    /// Matching requires equal abstract labels and compatible representations,
+    /// dimensions and variance. Fixed components do not denote a trace.
+    pub fn metric_trace_dimension<'a>(
+        first: SlotView<'a>,
+        second: SlotView<'_>,
+    ) -> Option<AtomView<'a>> {
+        (first.index() == second.index()
+            && first.representation().matches(second.representation())
+            && !first.is_concrete_index())
+        .then(|| first.dimension())
+    }
+
     /// Build a metric from literal tensor slots or compact vectors. Unlike a
     /// pattern declaration, an admitted index is data even if its spelling has
     /// wildcard attributes. Use the same intrinsic metric identities without
@@ -1356,6 +1411,7 @@ mod metric_normalization_tests {
 #[cfg(test)]
 #[allow(clippy::type_complexity)]
 mod test {
+    use crate::vector_symbol;
     use symbolica::{function, parse};
 
     use crate::{
@@ -1733,10 +1789,10 @@ mod test {
     fn mixed_tensor_path_handles_sparse_zero_scalar_mwe() {
         initialize();
         let _delta = ETS.delta;
-        let _q = crate::vector_symbol!(Q);
-        let _q3 = crate::vector_symbol!(
-            Q3,
-            norm = |f, out| {
+        let q = vector_symbol!(symbolic_lib_test_sparse_q);
+        let _q3 = vector_symbol!(
+            symbolic_lib_test_sparse_q3,
+            norm = move |f, out| {
                 if let AtomView::Fun(ff) = f
                     && ff.get_nargs() == 2
                 {
@@ -1750,7 +1806,7 @@ mod test {
                         if i == 0 {
                             **out = Atom::Zero;
                         } else {
-                            **out = FunctionBuilder::new(crate::vector_symbol!(Q))
+                            **out = FunctionBuilder::new(q)
                                 .add_arg(eid)
                                 .add_arg(cind.as_view())
                                 .finish()
@@ -1764,10 +1820,10 @@ mod test {
         lib.update_ids();
 
         let expr = parse!(
-            "t*Q(0,spenso::mink(4,e))^2
+            "t*symbolic_lib_test_sparse_q(0,spenso::mink(4,e))^2
             -(spenso::dot(
                 δ(spenso::cind(0),spenso::mink(4)),
-                Q3(4,spenso::mink(4))
+                symbolic_lib_test_sparse_q3(4,spenso::mink(4))
             )*s+1)"
         );
         let settings = ParseSettings {
@@ -1791,7 +1847,7 @@ mod test {
 
         assert_eq!(
             result,
-            "-1+t*(Q(0,cind(0))^2-Q(0,cind(1))^2-Q(0,cind(2))^2-Q(0,cind(3))^2)"
+            "-1+t*(symbolic_lib_test_sparse_q(0,cind(0))^2-symbolic_lib_test_sparse_q(0,cind(1))^2-symbolic_lib_test_sparse_q(0,cind(2))^2-symbolic_lib_test_sparse_q(0,cind(3))^2)"
         );
     }
 

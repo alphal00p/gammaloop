@@ -613,9 +613,12 @@ tensor sums. Explicit free indices and compact-dot dummies occupy distinct reser
 representation groups do not advance the surviving contraction's canonical dummy allocation.
 
 Canonicalization admits the source before antisymmetric-zero pruning, then
-reconstructs the validated graph for Symbolica's canonicalizer without executing
-tensor algebra. Closed scalar powers that Symbolica cannot directly canonicalize
-are scoped independently and restored after labeling. `wrap_indices` uses
+canonicalizes per-summand tensor contractions with Linnet's half-edge canonizer
+directly on the validated network (falling back to Linnet's keyed-edge
+canonicalizer for nested sums/powers) without executing tensor algebra or
+delegating to Symbolica's `canonize_tensors`. Closed scalar powers that cannot
+be canonicalized as flat contractions are scoped independently and restored
+after labeling. `wrap_indices` uses
 `spenso::index_scope(header, index)` to keep wrapped indices valid. Dirac-adjoint
 construction reverses and conjugates matrix words while preserving external
 ports; it does not implicitly request unrelated algebra reduction.

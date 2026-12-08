@@ -1,7 +1,0 @@
-# ------------------------------
-# enable latex in docs 
-# credit: https://github.com/victe/rust-latex-doc-minimal-example
-# ------------------------------
-    
-[build]
-rustdocflags = [ "--html-in-header", "./html/rustdocs-header.html" ]

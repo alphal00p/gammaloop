@@ -2186,7 +2186,7 @@
         local.style.bezier.stroke = red + 0.5pt
         let style = (stroke: black + 0.4pt) + options
         let packets = footprint-packets(paths, style)
-        if transform-index != 4 {
+        if "footprints" in cetz.mark and transform-index != 4 {
           assert.ne(drawing._mark-carrier-footprint-spec(local, packets, style), none,
             message: "ordinary matrix case must exercise the native footprint kernel")
         }
@@ -2249,7 +2249,9 @@
           mark: (end: (symbol: "my-arrow", length: 0.8, width: 0.4, pos: 0.7), transform-shape: shape),
           mark-position: 1)
         let packets = footprint-packets(paths, style)
-        assert.ne(drawing._mark-carrier-footprint-spec(local, packets, style), none)
+        if "footprints" in cetz.mark {
+          assert.ne(drawing._mark-carrier-footprint-spec(local, packets, style), none)
+        }
         let actual = footprint-bounds(local, packets, style)
         let expected = drawing._annotation-path-bounds(local, paths.map(path => drawing._derived-path(path, style, auto, true, true)))
         assert.eq(cbor.encode(actual), cbor.encode(expected), message: "custom content, hidden pieces and transforms")
