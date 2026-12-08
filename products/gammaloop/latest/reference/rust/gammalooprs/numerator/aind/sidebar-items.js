@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Aind","AindError"],"trait":["NewAind"]};
+window.SIDEBAR_ITEMS = {"enum":["Aind","AindError"],"struct":["CompactSlotSpelling"],"trait":["NewAind"]};

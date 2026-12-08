@@ -27,7 +27,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::spenso-hep-lib",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 72,
+      "line": 70,
       "column": 5
     },
     "items": {},

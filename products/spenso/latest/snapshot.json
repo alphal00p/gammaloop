@@ -4,8 +4,8 @@
   "title": "Spenso",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "68414275e676c564acea1536fbce4efa0e06b88d",
-  "git_timestamp": 1796665373,
+  "git_commit": "fe0e6ce27a356c75aa97bd0d4aa3a9ed7e58b6e8",
+  "git_timestamp": 1796714457,
   "route": "/products/spenso/latest/",
   "components": [
     {
@@ -64,6 +64,7 @@
       "module": "symbolica.community.graph",
       "version": "0.1.0",
       "features": [
+        "native",
         "python-stubs"
       ]
     },

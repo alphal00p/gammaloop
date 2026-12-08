@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["AmplitudeError","ColorRepresentation","SpinSumError"],"struct":["Amplitude","AmplitudeLeg","AmplitudeOptions","AxialReference","ColorSum","ColorSumError","SpinSum","SquaredAmplitude"]};
+window.SIDEBAR_ITEMS = {"enum":["AmplitudeError","ColorRepresentation","SpinSumError"],"struct":["Amplitude","AmplitudeLeg","AmplitudeOptions","AxialReference","ColorSum","ColorSumError","SpinSum","SquaredAmplitude","SquaredPairing"]};

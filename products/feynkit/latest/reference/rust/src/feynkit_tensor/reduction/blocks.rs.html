@@ -274,7 +274,7 @@
 <a href=#273 id=273 data-nosnippet>273</a>            .all(|slot| slot.rep().rep != LibraryRep::from(Minkowski {}));
 <a href=#274 id=274 data-nosnippet>274</a>        <span class="prelude-val">Ok</span>(TensorReduction {
 <a href=#275 id=275 data-nosnippet>275</a>            terms,
-<a href=#276 id=276 data-nosnippet>276</a>            zero: source.with_produced_expression(Atom::Zero)<span class="question-mark">?</span>,
+<a href=#276 id=276 data-nosnippet>276</a>            source: source.clone(),
 <a href=#277 id=277 data-nosnippet>277</a>            max_rank,
 <a href=#278 id=278 data-nosnippet>278</a>            fully_contracted,
 <a href=#279 id=279 data-nosnippet>279</a>        })

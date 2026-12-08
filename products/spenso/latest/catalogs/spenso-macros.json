@@ -25,7 +25,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::spenso-macros",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 63,
+      "line": 61,
       "column": 5
     },
     "items": {},

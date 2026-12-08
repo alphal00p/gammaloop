@@ -27,7 +27,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-model",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 96,
+      "line": 94,
       "column": 5
     },
     "items": {},
@@ -69,7 +69,7 @@
             "source": {
               "identifier": "feynkit_model::model::Model",
               "file": "crates/feynkit-model/src/model.rs",
-              "line": 624,
+              "line": 751,
               "column": 1
             }
           }

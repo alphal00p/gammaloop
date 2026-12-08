@@ -11,6 +11,7 @@
     "version": "0.1.0",
     "language": "python",
     "features": [
+      "native",
       "python-stubs"
     ]
   },
@@ -43,6 +44,7 @@
             "kind": "python-constant",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -60,7 +62,7 @@
             "source": {
               "identifier": "linnet-graph::AUTO",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 257,
+              "line": 284,
               "column": 1
             }
           },
@@ -71,6 +73,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -156,7 +159,7 @@
             "source": {
               "identifier": "linnet-graph::Angle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 260,
+              "line": 287,
               "column": 1
             }
           },
@@ -167,6 +170,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -218,7 +222,256 @@
             "source": {
               "identifier": "linnet-graph::Auto",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 272,
+              "line": 299,
+              "column": 1
+            }
+          },
+          "Automorphism": {
+            "id": "Automorphism",
+            "name": "Automorphism",
+            "title": "Automorphism",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "One automorphism of a graph, expressed as permutations of its node and half-edge indices."
+            },
+            "summary": "One automorphism of a graph, expressed as permutations of its node and half-edge indices.",
+            "signature": "class Automorphism:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "nodes",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Image of each node index `0..n_nodes`."
+                },
+                "signature": "def nodes(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "half_edges",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Image of each half-edge index `0..n_half_edges`."
+                },
+                "signature": "def half_edges(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__eq__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __eq__(self, other: object) -> bool:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "object",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__hash__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __hash__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Automorphism",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 308,
+              "column": 1
+            }
+          },
+          "Bridges": {
+            "id": "Bridges",
+            "name": "Bridges",
+            "title": "Bridges",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Bridge policy; dangling external legs never count as bridges."
+            },
+            "summary": "Bridge policy; dangling external legs never count as bridges.",
+            "signature": "class Bridges:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "any",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def any() -> Bridges:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "at_most",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def at_most(count: int) -> Bridges:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "count",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "one_pi",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def one_pi() -> Bridges:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "one_pi_in_loops",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def one_pi_in_loops() -> Bridges:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Bridges",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 327,
+              "column": 1
+            }
+          },
+          "Classes": {
+            "id": "Classes",
+            "name": "Classes",
+            "title": "Classes",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Safe directed-line flavour refinement policy; Auto retains exact particle/rule outputs."
+            },
+            "summary": "Safe directed-line flavour refinement policy; Auto retains exact particle/rule outputs.",
+            "signature": "class Classes:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__eq__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __eq__(self, other: object) -> bool:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "object",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__hash__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __hash__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "auto",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Assign safe flavour classes, then refine to original particles and rules."
+                },
+                "signature": "def auto() -> Classes:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "none",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Assign particles directly, for exact comparison with class refinement."
+                },
+                "signature": "def none() -> Classes:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Classes",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 342,
               "column": 1
             }
           },
@@ -229,6 +482,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -313,7 +567,178 @@
             "source": {
               "identifier": "linnet-graph::Color",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 281,
+              "line": 361,
+              "column": 1
+            }
+          },
+          "Countable": {
+            "id": "Countable",
+            "name": "Countable",
+            "title": "Countable",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A native rule/propagator/chord/closed-line count selector."
+            },
+            "summary": "A native rule/propagator/chord/closed-line count selector.",
+            "signature": "class Countable:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "vertices",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def vertices(rules: Sequence[int]) -> Countable:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "rules",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "propagators",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def propagators(fields: Sequence[_Key]) -> Countable:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "fields",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[_Key]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "chords",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def chords(fields: Sequence[_Key]) -> Countable:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "fields",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[_Key]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "closed_lines",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def closed_lines(fields: Sequence[_Key]) -> Countable:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "fields",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[_Key]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Countable",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 371,
+              "column": 1
+            }
+          },
+          "Counts": {
+            "id": "Counts",
+            "name": "Counts",
+            "title": "Counts",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Exact totals for a generation run, including whether the search completed."
+            },
+            "summary": "Exact totals for a generation run, including whether the search completed.",
+            "signature": "class Counts:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "skeletons",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def skeletons(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "diagrams",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def diagrams(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "sum_inv_aut",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The exact sum of inverse automorphism orders, without process-specific factors."
+                },
+                "signature": "def sum_inv_aut(self) -> fractions.Fraction:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "per_loop",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def per_loop(self) -> dict[int, LoopCounts]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "complete",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def complete(self) -> bool:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Counts",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 385,
               "column": 1
             }
           },
@@ -324,6 +749,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -382,7 +808,7 @@
             "source": {
               "identifier": "linnet-graph::CutPartition",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 291,
+              "line": 404,
               "column": 1
             }
           },
@@ -393,6 +819,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -435,7 +862,7 @@
             "source": {
               "identifier": "linnet-graph::Cycle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 306,
+              "line": 419,
               "column": 1
             }
           },
@@ -446,6 +873,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -514,7 +942,7 @@
             "source": {
               "identifier": "linnet-graph::Dash",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 317,
+              "line": 430,
               "column": 1
             }
           },
@@ -525,6 +953,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -567,7 +996,104 @@
             "source": {
               "identifier": "linnet-graph::DebugLevel",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1519,
+              "line": 2120,
+              "column": 1
+            }
+          },
+          "Diagram": {
+            "id": "Diagram",
+            "name": "Diagram",
+            "title": "Diagram",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Owned compact output. Graph and canonical identity are computed only by their accessors."
+            },
+            "summary": "Owned compact output.",
+            "signature": "class Diagram:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "loops",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def loops(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "symmetry_factor",
+                "kind": "method",
+                "docs": null,
+                "signature": "def symmetry_factor(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "rules",
+                "kind": "method",
+                "docs": null,
+                "signature": "def rules(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "edges",
+                "kind": "method",
+                "docs": null,
+                "signature": "def edges(self) -> list[tuple[int, int, EdgeSignature]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "legs",
+                "kind": "method",
+                "docs": null,
+                "signature": "def legs(self) -> list[tuple[int, _Key, EdgeSignature]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "skeleton",
+                "kind": "method",
+                "docs": null,
+                "signature": "def skeleton(self) -> SkeletonView:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "graph",
+                "kind": "method",
+                "docs": null,
+                "signature": "def graph(self) -> Graph:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "canonical_form",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Hashable native canonical words and key tables; no graph materialization is needed."
+                },
+                "signature": "def canonical_form(self) -> tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[Any, ...], ...]]:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Diagram",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 440,
               "column": 1
             }
           },
@@ -578,6 +1104,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -722,7 +1249,7 @@
             "source": {
               "identifier": "linnet-graph::DiagramRender",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 327,
+              "line": 458,
               "column": 1
             }
           },
@@ -733,6 +1260,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -954,7 +1482,61 @@
             "source": {
               "identifier": "linnet-graph::DiagramView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 358,
+              "line": 489,
+              "column": 1
+            }
+          },
+          "Diagrams": {
+            "id": "Diagrams",
+            "name": "Diagrams",
+            "title": "Diagrams",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A lazy stream of compact diagrams; no Python Graph or canonical form is created by next()."
+            },
+            "summary": "A lazy stream of compact diagrams; no Python Graph or canonical form is created by next().",
+            "signature": "class Diagrams:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "aborted",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def aborted(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__iter__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __iter__(self) -> Diagrams:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__next__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __next__(self) -> Optional[Diagram]:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Diagrams",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 644,
               "column": 1
             }
           },
@@ -965,6 +1547,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -1005,7 +1588,7 @@
             "source": {
               "identifier": "linnet-graph::DirectionBasis",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1528,
+              "line": 2129,
               "column": 1
             }
           },
@@ -1016,6 +1599,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -1107,7 +1691,7 @@
             "source": {
               "identifier": "linnet-graph::DotCodec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 513,
+              "line": 654,
               "column": 1
             }
           },
@@ -1118,6 +1702,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -1209,7 +1794,7 @@
             "source": {
               "identifier": "linnet-graph::DotEdgeData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 524,
+              "line": 665,
               "column": 1
             }
           },
@@ -1220,6 +1805,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -1327,7 +1913,7 @@
             "source": {
               "identifier": "linnet-graph::DotHalfEdgeData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 539,
+              "line": 680,
               "column": 1
             }
           },
@@ -1338,6 +1924,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -1429,7 +2016,7 @@
             "source": {
               "identifier": "linnet-graph::DotVertexData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 556,
+              "line": 697,
               "column": 1
             }
           },
@@ -1440,6 +2027,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -1803,7 +2391,7 @@
             "source": {
               "identifier": "linnet-graph::DrawOptions",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 571,
+              "line": 712,
               "column": 1
             }
           },
@@ -1814,6 +2402,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -1881,7 +2470,70 @@
             "source": {
               "identifier": "linnet-graph::DrawingSelectors",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 579,
+              "line": 720,
+              "column": 1
+            }
+          },
+          "Dressed": {
+            "id": "Dressed",
+            "name": "Dressed",
+            "title": "Dressed",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "An owned field value with an explicit class/particle tag, so tuple-valued keys remain distinct.\nValues may be retained after a callback; asking an expired view for a value is an error."
+            },
+            "summary": "An owned field value with an explicit class/particle tag, so tuple-valued keys remain distinct.",
+            "signature": "class Dressed:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "kind",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Either \"class\" or \"particle\"; the tag is independent of the Python key's type."
+                },
+                "signature": "def kind(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "members",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Original keys in a class; None for a concrete particle."
+                },
+                "signature": "def members(self) -> tuple[_Key, ...] | None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "particle",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The original particle key; None for a class. Use kind when None itself is a key."
+                },
+                "signature": "def particle(self) -> _Key | None:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Dressed",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 728,
               "column": 1
             }
           },
@@ -1892,13 +2544,14 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "A labeled port used in graph generation signatures.\nDirection is outgoing (True), incoming (False), or undirected (None)."
+              "body": "A field and its direction at a vertex: outgoing True, incoming False, undirected None."
             },
-            "summary": "A labeled port used in graph generation signatures.",
+            "summary": "A field and its direction at a vertex: outgoing True, incoming False, undirected None.",
             "signature": "class EdgeSignature:",
             "since": null,
             "keywords": [],
@@ -1910,7 +2563,7 @@
                 "name": "data",
                 "kind": "getter",
                 "docs": null,
-                "signature": "def data(self) -> Expression:",
+                "signature": "def data(self) -> _Key:",
                 "default": null,
                 "members": []
               },
@@ -1925,18 +2578,15 @@
               {
                 "name": "__new__",
                 "kind": "associated-function",
-                "docs": {
-                  "format": "python-docstring",
-                  "body": "A labeled outgoing (True), incoming (False), or undirected (None) port."
-                },
-                "signature": "def __new__(cls, data: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], direction: Optional[bool] = None) -> EdgeSignature:",
+                "docs": null,
+                "signature": "def __new__(cls, data: _Key, direction: Optional[bool] = None) -> EdgeSignature:",
                 "default": null,
                 "members": [
                   {
                     "name": "data",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "_Key",
                     "default": null,
                     "members": []
                   },
@@ -1957,12 +2607,20 @@
                 "signature": "def flip(self) -> EdgeSignature:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "linnet-graph::EdgeSignature",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 587,
+              "line": 750,
               "column": 1
             }
           },
@@ -1973,6 +2631,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -2040,7 +2699,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 603,
+              "line": 763,
               "column": 1
             }
           },
@@ -2051,6 +2710,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -2085,7 +2745,7 @@
             "source": {
               "identifier": "linnet-graph::Flow",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1542,
+              "line": 2143,
               "column": 1
             }
           },
@@ -2096,6 +2756,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -2147,7 +2808,70 @@
             "source": {
               "identifier": "linnet-graph::Fraction",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 619,
+              "line": 779,
+              "column": 1
+            }
+          },
+          "GenerationStage": {
+            "id": "GenerationStage",
+            "name": "GenerationStage",
+            "title": "GenerationStage",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "How far a typed generation view has been built."
+            },
+            "summary": "How far a typed generation view has been built.",
+            "signature": "class GenerationStage(enum.Enum):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "Topology",
+                "kind": "variant",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "An untyped topology with vertices, edges, attached legs and any remaining open stubs."
+                },
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "Fields",
+                "kind": "variant",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "A complete topology with fields assigned to some of its edges."
+                },
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "Complete",
+                "kind": "variant",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Every edge has a field and every vertex has a rule."
+                },
+                "signature": null,
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::GenerationStage",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 2151,
               "column": 1
             }
           },
@@ -2158,6 +2882,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -2358,7 +3083,7 @@
             "source": {
               "identifier": "linnet-graph::GlobalData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 629,
+              "line": 789,
               "column": 1
             }
           },
@@ -2369,6 +3094,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -2466,21 +3192,10 @@
                 "members": []
               },
               {
-                "name": "node_store",
-                "kind": "getter",
-                "docs": {
-                  "format": "python-docstring",
-                  "body": "Return the node-storage strategy used by this graph."
-                },
-                "signature": "def node_store(self) -> NodeStore:",
-                "default": null,
-                "members": []
-              },
-              {
                 "name": "__new__",
                 "kind": "associated-function",
                 "docs": null,
-                "signature": "def __new__(cls, *, name: Optional[str] = None, global_data: Optional[GlobalData] = None, codec: Optional[DotCodec] = None, render_config: RenderSettings | None = None, node_store: NodeStore = NodeStore.Vec) -> Graph:",
+                "signature": "def __new__(cls, *, name: Optional[str] = None, global_data: Optional[GlobalData] = None, codec: Optional[DotCodec] = None, render_config: RenderSettings | None = None) -> Graph:",
                 "default": null,
                 "members": [
                   {
@@ -2514,14 +3229,6 @@
                     "signature": "RenderSettings | None",
                     "default": "None",
                     "members": []
-                  },
-                  {
-                    "name": "node_store",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "NodeStore",
-                    "default": "NodeStore.Vec",
-                    "members": []
                   }
                 ]
               },
@@ -2532,26 +3239,6 @@
                 "signature": "def __len__(self) -> int:",
                 "default": null,
                 "members": []
-              },
-              {
-                "name": "to_node_store",
-                "kind": "method",
-                "docs": {
-                  "format": "python-docstring",
-                  "body": "Copy this graph into another node-storage strategy."
-                },
-                "signature": "def to_node_store(self, node_store: NodeStore) -> Graph:",
-                "default": null,
-                "members": [
-                  {
-                    "name": "node_store",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "NodeStore",
-                    "default": null,
-                    "members": []
-                  }
-                ]
               },
               {
                 "name": "node",
@@ -2667,7 +3354,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Change an edge's direction and invalidate existing graph-element views."
+                  "body": "Change an edge's direction, preserving element identities and invalidating topology views."
                 },
                 "signature": "def set_orientation(self, key: int | str, orientation: Orientation) -> None:",
                 "default": null,
@@ -2752,7 +3439,7 @@
                 "name": "from_dot",
                 "kind": "associated-function",
                 "docs": null,
-                "signature": "def from_dot(cls, source: str, codec: DotCodec, *, node_store: NodeStore = NodeStore.Vec) -> Graph:",
+                "signature": "def from_dot(cls, source: str, codec: DotCodec) -> Graph:",
                 "default": null,
                 "members": [
                   {
@@ -2769,14 +3456,6 @@
                     "docs": null,
                     "signature": "DotCodec",
                     "default": null,
-                    "members": []
-                  },
-                  {
-                    "name": "node_store",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "NodeStore",
-                    "default": "NodeStore.Vec",
                     "members": []
                   }
                 ]
@@ -2785,7 +3464,7 @@
                 "name": "from_dot_set",
                 "kind": "associated-function",
                 "docs": null,
-                "signature": "def from_dot_set(cls, source: str, codec: DotCodec, *, node_store: NodeStore = NodeStore.Vec) -> list[Graph]:",
+                "signature": "def from_dot_set(cls, source: str, codec: DotCodec) -> list[Graph]:",
                 "default": null,
                 "members": [
                   {
@@ -2803,14 +3482,6 @@
                     "signature": "DotCodec",
                     "default": null,
                     "members": []
-                  },
-                  {
-                    "name": "node_store",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "NodeStore",
-                    "default": "NodeStore.Vec",
-                    "members": []
                   }
                 ]
               },
@@ -2818,7 +3489,7 @@
                 "name": "from_dot_file",
                 "kind": "associated-function",
                 "docs": null,
-                "signature": "def from_dot_file(cls, path: str | os.PathLike[str], codec: DotCodec, *, node_store: NodeStore = NodeStore.Vec) -> Graph:",
+                "signature": "def from_dot_file(cls, path: str | os.PathLike[str], codec: DotCodec) -> Graph:",
                 "default": null,
                 "members": [
                   {
@@ -2835,14 +3506,6 @@
                     "docs": null,
                     "signature": "DotCodec",
                     "default": null,
-                    "members": []
-                  },
-                  {
-                    "name": "node_store",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "NodeStore",
-                    "default": "NodeStore.Vec",
                     "members": []
                   }
                 ]
@@ -3290,14 +3953,14 @@
                 "name": "depth_first_traverse",
                 "kind": "method",
                 "docs": null,
-                "signature": "def depth_first_traverse(self, root: int | str, *, subgraph: Optional[Subgraph] = None, include: Optional[int] = None) -> TraversalTree:",
+                "signature": "def depth_first_traverse(self, root: Node | int | str, *, subgraph: Optional[Subgraph] = None, include: Optional[int] = None) -> TraversalTree:",
                 "default": null,
                 "members": [
                   {
                     "name": "root",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "int | str",
+                    "signature": "Node | int | str",
                     "default": null,
                     "members": []
                   },
@@ -3323,14 +3986,14 @@
                 "name": "breadth_first_traverse",
                 "kind": "method",
                 "docs": null,
-                "signature": "def breadth_first_traverse(self, root: int | str, *, subgraph: Optional[Subgraph] = None, include: Optional[int] = None) -> TraversalTree:",
+                "signature": "def breadth_first_traverse(self, root: Node | int | str, *, subgraph: Optional[Subgraph] = None, include: Optional[int] = None) -> TraversalTree:",
                 "default": null,
                 "members": [
                   {
                     "name": "root",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "int | str",
+                    "signature": "Node | int | str",
                     "default": null,
                     "members": []
                   },
@@ -3528,7 +4191,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Enumerate all native separating partitions between two disjoint, non-empty node groups."
+                  "body": "Enumerate all native separating partitions between two disjoint, non-empty node groups.\n\nReturns an empty list if no terminal-rooted partition exists (for example, when the graph\ncontains live isolated nodes or components disconnected from both terminal groups).\nDisconnected terminal-rooted components yield a partition with an empty boundary."
                 },
                 "signature": "def all_cuts(self, source: Sequence[int | str], target: Sequence[int | str]) -> list[CutPartition]:",
                 "default": null,
@@ -3916,7 +4579,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Canonical graph, old-to-new vertex map, automorphism-group size, and vertex orbit.\nKeys receive element payloads; names and drawing metadata do not affect equivalence."
+                  "body": "Canonical graph, old-to-new vertex map, automorphism-group size, and vertex orbits\nindexed by canonical vertex, each mapped to the smallest canonical vertex of its orbit.\nKeys are the element payloads, or what the key callbacks return for them; names and\ndrawing metadata do not affect equivalence. Keys must be hashable; keys of the same kind\ncompare by Python equality, Symbolica expressions structurally, and keys of different\nkinds never compare equal. Distinct keys sort as None, numbers (`numbers.Real`), strings,\nbytes, tuples and expressions, then other values by type name and repr, which must be\nthe same for equal keys and differ for distinct ones; the default repr is rejected.\nThe group counts permutations of identical dangling half-edges at a node, and swaps\nthe ends of an undirected edge only when they have equal half-edge keys."
                 },
                 "signature": "def canonize(self, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> tuple[Graph, list[int], int, list[int]]:",
                 "default": null,
@@ -3993,7 +4656,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Sort edges canonically while fixing every vertex."
+                  "body": "Sort edges by their endpoints and keys, ordered as in `canonize`, while fixing every\nvertex."
                 },
                 "signature": "def canonize_edges(self, *, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> None:",
                 "default": null,
@@ -4017,84 +4680,116 @@
                 ]
               },
               {
-                "name": "generate",
-                "kind": "associated-function",
+                "name": "canonical_form",
+                "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Generate connected labeled graphs and their automorphism-group sizes."
+                  "body": "Hashable canonical words and key tables `(words, node_keys, edge_keys, half_edge_keys)`.\n\nEqual for isomorphic graphs under the same key functions, without constructing a\nreordered graph. Key ordering follows the same rules as `canonize`."
                 },
-                "signature": "def generate(external_edges: Sequence[tuple[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], EdgeSignature]], vertex_signatures: Sequence[Sequence[EdgeSignature]], *, max_vertices: Optional[int] = None, max_loops: Optional[int] = None, max_bridges: Optional[int] = None, allow_self_loops: Optional[bool] = None, allow_zero_flow_edges: Optional[bool] = None, filter_fn: Callable[[Graph, int], bool] | None = None, progress_fn: Callable[[Graph], bool] | None = None) -> list[tuple[Graph, int]]:",
+                "signature": "def canonical_form(self, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> tuple[tuple[int, ...], tuple[_Key, ...], tuple[_Key, ...], tuple[_Key, ...]]:",
                 "default": null,
                 "members": [
                   {
-                    "name": "external_edges",
+                    "name": "node_key",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "Sequence[tuple[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], EdgeSignature]]",
+                    "signature": "_LabelKey",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "edge_key",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_LabelKey",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "half_edge_key",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_LabelKey",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "isomorphism_to",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return an `Isomorphism` mapping `self`'s nodes, edges, and half-edges to `other`'s,\nor `None` if the graphs are not isomorphic under the given keys."
+                },
+                "signature": "def isomorphism_to(self, other: Graph, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> Optional[Isomorphism]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Graph",
                     "default": null,
                     "members": []
                   },
                   {
-                    "name": "vertex_signatures",
+                    "name": "node_key",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "Sequence[Sequence[EdgeSignature]]",
-                    "default": null,
-                    "members": []
-                  },
-                  {
-                    "name": "max_vertices",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "Optional[int]",
+                    "signature": "_LabelKey",
                     "default": "None",
                     "members": []
                   },
                   {
-                    "name": "max_loops",
+                    "name": "edge_key",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "Optional[int]",
+                    "signature": "_LabelKey",
                     "default": "None",
                     "members": []
                   },
                   {
-                    "name": "max_bridges",
+                    "name": "half_edge_key",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "Optional[int]",
+                    "signature": "_LabelKey",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "automorphism_generators",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Generating set of automorphisms of the graph under the given keys.\n\nEach `Automorphism` gives the node and half-edge permutations indexed by `self`'s\nelement indices. The generated subgroup has order `canonize(...)[2]`."
+                },
+                "signature": "def automorphism_generators(self, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> list[Automorphism]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "node_key",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_LabelKey",
                     "default": "None",
                     "members": []
                   },
                   {
-                    "name": "allow_self_loops",
+                    "name": "edge_key",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "Optional[bool]",
+                    "signature": "_LabelKey",
                     "default": "None",
                     "members": []
                   },
                   {
-                    "name": "allow_zero_flow_edges",
+                    "name": "half_edge_key",
                     "kind": "parameter",
                     "docs": null,
-                    "signature": "Optional[bool]",
-                    "default": "None",
-                    "members": []
-                  },
-                  {
-                    "name": "filter_fn",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "Callable[[Graph, int], bool] | None",
-                    "default": "None",
-                    "members": []
-                  },
-                  {
-                    "name": "progress_fn",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "Callable[[Graph], bool] | None",
+                    "signature": "_LabelKey",
                     "default": "None",
                     "members": []
                   }
@@ -4115,7 +4810,7 @@
             "source": {
               "identifier": "linnet-graph::Graph",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 657,
+              "line": 817,
               "column": 1
             }
           },
@@ -4126,6 +4821,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -4217,7 +4913,7 @@
             "source": {
               "identifier": "linnet-graph::GraphStyleOptions",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 863,
+              "line": 1041,
               "column": 1
             }
           },
@@ -4228,6 +4924,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -4287,7 +4984,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 871,
+              "line": 1049,
               "column": 1
             }
           },
@@ -4298,6 +4995,7 @@
             "kind": "python-constant",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -4315,7 +5013,7 @@
             "source": {
               "identifier": "linnet-graph::INHERIT",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 258,
+              "line": 285,
               "column": 1
             }
           },
@@ -4326,6 +5024,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -4377,7 +5076,7 @@
             "source": {
               "identifier": "linnet-graph::Inherit",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 885,
+              "line": 1063,
               "column": 1
             }
           },
@@ -4388,6 +5087,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -4479,7 +5179,103 @@
             "source": {
               "identifier": "linnet-graph::Insets",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 894,
+              "line": 1072,
+              "column": 1
+            }
+          },
+          "Isomorphism": {
+            "id": "Isomorphism",
+            "name": "Isomorphism",
+            "title": "Isomorphism",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "An isomorphism between two graphs, mapping each element index of the source graph\nto its image index in the target graph."
+            },
+            "summary": "An isomorphism between two graphs, mapping each element index of the source graph to its image index in the target graph.",
+            "signature": "class Isomorphism:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "nodes",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Image in `other` of each node index `0..n_nodes`."
+                },
+                "signature": "def nodes(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "edges",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Image in `other` of each edge index `0..n_edges`."
+                },
+                "signature": "def edges(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "half_edges",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Image in `other` of each half-edge index `0..n_half_edges`."
+                },
+                "signature": "def half_edges(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__eq__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __eq__(self, other: object) -> bool:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "object",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__hash__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __hash__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Isomorphism",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1080,
               "column": 1
             }
           },
@@ -4490,6 +5286,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -4556,7 +5353,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutFrame",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 902,
+              "line": 1105,
               "column": 1
             }
           },
@@ -4567,6 +5364,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -5756,7 +6554,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutSettings",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 920,
+              "line": 1123,
               "column": 1
             }
           },
@@ -5767,6 +6565,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -5995,7 +6794,120 @@
             "source": {
               "identifier": "linnet-graph::LayoutStream",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 949,
+              "line": 1152,
+              "column": 1
+            }
+          },
+          "Legs": {
+            "id": "Legs",
+            "name": "Legs",
+            "title": "Legs",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Ordered external slots. Equal labels and signatures describe interchangeable legs."
+            },
+            "summary": "Ordered external slots.",
+            "signature": "class Legs:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def __new__(cls, slots: Sequence[tuple[_Key, EdgeSignature]] | None = None) -> Legs:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "slots",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[tuple[_Key, EdgeSignature]] | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "leg",
+                "kind": "method",
+                "docs": null,
+                "signature": "def leg(self, label: _Key, stub: EdgeSignature) -> Legs:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "label",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_Key",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "stub",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "EdgeSignature",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "identical",
+                "kind": "method",
+                "docs": null,
+                "signature": "def identical(self, label: _Key, stub: EdgeSignature, multiplicity: int) -> Legs:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "label",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_Key",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "stub",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "EdgeSignature",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "multiplicity",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__len__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __len__(self) -> int:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Legs",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1191,
               "column": 1
             }
           },
@@ -6006,6 +6918,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6158,7 +7071,61 @@
             "source": {
               "identifier": "linnet-graph::Length",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 988,
+              "line": 1201,
+              "column": 1
+            }
+          },
+          "LoopCounts": {
+            "id": "LoopCounts",
+            "name": "LoopCounts",
+            "title": "LoopCounts",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Exact totals for one loop order."
+            },
+            "summary": "Exact totals for one loop order.",
+            "signature": "class LoopCounts:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "skeletons",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def skeletons(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "diagrams",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def diagrams(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "sum_inv_aut",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def sum_inv_aut(self) -> fractions.Fraction:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::LoopCounts",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1223,
               "column": 1
             }
           },
@@ -6169,6 +7136,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6276,7 +7244,7 @@
             "source": {
               "identifier": "linnet-graph::Mark",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1010,
+              "line": 1235,
               "column": 1
             }
           },
@@ -6287,6 +7255,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6346,7 +7315,7 @@
             "source": {
               "identifier": "linnet-graph::MathSymbol",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1022,
+              "line": 1247,
               "column": 1
             }
           },
@@ -6357,6 +7326,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6424,58 +7394,7 @@
             "source": {
               "identifier": "linnet-graph::NodeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1030,
-              "column": 1
-            }
-          },
-          "NodeStore": {
-            "id": "NodeStore",
-            "name": "NodeStore",
-            "title": "NodeStore",
-            "kind": "python-class",
-            "supported": true,
-            "required_features": [
-              "python-stubs"
-            ],
-            "docs": {
-              "format": "python-docstring",
-              "body": "Storage strategy used for graph nodes."
-            },
-            "summary": "Storage strategy used for graph nodes.",
-            "signature": "class NodeStore(enum.Enum):",
-            "since": null,
-            "keywords": [],
-            "params": [],
-            "returns": null,
-            "examples": [],
-            "members": [
-              {
-                "name": "Vec",
-                "kind": "variant",
-                "docs": {
-                  "format": "python-docstring",
-                  "body": "Dense node records with one incidence bitset per node."
-                },
-                "signature": null,
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "Forest",
-                "kind": "variant",
-                "docs": {
-                  "format": "python-docstring",
-                  "body": "Identification-preserving forest node records."
-                },
-                "signature": null,
-                "default": null,
-                "members": []
-              }
-            ],
-            "source": {
-              "identifier": "linnet-graph::NodeStore",
-              "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1550,
+              "line": 1255,
               "column": 1
             }
           },
@@ -6486,6 +7405,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6528,7 +7448,7 @@
             "source": {
               "identifier": "linnet-graph::Orientation",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1564,
+              "line": 2169,
               "column": 1
             }
           },
@@ -6539,6 +7459,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6649,7 +7570,355 @@
             "source": {
               "identifier": "linnet-graph::OrientedCut",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1045,
+              "line": 1270,
+              "column": 1
+            }
+          },
+          "Plan": {
+            "id": "Plan",
+            "name": "Plan",
+            "title": "Plan",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A compiled request, reusable across independent executions."
+            },
+            "summary": "A compiled request, reusable across independent executions.",
+            "signature": "class Plan:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def __new__(cls, theory: Theory, query: Query) -> Plan:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "theory",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Theory",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "query",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Query",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "explain",
+                "kind": "method",
+                "docs": null,
+                "signature": "def explain(self) -> PlanReport:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "count",
+                "kind": "method",
+                "docs": null,
+                "signature": "def count(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Counts:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "run",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Run]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "parallel",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "check_heredity",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "diagrams",
+                "kind": "method",
+                "docs": null,
+                "signature": "def diagrams(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Diagrams:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "run",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Run]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "parallel",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "check_heredity",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "skeletons",
+                "kind": "method",
+                "docs": null,
+                "signature": "def skeletons(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Skeletons:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "run",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Run]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "parallel",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "check_heredity",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Plan",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1295,
+              "column": 1
+            }
+          },
+          "PlanCriterion": {
+            "id": "PlanCriterion",
+            "name": "PlanCriterion",
+            "title": "PlanCriterion",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "One effective constraint and where it is enforced."
+            },
+            "summary": "One effective constraint and where it is enforced.",
+            "signature": "class PlanCriterion:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "criterion",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def criterion(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "effective",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def effective(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "stage",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def stage(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "hereditary",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def hereditary(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "role",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def role(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::PlanCriterion",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1306,
+              "column": 1
+            }
+          },
+          "PlanReport": {
+            "id": "PlanReport",
+            "name": "PlanReport",
+            "title": "PlanReport",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Effective restrictions and propagation decisions from compiling a query."
+            },
+            "summary": "Effective restrictions and propagation decisions from compiling a query.",
+            "signature": "class PlanReport:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "criteria",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def criteria(self) -> list[PlanCriterion]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "empty_partitions",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def empty_partitions(self) -> list[tuple[int, str]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "infeasible",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def infeasible(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__str__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __str__(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::PlanReport",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1322,
+              "column": 1
+            }
+          },
+          "Progress": {
+            "id": "Progress",
+            "name": "Progress",
+            "title": "Progress",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Progress at an exact committed-output boundary; returning false stops before further work."
+            },
+            "summary": "Progress at an exact committed-output boundary; returning false stops before further work.",
+            "signature": "class Progress:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "loops",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def loops(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "topologies",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def topologies(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "diagrams",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def diagrams(self) -> int:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Progress",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1335,
               "column": 1
             }
           },
@@ -6660,6 +7929,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6750,7 +8020,7 @@
             "source": {
               "identifier": "linnet-graph::Anchor",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1573,
+              "line": 2178,
               "column": 1
             }
           },
@@ -6761,6 +8031,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6859,7 +8130,7 @@
             "source": {
               "identifier": "linnet-graph::Compass",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1588,
+              "line": 2193,
               "column": 1
             }
           },
@@ -6870,6 +8141,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -6904,7 +8176,7 @@
             "source": {
               "identifier": "linnet-graph::DanglingTangent",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1604,
+              "line": 2209,
               "column": 1
             }
           },
@@ -6915,6 +8187,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -7013,7 +8286,721 @@
             "source": {
               "identifier": "linnet-graph::DashPattern",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1612,
+              "line": 2217,
+              "column": 1
+            }
+          },
+          "GenerationDiagramView": {
+            "id": "GenerationDiagramView",
+            "name": "GenerationDiagramView",
+            "title": "GenerationDiagramView",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A scoped fully assigned diagram supplied to final selection."
+            },
+            "summary": "A scoped fully assigned diagram supplied to final selection.",
+            "signature": "class GenerationDiagramView:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "stage",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def stage(self) -> GenerationStage:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loop_order",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The loop order being generated."
+                },
+                "signature": "def loop_order(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "n_vertices",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def n_vertices(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loops",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Independent cycles of the edges placed so far."
+                },
+                "signature": "def loops(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "unplaced_legs",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def unplaced_legs(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_topology_complete",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def is_topology_complete(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_complete",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def is_complete(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "degree",
+                "kind": "method",
+                "docs": null,
+                "signature": "def degree(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "open_stubs",
+                "kind": "method",
+                "docs": null,
+                "signature": "def open_stubs(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "self_loops",
+                "kind": "method",
+                "docs": null,
+                "signature": "def self_loops(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "multiplicity",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of edges between distinct vertices; use self_loops for equal ends."
+                },
+                "signature": "def multiplicity(self, u: int, v: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "u",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "v",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "legs",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Attached external labels and their field/direction at this vertex."
+                },
+                "signature": "def legs(self, vertex: int) -> list[tuple[_Key, EdgeSignature]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "edges",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Internal edges `(u, v, stub)`; stub is None before its field is assigned."
+                },
+                "signature": "def edges(self) -> list[tuple[int, int, Optional[EdgeSignature]]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "field",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "A class or concrete original particle for this edge; None while unassigned."
+                },
+                "signature": "def field(self, edge: int) -> Optional[Dressed]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "flow",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Known direction at the edge's first vertex, including during class refinement.\nNone denotes an undirected or unassigned edge; field() distinguishes them."
+                },
+                "signature": "def flow(self, edge: int) -> Optional[Flow]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rules",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact matching rules once all vertex stubs have fields; otherwise None."
+                },
+                "signature": "def rules(self, vertex: int) -> Optional[list[int]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "domains",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Compatible rules in declaration order, including rules for partial assignments."
+                },
+                "signature": "def domains(self, vertex: int) -> list[int]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "order_bounds",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Inclusive named weight bounds once the skeleton is complete and feasible."
+                },
+                "signature": "def order_bounds(self) -> dict[str, tuple[int, int]] | None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "skeleton_id",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Stable untyped topology identity; None while edges or external labels are missing."
+                },
+                "signature": "def skeleton_id(self) -> tuple[Any, ...] | None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "bridges",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Bridges with a final side, as `(outside, inside, side_vertices)`."
+                },
+                "signature": "def bridges(self) -> list[tuple[int, int, list[int]]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loops_in",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Independent cycles on a nonempty connected set of vertices."
+                },
+                "signature": "def loops_in(self, side: Sequence[int]) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "side",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "graph",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Materialize the current state, omitting open slots and using None for unknown keys."
+                },
+                "signature": "def graph(self) -> Graph:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "complete_graph",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Materialize a fully assigned graph; None before the Complete stage."
+                },
+                "signature": "def complete_graph(self) -> Optional[Graph]:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::GenerationDiagramView",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1347,
+              "column": 1
+            }
+          },
+          "DressingView": {
+            "id": "DressingView",
+            "name": "DressingView",
+            "title": "DressingView",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A scoped complete topology with fields and rules being assigned."
+            },
+            "summary": "A scoped complete topology with fields and rules being assigned.",
+            "signature": "class DressingView:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "stage",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def stage(self) -> GenerationStage:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loop_order",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The loop order being generated."
+                },
+                "signature": "def loop_order(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "n_vertices",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def n_vertices(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loops",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Independent cycles of the edges placed so far."
+                },
+                "signature": "def loops(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "unplaced_legs",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def unplaced_legs(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_topology_complete",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def is_topology_complete(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_complete",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def is_complete(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "degree",
+                "kind": "method",
+                "docs": null,
+                "signature": "def degree(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "open_stubs",
+                "kind": "method",
+                "docs": null,
+                "signature": "def open_stubs(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "self_loops",
+                "kind": "method",
+                "docs": null,
+                "signature": "def self_loops(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "multiplicity",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of edges between distinct vertices; use self_loops for equal ends."
+                },
+                "signature": "def multiplicity(self, u: int, v: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "u",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "v",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "legs",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Attached external labels and their field/direction at this vertex."
+                },
+                "signature": "def legs(self, vertex: int) -> list[tuple[_Key, EdgeSignature]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "edges",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Internal edges `(u, v, stub)`; stub is None before its field is assigned."
+                },
+                "signature": "def edges(self) -> list[tuple[int, int, Optional[EdgeSignature]]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "field",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "A class or concrete original particle for this edge; None while unassigned."
+                },
+                "signature": "def field(self, edge: int) -> Optional[Dressed]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "flow",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Known direction at the edge's first vertex, including during class refinement.\nNone denotes an undirected or unassigned edge; field() distinguishes them."
+                },
+                "signature": "def flow(self, edge: int) -> Optional[Flow]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rules",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact matching rules once all vertex stubs have fields; otherwise None."
+                },
+                "signature": "def rules(self, vertex: int) -> Optional[list[int]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "domains",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Compatible rules in declaration order, including rules for partial assignments."
+                },
+                "signature": "def domains(self, vertex: int) -> list[int]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "order_bounds",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Inclusive named weight bounds once the skeleton is complete and feasible."
+                },
+                "signature": "def order_bounds(self) -> dict[str, tuple[int, int]] | None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "skeleton_id",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Stable untyped topology identity; None while edges or external labels are missing."
+                },
+                "signature": "def skeleton_id(self) -> tuple[Any, ...] | None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "bridges",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Bridges with a final side, as `(outside, inside, side_vertices)`."
+                },
+                "signature": "def bridges(self) -> list[tuple[int, int, list[int]]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loops_in",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Independent cycles on a nonempty connected set of vertices."
+                },
+                "signature": "def loops_in(self, side: Sequence[int]) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "side",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "graph",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Materialize the current state, omitting open slots and using None for unknown keys."
+                },
+                "signature": "def graph(self) -> Graph:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "complete_graph",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Materialize a fully assigned graph; None before the Complete stage."
+                },
+                "signature": "def complete_graph(self) -> Optional[Graph]:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::DressingView",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1429,
               "column": 1
             }
           },
@@ -7024,6 +9011,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -7123,7 +9111,7 @@
             "source": {
               "identifier": "linnet-graph::Edge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1070,
+              "line": 1511,
               "column": 1
             }
           },
@@ -7134,6 +9122,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -7598,7 +9587,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1093,
+              "line": 1534,
               "column": 1
             }
           },
@@ -7609,6 +9598,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -7707,7 +9697,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeLengthResolution",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1628,
+              "line": 2233,
               "column": 1
             }
           },
@@ -7718,6 +9708,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -7794,7 +9785,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1153,
+              "line": 1594,
               "column": 1
             }
           },
@@ -7805,6 +9796,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -7904,7 +9896,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1166,
+              "line": 1607,
               "column": 1
             }
           },
@@ -7915,6 +9907,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8247,7 +10240,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1189,
+              "line": 1630,
               "column": 1
             }
           },
@@ -8258,6 +10251,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8334,7 +10328,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1233,
+              "line": 1674,
               "column": 1
             }
           },
@@ -8345,6 +10339,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8395,7 +10390,7 @@
             "source": {
               "identifier": "linnet-graph::LabelLayout",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1644,
+              "line": 2249,
               "column": 1
             }
           },
@@ -8406,6 +10401,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8472,7 +10468,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutAlgorithm",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1654,
+              "line": 2259,
               "column": 1
             }
           },
@@ -8483,6 +10479,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8517,7 +10514,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutDirection",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1666,
+              "line": 2271,
               "column": 1
             }
           },
@@ -8528,6 +10525,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8562,7 +10560,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutNodes",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1674,
+              "line": 2279,
               "column": 1
             }
           },
@@ -8573,6 +10571,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8607,7 +10606,7 @@
             "source": {
               "identifier": "linnet-graph::MarkDirection",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1682,
+              "line": 2287,
               "column": 1
             }
           },
@@ -8618,6 +10617,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8652,7 +10652,7 @@
             "source": {
               "identifier": "linnet-graph::MarkOrientation",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1690,
+              "line": 2295,
               "column": 1
             }
           },
@@ -8663,6 +10663,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8705,7 +10706,7 @@
             "source": {
               "identifier": "linnet-graph::MarkPosition",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1698,
+              "line": 2303,
               "column": 1
             }
           },
@@ -8716,6 +10717,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8750,7 +10752,7 @@
             "source": {
               "identifier": "linnet-graph::MarkSymbol",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1707,
+              "line": 2312,
               "column": 1
             }
           },
@@ -8761,6 +10763,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -8844,7 +10847,7 @@
             "source": {
               "identifier": "linnet-graph::Node",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1246,
+              "line": 1687,
               "column": 1
             }
           },
@@ -8855,6 +10858,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9187,7 +11191,7 @@
             "source": {
               "identifier": "linnet-graph::NodeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1265,
+              "line": 1706,
               "column": 1
             }
           },
@@ -9198,6 +11202,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9274,7 +11279,7 @@
             "source": {
               "identifier": "linnet-graph::NodeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1309,
+              "line": 1750,
               "column": 1
             }
           },
@@ -9285,6 +11290,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9343,7 +11349,7 @@
             "source": {
               "identifier": "linnet-graph::Pattern",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1715,
+              "line": 2320,
               "column": 1
             }
           },
@@ -9354,6 +11360,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9388,7 +11395,7 @@
             "source": {
               "identifier": "linnet-graph::Placement",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1726,
+              "line": 2331,
               "column": 1
             }
           },
@@ -9399,6 +11406,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9457,7 +11465,7 @@
             "source": {
               "identifier": "linnet-graph::RankAlignment",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1734,
+              "line": 2339,
               "column": 1
             }
           },
@@ -9468,6 +11476,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9502,7 +11511,7 @@
             "source": {
               "identifier": "linnet-graph::RoutePoints",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1745,
+              "line": 2350,
               "column": 1
             }
           },
@@ -9513,6 +11522,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9563,7 +11573,364 @@
             "source": {
               "identifier": "linnet-graph::Routing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1753,
+              "line": 2358,
+              "column": 1
+            }
+          },
+          "SkeletonView": {
+            "id": "SkeletonView",
+            "name": "SkeletonView",
+            "title": "SkeletonView",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "An untyped topology, borrowed during a callback or retained as compact owned data."
+            },
+            "summary": "An untyped topology, borrowed during a callback or retained as compact owned data.",
+            "signature": "class SkeletonView:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "stage",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def stage(self) -> GenerationStage:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loop_order",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The loop order being generated."
+                },
+                "signature": "def loop_order(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "n_vertices",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def n_vertices(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loops",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Independent cycles of the edges placed so far."
+                },
+                "signature": "def loops(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "unplaced_legs",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def unplaced_legs(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_topology_complete",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def is_topology_complete(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_complete",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def is_complete(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "degree",
+                "kind": "method",
+                "docs": null,
+                "signature": "def degree(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "open_stubs",
+                "kind": "method",
+                "docs": null,
+                "signature": "def open_stubs(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "self_loops",
+                "kind": "method",
+                "docs": null,
+                "signature": "def self_loops(self, vertex: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "multiplicity",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of edges between distinct vertices; use self_loops for equal ends."
+                },
+                "signature": "def multiplicity(self, u: int, v: int) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "u",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "v",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "legs",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Attached external labels and their field/direction at this vertex."
+                },
+                "signature": "def legs(self, vertex: int) -> list[tuple[_Key, EdgeSignature]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "edges",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Internal edges `(u, v, stub)`; stub is None before its field is assigned."
+                },
+                "signature": "def edges(self) -> list[tuple[int, int, Optional[EdgeSignature]]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "field",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "A class or concrete original particle for this edge; None while unassigned."
+                },
+                "signature": "def field(self, edge: int) -> Optional[Dressed]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "flow",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Known direction at the edge's first vertex, including during class refinement.\nNone denotes an undirected or unassigned edge; field() distinguishes them."
+                },
+                "signature": "def flow(self, edge: int) -> Optional[Flow]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rules",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact matching rules once all vertex stubs have fields; otherwise None."
+                },
+                "signature": "def rules(self, vertex: int) -> Optional[list[int]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "domains",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Compatible rules in declaration order, including rules for partial assignments."
+                },
+                "signature": "def domains(self, vertex: int) -> list[int]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertex",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "order_bounds",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Inclusive named weight bounds once the skeleton is complete and feasible."
+                },
+                "signature": "def order_bounds(self) -> dict[str, tuple[int, int]] | None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "skeleton_id",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Stable untyped topology identity; None while edges or external labels are missing."
+                },
+                "signature": "def skeleton_id(self) -> tuple[Any, ...] | None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "bridges",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Bridges with a final side, as `(outside, inside, side_vertices)`."
+                },
+                "signature": "def bridges(self) -> list[tuple[int, int, list[int]]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loops_in",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Independent cycles on a nonempty connected set of vertices."
+                },
+                "signature": "def loops_in(self, side: Sequence[int]) -> int:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "side",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "graph",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Materialize the current state, omitting open slots and using None for unknown keys."
+                },
+                "signature": "def graph(self) -> Graph:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "complete_graph",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Materialize a fully assigned graph; None before the Complete stage."
+                },
+                "signature": "def complete_graph(self) -> Optional[Graph]:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::SkeletonView",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1763,
               "column": 1
             }
           },
@@ -9574,6 +11941,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9616,7 +11984,7 @@
             "source": {
               "identifier": "linnet-graph::StrokeCap",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1763,
+              "line": 2368,
               "column": 1
             }
           },
@@ -9627,6 +11995,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9669,7 +12038,7 @@
             "source": {
               "identifier": "linnet-graph::StrokeJoin",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1772,
+              "line": 2377,
               "column": 1
             }
           },
@@ -9680,6 +12049,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9722,7 +12092,118 @@
             "source": {
               "identifier": "linnet-graph::TextStyle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1781,
+              "line": 2386,
+              "column": 1
+            }
+          },
+          "Query": {
+            "id": "Query",
+            "name": "Query",
+            "title": "Query",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A request snapshot. Later edits to the supplied Legs do not change it."
+            },
+            "summary": "A request snapshot.",
+            "signature": "class Query:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def __new__(cls, legs: Legs, *, loops: int | range | None = None, structure: Optional[Structure] = None, classes: Optional[Classes] = None, weights: dict[str, tuple[int | None, int | None]] | None = None, counts: Sequence[tuple[Countable, tuple[int | None, int | None]]] | None = None, prune_skeletons: Callable[[SkeletonView], bool] | None = None, prune_dressings: Callable[[DressingView], bool] | None = None, select: Callable[[GenerationDiagramView], bool] | None = None) -> Query:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "legs",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Legs",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "loops",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int | range | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "structure",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Structure]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "classes",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Classes]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "weights",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "dict[str, tuple[int | None, int | None]] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "counts",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[tuple[Countable, tuple[int | None, int | None]]] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "prune_skeletons",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Callable[[SkeletonView], bool] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "prune_dressings",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Callable[[DressingView], bool] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "select",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Callable[[GenerationDiagramView], bool] | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Query",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1845,
               "column": 1
             }
           },
@@ -9733,6 +12214,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9801,7 +12283,7 @@
             "source": {
               "identifier": "linnet-graph::Ratio",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1322,
+              "line": 1852,
               "column": 1
             }
           },
@@ -9812,6 +12294,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -9863,7 +12346,7 @@
             "source": {
               "identifier": "linnet-graph::RelativeLength",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1334,
+              "line": 1864,
               "column": 1
             }
           },
@@ -9874,6 +12357,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -10091,7 +12575,232 @@
             "source": {
               "identifier": "linnet-graph::RenderSettings",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1342,
+              "line": 1872,
+              "column": 1
+            }
+          },
+          "Run": {
+            "id": "Run",
+            "name": "Run",
+            "title": "Run",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Transient execution controls. Cancellation and dispatch statistics are shared by executions\nusing this Run; callbacks are invoked on the Python thread advancing the execution."
+            },
+            "summary": "Transient execution controls.",
+            "signature": "class Run:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "cancelled",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def cancelled(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "callback_round_trips",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of outer predicate-batch dispatches across executions using this Run."
+                },
+                "signature": "def callback_round_trips(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def __new__(cls, *, parallel: bool = False, check_heredity: bool = False, progress: Callable[[Progress], bool] | None = None) -> Run:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "parallel",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "check_heredity",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "progress",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Callable[[Progress], bool] | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "cancel",
+                "kind": "method",
+                "docs": null,
+                "signature": "def cancel(self) -> None:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Run",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1901,
+              "column": 1
+            }
+          },
+          "Skeleton": {
+            "id": "Skeleton",
+            "name": "Skeleton",
+            "title": "Skeleton",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "An immutable compact skeleton and its originating plan, independent of its source iterator."
+            },
+            "summary": "An immutable compact skeleton and its originating plan, independent of its source iterator.",
+            "signature": "class Skeleton:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "loops",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def loops(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "automorphisms",
+                "kind": "method",
+                "docs": null,
+                "signature": "def automorphisms(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "graph",
+                "kind": "method",
+                "docs": null,
+                "signature": "def graph(self) -> Graph:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "id",
+                "kind": "method",
+                "docs": null,
+                "signature": "def id(self) -> tuple[Any, ...]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "view",
+                "kind": "method",
+                "docs": null,
+                "signature": "def view(self) -> SkeletonView:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "diagrams",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Start fresh decoration without repeating topology search, using this execution's hooks."
+                },
+                "signature": "def diagrams(self) -> Diagrams:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Skeleton",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1917,
+              "column": 1
+            }
+          },
+          "Skeletons": {
+            "id": "Skeletons",
+            "name": "Skeletons",
+            "title": "Skeletons",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Complete untyped skeletons, streamed without decorating them."
+            },
+            "summary": "Complete untyped skeletons, streamed without decorating them.",
+            "signature": "class Skeletons:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "aborted",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def aborted(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__iter__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __iter__(self) -> Skeletons:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__next__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __next__(self) -> Optional[Skeleton]:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Skeletons",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1933,
               "column": 1
             }
           },
@@ -10102,6 +12811,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -10185,7 +12895,118 @@
             "source": {
               "identifier": "linnet-graph::Stroke",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1371,
+              "line": 1943,
+              "column": 1
+            }
+          },
+          "Structure": {
+            "id": "Structure",
+            "name": "Structure",
+            "title": "Structure",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Restrictions decided by topology alone. Defaults are the native Structure defaults."
+            },
+            "summary": "Restrictions decided by topology alone.",
+            "signature": "class Structure:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "bridges",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def bridges(self) -> Bridges:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "self_loops",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def self_loops(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "zero_flow_edges",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def zero_flow_edges(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "max_vertices",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def max_vertices(self) -> Optional[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def __new__(cls, *, bridges: Optional[Bridges] = None, self_loops: bool = False, zero_flow_edges: bool = False, max_vertices: Optional[int] = None) -> Structure:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "bridges",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Bridges]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "self_loops",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "zero_flow_edges",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "max_vertices",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "one_pi",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def one_pi() -> Structure:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Structure",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1951,
               "column": 1
             }
           },
@@ -10196,6 +13017,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -10731,7 +13553,7 @@
             "source": {
               "identifier": "linnet-graph::Subgraph",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1379,
+              "line": 1968,
               "column": 1
             }
           },
@@ -10742,6 +13564,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -10825,7 +13648,159 @@
             "source": {
               "identifier": "linnet-graph::TextLabel",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1442,
+              "line": 2031,
+              "column": 1
+            }
+          },
+          "Theory": {
+            "id": "Theory",
+            "name": "Theory",
+            "title": "Theory",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Ordered rules and reusable structural automata. Equal signatures remain distinct rules."
+            },
+            "summary": "Ordered rules and reusable structural automata.",
+            "signature": "class Theory:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "n_rules",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def n_rules(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "weight_names",
+                "kind": "getter",
+                "docs": null,
+                "signature": "def weight_names(self) -> list[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": null,
+                "signature": "def __new__(cls, vertices: Sequence[Sequence[EdgeSignature]], *, weights: dict[str, Sequence[int]] | None = None) -> Theory:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "vertices",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[Sequence[EdgeSignature]]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "weights",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "dict[str, Sequence[int]] | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "query",
+                "kind": "method",
+                "docs": null,
+                "signature": "def query(self, legs: Legs, *, loops: int | range | None = None, structure: Optional[Structure] = None, classes: Optional[Classes] = None, weights: dict[str, tuple[int | None, int | None]] | None = None, counts: Sequence[tuple[Countable, tuple[int | None, int | None]]] | None = None, prune_skeletons: Callable[[SkeletonView], bool] | None = None, prune_dressings: Callable[[DressingView], bool] | None = None, select: Callable[[GenerationDiagramView], bool] | None = None) -> Plan:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "legs",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Legs",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "loops",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int | range | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "structure",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Structure]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "classes",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Classes]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "weights",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "dict[str, tuple[int | None, int | None]] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "counts",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[tuple[Countable, tuple[int | None, int | None]]] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "prune_skeletons",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Callable[[SkeletonView], bool] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "prune_dressings",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Callable[[DressingView], bool] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "select",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Callable[[GenerationDiagramView], bool] | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::Theory",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 2041,
               "column": 1
             }
           },
@@ -10836,6 +13811,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -10975,7 +13951,7 @@
             "source": {
               "identifier": "linnet-graph::TraversalTree",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1452,
+              "line": 2053,
               "column": 1
             }
           },
@@ -10986,6 +13962,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11037,7 +14014,7 @@
             "source": {
               "identifier": "linnet-graph::TypstBind",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1481,
+              "line": 2082,
               "column": 1
             }
           },
@@ -11048,6 +14025,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11074,7 +14052,7 @@
             "source": {
               "identifier": "linnet-graph::TypstCall",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1489,
+              "line": 2090,
               "column": 1
             }
           },
@@ -11085,6 +14063,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11196,7 +14175,7 @@
             "source": {
               "identifier": "linnet-graph::TypstModule",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1496,
+              "line": 2097,
               "column": 1
             }
           },
@@ -11207,6 +14186,7 @@
             "kind": "python-class",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11283,7 +14263,7 @@
             "source": {
               "identifier": "linnet-graph::TypstRef",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1510,
+              "line": 2111,
               "column": 1
             }
           },
@@ -11294,6 +14274,7 @@
             "kind": "python-function",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11301,7 +14282,7 @@
               "body": "Build a graph from declarative node and edge specs."
             },
             "summary": "Build a graph from declarative node and edge specs.",
-            "signature": "def build(*items: _GraphItem, name: _OptionalString = None, global_data: _OptionalGlobalData = None, codec: _OptionalDotCodec = None, render_config: _OptionalRenderSettings = None, node_store: NodeStore = NodeStore.Vec) -> Graph:",
+            "signature": "def build(*items: _GraphItem, name: _OptionalString = None, global_data: _OptionalGlobalData = None, codec: _OptionalDotCodec = None, render_config: _OptionalRenderSettings = None) -> Graph:",
             "since": null,
             "keywords": [],
             "params": [],
@@ -11311,7 +14292,7 @@
             "source": {
               "identifier": "linnet-graph::build",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1789,
+              "line": 2394,
               "column": 1
             }
           },
@@ -11322,6 +14303,7 @@
             "kind": "python-function",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11339,7 +14321,7 @@
             "source": {
               "identifier": "linnet-graph::edge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1794,
+              "line": 2399,
               "column": 1
             }
           },
@@ -11350,6 +14332,7 @@
             "kind": "python-function",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11367,7 +14350,7 @@
             "source": {
               "identifier": "linnet-graph::node",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1799,
+              "line": 2404,
               "column": 1
             }
           },
@@ -11378,6 +14361,7 @@
             "kind": "python-function",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11395,7 +14379,7 @@
             "source": {
               "identifier": "linnet-graph::sink",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1804,
+              "line": 2409,
               "column": 1
             }
           },
@@ -11406,6 +14390,7 @@
             "kind": "python-function",
             "supported": true,
             "required_features": [
+              "native",
               "python-stubs"
             ],
             "docs": {
@@ -11423,7 +14408,7 @@
             "source": {
               "identifier": "linnet-graph::source",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1809,
+              "line": 2414,
               "column": 1
             }
           }

@@ -4164,6 +4164,12 @@
     "kind": "developer investigation preserved during main integration heading"
   },
   {
+    "title": "Ghost slot dictionary",
+    "summary": "Standard Model conventions audit",
+    "href": "architecture/sm-conventions-audit/#ghost-slot-dictionary",
+    "kind": "developer investigation preserved during main integration heading"
+  },
+  {
     "title": "Scalar/pseudoscalar and vector/axial basis",
     "summary": "Standard Model conventions audit",
     "href": "architecture/sm-conventions-audit/#scalar-pseudoscalar-and-vector-axial-basis",

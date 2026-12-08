@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["NodeIdOrDangling"],"mod":["edge","error","global","hedge","set","vertex"],"struct":["DotGraph"]};
+window.SIDEBAR_ITEMS = {"enum":["CompassPt","NodeIdOrDangling"],"fn":["dot_value"],"mod":["edge","error","global","hedge","set","vertex"],"struct":["DotGraph","DotSyntaxError","UnknownCompassPt"]};

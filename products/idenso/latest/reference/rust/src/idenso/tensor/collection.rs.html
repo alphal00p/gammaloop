@@ -158,7 +158,7 @@
 <a href=#157 id=157 data-nosnippet>157</a>            <span class="kw-2">&amp;</span>ParseSettings::opaque_arithmetic(),
 <a href=#158 id=158 data-nosnippet>158</a>        )<span class="question-mark">?</span>;
 <a href=#159 id=159 data-nosnippet>159</a>        <span class="attr">#[cfg(test)]
-<a href=#160 id=160 data-nosnippet>160</a>        </span>PEAK_OPEN_NODES.set(PEAK_OPEN_NODES.get().max(opened.graph.graph.n_nodes()));
+<a href=#160 id=160 data-nosnippet>160</a>        </span>PEAK_OPEN_NODES.set(PEAK_OPEN_NODES.get().max(opened.graph.graph.n_live()));
 <a href=#161 id=161 data-nosnippet>161</a>        <span class="prelude-val">Ok</span>(opened)
 <a href=#162 id=162 data-nosnippet>162</a>    }
 <a href=#163 id=163 data-nosnippet>163</a>
@@ -1033,7 +1033,7 @@
 <a href=#1032 id=1032 data-nosnippet>1032</a>        <span class="kw">for </span>network <span class="kw">in </span>planning::parse_summands(sum, PlanningSource::root(proof)) {
 <a href=#1033 id=1033 data-nosnippet>1033</a>            <span class="kw">let </span>network = network<span class="question-mark">?</span>;
 <a href=#1034 id=1034 data-nosnippet>1034</a>            <span class="attr">#[cfg(test)]
-<a href=#1035 id=1035 data-nosnippet>1035</a>            </span>PEAK_SUMMAND_NODES.set(PEAK_SUMMAND_NODES.get().max(network.graph.graph.n_nodes()));
+<a href=#1035 id=1035 data-nosnippet>1035</a>            </span>PEAK_SUMMAND_NODES.set(PEAK_SUMMAND_NODES.get().max(network.graph.graph.n_live()));
 <a href=#1036 id=1036 data-nosnippet>1036</a>            <span class="kw">let </span>tree = network.graph.expr_tree().cast::&lt;ChildVecStore&lt;()&gt;&gt;();
 <a href=#1037 id=1037 data-nosnippet>1037</a>            <span class="kw">let </span>root = network.graph.graph.node_id(network.graph.head());
 <a href=#1038 id=1038 data-nosnippet>1038</a>            <span class="kw">let </span>analysis = <span class="self">self</span>.analyze(<span class="kw-2">&amp;</span>network, <span class="kw-2">&amp;</span>tree, root)<span class="question-mark">?</span>;

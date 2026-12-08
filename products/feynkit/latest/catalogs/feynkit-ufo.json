@@ -27,7 +27,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-ufo",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 105,
+      "line": 103,
       "column": 5
     },
     "items": {},

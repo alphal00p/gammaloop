@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["GenerateCmd","GroupingChoice","ParseError"],"fn":["parse_spec_with_model"],"struct":["CouplingKey","Generate","OrderRange","Perturbative","ProcessArgs","ProcessSpec","SpecArgs"]};
+window.SIDEBAR_ITEMS = {"enum":["GenerateCmd","GroupingChoice","ParseError"],"fn":["parse_spec_with_model"],"struct":["Generate","ProcessArgs","ProcessSpec","SpecArgs"]};

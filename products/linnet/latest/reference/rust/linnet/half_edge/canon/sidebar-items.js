@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["CanonicalInputError","KeyedEdge"],"fn":["ignore"],"struct":["Automorphism","CanonicalForm","Canonization","EdgeLabelling","Isomorphism"]};

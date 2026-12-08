@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"trait":["Swap"]};
+window.SIDEBAR_ITEMS = {"fn":["partition_with"],"trait":["Swap"]};

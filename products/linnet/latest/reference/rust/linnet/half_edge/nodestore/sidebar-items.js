@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["BitVecNeighborIter","NodeStorageVec"],"trait":["NodeStorage","NodeStorageOps"],"type":["DefaultNodeStore"]};
+window.SIDEBAR_ITEMS = {"enum":["NodeFate"],"struct":["NodeForest","NodeStore","Partition","RingNeighborIter"],"trait":["Checkpoint","Topology"]};

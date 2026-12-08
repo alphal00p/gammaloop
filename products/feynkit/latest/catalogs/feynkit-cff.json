@@ -27,7 +27,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-cff",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 150,
+      "line": 148,
       "column": 5
     },
     "items": {},
@@ -69,7 +69,7 @@
             "source": {
               "identifier": "feynkit_cff::generation::CffGenerator",
               "file": "crates/feynkit-cff/src/generation.rs",
-              "line": 174,
+              "line": 172,
               "column": 1
             }
           }

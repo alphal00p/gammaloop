@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["FeynkitRuntimeError"],"trait":["FeynmanDiagramGammaLoopExt","GenerationResultGammaLoopExt"]};
+window.SIDEBAR_ITEMS = {"enum":["FeynkitRuntimeError"],"trait":["BuiltDiagramSetGammaLoopExt","FeynmanDiagramGammaLoopExt"]};

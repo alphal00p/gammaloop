@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["SubSet"],"type":["SuBitGraph"]};
+window.SIDEBAR_ITEMS = {"enum":["SubSetWordsError"],"struct":["SubSet","SubSetIter"],"type":["SuBitGraph"]};

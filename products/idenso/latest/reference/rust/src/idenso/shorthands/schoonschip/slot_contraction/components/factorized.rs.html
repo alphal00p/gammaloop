@@ -3915,7 +3915,7 @@
 <a href=#3914 id=3914 data-nosnippet>3914</a>            <span class="kw">let </span>source = component_tests::input(source);
 <a href=#3915 id=3915 data-nosnippet>3915</a>            <span class="kw">let </span>scope = ContractionScope::parse(source.as_view()).unwrap();
 <a href=#3916 id=3916 data-nosnippet>3916</a>            <span class="macro">assert_eq!</span>(scope.ports.len(), nodes, <span class="string">"{source}"</span>);
-<a href=#3917 id=3917 data-nosnippet>3917</a>            <span class="macro">assert_eq!</span>(scope.network.graph.graph.n_nodes(), nodes, <span class="string">"{source}"</span>);
+<a href=#3917 id=3917 data-nosnippet>3917</a>            <span class="macro">assert_eq!</span>(scope.network.graph.graph.n_live(), nodes, <span class="string">"{source}"</span>);
 <a href=#3918 id=3918 data-nosnippet>3918</a>            <span class="macro">assert!</span>(scope.opened.values().all(|entry| entry.get().is_none()));
 <a href=#3919 id=3919 data-nosnippet>3919</a>        }
 <a href=#3920 id=3920 data-nosnippet>3920</a>    }
@@ -4241,7 +4241,7 @@
 <a href=#4240 id=4240 data-nosnippet>4240</a>            <span class="kw">let </span>source = Atom::mul_many([core, first.clone(), second.clone()]);
 <a href=#4241 id=4241 data-nosnippet>4241</a>            <span class="kw">let </span>scope = ContractionScope::parse(source.as_view()).unwrap();
 <a href=#4242 id=4242 data-nosnippet>4242</a>            <span class="macro">assert_eq!</span>(scope.ports.len(), <span class="number">5</span>, <span class="string">"one product and four factor leaves"</span>);
-<a href=#4243 id=4243 data-nosnippet>4243</a>            <span class="macro">assert_eq!</span>(scope.network.graph.graph.n_nodes(), <span class="number">5</span>);
+<a href=#4243 id=4243 data-nosnippet>4243</a>            <span class="macro">assert_eq!</span>(scope.network.graph.graph.n_live(), <span class="number">5</span>);
 <a href=#4244 id=4244 data-nosnippet>4244</a>            <span class="kw">let </span>protected = scope
 <a href=#4245 id=4245 data-nosnippet>4245</a>                .factors(scope.root)
 <a href=#4246 id=4246 data-nosnippet>4246</a>                .into_iter()

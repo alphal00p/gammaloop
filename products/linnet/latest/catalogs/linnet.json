@@ -31,7 +31,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::linnet",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 53,
+      "line": 51,
       "column": 5
     },
     "items": {},
@@ -54,10 +54,10 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "A graph whose incidence and boundary are represented with half-edges.\n\nEach half-edge is incident to one node. The graph's involution pairs two\nhalf-edges into an internal edge; a dangling half-edge is an identity entry\nwith an associated [`Flow`]. `HedgeGraph` does not store an embedding or a\nrotation system, so it does not define faces or an order around a node.\n\nThe graph is generic over edge data (`E`), node data (`V`), per-half-edge\ndata (`H`), and the node storage strategy (`S`).\n\n# Type Parameters\n\n- `E`: The type of data associated with each edge (or pair of half-edges).\n- `V`: The type of data associated with each node (vertex).\n- `H`: The type of data associated with each individual half-edge.\n- `S`: The node storage strategy, implementing the [`NodeStorage`] trait.\nThis determines how node data and their connectivity to half-edges\nare stored. Defaults to [`DefaultNodeStore<V>`], which uses\n[`nodestore::NodeStorageVec<V>`] unless a forest nodestore feature is enabled."
+              "body": "A graph whose incidence and boundary are represented with half-edges.\n\nEach half-edge is incident to one node. The graph's involution pairs two\nhalf-edges into an internal edge; a dangling half-edge is an identity entry\nwith an associated [`Flow`]. `HedgeGraph` does not store an embedding or a\nrotation system, so it does not define faces or an order around a node.\n\nThe graph is generic over edge data (`E`), node data (`V`), per-half-edge\ndata (`H`), and the node topology (`N`).\n\n# Type Parameters\n\n- `E`: The type of data associated with each edge (or pair of half-edges).\n- `V`: The type of data associated with each node (vertex).\n- `H`: The type of data associated with each individual half-edge.\n- `N`: The [`Topology`] that partitions the half-edges into nodes; a\n[`NodeStore`] pairs it with the node data. Defaults to [`NodeForest`]."
             },
             "summary": "Stores graph topology as paired half-edges with independent edge, vertex, and half-edge payloads.",
-            "signature": "pub struct HedgeGraph < E, V, H = NoData, S : NodeStorage < NodeData = V > =\nDefaultNodeStore < V > > {}",
+            "signature": "pub struct HedgeGraph < E, V, H = NoData, N : Topology = NodeForest > {}",
             "since": null,
             "keywords": [],
             "params": [],
@@ -75,9 +75,9 @@
                 "kind": "field",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Storage for all nodes in the graph, including their data (`V`) and\ninformation about the half-edges incident to them.\nThe specific implementation is determined by the `S` type parameter."
+                  "body": "The nodes: their data (`V`) and the half-edges incident to them."
                 },
-                "signature": "S",
+                "signature": "NodeStore < N, V >",
                 "default": null,
                 "members": []
               }
@@ -85,7 +85,7 @@
             "source": {
               "identifier": "linnet::half_edge::HedgeGraph",
               "file": "crates/linnet/src/half_edge.rs",
-              "line": 264,
+              "line": 269,
               "column": 1
             }
           },
@@ -98,7 +98,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "A builder for programmatically constructing [`HedgeGraph`] instances.\n\nThis builder allows for the incremental addition of nodes and edges (both\npaired and external/dangling) before finalizing the graph structure.\n\n# Type Parameters\n\n- `E`: The type of data to be associated with edges.\n- `V`: The type of data to be associated with nodes.\n\n# Example\n\n```rust,ignore\nuse linnet::half_edge::builder::HedgeGraphBuilder;\nuse linnet::half_edge::involution::{Flow, Orientation};\n\nlet mut builder = HedgeGraphBuilder::<&str, &str>::new();\n\nlet node0 = builder.add_node(\"Node_0_Data\");\nlet node1 = builder.add_node(\"Node_1_Data\");\nlet node2 = builder.add_node(\"Node_2_Data\");\n\nbuilder.add_edge(node0, node1, \"Edge_01_Data\", Orientation::Default);\nbuilder.add_external_edge(node2, \"External_Edge_Data\", Orientation::Undirected, Flow::Source);\n\n// Assuming a NodeStorage type MyNodeStore is defined and implements NodeStorageOps\n// let graph: HedgeGraph<&str, &str, MyNodeStore> = builder.build();\n```"
+              "body": "A builder for programmatically constructing [`HedgeGraph`] instances.\n\nThis builder allows for the incremental addition of nodes and edges (both\npaired and external/dangling) before finalizing the graph structure.\n\n# Type Parameters\n\n- `E`: The type of data to be associated with edges.\n- `V`: The type of data to be associated with nodes.\n\n# Example\n\n```rust,ignore\nuse linnet::half_edge::builder::HedgeGraphBuilder;\nuse linnet::half_edge::involution::{Flow, Orientation};\nuse linnet::half_edge::HedgeGraph;\n\nlet mut builder = HedgeGraphBuilder::<&str, &str>::new();\n\nlet node0 = builder.add_node(\"Node_0_Data\");\nlet node1 = builder.add_node(\"Node_1_Data\");\nlet node2 = builder.add_node(\"Node_2_Data\");\n\nbuilder.add_edge(node0, node1, \"Edge_01_Data\", Orientation::Default);\nbuilder.add_external_edge(node2, \"External_Edge_Data\", Orientation::Undirected, Flow::Source);\n\nlet graph: HedgeGraph<&str, &str> = builder.build();\n```"
             },
             "summary": "Builds a valid half-edge graph while assigning typed node, edge, and hedge identifiers.",
             "signature": "pub struct HedgeGraphBuilder < E, V, H = NoData > {}",
@@ -110,7 +110,7 @@
               {
                 "title": "Example 1",
                 "language": "rust,ignore",
-                "code": "use linnet::half_edge::builder::HedgeGraphBuilder;\nuse linnet::half_edge::involution::{Flow, Orientation};\n\nlet mut builder = HedgeGraphBuilder::<&str, &str>::new();\n\nlet node0 = builder.add_node(\"Node_0_Data\");\nlet node1 = builder.add_node(\"Node_1_Data\");\nlet node2 = builder.add_node(\"Node_2_Data\");\n\nbuilder.add_edge(node0, node1, \"Edge_01_Data\", Orientation::Default);\nbuilder.add_external_edge(node2, \"External_Edge_Data\", Orientation::Undirected, Flow::Source);\n\n// Assuming a NodeStorage type MyNodeStore is defined and implements NodeStorageOps\n// let graph: HedgeGraph<&str, &str, MyNodeStore> = builder.build();"
+                "code": "use linnet::half_edge::builder::HedgeGraphBuilder;\nuse linnet::half_edge::involution::{Flow, Orientation};\nuse linnet::half_edge::HedgeGraph;\n\nlet mut builder = HedgeGraphBuilder::<&str, &str>::new();\n\nlet node0 = builder.add_node(\"Node_0_Data\");\nlet node1 = builder.add_node(\"Node_1_Data\");\nlet node2 = builder.add_node(\"Node_2_Data\");\n\nbuilder.add_edge(node0, node1, \"Edge_01_Data\", Orientation::Default);\nbuilder.add_external_edge(node2, \"External_Edge_Data\", Orientation::Undirected, Flow::Source);\n\nlet graph: HedgeGraph<&str, &str> = builder.build();"
               },
               {
                 "title": "Supported usage",
@@ -122,7 +122,7 @@
             "source": {
               "identifier": "linnet::half_edge::builder::HedgeGraphBuilder",
               "file": "crates/linnet/src/half_edge/builder.rs",
-              "line": 126,
+              "line": 96,
               "column": 1
             }
           },
@@ -154,7 +154,7 @@
             "source": {
               "identifier": "linnet::half_edge::subgraph::subset::SuBitGraph",
               "file": "crates/linnet/src/half_edge/subgraph/subset.rs",
-              "line": 29,
+              "line": 30,
               "column": 1
             }
           },
@@ -198,7 +198,7 @@
             "source": {
               "identifier": "linnet::half_edge::tree::SimpleTraversalTree",
               "file": "crates/linnet/src/half_edge/tree.rs",
-              "line": 108,
+              "line": 105,
               "column": 1
             }
           },
@@ -214,7 +214,7 @@
               "body": "Combines a half-edge graph with DOT attributes and parser/serializer support."
             },
             "summary": "Combines a half-edge graph with DOT attributes and parser/serializer support.",
-            "signature": "pub struct DotGraph < N : NodeStorage < NodeData = DotVertexData > =\nDefaultNodeStore < DotVertexData > > {}",
+            "signature": "pub struct DotGraph < N : Topology = NodeForest > {}",
             "since": null,
             "keywords": [],
             "params": [],
@@ -253,7 +253,7 @@
             "source": {
               "identifier": "linnet::parser::DotGraph",
               "file": "crates/linnet/src/parser/mod.rs",
-              "line": 197,
+              "line": 212,
               "column": 1
             }
           },
@@ -399,7 +399,7 @@
             "source": {
               "identifier": "linnet::half_edge::involution::HedgePair",
               "file": "crates/linnet/src/half_edge/involution.rs",
-              "line": 453,
+              "line": 450,
               "column": 1
             }
           },
@@ -454,7 +454,7 @@
             "source": {
               "identifier": "linnet::half_edge::involution::Flow",
               "file": "crates/linnet/src/half_edge/involution.rs",
-              "line": 1127,
+              "line": 1128,
               "column": 1
             }
           },
@@ -520,7 +520,7 @@
             "source": {
               "identifier": "linnet::half_edge::involution::Orientation",
               "file": "crates/linnet/src/half_edge/involution.rs",
-              "line": 1086,
+              "line": 1087,
               "column": 1
             }
           },
@@ -729,7 +729,7 @@
             "source": {
               "identifier": "linnet::half_edge::subgraph::SubSetLike",
               "file": "crates/linnet/src/half_edge/subgraph.rs",
-              "line": 453,
+              "line": 413,
               "column": 1
             }
           },
@@ -927,7 +927,7 @@
             "source": {
               "identifier": "linnet::half_edge::subgraph::Inclusion",
               "file": "crates/linnet/src/half_edge/subgraph.rs",
-              "line": 192,
+              "line": 189,
               "column": 1
             }
           },
@@ -963,7 +963,7 @@
                   "format": "rust-markdown",
                   "body": "Selects all half-edges belonging to edges whose data satisfies `filter`."
                 },
-                "signature": "fn from_filter < E, V, H, N : NodeStorageOps < NodeData = V > , F : FnMut(& E)\n-> bool > (graph : & HedgeGraph < E, V, H, N > , filter : F,) -> Self;",
+                "signature": "fn from_filter < E, V, H, N : Topology, F : FnMut(& E) -> bool >\n(graph : & HedgeGraph < E, V, H, N > , filter : F,) -> Self;",
                 "default": null,
                 "members": []
               },
@@ -982,7 +982,7 @@
             "source": {
               "identifier": "linnet::half_edge::subgraph::BaseSubgraph",
               "file": "crates/linnet/src/half_edge/subgraph.rs",
-              "line": 232,
+              "line": 196,
               "column": 1
             }
           },
@@ -1018,7 +1018,7 @@
                   "format": "rust-markdown",
                   "body": "maximal graph that contains all nodes of the subgraph"
                 },
-                "signature": "fn covers < E, V, H, N : NodeStorageOps < NodeData = V > , S : ModifySubSet <\nHedge > + SubSetOps < Hedge > + SubSetLike < Hedge > , >\n(& self, graph : & HedgeGraph < E, V, H, N > ,) -> S { … }",
+                "signature": "fn covers < E, V, H, N : Topology, S : ModifySubSet < Hedge > + SubSetOps <\nHedge > + SubSetLike < Hedge > , >\n(& self, graph : & HedgeGraph < E, V, H, N > ,) -> S { … }",
                 "default": null,
                 "members": []
               },
@@ -1040,7 +1040,7 @@
                   "format": "rust-markdown",
                   "body": "Number of full edges included in the subgraph"
                 },
-                "signature": "fn nedges < E, V, H, N : NodeStorageOps < NodeData = V > >\n(& self, graph : & HedgeGraph < E, V, H, N > ,) -> usize;",
+                "signature": "fn nedges < E, V, H, N : Topology >\n(& self, graph : & HedgeGraph < E, V, H, N >) -> usize;",
                 "default": null,
                 "members": []
               },
@@ -1051,7 +1051,7 @@
                   "format": "rust-markdown",
                   "body": "Writes a DOT rendering of this subgraph to a formatting sink.\n\nThe attribute callbacks supply optional DOT attributes for half-edges, edges, and nodes."
                 },
-                "signature": "fn dot_fmt < W : std :: fmt :: Write, E, V, H, N : NodeStorageOps < NodeData =\nV > , Str : AsRef < str > >\n(& self, writer : & mut W, graph : & HedgeGraph < E, V, H, N > , graph_info :\nStr, hedge_attr : & impl Fn(& H) -> Option < String > , edge_attr : & impl\nFn(& E) -> Option < String > , node_attr : & impl Fn(& V) -> Option < String >\n,) -> Result < (), std :: fmt :: Error > { … }",
+                "signature": "fn dot_fmt < W : std :: fmt :: Write, E, V, H, N : Topology, Str : AsRef < str\n> >\n(& self, writer : & mut W, graph : & HedgeGraph < E, V, H, N > , graph_info :\nStr, hedge_attr : & impl Fn(& H) -> Option < String > , edge_attr : & impl\nFn(& E) -> Option < String > , node_attr : & impl Fn(& V) -> Option < String >\n,) -> Result < (), std :: fmt :: Error > { … }",
                 "default": null,
                 "members": []
               },
@@ -1062,7 +1062,7 @@
                   "format": "rust-markdown",
                   "body": "Writes a DOT rendering of this subgraph to an I/O sink.\n\nThe attribute callbacks supply optional DOT attributes for half-edges, edges, and nodes."
                 },
-                "signature": "fn dot_io < W : std :: io :: Write, E, V, H, N : NodeStorageOps < NodeData = V\n> , Str : AsRef < str > >\n(& self, writer : & mut W, graph : & HedgeGraph < E, V, H, N > , graph_info :\nStr, hedge_attr : & impl Fn(& H) -> Option < String > , edge_attr : & impl\nFn(& E) -> Option < String > , node_attr : & impl Fn(& V) -> Option < String >\n,) -> Result < (), std :: io :: Error > { … }",
+                "signature": "fn dot_io < W : std :: io :: Write, E, V, H, N : Topology, Str : AsRef < str >\n>\n(& self, writer : & mut W, graph : & HedgeGraph < E, V, H, N > , graph_info :\nStr, hedge_attr : & impl Fn(& H) -> Option < String > , edge_attr : & impl\nFn(& E) -> Option < String > , node_attr : & impl Fn(& V) -> Option < String >\n,) -> Result < (), std :: io :: Error > { … }",
                 "default": null,
                 "members": []
               },
@@ -1081,23 +1081,23 @@
             "source": {
               "identifier": "linnet::half_edge::subgraph::SubGraphLike",
               "file": "crates/linnet/src/half_edge/subgraph.rs",
-              "line": 264,
+              "line": 228,
               "column": 1
             }
           },
-          "NodeStorage": {
-            "id": "NodeStorage",
-            "name": "NodeStorage",
-            "title": "Node-storage interface",
+          "Topology": {
+            "id": "Topology",
+            "name": "Topology",
+            "title": "Node topology interface",
             "kind": "trait",
             "supported": true,
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "The fundamental trait defining the interface for a node storage backend in a [`HedgeGraph`].\n\nThis trait abstracts the way nodes and their incident half-edges are stored. Different\nimplementations can offer various performance trade-offs for accessing and\nmanipulating node data and topology."
+              "body": "The node partition of a graph's half-edges, without node payloads.\n\nNodes are numbered `0..node_bound()` and each one is *live* or *absorbed*.\n[`Self::identify`] merges nodes without renumbering anything: the merged\nnodes stay in place, absorbed and without half-edges, until\n[`Self::compact`] drops them. Implementations agree on every observable\nresult, numbering included, so one store can replace another:\n\n- Crowns ascend in every state.\n- The survivor of an identification is the requested node with the largest\ncrown, the first such in request order on ties; repeated and absorbed nodes\nresolve to their [`Self::representative`]. The survivor keeps its anchor or\nadopts the first absorbed one in request order.\n- [`Self::push_node`], [`Self::attach`] and [`Self::extend`] append behind the\nexisting half-edges and nodes, which keep their indices. Half-edges and\nnode slots stay fewer than `2^31`, so that remaps can flag merges in the\ntop bit; growing beyond panics.\n- [`Self::compact`] fills the absorbed slots from the tail with the shared\nkernel [`super::swap::partition_with`].\n- [`Self::partition_hedges`] moves half-edges with the same kernel, so the\nedge and hedge stores stay aligned, and orders nodes as\n`[Kept | Split | Moved]` with one kernel pass per class.\n- A node's anchor follows its half-edge and falls back to the smallest\nremaining crown half-edge when its own half-edge leaves the node.\n\nRenumbering operations ([`Self::compact`], [`Self::partition_hedges`],\n[`Self::permute`], [`Self::extend`]) fail with\n[`HedgeGraphError::CheckpointOpen`] while a [`Checkpoint`] is open;\n[`Self::partition_hedges`] and [`Self::permute`] also fail with\n[`HedgeGraphError::PendingIdentifications`] until absorbed nodes are compacted."
             },
-            "summary": "Defines a graph's node data, transformed storage family, neighbor representation, and neighbor iterator.",
-            "signature": "pub trait NodeStorage : Sized {}",
+            "summary": "Partitions half-edges into nodes: crowns, identification of nodes, and compaction, partitions and permutations that report typed renumberings.",
+            "signature": "pub trait Topology : Clone + Sized {}",
             "since": null,
             "keywords": [],
             "params": [],
@@ -1106,106 +1106,150 @@
               {
                 "title": "Supported usage",
                 "language": "rust",
-                "code": "use linnet::half_edge::nodestore::NodeStorage;"
+                "code": "use linnet::half_edge::nodestore::Topology;"
               }
             ],
             "members": [
               {
-                "name": "NodeData",
+                "name": "Crown",
                 "kind": "associated-type",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "The type of data stored for each node in the graph."
+                  "body": "Iterates over a crown in ascending half-edge order."
                 },
-                "signature": "type NodeData;",
+                "signature": "type Crown < 'a > : ExactSizeIterator < Item = Hedge > + Clone where Self :\n'a;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "Storage",
-                "kind": "associated-type",
+                "name": "n_hedges",
+                "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "A generic way to refer to this storage type when it holds node data of type `N`.\nThis is often used in `NodeStorageOps` for methods that transform node data."
+                  "body": "Number of half-edges."
                 },
-                "signature": "type Storage < N > ;",
+                "signature": "fn n_hedges(& self) -> usize;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "Neighbors",
-                "kind": "associated-type",
+                "name": "node_bound",
+                "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "The type used to represent the collection of half-edges incident to a single node.\nThis must implement the [`SubSetLike`] trait."
+                  "body": "Number of node slots, live or absorbed: the bound of every [`NodeIndex`]\nand the size of dense side tables."
                 },
-                "signature": "type Neighbors : SubSetLike;",
+                "signature": "fn node_bound(& self) -> usize;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "NeighborsIter",
-                "kind": "associated-type",
+                "name": "n_live",
+                "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "An iterator that yields the [`Hedge`] identifiers incident to a node.\nIt must be cloneable and provide an exact size hint."
+                  "body": "Number of live nodes."
                 },
-                "signature": "type NeighborsIter < 'a > : ExactSizeIterator < Item = Hedge > + Clone where\nSelf : 'a;",
-                "default": null,
-                "members": []
-              }
-            ],
-            "source": {
-              "identifier": "linnet::half_edge::nodestore::NodeStorage",
-              "file": "crates/linnet/src/half_edge/nodestore.rs",
-              "line": 183,
-              "column": 1
-            }
-          },
-          "NodeStorageOps": {
-            "id": "NodeStorageOps",
-            "name": "NodeStorageOps",
-            "title": "Mutable node-storage operations",
-            "kind": "trait",
-            "supported": true,
-            "required_features": [],
-            "docs": {
-              "format": "rust-markdown",
-              "body": "Defines a comprehensive set of operations for a node storage backend within a [`HedgeGraph`].\n\nThis trait extends [`NodeStorage`] by adding methods for modifying the storage (e.g.,\nextending, extracting, deleting, identifying nodes), building it, iterating over nodes,\nand mapping node data. It abstracts over the specific data structures used to store\nnode information and their incident half-edges."
-            },
-            "summary": "Adds construction, extraction, node identification, validation, traversal, and data mapping to a node-storage backend.",
-            "signature": "pub trait NodeStorageOps : NodeStorage + Swap < Hedge > + Swap < NodeIndex >\n{}",
-            "since": null,
-            "keywords": [],
-            "params": [],
-            "returns": null,
-            "examples": [
-              {
-                "title": "Supported usage",
-                "language": "rust",
-                "code": "use linnet::half_edge::nodestore::NodeStorageOps;"
-              }
-            ],
-            "members": [
-              {
-                "name": "OpStorage",
-                "kind": "associated-type",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "The type of storage returned after mapping operations that might change the node data type."
-                },
-                "signature": "type OpStorage < N > : NodeStorageOps < NodeData = N > ;",
+                "signature": "fn n_live(& self) -> usize;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "Base",
-                "kind": "associated-type",
+                "name": "node_of",
+                "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "The base type of subgraph used by this node storage (e.g., a `BitVec` to represent a set of hedges)."
+                  "body": "The live node of `hedge`."
                 },
-                "signature": "type Base : BaseSubgraph;",
+                "signature": "fn node_of(& self, hedge : Hedge) -> NodeIndex;",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "crown",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "The half-edges of `node`, ascending; empty for absorbed nodes."
+                },
+                "signature": "fn crown(& self, node : NodeIndex) -> Self :: Crown < '_ >;",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_live",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Whether `node` has not been absorbed by an identification."
+                },
+                "signature": "fn is_live(& self, node : NodeIndex) -> bool;",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "representative",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "The live node that `node` was, possibly transitively, identified into;\n`node` itself while it is live."
+                },
+                "signature": "fn representative(& self, node : NodeIndex) -> NodeIndex;",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "anchor",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "The anchor half-edge of `node`, if it has one."
+                },
+                "signature": "fn anchor(& self, node : NodeIndex) -> Option < Hedge >;",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "set_anchor",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Sets or clears the anchor of the live `node`.\n\n# Panics\n\nIf `anchor` is not in the crown of `node`."
+                },
+                "signature": "fn set_anchor(& mut self, node : NodeIndex, anchor : Option < Hedge >);",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_labels",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Builds `node_bound` live nodes without anchors from each half-edge's node.\n\n# Panics\n\nIf a label is not below `node_bound`."
+                },
+                "signature": "fn\nfrom_labels(labels : impl ExactSizeIterator < Item = NodeIndex > , node_bound\n: usize) -> Self;",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "push_node",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Appends a live node without half-edges."
+                },
+                "signature": "fn push_node(& mut self) -> NodeIndex;",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "attach",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Appends an unpaired half-edge to the live `node`.\n\nFails with [`HedgeGraphError::NoNode`] if `node` is out of range and with\n[`HedgeGraphError::InvalidNode`] if it was absorbed, both before changing\nanything."
+                },
+                "signature": "fn attach(& mut self, node : NodeIndex) -> Result < Hedge, HedgeGraphError >;",
                 "default": null,
                 "members": []
               },
@@ -1214,325 +1258,149 @@
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Combines two stores using the implementation's index-space semantics.\n\nCallers must not assume embedded index-valued data is remapped unless the\nconcrete storage implementation documents that behavior."
+                  "body": "Appends `other` behind `self`, shifting its half-edges and nodes; pending\nidentifications on either side are kept."
                 },
-                "signature": "fn extend(self, other : Self) -> Self;",
+                "signature": "fn extend(& mut self, other : Self) -> Result < (), HedgeGraphError >;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "new_nodevec",
+                "name": "identify",
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Maps each node's ID, neighbors, and borrowed data into a dense [`NodeVec`]."
+                  "body": "Merges `nodes` into one survivor and returns it; renumbers nothing.\n\n# Panics\n\nIf `nodes` is empty."
                 },
-                "signature": "fn new_nodevec < 'a, V2 >\n(& 'a self, node_map : impl\nFnMut(NodeIndex, Self :: NeighborsIter < 'a > , & 'a Self :: NodeData) -> V2,)\n-> NodeVec < V2 >;",
+                "signature": "fn identify(& mut self, nodes : & [NodeIndex]) -> NodeIndex;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "extend_mut",
+                "name": "compact",
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Appends a store using the implementation's index-space semantics.\n\nCallers must not assume embedded index-valued data is remapped unless the\nconcrete storage implementation documents that behavior."
+                  "body": "Drops the absorbed nodes. Absorbed nodes map to their representative's\nnew index and are marked merged; live nodes are the origins."
                 },
-                "signature": "fn extend_mut(& mut self, other : Self);",
+                "signature": "fn compact(& mut self) -> Result < NodeRemap, HedgeGraphError >;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "extract",
+                "name": "partition_hedges",
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Moves the selected half-edges into a new store and removes them from `self`.\n\n`split_node` maps data for nodes crossed by the selection boundary, while\n`owned_node` maps data for nodes wholly inside the selection. Implementations may\ncompact both stores and thereby change hedge and node indices."
+                  "body": "Moves the half-edges selected by `moved` behind the others and splits the\nnodes by `fate`, which sees each node with its numbers of staying and\nmoved half-edges. `self` keeps the staying half-edges and the\n[`NodeFate::Kept`] and [`NodeFate::Split`] nodes; with `build_moved`, the\nmoved half-edges with the split and moved nodes become a second topology."
                 },
-                "signature": "fn extract < S : SubSetLike < Base = Self :: Base > , V2 >\n(& mut self, subgraph : & S, split_node : impl FnMut(& Self :: NodeData) ->\nV2, owned_node : impl FnMut(Self :: NodeData) -> V2,) -> Self :: OpStorage <\nV2 >;",
+                "signature": "fn\npartition_hedges(& mut self, moved : impl Fn(Hedge) -> bool, fate : impl\nFn(NodeIndex, usize, usize) -> NodeFate, build_moved : bool,) -> Result <\nPartition < Self > , HedgeGraphError >;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "extract_nodes",
+                "name": "permute",
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Moves complete nodes and their incident half-edges into a separate store.\n\nThe returned subset records the selected half-edges."
+                  "body": "Renumbers half-edges and nodes by the bijections `hedges` and `nodes`."
                 },
-                "signature": "fn extract_nodes(& mut self, nodes : impl IntoIterator < Item = NodeIndex >)\n-> (Self :: Base, Self);",
+                "signature": "fn permute(& mut self, hedges : & HedgeRemap, nodes : & NodeRemap) -> Result <\n(), HedgeGraphError >;",
                 "default": null,
                 "members": []
               },
               {
-                "name": "delete",
+                "name": "check",
                 "kind": "method",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Removes the selected half-edges and compacts the remaining node storage."
+                  "body": "Checks the contract through the interface: crowns ascend, agree with\n[`Self::node_of`] and cover every half-edge once; absorbed nodes have no\ncrown or anchor and lead to live nodes; anchors lie in their crowns; and\n[`Self::n_live`] counts the live nodes."
                 },
-                "signature": "fn delete < S : SubSetLike < Base = Self :: Base > >\n(& mut self, subgraph : & S);",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "identify_nodes",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Identifies nodes, essentially turning them into a single node\nInvalidates all previous NodeIndex values if using VecNodeStore.\nDoes not invalidate if using Forest as NodeStore"
-                },
-                "signature": "fn\nidentify_nodes(& mut self, nodes : & [NodeIndex], node_data_merge : Self ::\nNodeData) -> NodeIndex;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "forget_identification_history",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Drops inactive nodes retained by identification operations and returns their data."
-                },
-                "signature": "fn forget_identification_history(& mut self) -> NodeVec < Self :: NodeData >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "to_forest",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Copies the topology into a parent-pointer forest while mapping borrowed node data."
-                },
-                "signature": "fn to_forest < U, H > (& self, map_data : impl Fn(& Self :: NodeData) -> U,)\n-> Forest < U, ParentPointerStore < H > >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "build",
-                "kind": "associated-function",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Builds a store from node descriptions that partition `n_hedges` half-edges."
-                },
-                "signature": "fn build < I : IntoIterator < Item = HedgeNodeBuilder < Self :: NodeData > > >\n(nodes : I, n_hedges : usize,) -> Self;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "build_with_mapping",
-                "kind": "associated-function",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Builds a store from a half-edge partition while converting each node's data."
-                },
-                "signature": "fn build_with_mapping < I : IntoIterator < Item = HedgeNodeBuilder < ND > > ,\nND >\n(nodes : I, n_hedges : usize, map_data : impl FnMut(ND) -> Self :: NodeData,)\n-> Self;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "add_dangling_edge",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Appends an unpaired half-edge incident to `source`."
-                },
-                "signature": "fn add_dangling_edge(self, source : NodeIndex) -> Result < Self,\nHedgeGraphError >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "random",
-                "kind": "associated-function",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Builds nodes from source and sink neighbor sets, assigning default data to each node."
-                },
-                "signature": "fn random(sources : & [Self :: Neighbors], sinks : & [Self :: Neighbors]) ->\nSelf where Self :: NodeData : Default;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "drain",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Consumes the store and yields each current node ID with its owned data."
-                },
-                "signature": "fn drain(self) -> impl Iterator < Item = (NodeIndex, Self :: NodeData) >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "iter",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Iterates over current node IDs and borrowed node data."
-                },
-                "signature": "fn iter(& self) -> impl Iterator < Item = (NodeIndex, & Self :: NodeData) >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "check_and_set_nodes",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Ensures backend-maintained node mappings are ready and consistent."
-                },
-                "signature": "fn check_and_set_nodes(& mut self) -> Result < (), HedgeGraphError >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "check_nodes",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Checks that every half-edge belongs to exactly one consistent node."
-                },
-                "signature": "fn check_nodes(& self) -> Result < (), HedgeGraphError >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "map_data_ref_graph",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Maps borrowed node data while retaining topology and exposing the complete graph."
-                },
-                "signature": "fn map_data_ref_graph < 'a, E, V2, H >\n(& 'a self, graph : & 'a HedgeGraph < E, Self :: NodeData, H, Self > ,\nnode_map : impl\nFnMut(& 'a HedgeGraph < E, Self :: NodeData, H, Self > , Self :: NeighborsIter\n< 'a > , & 'a Self :: NodeData,) -> V2,) -> Self :: OpStorage < V2 >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "map_data_ref_mut_graph",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Maps node data through mutable references while retaining topology."
-                },
-                "signature": "fn map_data_ref_mut_graph < 'a, V2 >\n(& 'a mut self, node_map : impl\nFnMut(Self :: NeighborsIter < 'a > , & 'a mut Self :: NodeData) -> V2,) ->\nSelf :: OpStorage < V2 >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "map_data_ref_graph_result",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Fallible counterpart of [`NodeStorageOps::map_data_ref_graph`]."
-                },
-                "signature": "fn map_data_ref_graph_result < 'a, E, V2, H, Er >\n(& 'a self, graph : & 'a HedgeGraph < E, Self :: NodeData, H, Self > ,\nnode_map : impl\nFnMut(& 'a HedgeGraph < E, Self :: NodeData, H, Self > , Self :: NeighborsIter\n< 'a > , & 'a Self :: NodeData,) -> Result < V2, Er > ,) -> Result < Self ::\nOpStorage < V2 > , Er >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "map_data_graph",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Consumes the store and maps owned node data with access to the edge involution and node ID."
-                },
-                "signature": "fn map_data_graph < 'a, V2 >\n(self, involution : & 'a Involution < EdgeIndex > , f : impl\nFnMut(& 'a Involution < EdgeIndex > , NodeIndex, Self :: NodeData) -> V2,) ->\nSelf :: OpStorage < V2 >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "map_data_graph_result",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Fallible counterpart of [`NodeStorageOps::map_data_graph`]."
-                },
-                "signature": "fn map_data_graph_result < 'a, V2, Err >\n(self, involution : & 'a Involution < EdgeIndex > , f : impl\nFnMut(& 'a Involution < EdgeIndex > , NodeIndex, Self :: NodeData) -> Result <\nV2, Err > ,) -> Result < Self :: OpStorage < V2 > , Err >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "iter_node_id",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Iterates over the store's dense node-index range."
-                },
-                "signature": "fn iter_node_id(& self) -> impl Iterator < Item = NodeIndex > { … }",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "iter_nodes",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Iterates over each node's ID, neighbors, and borrowed data."
-                },
-                "signature": "fn iter_nodes(& self,) -> impl Iterator < Item =\n(NodeIndex, Self :: NeighborsIter < '_ > , & Self :: NodeData) >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "iter_nodes_mut",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Iterates over each node's ID, neighbors, and mutably borrowed data."
-                },
-                "signature": "fn iter_nodes_mut(& mut self,) -> impl Iterator < Item =\n(NodeIndex, Self :: NeighborsIter < '_ > , & mut Self :: NodeData) >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "node_id_ref",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Retrieves the [`NodeIndex`] that the given [`Hedge`] is incident to (or originates from)."
-                },
-                "signature": "fn node_id_ref(& self, hedge : Hedge) -> NodeIndex;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "get_neighbor_iterator",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Returns an iterator over the half-edges incident to the specified `node_id`."
-                },
-                "signature": "fn get_neighbor_iterator(& self, node_id : NodeIndex) -> Self :: NeighborsIter\n< '_ >;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "get_node_data",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Gets a reference to the data associated with `node_id`."
-                },
-                "signature": "fn get_node_data(& self, node_id : NodeIndex) -> & Self :: NodeData;",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "get_node_data_mut",
-                "kind": "method",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Gets a mutable reference to the data associated with `node_id`."
-                },
-                "signature": "fn get_node_data_mut(& mut self, node_id : NodeIndex) -> & mut Self ::\nNodeData;",
+                "signature": "fn check(& self) -> Result < (), HedgeGraphError > { … }",
                 "default": null,
                 "members": []
               }
             ],
             "source": {
-              "identifier": "linnet::half_edge::nodestore::NodeStorageOps",
+              "identifier": "linnet::half_edge::nodestore::Topology",
               "file": "crates/linnet/src/half_edge/nodestore.rs",
-              "line": 21,
+              "line": 44,
+              "column": 1
+            }
+          },
+          "Checkpoint": {
+            "id": "Checkpoint",
+            "name": "Checkpoint",
+            "title": "Topology checkpoints",
+            "kind": "trait",
+            "supported": true,
+            "required_features": [],
+            "docs": {
+              "format": "rust-markdown",
+              "body": "Undo support for the edits that renumber nothing.\n\nBetween [`Self::checkpoint`] and the matching [`Self::rollback`] or\n[`Self::commit`], [`Topology::push_node`], [`Topology::attach`],\n[`Topology::identify`] and [`Topology::set_anchor`] are recorded, while the\nrenumbering operations fail with [`HedgeGraphError::CheckpointOpen`].\nCheckpoints nest. They cover the topology only: payloads that a\n[`NodeStore`] overwrites are not restored."
+            },
+            "summary": "Rolls back or commits node additions, attachments, anchors and identifications made since a checkpoint.",
+            "signature": "pub trait Checkpoint : Topology {}",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [
+              {
+                "title": "Supported usage",
+                "language": "rust",
+                "code": "use linnet::half_edge::nodestore::Checkpoint;"
+              }
+            ],
+            "members": [
+              {
+                "name": "checkpoint",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Opens a checkpoint."
+                },
+                "signature": "fn checkpoint(& mut self);",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "rollback",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Undoes the edits since the innermost open checkpoint and closes it.\n\n# Panics\n\nIf no checkpoint is open."
+                },
+                "signature": "fn rollback(& mut self);",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "commit",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Keeps the edits since the innermost open checkpoint and closes it.\n\n# Panics\n\nIf no checkpoint is open."
+                },
+                "signature": "fn commit(& mut self);",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "has_checkpoint",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Whether a checkpoint is open."
+                },
+                "signature": "fn has_checkpoint(& self) -> bool;",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet::half_edge::nodestore::Checkpoint",
+              "file": "crates/linnet/src/half_edge/nodestore.rs",
+              "line": 173,
               "column": 1
             }
           }

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["external_momentum","loop_momentum","momentum"]};

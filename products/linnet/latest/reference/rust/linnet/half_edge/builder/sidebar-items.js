@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["HedgeData","HedgeGraphBuilder","HedgeNodeBuilder"]};
+window.SIDEBAR_ITEMS = {"struct":["HedgeData","HedgeGraphBuilder"]};

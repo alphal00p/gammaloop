@@ -27,7 +27,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-generator",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 141,
+      "line": 139,
       "column": 5
     },
     "items": {},
@@ -50,7 +50,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "External states and particle/vertex restrictions, independent of calculation kind and order."
+              "body": "External states, independent of calculation kind, order, and query restrictions."
             },
             "summary": "Generates Feynman diagrams from a validated model and process specification.",
             "signature": "pub struct Process {}",
@@ -62,14 +62,14 @@
               {
                 "title": "Supported usage",
                 "language": "rust",
-                "code": "use feynkit_generator::{GenerationOptions, Process};\nlet model = feynkit_model::Model::from_path(\"crates/feynkit-model/tests/fixtures/scalars_2p_3p.json\")?;\nlet process = Process::new([\"scalar_0\"], [\"scalar_0\", \"scalar_0\"]);\nlet result = process.generate_diagrams(model, &GenerationOptions::default().max_vertices(3))?;\nassert!(!result.diagrams.is_empty());"
+                "code": "use feynkit_generator::{Loops, Process, Run};\nlet model = feynkit_model::Model::from_path(\"crates/feynkit-model/tests/fixtures/scalars_2p_3p.json\")?;\nlet request = Process::new([\"scalar_0\"], [\"scalar_0\", \"scalar_0\"]).amplitude(Loops::total(0..=0));\nlet diagrams = request.generate(model.into(), &Run::default())?;\nassert!(!diagrams.is_empty());"
               }
             ],
             "members": [],
             "source": {
               "identifier": "feynkit_generator::process::Process",
               "file": "crates/feynkit-generator/src/process.rs",
-              "line": 240,
+              "line": 241,
               "column": 1
             }
           }

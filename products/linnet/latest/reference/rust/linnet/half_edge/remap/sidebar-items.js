@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["Remap","Renumbering","SplitRenumbering"],"type":["HedgeRemap","NodeRemap"]};

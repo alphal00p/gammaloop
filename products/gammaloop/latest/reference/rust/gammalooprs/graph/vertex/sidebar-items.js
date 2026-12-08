@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["ParseVertex","Vertex"],"trait":["ParticleEdge"]};
+window.SIDEBAR_ITEMS = {"struct":["ParseVertex","Vertex"]};

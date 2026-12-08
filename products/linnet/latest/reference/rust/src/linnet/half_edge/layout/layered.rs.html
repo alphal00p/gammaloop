@@ -3,197 +3,197 @@
 <a href=#2 id=2 data-nosnippet>2</a>
 <a href=#3 id=3 data-nosnippet>3</a><span class="kw">use </span>cgmath::Point2;
 <a href=#4 id=4 data-nosnippet>4</a>
-<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span><span class="kw">crate</span>::half_edge::{
-<a href=#6 id=6 data-nosnippet>6</a>    involution::{EdgeIndex, EdgeVec, HedgePair},
-<a href=#7 id=7 data-nosnippet>7</a>    nodestore::NodeStorageOps,
-<a href=#8 id=8 data-nosnippet>8</a>    subgraph::SubSetLike,
-<a href=#9 id=9 data-nosnippet>9</a>    HedgeGraph, NodeIndex, NodeVec,
-<a href=#10 id=10 data-nosnippet>10</a>};
-<a href=#11 id=11 data-nosnippet>11</a>
-<a href=#12 id=12 data-nosnippet>12</a><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-<a href=#13 id=13 data-nosnippet>13</a></span><span class="kw">pub enum </span>LayeredProfile {
-<a href=#14 id=14 data-nosnippet>14</a>    Dot,
-<a href=#15 id=15 data-nosnippet>15</a>    Stable,
-<a href=#16 id=16 data-nosnippet>16</a>}
-<a href=#17 id=17 data-nosnippet>17</a>
-<a href=#18 id=18 data-nosnippet>18</a><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-<a href=#19 id=19 data-nosnippet>19</a></span><span class="kw">pub enum </span>LayeredRankAlign {
-<a href=#20 id=20 data-nosnippet>20</a>    <span class="attr">#[default]
-<a href=#21 id=21 data-nosnippet>21</a>    </span>Center,
-<a href=#22 id=22 data-nosnippet>22</a>    Start,
-<a href=#23 id=23 data-nosnippet>23</a>    End,
-<a href=#24 id=24 data-nosnippet>24</a>}
-<a href=#25 id=25 data-nosnippet>25</a>
-<a href=#26 id=26 data-nosnippet>26</a><span class="attr">#[derive(Debug, Clone)]
-<a href=#27 id=27 data-nosnippet>27</a></span><span class="kw">pub struct </span>LayeredConfig {
-<a href=#28 id=28 data-nosnippet>28</a>    <span class="kw">pub </span>profile: LayeredProfile,
-<a href=#29 id=29 data-nosnippet>29</a>    <span class="kw">pub </span>layer_gap: f64,
-<a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">pub </span>node_gap: f64,
-<a href=#31 id=31 data-nosnippet>31</a>    <span class="kw">pub </span>edge_gap: f64,
-<a href=#32 id=32 data-nosnippet>32</a>    <span class="kw">pub </span>route_edge_weight: f64,
-<a href=#33 id=33 data-nosnippet>33</a>    <span class="kw">pub </span>route_exit_weight: f64,
-<a href=#34 id=34 data-nosnippet>34</a>    <span class="kw">pub </span>route_label_width_scale: f64,
-<a href=#35 id=35 data-nosnippet>35</a>    <span class="kw">pub </span>route_label_width_cap: f64,
-<a href=#36 id=36 data-nosnippet>36</a>    <span class="kw">pub </span>sweeps: usize,
-<a href=#37 id=37 data-nosnippet>37</a>    <span class="kw">pub </span>roots: Vec&lt;NodeIndex&gt;,
-<a href=#38 id=38 data-nosnippet>38</a>    <span class="kw">pub </span>rank_same: Vec&lt;Vec&lt;NodeIndex&gt;&gt;,
-<a href=#39 id=39 data-nosnippet>39</a>    <span class="kw">pub </span>include_all_nodes: bool,
-<a href=#40 id=40 data-nosnippet>40</a>    <span class="kw">pub </span>rank_align: LayeredRankAlign,
-<a href=#41 id=41 data-nosnippet>41</a>}
-<a href=#42 id=42 data-nosnippet>42</a>
-<a href=#43 id=43 data-nosnippet>43</a><span class="kw">impl </span>Default <span class="kw">for </span>LayeredConfig {
-<a href=#44 id=44 data-nosnippet>44</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
-<a href=#45 id=45 data-nosnippet>45</a>        <span class="self">Self </span>{
-<a href=#46 id=46 data-nosnippet>46</a>            profile: LayeredProfile::Dot,
-<a href=#47 id=47 data-nosnippet>47</a>            layer_gap: <span class="number">1.2</span>,
-<a href=#48 id=48 data-nosnippet>48</a>            node_gap: <span class="number">0.9</span>,
-<a href=#49 id=49 data-nosnippet>49</a>            edge_gap: <span class="number">0.35</span>,
-<a href=#50 id=50 data-nosnippet>50</a>            route_edge_weight: <span class="number">0.15</span>,
-<a href=#51 id=51 data-nosnippet>51</a>            route_exit_weight: <span class="number">4.0</span>,
-<a href=#52 id=52 data-nosnippet>52</a>            route_label_width_scale: <span class="number">1.0</span>,
-<a href=#53 id=53 data-nosnippet>53</a>            route_label_width_cap: <span class="number">2.0</span>,
-<a href=#54 id=54 data-nosnippet>54</a>            sweeps: <span class="number">8</span>,
-<a href=#55 id=55 data-nosnippet>55</a>            roots: Vec::new(),
-<a href=#56 id=56 data-nosnippet>56</a>            rank_same: Vec::new(),
-<a href=#57 id=57 data-nosnippet>57</a>            include_all_nodes: <span class="bool-val">true</span>,
-<a href=#58 id=58 data-nosnippet>58</a>            rank_align: LayeredRankAlign::Center,
-<a href=#59 id=59 data-nosnippet>59</a>        }
-<a href=#60 id=60 data-nosnippet>60</a>    }
-<a href=#61 id=61 data-nosnippet>61</a>}
-<a href=#62 id=62 data-nosnippet>62</a>
-<a href=#63 id=63 data-nosnippet>63</a><span class="attr">#[derive(Debug, Clone)]
-<a href=#64 id=64 data-nosnippet>64</a></span><span class="kw">pub struct </span>LayeredGeometry {
-<a href=#65 id=65 data-nosnippet>65</a>    <span class="kw">pub </span>node_ranks: NodeVec&lt;<span class="prelude-ty">Option</span>&lt;usize&gt;&gt;,
-<a href=#66 id=66 data-nosnippet>66</a>    <span class="kw">pub </span>node_widths: NodeVec&lt;f64&gt;,
-<a href=#67 id=67 data-nosnippet>67</a>    <span class="kw">pub </span>node_heights: NodeVec&lt;f64&gt;,
-<a href=#68 id=68 data-nosnippet>68</a>    <span class="kw">pub </span>edge_label_widths: EdgeVec&lt;f64&gt;,
-<a href=#69 id=69 data-nosnippet>69</a>    <span class="kw">pub </span>edge_label_heights: EdgeVec&lt;f64&gt;,
-<a href=#70 id=70 data-nosnippet>70</a>    <span class="kw">pub </span>edge_minlens: EdgeVec&lt;usize&gt;,
-<a href=#71 id=71 data-nosnippet>71</a>    <span class="kw">pub </span>edge_weights: EdgeVec&lt;f64&gt;,
-<a href=#72 id=72 data-nosnippet>72</a>    <span class="kw">pub </span>edge_source_exits: EdgeVec&lt;LayeredRouteExit&gt;,
-<a href=#73 id=73 data-nosnippet>73</a>    <span class="kw">pub </span>edge_sink_exits: EdgeVec&lt;LayeredRouteExit&gt;,
-<a href=#74 id=74 data-nosnippet>74</a>    <span class="kw">pub </span>edge_constrained: EdgeVec&lt;bool&gt;,
-<a href=#75 id=75 data-nosnippet>75</a>}
-<a href=#76 id=76 data-nosnippet>76</a>
-<a href=#77 id=77 data-nosnippet>77</a><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-<a href=#78 id=78 data-nosnippet>78</a></span><span class="kw">pub enum </span>LayeredRouteExit {
-<a href=#79 id=79 data-nosnippet>79</a>    <span class="attr">#[default]
-<a href=#80 id=80 data-nosnippet>80</a>    </span>Auto,
-<a href=#81 id=81 data-nosnippet>81</a>    Up,
-<a href=#82 id=82 data-nosnippet>82</a>    Down,
-<a href=#83 id=83 data-nosnippet>83</a>}
-<a href=#84 id=84 data-nosnippet>84</a>
-<a href=#85 id=85 data-nosnippet>85</a><span class="attr">#[derive(Debug, Clone)]
-<a href=#86 id=86 data-nosnippet>86</a></span><span class="kw">pub struct </span>LayeredOutput {
-<a href=#87 id=87 data-nosnippet>87</a>    <span class="kw">pub </span>node_positions: NodeVec&lt;<span class="prelude-ty">Option</span>&lt;Point2&lt;f64&gt;&gt;&gt;,
-<a href=#88 id=88 data-nosnippet>88</a>    <span class="kw">pub </span>edge_positions: EdgeVec&lt;<span class="prelude-ty">Option</span>&lt;Point2&lt;f64&gt;&gt;&gt;,
-<a href=#89 id=89 data-nosnippet>89</a>    <span class="kw">pub </span>edge_routes: EdgeVec&lt;LayeredEdgeRoute&gt;,
-<a href=#90 id=90 data-nosnippet>90</a>    <span class="kw">pub </span>ranks: NodeVec&lt;<span class="prelude-ty">Option</span>&lt;usize&gt;&gt;,
-<a href=#91 id=91 data-nosnippet>91</a>}
-<a href=#92 id=92 data-nosnippet>92</a>
-<a href=#93 id=93 data-nosnippet>93</a><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#94 id=94 data-nosnippet>94</a></span><span class="kw">pub struct </span>LayeredEdgeRoute {
-<a href=#95 id=95 data-nosnippet>95</a>    <span class="kw">pub </span>source: Vec&lt;Point2&lt;f64&gt;&gt;,
-<a href=#96 id=96 data-nosnippet>96</a>    <span class="kw">pub </span>sink: Vec&lt;Point2&lt;f64&gt;&gt;,
-<a href=#97 id=97 data-nosnippet>97</a>}
-<a href=#98 id=98 data-nosnippet>98</a>
-<a href=#99 id=99 data-nosnippet>99</a><span class="attr">#[derive(Debug, Clone)]
-<a href=#100 id=100 data-nosnippet>100</a></span><span class="kw">struct </span>LayoutEdge {
-<a href=#101 id=101 data-nosnippet>101</a>    edge: EdgeIndex,
-<a href=#102 id=102 data-nosnippet>102</a>    source: NodeIndex,
-<a href=#103 id=103 data-nosnippet>103</a>    sink: NodeIndex,
-<a href=#104 id=104 data-nosnippet>104</a>    rank_edge: bool,
-<a href=#105 id=105 data-nosnippet>105</a>}
-<a href=#106 id=106 data-nosnippet>106</a>
-<a href=#107 id=107 data-nosnippet>107</a><span class="attr">#[derive(Debug, Clone)]
-<a href=#108 id=108 data-nosnippet>108</a></span><span class="kw">enum </span>ItemKind {
-<a href=#109 id=109 data-nosnippet>109</a>    Real(NodeIndex),
-<a href=#110 id=110 data-nosnippet>110</a>    Dummy,
-<a href=#111 id=111 data-nosnippet>111</a>}
-<a href=#112 id=112 data-nosnippet>112</a>
-<a href=#113 id=113 data-nosnippet>113</a><span class="attr">#[derive(Debug, Clone)]
-<a href=#114 id=114 data-nosnippet>114</a></span><span class="kw">struct </span>Item {
-<a href=#115 id=115 data-nosnippet>115</a>    kind: ItemKind,
-<a href=#116 id=116 data-nosnippet>116</a>    rank: usize,
-<a href=#117 id=117 data-nosnippet>117</a>    width: f64,
-<a href=#118 id=118 data-nosnippet>118</a>    height: f64,
-<a href=#119 id=119 data-nosnippet>119</a>    order_key: f64,
-<a href=#120 id=120 data-nosnippet>120</a>    x: f64,
-<a href=#121 id=121 data-nosnippet>121</a>}
-<a href=#122 id=122 data-nosnippet>122</a>
-<a href=#123 id=123 data-nosnippet>123</a><span class="attr">#[derive(Debug, Clone)]
-<a href=#124 id=124 data-nosnippet>124</a></span><span class="kw">struct </span>SameRankEdge {
-<a href=#125 id=125 data-nosnippet>125</a>    edge: EdgeIndex,
-<a href=#126 id=126 data-nosnippet>126</a>    start_x: f64,
-<a href=#127 id=127 data-nosnippet>127</a>    end_x: f64,
-<a href=#128 id=128 data-nosnippet>128</a>    sink: NodeIndex,
-<a href=#129 id=129 data-nosnippet>129</a>}
-<a href=#130 id=130 data-nosnippet>130</a>
-<a href=#131 id=131 data-nosnippet>131</a><span class="kw">impl</span>&lt;E, V, H, N: NodeStorageOps&lt;NodeData = V&gt;&gt; HedgeGraph&lt;E, V, H, N&gt; {
-<a href=#132 id=132 data-nosnippet>132</a>    <span class="kw">pub fn </span>layered_layout&lt;S: SubSetLike&gt;(
-<a href=#133 id=133 data-nosnippet>133</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#134 id=134 data-nosnippet>134</a>        subgraph: <span class="kw-2">&amp;</span>S,
-<a href=#135 id=135 data-nosnippet>135</a>        config: <span class="kw-2">&amp;</span>LayeredConfig,
-<a href=#136 id=136 data-nosnippet>136</a>        geometry: <span class="kw-2">&amp;</span>LayeredGeometry,
-<a href=#137 id=137 data-nosnippet>137</a>    ) -&gt; LayeredOutput {
-<a href=#138 id=138 data-nosnippet>138</a>        <span class="kw">let </span>included = <span class="self">self</span>.layered_included_nodes(subgraph, config.include_all_nodes);
-<a href=#139 id=139 data-nosnippet>139</a>        <span class="kw">let </span>ordered_nodes = <span class="self">self</span>.layered_ordered_nodes(<span class="kw-2">&amp;</span>included, <span class="kw-2">&amp;</span>config.roots);
-<a href=#140 id=140 data-nosnippet>140</a>        <span class="kw">let </span>order = <span class="self">self</span>.layered_order_positions(<span class="kw-2">&amp;</span>ordered_nodes);
-<a href=#141 id=141 data-nosnippet>141</a>        <span class="kw">let </span>selected_edges = <span class="self">self</span>.layered_selected_edges(subgraph, <span class="kw-2">&amp;</span>included);
-<a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">let </span>route_edges = <span class="self">self</span>.layered_route_edges(<span class="kw-2">&amp;</span>included, <span class="kw-2">&amp;</span>selected_edges);
-<a href=#143 id=143 data-nosnippet>143</a>        <span class="kw">let </span>same_rank_group = <span class="self">self</span>.layered_same_rank_groups(<span class="kw-2">&amp;</span>included, <span class="kw-2">&amp;</span>config.rank_same);
-<a href=#144 id=144 data-nosnippet>144</a>        <span class="kw">let </span>ranks = <span class="self">self</span>.layered_ranks(
-<a href=#145 id=145 data-nosnippet>145</a>            <span class="kw-2">&amp;</span>included,
-<a href=#146 id=146 data-nosnippet>146</a>            <span class="kw-2">&amp;</span>ordered_nodes,
-<a href=#147 id=147 data-nosnippet>147</a>            <span class="kw-2">&amp;</span>order,
-<a href=#148 id=148 data-nosnippet>148</a>            <span class="kw-2">&amp;</span>selected_edges,
-<a href=#149 id=149 data-nosnippet>149</a>            <span class="kw-2">&amp;</span>same_rank_group,
-<a href=#150 id=150 data-nosnippet>150</a>            geometry,
-<a href=#151 id=151 data-nosnippet>151</a>        );
-<a href=#152 id=152 data-nosnippet>152</a>        <span class="kw">let </span>layout_order = <span class="kw">if </span>config.profile == LayeredProfile::Dot {
-<a href=#153 id=153 data-nosnippet>153</a>            <span class="self">self</span>.layered_hierarchy_order(<span class="kw-2">&amp;</span>included, <span class="kw-2">&amp;</span>ordered_nodes, <span class="kw-2">&amp;</span>order, <span class="kw-2">&amp;</span>selected_edges, <span class="kw-2">&amp;</span>ranks)
-<a href=#154 id=154 data-nosnippet>154</a>        } <span class="kw">else </span>{
-<a href=#155 id=155 data-nosnippet>155</a>            order.iter().map(|<span class="kw-2">&amp;</span>position| position <span class="kw">as </span>f64).collect()
-<a href=#156 id=156 data-nosnippet>156</a>        };
-<a href=#157 id=157 data-nosnippet>157</a>
-<a href=#158 id=158 data-nosnippet>158</a>        <span class="kw">let </span>included_count = included.iter().filter(|(<span class="kw">_</span>, included)| <span class="kw-2">**</span>included).count();
-<a href=#159 id=159 data-nosnippet>159</a>        <span class="kw">if </span>included_count == <span class="number">0 </span>{
-<a href=#160 id=160 data-nosnippet>160</a>            <span class="kw">return </span>LayeredOutput {
-<a href=#161 id=161 data-nosnippet>161</a>                node_positions: <span class="self">self</span>.new_nodevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="prelude-val">None</span>),
-<a href=#162 id=162 data-nosnippet>162</a>                edge_positions: <span class="self">self</span>.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="prelude-val">None</span>),
-<a href=#163 id=163 data-nosnippet>163</a>                edge_routes: (<span class="number">0</span>..<span class="self">self</span>.n_edges())
-<a href=#164 id=164 data-nosnippet>164</a>                    .map(|<span class="kw">_</span>| LayeredEdgeRoute::default())
-<a href=#165 id=165 data-nosnippet>165</a>                    .collect(),
-<a href=#166 id=166 data-nosnippet>166</a>                ranks: <span class="self">self</span>.new_nodevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="prelude-val">None</span>),
-<a href=#167 id=167 data-nosnippet>167</a>            };
-<a href=#168 id=168 data-nosnippet>168</a>        }
-<a href=#169 id=169 data-nosnippet>169</a>
-<a href=#170 id=170 data-nosnippet>170</a>        <span class="kw">let </span><span class="kw-2">mut </span>layout = LayeredWorkspace::new(
-<a href=#171 id=171 data-nosnippet>171</a>            <span class="self">self</span>,
-<a href=#172 id=172 data-nosnippet>172</a>            config,
-<a href=#173 id=173 data-nosnippet>173</a>            geometry,
-<a href=#174 id=174 data-nosnippet>174</a>            <span class="kw-2">&amp;</span>included,
-<a href=#175 id=175 data-nosnippet>175</a>            <span class="kw-2">&amp;</span>ordered_nodes,
-<a href=#176 id=176 data-nosnippet>176</a>            <span class="kw-2">&amp;</span>layout_order,
-<a href=#177 id=177 data-nosnippet>177</a>            <span class="kw-2">&amp;</span>route_edges,
-<a href=#178 id=178 data-nosnippet>178</a>            <span class="kw-2">&amp;</span>ranks,
-<a href=#179 id=179 data-nosnippet>179</a>        );
-<a href=#180 id=180 data-nosnippet>180</a>        layout.order_items();
-<a href=#181 id=181 data-nosnippet>181</a>        layout.assign_initial_x();
-<a href=#182 id=182 data-nosnippet>182</a>        layout.straighten();
-<a href=#183 id=183 data-nosnippet>183</a>        <span class="kw">let </span>lane_offsets = layout.same_rank_lane_offsets();
-<a href=#184 id=184 data-nosnippet>184</a>        <span class="kw">let </span>rank_track_heights = layout.rank_track_heights(<span class="kw-2">&amp;</span>lane_offsets);
-<a href=#185 id=185 data-nosnippet>185</a>        <span class="kw">let </span>rank_heights = layout.rank_heights();
-<a href=#186 id=186 data-nosnippet>186</a>        <span class="kw">let </span>rank_y = layout.rank_y_positions(<span class="kw-2">&amp;</span>rank_track_heights, <span class="kw-2">&amp;</span>rank_heights);
-<a href=#187 id=187 data-nosnippet>187</a>        layout.into_output(<span class="kw-2">&amp;</span>ranks, <span class="kw-2">&amp;</span>route_edges, <span class="kw-2">&amp;</span>lane_offsets, <span class="kw-2">&amp;</span>rank_y, <span class="kw-2">&amp;</span>rank_heights)
-<a href=#188 id=188 data-nosnippet>188</a>    }
-<a href=#189 id=189 data-nosnippet>189</a>
-<a href=#190 id=190 data-nosnippet>190</a>    <span class="kw">fn </span>layered_included_nodes&lt;S: SubSetLike&gt;(
-<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#192 id=192 data-nosnippet>192</a>        subgraph: <span class="kw-2">&amp;</span>S,
-<a href=#193 id=193 data-nosnippet>193</a>        include_all_nodes: bool,
-<a href=#194 id=194 data-nosnippet>194</a>    ) -&gt; NodeVec&lt;bool&gt; {
-<a href=#195 id=195 data-nosnippet>195</a>        <span class="kw">let </span><span class="kw-2">mut </span>included = <span class="self">self</span>.new_nodevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| include_all_nodes);
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span><span class="kw">crate</span>::half_edge::involution::{EdgeIndex, EdgeVec, HedgePair};
+<a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span><span class="kw">crate</span>::half_edge::nodestore::Topology;
+<a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span><span class="kw">crate</span>::half_edge::subgraph::SubSetLike;
+<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span><span class="kw">crate</span>::half_edge::{HedgeGraph, NodeIndex, NodeVec};
+<a href=#9 id=9 data-nosnippet>9</a>
+<a href=#10 id=10 data-nosnippet>10</a><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+<a href=#11 id=11 data-nosnippet>11</a></span><span class="kw">pub enum </span>LayeredProfile {
+<a href=#12 id=12 data-nosnippet>12</a>    Dot,
+<a href=#13 id=13 data-nosnippet>13</a>    Stable,
+<a href=#14 id=14 data-nosnippet>14</a>}
+<a href=#15 id=15 data-nosnippet>15</a>
+<a href=#16 id=16 data-nosnippet>16</a><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+<a href=#17 id=17 data-nosnippet>17</a></span><span class="kw">pub enum </span>LayeredRankAlign {
+<a href=#18 id=18 data-nosnippet>18</a>    <span class="attr">#[default]
+<a href=#19 id=19 data-nosnippet>19</a>    </span>Center,
+<a href=#20 id=20 data-nosnippet>20</a>    Start,
+<a href=#21 id=21 data-nosnippet>21</a>    End,
+<a href=#22 id=22 data-nosnippet>22</a>}
+<a href=#23 id=23 data-nosnippet>23</a>
+<a href=#24 id=24 data-nosnippet>24</a><span class="attr">#[derive(Debug, Clone)]
+<a href=#25 id=25 data-nosnippet>25</a></span><span class="kw">pub struct </span>LayeredConfig {
+<a href=#26 id=26 data-nosnippet>26</a>    <span class="kw">pub </span>profile: LayeredProfile,
+<a href=#27 id=27 data-nosnippet>27</a>    <span class="kw">pub </span>layer_gap: f64,
+<a href=#28 id=28 data-nosnippet>28</a>    <span class="kw">pub </span>node_gap: f64,
+<a href=#29 id=29 data-nosnippet>29</a>    <span class="kw">pub </span>edge_gap: f64,
+<a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">pub </span>route_edge_weight: f64,
+<a href=#31 id=31 data-nosnippet>31</a>    <span class="kw">pub </span>route_exit_weight: f64,
+<a href=#32 id=32 data-nosnippet>32</a>    <span class="kw">pub </span>route_label_width_scale: f64,
+<a href=#33 id=33 data-nosnippet>33</a>    <span class="kw">pub </span>route_label_width_cap: f64,
+<a href=#34 id=34 data-nosnippet>34</a>    <span class="kw">pub </span>sweeps: usize,
+<a href=#35 id=35 data-nosnippet>35</a>    <span class="kw">pub </span>roots: Vec&lt;NodeIndex&gt;,
+<a href=#36 id=36 data-nosnippet>36</a>    <span class="kw">pub </span>rank_same: Vec&lt;Vec&lt;NodeIndex&gt;&gt;,
+<a href=#37 id=37 data-nosnippet>37</a>    <span class="kw">pub </span>include_all_nodes: bool,
+<a href=#38 id=38 data-nosnippet>38</a>    <span class="kw">pub </span>rank_align: LayeredRankAlign,
+<a href=#39 id=39 data-nosnippet>39</a>}
+<a href=#40 id=40 data-nosnippet>40</a>
+<a href=#41 id=41 data-nosnippet>41</a><span class="kw">impl </span>Default <span class="kw">for </span>LayeredConfig {
+<a href=#42 id=42 data-nosnippet>42</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#43 id=43 data-nosnippet>43</a>        <span class="self">Self </span>{
+<a href=#44 id=44 data-nosnippet>44</a>            profile: LayeredProfile::Dot,
+<a href=#45 id=45 data-nosnippet>45</a>            layer_gap: <span class="number">1.2</span>,
+<a href=#46 id=46 data-nosnippet>46</a>            node_gap: <span class="number">0.9</span>,
+<a href=#47 id=47 data-nosnippet>47</a>            edge_gap: <span class="number">0.35</span>,
+<a href=#48 id=48 data-nosnippet>48</a>            route_edge_weight: <span class="number">0.15</span>,
+<a href=#49 id=49 data-nosnippet>49</a>            route_exit_weight: <span class="number">4.0</span>,
+<a href=#50 id=50 data-nosnippet>50</a>            route_label_width_scale: <span class="number">1.0</span>,
+<a href=#51 id=51 data-nosnippet>51</a>            route_label_width_cap: <span class="number">2.0</span>,
+<a href=#52 id=52 data-nosnippet>52</a>            sweeps: <span class="number">8</span>,
+<a href=#53 id=53 data-nosnippet>53</a>            roots: Vec::new(),
+<a href=#54 id=54 data-nosnippet>54</a>            rank_same: Vec::new(),
+<a href=#55 id=55 data-nosnippet>55</a>            include_all_nodes: <span class="bool-val">true</span>,
+<a href=#56 id=56 data-nosnippet>56</a>            rank_align: LayeredRankAlign::Center,
+<a href=#57 id=57 data-nosnippet>57</a>        }
+<a href=#58 id=58 data-nosnippet>58</a>    }
+<a href=#59 id=59 data-nosnippet>59</a>}
+<a href=#60 id=60 data-nosnippet>60</a>
+<a href=#61 id=61 data-nosnippet>61</a><span class="attr">#[derive(Debug, Clone)]
+<a href=#62 id=62 data-nosnippet>62</a></span><span class="kw">pub struct </span>LayeredGeometry {
+<a href=#63 id=63 data-nosnippet>63</a>    <span class="kw">pub </span>node_ranks: NodeVec&lt;<span class="prelude-ty">Option</span>&lt;usize&gt;&gt;,
+<a href=#64 id=64 data-nosnippet>64</a>    <span class="kw">pub </span>node_widths: NodeVec&lt;f64&gt;,
+<a href=#65 id=65 data-nosnippet>65</a>    <span class="kw">pub </span>node_heights: NodeVec&lt;f64&gt;,
+<a href=#66 id=66 data-nosnippet>66</a>    <span class="kw">pub </span>edge_label_widths: EdgeVec&lt;f64&gt;,
+<a href=#67 id=67 data-nosnippet>67</a>    <span class="kw">pub </span>edge_label_heights: EdgeVec&lt;f64&gt;,
+<a href=#68 id=68 data-nosnippet>68</a>    <span class="kw">pub </span>edge_minlens: EdgeVec&lt;usize&gt;,
+<a href=#69 id=69 data-nosnippet>69</a>    <span class="kw">pub </span>edge_weights: EdgeVec&lt;f64&gt;,
+<a href=#70 id=70 data-nosnippet>70</a>    <span class="kw">pub </span>edge_source_exits: EdgeVec&lt;LayeredRouteExit&gt;,
+<a href=#71 id=71 data-nosnippet>71</a>    <span class="kw">pub </span>edge_sink_exits: EdgeVec&lt;LayeredRouteExit&gt;,
+<a href=#72 id=72 data-nosnippet>72</a>    <span class="kw">pub </span>edge_constrained: EdgeVec&lt;bool&gt;,
+<a href=#73 id=73 data-nosnippet>73</a>}
+<a href=#74 id=74 data-nosnippet>74</a>
+<a href=#75 id=75 data-nosnippet>75</a><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+<a href=#76 id=76 data-nosnippet>76</a></span><span class="kw">pub enum </span>LayeredRouteExit {
+<a href=#77 id=77 data-nosnippet>77</a>    <span class="attr">#[default]
+<a href=#78 id=78 data-nosnippet>78</a>    </span>Auto,
+<a href=#79 id=79 data-nosnippet>79</a>    Up,
+<a href=#80 id=80 data-nosnippet>80</a>    Down,
+<a href=#81 id=81 data-nosnippet>81</a>}
+<a href=#82 id=82 data-nosnippet>82</a>
+<a href=#83 id=83 data-nosnippet>83</a><span class="attr">#[derive(Debug, Clone)]
+<a href=#84 id=84 data-nosnippet>84</a></span><span class="kw">pub struct </span>LayeredOutput {
+<a href=#85 id=85 data-nosnippet>85</a>    <span class="kw">pub </span>node_positions: NodeVec&lt;<span class="prelude-ty">Option</span>&lt;Point2&lt;f64&gt;&gt;&gt;,
+<a href=#86 id=86 data-nosnippet>86</a>    <span class="kw">pub </span>edge_positions: EdgeVec&lt;<span class="prelude-ty">Option</span>&lt;Point2&lt;f64&gt;&gt;&gt;,
+<a href=#87 id=87 data-nosnippet>87</a>    <span class="kw">pub </span>edge_routes: EdgeVec&lt;LayeredEdgeRoute&gt;,
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="kw">pub </span>ranks: NodeVec&lt;<span class="prelude-ty">Option</span>&lt;usize&gt;&gt;,
+<a href=#89 id=89 data-nosnippet>89</a>}
+<a href=#90 id=90 data-nosnippet>90</a>
+<a href=#91 id=91 data-nosnippet>91</a><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#92 id=92 data-nosnippet>92</a></span><span class="kw">pub struct </span>LayeredEdgeRoute {
+<a href=#93 id=93 data-nosnippet>93</a>    <span class="kw">pub </span>source: Vec&lt;Point2&lt;f64&gt;&gt;,
+<a href=#94 id=94 data-nosnippet>94</a>    <span class="kw">pub </span>sink: Vec&lt;Point2&lt;f64&gt;&gt;,
+<a href=#95 id=95 data-nosnippet>95</a>}
+<a href=#96 id=96 data-nosnippet>96</a>
+<a href=#97 id=97 data-nosnippet>97</a><span class="attr">#[derive(Debug, Clone)]
+<a href=#98 id=98 data-nosnippet>98</a></span><span class="kw">struct </span>LayoutEdge {
+<a href=#99 id=99 data-nosnippet>99</a>    edge: EdgeIndex,
+<a href=#100 id=100 data-nosnippet>100</a>    source: NodeIndex,
+<a href=#101 id=101 data-nosnippet>101</a>    sink: NodeIndex,
+<a href=#102 id=102 data-nosnippet>102</a>    rank_edge: bool,
+<a href=#103 id=103 data-nosnippet>103</a>}
+<a href=#104 id=104 data-nosnippet>104</a>
+<a href=#105 id=105 data-nosnippet>105</a><span class="attr">#[derive(Debug, Clone)]
+<a href=#106 id=106 data-nosnippet>106</a></span><span class="kw">enum </span>ItemKind {
+<a href=#107 id=107 data-nosnippet>107</a>    Real(NodeIndex),
+<a href=#108 id=108 data-nosnippet>108</a>    Dummy,
+<a href=#109 id=109 data-nosnippet>109</a>}
+<a href=#110 id=110 data-nosnippet>110</a>
+<a href=#111 id=111 data-nosnippet>111</a><span class="attr">#[derive(Debug, Clone)]
+<a href=#112 id=112 data-nosnippet>112</a></span><span class="kw">struct </span>Item {
+<a href=#113 id=113 data-nosnippet>113</a>    kind: ItemKind,
+<a href=#114 id=114 data-nosnippet>114</a>    rank: usize,
+<a href=#115 id=115 data-nosnippet>115</a>    width: f64,
+<a href=#116 id=116 data-nosnippet>116</a>    height: f64,
+<a href=#117 id=117 data-nosnippet>117</a>    order_key: f64,
+<a href=#118 id=118 data-nosnippet>118</a>    x: f64,
+<a href=#119 id=119 data-nosnippet>119</a>}
+<a href=#120 id=120 data-nosnippet>120</a>
+<a href=#121 id=121 data-nosnippet>121</a><span class="attr">#[derive(Debug, Clone)]
+<a href=#122 id=122 data-nosnippet>122</a></span><span class="kw">struct </span>SameRankEdge {
+<a href=#123 id=123 data-nosnippet>123</a>    edge: EdgeIndex,
+<a href=#124 id=124 data-nosnippet>124</a>    start_x: f64,
+<a href=#125 id=125 data-nosnippet>125</a>    end_x: f64,
+<a href=#126 id=126 data-nosnippet>126</a>    sink: NodeIndex,
+<a href=#127 id=127 data-nosnippet>127</a>}
+<a href=#128 id=128 data-nosnippet>128</a>
+<a href=#129 id=129 data-nosnippet>129</a><span class="kw">impl</span>&lt;E, V, H, N: Topology&gt; HedgeGraph&lt;E, V, H, N&gt; {
+<a href=#130 id=130 data-nosnippet>130</a>    <span class="kw">pub fn </span>layered_layout&lt;S: SubSetLike&gt;(
+<a href=#131 id=131 data-nosnippet>131</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#132 id=132 data-nosnippet>132</a>        subgraph: <span class="kw-2">&amp;</span>S,
+<a href=#133 id=133 data-nosnippet>133</a>        config: <span class="kw-2">&amp;</span>LayeredConfig,
+<a href=#134 id=134 data-nosnippet>134</a>        geometry: <span class="kw-2">&amp;</span>LayeredGeometry,
+<a href=#135 id=135 data-nosnippet>135</a>    ) -&gt; LayeredOutput {
+<a href=#136 id=136 data-nosnippet>136</a>        <span class="kw">let </span>included = <span class="self">self</span>.layered_included_nodes(subgraph, config.include_all_nodes);
+<a href=#137 id=137 data-nosnippet>137</a>        <span class="kw">let </span>ordered_nodes = <span class="self">self</span>.layered_ordered_nodes(<span class="kw-2">&amp;</span>included, <span class="kw-2">&amp;</span>config.roots);
+<a href=#138 id=138 data-nosnippet>138</a>        <span class="kw">let </span>order = <span class="self">self</span>.layered_order_positions(<span class="kw-2">&amp;</span>ordered_nodes);
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="kw">let </span>selected_edges = <span class="self">self</span>.layered_selected_edges(subgraph, <span class="kw-2">&amp;</span>included);
+<a href=#140 id=140 data-nosnippet>140</a>        <span class="kw">let </span>route_edges = <span class="self">self</span>.layered_route_edges(<span class="kw-2">&amp;</span>included, <span class="kw-2">&amp;</span>selected_edges);
+<a href=#141 id=141 data-nosnippet>141</a>        <span class="kw">let </span>same_rank_group = <span class="self">self</span>.layered_same_rank_groups(<span class="kw-2">&amp;</span>included, <span class="kw-2">&amp;</span>config.rank_same);
+<a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">let </span>ranks = <span class="self">self</span>.layered_ranks(
+<a href=#143 id=143 data-nosnippet>143</a>            <span class="kw-2">&amp;</span>included,
+<a href=#144 id=144 data-nosnippet>144</a>            <span class="kw-2">&amp;</span>ordered_nodes,
+<a href=#145 id=145 data-nosnippet>145</a>            <span class="kw-2">&amp;</span>order,
+<a href=#146 id=146 data-nosnippet>146</a>            <span class="kw-2">&amp;</span>selected_edges,
+<a href=#147 id=147 data-nosnippet>147</a>            <span class="kw-2">&amp;</span>same_rank_group,
+<a href=#148 id=148 data-nosnippet>148</a>            geometry,
+<a href=#149 id=149 data-nosnippet>149</a>        );
+<a href=#150 id=150 data-nosnippet>150</a>        <span class="kw">let </span>layout_order = <span class="kw">if </span>config.profile == LayeredProfile::Dot {
+<a href=#151 id=151 data-nosnippet>151</a>            <span class="self">self</span>.layered_hierarchy_order(<span class="kw-2">&amp;</span>included, <span class="kw-2">&amp;</span>ordered_nodes, <span class="kw-2">&amp;</span>order, <span class="kw-2">&amp;</span>selected_edges, <span class="kw-2">&amp;</span>ranks)
+<a href=#152 id=152 data-nosnippet>152</a>        } <span class="kw">else </span>{
+<a href=#153 id=153 data-nosnippet>153</a>            order.iter().map(|<span class="kw-2">&amp;</span>position| position <span class="kw">as </span>f64).collect()
+<a href=#154 id=154 data-nosnippet>154</a>        };
+<a href=#155 id=155 data-nosnippet>155</a>
+<a href=#156 id=156 data-nosnippet>156</a>        <span class="kw">let </span>included_count = included.iter().filter(|(<span class="kw">_</span>, included)| <span class="kw-2">**</span>included).count();
+<a href=#157 id=157 data-nosnippet>157</a>        <span class="kw">if </span>included_count == <span class="number">0 </span>{
+<a href=#158 id=158 data-nosnippet>158</a>            <span class="kw">return </span>LayeredOutput {
+<a href=#159 id=159 data-nosnippet>159</a>                node_positions: <span class="self">self</span>.new_nodevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="prelude-val">None</span>),
+<a href=#160 id=160 data-nosnippet>160</a>                edge_positions: <span class="self">self</span>.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="prelude-val">None</span>),
+<a href=#161 id=161 data-nosnippet>161</a>                edge_routes: (<span class="number">0</span>..<span class="self">self</span>.n_edges())
+<a href=#162 id=162 data-nosnippet>162</a>                    .map(|<span class="kw">_</span>| LayeredEdgeRoute::default())
+<a href=#163 id=163 data-nosnippet>163</a>                    .collect(),
+<a href=#164 id=164 data-nosnippet>164</a>                ranks: <span class="self">self</span>.new_nodevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="prelude-val">None</span>),
+<a href=#165 id=165 data-nosnippet>165</a>            };
+<a href=#166 id=166 data-nosnippet>166</a>        }
+<a href=#167 id=167 data-nosnippet>167</a>
+<a href=#168 id=168 data-nosnippet>168</a>        <span class="kw">let </span><span class="kw-2">mut </span>layout = LayeredWorkspace::new(
+<a href=#169 id=169 data-nosnippet>169</a>            <span class="self">self</span>,
+<a href=#170 id=170 data-nosnippet>170</a>            config,
+<a href=#171 id=171 data-nosnippet>171</a>            geometry,
+<a href=#172 id=172 data-nosnippet>172</a>            <span class="kw-2">&amp;</span>included,
+<a href=#173 id=173 data-nosnippet>173</a>            <span class="kw-2">&amp;</span>ordered_nodes,
+<a href=#174 id=174 data-nosnippet>174</a>            <span class="kw-2">&amp;</span>layout_order,
+<a href=#175 id=175 data-nosnippet>175</a>            <span class="kw-2">&amp;</span>route_edges,
+<a href=#176 id=176 data-nosnippet>176</a>            <span class="kw-2">&amp;</span>ranks,
+<a href=#177 id=177 data-nosnippet>177</a>        );
+<a href=#178 id=178 data-nosnippet>178</a>        layout.order_items();
+<a href=#179 id=179 data-nosnippet>179</a>        layout.assign_initial_x();
+<a href=#180 id=180 data-nosnippet>180</a>        layout.straighten();
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">let </span>lane_offsets = layout.same_rank_lane_offsets();
+<a href=#182 id=182 data-nosnippet>182</a>        <span class="kw">let </span>rank_track_heights = layout.rank_track_heights(<span class="kw-2">&amp;</span>lane_offsets);
+<a href=#183 id=183 data-nosnippet>183</a>        <span class="kw">let </span>rank_heights = layout.rank_heights();
+<a href=#184 id=184 data-nosnippet>184</a>        <span class="kw">let </span>rank_y = layout.rank_y_positions(<span class="kw-2">&amp;</span>rank_track_heights, <span class="kw-2">&amp;</span>rank_heights);
+<a href=#185 id=185 data-nosnippet>185</a>        layout.into_output(<span class="kw-2">&amp;</span>ranks, <span class="kw-2">&amp;</span>route_edges, <span class="kw-2">&amp;</span>lane_offsets, <span class="kw-2">&amp;</span>rank_y, <span class="kw-2">&amp;</span>rank_heights)
+<a href=#186 id=186 data-nosnippet>186</a>    }
+<a href=#187 id=187 data-nosnippet>187</a>
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="kw">fn </span>layered_included_nodes&lt;S: SubSetLike&gt;(
+<a href=#189 id=189 data-nosnippet>189</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#190 id=190 data-nosnippet>190</a>        subgraph: <span class="kw-2">&amp;</span>S,
+<a href=#191 id=191 data-nosnippet>191</a>        include_all_nodes: bool,
+<a href=#192 id=192 data-nosnippet>192</a>    ) -&gt; NodeVec&lt;bool&gt; {
+<a href=#193 id=193 data-nosnippet>193</a>        <span class="comment">// Nodes absorbed by pending identifications are never laid out.
+<a href=#194 id=194 data-nosnippet>194</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>included =
+<a href=#195 id=195 data-nosnippet>195</a>            <span class="self">self</span>.new_nodevec(|node, <span class="kw">_</span>, <span class="kw">_</span>| include_all_nodes &amp;&amp; <span class="self">self</span>.node_store.is_live(node));
 <a href=#196 id=196 data-nosnippet>196</a>        <span class="kw">if </span>!include_all_nodes {
 <a href=#197 id=197 data-nosnippet>197</a>            <span class="kw">for </span>hedge <span class="kw">in </span>subgraph.included_iter() {
 <a href=#198 id=198 data-nosnippet>198</a>                included[<span class="self">self</span>.node_id(hedge)] = <span class="bool-val">true</span>;
@@ -207,7 +207,7 @@
 <a href=#206 id=206 data-nosnippet>206</a>        included: <span class="kw-2">&amp;</span>NodeVec&lt;bool&gt;,
 <a href=#207 id=207 data-nosnippet>207</a>        roots: <span class="kw-2">&amp;</span>[NodeIndex],
 <a href=#208 id=208 data-nosnippet>208</a>    ) -&gt; Vec&lt;NodeIndex&gt; {
-<a href=#209 id=209 data-nosnippet>209</a>        <span class="kw">let </span><span class="kw-2">mut </span>seen = <span class="macro">vec!</span>[<span class="bool-val">false</span>; <span class="self">self</span>.n_nodes()];
+<a href=#209 id=209 data-nosnippet>209</a>        <span class="kw">let </span><span class="kw-2">mut </span>seen = <span class="macro">vec!</span>[<span class="bool-val">false</span>; <span class="self">self</span>.node_bound()];
 <a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">let </span><span class="kw-2">mut </span>nodes = Vec::new();
 <a href=#211 id=211 data-nosnippet>211</a>
 <a href=#212 id=212 data-nosnippet>212</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>root <span class="kw">in </span>roots {
@@ -228,7 +228,7 @@
 <a href=#227 id=227 data-nosnippet>227</a>    }
 <a href=#228 id=228 data-nosnippet>228</a>
 <a href=#229 id=229 data-nosnippet>229</a>    <span class="kw">fn </span>layered_order_positions(<span class="kw-2">&amp;</span><span class="self">self</span>, ordered_nodes: <span class="kw-2">&amp;</span>[NodeIndex]) -&gt; Vec&lt;usize&gt; {
-<a href=#230 id=230 data-nosnippet>230</a>        <span class="kw">let </span><span class="kw-2">mut </span>order = <span class="macro">vec!</span>[usize::MAX; <span class="self">self</span>.n_nodes()];
+<a href=#230 id=230 data-nosnippet>230</a>        <span class="kw">let </span><span class="kw-2">mut </span>order = <span class="macro">vec!</span>[usize::MAX; <span class="self">self</span>.node_bound()];
 <a href=#231 id=231 data-nosnippet>231</a>        <span class="kw">for </span>(position, <span class="kw-2">&amp;</span>node) <span class="kw">in </span>ordered_nodes.iter().enumerate() {
 <a href=#232 id=232 data-nosnippet>232</a>            order[node.<span class="number">0</span>] = position;
 <a href=#233 id=233 data-nosnippet>233</a>        }
@@ -293,7 +293,7 @@
 <a href=#292 id=292 data-nosnippet>292</a>        <span class="kw">let </span><span class="kw-2">mut </span>merged: Vec&lt;<span class="kw">_</span>&gt; = (<span class="number">0</span>..groups.len()).collect();
 <a href=#293 id=293 data-nosnippet>293</a>        <span class="kw">for </span>(group_index, group) <span class="kw">in </span>groups.iter().enumerate() {
 <a href=#294 id=294 data-nosnippet>294</a>            <span class="kw">for </span><span class="kw-2">&amp;</span>node <span class="kw">in </span>group {
-<a href=#295 id=295 data-nosnippet>295</a>                <span class="kw">if </span>node.<span class="number">0 </span>&lt; <span class="self">self</span>.n_nodes() &amp;&amp; included[node] {
+<a href=#295 id=295 data-nosnippet>295</a>                <span class="kw">if </span>node.<span class="number">0 </span>&lt; <span class="self">self</span>.node_bound() &amp;&amp; included[node] {
 <a href=#296 id=296 data-nosnippet>296</a>                    <span class="comment">// Same-rank constraints are transitive across overlapping groups.
 <a href=#297 id=297 data-nosnippet>297</a>                    </span><span class="kw">if let </span><span class="prelude-val">Some</span>(previous) = group_by_node[node] {
 <a href=#298 id=298 data-nosnippet>298</a>                        <span class="kw">let </span>current_root = find_disjoint_root(<span class="kw-2">&amp;mut </span>merged, group_index);
@@ -462,9 +462,9 @@
 <a href=#461 id=461 data-nosnippet>461</a>        selected_edges: <span class="kw-2">&amp;</span>[LayoutEdge],
 <a href=#462 id=462 data-nosnippet>462</a>        ranks: <span class="kw-2">&amp;</span>NodeVec&lt;usize&gt;,
 <a href=#463 id=463 data-nosnippet>463</a>    ) -&gt; Vec&lt;f64&gt; {
-<a href=#464 id=464 data-nosnippet>464</a>        <span class="kw">let </span><span class="kw-2">mut </span>children = <span class="macro">vec!</span>[Vec::&lt;NodeIndex&gt;::new(); <span class="self">self</span>.n_nodes()];
-<a href=#465 id=465 data-nosnippet>465</a>        <span class="kw">let </span><span class="kw-2">mut </span>has_parent = <span class="macro">vec!</span>[<span class="bool-val">false</span>; <span class="self">self</span>.n_nodes()];
-<a href=#466 id=466 data-nosnippet>466</a>        <span class="kw">let </span><span class="kw-2">mut </span>forest_parent = (<span class="number">0</span>..<span class="self">self</span>.n_nodes()).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#464 id=464 data-nosnippet>464</a>        <span class="kw">let </span><span class="kw-2">mut </span>children = <span class="macro">vec!</span>[Vec::&lt;NodeIndex&gt;::new(); <span class="self">self</span>.node_bound()];
+<a href=#465 id=465 data-nosnippet>465</a>        <span class="kw">let </span><span class="kw-2">mut </span>has_parent = <span class="macro">vec!</span>[<span class="bool-val">false</span>; <span class="self">self</span>.node_bound()];
+<a href=#466 id=466 data-nosnippet>466</a>        <span class="kw">let </span><span class="kw-2">mut </span>forest_parent = (<span class="number">0</span>..<span class="self">self</span>.node_bound()).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
 <a href=#467 id=467 data-nosnippet>467</a>        <span class="kw">let </span><span class="kw-2">mut </span>candidates = Vec::&lt;(NodeIndex, NodeIndex)&gt;::new();
 <a href=#468 id=468 data-nosnippet>468</a>        <span class="kw">for </span>edge <span class="kw">in </span>selected_edges {
 <a href=#469 id=469 data-nosnippet>469</a>            <span class="kw">if </span>ranks[edge.source] == ranks[edge.sink] {
@@ -504,8 +504,8 @@
 <a href=#503 id=503 data-nosnippet>503</a>            node_children.dedup();
 <a href=#504 id=504 data-nosnippet>504</a>        }
 <a href=#505 id=505 data-nosnippet>505</a>
-<a href=#506 id=506 data-nosnippet>506</a>        <span class="kw">let </span><span class="kw-2">mut </span>seen = <span class="macro">vec!</span>[<span class="bool-val">false</span>; <span class="self">self</span>.n_nodes()];
-<a href=#507 id=507 data-nosnippet>507</a>        <span class="kw">let </span><span class="kw-2">mut </span>hierarchy_order = <span class="macro">vec!</span>[f64::INFINITY; <span class="self">self</span>.n_nodes()];
+<a href=#506 id=506 data-nosnippet>506</a>        <span class="kw">let </span><span class="kw-2">mut </span>seen = <span class="macro">vec!</span>[<span class="bool-val">false</span>; <span class="self">self</span>.node_bound()];
+<a href=#507 id=507 data-nosnippet>507</a>        <span class="kw">let </span><span class="kw-2">mut </span>hierarchy_order = <span class="macro">vec!</span>[f64::INFINITY; <span class="self">self</span>.node_bound()];
 <a href=#508 id=508 data-nosnippet>508</a>        <span class="kw">let </span><span class="kw-2">mut </span>next = <span class="number">0usize</span>;
 <a href=#509 id=509 data-nosnippet>509</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>root <span class="kw">in </span>ordered_nodes {
 <a href=#510 id=510 data-nosnippet>510</a>            <span class="kw">if </span>!has_parent[root.<span class="number">0</span>] {
@@ -557,7 +557,7 @@
 <a href=#556 id=556 data-nosnippet>556</a>    }
 <a href=#557 id=557 data-nosnippet>557</a>}
 <a href=#558 id=558 data-nosnippet>558</a>
-<a href=#559 id=559 data-nosnippet>559</a><span class="kw">struct </span>LayeredWorkspace&lt;<span class="lifetime">'a</span>, E, V, H, N: NodeStorageOps&lt;NodeData = V&gt;&gt; {
+<a href=#559 id=559 data-nosnippet>559</a><span class="kw">struct </span>LayeredWorkspace&lt;<span class="lifetime">'a</span>, E, V, H, N: Topology&gt; {
 <a href=#560 id=560 data-nosnippet>560</a>    graph: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>HedgeGraph&lt;E, V, H, N&gt;,
 <a href=#561 id=561 data-nosnippet>561</a>    config: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>LayeredConfig,
 <a href=#562 id=562 data-nosnippet>562</a>    geometry: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>LayeredGeometry,
@@ -569,7 +569,7 @@
 <a href=#568 id=568 data-nosnippet>568</a>    neighbors: Vec&lt;Vec&lt;(usize, f64)&gt;&gt;,
 <a href=#569 id=569 data-nosnippet>569</a>}
 <a href=#570 id=570 data-nosnippet>570</a>
-<a href=#571 id=571 data-nosnippet>571</a><span class="kw">impl</span>&lt;<span class="lifetime">'a</span>, E, V, H, N: NodeStorageOps&lt;NodeData = V&gt;&gt; LayeredWorkspace&lt;<span class="lifetime">'a</span>, E, V, H, N&gt; {
+<a href=#571 id=571 data-nosnippet>571</a><span class="kw">impl</span>&lt;<span class="lifetime">'a</span>, E, V, H, N: Topology&gt; LayeredWorkspace&lt;<span class="lifetime">'a</span>, E, V, H, N&gt; {
 <a href=#572 id=572 data-nosnippet>572</a>    <span class="attr">#[allow(clippy::too_many_arguments)]
 <a href=#573 id=573 data-nosnippet>573</a>    </span><span class="kw">fn </span>new(
 <a href=#574 id=574 data-nosnippet>574</a>        graph: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>HedgeGraph&lt;E, V, H, N&gt;,
@@ -592,7 +592,7 @@
 <a href=#591 id=591 data-nosnippet>591</a>            geometry,
 <a href=#592 id=592 data-nosnippet>592</a>            layers: <span class="macro">vec!</span>[Vec::new(); <span class="self">Self</span>::real_layer(max_rank) + <span class="number">2</span>],
 <a href=#593 id=593 data-nosnippet>593</a>            items: Vec::new(),
-<a href=#594 id=594 data-nosnippet>594</a>            node_items: <span class="macro">vec!</span>[<span class="prelude-val">None</span>; graph.n_nodes()],
+<a href=#594 id=594 data-nosnippet>594</a>            node_items: <span class="macro">vec!</span>[<span class="prelude-val">None</span>; graph.node_bound()],
 <a href=#595 id=595 data-nosnippet>595</a>            edge_paths: (<span class="number">0</span>..graph.n_edges()).map(|<span class="kw">_</span>| Vec::new()).collect(),
 <a href=#596 id=596 data-nosnippet>596</a>            edge_weights: (<span class="number">0</span>..graph.n_edges()).map(|<span class="kw">_</span>| <span class="number">0.0</span>).collect(),
 <a href=#597 id=597 data-nosnippet>597</a>            neighbors: Vec::new(),
@@ -1523,4 +1523,53 @@
 <a href=#1522 id=1522 data-nosnippet>1522</a>    <span class="kw">let </span>b_max = b_start.max(b_end);
 <a href=#1523 id=1523 data-nosnippet>1523</a>    a_max &gt;= b_min &amp;&amp; b_max &gt;= a_min
 <a href=#1524 id=1524 data-nosnippet>1524</a>}
+<a href=#1525 id=1525 data-nosnippet>1525</a>
+<a href=#1526 id=1526 data-nosnippet>1526</a><span class="attr">#[cfg(test)]
+<a href=#1527 id=1527 data-nosnippet>1527</a></span><span class="kw">mod </span>tests {
+<a href=#1528 id=1528 data-nosnippet>1528</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#1529 id=1529 data-nosnippet>1529</a>    <span class="kw">use </span><span class="kw">crate</span>::half_edge::layout::test::PendingIdentification;
+<a href=#1530 id=1530 data-nosnippet>1530</a>
+<a href=#1531 id=1531 data-nosnippet>1531</a>    <span class="kw">fn </span>geometry&lt;E, V, H, N: Topology&gt;(graph: <span class="kw-2">&amp;</span>HedgeGraph&lt;E, V, H, N&gt;) -&gt; LayeredGeometry {
+<a href=#1532 id=1532 data-nosnippet>1532</a>        LayeredGeometry {
+<a href=#1533 id=1533 data-nosnippet>1533</a>            node_ranks: graph.new_nodevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="prelude-val">None</span>),
+<a href=#1534 id=1534 data-nosnippet>1534</a>            node_widths: graph.new_nodevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="number">0.4</span>),
+<a href=#1535 id=1535 data-nosnippet>1535</a>            node_heights: graph.new_nodevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="number">0.3</span>),
+<a href=#1536 id=1536 data-nosnippet>1536</a>            edge_label_widths: graph.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="number">0.2</span>),
+<a href=#1537 id=1537 data-nosnippet>1537</a>            edge_label_heights: graph.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="number">0.1</span>),
+<a href=#1538 id=1538 data-nosnippet>1538</a>            edge_minlens: graph.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="number">1</span>),
+<a href=#1539 id=1539 data-nosnippet>1539</a>            edge_weights: graph.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="number">1.0</span>),
+<a href=#1540 id=1540 data-nosnippet>1540</a>            edge_source_exits: graph.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| LayeredRouteExit::Auto),
+<a href=#1541 id=1541 data-nosnippet>1541</a>            edge_sink_exits: graph.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| LayeredRouteExit::Auto),
+<a href=#1542 id=1542 data-nosnippet>1542</a>            edge_constrained: graph.new_edgevec(|<span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>| <span class="bool-val">true</span>),
+<a href=#1543 id=1543 data-nosnippet>1543</a>        }
+<a href=#1544 id=1544 data-nosnippet>1544</a>    }
+<a href=#1545 id=1545 data-nosnippet>1545</a>
+<a href=#1546 id=1546 data-nosnippet>1546</a>    <span class="doccomment">/// Nodes absorbed by pending identifications are not laid out: the live
+<a href=#1547 id=1547 data-nosnippet>1547</a>    /// nodes and edges are placed as in the compacted copy.
+<a href=#1548 id=1548 data-nosnippet>1548</a>    </span><span class="attr">#[test]
+<a href=#1549 id=1549 data-nosnippet>1549</a>    </span><span class="kw">fn </span>layered_layout_skips_nodes_absorbed_by_pending_identifications() {
+<a href=#1550 id=1550 data-nosnippet>1550</a>        <span class="kw">let </span>fixture = PendingIdentification::new();
+<a href=#1551 id=1551 data-nosnippet>1551</a>        <span class="kw">for </span>profile <span class="kw">in </span>[LayeredProfile::Dot, LayeredProfile::Stable] {
+<a href=#1552 id=1552 data-nosnippet>1552</a>            <span class="kw">let </span>config = LayeredConfig {
+<a href=#1553 id=1553 data-nosnippet>1553</a>                profile,
+<a href=#1554 id=1554 data-nosnippet>1554</a>                ..LayeredConfig::default()
+<a href=#1555 id=1555 data-nosnippet>1555</a>            };
+<a href=#1556 id=1556 data-nosnippet>1556</a>            <span class="kw">let </span>[pending, compacted] = [<span class="kw-2">&amp;</span>fixture.graph, <span class="kw-2">&amp;</span>fixture.compacted]
+<a href=#1557 id=1557 data-nosnippet>1557</a>                .map(|graph| graph.layered_layout(<span class="kw-2">&amp;</span>graph.full_filter(), <span class="kw-2">&amp;</span>config, <span class="kw-2">&amp;</span>geometry(graph)));
+<a href=#1558 id=1558 data-nosnippet>1558</a>            <span class="macro">assert_eq!</span>(pending.node_positions[fixture.absorbed], <span class="prelude-val">None</span>);
+<a href=#1559 id=1559 data-nosnippet>1559</a>            <span class="macro">assert_eq!</span>(pending.ranks[fixture.absorbed], <span class="prelude-val">None</span>);
+<a href=#1560 id=1560 data-nosnippet>1560</a>            <span class="macro">assert_eq!</span>(
+<a href=#1561 id=1561 data-nosnippet>1561</a>                fixture.compact(<span class="kw-2">&amp;</span>pending.node_positions),
+<a href=#1562 id=1562 data-nosnippet>1562</a>                compacted.node_positions
+<a href=#1563 id=1563 data-nosnippet>1563</a>            );
+<a href=#1564 id=1564 data-nosnippet>1564</a>            <span class="macro">assert_eq!</span>(fixture.compact(<span class="kw-2">&amp;</span>pending.ranks), compacted.ranks);
+<a href=#1565 id=1565 data-nosnippet>1565</a>            <span class="macro">assert_eq!</span>(pending.edge_positions, compacted.edge_positions);
+<a href=#1566 id=1566 data-nosnippet>1566</a>            <span class="kw">for </span>(pending, compacted) <span class="kw">in </span>pending.edge_routes.iter().zip(compacted.edge_routes.iter())
+<a href=#1567 id=1567 data-nosnippet>1567</a>            {
+<a href=#1568 id=1568 data-nosnippet>1568</a>                <span class="macro">assert_eq!</span>(pending.<span class="number">1</span>.source, compacted.<span class="number">1</span>.source);
+<a href=#1569 id=1569 data-nosnippet>1569</a>                <span class="macro">assert_eq!</span>(pending.<span class="number">1</span>.sink, compacted.<span class="number">1</span>.sink);
+<a href=#1570 id=1570 data-nosnippet>1570</a>            }
+<a href=#1571 id=1571 data-nosnippet>1571</a>        }
+<a href=#1572 id=1572 data-nosnippet>1572</a>    }
+<a href=#1573 id=1573 data-nosnippet>1573</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

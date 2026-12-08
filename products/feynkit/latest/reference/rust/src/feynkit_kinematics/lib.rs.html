@@ -3,7 +3,7 @@
 <a href=#2 id=2 data-nosnippet>2</a>//!
 <a href=#3 id=3 data-nosnippet>3</a>//! This crate owns only language- and application-independent physics types:
 <a href=#4 id=4 data-nosnippet>4</a>//! three- and four-momenta, spatial rotations, Lorentz boosts, signed momentum
-<a href=#5 id=5 data-nosnippet>5</a>//! combinations, scoped symbolic scalar products, Mandelstam kinematics,
+<a href=#5 id=5 data-nosnippet>5</a>//! combinations, canonical momentum heads, scoped symbolic scalar products, Mandelstam kinematics,
 <a href=#6 id=6 data-nosnippet>6</a>//! fixed scalar/vector/spinor external states, initial-state flux and symbolic
 <a href=#7 id=7 data-nosnippet>7</a>//! two- and three-body phase-space densities,
 <a href=#8 id=8 data-nosnippet>8</a>//! and generalized-kt jet clustering. Event records, particle
@@ -17,29 +17,30 @@
 <a href=#16 id=16 data-nosnippet>16</a><span class="kw">mod </span>momentum;
 <a href=#17 id=17 data-nosnippet>17</a><span class="kw">mod </span>signature;
 <a href=#18 id=18 data-nosnippet>18</a><span class="kw">mod </span>symbolic;
-<a href=#19 id=19 data-nosnippet>19</a><span class="kw">mod </span>transform;
-<a href=#20 id=20 data-nosnippet>20</a><span class="kw">mod </span>wavefunction;
-<a href=#21 id=21 data-nosnippet>21</a><span class="kw">mod </span>weyl;
-<a href=#22 id=22 data-nosnippet>22</a>
-<a href=#23 id=23 data-nosnippet>23</a><span class="kw">pub use </span>clustering::{ClusteringError, ClusteringResult, Jet, JetAlgorithm, JetDefinition};
-<a href=#24 id=24 data-nosnippet>24</a><span class="kw">pub use </span>flux::InitialStateFlux;
-<a href=#25 id=25 data-nosnippet>25</a><span class="kw">pub use </span>helicity::{Helicity, HelicityError};
-<a href=#26 id=26 data-nosnippet>26</a><span class="kw">pub use </span>linnet::num_traits::{Sign, SignError, SignOrZero};
-<a href=#27 id=27 data-nosnippet>27</a><span class="kw">pub use </span>momentum::{Energy, FourMomentum, ThreeMomentum};
-<a href=#28 id=28 data-nosnippet>28</a><span class="kw">pub use </span>signature::{MomentumSignature, Signature, SignatureError};
-<a href=#29 id=29 data-nosnippet>29</a><span class="kw">pub use </span>symbolic::{Kinematics, SymbolicKinematicsError};
-<a href=#30 id=30 data-nosnippet>30</a><span class="kw">pub use </span>transform::{Axis, Boost, BoostError, Rotation};
-<a href=#31 id=31 data-nosnippet>31</a><span class="kw">pub use </span>wavefunction::{Wavefunction, WavefunctionError, WavefunctionKind};
-<a href=#32 id=32 data-nosnippet>32</a>
-<a href=#33 id=33 data-nosnippet>33</a><span class="kw">use </span>numerica::domains::float::{Real, SingleFloat};
-<a href=#34 id=34 data-nosnippet>34</a>
-<a href=#35 id=35 data-nosnippet>35</a><span class="doccomment">/// Scalar operations required by precision-generic kinematics.
-<a href=#36 id=36 data-nosnippet>36</a>///
-<a href=#37 id=37 data-nosnippet>37</a>/// Numerica's real-number traits supply constants from a representative value,
-<a href=#38 id=38 data-nosnippet>38</a>/// so algorithms do not need to pass through `f64`. The blanket implementation
-<a href=#39 id=39 data-nosnippet>39</a>/// includes native floats, Numerica multiprecision values, and compatible
-<a href=#40 id=40 data-nosnippet>40</a>/// downstream precision wrappers.
-<a href=#41 id=41 data-nosnippet>41</a></span><span class="kw">pub trait </span>KinematicScalar: Real + SingleFloat + PartialOrd {}
-<a href=#42 id=42 data-nosnippet>42</a>
-<a href=#43 id=43 data-nosnippet>43</a><span class="kw">impl</span>&lt;T&gt; KinematicScalar <span class="kw">for </span>T <span class="kw">where </span>T: Real + SingleFloat + PartialOrd {}
+<a href=#19 id=19 data-nosnippet>19</a><span class="kw">pub mod </span>symbols;
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">mod </span>transform;
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">mod </span>wavefunction;
+<a href=#22 id=22 data-nosnippet>22</a><span class="kw">mod </span>weyl;
+<a href=#23 id=23 data-nosnippet>23</a>
+<a href=#24 id=24 data-nosnippet>24</a><span class="kw">pub use </span>clustering::{ClusteringError, ClusteringResult, Jet, JetAlgorithm, JetDefinition};
+<a href=#25 id=25 data-nosnippet>25</a><span class="kw">pub use </span>flux::InitialStateFlux;
+<a href=#26 id=26 data-nosnippet>26</a><span class="kw">pub use </span>helicity::{Helicity, HelicityError};
+<a href=#27 id=27 data-nosnippet>27</a><span class="kw">pub use </span>linnet::num_traits::{Sign, SignError, SignOrZero};
+<a href=#28 id=28 data-nosnippet>28</a><span class="kw">pub use </span>momentum::{Energy, FourMomentum, ThreeMomentum};
+<a href=#29 id=29 data-nosnippet>29</a><span class="kw">pub use </span>signature::{MomentumSignature, Signature, SignatureError};
+<a href=#30 id=30 data-nosnippet>30</a><span class="kw">pub use </span>symbolic::{Kinematics, SymbolicKinematicsError};
+<a href=#31 id=31 data-nosnippet>31</a><span class="kw">pub use </span>transform::{Axis, Boost, BoostError, Rotation};
+<a href=#32 id=32 data-nosnippet>32</a><span class="kw">pub use </span>wavefunction::{Wavefunction, WavefunctionError, WavefunctionKind};
+<a href=#33 id=33 data-nosnippet>33</a>
+<a href=#34 id=34 data-nosnippet>34</a><span class="kw">use </span>numerica::domains::float::{Real, SingleFloat};
+<a href=#35 id=35 data-nosnippet>35</a>
+<a href=#36 id=36 data-nosnippet>36</a><span class="doccomment">/// Scalar operations required by precision-generic kinematics.
+<a href=#37 id=37 data-nosnippet>37</a>///
+<a href=#38 id=38 data-nosnippet>38</a>/// Numerica's real-number traits supply constants from a representative value,
+<a href=#39 id=39 data-nosnippet>39</a>/// so algorithms do not need to pass through `f64`. The blanket implementation
+<a href=#40 id=40 data-nosnippet>40</a>/// includes native floats, Numerica multiprecision values, and compatible
+<a href=#41 id=41 data-nosnippet>41</a>/// downstream precision wrappers.
+<a href=#42 id=42 data-nosnippet>42</a></span><span class="kw">pub trait </span>KinematicScalar: Real + SingleFloat + PartialOrd {}
+<a href=#43 id=43 data-nosnippet>43</a>
+<a href=#44 id=44 data-nosnippet>44</a><span class="kw">impl</span>&lt;T&gt; KinematicScalar <span class="kw">for </span>T <span class="kw">where </span>T: Real + SingleFloat + PartialOrd {}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

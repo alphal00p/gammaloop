@@ -28,7 +28,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::spenso",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 58,
+      "line": 56,
       "column": 5
     },
     "items": {},
@@ -747,7 +747,7 @@
             "source": {
               "identifier": "spenso::network::Network",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 1770,
+              "line": 1767,
               "column": 1
             }
           },
@@ -813,7 +813,7 @@
             "source": {
               "identifier": "spenso::network::contract::ContractionStrategy",
               "file": "crates/spenso/src/network/contract.rs",
-              "line": 416,
+              "line": 410,
               "column": 1
             }
           },
@@ -857,7 +857,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionStrategy",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 3451,
+              "line": 3448,
               "column": 1
             }
           },
@@ -934,7 +934,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionMode",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 4366,
+              "line": 4359,
               "column": 1
             }
           },
@@ -1009,7 +1009,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionResult",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2945,
+              "line": 2942,
               "column": 1
             }
           },
@@ -1634,7 +1634,7 @@
             "source": {
               "identifier": "spenso::network::TensorNetworkError",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2798,
+              "line": 2795,
               "column": 1
             }
           },
@@ -1781,7 +1781,7 @@
             "source": {
               "identifier": "spenso::network::parsing::NetworkParse",
               "file": "crates/spenso/src/network/parsing/mod.rs",
-              "line": 1841,
+              "line": 1897,
               "column": 1
             }
           },

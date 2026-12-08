@@ -27,7 +27,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::gammaloop-api",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 44,
+      "line": 42,
       "column": 5
     },
     "items": {},
@@ -535,7 +535,7 @@
             "source": {
               "identifier": "gammaloop_api::state::CommandHistory",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1239,
+              "line": 1221,
               "column": 1
             }
           },
@@ -578,7 +578,7 @@
             "source": {
               "identifier": "gammaloop_api::state::CommandHistory::from_raw_string",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1395,
+              "line": 1378,
               "column": 1
             }
           },
@@ -655,7 +655,7 @@
             "source": {
               "identifier": "gammaloop_api::state::RunHistory",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1428,
+              "line": 1411,
               "column": 1
             }
           },
@@ -698,7 +698,7 @@
             "source": {
               "identifier": "gammaloop_api::state::RunHistory::load",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1704,
+              "line": 1687,
               "column": 1
             }
           },
@@ -775,7 +775,7 @@
             "source": {
               "identifier": "gammaloop_api::state::State",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1799,
+              "line": 1782,
               "column": 1
             }
           },
@@ -832,7 +832,7 @@
             "source": {
               "identifier": "gammaloop_api::state::State::get_integrand_info",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 2635,
+              "line": 2624,
               "column": 1
             }
           },
@@ -1224,7 +1224,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::generate::Generate::run",
               "file": "crates/gammaloop-api/src/commands/generate.rs",
-              "line": 634,
+              "line": 645,
               "column": 1
             }
           },
@@ -1521,7 +1521,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::integrate::Integrate",
               "file": "crates/gammaloop-api/src/commands/integrate.rs",
-              "line": 70,
+              "line": 60,
               "column": 1
             }
           },
@@ -1578,7 +1578,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::integrate::Integrate::run",
               "file": "crates/gammaloop-api/src/commands/integrate.rs",
-              "line": 1736,
+              "line": 1647,
               "column": 1
             }
           },
@@ -1644,7 +1644,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::integrate::IntegrationOutput",
               "file": "crates/gammaloop-api/src/commands/integrate.rs",
-              "line": 195,
+              "line": 185,
               "column": 1
             }
           },
@@ -2254,7 +2254,7 @@
             "source": {
               "identifier": "gammaloop_api::state::StateFolderKind",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1942,
+              "line": 1931,
               "column": 1
             }
           },
@@ -2297,7 +2297,7 @@
             "source": {
               "identifier": "gammaloop_api::state::classify_state_folder",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1960,
+              "line": 1949,
               "column": 1
             }
           },
