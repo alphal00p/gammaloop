@@ -2144,6 +2144,70 @@ fn native_d09_vector_projection_exports_original_scalar_coordinates() -> Result<
     Ok(())
 }
 
+#[test]
+fn native_d09_vector_reference_binding_accepts_undirected_gluon_orientation() -> Result<()> {
+    use serde_json::json;
+    use symbolica_utils::AtomPrintExt;
+
+    crate::initialisation::test_initialise()?;
+    let reference = QcdMassReference::new()?;
+    let diagrams = reference.sources(2)?;
+    let diagram = diagrams
+        .iter()
+        .find(|diagram| diagram.name() == Some("D09"))
+        .ok_or_else(|| eyre!("native rainbow D09 is missing"))?;
+    let vector = reference.project_quark_trace(diagram, NativeQuarkTrace::Vector)?;
+    vector.certify_rainbow(NativeQuarkTrace::Vector)?;
+
+    let unregulated_inner = vector.numeric_input(diagram, &reference.model)?;
+    let mut regulated_inner = unregulated_inner.clone();
+    for pole in regulated_inner["propagators"]
+        .as_array_mut()
+        .ok_or_else(|| eyre!("D09 propagators must be an array"))?
+    {
+        if matches!(pole["edge"].as_u64(), Some(3 | 6)) {
+            pole["mass_squared"] = json!("1");
+            let polynomial = pole["polynomial"]
+                .as_str()
+                .ok_or_else(|| eyre!("D09 propagator polynomial must be a string"))?;
+            pole["polynomial"] = json!(format!("({polynomial})-1"));
+        }
+    }
+    let wrap = |inner: serde_json::Value| {
+        json!({
+            "projection": "pslash/(4*Nc*p_squared)",
+            "source_kernel_weight": vector.kernel_weight.to_bare_ordered_string(),
+            "external_ordering": vector.external_ordering.to_bare_ordered_string(),
+            "numerator_prefactor": vector.numerator_prefactor.to_bare_ordered_string(),
+            "propagator_prescription": "Feynman+i0",
+            "source": inner,
+        })
+    };
+    let emitted = json!({
+        "unregulated_source": wrap(unregulated_inner),
+        "regulated_source": wrap(regulated_inner),
+    });
+    QcdMassReference::certify_emitted_vector_reference(&emitted)?;
+
+    // Negative control: flipping a directed quark edge (edge 2) must be rejected.
+    let mut flipped_quark = emitted.clone();
+    flipped_quark["unregulated_source"]["source"]["propagators"][0]["momentum"] = json!("-1*k0");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&flipped_quark).is_err());
+
+    // Negative control: changing a gluon edge to a non-negated momentum must be rejected.
+    let mut wrong_gluon = emitted.clone();
+    wrong_gluon["unregulated_source"]["source"]["propagators"][1]["momentum"] = json!("k0+k1");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&wrong_gluon).is_err());
+
+    // Negative control: altering a gluon denominator polynomial must be rejected.
+    let mut wrong_poly = emitted.clone();
+    wrong_poly["unregulated_source"]["source"]["propagators"][1]["polynomial"] =
+        json!("2*sp1+sp0+sp3");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&wrong_poly).is_err());
+
+    Ok(())
+}
+
 impl QcdMassReference {
     /// Admit an independent numerical datum only for its exact original source.
     /// The fixture owns the shared Rust/Python datum and its retained provenance.
@@ -2156,12 +2220,73 @@ impl QcdMassReference {
             ("unregulated_source", "native_unregulated_source"),
             ("regulated_source", "native_regulated_source"),
         ] {
-            ensure!(
-                source[actual] == reference[expected],
-                "the emitted {actual} changed its native numerator, projector, phase or prescribed poles"
-            );
+            Self::ensure_d09_vector_source_matches(&source[actual], &reference[expected], actual)?;
         }
         Ok(reference)
+    }
+
+    /// Require exact equality of the D09 vector source with the retained
+    /// reference, allowing only an opposite orientation (`q -> -q`) on the two
+    /// undirected gluon lines (edges 3 and 6) whose propagator polynomials
+    /// (`q^2 - m^2`) remain identical.
+    fn ensure_d09_vector_source_matches(
+        actual: &serde_json::Value,
+        expected: &serde_json::Value,
+        label: &str,
+    ) -> Result<()> {
+        let mut normalized = actual.clone();
+        if let (Some(actual_poles), Some(expected_poles)) = (
+            normalized
+                .get_mut("source")
+                .and_then(|source| source.get_mut("propagators"))
+                .and_then(serde_json::Value::as_array_mut),
+            expected
+                .get("source")
+                .and_then(|source| source.get("propagators"))
+                .and_then(serde_json::Value::as_array),
+        ) && actual_poles.len() == expected_poles.len()
+        {
+            for (actual_pole, expected_pole) in actual_poles.iter_mut().zip(expected_poles) {
+                let is_undirected_gluon = matches!(
+                    expected_pole
+                        .get("edge")
+                        .and_then(serde_json::Value::as_u64),
+                    Some(3 | 6)
+                );
+                if !is_undirected_gluon
+                    || actual_pole.get("edge") != expected_pole.get("edge")
+                    || actual_pole.get("mass_squared") != expected_pole.get("mass_squared")
+                    || actual_pole.get("power") != expected_pole.get("power")
+                    || actual_pole.get("polynomial") != expected_pole.get("polynomial")
+                    || actual_pole.get("momentum") == expected_pole.get("momentum")
+                {
+                    continue;
+                }
+                if let (Some(actual_text), Some(expected_text)) = (
+                    actual_pole
+                        .get("momentum")
+                        .and_then(serde_json::Value::as_str),
+                    expected_pole
+                        .get("momentum")
+                        .and_then(serde_json::Value::as_str),
+                ) {
+                    let actual_momentum =
+                        Atom::parse(actual_text, "native_mass_reference", Default::default())
+                            .map_err(|error| eyre!(error))?;
+                    let expected_momentum =
+                        Atom::parse(expected_text, "native_mass_reference", Default::default())
+                            .map_err(|error| eyre!(error))?;
+                    if (&actual_momentum + &expected_momentum).expand().is_zero() {
+                        actual_pole["momentum"] = expected_pole["momentum"].clone();
+                    }
+                }
+            }
+        }
+        ensure!(
+            normalized == *expected,
+            "the emitted {label} changed its native numerator, projector, phase or prescribed poles"
+        );
+        Ok(())
     }
 
     fn numerical_reference_input(&self) -> Result<serde_json::Value> {
