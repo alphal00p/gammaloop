@@ -25,10 +25,10 @@ feynkit-cff = { version = "0.1.0", path = "crates/feynkit-cff/" }
 feynkit-generator = { version = "0.1.0", path = "crates/feynkit-generator/" }
 feynkit-graph = { version = "0.1.0", path = "crates/feynkit-graph/" }
 feynkit-kinematics = { version = "0.1.0", path = "crates/feynkit-kinematics/" }
-feynkit-model = { version = "0.1.0", path = "crates/feynkit-model/" }
+feynkit-model = { version = "0.1.0", path = "crates/feynkit-model/", default-features = false }
 feynkit-py = { version = "0.1.0", path = "crates/feynkit-py/" }
 feynkit-tensor = { version = "0.1.0", path = "crates/feynkit-tensor/" }
-feynkit-ufo = { version = "0.1.0", path = "crates/feynkit-ufo/" }
+feynkit-ufo = { version = "0.1.0", path = "crates/feynkit-ufo/", default-features = false }
 gammaloop-api = { path = "crates/gammaloop-api/" }
 gammaloop-tracing-filter = { path = "crates/gammaloop-tracing-filter/" }
 gammaloop-tracing-filter-macros = { path = "crates/gammaloop-tracing-filter-macros/" }
@@ -67,12 +67,12 @@ smartstring = "1.0.1"
 spenso = { path = "crates/spenso/", default-features = false }
 spenso-hep-lib = { path = "crates/spenso-hep-lib/", default-features = false }
 spenso-macros = { path = "crates/spenso-macros/", default-features = false }
-symbolica-notation = { path = "crates/symbolica-notation/" }
+symbolica-notation = { path = "crates/symbolica-notation/", default-features = false }
 symbolica-utils = { path = "crates/symbolica-utils/", default-features = false }
 symbolica = { version = "3.0.1", default-features = false }
 sysinfo = { version = "0.33.1", default-features = false, features = ["system"] }
 tabled = { version = "0.22.0", default-features = false, features = ["std"] }
-three-dimensional-reps = { path = "crates/three-dimensional-reps/" }
+three-dimensional-reps = { path = "crates/three-dimensional-reps/", default-features = false }
 thiserror = "2.0"
 tiny_http = "0.12.0"
 toml = "0.9.12"

@@ -2068,6 +2068,71 @@ fn thermal_vacuum_4l_inspect() -> Result<()> {
     Ok(())
 }
 
+/// The phase-quenched gluon self-energy must equal the average of the ordinary
+/// integrand over independent loop chemical-potential signs, minus the
+/// original. Its u and d triangles have independent potentials through `muB`
+/// and `muQ`, so the ordinary integrand gives a reference that never uses the
+/// phase-quench code, at points where the difference is not small.
+#[test]
+fn phase_quenched_gluon_self_energy_matches_flipped_loop_potentials() -> Result<()> {
+    // (mu_u, mu_d) = (1, 0.8) with sign pairs (+,+), (-,+), (+,-), (-,-),
+    // using muB = mu_u + 2 mu_d and muQ = mu_u - mu_d.
+    const POTENTIALS: [&str; 4] = [
+        "set model muB=2.6 muQ=0.2",
+        "set model muB=0.6 muQ=-1.8",
+        "set model muB=-0.6 muQ=1.8",
+        "set model muB=-2.6 muQ=-0.2",
+    ];
+    let points = [
+        [0.31, -0.52, 0.74, -0.43, 0.27, 0.66, 0.18, 0.35, -0.29],
+        [1.1, 0.2, -0.3, 0.5, -0.9, 0.4, -0.6, 0.8, 0.7],
+    ];
+    for mode in ["thermodynamic_equilibrium", "zero_temperature_equilibrium"] {
+        let name = format!("phase_quenched_gluon_self_energy_{mode}");
+        let mut cli = get_test_cli(
+            Some("phase_quenched_gluon_self_energy_inspect.toml".into()),
+            get_tests_workspace_path().join(&name),
+            Some(name),
+            true,
+        )?;
+        run_commands(
+            &mut cli,
+            &[
+                &format!(
+                    "set global kv global.generation.medium.mode={mode} global.generation.medium.phase_quenched_difference=false"
+                ),
+                "generate existing -p qcd",
+                "set global kv global.generation.medium.phase_quenched_difference=true",
+                "generate existing -p phase_quenched",
+            ],
+        )?;
+        for (point_id, point) in points.iter().enumerate() {
+            for use_arb_prec in [false, true] {
+                let context = format!("{mode}, point {point_id}, arb={use_arb_prec}");
+                cli.run_command(POTENTIALS[0])?;
+                let actual = momentum_space_value(&mut cli, 1, 0, point, use_arb_prec)?;
+                let mut ordinary = Vec::new();
+                for potentials in POTENTIALS {
+                    cli.run_command(potentials)?;
+                    ordinary.push(momentum_space_value(&mut cli, 0, 0, point, use_arb_prec)?);
+                }
+                let average = |part: fn(&Complex<f64>) -> f64| {
+                    ordinary.iter().map(part).sum::<f64>() / 4.0 - part(&ordinary[0])
+                };
+                let expected = Complex::new(average(|value| value.re), average(|value| value.im));
+                assert_complex_approx_eq(actual, expected, &context);
+                assert!(
+                    actual.re.hypot(actual.im) > 0.1 * ordinary[0].re.hypot(ordinary[0].im),
+                    "{context}: the difference {actual} must not be small next to {}",
+                    ordinary[0]
+                );
+            }
+        }
+        clean_test(&cli.cli_settings.state.folder);
+    }
+    Ok(())
+}
+
 #[test]
 fn cold_dense_vacuum_2l_3l_inspect() -> Result<()> {
     let mut cli = get_test_cli(

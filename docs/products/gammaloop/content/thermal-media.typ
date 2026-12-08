@@ -152,6 +152,61 @@ uncertainty preserved. The maintained
 #source-link("examples/cli/eos/cool_qm/NLO/cool_qm_eos_NLO.toml", label: "NLO cold quark matter run card")
 integrates such a contribution.
 
+== Phase-quenched difference
+
+In either medium mode, set `global.generation.medium.phase_quenched_difference = true` to
+generate a connected graph's phase-quenched minus unquenched contribution. For a QCD vacuum graph
+this is its contribution to $Delta p = p_"PQ" - p_"QCD"$. At asymptotically high densities this
+difference is a small perturbative correction relating phase-quenched lattice simulations to QCD
+(#link("https://arxiv.org/abs/2511.09627")[Gorda et al., Phys. Rev. D 114 (2026) 054056]).
+For example:
+
+// docs-example: syntax
+```toml
+[cli_settings.global.generation.medium]
+mode = "thermodynamic_equilibrium"
+phase_quenched_difference = true
+
+[cli_settings.global.generation.threshold_subtraction]
+enable_thresholds = false
+```
+
+The setting acts on amplitude `generate`. The diagnostic `3drep build --representation cff`
+ignores it and reports the ordinary medium CFF; inspect the generated integrand instead.
+
+Generation checks the graph's particle content:
+
+- every fermion must be a colour-triplet Dirac fermion. Other fermions, including leptons, are
+  rejected even at zero chemical potential;
+- at every vertex on a quark line, exactly one quark must enter and one of the same flavor
+  leave. Quark lines therefore form closed loops, four-quark contact vertices are rejected, and
+  the flavor-changing W and charged Goldstone quark vertices of the bundled SM cannot appear;
+- no boson may carry an adjustable chemical potential. A restriction-fixed `ZERO` assignment
+  counts as none;
+- external legs must be such bosons, for example the gluons of a gluon self-energy. Electric
+  charge itself is not checked: the default `sm-thermal` restriction fixes `muQ` to zero, so W
+  bosons pass as external legs there.
+
+The phase-quenched theory replaces the quark determinant by its absolute value. The generated
+result equals its contribution minus the unquenched one when
+$det D_f (-mu_f) = det D_f (mu_f)^*$ for each quark flavor $f$ at a fixed bosonic background.
+A sufficient condition on the Euclidean Dirac operator is
+$D_f (mu_f)^dagger = gamma_5 D_f (-mu_f) gamma_5$, which vector couplings to real gauge fields,
+such as gluons and photons, and scalar masses and Yukawa couplings satisfy. Axial-vector and
+pseudoscalar couplings, such as those of the Z boson and the neutral Goldstone boson, generally
+spoil this argument. Generation accepts such graphs, but the result is then not established as
+the phase-quenched minus unquenched difference. QCD graphs are the validated case.
+
+Local 3D and integrated UV counterterms include the difference. It contains no vacuum
+contribution, so `vacuum_subtraction = true` is allowed but redundant. For vacuum graphs, the
+generated amplitude retains the Minkowski convention described above: convert it to $Delta p$
+with the same factor $-i$.
+
+Thermal infrared and threshold subtraction remain unavailable in medium modes. Even at zero temperature,
+this representation can contain spurious non-integrable singularities requiring subtraction.
+The phase-quenched option does not remove these singularities; full integrated comparisons with
+phase-quenched pressure results are therefore not supported validation benchmarks.
+
 == Fermi surfaces at zero temperature
 
 Several propagators sharing one mass parameter and the same momentum up to an overall sign,
