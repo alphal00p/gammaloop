@@ -4,6 +4,7 @@ use crate::model::{Model, ParticleGammaLoopExt};
 use crate::settings::RuntimeSettings;
 use crate::utils::{F, FloatLike};
 use eyre::Result;
+use feynkit_observables::Event as ObservableEvent;
 use feynkit_observables::EventProcessingRuntime as ObservableRuntime;
 use std::borrow::Cow;
 use std::result::Result as StdResult;
@@ -18,22 +19,22 @@ pub use events::{
 pub use feynkit_observables::{
     ContinuousHistogramConfig, ContinuousHistogramSettings, CountRangeSelectorSettings,
     CovarianceMode, DiscreteBinDomainSettings, DiscreteBinLabelsSettings, DiscreteBinOrdering,
-    DiscreteHistogramSettings, DiscreteRangeSelectorSettings, EntrySelection,
-    EventProcessingSettings, FilterQuantity, HistogramAccumulatorState, HistogramBinSnapshot,
-    HistogramDefinition, HistogramEstimator, HistogramMedianPosition, HistogramProcessInfo,
-    HistogramSettings, HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticalStatus,
-    HistogramStatisticsSnapshot, IndependentEstimate, IndependentEstimateAccumulator,
-    IndependentEstimateContribution, IndependentEstimateLayout, JetAlgorithm, JetClustering,
-    JetClusteringSettings, JetQuantitySettings, LocalSmoothing, ObservableAccumulationError,
-    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBinAccumulator,
-    ObservableBundleDefinition, ObservableDefinitionId, ObservableError, ObservableFileFormat,
-    ObservableHistogramStatistics, ObservableMemoryEstimate, ObservablePhase, ObservableSample,
-    ObservableSettings, ObservableSnapshotBundle, ObservableValueTransform, ObservablesSettings,
-    PairQuantity, PairingMode, ParticleQuantitySettings, PreparedObservableMerge,
-    QuantitiesSettings, QuantityComputation, QuantityComputationSettings, QuantityOrder,
-    QuantityOrdering, QuantitySettings, RebinningDescriptor, SelectorDefinitionSettings,
-    SelectorReduction, SelectorSettings, SelectorsSettings, UncertaintyStatus,
-    ValueRangeSelectorSettings,
+    DiscreteHistogramSettings, DiscreteRangeSelectorSettings, EntrySelection, EventClassifier,
+    EventProcessingSettings, FilterQuantity, HistogramAccumulatorState, HistogramBinPosition,
+    HistogramBinSnapshot, HistogramDefinition, HistogramEstimator, HistogramMedianPosition,
+    HistogramProcessInfo, HistogramSettings, HistogramSnapshot, HistogramSnapshotKind,
+    HistogramStatisticalStatus, HistogramStatisticsSnapshot, IndependentEstimate,
+    IndependentEstimateAccumulator, IndependentEstimateContribution, IndependentEstimateLayout,
+    JetAlgorithm, JetClustering, JetClusteringSettings, JetQuantitySettings, LocalSmoothing,
+    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
+    ObservableBinAccumulator, ObservableBinEntry, ObservableBundleDefinition,
+    ObservableDefinitionId, ObservableError, ObservableFileFormat, ObservableHistogramStatistics,
+    ObservableMemoryEstimate, ObservablePhase, ObservableSample, ObservableSettings,
+    ObservableSnapshotBundle, ObservableValueTransform, ObservablesSettings, PairQuantity,
+    PairingMode, ParticleQuantitySettings, PreparedObservableMerge, QuantitiesSettings,
+    QuantityComputation, QuantityComputationSettings, QuantityOrder, QuantityOrdering,
+    QuantitySettings, RebinningDescriptor, SelectorDefinitionSettings, SelectorReduction,
+    SelectorSettings, SelectorsSettings, UncertaintyStatus, ValueRangeSelectorSettings,
 };
 
 /// Application adapter: resolves model defaults and translates diagnostic events.
@@ -127,6 +128,25 @@ impl EventProcessingRuntime {
         event: &GenericEvent<Scalar>,
     ) -> StdResult<bool, ObservableError> {
         Ok(!self.inner.has_selectors() || self.inner.process_event(&event.to_observable_event()?))
+    }
+
+    /// Classify a converted event before its final weight is known, reusing clustering
+    /// across named observables without changing accumulated statistics.
+    ///
+    /// ```
+    /// use gammalooprs::observables::{EventProcessingRuntime, GenericEvent, ObservableError};
+    /// use gammalooprs::settings::RuntimeSettings;
+    /// let runtime = EventProcessingRuntime::from_settings(&RuntimeSettings::default())?;
+    /// let event = GenericEvent::<f64>::default().to_observable_event()?;
+    /// let mut classifier = runtime.event_classifier(&event);
+    /// assert!(matches!(classifier.classify("missing"), Err(ObservableError::UnknownObservable(_))));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn event_classifier<'event, Scalar: FloatLike>(
+        &'event self,
+        event: &'event ObservableEvent<F<Scalar>>,
+    ) -> EventClassifier<'event, F<Scalar>> {
+        self.inner.event_classifier(event)
     }
 
     /// Accumulate the full retained graph-group list as one statistical sample.

@@ -321,6 +321,18 @@ impl PartialEq for IndependentEstimateLayout {
 }
 
 impl IndependentEstimateLayout {
+    pub(super) fn from_histograms(
+        histograms: BTreeMap<String, EstimateHistogramLayout>,
+    ) -> Result<Self> {
+        for histogram in histograms.values() {
+            histogram.validate()?;
+        }
+        Ok(Self {
+            histograms,
+            id: OnceLock::new(),
+        })
+    }
+
     fn semantic_id(snapshot: &ObservableSnapshotBundle, name: &str) -> Result<Option<[u8; 32]>> {
         snapshot
             .definition

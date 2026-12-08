@@ -464,11 +464,30 @@ fn singleton_selector_index(
     Ok(index)
 }
 
-#[derive(Debug, Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum HistogramBinPosition {
+/// Canonical bin position, ordered from underflow through in-range bins to overflow.
+/// In-range indices are zero-based and independent of any display sorting.
+/// See [`crate::EventClassifier::classify`] for event classification.
+#[derive(Debug, Clone, Copy, Eq, Ord, PartialEq, PartialOrd, Hash)]
+pub enum HistogramBinPosition {
     Underflow,
-    Overflow,
     InRange(usize),
+    Overflow,
+}
+
+impl HistogramBinPosition {
+    /// Return the typed canonical index, or `None` for flow bins.
+    ///
+    /// ```
+    /// use feynkit_observables::{CanonicalBinIndex, HistogramBinPosition};
+    /// assert_eq!(HistogramBinPosition::InRange(2).canonical_index(), Some(CanonicalBinIndex::new(2)));
+    /// assert_eq!(HistogramBinPosition::Underflow.canonical_index(), None);
+    /// ```
+    pub fn canonical_index(self) -> Option<CanonicalBinIndex> {
+        match self {
+            Self::InRange(index) => Some(CanonicalBinIndex::new(index)),
+            Self::Underflow | Self::Overflow => None,
+        }
+    }
 }
 
 pub(crate) fn continuous_bin_edge(minimum: f64, maximum: f64, index: usize, count: usize) -> f64 {

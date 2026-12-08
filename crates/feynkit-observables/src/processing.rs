@@ -5,15 +5,16 @@ use crate::binning;
 use crate::binning::HistogramBinPosition;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::definition::HistogramDefinition;
-use crate::events::{PreparedEventGroup, PreparedEventGroupList};
+use crate::events::{PreparedEvent, PreparedEventGroup, PreparedEventGroupList};
 use crate::quantities;
-use crate::quantities::{ObservableCoordinateKind, ObservableDefinition};
+use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, ObservableEntries};
 use crate::selectors::ConfiguredSelector;
 use crate::sparse::{BinContribution, HistogramSample};
 use crate::{
     EntrySelection, EventProcessingSettings, HistogramProcessInfo, HistogramSettings,
-    HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableCoordinate, ObservableError,
-    ObservableScalar, ObservableSettings, QuantitiesSettings, Result, SelectorsSettings,
+    HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableBinEntry, ObservableCoordinate,
+    ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings, Result,
+    SelectorsSettings,
 };
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -213,19 +214,107 @@ impl HistogramObservable {
         })
     }
 
-    pub(crate) fn required_clustering_handles(&self) -> Vec<ClusteringHandle> {
-        let mut handles = Vec::new();
-        if let Some(handle) = self.definition.required_clustering_handle() {
-            handles.push(handle);
+    pub(crate) fn required_clustering_handles(
+        &self,
+    ) -> impl Iterator<Item = ClusteringHandle> + '_ {
+        self.definition
+            .required_clustering_handle()
+            .into_iter()
+            .chain(
+                self.selections
+                    .iter()
+                    .filter_map(ConfiguredSelector::required_clustering_handle),
+            )
+    }
+
+    fn selected_event_entries<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+    ) -> Option<ObservableEntries<Scalar>> {
+        if self
+            .selections
+            .iter()
+            .any(|selector| !selector.passes_prepared_event(event))
+        {
+            return None;
         }
-        for selector in &self.selections {
-            if let Some(handle) = selector.required_clustering_handle()
-                && !handles.contains(&handle)
-            {
-                handles.push(handle);
+        Some(self.definition.process_event(event))
+    }
+
+    fn bin_coordinate<Scalar: ObservableScalar>(
+        &self,
+        coordinate: &ObservableCoordinate<Scalar>,
+    ) -> Option<(f64, HistogramBinPosition)> {
+        match coordinate {
+            ObservableCoordinate::Continuous(entry_value) => {
+                let transformed =
+                    quantities::transform_value(entry_value, self.histogram.value_transform);
+                let value = transformed.to_f64();
+                if !value.is_finite() {
+                    return None;
+                }
+                if self.histogram.value_transform == ObservableValueTransform::Identity
+                    && self.definition.continuous_closed_upper_endpoint()
+                        == Some(self.histogram.x_max)
+                    && value == self.histogram.x_max
+                {
+                    return Some((
+                        value,
+                        HistogramBinPosition::InRange(self.histogram.n_bins - 1),
+                    ));
+                }
+                binning::histogram_bin_position(
+                    value,
+                    self.histogram.x_min,
+                    self.histogram.x_max,
+                    self.histogram.n_bins,
+                )
+                .map(|position| (value, position))
             }
+            ObservableCoordinate::Discrete(bin_id) => Some((
+                *bin_id as f64,
+                binning::histogram_bin_position_discrete(
+                    *bin_id,
+                    self.histogram
+                        .discrete_min_bin_id
+                        .expect("compiled discrete histogram has a minimum bin identifier"),
+                    self.histogram.n_bins,
+                ),
+            )),
         }
-        handles
+    }
+
+    pub(crate) fn classify_event<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+    ) -> Option<Vec<ObservableBinEntry<Scalar>>> {
+        let entries = self.selected_event_entries(event)?;
+        Some(self.classify_entries(entries))
+    }
+
+    fn classify_entries<Scalar: ObservableScalar>(
+        &self,
+        entries: ObservableEntries<Scalar>,
+    ) -> Vec<ObservableBinEntry<Scalar>> {
+        let selected = quantities::entry_selection_range(
+            entries.len(),
+            self.entry_selection,
+            self.entry_index,
+        );
+        let mut classified = entries
+            .into_iter()
+            .skip(selected.start)
+            .take(selected.len())
+            .filter_map(|entry| {
+                self.bin_coordinate(&entry.coordinate)
+                    .map(|(_, position)| ObservableBinEntry {
+                        position,
+                        weight_modifier: entry.weight_modifier,
+                    })
+            })
+            .collect::<Vec<_>>();
+        classified.sort_by_key(|entry| entry.position);
+        classified
     }
 }
 
@@ -253,53 +342,18 @@ impl HistogramScratch {
             .reserve(event_group.len().saturating_mul(4));
 
         for event in event_group.iter() {
-            if observable
-                .selections
-                .iter()
-                .any(|selector| !selector.passes_prepared_event(event))
-            {
+            let Some(entries) = observable.selected_event_entries(event) else {
                 continue;
-            }
-            let entries = observable.definition.process_event(event);
+            };
             for entry in quantities::apply_entry_selection(
                 &entries,
                 observable.entry_selection,
                 observable.entry_index,
             ) {
-                let (value, bin_position) = match &entry.coordinate {
-                    ObservableCoordinate::Continuous(entry_value) => {
-                        let transformed_value = quantities::transform_value(
-                            entry_value,
-                            observable.histogram.value_transform,
-                        );
-                        let value = transformed_value.to_f64();
-                        if !value.is_finite() {
-                            self.statistics.nan_value_count += 1;
-                            continue;
-                        }
-
-                        let Some(bin_position) = binning::histogram_bin_position(
-                            value,
-                            observable.histogram.x_min,
-                            observable.histogram.x_max,
-                            observable.histogram.n_bins,
-                        ) else {
-                            self.statistics.nan_value_count += 1;
-                            continue;
-                        };
-                        (value, bin_position)
-                    }
-                    ObservableCoordinate::Discrete(bin_id) => (
-                        *bin_id as f64,
-                        binning::histogram_bin_position_discrete(
-                            *bin_id,
-                            observable
-                                .histogram
-                                .discrete_min_bin_id
-                                .expect("discrete histogram missing min bin id"),
-                            observable.histogram.n_bins,
-                        ),
-                    ),
+                let Some((value, bin_position)) = observable.bin_coordinate(&entry.coordinate)
+                else {
+                    self.statistics.nan_value_count += 1;
+                    continue;
                 };
 
                 let projected_weight = (observable
@@ -472,5 +526,55 @@ impl HistogramScratch {
         };
         sample.smooth(observable.histogram.n_bins, observable.histogram.estimator);
         sample
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ObservableBundleDefinition, ObservableEntry};
+    use numerica::domains::float::{Float, FloatLike};
+    use serde_json::json;
+    use spenso::algebra::complex::Complex;
+
+    #[test]
+    fn classified_entries_preserve_exact_signed_modifiers_and_stable_repeats() {
+        let settings: EventProcessingSettings = serde_json::from_value(json!({
+            "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+            "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 2.0, "n_bins": 2}}
+        }))
+        .unwrap();
+        let definition = ObservableBundleDefinition::new(&settings).unwrap();
+        let observable = &definition.compiled.histograms["x"];
+        let one = Float::with_val(192, 1);
+        let signed = -(one.clone() + one.from_usize(2).pow(100).inv());
+        let entries = [
+            (one.clone(), Complex::new(signed.clone(), one.clone())),
+            (one.zero(), Complex::new(one.clone(), one.zero())),
+            (one.clone(), Complex::new(one.clone(), -one.clone())),
+        ]
+        .into_iter()
+        .map(|(coordinate, weight_modifier)| ObservableEntry {
+            coordinate: ObservableCoordinate::Continuous(coordinate),
+            weight_modifier,
+        })
+        .collect();
+        let classified = observable.classify_entries(entries);
+        assert_eq!(
+            classified
+                .iter()
+                .map(|entry| entry.position)
+                .collect::<Vec<_>>(),
+            [
+                HistogramBinPosition::InRange(0),
+                HistogramBinPosition::InRange(1),
+                HistogramBinPosition::InRange(1),
+            ]
+        );
+        assert_eq!(classified[1].weight_modifier.re, signed);
+        assert_eq!(classified[1].weight_modifier.im, one);
+        assert_eq!(classified[2].weight_modifier.re, one);
+        assert_eq!(classified[2].weight_modifier.im, -one);
+        assert_eq!(classified[1].weight_modifier.re.get_precision(), 192);
     }
 }

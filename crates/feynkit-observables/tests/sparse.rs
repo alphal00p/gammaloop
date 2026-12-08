@@ -121,12 +121,16 @@ fn binary_payloads_are_versioned_typed_and_exactly_framed() {
     let mut trailing = bytes.clone();
     trailing.push(0);
     assert!(ObservableBatchDelta::from_bytes(&trailing).is_err());
-    let mut wrong_version = bytes.clone();
-    wrong_version[7] = 1;
-    assert!(ObservableBatchDelta::from_bytes(&wrong_version).is_err());
-    wrong_version = bytes;
-    wrong_version[8] = 1;
-    assert!(ObservableBatchDelta::from_bytes(&wrong_version).is_err());
+    for unsupported in [1, 2] {
+        for offset in [7, 8] {
+            let mut wrong_version = bytes.clone();
+            wrong_version[offset] = unsupported;
+            assert!(ObservableBatchDelta::from_bytes(&wrong_version).is_err());
+            let mut wrong_sample_version = sample_bytes.clone();
+            wrong_sample_version[offset] = unsupported;
+            assert!(ObservableSample::from_bytes(&wrong_sample_version).is_err());
+        }
+    }
 }
 
 #[test]

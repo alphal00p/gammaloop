@@ -142,6 +142,7 @@ pub type EventGroup<Scalar> = Vec<Event<Scalar>>;
 /// See [`crate::EventProcessingRuntime::prepare_sample`] for processing grouped events.
 pub type EventGroupList<Scalar> = Vec<EventGroup<Scalar>>;
 
+#[derive(Debug)]
 pub(crate) struct PreparedEvent<'event, Scalar> {
     event: &'event Event<Scalar>,
     pub(crate) clustered_jets: Vec<Option<ClusteringResult<Scalar>>>,

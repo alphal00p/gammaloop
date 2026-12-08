@@ -5,9 +5,10 @@ use crate::events::{PreparedEvent, PreparedEventGroupList};
 use crate::processing::HistogramScratch;
 use crate::sparse::DeltaBuilder;
 use crate::{
-    Event, EventGroup, EventProcessingSettings, HistogramProcessInfo, ObservableAccumulationError,
-    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBundleDefinition, ObservableError,
-    ObservableSample, ObservableScalar, ObservableSnapshotBundle, ObservableStorageUsage, Result,
+    Event, EventClassifier, EventGroup, EventProcessingSettings, HistogramProcessInfo,
+    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
+    ObservableBundleDefinition, ObservableError, ObservableSample, ObservableScalar,
+    ObservableSnapshotBundle, ObservableStorageUsage, Result,
 };
 use std::borrow::Cow;
 use std::result::Result as StdResult;
@@ -105,12 +106,17 @@ impl EventProcessingRuntime {
 
     /// Apply global selectors before retaining an event. See the type-level example.
     pub fn process_event<Scalar: ObservableScalar>(&mut self, event: &Event<Scalar>) -> bool {
-        let compiled = &self.definition.compiled;
-        let mut prepared = PreparedEvent::new(event, compiled.clustering.len());
-        compiled
-            .selectors
-            .iter()
-            .all(|selector| selector.passes_event(&mut prepared, &compiled.clustering))
+        self.event_classifier(event).passes_global_selectors()
+    }
+
+    /// Prepare a weight-independent classifier sharing clustering across named observables.
+    /// The event may carry a placeholder weight; classification never uses its value.
+    /// No statistics are changed. See [`EventClassifier::classify`] for a complete example.
+    pub fn event_classifier<'event, Scalar: ObservableScalar>(
+        &'event self,
+        event: &'event Event<Scalar>,
+    ) -> EventClassifier<'event, Scalar> {
+        EventClassifier::new(&self.definition.compiled, event)
     }
 
     /// Finalize one retained independent draw without committing statistics. Apply

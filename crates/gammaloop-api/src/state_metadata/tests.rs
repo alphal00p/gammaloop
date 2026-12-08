@@ -424,6 +424,20 @@ fn metadata_corruption_and_schema_mismatches_are_explicit() {
         StateMetadataReader::open(folder.path()),
         Err(MetadataError::UnsupportedSchema(_))
     ));
+    for previous in [1, 2] {
+        fs::write(
+            &path,
+            serde_json::to_vec(
+                &json!({"schema_version": previous, "processes":"obsolete observable definitions"}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            StateMetadataReader::open(folder.path()),
+            Err(MetadataError::UnsupportedSchema(version)) if version == previous
+        ));
+    }
 }
 
 #[test]

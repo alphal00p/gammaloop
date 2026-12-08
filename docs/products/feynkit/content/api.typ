@@ -70,12 +70,32 @@ so deserialized events and events reused with different definitions require no p
 Quantities and weight multiplication retain the input scalar precision; histogram storage
 and persisted numeric settings remain explicit binary64 boundaries.
 
+For pre-weight decisions, create `runtime.event_classifier(&event)` and call
+`classify(observable_name)` repeatedly. The borrowed context reuses prepared clustering and
+global-selector results. Unknown names are errors; rejected events return `None`, distinct
+from a selected event with no valid entries. Results preserve repeated entries and their
+precision-generic complex weight modifiers, sorted by canonical bin position including flows.
+Classification shares histogram-local selection, coordinate transforms and binning with
+accumulation, but never applies the event weight, local smoothing or legacy pairing.
+GammaLoop's native adapter forwards this context API: convert a diagnostic event once with
+`to_observable_event`, then pass the converted event to its runtime's `event_classifier`.
+
+The forward/backward quantity uses `type = "afb", pdgs = [5], beam_pdg = 11` to select every
+outgoing bottom quark relative to the incoming electron, irrespective of beam ordering or
+earlier light-quark entries. PDGs match with their signs. Defaults select all positive-PDG
+quarks and beam PDG 11; they no longer select the first quark or incoming slot 1. The former
+`a_f_b` spelling is accepted on input, but serialization emits `afb`. The quantity retains
+the exact cosine: for an identity-transformed AFB histogram ending at 1, exact +1 belongs to
+the last in-range bin. Other upper edges and transformed histograms remain half-open.
+
 `misbinning_max_normalized_distance` retains its original behavior: within each group,
 opposite-sign nonzero contributions in adjacent in-range bins are considered in increasing
 normalized-distance order, with stable ties. Each contribution participates at most once;
 both paired weights become their arithmetic mean. Underflow and overflow are excluded.
 The threshold comparison remains inclusive, and the existing disable/eligibility rules and
 mitigation counters are unchanged. This extraction does not correct or reinterpret the policy.
+Separate complete groups, such as antithetic spatial-parity partners, may belong to the same
+statistical draw. They retain draw-level cross-bin covariance without pairing across groups.
 
 === Covariance, smoothing, and rebinning
 
@@ -168,6 +188,25 @@ of raw moment centering. They do not promise bitwise inversion or arbitrarily lo
 churn. Inspect the bound, and rebuild sequentially when it is too large for the application.
 Versioned aggregate checkpoints retain compensation and availability; unsupported versions error.
 The crate cannot verify contribution membership from moments alone.
+
+==== Explicit legacy import
+
+`IndependentEstimateAccumulator::import_legacy_json(reader, &estimators)` imports the old
+GammaLoop JSON bundle schema that has neither correlations nor centered moments. The file
+convenience is `import_legacy_json_file`. Supply an exact-name map of `HistogramEstimator`
+assertions: the old data cannot establish estimator provenance, quantity semantics or units.
+This is an analysis-only migration, not implicit deserialization compatibility.
+For an individual legacy histogram, wrap it as `{"histograms": {"chosen_name": histogram}}`
+and use the same name in the estimator map.
+
+The importer retains normalized bin/flow means, names, titles, phase, transform, canonical
+coordinates and labels. Every variance, covariance and integral error is explicitly unavailable,
+not zero, even if old raw square sums exist. Zero-sample means are also unavailable. Raw counters,
+display flags and definitions are not retained. The existing independent-estimate availability,
+serialization and checked combination APIs apply; the result cannot resume a raw accumulator.
+Malformed geometry, counters and moments, mismatched provenance names, or current-format fields
+are rejected. Current snapshot decoding remains strict: adding default correlation fields cannot
+recover statistics that were never recorded.
 
 ==== Publication and raw updates
 
@@ -276,8 +315,9 @@ The wire payload is Serde-compatible, including binary codecs; full snapshots ar
 worker transport format.
 
 Observable definitions, sample and delta transport, and statistics-only recovery use
-protocol version 2. Version-1 payloads cannot restore the missing centered statistics
-and are rejected; recreate definitions and start fresh receivers/workers. Python's
+protocol version 3. Older payloads are rejected: version 1 lacks centered statistics,
+and version 2 predates explicit AFB beam/particle semantics. Recreate definitions and
+start fresh receivers/workers rather than relabeling old payloads. Python's
 evaluation method coverage is retained, but old binary payloads are not compatible.
 
 Individual histogram accumulators and snapshots also support Serde/Bincode checkpoints,
