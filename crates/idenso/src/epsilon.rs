@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use spenso::network::tags::SPENSO_TAG;
 use spenso::{
     network::{
         library::symbolic::ETS,
@@ -116,6 +119,51 @@ impl EpsilonSimplifier for AtomView<'_> {
 pub(crate) struct EpsilonSimplifierPass;
 
 impl EpsilonSimplifierPass {
+    /// An inverse square has a defined value when its norm is known to be
+    /// nonzero. For an antisymmetric rank-r symbol with r distinct summed
+    /// labels in a self-dual space of dimension D ≥ r, the norm in Idenso's
+    /// determinant convention is D(D−1)⋯(D−r+1).
+    pub(crate) fn inverse_squared_norm(base: AtomView<'_>, exponent: AtomView<'_>) -> Option<Atom> {
+        let epsilon = match i64::try_from(exponent).ok()? {
+            -2 => base,
+            // Typed inversion represents the scalar denominator as bracket(ε²).
+            -1 => {
+                let AtomView::Fun(bracket) = base else {
+                    return None;
+                };
+                if bracket.get_symbol() != SPENSO_TAG.bracket || bracket.get_nargs() != 1 {
+                    return None;
+                }
+                let AtomView::Pow(square) = bracket.iter().next()? else {
+                    return None;
+                };
+                let (epsilon, exponent) = square.get_base_exp();
+                if i64::try_from(exponent).ok()? != 2 {
+                    return None;
+                }
+                epsilon
+            }
+            _ => return None,
+        };
+        let (arguments, representation) = Self::epsilon_args(epsilon)?;
+        let Dimension::Concrete(dimension) = representation.dim else {
+            return None;
+        };
+        if !representation.rep.is_self_dual() || arguments.len() > dimension {
+            return None;
+        }
+        let mut indices = HashSet::new();
+        for argument in &arguments {
+            let slot = Slot::<LibraryRep, AbstractIndex>::try_from(argument.as_view()).ok()?;
+            if !indices.insert(slot.aind) {
+                return None;
+            }
+        }
+        let norm =
+            (0..arguments.len()).fold(Atom::one(), |norm, n| norm * Atom::num(dimension - n));
+        Some(norm.pow(-1))
+    }
+
     /// Apply epsilon identities once. The shared tensor scheduler contracts
     /// emitted metrics at the replacement boundary.
     pub(crate) fn step(expr: AtomView<'_>) -> Atom {
@@ -193,6 +241,9 @@ impl EpsilonSimplifierPass {
             return None;
         };
         let (base, exponent) = pow.get_base_exp();
+        if let Some(value) = Self::inverse_squared_norm(base, exponent) {
+            return Some(value);
+        }
         let exponent = Self::positive_integer(exponent)?;
         if exponent < 2 {
             return None;
@@ -595,6 +646,7 @@ mod test {
     fn epsilon_powers_reach_a_fixed_point() {
         test_initialize();
         let epsilon = eps!(mink!(4, a), mink!(4, b), mink!(4, c), mink!(4, d));
+        assert_eq!(epsilon.pow(-2).simplify_epsilon(), Atom::num(24).pow(-1));
         for exponent in [2, 3, 4, 5] {
             let expression = epsilon.clone().pow(Atom::num(exponent));
             let expected = Atom::num(24_i64.pow((exponent / 2) as u32))

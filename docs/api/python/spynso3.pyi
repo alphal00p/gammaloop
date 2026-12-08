@@ -4319,6 +4319,52 @@ class TensorExpression(Expression):
         2
         """
     @staticmethod
+    def larin_axial_current(minkowski_dimension: builtins.int | Expression | str) -> TensorExpression:
+        r"""
+        Construct a bare Larin axial-current insertion.
+
+        Parameters
+        ----------
+        minkowski_dimension : int, str or Expression
+            Dimension of the Lorentz index in the continued Clifford algebra.
+
+        Returns
+        -------
+        TensorExpression
+            An axial current with spinor row, spinor column, and Lorentz axes.
+            Use ``gamma_scheme="larin"`` to reduce expressions containing the current.
+            Finite axial-current renormalization belongs to the calling calculation.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> TensorExpression.larin_axial_current(S("D")).rank
+        3
+        """
+    @staticmethod
+    def larin_pseudoscalar(minkowski_dimension: builtins.int | Expression | str) -> TensorExpression:
+        r"""
+        Construct a bare Larin gamma-five insertion with two spinor axes.
+
+        Parameters
+        ----------
+        minkowski_dimension : int, str or Expression
+            Dimension of the gamma matrices in the epsilon contraction.
+
+        Returns
+        -------
+        TensorExpression
+            The pseudoscalar insertion, with four components per spinor axis.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> TensorExpression.larin_pseudoscalar(S("D")).rank
+        2
+        """
+    @staticmethod
     def projm(spinor_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the left-chiral Dirac projector (I - gamma^5)/2.
@@ -5069,7 +5115,7 @@ class TensorExpression(Expression):
         >>> gamma.shape[:2]
         (4, 4)
         """
-    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
+    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
         r"""
         Reduce enabled tensor identities and their required index contractions.
 
@@ -5150,6 +5196,43 @@ class TensorExpression(Expression):
             With reduced output, expand three compatible four-dimensional gammas
             in a gamma5/epsilon basis; defaults to False. This can introduce sums
             and epsilon tensors, but does not enable epsilon identities.
+        gamma_scheme : {"four_dimensional", "anticommuting_gamma5_pairs", "bmhv", "ndr", "larin", "kks"}, optional
+            Dimensional scheme of gamma5 and of words mixing Lorentz dimensions;
+            defaults to "four_dimensional", where gamma5 anticommutes only with
+            gamma0 and gammas of dimension 4, so a trace whose two gamma5 are
+            separated on both sides by gammas of another dimension stays
+            unevaluated. "anticommuting_gamma5_pairs" lets gamma5 anticommute with
+            gammas of any Lorentz dimension before a pair in a trace cancels:
+            naive dimensional regularization for traces with an even number of
+            gamma5. "bmhv" selects the Breitenlohner-Maison-'t Hooft-Veltman
+            scheme with full dimension bmhv_dimension (d) and hatted dimension
+            bmhv_hat_dimension (dh = d - 4): Minkowski slots of dimension 4, dh
+            and d are barred, hatted and full. gamma5 anticommutes with barred and
+            commutes with hatted gammas, traces factorise into a four-dimensional
+            and a hatted trace, the Levi-Civita tensor is barred, and every Dirac
+            matrix in a word lives in 4 + dh dimensions (free full indices are
+            split through the embedding tensors spenso::PiBar and spenso::PiHat;
+            pure-full traces are evaluated directly in 4 + dh dimensions).
+            "ndr" uses a fully anticommuting gamma5 in open words and permits
+            pair cancellation in closed words. Ambiguous odd axial traces remain
+            unevaluated. "larin" implements the bare epsilon prescription;
+            use larin_axial_current(d) at the axial vertex. A raw gamma(mu)*gamma5
+            or gamma(mu)*P_L retains its written order, including evanescent
+            terms that differ from the symmetrized axial vertex. Use
+            larin_pseudoscalar(d) for a pseudoscalar insertion. If three or more
+            epsilon tensors require a prescribed pairing, keep epsilon=False
+            until that pairing is specified. "kks" requires
+            the prescribed reading point for an odd axial trace in D dimensions:
+            pass the ordered matrices to kks_trace before closing the line.
+            Requires gamma=True.
+        bmhv_dimension, bmhv_hat_dimension : Expression, optional
+            The single symbols d and dh of gamma_scheme="bmhv"; required with it
+            and rejected without it. Substitutions such as d -> 4 - 2*eps or
+            dh -> -2*eps belong to the caller.
+        bmhv_four_dimensional : sequence of Expression, optional
+            Symbols of rank-one vectors declared four-dimensional under
+            gamma_scheme="bmhv" (for example external momenta of physical legs):
+            their hatted parts vanish before the reduction.
         color_evaluate_traces : bool, optional
             Evaluate supported closed color traces; defaults to True. False retains
             unevaluated traces, but enabled Fierz identities may still join or change
@@ -5200,9 +5283,12 @@ class TensorExpression(Expression):
 
         Dimensions belong to the tensor representations. Set them before reduction,
         for example with with_lorentz_dimension(D). Ordinary Clifford contractions
-        support compatible symbolic Lorentz dimensions. Four-dimensional gamma5,
-        axial-trace and epsilon-basis rules are not a general D-dimensional gamma5
-        prescription; changing D after evaluation cannot recover lost dimension factors.
+        support compatible symbolic Lorentz dimensions. In the default scheme the
+        four-dimensional gamma5, axial-trace and epsilon-basis rules are not a
+        D-dimensional gamma5 prescription; changing D after evaluation cannot recover
+        lost dimension factors. gamma_scheme="bmhv" is the D-dimensional prescription
+        of Breitenlohner, Maison, 't Hooft and Veltman; see bmhv_physical_projection
+        for the four-dimensional limit of its results.
 
         Family-specific None values use the defaults documented above. Even an
         explicitly supplied False option requires its family to be enabled. Reusable
@@ -5302,6 +5388,55 @@ class TensorExpression(Expression):
         >>> assert pending.reduction_status == sp.ReductionStatus.Capped
         >>> assert pending == cycle
         >>> assert pending.simplify_algebra(**structural).to_expression() == 3
+
+        In the BMHV scheme gamma5 commutes with hatted gammas, so
+        tr(gamma5 ghat^mu gamma5 ghat^nu) = +4 ghat^(mu nu).
+
+        >>> d, dh = S("algebra_docs::d"), S("algebra_docs::dh")
+        >>> ghat = sp.TensorExpression.dirac_gamma(dh)
+        >>> g5 = sp.TensorExpression.gamma5(4)
+        >>> word = g5("a", "b") * ghat("b", "c", "mu") * g5("c", "e") * ghat("e", "a", "nu")
+        >>> bmhv = dict(color=False, gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)
+        >>> hat_metric = sp.TensorExpression.g(sp.Representation.mink(dh))
+        >>> assert word.simplify_algebra(**bmhv) == 4 * hat_metric("mu", "nu")
+        """
+    def bmhv_physical_projection(self, dimension: Expression, hat_dimension: Expression) -> TensorExpression:
+        r"""
+        The physical projection of the BMHV scheme: the four-dimensional limit of
+        a reduced expression.
+
+        Every hatted object with an external index and every hatted external
+        vector is set to zero, spenso::PiBar identifies a full index with its
+        barred part, and every remaining full Minkowski representation becomes
+        four-dimensional. The scalars d and dh are kept: dh from closed hatted
+        cycles (the evanescent tag) survives the projection.
+
+        Parameters
+        ----------
+        dimension, hat_dimension : Expression
+            The single symbols d and dh of the BMHV scheme, as passed to
+            simplify_algebra(gamma_scheme="bmhv", ...).
+
+        Returns
+        -------
+        TensorExpression
+            The projected tensor; its full ports become four-dimensional.
+
+        Raises
+        ------
+        ValueError
+            A full or hatted index is still summed: the projection does not commute
+            with contractions, so reduce the expression first. Also raised for
+            dimensions that are not two different single symbols.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community import tensor as sp
+        >>> d, dh = S("projection_docs::d"), S("projection_docs::dh")
+        >>> full = sp.TensorExpression.g(sp.Representation.mink(d))("mu", "nu")
+        >>> bar = sp.TensorExpression.g(sp.Representation.mink(4))("mu", "nu")
+        >>> assert (dh * full).bmhv_physical_projection(d, dh) == dh * bar
         """
     def wrap_indices(self, header: Expression, *, dummies_only: builtins.bool = False) -> TensorExpression:
         r"""
@@ -10987,6 +11122,36 @@ def formatted(expression: Expression, show_dimensions: typing.Optional[builtins.
     >>> expression = S("x") + 1
     >>> from symbolica.community.tensor import formatted
     >>> output = formatted(expression)
+    """
+
+def kks_trace(representation: Representation, *factors: TensorExpression | Expression, reading_point: builtins.int) -> TensorExpression:
+    r"""
+    Evaluate an ordered fermion loop at its prescribed KKS reading point.
+
+    Parameters
+    ----------
+    representation : Representation
+        Four-component bispinor representation of the fermion line.
+    factors : TensorExpression or Expression
+        Individual Dirac matrices in fermion-flow order. Give each Lorentz
+        axis an explicit index. The two spinor axes can be AUTO.
+    reading_point : int
+        Zero-based position of the first matrix to read, or zero for an empty
+        word. Choose an admissible point using the graph and its UV subgraphs.
+        If the prescription requires an average, combine the individual readings.
+
+    Returns
+    -------
+    TensorExpression
+        The bare KKS trace, retaining its free Lorentz axes.
+
+    Examples
+    --------
+    >>> from symbolica.community import tensor as sp
+    >>> spin = sp.Representation.bis(4)
+    >>> g5 = sp.TensorExpression.gamma5(4)
+    >>> sp.kks_trace(spin, g5, g5, reading_point=0).to_expression() == 4
+    True
     """
 
 def load_math_font() -> builtins.str:
