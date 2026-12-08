@@ -171,8 +171,9 @@ phase_quenched_difference = true
 enable_thresholds = false
 ```
 
-The setting acts on amplitude `generate`. The diagnostic `3drep build --representation cff`
-ignores it and reports the ordinary medium CFF; inspect the generated integrand instead.
+The setting acts on amplitude `generate`, in CFF and LTD. The diagnostic `3drep build` ignores
+it in both representations and reports the ordinary medium expression; inspect the generated
+integrand instead.
 
 Generation checks the graph's particle content:
 
@@ -197,10 +198,10 @@ pseudoscalar couplings, such as those of the Z boson and the neutral Goldstone b
 spoil this argument. Generation accepts such graphs, but the result is then not established as
 the phase-quenched minus unquenched difference. QCD graphs are the validated case.
 
-Local 3D and integrated UV counterterms include the difference. It contains no vacuum
-contribution, so `vacuum_subtraction = true` is allowed but redundant. For vacuum graphs, the
-generated amplitude retains the Minkowski convention described above: convert it to $Delta p$
-with the same factor $-i$.
+Local 3D, projected local-4D and integrated UV counterterms include the difference. It contains
+no vacuum contribution, so `vacuum_subtraction = true` is allowed but redundant. For vacuum
+graphs, the generated amplitude retains the Minkowski convention described above: convert it to
+$Delta p$ with the same factor $-i$.
 
 Thermal infrared and threshold subtraction remain unavailable in medium modes. Even at zero temperature,
 this representation can contain spurious non-integrable singularities requiring subtraction.
