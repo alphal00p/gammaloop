@@ -1,13 +1,12 @@
 //! Borrowed publication and definition-reusing recovery formats.
 
-use crate::binning;
-use crate::correlations::{AggregateMoment, CenteredMoment, HistogramCorrelations, Moment};
+use crate::binning::HistogramBinPosition;
+use crate::correlations::{AggregateMoment, HistogramCorrelations, Moment};
 use crate::definition::PROTOCOL_VERSION;
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramEstimator, HistogramSnapshot,
-    HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableAccumulatorBundle,
-    ObservableBinAccumulator, ObservableBundleDefinition, ObservableDefinitionId, ObservableError,
-    ObservableSnapshotBundle, Result,
+    ObservableAccumulatorBundle, ObservableBundleDefinition, ObservableDefinitionId,
+    ObservableError, ObservableSnapshotBundle, Result,
 };
 use serde::ser::{SerializeMap, SerializeSeq, SerializeStruct};
 use serde::{Deserialize, Serialize, Serializer};
@@ -229,7 +228,10 @@ impl Serialize for HistogramSnapshotView<'_> {
         serializer: Output,
     ) -> StdResult<Output::Ok, Output::Error> {
         let histogram = self.0;
-        let continuous = histogram.kind == HistogramSnapshotKind::Continuous;
+        let (x_min, x_max) = histogram
+            .geometry()
+            .expect("validated histogram geometry")
+            .continuous_bounds();
         let mut state = serializer.serialize_struct("HistogramSnapshot", 18)?;
         state.serialize_field(
             "correlations",
@@ -247,8 +249,8 @@ impl Serialize for HistogramSnapshotView<'_> {
             "supports_misbinning_mitigation",
             &histogram.supports_misbinning_mitigation,
         )?;
-        state.serialize_field("x_min", &continuous.then_some(histogram.x_min))?;
-        state.serialize_field("x_max", &continuous.then_some(histogram.x_max))?;
+        state.serialize_field("x_min", &x_min)?;
+        state.serialize_field("x_max", &x_max)?;
         state.serialize_field("sample_count", &histogram.total_sample_count())?;
         state.serialize_field("log_x_axis", &histogram.log_x_axis)?;
         state.serialize_field("log_y_axis", &histogram.log_y_axis)?;
@@ -257,77 +259,14 @@ impl Serialize for HistogramSnapshotView<'_> {
         state.serialize_field("bins", &BinsView(histogram))?;
         state.serialize_field(
             "underflow_bin",
-            &BinView::new(
-                &histogram.underflow_bin,
-                histogram.total_sample_count(),
-                None,
-                continuous.then_some(histogram.x_min),
-                None,
-                None,
-            ),
+            &histogram.snapshot_bin(HistogramBinPosition::Underflow),
         )?;
         state.serialize_field(
             "overflow_bin",
-            &BinView::new(
-                &histogram.overflow_bin,
-                histogram.total_sample_count(),
-                continuous.then_some(histogram.x_max),
-                None,
-                None,
-                None,
-            ),
+            &histogram.snapshot_bin(HistogramBinPosition::Overflow),
         )?;
-        state.serialize_field(
-            "statistics",
-            &HistogramStatisticsSnapshot {
-                in_range_entry_count: histogram.statistics.in_range_entry_count
-                    + histogram.statistics.new_in_range_entry_count,
-                nan_value_count: histogram.statistics.nan_value_count
-                    + histogram.statistics.new_nan_value_count,
-                mitigated_pair_count: histogram.statistics.mitigated_pair_count
-                    + histogram.statistics.new_mitigated_pair_count,
-            },
-        )?;
+        state.serialize_field("statistics", &histogram.statistics.snapshot())?;
         state.end()
-    }
-}
-
-#[derive(Serialize)]
-struct BinView<'state> {
-    centered: CenteredMoment,
-    x_min: Option<f64>,
-    x_max: Option<f64>,
-    bin_id: Option<isize>,
-    label: Option<&'state str>,
-    entry_count: usize,
-    sum_weights: f64,
-    sum_weights_squared: f64,
-    mitigated_fill_count: usize,
-}
-
-impl<'state> BinView<'state> {
-    fn new(
-        bin: &ObservableBinAccumulator,
-        sample_count: usize,
-        x_min: Option<f64>,
-        x_max: Option<f64>,
-        bin_id: Option<isize>,
-        label: Option<&'state str>,
-    ) -> Self {
-        Self {
-            centered: bin
-                .centered
-                .padded(sample_count)
-                .expect("validated histogram bins have at most the population draw count"),
-            x_min,
-            x_max,
-            bin_id,
-            label,
-            entry_count: bin.total_entry_count(),
-            sum_weights: bin.total_sum_weights(),
-            sum_weights_squared: bin.total_sum_weights_squared(),
-            mitigated_fill_count: bin.total_mitigated_fill_count(),
-        }
     }
 }
 
@@ -339,48 +278,8 @@ impl Serialize for BinsView<'_> {
     ) -> StdResult<Output::Ok, Output::Error> {
         let histogram = self.0;
         let mut sequence = serializer.serialize_seq(Some(histogram.bins.len()))?;
-        match histogram.kind {
-            HistogramSnapshotKind::Continuous => {
-                for (index, bin) in histogram.bins.iter().enumerate() {
-                    let min = binning::continuous_bin_edge(
-                        histogram.x_min,
-                        histogram.x_max,
-                        index,
-                        histogram.bins.len(),
-                    );
-                    let max = binning::continuous_bin_edge(
-                        histogram.x_min,
-                        histogram.x_max,
-                        index + 1,
-                        histogram.bins.len(),
-                    );
-                    sequence.serialize_element(&BinView::new(
-                        bin,
-                        histogram.total_sample_count(),
-                        Some(min),
-                        Some(max),
-                        None,
-                        None,
-                    ))?;
-                }
-            }
-            HistogramSnapshotKind::Discrete => {
-                for index in histogram.discrete_display_indices() {
-                    sequence.serialize_element(&BinView::new(
-                        &histogram.bins[index],
-                        histogram.total_sample_count(),
-                        None,
-                        None,
-                        Some(
-                            histogram
-                                .discrete_min_bin_id
-                                .expect("valid discrete minimum")
-                                + index as isize,
-                        ),
-                        histogram.bin_labels.get(index).and_then(Option::as_deref),
-                    ))?;
-                }
-            }
+        for bin in histogram.snapshot_bins() {
+            sequence.serialize_element(&bin)?;
         }
         sequence.end()
     }

@@ -1,11 +1,11 @@
 //! Sparse raw statistical state, snapshot transport, and reconstruction.
 
 use crate::binning;
-use crate::binning::HistogramBinPosition;
+use crate::binning::{HistogramBinGeometry, HistogramBinPosition, HistogramGeometry};
 use crate::correlations::{CenteredMoment, HistogramCorrelations};
 use crate::{
-    CovarianceMode, DiscreteBinOrdering, ObservableAccumulationError, ObservableBundleDefinition,
-    ObservableError, ObservablePhase, ObservableValueTransform, Result,
+    CovarianceMode, DiscreteBinOrdering, ObservableBundleDefinition, ObservableError,
+    ObservablePhase, ObservableValueTransform, Result,
 };
 use bincode_trait_derive::{Decode, Encode};
 use schemars::JsonSchema;
@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
-use std::result::Result as StdResult;
 
 /// One bin's committed and pending raw sums, with centered sampling moments.
 /// See [`HistogramAccumulatorState::snapshot`] for publication.
@@ -102,21 +101,30 @@ impl ObservableBinAccumulator {
 pub struct ObservableHistogramStatistics {
     pub in_range_entry_count: usize,
     pub nan_value_count: usize,
-    pub mitigated_pair_count: usize,
+    pub mitigated_cluster_count: usize,
     pub(crate) new_in_range_entry_count: usize,
     pub(crate) new_nan_value_count: usize,
-    pub(crate) new_mitigated_pair_count: usize,
+    pub(crate) new_mitigated_cluster_count: usize,
 }
 
 impl ObservableHistogramStatistics {
+    pub(crate) fn snapshot(&self) -> HistogramStatisticsSnapshot {
+        HistogramStatisticsSnapshot {
+            in_range_entry_count: self.in_range_entry_count + self.new_in_range_entry_count,
+            nan_value_count: self.nan_value_count + self.new_nan_value_count,
+            mitigated_cluster_count: self.mitigated_cluster_count
+                + self.new_mitigated_cluster_count,
+        }
+    }
+
     pub(crate) fn update_iter(&mut self) {
         self.in_range_entry_count += self.new_in_range_entry_count;
         self.nan_value_count += self.new_nan_value_count;
-        self.mitigated_pair_count += self.new_mitigated_pair_count;
+        self.mitigated_cluster_count += self.new_mitigated_cluster_count;
 
         self.new_in_range_entry_count = 0;
         self.new_nan_value_count = 0;
-        self.new_mitigated_pair_count = 0;
+        self.new_mitigated_cluster_count = 0;
     }
 }
 
@@ -135,6 +143,57 @@ pub struct HistogramBinSnapshot {
     pub mitigated_fill_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub(crate) struct HistogramBinSnapshotView<'state> {
+    centered: CenteredMoment,
+    x_min: Option<f64>,
+    x_max: Option<f64>,
+    bin_id: Option<isize>,
+    label: Option<&'state str>,
+    entry_count: usize,
+    sum_weights: f64,
+    sum_weights_squared: f64,
+    mitigated_fill_count: usize,
+}
+
+impl<'state> HistogramBinSnapshotView<'state> {
+    fn new(
+        bin: &ObservableBinAccumulator,
+        sample_count: usize,
+        geometry: HistogramBinGeometry,
+        label: Option<&'state str>,
+    ) -> Self {
+        Self {
+            centered: bin
+                .centered
+                .padded(sample_count)
+                .expect("validated histogram bins have at most the population draw count"),
+            x_min: geometry.x_min,
+            x_max: geometry.x_max,
+            bin_id: geometry.bin_id,
+            label,
+            entry_count: bin.total_entry_count(),
+            sum_weights: bin.total_sum_weights(),
+            sum_weights_squared: bin.total_sum_weights_squared(),
+            mitigated_fill_count: bin.total_mitigated_fill_count(),
+        }
+    }
+
+    fn into_owned(self) -> HistogramBinSnapshot {
+        HistogramBinSnapshot {
+            centered: self.centered,
+            x_min: self.x_min,
+            x_max: self.x_max,
+            bin_id: self.bin_id,
+            label: self.label.map(str::to_owned),
+            entry_count: self.entry_count,
+            sum_weights: self.sum_weights,
+            sum_weights_squared: self.sum_weights_squared,
+            mitigated_fill_count: self.mitigated_fill_count,
+        }
+    }
+}
+
 impl HistogramBinSnapshot {
     /// Mean contribution per independent draw; see [`HistogramSnapshot::integral`].
     pub fn average(&self, sample_count: usize) -> f64 {
@@ -143,16 +202,6 @@ impl HistogramBinSnapshot {
         } else {
             self.sum_weights / sample_count as f64
         }
-    }
-
-    /// Standard error of the mean, or NaN when uncertainty is unavailable.
-    /// Use [`HistogramSnapshot::variance`] for typed failures.
-    pub fn error(&self, sample_count: usize) -> f64 {
-        self.centered
-            .validate_raw(self.sum_weights, self.sum_weights_squared, sample_count)
-            .and_then(|()| self.centered.variance(sample_count))
-            .map(f64::sqrt)
-            .unwrap_or(f64::NAN)
     }
 
     pub(crate) fn merge_in_place(
@@ -189,8 +238,8 @@ impl HistogramBinSnapshot {
 pub struct HistogramStatisticsSnapshot {
     pub in_range_entry_count: usize,
     pub nan_value_count: usize,
-    /// Pairs formed by the legacy estimator. Cluster participation is recorded per bin.
-    pub mitigated_pair_count: usize,
+    /// Non-singleton clusters whose weights were averaged, counted once per complete group component.
+    pub mitigated_cluster_count: usize,
 }
 
 #[derive(
@@ -290,7 +339,7 @@ impl HistogramSnapshot {
     /// Rejects malformed layouts, invalid counters and inconsistent moments.
     pub fn validate(&self) -> Result<()> {
         binning::validate_bin_count(self.bins.len())?;
-        match self.kind {
+        let geometry = match self.kind {
             HistogramSnapshotKind::Continuous => {
                 let minimum = self.x_min.ok_or_else(|| {
                     ObservableError::InvalidDefinition(
@@ -302,19 +351,15 @@ impl HistogramSnapshot {
                         "continuous histogram is missing its upper bound".into(),
                     )
                 })?;
-                if !minimum.is_finite()
-                    || !maximum.is_finite()
-                    || minimum >= maximum
-                    || !(maximum - minimum).is_finite()
-                    || self.discrete_min_bin_id.is_some()
-                    || self.discrete_ordering.is_some()
-                {
+                let geometry =
+                    HistogramGeometry::new(self.kind, minimum, maximum, self.bins.len(), None)?;
+                if self.discrete_min_bin_id.is_some() || self.discrete_ordering.is_some() {
                     return Err(ObservableError::InvalidDefinition(
                         "invalid continuous histogram geometry".into(),
                     ));
                 }
                 let mut previous = minimum;
-                for bin in &self.bins {
+                for (index, bin) in self.bins.iter().enumerate() {
                     let end = bin.x_max.ok_or_else(|| {
                         ObservableError::InvalidDefinition(
                             "continuous bin is missing its upper bound".into(),
@@ -324,6 +369,10 @@ impl HistogramSnapshot {
                         || !end.is_finite()
                         || end < previous
                         || bin.bin_id.is_some()
+                        || (!self.correlations.rebinned
+                            && !geometry
+                                .bin(HistogramBinPosition::InRange(index))
+                                .matches(bin))
                     {
                         return Err(ObservableError::InvalidDefinition(
                             "invalid continuous bin geometry".into(),
@@ -336,6 +385,7 @@ impl HistogramSnapshot {
                         "continuous bins do not cover the configured range".into(),
                     ));
                 }
+                geometry
             }
             HistogramSnapshotKind::Discrete => {
                 let minimum = self.discrete_min_bin_id.ok_or_else(|| {
@@ -343,7 +393,8 @@ impl HistogramSnapshot {
                         "discrete histogram is missing its minimum identifier".into(),
                     )
                 })?;
-                let maximum = binning::discrete_max_bin_id(minimum, self.bins.len())?;
+                let geometry =
+                    HistogramGeometry::new(self.kind, 0.0, 0.0, self.bins.len(), Some(minimum))?;
                 let mut identifiers = BTreeSet::new();
                 for bin in &self.bins {
                     let identifier = bin.bin_id.ok_or_else(|| {
@@ -351,8 +402,7 @@ impl HistogramSnapshot {
                             "discrete bin is missing its identifier".into(),
                         )
                     })?;
-                    if identifier < minimum
-                        || identifier > maximum
+                    if geometry.canonical_index(identifier).is_none()
                         || !identifiers.insert(identifier)
                         || bin.x_min.is_some()
                         || bin.x_max.is_some()
@@ -368,9 +418,21 @@ impl HistogramSnapshot {
                         "invalid discrete histogram geometry".into(),
                     ));
                 }
+                geometry
             }
-        }
+        };
         if !self.correlations.rebinned {
+            if !geometry
+                .bin(HistogramBinPosition::Underflow)
+                .matches(&self.underflow_bin)
+                || !geometry
+                    .bin(HistogramBinPosition::Overflow)
+                    .matches(&self.overflow_bin)
+            {
+                return Err(ObservableError::InvalidDefinition(
+                    "invalid histogram flow geometry".into(),
+                ));
+            }
             self.correlations
                 .validate_original_layout(self.bins.len())?;
         } else if self.correlations.rows.len() != self.bins.len() + 2
@@ -432,7 +494,7 @@ impl HistogramSnapshot {
             self.type_description,
         )?;
 
-        for bin in &self.bins {
+        for (index, bin) in self.bins.iter().enumerate() {
             let (x_min, x_max) = match self.kind {
                 HistogramSnapshotKind::Continuous => (
                     bin.x_min.unwrap_or(self.x_min.unwrap_or_default()),
@@ -447,13 +509,18 @@ impl HistogramSnapshot {
                     (bin_id as f64, bin_id as f64 + 1.0)
                 }
             };
+            let error = match self.variance(index) {
+                Ok(variance) => variance.sqrt(),
+                Err(ObservableError::InsufficientSamples { .. }) => f64::NAN,
+                Err(error) => return Err(error),
+            };
             writeln!(
                 writer,
                 "  {:.8e}   {:.8e}   {:.8e}   {:.8e}",
                 x_min,
                 x_max,
                 bin.average(self.sample_count),
-                bin.error(self.sample_count),
+                error,
             )?;
         }
 
@@ -518,13 +585,11 @@ impl HistogramSnapshot {
     /// Rejects incompatible layouts, invalid moments and overflow before mutation.
     pub fn merge_in_place(&mut self, other: &HistogramSnapshot) -> Result<()> {
         self.validate_raw_merge(other)?;
-        if !self.has_compatible_layout(other) {
-            return Err(ObservableError::IncompatibleState(format!(
-                "Cannot merge incompatible histogram snapshots '{}'",
-                self.title
-            )));
-        }
+        self.merge_prevalidated(other);
+        Ok(())
+    }
 
+    fn merge_prevalidated(&mut self, other: &HistogramSnapshot) {
         let left_samples = self.sample_count;
         let right_samples = other.sample_count;
         self.sample_count += right_samples;
@@ -542,19 +607,12 @@ impl HistogramSnapshot {
                 .filter_map(|bin| bin.bin_id.map(|bin_id| (bin_id, bin)))
                 .collect::<BTreeMap<_, _>>();
             for bin in &mut self.bins {
-                let bin_id = bin.bin_id.ok_or_else(|| {
-                    ObservableError::IncompatibleState(format!(
-                        "Discrete histogram snapshot '{}' contains a bin without bin_id",
-                        self.title
-                    ))
-                })?;
-                let other_bin = other_by_id.get(&bin_id).ok_or_else(|| {
-                    ObservableError::IncompatibleState(format!(
-                        "Cannot merge discrete histogram snapshot '{}' because bin_id {} is missing",
-                        self.title,
-                        bin_id
-                    ))
-                })?;
+                let bin_id = bin
+                    .bin_id
+                    .expect("preflight validates discrete bin identifiers");
+                let other_bin = other_by_id
+                    .get(&bin_id)
+                    .expect("preflight validates matching discrete bin identities");
                 bin.merge_in_place(other_bin, left_samples, right_samples);
             }
         }
@@ -564,8 +622,7 @@ impl HistogramSnapshot {
             .merge_in_place(&other.overflow_bin, left_samples, right_samples);
         self.statistics.in_range_entry_count += other.statistics.in_range_entry_count;
         self.statistics.nan_value_count += other.statistics.nan_value_count;
-        self.statistics.mitigated_pair_count += other.statistics.mitigated_pair_count;
-        Ok(())
+        self.statistics.mitigated_cluster_count += other.statistics.mitigated_cluster_count;
     }
 
     /// Multiply weights by `factor` and second moments by its square.
@@ -924,14 +981,10 @@ impl HistogramAccumulatorState {
     }
 
     fn validate_layout(&self) -> Result<()> {
-        binning::validate_bin_count(self.bins.len())?;
+        let geometry = self.geometry()?;
         match self.kind {
             HistogramSnapshotKind::Continuous => {
-                if !self.x_min.is_finite()
-                    || !self.x_max.is_finite()
-                    || self.x_max <= self.x_min
-                    || !(self.x_max - self.x_min).is_finite()
-                    || self.discrete_min_bin_id.is_some()
+                if self.discrete_min_bin_id.is_some()
                     || self.discrete_ordering.is_some()
                     || (!self.bin_labels.is_empty() && self.bin_labels.len() != self.bins.len())
                 {
@@ -941,16 +994,9 @@ impl HistogramAccumulatorState {
                 }
             }
             HistogramSnapshotKind::Discrete => {
-                let minimum = self.discrete_min_bin_id.ok_or_else(|| {
-                    ObservableError::InvalidDefinition(
-                        "discrete histogram has no minimum identifier".into(),
-                    )
-                })?;
-                let maximum = binning::discrete_max_bin_id(minimum, self.bins.len())?;
                 if self.discrete_ordering.is_none()
                     || self.bin_labels.len() != self.bins.len()
-                    || self.x_min != minimum as f64
-                    || self.x_max != maximum as f64 + 1.0
+                    || (self.x_min, self.x_max) != geometry.numeric_bounds()
                 {
                     return Err(ObservableError::InvalidDefinition(
                         "invalid discrete histogram layout".into(),
@@ -959,6 +1005,61 @@ impl HistogramAccumulatorState {
             }
         }
         self.correlations.validate_original_layout(self.bins.len())
+    }
+
+    pub(crate) fn geometry(&self) -> Result<HistogramGeometry> {
+        HistogramGeometry::new(
+            self.kind,
+            self.x_min,
+            self.x_max,
+            self.bins.len(),
+            self.discrete_min_bin_id,
+        )
+    }
+
+    pub(crate) fn snapshot_bins(
+        &self,
+    ) -> impl ExactSizeIterator<Item = HistogramBinSnapshotView<'_>> {
+        let geometry = self.geometry().expect("validated histogram geometry");
+        let sample_count = self.total_sample_count();
+        let display_indices =
+            (self.kind == HistogramSnapshotKind::Discrete).then(|| self.discrete_display_indices());
+        (0..self.bins.len()).map(move |display_index| {
+            let index = display_indices
+                .as_ref()
+                .map_or(display_index, |indices| indices[display_index]);
+            self.project_bin(geometry, sample_count, HistogramBinPosition::InRange(index))
+        })
+    }
+
+    pub(crate) fn snapshot_bin(
+        &self,
+        position: HistogramBinPosition,
+    ) -> HistogramBinSnapshotView<'_> {
+        let geometry = self.geometry().expect("validated histogram geometry");
+        self.project_bin(geometry, self.total_sample_count(), position)
+    }
+
+    #[inline]
+    fn project_bin(
+        &self,
+        geometry: HistogramGeometry,
+        sample_count: usize,
+        position: HistogramBinPosition,
+    ) -> HistogramBinSnapshotView<'_> {
+        let (bin, label) = match position {
+            HistogramBinPosition::Underflow => (&self.underflow_bin, None),
+            HistogramBinPosition::Overflow => (&self.overflow_bin, None),
+            HistogramBinPosition::InRange(index) => (
+                &self.bins[index],
+                if self.kind == HistogramSnapshotKind::Discrete {
+                    self.bin_labels.get(index).and_then(Option::as_deref)
+                } else {
+                    None
+                },
+            ),
+        };
+        HistogramBinSnapshotView::new(bin, sample_count, geometry.bin(position), label)
     }
 
     /// Inspect the positive-weight median, including pending draws, without
@@ -1105,16 +1206,13 @@ impl HistogramAccumulatorState {
             log_y_axis,
             n_bins,
         } = config;
-        if !x_min.is_finite()
-            || !x_max.is_finite()
-            || x_max <= x_min
-            || !(x_max - x_min).is_finite()
-        {
-            return Err(ObservableError::InvalidDefinition(
-                "continuous histogram bounds must be finite and increasing".into(),
-            ));
-        }
-        binning::validate_bin_count(n_bins)?;
+        HistogramGeometry::new(
+            HistogramSnapshotKind::Continuous,
+            x_min,
+            x_max,
+            n_bins,
+            None,
+        )?;
         let mut bins = Vec::new();
         bins.try_reserve_exact(n_bins).map_err(|error| {
             ObservableError::InvalidDefinition(format!("cannot allocate histogram bins: {error}"))
@@ -1201,54 +1299,6 @@ impl HistogramAccumulatorState {
         })
     }
 
-    pub(crate) fn cleared_clone(&self) -> Self {
-        let mut cleared = match self.kind {
-            HistogramSnapshotKind::Continuous => Self::new_continuous(
-                ContinuousHistogramConfig {
-                    title: self.title.clone(),
-                    type_description: self.type_description.clone(),
-                    phase: self.phase,
-                    value_transform: self.value_transform,
-                    x_min: self.x_min,
-                    x_max: self.x_max,
-                    log_x_axis: self.log_x_axis,
-                    log_y_axis: self.log_y_axis,
-                    n_bins: self.bins.len(),
-                },
-                self.supports_misbinning_mitigation,
-            )
-            .expect("cleared clone preserves validated continuous histogram configuration"),
-            HistogramSnapshotKind::Discrete => Self::new_discrete(
-                self.title.clone(),
-                self.type_description.clone(),
-                self.phase,
-                self.value_transform,
-                self.discrete_min_bin_id
-                    .expect("discrete histogram missing min bin id"),
-                binning::discrete_max_bin_id(
-                    self.discrete_min_bin_id
-                        .expect("validated discrete histogram has a minimum identifier"),
-                    self.bins.len(),
-                )
-                .expect("validated discrete histogram has representable identifiers"),
-                self.discrete_ordering
-                    .expect("discrete histogram missing ordering"),
-                self.log_y_axis,
-                self.bin_labels.clone(),
-            )
-            .expect("cleared_clone should preserve a valid discrete histogram range"),
-        };
-        cleared.correlations = self.correlations.clone();
-        cleared.correlations.clear();
-        cleared
-    }
-
-    pub(crate) fn discrete_bin_id(&self, index: usize) -> isize {
-        self.discrete_min_bin_id
-            .expect("discrete histogram missing min bin id")
-            + index as isize
-    }
-
     pub(crate) fn discrete_display_indices(&self) -> Vec<usize> {
         let mut indices: Vec<_> = (0..self.bins.len()).collect();
         let ordering = self
@@ -1271,7 +1321,7 @@ impl HistogramAccumulatorState {
                     .unwrap_or(Ordering::Equal),
             };
             if base == Ordering::Equal {
-                self.discrete_bin_id(*lhs).cmp(&self.discrete_bin_id(*rhs))
+                lhs.cmp(rhs)
             } else {
                 base
             }
@@ -1295,60 +1345,14 @@ impl HistogramAccumulatorState {
     /// ```
     pub fn snapshot(&self) -> HistogramSnapshot {
         let sample_count = self.total_sample_count();
-        let bins = match self.kind {
-            HistogramSnapshotKind::Continuous => self
-                .bins
-                .iter()
-                .enumerate()
-                .map(|(index, bin)| {
-                    let x_min = binning::continuous_bin_edge(
-                        self.x_min,
-                        self.x_max,
-                        index,
-                        self.bins.len(),
-                    );
-                    let x_max = binning::continuous_bin_edge(
-                        self.x_min,
-                        self.x_max,
-                        index + 1,
-                        self.bins.len(),
-                    );
-                    HistogramBinSnapshot {
-                        centered: bin.centered.padded(sample_count).expect(
-                            "validated histogram bins have at most the population draw count",
-                        ),
-                        x_min: Some(x_min),
-                        x_max: Some(x_max),
-                        bin_id: None,
-                        label: None,
-                        entry_count: bin.total_entry_count(),
-                        sum_weights: bin.total_sum_weights(),
-                        sum_weights_squared: bin.total_sum_weights_squared(),
-                        mitigated_fill_count: bin.total_mitigated_fill_count(),
-                    }
-                })
-                .collect(),
-            HistogramSnapshotKind::Discrete => self
-                .discrete_display_indices()
-                .into_iter()
-                .map(|index| {
-                    let bin = &self.bins[index];
-                    HistogramBinSnapshot {
-                        centered: bin.centered.padded(sample_count).expect(
-                            "validated histogram bins have at most the population draw count",
-                        ),
-                        x_min: None,
-                        x_max: None,
-                        bin_id: Some(self.discrete_bin_id(index)),
-                        label: self.bin_labels.get(index).cloned().flatten(),
-                        entry_count: bin.total_entry_count(),
-                        sum_weights: bin.total_sum_weights(),
-                        sum_weights_squared: bin.total_sum_weights_squared(),
-                        mitigated_fill_count: bin.total_mitigated_fill_count(),
-                    }
-                })
-                .collect(),
-        };
+        let bins = self
+            .snapshot_bins()
+            .map(HistogramBinSnapshotView::into_owned)
+            .collect();
+        let (x_min, x_max) = self
+            .geometry()
+            .expect("validated histogram geometry")
+            .continuous_bounds();
 
         HistogramSnapshot {
             correlations: self.correlations.snapshot(sample_count),
@@ -1358,68 +1362,66 @@ impl HistogramAccumulatorState {
             phase: self.phase,
             value_transform: self.value_transform,
             supports_misbinning_mitigation: self.supports_misbinning_mitigation,
-            x_min: (self.kind == HistogramSnapshotKind::Continuous).then_some(self.x_min),
-            x_max: (self.kind == HistogramSnapshotKind::Continuous).then_some(self.x_max),
-            sample_count: self.sample_count + self.new_sample_count,
+            x_min,
+            x_max,
+            sample_count,
             log_x_axis: self.log_x_axis,
             log_y_axis: self.log_y_axis,
             discrete_min_bin_id: self.discrete_min_bin_id,
             discrete_ordering: self.discrete_ordering,
             bins,
-            underflow_bin: HistogramBinSnapshot {
-                centered: self
-                    .underflow_bin
-                    .centered
-                    .padded(sample_count)
-                    .expect("validated flow bins have at most the population draw count"),
-                x_min: None,
-                x_max: (self.kind == HistogramSnapshotKind::Continuous).then_some(self.x_min),
-                bin_id: None,
-                label: None,
-                entry_count: self.underflow_bin.total_entry_count(),
-                sum_weights: self.underflow_bin.total_sum_weights(),
-                sum_weights_squared: self.underflow_bin.total_sum_weights_squared(),
-                mitigated_fill_count: self.underflow_bin.total_mitigated_fill_count(),
-            },
-            overflow_bin: HistogramBinSnapshot {
-                centered: self
-                    .overflow_bin
-                    .centered
-                    .padded(sample_count)
-                    .expect("validated flow bins have at most the population draw count"),
-                x_min: (self.kind == HistogramSnapshotKind::Continuous).then_some(self.x_max),
-                x_max: None,
-                bin_id: None,
-                label: None,
-                entry_count: self.overflow_bin.total_entry_count(),
-                sum_weights: self.overflow_bin.total_sum_weights(),
-                sum_weights_squared: self.overflow_bin.total_sum_weights_squared(),
-                mitigated_fill_count: self.overflow_bin.total_mitigated_fill_count(),
-            },
-            statistics: HistogramStatisticsSnapshot {
-                in_range_entry_count: self.statistics.in_range_entry_count
-                    + self.statistics.new_in_range_entry_count,
-                nan_value_count: self.statistics.nan_value_count
-                    + self.statistics.new_nan_value_count,
-                mitigated_pair_count: self.statistics.mitigated_pair_count
-                    + self.statistics.new_mitigated_pair_count,
-            },
+            underflow_bin: self
+                .snapshot_bin(HistogramBinPosition::Underflow)
+                .into_owned(),
+            overflow_bin: self
+                .snapshot_bin(HistogramBinPosition::Overflow)
+                .into_owned(),
+            statistics: self.statistics.snapshot(),
         }
     }
 
-    /// Pool independent draws and clear the source on success; see [`Self::merged_with`].
+    /// Pool all committed and pending independent draws without changing the source.
+    /// This is raw population pooling, not addition of independently normalized
+    /// estimates. See [`Self::drain_from`] for explicit source consumption.
     ///
     /// # Errors
-    /// Rejects incompatible layouts and invalid moments without changing either receiver.
-    pub fn merge_in_place(
-        &mut self,
-        other: &mut HistogramAccumulatorState,
-    ) -> StdResult<(), ObservableAccumulationError> {
-        self.ensure_compatible(other)?;
-        let mut merged = self.snapshot();
-        merged.merge_in_place(&other.snapshot())?;
-        *self = merged.into_accumulator_state()?;
-        *other = other.cleared_clone();
+    /// Rejects incompatible layouts, count overflow and invalid moments without
+    /// changing either population.
+    pub fn merge_in_place(&mut self, other: &HistogramAccumulatorState) -> Result<()> {
+        self.validate_accumulator_merge(other)?;
+        self.merge_accumulator_prevalidated(other);
+        Ok(())
+    }
+
+    /// Transfer all committed and pending draws, clearing the source only after
+    /// successful preflight. Both layouts and their storage allocations are retained.
+    ///
+    /// ```
+    /// use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState};
+    /// let mut source = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?;
+    /// source.fill_continuous_sample(&[(0.5, 2.0)])?;
+    /// let mut target = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?;
+    /// target.drain_from(&mut source)?;
+    /// assert_eq!(target.total_sample_count(), 1);
+    /// assert_eq!(source.total_sample_count(), 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Reports the same failures as [`Self::merge_in_place`], preserving both inputs.
+    pub fn drain_from(&mut self, source: &mut HistogramAccumulatorState) -> Result<()> {
+        self.merge_in_place(source)?;
+        source.sample_count = 0;
+        source.new_sample_count = 0;
+        source.correlations.clear();
+        for bin in source
+            .bins
+            .iter_mut()
+            .chain([&mut source.underflow_bin, &mut source.overflow_bin])
+        {
+            *bin = ObservableBinAccumulator::default();
+        }
+        source.statistics = ObservableHistogramStatistics::default();
         Ok(())
     }
 
@@ -1428,13 +1430,9 @@ impl HistogramAccumulatorState {
     ///
     /// # Errors
     /// Propagates layout, counter and moment failures from [`Self::merge_in_place`].
-    pub fn merged_with(
-        &self,
-        other: &HistogramAccumulatorState,
-    ) -> StdResult<Self, ObservableAccumulationError> {
+    pub fn merged_with(&self, other: &HistogramAccumulatorState) -> Result<Self> {
         let mut merged = self.clone();
-        let mut other_clone = other.clone();
-        merged.merge_in_place(&mut other_clone)?;
+        merged.merge_in_place(other)?;
         Ok(merged)
     }
 
@@ -1509,10 +1507,10 @@ impl HistogramAccumulatorState {
             statistics: ObservableHistogramStatistics {
                 in_range_entry_count: snapshot.statistics.in_range_entry_count,
                 nan_value_count: snapshot.statistics.nan_value_count,
-                mitigated_pair_count: snapshot.statistics.mitigated_pair_count,
+                mitigated_cluster_count: snapshot.statistics.mitigated_cluster_count,
                 new_in_range_entry_count: 0,
                 new_nan_value_count: 0,
-                new_mitigated_pair_count: 0,
+                new_mitigated_cluster_count: 0,
             },
         }
     }
@@ -1798,14 +1796,12 @@ impl ObservableSnapshotBundle {
             }
             histogram.validate_raw_merge(&other.histograms[name])?;
         }
-        for (name, other_histogram) in other.histograms.iter() {
-            let histogram = self.histograms.get_mut(name).ok_or_else(|| {
-                ObservableError::IncompatibleState(format!(
-                    "Cannot merge unknown histogram snapshot '{}'",
-                    name
-                ))
-            })?;
-            histogram.merge_in_place(other_histogram)?;
+        for (name, other_histogram) in &other.histograms {
+            let histogram = self
+                .histograms
+                .get_mut(name)
+                .expect("preflight validates all histogram names");
+            histogram.merge_prevalidated(other_histogram);
         }
         Ok(())
     }
@@ -1814,6 +1810,8 @@ impl ObservableSnapshotBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bincode::config;
+    use bincode::serde as bincode_serde;
     use serde_json::Value;
     use std::env;
     use std::fs;
@@ -1821,6 +1819,97 @@ mod tests {
 
     fn continuous() -> HistogramAccumulatorState {
         HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default()).unwrap()
+    }
+
+    #[test]
+    fn owned_and_borrowed_uniform_geometry_include_flows_and_pending_draws() {
+        for bins in [1, 3] {
+            let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+                x_min: -1.0,
+                x_max: 1.0,
+                n_bins: bins,
+                ..ContinuousHistogramConfig::default()
+            })
+            .unwrap();
+            histogram
+                .configure_statistics(CovarianceMode::Full)
+                .unwrap();
+            for stage in 0..3 {
+                if stage > 0 {
+                    histogram
+                        .fill_continuous_sample(&[(-2.0, 2.0), (0.0, -1.0), (1.0, 3.0)])
+                        .unwrap();
+                }
+                let before = bincode_serde::encode_to_vec(&histogram, config::standard()).unwrap();
+                let snapshot = histogram.snapshot();
+                assert_eq!(snapshot.sample_count, stage);
+                assert_eq!(snapshot.underflow_bin.x_min, None);
+                assert_eq!(snapshot.underflow_bin.x_max, Some(-1.0));
+                assert_eq!(snapshot.overflow_bin.x_min, Some(1.0));
+                assert_eq!(snapshot.overflow_bin.x_max, None);
+                assert_eq!(snapshot.bins.first().unwrap().x_min, Some(-1.0));
+                assert_eq!(snapshot.bins.last().unwrap().x_max, Some(1.0));
+                snapshot.validate().unwrap();
+                assert_eq!(
+                    serde_json::to_vec_pretty(&snapshot).unwrap(),
+                    serde_json::to_vec_pretty(&histogram.snapshot_view()).unwrap()
+                );
+                assert_eq!(
+                    bincode_serde::encode_to_vec(&snapshot, config::standard()).unwrap(),
+                    bincode_serde::encode_to_vec(histogram.snapshot_view(), config::standard())
+                        .unwrap()
+                );
+                assert_eq!(
+                    before,
+                    bincode_serde::encode_to_vec(&histogram, config::standard()).unwrap()
+                );
+                if stage == 1 {
+                    histogram.update_results();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn raw_restore_rejects_relabelled_bins_and_flows_but_analysis_keeps_nonuniform_rebins() {
+        let histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+            x_max: 2.0,
+            n_bins: 2,
+            ..ContinuousHistogramConfig::default()
+        })
+        .unwrap();
+        let original = histogram.snapshot();
+        let mut changed = original.clone();
+        changed.bins[0].x_max = Some(0.5);
+        changed.bins[1].x_min = Some(0.5);
+        assert!(changed.validate().is_err());
+        assert!(changed.into_accumulator_state().is_err());
+        for underflow in [false, true] {
+            let mut changed = original.clone();
+            if underflow {
+                changed.underflow_bin.x_max = None;
+            } else {
+                changed.overflow_bin.x_min = Some(1.0);
+            }
+            assert!(changed.validate().is_err());
+            assert!(changed.into_accumulator_state().is_err());
+        }
+        let mut source = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+            x_max: 4.0,
+            n_bins: 4,
+            ..ContinuousHistogramConfig::default()
+        })
+        .unwrap();
+        source.configure_statistics(CovarianceMode::Full).unwrap();
+        let derived = source.snapshot().rebin_at(&[0, 1, 4]).unwrap();
+        assert_eq!(derived.bins[0].x_max, Some(1.0));
+        assert_eq!(derived.bins[1].x_min, Some(1.0));
+        assert_eq!(derived.bins[1].x_max, Some(4.0));
+        derived.validate().unwrap();
+        assert!(matches!(
+            derived.into_accumulator_state(),
+            Err(ObservableError::DerivedObservable)
+        ));
     }
 
     fn discrete() -> HistogramAccumulatorState {
@@ -1872,7 +1961,7 @@ mod tests {
         receiver.fill_discrete_sample(&[(0, 1.0)]).unwrap();
         for _ in 0..2 {
             source.fill_discrete_sample(&[(1, 2.0)]).unwrap();
-            receiver.merge_in_place(&mut source).unwrap();
+            receiver.drain_from(&mut source).unwrap();
             assert_eq!(source.total_sample_count(), 0);
         }
         assert_eq!(receiver.total_sample_count(), 3);

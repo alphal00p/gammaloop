@@ -73,11 +73,7 @@ impl HistogramAccumulatorState {
             });
         }
         let (min, max, bins) = (self.x_min, self.x_max, self.bins.len());
-        if matches!(
-            self.correlations.estimator,
-            HistogramEstimator::LegacyMisbinning { .. }
-                | HistogramEstimator::ClusterMisbinning { .. }
-        ) {
+        if self.correlations.estimator != HistogramEstimator::Unmodified {
             return Err(ObservableError::IncompatibleState(
                 "misbinning mitigation must be resumed through event-group processing".into(),
             )
@@ -212,16 +208,16 @@ mod tests {
         state.fill_continuous_sample(&[]).unwrap();
         let snapshot = state.snapshot();
         assert_eq!(snapshot.sample_count, 2);
-        for bin in [
-            &snapshot.bins[0],
-            &snapshot.underflow_bin,
-            &snapshot.overflow_bin,
+        for (index, bin) in [
+            (0, &snapshot.bins[0]),
+            (snapshot.bins.len(), &snapshot.underflow_bin),
+            (snapshot.bins.len() + 1, &snapshot.overflow_bin),
         ] {
             assert_eq!(bin.entry_count, 2);
             assert_eq!(bin.sum_weights, 1.0);
             assert_eq!(bin.sum_weights_squared, 1.0);
             assert_eq!(bin.average(2), 0.5);
-            assert_eq!(bin.error(2), 0.5);
+            assert_eq!(snapshot.variance(index).unwrap().sqrt(), 0.5);
         }
         let mut discrete = HistogramAccumulatorState::new_discrete(
             "discrete".into(),
@@ -285,7 +281,7 @@ mod tests {
         right.fill_continuous_sample(&[(0.25, 4.0)]).unwrap();
         right.update_results();
         let mut restored = right.snapshot().into_accumulator_state().unwrap();
-        left.merge_in_place(&mut restored).unwrap();
+        left.drain_from(&mut restored).unwrap();
         let snapshot = left.snapshot();
         assert_eq!(snapshot.sample_count, 2);
         assert_eq!(snapshot.bins[0].sum_weights, 6.0);

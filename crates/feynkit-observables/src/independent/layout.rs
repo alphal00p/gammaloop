@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-pub(super) const VERSION: u32 = 1;
+pub(super) const VERSION: u32 = 2;
 
 /// Canonical in-range bin identity. Discrete bins are sorted by identifier, not
 /// display order. See [`IndependentEstimateLayout::from_snapshots`].

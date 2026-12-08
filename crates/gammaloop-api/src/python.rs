@@ -12,8 +12,8 @@ use gammalooprs::graph::{self, FeynmanGraph, Graph, LMBext};
 use gammalooprs::integrands::evaluation::{BatchSampleEvaluationResult, SampleEvaluationResult};
 use gammalooprs::observables::HistogramBinSnapshot;
 use gammalooprs::observables::{
-    AdditionalWeightKey, ContinuousHistogramConfig, DiscreteBinOrdering, Event, EventGroup,
-    GenericAdditionalWeightInfo, GenericThresholdCountertermComponentWeight,
+    AdditionalWeightKey, CenteredMoment, ContinuousHistogramConfig, DiscreteBinOrdering, Event,
+    EventGroup, GenericAdditionalWeightInfo, GenericThresholdCountertermComponentWeight,
     GenericThresholdCountertermEventInfo, HistogramAccumulatorState, HistogramSnapshot,
     HistogramStatisticsSnapshot, ThresholdCountertermComponentOccurrence,
 };
@@ -1834,12 +1834,14 @@ impl PyHistogramAccumulator {
         PyHistogramSnapshot::from(self.inner.snapshot())
     }
 
-    /// Move pending samples from another compatible accumulator into this one.
+    /// Move all committed and pending samples from another compatible accumulator.
+    /// The source is cleared on success. This Python compatibility method retains
+    /// draining behavior; Rust's same-named method instead borrows its source.
     ///
     /// Parameters
     /// ----------
     /// other : HistogramAccumulator
-    ///     Compatible accumulator whose pending samples are consumed.
+    ///     Compatible accumulator whose entire sample population is consumed.
     ///
     /// Raises
     /// ------
@@ -1851,7 +1853,7 @@ impl PyHistogramAccumulator {
         other: &mut PyHistogramAccumulator,
     ) -> PyResult<()> {
         self.inner
-            .merge_in_place(&mut other.inner)
+            .drain_from(&mut other.inner)
             .map_err(to_py_value_error)
     }
 
@@ -1945,11 +1947,106 @@ impl PyHistogramAccumulator {
 
 #[cfg(test)]
 mod histogram_rescaling_tests {
-    use super::PyHistogramAccumulator;
+    use super::{PyHistogramAccumulator, PyHistogramSnapshot};
     use gammalooprs::observables::{ContinuousHistogramConfig, HistogramAccumulatorState};
     use pyo3::exceptions::PyValueError;
     use pyo3::types::PyAnyMethods;
     use pyo3::{Bound, Python};
+
+    #[test]
+    fn python_histogram_bin_error_uses_checked_centered_moments() {
+        Python::initialize();
+        Python::attach(|python| {
+            let mut inner =
+                HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())
+                    .unwrap();
+            inner
+                .fill_continuous_sample(&[(0.5, 1e8), (-1.0, 2.0), (2.0, -2.0)])
+                .unwrap();
+            inner
+                .fill_continuous_sample(&[(0.5, 1e8 + 1.0), (-1.0, 4.0), (2.0, -4.0)])
+                .unwrap();
+            let snapshot = Bound::new(python, PyHistogramSnapshot::from(inner.snapshot())).unwrap();
+            let bin = snapshot.getattr("bins").unwrap().get_item(0).unwrap();
+            let error = bin
+                .call_method1("error", (2,))
+                .unwrap()
+                .extract::<f64>()
+                .unwrap();
+            assert_eq!(error, 0.5);
+            assert!(!bin.hasattr("centered_moment").unwrap());
+            for count in [0, 1] {
+                assert_eq!(
+                    bin.call_method1("error", (count,))
+                        .unwrap()
+                        .extract::<f64>()
+                        .unwrap(),
+                    0.0
+                );
+            }
+            for name in ["underflow_bin", "overflow_bin"] {
+                let flow = snapshot.getattr(name).unwrap();
+                assert_eq!(
+                    flow.call_method1("error", (2,))
+                        .unwrap()
+                        .extract::<f64>()
+                        .unwrap(),
+                    1.0
+                );
+                let padded = flow
+                    .call_method1("error", (4,))
+                    .unwrap()
+                    .extract::<f64>()
+                    .unwrap();
+                assert!((padded - (11.0_f64 / 12.0).sqrt()).abs() < 1e-15);
+            }
+            for name in [
+                "x_min",
+                "x_max",
+                "bin_id",
+                "label",
+                "entry_count",
+                "sum_weights",
+                "sum_weights_squared",
+                "mitigated_fill_count",
+            ] {
+                assert!(
+                    bin.hasattr(name).unwrap(),
+                    "missing existing bin attribute {name}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn python_histogram_merge_preserves_draining_compatibility() {
+        Python::initialize();
+        Python::attach(|python| {
+            let receiver = Bound::new(
+                python,
+                PyHistogramAccumulator {
+                    inner: HistogramAccumulatorState::continuous(
+                        ContinuousHistogramConfig::default(),
+                    )
+                    .unwrap(),
+                },
+            )
+            .unwrap();
+            let mut donor =
+                HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())
+                    .unwrap();
+            donor.fill_continuous_sample(&[(0.5, 2.0)]).unwrap();
+            donor.update_results();
+            donor.fill_continuous_sample(&[(0.5, 3.0)]).unwrap();
+            let source = Bound::new(python, PyHistogramAccumulator { inner: donor }).unwrap();
+            receiver.call_method1("merge_in_place", (&source,)).unwrap();
+            let merged = receiver.borrow().inner.snapshot();
+            assert_eq!(merged.sample_count, 2);
+            assert_eq!(merged.bins[0].sum_weights, 5.0);
+            assert_eq!(source.borrow().inner.snapshot().sample_count, 0);
+            assert_eq!(source.borrow().inner.snapshot().bins[0].sum_weights, 0.0);
+        });
+    }
 
     #[test]
     fn python_histogram_rescale_errors_preserve_pending_statistics() {
@@ -1978,25 +2075,34 @@ mod histogram_rescaling_tests {
 
 /// Raw statistics and optional coordinate metadata for one histogram bin.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
-#[pyclass(from_py_object, name = "HistogramBin", get_all)]
+#[pyclass(from_py_object, name = "HistogramBin")]
 #[derive(Clone)]
 pub struct PyHistogramBinSnapshot {
     /// Lower coordinate edge, or ``None`` for a discrete or overflow bin.
+    #[pyo3(get)]
     pub x_min: Option<f64>,
     /// Upper coordinate edge, or ``None`` for a discrete or underflow bin.
+    #[pyo3(get)]
     pub x_max: Option<f64>,
     /// Discrete bin identifier, or ``None`` for a continuous bin.
+    #[pyo3(get)]
     pub bin_id: Option<isize>,
     /// Optional label of a discrete bin.
+    #[pyo3(get)]
     pub label: Option<String>,
     /// Number of event entries accumulated in this bin.
+    #[pyo3(get)]
     pub entry_count: usize,
     /// Sum of per-sample projected weights for this bin.
+    #[pyo3(get)]
     pub sum_weights: f64,
     /// Sum of squared per-sample projected weights for this bin.
+    #[pyo3(get)]
     pub sum_weights_squared: f64,
-    /// Number of fills produced by paired boundary-misbinning mitigation.
+    /// Number of original entries participating in non-singleton mitigation clusters.
+    #[pyo3(get)]
     pub mitigated_fill_count: usize,
+    centered_moment: Option<CenteredMoment>,
 }
 
 /// Aggregate entry, NaN, and misbinning-mitigation counts for a histogram.
@@ -2008,8 +2114,8 @@ pub struct PyHistogramStatisticsSnapshot {
     pub in_range_entry_count: usize,
     /// Number of entries skipped because their coordinate was non-finite.
     pub nan_value_count: usize,
-    /// Number of entry pairs processed by boundary-misbinning mitigation.
-    pub mitigated_pair_count: usize,
+    /// Number of non-singleton clusters averaged across all complete event groups.
+    pub mitigated_cluster_count: usize,
 }
 
 /// Immutable raw histogram, retaining covariance and provenance for further analysis.
@@ -2103,18 +2209,27 @@ impl PyHistogramSnapshot {
         self.inner
             .bins
             .iter()
-            .map(PyHistogramBinSnapshot::from)
+            .enumerate()
+            .map(|(index, bin)| {
+                PyHistogramBinSnapshot::from_bin(bin, self.inner.bin_moment(index).ok())
+            })
             .collect()
     }
     /// Statistics below the histogram range.
     #[getter]
     fn underflow_bin(&self) -> PyHistogramBinSnapshot {
-        PyHistogramBinSnapshot::from(&self.inner.underflow_bin)
+        PyHistogramBinSnapshot::from_bin(
+            &self.inner.underflow_bin,
+            self.inner.bin_moment(self.inner.bins.len()).ok(),
+        )
     }
     /// Statistics above the histogram range.
     #[getter]
     fn overflow_bin(&self) -> PyHistogramBinSnapshot {
-        PyHistogramBinSnapshot::from(&self.inner.overflow_bin)
+        PyHistogramBinSnapshot::from_bin(
+            &self.inner.overflow_bin,
+            self.inner.bin_moment(self.inner.bins.len() + 1).ok(),
+        )
     }
     /// Entry and mitigation counters.
     #[getter]
@@ -2345,29 +2460,23 @@ impl PyHistogramBinSnapshot {
         }
     }
 
-    /// Compute the standard error of this bin's Monte Carlo mean.
+    /// Compute the standard error using validated centered sampling moments.
     ///
     /// Parameters
     /// ----------
     /// sample_count : int
-    ///     Number of statistically independent samples represented by the histogram.
+    ///     Histogram sample count, or a larger count that explicitly includes additional
+    ///     zero-contribution draws. Smaller counts cannot describe the stored population.
     ///
     /// Returns
     /// -------
     /// float
     ///     Sample-mean standard error, or zero when it cannot be estimated reliably.
     fn error(&self, sample_count: usize) -> f64 {
-        if sample_count <= 1 {
-            return 0.0;
-        }
-        let n = sample_count as f64;
-        let variance_numerator =
-            self.sum_weights_squared - (self.sum_weights * self.sum_weights) / n;
-        if !variance_numerator.is_finite() || variance_numerator <= 0.0 {
-            0.0
-        } else {
-            (variance_numerator / (n * (n - 1.0))).sqrt()
-        }
+        self.centered_moment
+            .and_then(|moment| moment.variance(sample_count).ok())
+            .map(f64::sqrt)
+            .unwrap_or(0.0)
     }
 }
 
@@ -3071,8 +3180,8 @@ fn to_py_value_error(error: impl Display) -> PyErr {
     exceptions::PyValueError::new_err(error.to_string())
 }
 
-impl From<&HistogramBinSnapshot> for PyHistogramBinSnapshot {
-    fn from(bin: &HistogramBinSnapshot) -> Self {
+impl PyHistogramBinSnapshot {
+    fn from_bin(bin: &HistogramBinSnapshot, centered_moment: Option<CenteredMoment>) -> Self {
         Self {
             x_min: bin.x_min,
             x_max: bin.x_max,
@@ -3082,6 +3191,7 @@ impl From<&HistogramBinSnapshot> for PyHistogramBinSnapshot {
             sum_weights: bin.sum_weights,
             sum_weights_squared: bin.sum_weights_squared,
             mitigated_fill_count: bin.mitigated_fill_count,
+            centered_moment,
         }
     }
 }
@@ -3092,7 +3202,7 @@ fn py_histogram_statistics_from_snapshot(
     PyHistogramStatisticsSnapshot {
         in_range_entry_count: stats.in_range_entry_count,
         nan_value_count: stats.nan_value_count,
-        mitigated_pair_count: stats.mitigated_pair_count,
+        mitigated_cluster_count: stats.mitigated_cluster_count,
     }
 }
 

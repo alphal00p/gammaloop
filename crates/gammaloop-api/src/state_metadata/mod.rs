@@ -20,4 +20,4 @@ pub(crate) use storage::{StateReadGuard, StateWriteGuard};
 
 /// Sidecar schema version, independent of the binary state format. Inspect it through
 /// [`StateMetadataReader::metadata`] as in the reader's example.
-pub const METADATA_SCHEMA_VERSION: u32 = 3;
+pub const METADATA_SCHEMA_VERSION: u32 = 4;

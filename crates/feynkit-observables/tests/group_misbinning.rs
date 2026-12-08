@@ -2,8 +2,7 @@ use bincode::{config, serde as bincode_serde};
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::{
     Event, EventMetadata, EventProcessingSettings, HistogramEstimator, HistogramSnapshot,
-    MisbinningMode, ObservableBundleDefinition, ObservableError, ObservableSettings,
-    ObservableValueTransform,
+    ObservableBundleDefinition, ObservableError, ObservableSettings, ObservableValueTransform,
 };
 use serde_json::json;
 use spenso::algebra::complex::Complex;
@@ -30,7 +29,7 @@ fn event(parity: f64, weight: f64) -> Event<f64> {
 }
 
 #[test]
-fn antithetic_groups_preserve_draw_covariance_without_cross_group_pairing() {
+fn separate_groups_preserve_draw_covariance_without_cross_group_clustering() {
     let settings: EventProcessingSettings = serde_json::from_value(json!({
         "quantities": {
             "cos_theta": {"type": "particle", "pdgs": [5], "quantity": "CosTheta"}
@@ -68,12 +67,12 @@ fn antithetic_groups_preserve_draw_covariance_without_cross_group_pairing() {
     let histogram = &snapshot.histograms["cos_theta"];
     assert_eq!(histogram.sample_count, 1);
     assert_eq!(histogram.statistics.in_range_entry_count, 4);
-    assert_eq!(histogram.statistics.mitigated_pair_count, 0);
+    assert_eq!(histogram.statistics.mitigated_cluster_count, 2);
     for (bin, expected_weight) in histogram.bins.iter().zip([4.0, -2.0]) {
         assert_eq!(bin.sum_weights, expected_weight);
         assert_eq!(bin.sum_weights_squared, expected_weight * expected_weight);
         assert_eq!(bin.entry_count, 2);
-        assert_eq!(bin.mitigated_fill_count, 0);
+        assert_eq!(bin.mitigated_fill_count, 2);
     }
     assert!(matches!(
         histogram.covariance(0, 1),
@@ -96,7 +95,13 @@ fn antithetic_groups_preserve_draw_covariance_without_cross_group_pairing() {
     let snapshot = control.snapshot_bundle().unwrap();
     let histogram = &snapshot.histograms["cos_theta"];
     assert_eq!(histogram.sample_count, 1);
-    assert_eq!(histogram.statistics.mitigated_pair_count, 2);
+    assert_eq!(histogram.statistics.mitigated_cluster_count, 1);
+    assert!(
+        histogram
+            .bins
+            .iter()
+            .all(|bin| bin.mitigated_fill_count == 2)
+    );
     assert_eq!(histogram.bins[0].sum_weights, 1.0);
     assert_eq!(histogram.bins[1].sum_weights, 1.0);
 }
@@ -105,7 +110,7 @@ fn cluster_settings() -> EventProcessingSettings {
     serde_json::from_value(json!({
         "quantities": {"x": {"type": "particle", "pdgs": [5], "quantity": "Px"}},
         "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 4.0, "n_bins": 2,
-            "misbinning_mode": "cluster", "misbinning_max_normalized_distance": 0.5,
+            "misbinning_max_normalized_distance": 0.5,
             "covariance": {"type":"full"}}}
     }))
     .unwrap()
@@ -146,7 +151,7 @@ fn clusters_use_strict_transitive_links_multiplicities_and_flow_bins() {
     let snapshot = worker.snapshot_bundle().unwrap();
     let hist = &snapshot.histograms["x"];
     assert_eq!(hist.sample_count, 2);
-    assert_eq!(hist.statistics.mitigated_pair_count, 0);
+    assert_eq!(hist.statistics.mitigated_cluster_count, 2);
     assert_eq!(hist.statistics.in_range_entry_count, 5);
     for (bin, weight, count) in [
         (&hist.underflow_bin, 2., 1),
@@ -216,17 +221,13 @@ fn cluster_links_use_transformed_coordinates() {
 
 #[test]
 fn cluster_settings_check_the_distance_and_keep_distinct_estimator_identities() {
-    assert_eq!(
-        bincode::encode_to_vec(MisbinningMode::Legacy, config::standard()).unwrap(),
-        [0]
-    );
-    assert_eq!(
-        bincode::encode_to_vec(MisbinningMode::Cluster, config::standard()).unwrap(),
-        [2]
-    );
-    assert!(bincode::decode_from_slice::<MisbinningMode, _>(&[1], config::standard()).is_err());
     let mut settings = cluster_settings();
-    for distance in [None, Some(-1.), Some(f64::INFINITY), Some(f64::NAN)] {
+    for distance in [
+        Some(-1.),
+        Some(f64::NEG_INFINITY),
+        Some(f64::INFINITY),
+        Some(f64::NAN),
+    ] {
         settings
             .observables
             .get_mut("x")
@@ -250,20 +251,46 @@ fn cluster_settings_check_the_distance_and_keep_distinct_estimator_identities() 
     let hist = &disabled.snapshot_bundle().unwrap().histograms["x"];
     assert_eq!(hist.bins[0].sum_weights, 5.);
     assert_eq!(hist.bins[1].sum_weights, -1.);
-    let mut legacy = cluster_settings();
-    legacy.observables.get_mut("x").unwrap().misbinning_mode = MisbinningMode::Legacy;
     let mut cluster = cluster_settings();
-    let clustered = ObservableBundleDefinition::new(&cluster).unwrap();
-    assert_ne!(
-        ObservableBundleDefinition::new(&legacy).unwrap().id(),
-        clustered.id()
+    let mut disabled = cluster.clone();
+    disabled
+        .observables
+        .get_mut("x")
+        .unwrap()
+        .misbinning_max_normalized_distance = None;
+    assert_eq!(
+        ObservableBundleDefinition::new(&settings).unwrap().id(),
+        ObservableBundleDefinition::new(&disabled).unwrap().id()
     );
+    let schema = serde_json::to_value(schemars::schema_for!(ObservableSettings)).unwrap();
+    assert!(schema["properties"].get("misbinning_mode").is_none());
+    assert!(
+        schema["properties"]
+            .get("misbinning_max_normalized_distance")
+            .is_some()
+    );
+    let absent = serde_json::json!({"quantity": "x", "n_bins": 2});
+    for value in [json!("legacy"), json!("cluster"), json!(null)] {
+        let mut retired = absent.clone();
+        retired["misbinning_mode"] = value;
+        let error = serde_json::from_value::<ObservableSettings>(retired).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown field `misbinning_mode`")
+        );
+    }
+    for invalid in ["-0.01", "nan", "inf", "-inf"] {
+        assert!(
+            toml::from_str::<ObservableSettings>(&format!(
+                "quantity='x'\nmisbinning_max_normalized_distance={invalid}"
+            ))
+            .is_err()
+        );
+    }
     let mut json = serde_json::to_value(&cluster).unwrap();
     json["observables"]["x"]["local_smoothing"] = json!(null);
-    assert_eq!(
-        serde_json::from_value::<EventProcessingSettings>(json.clone()).unwrap(),
-        cluster
-    );
+    assert!(serde_json::from_value::<EventProcessingSettings>(json.clone()).is_err());
     json["observables"]["x"]["local_smoothing"] = json!({"lambda":0.125});
     assert!(serde_json::from_value::<EventProcessingSettings>(json).is_err());
     cluster.observables.get_mut("x").unwrap().histogram =

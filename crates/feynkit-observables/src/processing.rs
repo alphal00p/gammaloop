@@ -12,12 +12,11 @@ use crate::selectors::ConfiguredSelector;
 use crate::sparse::{BinContribution, HistogramSample};
 use crate::{
     EntrySelection, EventProcessingSettings, HistogramEstimator, HistogramProcessInfo,
-    HistogramSettings, HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableBinEntry,
-    ObservableCoordinate, ObservableError, ObservableScalar, ObservableSettings,
-    QuantitiesSettings, Result, SelectorsSettings,
+    HistogramSettings, HistogramStatisticsSnapshot, ObservableBinEntry, ObservableCoordinate,
+    ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings, Result,
+    SelectorsSettings,
 };
 use serde::Serialize;
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::QuantitySettings;
@@ -83,7 +82,6 @@ pub(crate) struct HistogramObservable {
     selections: Vec<ConfiguredSelector>,
     entry_selection: EntrySelection,
     entry_index: usize,
-    misbinning_max_normalized_distance: Option<f64>,
     pub(crate) histogram: HistogramDefinition,
 }
 
@@ -94,7 +92,7 @@ impl HistogramObservable {
             &self.selections,
             self.entry_selection,
             self.entry_index,
-            self.misbinning_max_normalized_distance,
+            self.histogram.estimator,
         )
     }
 
@@ -159,12 +157,11 @@ impl HistogramObservable {
             selector_settings,
             process_info,
         } = config;
+        let estimator = settings.estimator()?;
         let mut histogram = match (&settings.histogram, definition.coordinate_kind()) {
             (HistogramSettings::Continuous(histogram), ObservableCoordinateKind::Continuous) => {
                 let supports_misbinning_mitigation = definition.supports_misbinning_mitigation();
-                if settings.misbinning_max_normalized_distance.is_some()
-                    && !supports_misbinning_mitigation
-                {
+                if estimator != HistogramEstimator::Unmodified && !supports_misbinning_mitigation {
                     return Err(ObservableError::InvalidDefinition(format!(
                         "Observable '{}' does not support misbinning mitigation.",
                         observable_name
@@ -182,12 +179,6 @@ impl HistogramObservable {
                 )
             }
             (HistogramSettings::Discrete(histogram), ObservableCoordinateKind::Discrete) => {
-                if settings.misbinning_max_normalized_distance.is_some() {
-                    return Err(ObservableError::InvalidDefinition(format!(
-                        "Observable '{}' uses a discrete histogram, so misbinning mitigation is not supported.",
-                        observable_name
-                    )));
-                }
                 if settings.value_transform != ObservableValueTransform::Identity {
                     return Err(ObservableError::InvalidDefinition(format!(
                         "Observable '{}' uses a discrete histogram, so value_transform must stay identity.",
@@ -229,13 +220,12 @@ impl HistogramObservable {
                 )));
             }
         };
-        histogram.configure(settings.covariance, settings.estimator()?)?;
+        histogram.configure(settings.covariance, estimator)?;
         Ok(Self {
             definition,
             selections,
             entry_selection: settings.entry_selection,
             entry_index: settings.entry_index,
-            misbinning_max_normalized_distance: settings.misbinning_max_normalized_distance,
             histogram,
         })
     }
@@ -347,8 +337,6 @@ impl HistogramObservable {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HistogramScratch {
     pending_contributions: Vec<PendingBinContribution>,
-    candidate_pairs: Vec<(f64, usize, usize)>,
-    used_contributions: Vec<bool>,
     grouped_contributions: BTreeMap<usize, GroupBinContribution>,
     sorted_entries: Vec<usize>,
     statistics: HistogramStatisticsSnapshot,
@@ -360,11 +348,15 @@ impl HistogramScratch {
         observable: &HistogramObservable,
         event_group: &PreparedEventGroup<'_, Scalar>,
         coefficient: &Scalar,
-        _clustering_registry: &CompiledClusteringRegistry,
     ) {
         self.pending_contributions.clear();
-        self.pending_contributions
-            .reserve(event_group.len().saturating_mul(4));
+        let cluster = matches!(
+            observable.histogram.estimator,
+            HistogramEstimator::ClusterMisbinning { .. }
+        );
+        if cluster {
+            self.pending_contributions.reserve(event_group.len());
+        }
 
         for event in event_group.iter() {
             let Some(entries) = observable.selected_event_entries(event) else {
@@ -400,12 +392,7 @@ impl HistogramScratch {
                         index
                     }
                 };
-                if bin_index >= observable.histogram.n_bins
-                    && !matches!(
-                        observable.histogram.estimator,
-                        HistogramEstimator::ClusterMisbinning { .. }
-                    )
-                {
+                if !cluster {
                     let bin = self.grouped_contributions.entry(bin_index).or_default();
                     bin.entry_count += 1;
                     bin.projected_weight += projected_weight;
@@ -418,94 +405,6 @@ impl HistogramScratch {
                     });
                 }
             }
-        }
-    }
-
-    fn mitigate_group_misbinning(&mut self, observable: &HistogramObservable) {
-        if observable.histogram.kind == HistogramSnapshotKind::Discrete {
-            return;
-        }
-        let Some(max_distance) = observable.misbinning_max_normalized_distance else {
-            return;
-        };
-
-        if self.pending_contributions.len() < 2 || max_distance <= 0.0 {
-            return;
-        }
-
-        let span = observable.histogram.x_max - observable.histogram.x_min;
-        let bin_count = observable.histogram.n_bins as f64;
-        if matches!(
-            observable.histogram.estimator,
-            HistogramEstimator::ClusterMisbinning { .. }
-        ) {
-            self.average_clusters(span, bin_count, max_distance);
-            return;
-        }
-        let bin_width = span / bin_count;
-        if observable.histogram.n_bins < 2 || !bin_width.is_finite() || bin_width <= 0.0 {
-            return;
-        }
-        self.candidate_pairs.clear();
-        for left_index in 0..self.pending_contributions.len() {
-            for right_index in (left_index + 1)..self.pending_contributions.len() {
-                if self.pending_contributions[left_index].projected_weight == 0.0
-                    || self.pending_contributions[right_index].projected_weight == 0.0
-                {
-                    continue;
-                }
-                if self.pending_contributions[left_index]
-                    .projected_weight
-                    .signum()
-                    == self.pending_contributions[right_index]
-                        .projected_weight
-                        .signum()
-                {
-                    continue;
-                }
-                if self.pending_contributions[left_index]
-                    .bin_index
-                    .abs_diff(self.pending_contributions[right_index].bin_index)
-                    != 1
-                {
-                    continue;
-                }
-
-                let normalized_distance = (self.pending_contributions[left_index].value
-                    - self.pending_contributions[right_index].value)
-                    .abs()
-                    / bin_width;
-                if normalized_distance <= max_distance {
-                    self.candidate_pairs
-                        .push((normalized_distance, left_index, right_index));
-                }
-            }
-        }
-
-        self.candidate_pairs
-            .sort_by(|lhs, rhs| match lhs.0.partial_cmp(&rhs.0) {
-                Some(ordering) => ordering,
-                None => Ordering::Greater,
-            });
-
-        self.used_contributions.clear();
-        self.used_contributions
-            .resize(self.pending_contributions.len(), false);
-        for (_, left_index, right_index) in self.candidate_pairs.iter().copied() {
-            if self.used_contributions[left_index] || self.used_contributions[right_index] {
-                continue;
-            }
-
-            let averaged_weight = 0.5
-                * (self.pending_contributions[left_index].projected_weight
-                    + self.pending_contributions[right_index].projected_weight);
-            self.pending_contributions[left_index].projected_weight = averaged_weight;
-            self.pending_contributions[right_index].projected_weight = averaged_weight;
-            self.pending_contributions[left_index].mitigated = true;
-            self.pending_contributions[right_index].mitigated = true;
-            self.used_contributions[left_index] = true;
-            self.used_contributions[right_index] = true;
-            self.statistics.mitigated_pair_count += 1;
         }
     }
 
@@ -542,6 +441,7 @@ impl HistogramScratch {
             }
             let members = &self.sorted_entries[start..end];
             if members.len() > 1 {
+                self.statistics.mitigated_cluster_count += 1;
                 let mean = PendingBinContribution::cluster_mean(entries, members);
                 for &index in members {
                     entries[index].projected_weight = mean;
@@ -557,20 +457,24 @@ impl HistogramScratch {
         observable: &HistogramObservable,
         event_groups: &PreparedEventGroupList<'_, Scalar>,
         coefficient: &Scalar,
-        clustering_registry: &CompiledClusteringRegistry,
         observable_index: usize,
     ) -> HistogramSample {
         self.statistics = HistogramStatisticsSnapshot::default();
         self.grouped_contributions.clear();
         if coefficient != &coefficient.zero() {
             for event_group in event_groups {
-                self.build_group_contributions(
-                    observable,
-                    event_group,
-                    coefficient,
-                    clustering_registry,
-                );
-                self.mitigate_group_misbinning(observable);
+                self.build_group_contributions(observable, event_group, coefficient);
+                if let HistogramEstimator::ClusterMisbinning {
+                    max_normalized_distance,
+                } = observable.histogram.estimator
+                    && self.pending_contributions.len() > 1
+                {
+                    self.average_clusters(
+                        observable.histogram.x_max - observable.histogram.x_min,
+                        observable.histogram.n_bins as f64,
+                        max_normalized_distance,
+                    );
+                }
                 for contribution in &self.pending_contributions {
                     let grouped = self
                         .grouped_contributions

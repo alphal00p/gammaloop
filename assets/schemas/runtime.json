@@ -881,21 +881,6 @@
       },
       "additionalProperties": false
     },
-    "MisbinningMode": {
-      "description": "How nearby fills within a complete event group share weight.\nSee [`ObservableSettings::misbinning_max_normalized_distance`] for the distance units.",
-      "oneOf": [
-        {
-          "description": "Pair opposite-sign fills from adjacent in-range bins.",
-          "type": "string",
-          "const": "legacy"
-        },
-        {
-          "description": "Average all fills in each distance-connected component, including flow bins.",
-          "type": "string",
-          "const": "cluster"
-        }
-      ]
-    },
     "ObservableFileFormat": {
       "description": "Histogram export format; see [`crate::ObservableSnapshotBundle::to_json_file`].",
       "type": "string",
@@ -971,14 +956,13 @@
           ]
         },
         "misbinning_max_normalized_distance": {
+          "description": "Strict cluster link distance in transformed bin widths. Omitted or zero disables mitigation.",
           "type": [
             "number",
             "null"
           ],
-          "format": "double"
-        },
-        "misbinning_mode": {
-          "$ref": "#/$defs/MisbinningMode"
+          "format": "double",
+          "minimum": 0.0
         },
         "n_bins": {
           "type": [

@@ -86,7 +86,7 @@ implicit first-entry choices. A description includes:
 - FeynKit observable definitions and resolved histogram schemas, keyed by stable
   observable names. Display titles may repeat. Uniform continuous axes are encoded
   by their endpoints and bin count, rather than allocating an array of edges.
-  Covariance, legacy or cluster mitigation, and selections remain user choices.
+  Covariance, the cluster mitigation distance, and selections remain user choices.
   There are no bin contents, accumulated moments or covariance matrices.
 - Output components, supported details/diagnostics, and separate observable-support
   and observables-configured flags. Numeric values exclude the outer sampler weight;
@@ -137,7 +137,10 @@ new payloads. Artifact-only compilation, including a failed compilation attempt,
 the next explicit save. Metadata reads never repair, upgrade or write to a state;
 read-only sessions keep their existing restrictions. Old states without a sidecar
 report `Missing`; explicitly load and save them to create one.
-Metadata schema 3 accompanies observable protocol 3 and explicit AFB beam/particle semantics. Older metadata sidecars
+Metadata schema 4 accompanies observable protocol 4. A fresh run with a positive distance-only
+misbinning setting now clusters cuts within each complete event group. Remove any explicit
+`misbinning_mode` from the card. Restart earlier integration workspaces and rebuild accumulated
+observables from draws under the chosen rule. Older metadata sidecars
 report `UnsupportedSchema`; regenerate them by explicitly loading and saving a compatible
 state. The full saved-generation payload still follows main's separate version-27 policy.
 On Unix, a directory lease also protects copied read-only states without

@@ -146,7 +146,6 @@ fn runtime_settings() -> RuntimeSettings {
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            misbinning_mode: Default::default(),
             histogram: continuous_histogram(0.0, 1.0, 2),
         },
     );
@@ -162,7 +161,6 @@ fn runtime_settings() -> RuntimeSettings {
             phase: ObservablePhase::Imag,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            misbinning_mode: Default::default(),
             histogram: continuous_histogram(0.0, 1.0, 2),
         },
     );
@@ -208,7 +206,6 @@ fn jet_count_runtime_settings(with_misbinning: bool) -> RuntimeSettings {
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: with_misbinning.then_some(0.1),
             covariance: Default::default(),
-            misbinning_mode: Default::default(),
             histogram: discrete_histogram(0, 6),
         },
     );
@@ -234,7 +231,6 @@ fn insert_histogram_observable(
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            misbinning_mode: Default::default(),
             histogram: continuous_histogram(x_min, x_max, n_bins),
         },
     );
@@ -475,7 +471,6 @@ fn leading_particle_quantity_runtime_settings(
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            misbinning_mode: Default::default(),
             histogram: continuous_histogram(x_min, x_max, n_bins),
         },
     );
@@ -502,7 +497,6 @@ fn leading_pair_quantity_runtime_settings(order: QuantityOrder) -> RuntimeSettin
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            misbinning_mode: Default::default(),
             histogram: continuous_histogram(0.0, 6.0, 6),
         },
     );
@@ -650,7 +644,7 @@ fn event_processing_runtime_filters_events_and_builds_snapshots() -> Result<()> 
 
     observable_runtime.accumulate_sample(&singleton_groups(accepted_event.clone()), &F(1.0))?;
     observable_runtime.accumulate_sample(&singleton_groups(accepted_event), &F(1.0))?;
-    observable_runtime.update_results(0)?;
+    observable_runtime.update_results()?;
 
     let snapshot = observable_runtime.snapshot_bundle()?;
     let real_histogram = snapshot
@@ -723,7 +717,7 @@ fn event_processing_runtime_merges_worker_results_and_batch_histograms() -> Resu
     );
 
     let mut master = EventProcessingRuntime::from_settings(&settings)?;
-    let mut same_draw = master.cleared_observable_clone();
+    let mut same_draw = EventProcessingRuntime::from(master.definition());
     let left_part = same_draw.prepare_sample(&singleton_groups(left_event.clone()), &F(1.0))?;
     let right_part = same_draw.prepare_sample(&singleton_groups(right_event.clone()), &F(1.0))?;
     let combined = same_draw
@@ -738,10 +732,10 @@ fn event_processing_runtime_merges_worker_results_and_batch_histograms() -> Resu
     assert_eq!(combined_delta, same_draw.take_delta());
     master.accumulate_sample(&singleton_groups(left_event.clone()), &F(1.0))?;
 
-    let mut worker = master.cleared_observable_clone();
+    let mut worker = EventProcessingRuntime::from(master.definition());
     worker.accumulate_sample(&singleton_groups(right_event.clone()), &F(1.0))?;
-    master.merge_samples(&mut worker)?;
-    master.update_results(0)?;
+    master.drain_pending_from(&mut worker)?;
+    master.update_results()?;
 
     let merged_snapshot = master.snapshot_bundle()?;
     let merged_real_histogram = merged_snapshot
@@ -759,7 +753,7 @@ fn event_processing_runtime_merges_worker_results_and_batch_histograms() -> Resu
 
     let mut batch_master = EventProcessingRuntime::from_settings(&settings)?;
     batch_master.accumulate_sample(&singleton_groups(left_event), &F(1.0))?;
-    let mut batch_worker = batch_master.cleared_observable_clone();
+    let mut batch_worker = EventProcessingRuntime::from(batch_master.definition());
     batch_worker.accumulate_sample(&singleton_groups(right_event), &F(1.0))?;
     let bundle = batch_worker.take_delta();
     let wire =
@@ -772,7 +766,7 @@ fn event_processing_runtime_merges_worker_results_and_batch_histograms() -> Resu
     };
     assert_eq!(delta.sample_count(), 1);
     batch_master.merge_delta(&delta)?;
-    batch_master.update_results(0)?;
+    batch_master.update_results()?;
 
     let batch_snapshot = batch_master.snapshot_bundle()?;
     let batch_real_histogram = batch_snapshot
@@ -813,7 +807,7 @@ fn event_group_contributions_fill_multiple_bins_with_one_sample_per_bin() -> Res
     ]);
     process_all_events(&mut runtime, &mut groups);
     runtime.accumulate_sample(&groups, &F(1.0))?;
-    runtime.update_results(0)?;
+    runtime.update_results()?;
 
     let histogram = &runtime.snapshot_bundle()?.histograms["pt_real"];
     assert_eq!(histogram.sample_count, 1);
@@ -851,7 +845,7 @@ fn grouped_histogram_updates_keep_same_bin_entries_correlated() -> Result<()> {
     let mut second_groups = single_group([make_event(0.25, 0.0, 0.0, 0.25, 1, (5.0, 0.0), [])]);
     process_all_events(&mut runtime, &mut second_groups);
     runtime.accumulate_sample(&second_groups, &F(1.0))?;
-    runtime.update_results(0)?;
+    runtime.update_results()?;
 
     let histogram = &runtime.snapshot_bundle()?.histograms["pt_real"];
     assert_eq!(histogram.sample_count, 2);
@@ -860,13 +854,13 @@ fn grouped_histogram_updates_keep_same_bin_entries_correlated() -> Result<()> {
     assert_close(histogram.bins[0].sum_weights, 8.0);
     assert_close(histogram.bins[0].sum_weights_squared, 34.0);
     assert_close(histogram.bins[0].average(histogram.sample_count), 4.0);
-    assert_close(histogram.bins[0].error(histogram.sample_count), 1.0);
+    assert_close(histogram.variance(0).unwrap().sqrt(), 1.0);
 
     assert_eq!(histogram.bins[1].entry_count, 1);
     assert_close(histogram.bins[1].sum_weights, 4.0);
     assert_close(histogram.bins[1].sum_weights_squared, 16.0);
     assert_close(histogram.bins[1].average(histogram.sample_count), 2.0);
-    assert_close(histogram.bins[1].error(histogram.sample_count), 2.0);
+    assert_close(histogram.variance(1).unwrap().sqrt(), 2.0);
 
     Ok(())
 }
@@ -904,7 +898,7 @@ fn scalar_quantities_project_particle_and_jet_momenta() -> Result<()> {
     let mut jet_groups = singleton_groups(make_event(0.3, -0.4, 0.6, 0.5, 21, (1.0, 0.0), []));
     process_all_events(&mut runtime, &mut jet_groups);
     runtime.accumulate_sample(&jet_groups, &F(1.0))?;
-    runtime.update_results(0)?;
+    runtime.update_results()?;
 
     let snapshot = runtime.snapshot_bundle()?;
 
@@ -943,7 +937,7 @@ fn count_and_pair_quantities_handle_exact_counts_and_delta_r() -> Result<()> {
     let mut groups = singleton_groups(make_multi_event(&outgoing, (1.0, 0.0), []));
     process_all_events(&mut runtime, &mut groups);
     runtime.accumulate_sample(&groups, &F(1.0))?;
-    runtime.update_results(0)?;
+    runtime.update_results()?;
 
     let snapshot = runtime.snapshot_bundle()?;
 
@@ -1014,7 +1008,7 @@ fn leading_only_uses_configured_particle_ordering() -> Result<()> {
         let mut groups = singleton_groups(make_multi_event(&outgoing, (1.0, 0.0), []));
         process_all_events(&mut runtime, &mut groups);
         runtime.accumulate_sample(&groups, &F(1.0))?;
-        runtime.update_results(0)?;
+        runtime.update_results()?;
 
         let histogram = &runtime.snapshot_bundle()?.histograms[observable_name];
         assert_eq!(histogram.sample_count, 1);
@@ -1062,7 +1056,6 @@ fn leading_only_uses_pt_for_default_jet_ordering() -> Result<()> {
             phase: ObservablePhase::Real,
             misbinning_max_normalized_distance: None,
             covariance: Default::default(),
-            misbinning_mode: Default::default(),
             histogram: continuous_histogram(0.0, 3.0, 6),
         },
     );
@@ -1072,7 +1065,7 @@ fn leading_only_uses_pt_for_default_jet_ordering() -> Result<()> {
     let mut groups = singleton_groups(make_multi_event(&outgoing, (1.0, 0.0), []));
     process_all_events(&mut runtime, &mut groups);
     runtime.accumulate_sample(&groups, &F(1.0))?;
-    runtime.update_results(0)?;
+    runtime.update_results()?;
 
     let histogram = &runtime.snapshot_bundle()?.histograms["jet_energy_leading"];
     assert_eq!(histogram.sample_count, 1);
@@ -1103,7 +1096,7 @@ fn pair_quantities_respect_order_direction_for_leading_only() -> Result<()> {
     let mut descending_groups = singleton_groups(make_multi_event(&outgoing, (1.0, 0.0), []));
     process_all_events(&mut descending_runtime, &mut descending_groups);
     descending_runtime.accumulate_sample(&descending_groups, &F(1.0))?;
-    descending_runtime.update_results(0)?;
+    descending_runtime.update_results()?;
     let descending_histogram =
         &descending_runtime.snapshot_bundle()?.histograms["particle_delta_r_leading"];
     assert_eq!(descending_histogram.bins[3].entry_count, 1);
@@ -1114,7 +1107,7 @@ fn pair_quantities_respect_order_direction_for_leading_only() -> Result<()> {
     let mut ascending_groups = singleton_groups(make_multi_event(&outgoing, (1.0, 0.0), []));
     process_all_events(&mut ascending_runtime, &mut ascending_groups);
     ascending_runtime.accumulate_sample(&ascending_groups, &F(1.0))?;
-    ascending_runtime.update_results(0)?;
+    ascending_runtime.update_results()?;
     let ascending_histogram =
         &ascending_runtime.snapshot_bundle()?.histograms["particle_delta_r_leading"];
     assert_eq!(ascending_histogram.bins[0].entry_count, 1);
@@ -1148,12 +1141,12 @@ fn sample_coefficients_preserve_correlations_and_zero_attempts_without_mutating_
     assert_eq!(histogram.bins[0].sum_weights, 3.0);
     assert_eq!(histogram.bins[0].sum_weights_squared, 9.0);
     assert_eq!(histogram.bins[0].entry_count, 2);
-    assert_eq!(histogram.bins[0].error(2), 1.5);
+    assert_eq!(histogram.variance(0).unwrap().sqrt(), 1.5);
     assert_eq!(groups[0][0].weight.re, F(10.0));
     assert_eq!(groups[1][0].weight.re, F(-9.0));
     assert!(runtime.accumulate_sample(&groups, &F(f64::NAN)).is_err());
     assert_eq!(runtime.snapshot_bundle()?, snapshot);
-    let mut restored = runtime.cleared_observable_clone();
+    let mut restored = EventProcessingRuntime::from(runtime.definition());
     restored.restore_snapshot_bundle(&snapshot)?;
     restored.merge_snapshot(&snapshot)?;
     assert_eq!(

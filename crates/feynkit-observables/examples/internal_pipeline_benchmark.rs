@@ -1,5 +1,7 @@
-//! Compare the previous diagnostic merge/publication kernels with borrowed
-//! publication and direct receiving. Excludes physics, filesystem and UI costs.
+//! Compare reconstructed clone/snapshot merging and repeated publication with
+//! direct receiving and borrowed publication. The reconstructed merge excludes
+//! the historical donor-reset allocations; both paths use current numerical code.
+//! Excludes physics, filesystem and UI costs.
 //! Build with `just build feynkit-observables --example internal_pipeline_benchmark`.
 
 use feynkit_observables::{
@@ -56,8 +58,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         || {
             let mut merged = previous.clone();
             for (name, histogram) in &mut merged.histograms {
-                let mut incoming = source.histograms[name].clone();
-                histogram.merge_in_place(&mut incoming).unwrap();
+                let incoming = source.histograms[name].clone();
+                let mut snapshot = histogram.snapshot();
+                snapshot.merge_in_place(&incoming.snapshot()).unwrap();
+                *histogram = snapshot.into_accumulator_state().unwrap();
             }
             previous = merged;
         },
@@ -102,7 +106,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?;
         runtime.accumulate_contribution(&sample)?;
         runtime.accumulate_contribution(&ObservableSample::new(&definition, vec![])?)?;
-        runtime.update_results(0)?;
+        runtime.update_results()?;
         let committed = runtime.accumulator_view()?;
         let previous_publication = median_ns(
             || {

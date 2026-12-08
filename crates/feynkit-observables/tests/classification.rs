@@ -1,7 +1,7 @@
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::{
     Event, EventMetadata, EventProcessingRuntime, EventProcessingSettings, HistogramBinPosition,
-    MisbinningMode, ObservableBundleDefinition, ObservableError,
+    ObservableBundleDefinition, ObservableError,
 };
 use numerica::domains::float::{Float, FloatLike};
 use serde_json::json;
@@ -166,7 +166,6 @@ fn transformations_entry_selection_and_invalid_coordinates_match_accumulation() 
 fn classifiers_keep_scalar_precision_before_cluster_mitigation() {
     let mut settings = settings();
     let observable = settings.observables.get_mut("x").unwrap();
-    observable.misbinning_mode = MisbinningMode::Cluster;
     observable.misbinning_max_normalized_distance = Some(0.25);
     let definition = ObservableBundleDefinition::new(&settings).unwrap();
     let worker = definition.worker();

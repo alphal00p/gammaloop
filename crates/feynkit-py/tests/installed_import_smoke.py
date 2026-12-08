@@ -79,7 +79,7 @@ observable_settings = json.dumps(
                 "x_min": 0,
                 "x_max": 2,
                 "n_bins": 2,
-                "misbinning_max_normalized_distance": 0.5,
+                "misbinning_max_normalized_distance": 0.51,
             }
         },
     }
@@ -91,7 +91,7 @@ accumulator.accumulate_sample([events], coefficient=0)
 snapshot = accumulator.snapshot()
 raw_histogram = json.loads(snapshot.to_json())["histograms"]["px"]
 assert raw_histogram["sample_count"] == 2
-assert raw_histogram["statistics"]["mitigated_pair_count"] == 1
+assert raw_histogram["statistics"]["mitigated_cluster_count"] == 1
 assert [entry["sum_weights"] for entry in raw_histogram["bins"]] == [2, 2]
 restored = feynkit.ObservableSnapshot.from_json(snapshot.to_json())
 resumed = feynkit.ObservableAccumulator(observable_settings)

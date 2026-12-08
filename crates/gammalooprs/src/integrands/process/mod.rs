@@ -1287,7 +1287,7 @@ impl ProcessIntegrand {
             Self::CrossSection(integrand) => integrand.event_processing_runtime(),
         };
         match runtime {
-            Some(runtime) => Ok(runtime.cleared_observable_clone()),
+            Some(runtime) => Ok(EventProcessingRuntime::from(runtime.definition())),
             None if self.get_settings().observables.is_empty() => {
                 Ok(EventProcessingRuntime::default())
             }
@@ -1338,13 +1338,24 @@ impl ProcessIntegrand {
         }
     }
 
-    pub fn merge_event_processing_runtime(&mut self, other: &mut Self) -> Result<()> {
+    /// Transfer only pending observable draws, never the source's committed history.
+    /// See [`EventProcessingRuntime::drain_pending_from`] for the worker-level operation.
+    ///
+    /// # Errors
+    /// Rejects incompatible process/runtime definitions or invalid moments before mutation.
+    pub fn drain_pending_observables_from(&mut self, other: &mut Self) -> Result<()> {
         match (self, other) {
             (ProcessIntegrand::Amplitude(lhs), ProcessIntegrand::Amplitude(rhs)) => {
-                merge_event_processing_runtime(lhs, rhs)
+                Ok(drain_pending_observables_from_runtime(
+                    lhs.event_processing_runtime_mut(),
+                    rhs.event_processing_runtime_mut(),
+                )?)
             }
             (ProcessIntegrand::CrossSection(lhs), ProcessIntegrand::CrossSection(rhs)) => {
-                merge_event_processing_runtime(lhs, rhs)
+                Ok(drain_pending_observables_from_runtime(
+                    lhs.event_processing_runtime_mut(),
+                    rhs.event_processing_runtime_mut(),
+                )?)
             }
             _ => Err(eyre!(
                 "Cannot merge event-processing runtime for incompatible process integrands."
@@ -1356,17 +1367,10 @@ impl ProcessIntegrand {
     ///
     /// # Errors
     /// Rejects invalid moments or counter overflow without draining pending draws.
-    pub fn update_event_processing_runtime(
-        &mut self,
-        iter: usize,
-    ) -> StdResult<(), ObservableError> {
+    pub fn update_event_processing_runtime(&mut self) -> StdResult<(), ObservableError> {
         match self {
-            ProcessIntegrand::Amplitude(integrand) => {
-                update_event_processing_runtime(integrand, iter)
-            }
-            ProcessIntegrand::CrossSection(integrand) => {
-                update_event_processing_runtime(integrand, iter)
-            }
+            ProcessIntegrand::Amplitude(integrand) => update_event_processing_runtime(integrand),
+            ProcessIntegrand::CrossSection(integrand) => update_event_processing_runtime(integrand),
         }
     }
 
@@ -1718,25 +1722,24 @@ fn process_evaluation_result_runtime<I: ProcessIntegrandImpl>(
     Ok(())
 }
 
-fn merge_event_processing_runtime<I: ProcessIntegrandImpl>(
-    integrand: &mut I,
-    other: &mut I,
-) -> Result<()> {
-    match (
-        integrand.event_processing_runtime_mut(),
-        other.event_processing_runtime_mut(),
-    ) {
-        (Some(lhs), Some(rhs)) => Ok(lhs.merge_samples(rhs)?),
+fn drain_pending_observables_from_runtime(
+    target: Option<&mut EventProcessingRuntime>,
+    source: Option<&mut EventProcessingRuntime>,
+) -> StdResult<(), ObservableError> {
+    match (target, source) {
+        (Some(target), Some(source)) => target.drain_pending_from(source),
+        (None, Some(source)) if source.pending_sample_count() != 0 => {
+            Err(ObservableError::IncompatibleDefinition)
+        }
         _ => Ok(()),
     }
 }
 
 fn update_event_processing_runtime<I: ProcessIntegrandImpl>(
     integrand: &mut I,
-    iter: usize,
 ) -> StdResult<(), ObservableError> {
     if let Some(runtime) = integrand.event_processing_runtime_mut() {
-        runtime.update_results(iter)?;
+        runtime.update_results()?;
     }
     Ok(())
 }
@@ -6182,6 +6185,7 @@ fn evaluate_momentum_configuration_precise<I: ProcessIntegrandImpl>(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::drain_pending_observables_from_runtime;
     use super::{
         GraphTerm, LmbMultiChannelingSetup, RuntimeCache, SamplingChannelCompileContext,
         SamplingChannelId, SamplingSelectionError, create_stability_iterator,
@@ -6199,6 +6203,7 @@ pub(crate) mod tests {
         BareMomentumSample, ExternalFourMomenta, LoopMomenta, MomentumSample,
     };
     use crate::momentum::signature::LoopExtSignature;
+    use crate::observables::{EventProcessingRuntime, ObservableError, ObservableSample};
     use crate::settings::RuntimeSettings;
     use crate::settings::global::OrientationPattern;
     use crate::settings::runtime::{
@@ -6216,6 +6221,32 @@ pub(crate) mod tests {
     use symbolica::atom::AtomCore;
     use three_dimensional_reps::RepresentationMode;
     use typed_index_collections::TiVec;
+
+    #[test]
+    fn pending_observable_drain_rejects_absent_receiver_without_losing_source() {
+        let mut source = EventProcessingRuntime::default();
+        let draw = ObservableSample::new(source.definition(), Vec::new()).unwrap();
+        source.accumulate_contribution(&draw).unwrap();
+        let before = source.clone().take_delta();
+        assert!(matches!(
+            drain_pending_observables_from_runtime(None, Some(&mut source)),
+            Err(ObservableError::IncompatibleDefinition)
+        ));
+        assert_eq!(source.clone().take_delta(), before);
+        let mut target = EventProcessingRuntime::default();
+        drain_pending_observables_from_runtime(Some(&mut target), Some(&mut source)).unwrap();
+        assert_eq!(target.take_delta().sample_count(), 1);
+        assert_eq!(source.take_delta().sample_count(), 0);
+    }
+
+    #[test]
+    fn pending_observable_drain_accepts_absent_or_empty_sources() {
+        let mut empty = EventProcessingRuntime::default();
+        drain_pending_observables_from_runtime(None, None).unwrap();
+        drain_pending_observables_from_runtime(None, Some(&mut empty)).unwrap();
+        drain_pending_observables_from_runtime(Some(&mut empty), None).unwrap();
+        assert_eq!(empty.take_delta().sample_count(), 0);
+    }
 
     /// Use the existing generated scalar cut fixture for a fixed-source body
     /// retry. Its normalized q target makes a missing/doubled J*w observable.

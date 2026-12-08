@@ -33,12 +33,12 @@ use std::sync::Arc;
 /// assert!(worker.has_selectors());
 /// assert!(worker.process_event(&event));
 /// worker.accumulate_sample(&[vec![event]], &1.0)?;
-/// let mut receiver = worker.cleared_observable_clone();
-/// receiver.merge_samples(&mut worker)?;
+/// let mut receiver = worker.definition().worker();
+/// receiver.drain_pending_from(&mut worker)?;
 /// assert_eq!(worker.pending_sample_count(), 0);
 /// let checkpoint = receiver.snapshot_bundle()?;
 /// worker.restore_snapshot_bundle(&checkpoint)?;
-/// receiver.update_results(0)?;
+/// receiver.update_results()?;
 /// worker.merge_snapshot(&receiver.snapshot_bundle()?)?;
 /// assert_eq!(worker.snapshot_bundle()?.histograms["x"].sample_count, 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -165,18 +165,12 @@ impl EventProcessingRuntime {
             .zip(&mut self.scratch)
             .enumerate()
             .map(|(index, (observable, scratch))| {
-                scratch.process(
-                    observable,
-                    &prepared_groups,
-                    coefficient,
-                    &compiled.clustering,
-                    index,
-                )
+                scratch.process(observable, &prepared_groups, coefficient, index)
             })
             .filter(|histogram| {
                 !histogram.bins.is_empty()
                     || histogram.statistics.nan_value_count != 0
-                    || histogram.statistics.mitigated_pair_count != 0
+                    || histogram.statistics.mitigated_cluster_count != 0
             })
             .collect::<Vec<_>>();
         if histograms
@@ -263,16 +257,15 @@ impl EventProcessingRuntime {
     /// See the type-level example, or [`Self::take_delta`] for explicit transport.
     ///
     /// # Errors
-    /// Rejects incompatible definitions or invalid statistics, restoring the source on failure.
-    pub fn merge_samples(&mut self, other: &mut Self) -> Result<()> {
+    /// Rejects incompatible definitions or invalid statistics without changing
+    /// either worker. Source committed history is never transferred or cleared.
+    pub fn drain_pending_from(&mut self, other: &mut Self) -> Result<()> {
         if self.definition != other.definition {
             return Err(ObservableError::IncompatibleDefinition);
         }
-        let delta = other.take_delta();
-        if let Err(error) = self.merge_delta(&delta) {
-            other.merge_delta(&delta)?;
-            return Err(error);
-        }
+        let delta = other.pending.snapshot(other.definition.id());
+        self.merge_delta(&delta)?;
+        other.pending = DeltaBuilder::default();
         Ok(())
     }
 
@@ -281,7 +274,7 @@ impl EventProcessingRuntime {
     /// # Errors
     /// Rejects counter overflow or invalid merged moments, retaining both pending
     /// draws and committed statistics unchanged.
-    pub fn update_results(&mut self, _iteration: usize) -> Result<()> {
+    pub fn update_results(&mut self) -> Result<()> {
         let delta = self.pending.snapshot(self.definition.id());
         if let Some(committed) = &mut self.committed {
             let accumulator = Arc::make_mut(committed);
@@ -297,12 +290,6 @@ impl EventProcessingRuntime {
         Ok(())
     }
 
-    /// Create an independent empty worker sharing this definition. See the type-level example.
-    #[must_use]
-    pub fn cleared_observable_clone(&self) -> Self {
-        self.definition.worker()
-    }
-
     /// Borrow committed statistics when no draws are pending, otherwise materialize
     /// one independent receiver containing both committed and pending moments.
     /// This never flushes or drains the worker. Use its `snapshot_view()` to serialize
@@ -311,7 +298,7 @@ impl EventProcessingRuntime {
     /// ```
     /// use feynkit_observables::ObservableBundleDefinition;
     /// let mut worker = ObservableBundleDefinition::default().worker();
-    /// worker.update_results(0)?;
+    /// worker.update_results()?;
     /// let receiver = worker.accumulator_view()?;
     /// assert_eq!(serde_json::to_value(receiver.snapshot_view())?,
     ///     serde_json::to_value(worker.snapshot_bundle()?)?);
@@ -396,7 +383,7 @@ mod tests {
         .unwrap();
         let mut worker = EventProcessingRuntime::from_settings(&settings).unwrap();
         worker.accumulate_sample::<f64>(&[], &1.0).unwrap();
-        worker.update_results(0).unwrap();
+        worker.update_results().unwrap();
         let before_committed = worker.committed.as_ref().unwrap().snapshot_bundle();
         worker.pending.sample_count = usize::MAX;
         let before_pending = worker.pending.snapshot(worker.definition.id());
@@ -409,7 +396,7 @@ mod tests {
             Err(ObservableError::InvalidContribution(message)) if message == "sample count overflow"
         ));
         assert!(matches!(
-            worker.update_results(1),
+            worker.update_results(),
             Err(ObservableError::InvalidContribution(message)) if message == "sample count overflow"
         ));
         assert_eq!(

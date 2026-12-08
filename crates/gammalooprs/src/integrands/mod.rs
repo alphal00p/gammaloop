@@ -161,10 +161,15 @@ impl Integrand {
         }
     }
 
-    pub fn merge_runtime_results(&mut self, other: &mut Integrand) -> Result<()> {
+    /// Drain another integrand's pending observable draws; retained history stays at its source.
+    /// See [`ProcessIntegrand::drain_pending_observables_from`] for the process-level contract.
+    ///
+    /// # Errors
+    /// Rejects incompatible initialized runtimes or invalid statistics before either is changed.
+    pub fn drain_pending_observables_from(&mut self, other: &mut Integrand) -> Result<()> {
         match (self, other) {
             (Integrand::ProcessIntegrand(lhs), Integrand::ProcessIntegrand(rhs)) => {
-                lhs.merge_event_processing_runtime(rhs)
+                lhs.drain_pending_observables_from(rhs)
             }
             #[cfg(test)]
             _ => Ok(()),
@@ -175,11 +180,9 @@ impl Integrand {
     ///
     /// # Errors
     /// Rejects invalid moments or counter overflow without draining pending draws.
-    pub fn update_runtime_results(&mut self, iter: usize) -> Result<(), ObservableError> {
+    pub fn update_runtime_results(&mut self) -> Result<(), ObservableError> {
         match self {
-            Integrand::ProcessIntegrand(integrand) => {
-                integrand.update_event_processing_runtime(iter)
-            }
+            Integrand::ProcessIntegrand(integrand) => integrand.update_event_processing_runtime(),
             #[cfg(test)]
             Integrand::TestProbe(_) => Ok(()),
         }

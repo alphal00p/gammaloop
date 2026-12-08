@@ -1257,14 +1257,14 @@ events = [hep.ObservableEvent([], [hep.FourMomentum(4, value, 0, 0)], [], [1], (
 assert quantity.evaluate(events[0])[0].value == 0.75
 settings = {'quantities': {'px': definition}, 'observables': {'px': {
     'quantity': 'px', 'kind': 'continuous', 'x_min': 0, 'x_max': 2, 'n_bins': 2,
-    'misbinning_max_normalized_distance': 0.5}}}
+    'misbinning_max_normalized_distance': 0.51}}}
 accumulator = hep.ObservableAccumulator(json.dumps(settings))
 accumulator.accumulate_sample([events])
 accumulator.accumulate_sample([events], 0)
 snapshot = accumulator.snapshot()
 raw = json.loads(snapshot.to_json())['histograms']['px']
 assert raw['sample_count'] == 2
-assert raw['statistics']['mitigated_pair_count'] == 1
+assert raw['statistics']['mitigated_cluster_count'] == 1
 assert [entry['sum_weights'] for entry in raw['bins']] == [2, 2]
 assert snapshot.integral('px') == (2.0, 2.0)
 coarse = snapshot.rebin('px', 2)

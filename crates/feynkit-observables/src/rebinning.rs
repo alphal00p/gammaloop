@@ -75,6 +75,29 @@ impl HistogramSnapshot {
         ))
     }
 
+    /// Copy a validated centered bin moment including all of this histogram's draws.
+    /// Indices follow display order; B and B+1 denote underflow and overflow.
+    /// Ordinary uncertainty queries should use [`Self::variance`]. This scalar view
+    /// also supports explicit larger sample counts by appending implicit zero draws.
+    ///
+    /// ```
+    /// use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState};
+    /// let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?;
+    /// histogram.fill_continuous_sample(&[(0.5, 2.0)])?;
+    /// let moment = histogram.snapshot().bin_moment(0)?;
+    /// assert_eq!(moment.variance(2)?, 1.0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Rejects invalid bin indices, inconsistent raw moments, and invalid sample counts.
+    pub fn bin_moment(&self, index: usize) -> Result<CenteredMoment> {
+        let (bin, _) = self.bin_with_moment_index(DisplayBinIndex::new(index))?;
+        bin.centered
+            .validate_raw(bin.sum_weights, bin.sum_weights_squared, self.sample_count)?;
+        bin.centered.padded(self.sample_count)
+    }
+
     /// Variance of a bin's estimated mean. Indices follow snapshot display order;
     /// indices B and B+1 denote underflow and overflow. See [`Self::statistical_status`].
     /// This convenience interface accepts `usize`; internal identity conversion
@@ -83,10 +106,7 @@ impl HistogramSnapshot {
     /// # Errors
     /// Fails for invalid indices, fewer than two samples, or invalid moments.
     pub fn variance(&self, index: usize) -> Result<f64> {
-        let (bin, _) = self.bin_with_moment_index(DisplayBinIndex::new(index))?;
-        bin.centered
-            .validate_raw(bin.sum_weights, bin.sum_weights_squared, self.sample_count)?;
-        bin.centered.variance(self.sample_count)
+        self.bin_moment(index)?.variance(self.sample_count)
     }
 
     /// Covariance of two estimated means, using the indexing of [`Self::variance`].

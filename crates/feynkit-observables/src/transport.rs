@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::io::Write;
 
-const DELTA_MAGIC: &[u8; 8] = b"FKOBD\0\0\x03";
-const SAMPLE_MAGIC: &[u8; 8] = b"FKOBS\0\0\x03";
+const DELTA_MAGIC: &[u8; 8] = b"FKOBD\0\0\x04";
+const SAMPLE_MAGIC: &[u8; 8] = b"FKOBS\0\0\x04";
 
 fn encode(value: &impl Serialize, magic: &[u8; 8]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();

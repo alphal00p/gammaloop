@@ -1,11 +1,14 @@
 use bincode::config;
 use bincode::serde as bincode_serde;
 use feynkit_observables::{
-    BinContribution, CovarianceMode, DiscreteBinOrdering, EventProcessingSettings,
-    HistogramAccumulatorState, HistogramSample, HistogramStatisticsSnapshot,
-    IndependentEstimateLayout, ObservableAccumulatorBundle, ObservableBundleDefinition,
-    ObservablePhase, ObservableSample, ObservableSnapshotBundle, ObservableStatisticsSnapshot,
+    BinContribution, ContinuousHistogramConfig, CovarianceMode, DiscreteBinOrdering, Event,
+    EventMetadata, EventProcessingSettings, HistogramAccumulatorState, HistogramEstimator,
+    HistogramSample, HistogramSnapshot, HistogramStatisticsSnapshot,
+    IndependentEstimateAccumulator, IndependentEstimateContribution, IndependentEstimateLayout,
+    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBundleDefinition, ObservablePhase,
+    ObservableSample, ObservableSnapshotBundle, ObservableStatisticsSnapshot,
 };
+use serde_json::Value;
 use serde_json::json;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -13,6 +16,184 @@ use std::io::{Error as IoError, Result as IoResult, Write};
 use support::{RawSecondMoments, assert_statistics_close};
 
 pub mod support;
+
+#[test]
+fn borrowed_live_merge_preserves_source_and_explicit_drain_consumes_all_draws() {
+    let mut source =
+        HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default()).unwrap();
+    source.fill_continuous_sample(&[(0.25, 2.0)]).unwrap();
+    source.update_results();
+    source.fill_continuous_sample(&[(0.75, -1.0)]).unwrap();
+    let before = serde_json::to_value(&source).unwrap();
+    let mut borrowed_target =
+        HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default()).unwrap();
+    borrowed_target.merge_in_place(&source).unwrap();
+    assert_eq!(serde_json::to_value(&source).unwrap(), before);
+    assert_eq!(borrowed_target.total_sample_count(), 2);
+    assert_eq!(source.sample_count(), 1);
+    let mut draining_target =
+        HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default()).unwrap();
+    let source_bins = source.bins().as_ptr();
+    draining_target.drain_from(&mut source).unwrap();
+    assert_eq!(draining_target.snapshot(), borrowed_target.snapshot());
+    assert_eq!(source.total_sample_count(), 0);
+    assert_eq!(source.bins().as_ptr(), source_bins);
+    assert_eq!(
+        source.snapshot(),
+        HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())
+            .unwrap()
+            .snapshot()
+    );
+}
+
+#[test]
+fn last_incompatible_histogram_keeps_both_merge_inputs_unchanged() {
+    let definition = definition(CovarianceMode::Full);
+    let mut receiver = definition.accumulator();
+    receiver
+        .accumulate_sample(&sample(&definition, 1.0))
+        .unwrap();
+    let mut source = definition.accumulator();
+    source
+        .accumulate_sample(&sample(&definition, -2.0))
+        .unwrap();
+    receiver.definition = None;
+    source.definition = None;
+    source.histograms.insert(
+        "z".into(),
+        HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+            title: "incompatible last histogram".into(),
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let receiver_before = serde_json::to_value(&receiver).unwrap();
+    let source_before = serde_json::to_value(&source).unwrap();
+    assert!(receiver.prepare_merge_accumulator(&source).is_err());
+    assert_eq!(serde_json::to_value(&receiver).unwrap(), receiver_before);
+    assert_eq!(serde_json::to_value(&source).unwrap(), source_before);
+    let mut receiver_snapshot = receiver.snapshot_bundle();
+    let source_snapshot = source.snapshot_bundle();
+    let receiver_snapshot_before = receiver_snapshot.clone();
+    let source_snapshot_before = source_snapshot.clone();
+    assert!(receiver_snapshot.merge_in_place(&source_snapshot).is_err());
+    assert_eq!(receiver_snapshot, receiver_snapshot_before);
+    assert_eq!(source_snapshot, source_snapshot_before);
+    assert!(receiver.prepare_merge_snapshot(&source_snapshot).is_err());
+    assert_eq!(serde_json::to_value(&receiver).unwrap(), receiver_before);
+    assert_eq!(source_snapshot, source_snapshot_before);
+}
+
+#[test]
+fn pending_drain_is_atomic_and_excludes_retained_history() {
+    let definition = definition(CovarianceMode::Full);
+    let mut source = definition.worker();
+    source
+        .accumulate_contribution(&sample(&definition, 3.0))
+        .unwrap();
+    source.update_results().unwrap();
+    let retained = source.snapshot_bundle().unwrap();
+    source
+        .accumulate_contribution(&sample(&definition, -2.0))
+        .unwrap();
+    let pending_before = source.clone().take_delta();
+    let source_before = source.snapshot_bundle().unwrap();
+    let mut full_receiver = definition.worker();
+    let mut exhausted = serde_json::to_value(full_receiver.take_delta()).unwrap();
+    exhausted["sample_count"] = json!(usize::MAX);
+    full_receiver
+        .merge_delta(&serde_json::from_value(exhausted).unwrap())
+        .unwrap();
+    let receiver_before = full_receiver.clone().take_delta();
+    assert!(full_receiver.drain_pending_from(&mut source).is_err());
+    assert_eq!(full_receiver.clone().take_delta(), receiver_before);
+    assert_eq!(source.clone().take_delta(), pending_before);
+    assert_eq!(source.snapshot_bundle().unwrap(), source_before);
+    let mut receiver = definition.worker();
+    receiver.drain_pending_from(&mut source).unwrap();
+    assert_eq!(receiver.take_delta(), pending_before);
+    assert_eq!(source.pending_sample_count(), 0);
+    assert_eq!(source.snapshot_bundle().unwrap(), retained);
+}
+
+#[test]
+fn previous_distance_only_card_can_start_fresh_but_legacy_results_cannot_resume() {
+    let old: Value =
+        serde_json::from_str(include_str!("fixtures/v3-legacy-distance.json")).unwrap();
+    let card: EventProcessingSettings =
+        serde_json::from_value(old["definition"]["settings"].clone()).unwrap();
+    assert!(
+        !old["definition"]["settings"]["observables"]["x"]
+            .as_object()
+            .unwrap()
+            .contains_key("misbinning_mode")
+    );
+    let current = ObservableBundleDefinition::new(&card).unwrap();
+    assert_eq!(
+        current.histograms().next().unwrap().1.estimator,
+        HistogramEstimator::ClusterMisbinning {
+            max_normalized_distance: 0.5
+        }
+    );
+    let events = [(0.75, 10.0), (0.875, 10.0), (1.125, -17.0)]
+        .into_iter()
+        .map(|(coordinate, weight)| {
+            Event::new(
+                vec![],
+                vec![[4.0, coordinate, 0.0, 0.0].into()],
+                vec![],
+                vec![1],
+                weight.into(),
+                EventMetadata::default(),
+            )
+        })
+        .collect::<Result<Vec<Event<f64>>, _>>()
+        .unwrap();
+    let mut worker = current.worker();
+    worker.accumulate_sample(&[events], &1.0).unwrap();
+    let fresh = worker.snapshot_bundle().unwrap();
+    assert_eq!(fresh.histograms["x"].bins[0].sum_weights, 2.0);
+    assert_eq!(fresh.histograms["x"].bins[1].sum_weights, 1.0);
+    assert_eq!(old["definition"]["version"], 3);
+    let error = serde_json::from_value::<ObservableBundleDefinition>(old["definition"].clone())
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported observable definition version")
+    );
+
+    let old_histogram = &old["statistics"]["histograms"]["x"];
+    assert_eq!(old_histogram["bins"][0]["sum_weights"], 6.5);
+    assert_eq!(old_histogram["bins"][1]["sum_weights"], -3.5);
+    assert_eq!(
+        old_histogram["correlations"]["estimator"]["type"],
+        "legacy_misbinning"
+    );
+    let error = serde_json::from_value::<HistogramSnapshot>(old_histogram.clone()).unwrap_err();
+    assert!(error.to_string().contains("legacy-paired raw histogram"));
+    assert!(
+        serde_json::from_value::<ObservableStatisticsSnapshot>(old["statistics"].clone()).is_err()
+    );
+    let sample_bytes: Vec<u8> = serde_json::from_value(old["sample_bytes"].clone()).unwrap();
+    let delta_bytes: Vec<u8> = serde_json::from_value(old["delta_bytes"].clone()).unwrap();
+    assert!(ObservableSample::from_bytes(&sample_bytes).is_err());
+    assert!(ObservableBatchDelta::from_bytes(&delta_bytes).is_err());
+
+    assert!(
+        serde_json::from_value::<IndependentEstimateAccumulator>(old["campaign"].clone()).is_err()
+    );
+    let old_contribution: IndependentEstimateContribution =
+        serde_json::from_value(old["contribution"].clone()).unwrap();
+    let mut campaign =
+        IndependentEstimateLayout::from_snapshots([&current.accumulator().snapshot_bundle()])
+            .unwrap()
+            .into_accumulator()
+            .unwrap();
+    let before = campaign.clone();
+    assert!(campaign.add_contribution(&old_contribution).is_err());
+    assert_eq!(campaign, before);
+}
 
 #[test]
 fn protocol_two_afb_snapshot_is_rejected_before_reinterpreting_its_definition() {
@@ -73,7 +254,7 @@ fn sample(definition: &ObservableBundleDefinition, weight: f64) -> ObservableSam
                 statistics: HistogramStatisticsSnapshot {
                     in_range_entry_count: 3,
                     nan_value_count: 1,
-                    mitigated_pair_count: 0,
+                    mitigated_cluster_count: 0,
                 },
             })
             .collect(),
@@ -360,7 +541,7 @@ fn runtime_publication_borrows_committed_state_and_preserves_pending_draws() {
             );
         }
         assert_eq!(worker.pending_sample_count(), 1);
-        worker.update_results(0).unwrap();
+        worker.update_results().unwrap();
         assert!(matches!(
             worker.accumulator_view().unwrap(),
             Cow::Borrowed(_)
@@ -387,7 +568,7 @@ fn moving_worker_owner_before_commit_reuses_history_without_changing_reduction()
     initial
         .accumulate_contribution(&sample(&definition, 1.0))
         .unwrap();
-    initial.update_results(0).unwrap();
+    initial.update_results().unwrap();
     let checkpoint = initial.snapshot_bundle().unwrap();
     let mut aborted = initial.clone();
     aborted
@@ -408,9 +589,9 @@ fn moving_worker_owner_before_commit_reuses_history_without_changing_reduction()
     let mut workers = workers.into_iter();
     let mut owner = workers.next().unwrap();
     for mut worker in workers {
-        owner.merge_samples(&mut worker).unwrap();
+        owner.drain_pending_from(&mut worker).unwrap();
     }
-    owner.update_results(1).unwrap();
+    owner.update_results().unwrap();
     assert_eq!(
         owner.accumulator_view().unwrap().histograms["a"]
             .bins()
@@ -451,6 +632,42 @@ fn live_medians_match_snapshots_without_flushing() {
         }
         receiver.update_results();
     }
+}
+
+#[test]
+fn snapshot_merge_preserves_extreme_finite_uniform_geometry() {
+    let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+        x_min: -1.0e308,
+        x_max: 0.0,
+        n_bins: 3,
+        ..ContinuousHistogramConfig::default()
+    })
+    .unwrap();
+    histogram
+        .fill_continuous_sample(&[(-9.0e307, 2.0), (-5.0e307, -1.0), (-1.0e307, 3.0)])
+        .unwrap();
+    histogram.fill_continuous_sample(&[]).unwrap();
+    let mut target = ObservableAccumulatorBundle {
+        definition: None,
+        histograms: BTreeMap::from([("wide".into(), histogram)]),
+    };
+    let snapshot = target.snapshot_bundle();
+    let source_bytes = serde_json::to_vec(&snapshot).unwrap();
+    target.prepare_merge_snapshot(&snapshot).unwrap().commit();
+    let merged = target.snapshot_bundle();
+    merged.validate().unwrap();
+    assert_eq!(merged.histograms["wide"].sample_count, 4);
+    for (original, merged) in snapshot.histograms["wide"]
+        .bins
+        .iter()
+        .zip(&merged.histograms["wide"].bins)
+    {
+        assert_eq!(merged.x_min, original.x_min);
+        assert_eq!(merged.x_max, original.x_max);
+        assert_eq!(merged.sum_weights, 2.0 * original.sum_weights);
+        assert_eq!(merged.entry_count, 2 * original.entry_count);
+    }
+    assert_eq!(source_bytes, serde_json::to_vec(&snapshot).unwrap());
 }
 
 #[test]
