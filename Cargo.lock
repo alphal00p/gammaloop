@@ -5387,6 +5387,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustred"
+version = "0.1.0"
+source = "git+https://github.com/alphal00p/rustred?branch=main#42bae6e0a4031203db71a052975ebab0bd66eeb1"
+dependencies = [
+ "bincode 2.0.1",
+ "blake3",
+ "hashbrown 0.17.1",
+ "once_cell",
+ "rand 0.9.4",
+ "rayon",
+ "rustred-order",
+ "symbolica",
+]
+
+[[package]]
+name = "rustred-app"
+version = "0.1.0"
+source = "git+https://github.com/alphal00p/rustred?branch=main#42bae6e0a4031203db71a052975ebab0bd66eeb1"
+dependencies = [
+ "bincode 2.0.1",
+ "blake3",
+ "flate2",
+ "rayon",
+ "rustred",
+ "serde",
+ "serde_json",
+ "symbolica",
+ "toml 1.1.2+spec-1.1.0",
+]
+
+[[package]]
+name = "rustred-order"
+version = "0.1.0"
+source = "git+https://github.com/alphal00p/rustred?branch=main#42bae6e0a4031203db71a052975ebab0bd66eeb1"
+
+[[package]]
 name = "rustversion"
 version = "1.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7656,18 +7692,28 @@ name = "vakint"
 version = "0.1.2"
 dependencies = [
  "ahash 0.8.12",
+ "arrayvec",
  "colored",
  "eyre",
+ "feynkit-graph",
+ "feynkit-kinematics",
+ "feynkit-model",
+ "feynkit-py",
  "feynkit-tensor",
+ "flate2",
  "idenso",
  "log",
  "pyo3",
  "pyo3-stub-gen",
+ "pyo3-stub-gen-derive",
  "regex",
  "rug",
+ "rustred",
+ "rustred-app",
  "spenso",
  "spenso-macros",
  "symbolica",
+ "symbolica-data",
  "thiserror 2.0.18",
  "tracing-subscriber",
  "version-compare",

@@ -58,6 +58,8 @@ rand = "0.9.4"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "underline-color", "layout-cache"] }
 rayon = "1.5"
 regex = "1.12.3"
+rustred = { git = "https://github.com/alphal00p/rustred", branch = "main", default-features = false }
+rustred-app = { git = "https://github.com/alphal00p/rustred", branch = "main", default-features = false }
 schemars = "1.2.1"
 serde = "1.0.228"
 self_cell = "1.2.2"
@@ -67,6 +69,7 @@ smartstring = "1.0.1"
 spenso = { path = "crates/spenso/", default-features = false }
 spenso-hep-lib = { path = "crates/spenso-hep-lib/", default-features = false }
 spenso-macros = { path = "crates/spenso-macros/", default-features = false }
+symbolica-data = { path = "crates/symbolica-data/" }
 symbolica-notation = { path = "crates/symbolica-notation/", default-features = false }
 symbolica-utils = { path = "crates/symbolica-utils/", default-features = false }
 symbolica = { version = "3.0.1", default-features = false }

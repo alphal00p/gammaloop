@@ -14,16 +14,25 @@ categories = ["science"]
 spenso-macros = { workspace = true }
 pyo3 = { workspace = true, features = ["anyhow"], optional = true }
 pyo3-stub-gen = { workspace = true, default-features = false, optional = true }
+pyo3-stub-gen-derive = { workspace = true, optional = true }
 
 ahash = "0.8.12"
+arrayvec = "0.7.4"
 colored = { workspace = true }
 eyre = { workspace = true }
+feynkit-graph = { workspace = true, optional = true }
+feynkit-kinematics = { workspace = true, optional = true }
+feynkit-py = { workspace = true, optional = true }
 feynkit-tensor = { workspace = true }
+flate2 = "1.1.9"
 idenso = { workspace = true, default-features = false }
 log = "0.4.29"
 regex = "1.12.2"
 rug = "1.28.0"
+rustred = { workspace = true }
+rustred-app = { workspace = true }
 spenso = { workspace = true }
+symbolica-data = { workspace = true }
 thiserror = { workspace = true }
 version-compare = "0.2.1"
 
@@ -32,13 +41,30 @@ workspace = true
 default-features = false
 features = ["integer-gmp", "float-mpfr", "tracing_max_level_info"]
 
+[build-dependencies]
+symbolica-data = { workspace = true }
+
 [dev-dependencies]
+feynkit-model = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 
 [features]
-python-stubs = [
-  "dep:pyo3-stub-gen",
+feynkit-ingress = ["dep:feynkit-graph", "dep:feynkit-kinematics"]
+# Expose candidate diagnostics and offline validation helpers.
+experimental-rustred = []
+python = [
+  "dep:pyo3",
+  "dep:pyo3-stub-gen-derive",
   "symbolica/python_export",
+  "feynkit-ingress",
+  "dep:feynkit-py",
+]
+python-stubs = [
+  "python",
+  "dep:pyo3-stub-gen",
+  "feynkit-py/python-stubs",
   "symbolica/python_stubgen",
 ]
-python = ["dep:pyo3", "symbolica/python_export"]
+
+[package.metadata.symbolica-data]
+manifest = "data.json"

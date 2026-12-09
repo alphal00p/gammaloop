@@ -2,7 +2,9 @@
 # ruff: noqa: E501, F401
 
 import builtins
+import symbolica
 import typing
+from symbolica.community.hepkit import FeynmanDiagram, IntegralFamily
 from symbolica.core import Expression
 
 @typing.final
@@ -269,6 +271,34 @@ class VakintEvaluationMethod:
         ```
         """
     @classmethod
+    def new_rustred_method(cls, substitute_masters: typing.Optional[builtins.bool] = None) -> VakintEvaluationMethod:
+        r"""
+        Create the opt-in FORM-independent RustRed scalar-integral evaluation method.
+
+        This method leaves Vakint's tensor-reduction selection unchanged. It uses
+        shipped closing artifacts for supported one- through three-loop equal-mass
+        vacuum families and guarded, finite-tested candidate programs at four loops.
+        Four-loop success is pointwise reduction, not arbitrary-index closure.
+        The default FeynKit tensor prepass is also FORM-independent; explicitly
+        choosing the historical AlphaLoop tensor prepass still requires FORM.
+
+        ## Examples
+        ```python
+        >>> from symbolica.community.hepkit.vakint import VakintEvaluationMethod
+        >>> rustred_method = VakintEvaluationMethod.new_rustred_method(
+        ...     substitute_masters=True
+        ... )
+        >>> "RustRed" in str(rustred_method)
+        True
+        ```
+
+        Parameters
+        ----------
+
+        substitute_masters : Optional[bool]
+           Whether to substitute Vakint's known master evaluations. Default is True.
+        """
+    @classmethod
     def new_matad_method(cls, expand_masters: typing.Optional[builtins.bool] = None, susbstitute_masters: typing.Optional[builtins.bool] = None, substitute_hpls: typing.Optional[builtins.bool] = None, direct_numerical_substition: typing.Optional[builtins.bool] = None) -> VakintEvaluationMethod:
         r"""
         Create a new VakintEvaluationMethod instance representing the MATAD method.
@@ -387,6 +417,14 @@ class VakintExpression:
 
     Construct this wrapper from a Symbolica expression before applying Vakint operations.
     """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Display through Symbolica's native rich expression printer.
+        """
+    def formatted(self, **options: typing.Any) -> symbolica.FormattedOutput:
+        r"""
+        Return Symbolica's `FormattedOutput`; keyword options are forwarded unchanged.
+        """
     def __str__(self) -> builtins.str:
         r"""
         String representation of the VakintExpression.
@@ -446,6 +484,21 @@ class VakintNumericalResult:
     r"""
     Numerical Laurent series in the dimensional-regularization parameter epsilon.
     """
+    def to_expression(self, epsilon_symbol: typing.Optional[Expression] = None) -> Expression:
+        r"""
+        Return a native Symbolica expression without rounding coefficients to Python floats.
+
+        The default variable is `vakint::ε`. Use `Vakint.numerical_result_to_expression`
+        when the originating engine has a custom epsilon symbol.
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Display through Symbolica's native rich expression printer.
+        """
+    def formatted(self, **options: typing.Any) -> symbolica.FormattedOutput:
+        r"""
+        Return Symbolica's `FormattedOutput`; keyword options are forwarded unchanged.
+        """
     def __str__(self) -> builtins.str:
         r"""
         String representation of the numerical result.
@@ -543,3 +596,14 @@ class VakintNumericalResult:
         max_pull : Optional[float]
            The maximum pull for comparison. Default is 3.0.
         """
+
+def integral_from_diagram(diagram: FeynmanDiagram, family: IntegralFamily, numerator: Expression, *, powers: typing.Sequence[int] | None = None, parameter_substitutions: typing.Mapping[symbolica.Expression, symbolica.Expression] | None = None, external_momenta: typing.Sequence[Expression] = []) -> VakintExpression:
+    r"""
+    Build a native VakintExpression from a routed, uncut vacuum graph.
+
+    The family must retain the ordered physical denominator prefix in its stored
+    loop basis; auxiliary powers must be nonpositive. Numerators use native
+    Kinematics.scalar_product notation. Spectator order defines numerical vector
+    IDs. Parameter substitutions are simultaneous and must already be reflected
+    in the family's physical denominators. No graph factor is inserted.
+    """

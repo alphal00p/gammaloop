@@ -1,13 +1,20 @@
 #![allow(mixed_script_confusables)]
 pub mod alphaloop_numerics;
 mod citations;
+#[cfg(feature = "feynkit-ingress")]
+pub mod diagram_integral;
 pub mod fmft;
 pub mod fmft_numerics;
 pub mod graph;
 mod lorentz;
+mod master_precision;
+pub mod data_assets {
+    include!(concat!(env!("OUT_DIR"), "/data_assets.rs"));
+}
 pub mod matad;
 pub mod matad_numerics;
 mod projection;
+pub mod rustred_evaluation;
 pub mod symbols;
 pub mod topologies;
 pub mod utils;
@@ -25,6 +32,7 @@ use graph::Graph;
 use idenso::{CookMode, CookSettings};
 #[allow(unused)]
 use log::{debug, info, warn};
+pub use rustred_evaluation::{RustRedEvaluationError, RustRedEvaluationOptions};
 
 use regex::Regex;
 use rug::float::Constant;
@@ -193,18 +201,18 @@ fn create_unique_tmp_run_dir(base_dir: Option<&str>, prefix: &str) -> std::io::R
 static MINIMAL_FORM_VERSION: &str = "4.2.1";
 static MINIMAL_PYSECDEC_VERSION: &str = "1.6.4";
 
-const FORM_SRC: [(&str, &str); 5] = [
+const FORM_SRC: [(&str, symbolica_data::Asset); 5] = [
     (
         "integrateduv.frm",
-        include_str!("../form_src/alphaloop/integrateduv.frm"),
+        data_assets::FORM_SRC_ALPHALOOP_INTEGRATEDUV_FRM,
     ),
     (
         "tensorreduce.frm",
-        include_str!("../form_src/alphaloop/tensorreduce.frm"),
+        data_assets::FORM_SRC_ALPHALOOP_TENSORREDUCE_FRM,
     ),
-    ("pvtab10.h", include_str!("../form_src/alphaloop/pvtab10.h")),
-    ("fmft.frm", include_str!("../form_src/fmft/fmft.frm")),
-    ("matad-ng.hh", include_str!("../form_src/matad/matad-ng.hh")),
+    ("pvtab10.h", data_assets::FORM_SRC_ALPHALOOP_PVTAB10_H),
+    ("fmft.frm", data_assets::FORM_SRC_FMFT_FMFT_FRM),
+    ("matad-ng.hh", data_assets::FORM_SRC_MATAD_MATAD_NG_HH),
 ];
 
 #[derive(Error, Debug)]
@@ -280,6 +288,8 @@ pub enum VakintError {
     FeynKitLoopDot(String),
     #[error("unknown numerator tensor reduction method '{0}'; expected 'alphaloop' or 'feynkit'")]
     InvalidTensorReductionMethod(String),
+    #[error(transparent)]
+    RustRedEvaluation(#[from] RustRedEvaluationError),
     #[error("unknown vakint error")]
     Unknown,
 }
@@ -661,6 +671,7 @@ pub struct Integral {
     graph: Graph,
     node_pairs: HashMap<Symbol, HashSet<Symbol>>,
     unoriented_generic_pattern: FullPattern,
+    parent_routing: Option<(Atom, Arc<[Atom]>)>,
 }
 
 impl fmt::Display for Integral {
@@ -857,6 +868,7 @@ impl Integral {
                 graph: Graph::default(),
                 unoriented_generic_pattern: all_accepting_pattern,
                 node_pairs: HashMap::new(),
+                parent_routing: None,
             });
         }
         let e = canonical_expression.clone().unwrap();
@@ -1136,6 +1148,7 @@ impl Integral {
             graph,
             unoriented_generic_pattern,
             node_pairs,
+            parent_routing: None,
         })
     }
 
@@ -1752,6 +1765,8 @@ pub enum VakintDependency {
 #[derive(Debug, Clone)]
 pub enum EvaluationMethod {
     AlphaLoop(AlphaLoopOptions),
+    /// FORM-independent scalar reduction through shipped RustRed IBP artifacts.
+    RustRed(RustRedEvaluationOptions),
     MATAD(MATADOptions),
     FMFT(FMFTOptions),
     PySecDec(PySecDecOptions),
@@ -1761,6 +1776,7 @@ impl fmt::Display for EvaluationMethod {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EvaluationMethod::AlphaLoop(opts) => write!(f, "AlphaLoop ({})", opts),
+            EvaluationMethod::RustRed(opts) => write!(f, "RustRed ({})", opts),
             EvaluationMethod::MATAD(opts) => write!(f, "MATAD ({})", opts),
             EvaluationMethod::FMFT(opts) => write!(f, "FMFT ({})", opts),
             EvaluationMethod::PySecDec(opts) => {
@@ -1784,6 +1800,9 @@ impl EvaluationMethod {
                     && topology.get_integral().alphaloop_expression.is_some()
                     && settings.number_of_terms_in_epsilon_expansion <= 4
                     && topology.get_integral().n_loops <= 3
+            }
+            EvaluationMethod::RustRed(options) => {
+                rustred_evaluation::supports(settings, topology, options)
             }
             EvaluationMethod::MATAD(_) => {
                 let integral = topology.get_integral();
@@ -1852,6 +1871,7 @@ impl EvaluationMethod {
             EvaluationMethod::AlphaLoop(_) => {
                 vec![VakintDependency::FORM]
             }
+            EvaluationMethod::RustRed(_) => vec![],
             EvaluationMethod::MATAD(_) => {
                 vec![VakintDependency::FORM]
             }
@@ -1932,6 +1952,9 @@ impl EvaluationMethod {
             EvaluationMethod::AlphaLoop(opts) => {
                 vakint.alphaloop_evaluate(settings, numerator, integral_specs, opts)
             }
+            EvaluationMethod::RustRed(opts) => {
+                vakint.rustred_evaluate(settings, numerator, integral_specs, opts)
+            }
             EvaluationMethod::MATAD(opts) => {
                 vakint.matad_evaluate(settings, numerator, integral_specs, opts)
             }
@@ -1999,6 +2022,12 @@ impl EvaluationOrder {
     pub fn matad_only(matad_options: Option<MATADOptions>) -> Self {
         EvaluationOrder(vec![EvaluationMethod::MATAD(
             matad_options.unwrap_or_default(),
+        )])
+    }
+    /// Select only the FORM-independent RustRed scalar evaluator.
+    pub fn rustred_only() -> Self {
+        EvaluationOrder(vec![EvaluationMethod::RustRed(
+            RustRedEvaluationOptions::default(),
         )])
     }
     pub fn fmft_only(fmft_options: Option<FMFTOptions>) -> Self {
@@ -2937,8 +2966,8 @@ impl VakintTerm {
         vars.insert("numerator".into(), form_expression);
         vars.insert("additional_symbols".into(), form_header_additions);
 
-        let rendered =
-            Vakint::render_template(include_str!("../templates/run_tensor_reduction.txt"), &vars);
+        let template = data_assets::TEMPLATES_RUN_TENSOR_REDUCTION_TXT.text()?;
+        let rendered = Vakint::render_template(&template, &vars);
 
         // println!("Rendered: {}", rendered);
         let form_result = vakint.run_form(
@@ -5393,10 +5422,8 @@ Evaluated (n_loops=1, mu_r=1) :
             vars.insert("couplings_prefactor".into(), "'1'".into());
             vars.insert("couplings_values".into(), "{}".into());
 
-            let rendered = Self::render_template(
-                include_str!("../templates/run_pySecDec_template.txt"),
-                &vars,
-            );
+            let template = data_assets::TEMPLATES_RUN_PYSECDEC_TEMPLATE_TXT.text()?;
+            let rendered = Self::render_template(&template, &vars);
 
             vec![
                 ("run_pySecDec.py".into(), rendered),
@@ -5674,10 +5701,8 @@ Evaluated (n_loops=1, mu_r=1) :
         vars.insert("numerator".into(), form_expression);
         vars.insert("additional_symbols".into(), form_header_additions);
 
-        let rendered = Self::render_template(
-            include_str!("../templates/run_alphaloop_integral_evaluation.txt"),
-            &vars,
-        );
+        let template = data_assets::TEMPLATES_RUN_ALPHALOOP_INTEGRAL_EVALUATION_TXT.text()?;
+        let rendered = Self::render_template(&template, &vars);
         let form_result = self.run_form(
             settings,
             &["integrateduv.frm".into()],
@@ -5738,6 +5763,16 @@ Evaluated (n_loops=1, mu_r=1) :
             Atom::var(vk_symbol!(settings.mu_r_sq_symbol.as_str()))
         );
         if opts.susbstitute_masters {
+            symbolica_data::Asset::prepare(
+                data_assets::ALL,
+                "vakint/numerics/alphaloop_numerics/",
+            )?;
+            master_precision::MasterPrecisionWarnings::new(settings).check_substitutions(
+                evaluated_integral.as_view(),
+                DIRECT_SUBSTITUTIONS
+                    .iter()
+                    .map(|(source, (target, condition))| (source, target, Some(condition))),
+            );
             let processed_constants = DIRECT_SUBSTITUTIONS
                 .iter()
                 .map(|(src, (trgt, condition))| {
@@ -6633,8 +6668,9 @@ Evaluated (n_loops=1, mu_r=1) :
                 .iter()
                 .find(|(name, _)| *name == resource)
                 .unwrap()
-                .1;
-            fs::write(tmp_dir.join(resource), source)?;
+                .1
+                .bytes()?;
+            fs::write(tmp_dir.join(resource), &*source)?;
         }
         fs::write(tmp_dir.join(&input.0), &input.1)?;
         USED_CITATIONS.record(CitationSource::Form);
