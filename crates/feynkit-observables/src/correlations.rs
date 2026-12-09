@@ -513,7 +513,7 @@ impl CenteredMoment {
 
     /// Check raw reporting sums against the authoritative scalar centered state.
     /// See the type example. This does not obtain variance by raw subtraction.
-    /// Subnormal squares are compared within [`Self::subnormal_roundoff`].
+    /// Subnormal squares are compared within one subnormal spacing per accumulated product.
     ///
     /// # Errors
     /// Rejects malformed counters, nonfinite/negative squares, and inconsistent reporting sums.
