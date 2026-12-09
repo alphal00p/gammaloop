@@ -1363,6 +1363,30 @@ impl ProcessIntegrand {
         }
     }
 
+    /// Discard committed and pending observable draws, keeping the warmed definition.
+    /// A new integration starts from this state, even when the integrand was cloned from a
+    /// source that already accumulated draws. Integrands without observables are unchanged.
+    /// See [`Self::pending_observable_sample_count`] for the draws a reset removes.
+    pub fn reset_observable_statistics(&mut self) {
+        let runtime = match self {
+            Self::Amplitude(integrand) => integrand.event_processing_runtime_mut(),
+            Self::CrossSection(integrand) => integrand.event_processing_runtime_mut(),
+        };
+        if let Some(runtime) = runtime {
+            *runtime = EventProcessingRuntime::from(runtime.definition());
+        }
+    }
+
+    /// Number of observable draws accumulated since the last commit through
+    /// [`Self::update_event_processing_runtime`]. Cloning an integrand copies these draws.
+    pub fn pending_observable_sample_count(&self) -> usize {
+        let runtime = match self {
+            Self::Amplitude(integrand) => integrand.event_processing_runtime(),
+            Self::CrossSection(integrand) => integrand.event_processing_runtime(),
+        };
+        runtime.map_or(0, EventProcessingRuntime::pending_sample_count)
+    }
+
     /// Commit pending observable draws; see [`EventProcessingRuntime`] for a worker example.
     ///
     /// # Errors

@@ -176,6 +176,24 @@ impl Integrand {
         }
     }
 
+    /// Discard observable draws; see [`ProcessIntegrand::reset_observable_statistics`].
+    pub fn reset_observable_statistics(&mut self) {
+        match self {
+            Integrand::ProcessIntegrand(integrand) => integrand.reset_observable_statistics(),
+            #[cfg(test)]
+            Integrand::TestProbe(_) => {}
+        }
+    }
+
+    /// Uncommitted observable draws; see [`ProcessIntegrand::pending_observable_sample_count`].
+    pub fn pending_observable_sample_count(&self) -> usize {
+        match self {
+            Integrand::ProcessIntegrand(integrand) => integrand.pending_observable_sample_count(),
+            #[cfg(test)]
+            Integrand::TestProbe(_) => 0,
+        }
+    }
+
     /// Commit pending observable draws; see [`ProcessIntegrand::update_event_processing_runtime`].
     ///
     /// # Errors

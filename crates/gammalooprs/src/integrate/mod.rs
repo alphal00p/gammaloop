@@ -139,6 +139,20 @@ impl IntegrationSlot {
             reference_gaussian: None,
         }
     }
+
+    /// Every core receives a clone of this integrand and returns its pending observable
+    /// draws to the owner, so draws pending here would be counted once per core.
+    /// Iterations end by committing pending draws; a remaining draw is an engine bug.
+    fn require_committed_observables(&self) -> Result<()> {
+        let pending = self.integrand.pending_observable_sample_count();
+        if pending != 0 {
+            return Err(Report::msg(format!(
+                "Internal error: integrand {} entered an integration iteration with {pending} uncommitted observable draws. This is a bug.",
+                self.meta.key()
+            )));
+        }
+        Ok(())
+    }
 }
 
 pub struct HavanaIntegrateRequest {
@@ -2739,6 +2753,14 @@ where
             slot_first_non_trivial_discrete_breakdown_metadata,
         )
     };
+    // Observable statistics must describe exactly the draws in `integration_state`. Before
+    // the first completed iteration, discard draws the integrands retained from earlier use;
+    // later iterations start from the caller's restored completed-iteration checkpoint.
+    if integration_state.iter == 0 {
+        for slot in &mut slots {
+            slot.integrand.reset_observable_statistics();
+        }
+    }
     integration_state.monitored_discrete_path = monitored_discrete_setup.path;
     integration_state.first_non_trivial_discrete_label = monitored_discrete_setup.axis_label;
     integration_state.first_non_trivial_discrete_bin_descriptions =
@@ -2962,6 +2984,9 @@ where
             })
             .collect_vec();
 
+        for slot in &slots {
+            slot.require_committed_observables()?;
+        }
         let mut worker_states = n_points_per_core
             .iter()
             .enumerate()
@@ -3899,6 +3924,13 @@ fn evaluate_sample_list(
     iter: usize,
     max_eval: Complex<F<f64>>,
 ) -> Result<(Vec<EvaluationResult>, StatisticsCounter)> {
+    // Each chunk evaluates a clone whose pending draws are drained back into `integrand`.
+    let pending = integrand.pending_observable_sample_count();
+    if pending != 0 {
+        return Err(Report::msg(format!(
+            "Cannot evaluate a sample list from an integrand with {pending} uncommitted observable draws; every chunk would count them again."
+        )));
+    }
     let list_size = samples.len();
     let nvec_per_core = (list_size - 1) / num_cores + 1;
     let num_chunks = samples.chunks(nvec_per_core).len();
