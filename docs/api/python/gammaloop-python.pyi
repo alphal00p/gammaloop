@@ -1156,7 +1156,7 @@ class HistogramAccumulator:
     ```
     """
     @staticmethod
-    def continuous(title: builtins.str, x_min: builtins.float, x_max: builtins.float, n_bins: builtins.int, type_description: builtins.str = 'AL', phase: builtins.str = 'real', value_transform: builtins.str = 'identity', log_x_axis: builtins.bool = False, log_y_axis: builtins.bool = True) -> HistogramAccumulator:
+    def continuous(title: builtins.str, x_min: builtins.float, x_max: builtins.float, n_bins: builtins.int, type_description: builtins.str = 'AL', phase: builtins.str = 'real', value_transform: builtins.str = 'identity', log_x_axis: builtins.bool = False, log_y_axis: builtins.bool = True, include_upper_edge: builtins.bool = False) -> HistogramAccumulator:
         r"""
         Create an evenly binned continuous histogram accumulator.
 
@@ -1180,6 +1180,8 @@ class HistogramAccumulator:
             Request logarithmic horizontal-axis rendering.
         log_y_axis : bool, default=True
             Request logarithmic vertical-axis rendering.
+        include_upper_edge : bool, default=False
+            Assign a coordinate equal to ``x_max`` to the last bin instead of the overflow.
 
         Raises
         ------
@@ -1428,6 +1430,11 @@ class HistogramSnapshot:
     def x_max(self) -> typing.Optional[builtins.float]:
         r"""
         Upper continuous bound, absent for discrete bins.
+        """
+    @property
+    def include_upper_edge(self) -> builtins.bool:
+        r"""
+        Whether a coordinate equal to the upper bound belongs to the last bin.
         """
     @property
     def sample_count(self) -> builtins.int:

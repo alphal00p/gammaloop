@@ -787,6 +787,7 @@ impl NumericalStabilityHistogramAccumulator {
                         value_transform: ObservableValueTransform::Identity,
                         x_min,
                         x_max,
+                        include_upper_edge: false,
                         log_x_axis: false,
                         log_y_axis: false,
                         n_bins,

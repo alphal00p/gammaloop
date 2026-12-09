@@ -269,16 +269,6 @@ impl HistogramObservable {
                 if !value.is_finite() {
                     return None;
                 }
-                if self.histogram.value_transform == ObservableValueTransform::Identity
-                    && self.definition.continuous_closed_upper_endpoint()
-                        == Some(self.histogram.x_max)
-                    && value == self.histogram.x_max
-                {
-                    return Some((
-                        value,
-                        HistogramBinPosition::InRange(self.histogram.n_bins - 1),
-                    ));
-                }
                 self.histogram
                     .continuous_binning()
                     .position(value)

@@ -3076,6 +3076,13 @@
         "entry_selection": {
           "$ref": "#/$defs/EntrySelection"
         },
+        "include_upper_edge": {
+          "description": "Continuous histograms only: assign a transformed coordinate equal to x_max to the last bin instead of the overflow.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "kind": {
           "anyOf": [
             {
@@ -3961,6 +3968,14 @@
           "description": "PDG-filtered outgoing-particle quantity. See [`EventProcessingSettings`].",
           "type": "object",
           "properties": {
+            "beam_pdg": {
+              "description": "Beam for quantity = \"CosTheta\": the first incoming particle with this PDG, independent of the incoming order. Without a matching particle the quantity has no entries. Omit to use the second incoming particle.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int"
+            },
             "computation": {
               "description": "Quantity computation mode: scalar projection per object, exact object count, or pairwise quantity.",
               "$ref": "#/$defs/QuantityComputation"
@@ -4052,6 +4067,14 @@
           "properties": {
             "algorithm": {
               "$ref": "#/$defs/JetAlgorithm"
+            },
+            "beam_pdg": {
+              "description": "Beam for quantity = \"CosTheta\": the first incoming particle with this PDG, independent of the incoming order. Without a matching particle the quantity has no entries. Omit to use the second incoming particle.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int"
             },
             "clustered_pdgs": {
               "description": "Optional list of PDG IDs allowed to be clustered. Use null for caller-supplied defaults, or a compact list like [-1,1,21,82] in CLI key-value assignments.",
@@ -4153,30 +4176,6 @@
             }
           },
           "additionalProperties": false,
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "Cosines of all selected outgoing particles relative to the first incoming\nparticle with `beam_pdg`, independent of incoming/outgoing ordering.\nDefaults select positive-PDG quarks and the electron beam (`11`), not\na fixed incoming slot. Exact `+1` belongs to the last bin of an untransformed\nhistogram ending at the physical endpoint `1`.\n\n```\nuse feynkit_observables::QuantitySettings;\nlet settings: QuantitySettings = serde_json::from_str(\n    r#\"{\"type\":\"afb\",\"pdgs\":[5],\"beam_pdg\":11}\"#,\n)?;\nassert!(matches!(settings, QuantitySettings::AFB { beam_pdg: 11, .. }));\n# Ok::<(), serde_json::Error>(())\n```",
-          "type": "object",
-          "properties": {
-            "beam_pdg": {
-              "type": "integer",
-              "format": "int"
-            },
-            "pdgs": {
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "format": "int"
-              }
-            },
-            "type": {
-              "type": "string",
-              "const": "afb"
-            }
-          },
           "required": [
             "type"
           ]

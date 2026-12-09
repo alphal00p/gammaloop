@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             value_transform: ObservableValueTransform::Identity,
             x_min: -1.0,
             x_max: maximum,
+            include_upper_edge: false,
             log_x_axis: false,
             log_y_axis: false,
             n_bins: bins,

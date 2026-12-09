@@ -1,7 +1,7 @@
 //! Named quantity, selector, and histogram configuration schemas.
 
 use crate::projections;
-use crate::quantities::ResolvedQuantityComputation;
+use crate::quantities::{BeamReference, ResolvedQuantityComputation};
 use crate::{CovarianceMode, HistogramEstimator, ObservableError, ObservableScalar, Result};
 use bincode_trait_derive::{Decode, Encode};
 use feynkit_kinematics::{FourMomentum, JetAlgorithm};
@@ -149,11 +149,9 @@ impl FilterQuantity {
     ) -> Option<Scalar> {
         match self {
             FilterQuantity::Energy => Some(momentum.temporal.value.clone()),
-            FilterQuantity::CosThetaP => incoming_beam.map(|beam| {
-                let beam_spatial = &beam.spatial;
-                let momentum_spatial = &momentum.spatial;
-                beam_spatial.dot(momentum_spatial) / (beam_spatial.norm() * momentum_spatial.norm())
-            }),
+            FilterQuantity::CosThetaP => {
+                incoming_beam.map(|beam| projections::cos_theta(&beam.spatial, &momentum.spatial))
+            }
             FilterQuantity::PT => Some(momentum.pt()),
             FilterQuantity::Rapidity => Some(momentum.rapidity()),
             FilterQuantity::PseudoRapidity => Some(projections::pseudorapidity(momentum)),
@@ -384,6 +382,11 @@ pub struct QuantityComputationSettings {
         example = quantity_order_completion_example()
     )]
     pub order: QuantityOrder,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Beam for quantity = \"CosTheta\": the first incoming particle with this PDG, independent of the incoming order. Without a matching particle the quantity has no entries. Omit to use the second incoming particle."
+    )]
+    pub beam_pdg: Option<isize>,
 }
 
 impl QuantityComputationSettings {
@@ -402,6 +405,7 @@ impl QuantityComputationSettings {
             pairing: None,
             ordering: None,
             order: QuantityOrder::Descending,
+            beam_pdg: None,
         }
     }
 
@@ -411,6 +415,7 @@ impl QuantityComputationSettings {
                 quantity,
                 ordering,
                 order,
+                beam,
             } => Ok(Self {
                 computation: QuantityComputation::Scalar,
                 quantity: Some(quantity),
@@ -418,6 +423,7 @@ impl QuantityComputationSettings {
                 pairing: None,
                 ordering: Some(ordering),
                 order,
+                beam_pdg: beam.and_then(BeamReference::pdg),
             }),
             ResolvedQuantityComputation::Count => Ok(Self {
                 computation: QuantityComputation::Count,
@@ -426,6 +432,7 @@ impl QuantityComputationSettings {
                 pairing: None,
                 ordering: None,
                 order: QuantityOrder::Descending,
+                beam_pdg: None,
             }),
             ResolvedQuantityComputation::Pair {
                 quantity,
@@ -438,6 +445,7 @@ impl QuantityComputationSettings {
                 pairing: Some(pairing),
                 ordering: Some(QuantityOrdering::Quantity),
                 order,
+                beam_pdg: None,
             }),
         }
     }
@@ -446,13 +454,18 @@ impl QuantityComputationSettings {
         &self,
         source: QuantitySourceKind,
     ) -> Result<ResolvedQuantityComputation> {
-        match self.computation {
-            QuantityComputation::Scalar => Ok(ResolvedQuantityComputation::Scalar {
-                quantity: self.quantity.unwrap_or(FilterQuantity::PT),
-                ordering: self.ordering.unwrap_or(source.default_scalar_ordering()),
-                order: self.order,
-            }),
-            QuantityComputation::Count => Ok(ResolvedQuantityComputation::Count),
+        let resolved = match self.computation {
+            QuantityComputation::Scalar => {
+                let quantity = self.quantity.unwrap_or(FilterQuantity::PT);
+                ResolvedQuantityComputation::Scalar {
+                    quantity,
+                    ordering: self.ordering.unwrap_or(source.default_scalar_ordering()),
+                    order: self.order,
+                    beam: (quantity == FilterQuantity::CosThetaP)
+                        .then(|| BeamReference::from_pdg(self.beam_pdg)),
+                }
+            }
+            QuantityComputation::Count => ResolvedQuantityComputation::Count,
             QuantityComputation::Pair => {
                 let ordering = self.ordering.unwrap_or(QuantityOrdering::Quantity);
                 if ordering != QuantityOrdering::Quantity {
@@ -460,13 +473,24 @@ impl QuantityComputationSettings {
                         "Pair quantities only support ordering=Quantity, got ordering={ordering}"
                     )));
                 }
-                Ok(ResolvedQuantityComputation::Pair {
+                ResolvedQuantityComputation::Pair {
                     quantity: self.pair_quantity.unwrap_or(PairQuantity::DeltaR),
                     pairing: self.pairing.unwrap_or_default(),
                     order: self.order,
-                })
+                }
             }
+        };
+        if self.beam_pdg.is_some()
+            && !matches!(
+                resolved,
+                ResolvedQuantityComputation::Scalar { beam: Some(_), .. }
+            )
+        {
+            return Err(ObservableError::InvalidDefinition(
+                "beam_pdg only applies to scalar CosTheta quantities".into(),
+            ));
         }
+        Ok(resolved)
     }
 }
 
@@ -595,33 +619,6 @@ impl JetQuantitySettings {
 pub enum QuantitySettings {
     Particle(ParticleQuantitySettings),
     Jet(JetQuantitySettings),
-    /// Cosines of all selected outgoing particles relative to the first incoming
-    /// particle with `beam_pdg`, independent of incoming/outgoing ordering.
-    /// Defaults select positive-PDG quarks and the electron beam (`11`), not
-    /// a fixed incoming slot. Exact `+1` belongs to the last bin of an untransformed
-    /// histogram ending at the physical endpoint `1`.
-    ///
-    /// ```
-    /// use feynkit_observables::QuantitySettings;
-    /// let settings: QuantitySettings = serde_json::from_str(
-    ///     r#"{"type":"afb","pdgs":[5],"beam_pdg":11}"#,
-    /// )?;
-    /// assert!(matches!(settings, QuantitySettings::AFB { beam_pdg: 11, .. }));
-    /// # Ok::<(), serde_json::Error>(())
-    /// ```
-    #[serde(rename = "afb", alias = "a_f_b")]
-    AFB {
-        #[serde(
-            default = "default_afb_pdgs",
-            skip_serializing_if = "is_default_afb_pdgs"
-        )]
-        pdgs: Vec<isize>,
-        #[serde(
-            default = "default_afb_beam_pdg",
-            skip_serializing_if = "is_default_afb_beam_pdg"
-        )]
-        beam_pdg: isize,
-    },
     Integral {},
     GraphId {},
     GraphGroupId {},
@@ -655,15 +652,6 @@ impl QuantitySettings {
             QuantitySettings::Jet(settings) => {
                 Ok(QuantitySettings::Jet(settings.try_normalized()?))
             }
-            QuantitySettings::AFB { pdgs, beam_pdg } => {
-                let mut pdgs = pdgs.clone();
-                pdgs.sort_unstable();
-                pdgs.dedup();
-                Ok(QuantitySettings::AFB {
-                    pdgs,
-                    beam_pdg: *beam_pdg,
-                })
-            }
             QuantitySettings::Integral {} => Ok(QuantitySettings::Integral {}),
             QuantitySettings::GraphId {} => Ok(QuantitySettings::GraphId {}),
             QuantitySettings::GraphGroupId {} => Ok(QuantitySettings::GraphGroupId {}),
@@ -671,22 +659,6 @@ impl QuantitySettings {
             QuantitySettings::SamplingChannelId {} => Ok(QuantitySettings::SamplingChannelId {}),
         }
     }
-}
-
-fn default_afb_pdgs() -> Vec<isize> {
-    vec![1, 2, 3, 4, 5, 6]
-}
-
-fn default_afb_beam_pdg() -> isize {
-    11
-}
-
-fn is_default_afb_pdgs(pdgs: &[isize]) -> bool {
-    serde_defaults::show_defaults_helper(pdgs == [1, 2, 3, 4, 5, 6])
-}
-
-fn is_default_afb_beam_pdg(pdg: &isize) -> bool {
-    serde_defaults::show_defaults_helper(*pdg == default_afb_beam_pdg())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
@@ -935,8 +907,9 @@ impl<'de> Deserialize<'de> for SelectorSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[serde(default, deny_unknown_fields)]
-/// Uniform continuous bins on the half-open interval `[x_min, x_max)`.
-/// Bounds and bin count are validated when building a definition; see [`EventProcessingSettings`].
+/// Uniform continuous bins on the half-open interval `[x_min, x_max)`, or on the
+/// closed interval `[x_min, x_max]` with [`Self::include_upper_edge`]. Bounds and
+/// bin count are validated when building a definition; see [`EventProcessingSettings`].
 pub struct ContinuousHistogramSettings {
     #[serde(skip_serializing_if = "serde_defaults::is_float::<0>")]
     pub x_min: f64,
@@ -944,6 +917,13 @@ pub struct ContinuousHistogramSettings {
     pub x_max: f64,
     #[serde(skip_serializing_if = "serde_defaults::is_usize::<0>")]
     pub n_bins: usize,
+    /// Assign a transformed coordinate equal to `x_max` to the last bin instead of
+    /// the overflow, for example the physical endpoint `CosTheta = 1`.
+    #[serde(skip_serializing_if = "serde_defaults::is_false")]
+    #[schemars(
+        description = "Assign a transformed coordinate equal to x_max to the last bin instead of the overflow, for example the physical endpoint CosTheta = 1."
+    )]
+    pub include_upper_edge: bool,
     #[serde(skip_serializing_if = "serde_defaults::is_false")]
     pub log_x_axis: bool,
     #[serde(
@@ -970,6 +950,7 @@ impl Default for ContinuousHistogramSettings {
             x_min: 0.0,
             x_max: 0.0,
             n_bins: 0,
+            include_upper_edge: false,
             log_x_axis: false,
             log_y_axis: true,
             title: None,
@@ -1159,6 +1140,11 @@ struct ObservableSettingsSerde {
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     n_bins: Option<usize>,
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Continuous histograms only: assign a transformed coordinate equal to x_max to the last bin instead of the overflow."
+    )]
+    include_upper_edge: Option<bool>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     log_x_axis: Option<bool>,
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     log_y_axis: Option<bool>,
@@ -1202,6 +1188,7 @@ impl Serialize for ObservableSettings {
             x_min: None,
             x_max: None,
             n_bins: None,
+            include_upper_edge: None,
             log_x_axis: None,
             log_y_axis: None,
             title: None,
@@ -1216,6 +1203,7 @@ impl Serialize for ObservableSettings {
                 raw.x_min = Some(histogram.x_min);
                 raw.x_max = Some(histogram.x_max);
                 raw.n_bins = Some(histogram.n_bins);
+                raw.include_upper_edge = histogram.include_upper_edge.then_some(true);
                 raw.log_x_axis = Some(histogram.log_x_axis);
                 raw.log_y_axis = Some(histogram.log_y_axis);
                 raw.title = histogram.title.clone();
@@ -1259,6 +1247,7 @@ impl<'de> Deserialize<'de> for ObservableSettings {
                     x_min: raw.x_min.unwrap_or_default(),
                     x_max: raw.x_max.unwrap_or_default(),
                     n_bins: raw.n_bins.unwrap_or_default(),
+                    include_upper_edge: raw.include_upper_edge.unwrap_or(false),
                     log_x_axis: raw.log_x_axis.unwrap_or(false),
                     log_y_axis: raw.log_y_axis.unwrap_or(true),
                     title: raw.title,
@@ -1271,6 +1260,7 @@ impl<'de> Deserialize<'de> for ObservableSettings {
                 if raw.x_min.is_some()
                     || raw.x_max.is_some()
                     || raw.n_bins.is_some()
+                    || raw.include_upper_edge.is_some()
                     || raw.log_x_axis.is_some()
                 {
                     return Err(serde::de::Error::custom(

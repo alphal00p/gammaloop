@@ -680,6 +680,7 @@ impl IndependentHistogram {
                 title: self.layout.title.clone(),
                 phase: self.layout.phase,
                 value_transform: self.layout.value_transform,
+                include_upper_edge: self.layout.include_upper_edge,
                 estimator: self.layout.estimator,
                 semantic_id: self.layout.semantic_id,
                 original_bin_count: self.layout.original_bin_count,

@@ -199,9 +199,10 @@ pub struct IntegrationWorkspaceManifest {
 }
 
 impl IntegrationWorkspaceManifest {
-    /// Version 5 combines selected-group fingerprints, centered observable statistics,
-    /// and iteration-selected observable checkpoints. Both version-4 layouts require restart.
-    pub const CURRENT_VERSION: u32 = 7;
+    /// Version 8 stores protocol-5 observable checkpoints, whose definitions record closed
+    /// upper edges and the CosTheta beam and no longer contain AFB. Older workspaces require
+    /// a restart; see [`Self::validate_version`].
+    pub const CURRENT_VERSION: u32 = 8;
 
     /// A missing descriptor requests physics. Resume never silently changes that
     /// request into acceptance, and an unknown reporting convention cannot reuse grids.

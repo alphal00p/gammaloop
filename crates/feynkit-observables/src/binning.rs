@@ -56,11 +56,13 @@ enum HistogramDomain {
 /// Published edges are `(maximum - minimum) * (i / count) + minimum`, with exact endpoints.
 /// Lookup assigns a value to the bin whose published edges enclose it, so classification
 /// agrees with every reported bin boundary even where a direct index computation rounds.
+/// With an included upper edge the last bin is closed, so `maximum` itself is in range.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ContinuousBinning {
     minimum: f64,
     maximum: f64,
     count: usize,
+    include_upper_edge: bool,
 }
 
 impl ContinuousBinning {
@@ -70,6 +72,15 @@ impl ContinuousBinning {
             minimum,
             maximum,
             count,
+            include_upper_edge: false,
+        }
+    }
+
+    /// Assign `maximum` itself to the last bin instead of the overflow.
+    pub(crate) fn including_upper_edge(self, include_upper_edge: bool) -> Self {
+        Self {
+            include_upper_edge,
+            ..self
         }
     }
 
@@ -89,6 +100,7 @@ impl ContinuousBinning {
             minimum,
             maximum,
             count,
+            include_upper_edge,
         } = self;
         if count == 0
             || maximum <= minimum
@@ -103,7 +115,11 @@ impl ContinuousBinning {
             return Some(HistogramBinPosition::Underflow);
         }
         if value >= maximum {
-            return Some(HistogramBinPosition::Overflow);
+            return Some(if value == maximum && include_upper_edge {
+                HistogramBinPosition::InRange(count - 1)
+            } else {
+                HistogramBinPosition::Overflow
+            });
         }
         // The direct estimate can round across a published edge, for example when
         // `value - minimum` cancels. Move to the bin whose edges enclose the value;

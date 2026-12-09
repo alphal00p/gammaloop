@@ -1798,9 +1798,9 @@ histogram or covariance arrays. `EventProcessingRuntime` initially keeps sparse 
 Its borrowed `EventClassifier` shares the same compiled selections, transforms and binning
 without requiring a final event weight. One context caches clustering and global selections
 across named-observable queries; canonical sorted entries preserve repeats and complex modifiers.
-AFB quantities select all configured outgoing PDGs relative to an explicit incoming beam PDG.
-Identity-transformed AFB histograms include their physical +1 endpoint when the upper edge is 1;
-other continuous ranges keep half-open boundaries.
+`CosTheta` quantities measure against the second incoming particle or, with `beam_pdg`, the
+first incoming particle with that PDG. Continuous ranges keep half-open boundaries unless
+`include_upper_edge` assigns the upper bound to the last bin.
 Committed receiving statistics, when present, are shared immutably across worker clones.
 Each pending moment family promotes independently to indexed storage at 75% occupancy of its
 configured slots, including when an incoming batch already reaches that occupancy. Promotion
@@ -1964,7 +1964,6 @@ Current built-in quantities include:
 
 - `particle` with `computation = scalar | count | pair`
 - `jet` with `computation = scalar | count | pair`
-- `afb`
 - `integral`
 - `graph_id`
 - `graph_group_id`
@@ -2146,14 +2145,16 @@ mode. Authoritative completed-iteration state lives in
 snapshots live under `state/observables/<process>@<integrand>/`.
 User-facing `integration_result.json` and observable files are derived
 snapshots, not the resume authority.
-Workspace manifest version 7 includes centered covariance/estimator metadata in binary
+Workspace manifest version 8 includes centered covariance/estimator metadata in binary
 diagnostic histogram checkpoints and iteration-addressed observable checkpoints. It rejects
 both incompatible version-4 layouts (main's selected-group fingerprints and this branch's
-earlier raw covariance histograms), and version 5's earlier AFB selector/observable semantics.
-The latter also matters for runs using AFB only as a selector, without configured observables.
-Binary enum encoding does not require self-describing Serde input. Standalone observable
-transport separately uses protocol version 4. Workspaces through version 6 require a restart
-because their recorded histograms may represent legacy pairing. The manifest retains the
+earlier raw covariance histograms), versions 5 and 6 with their earlier AFB selector/observable
+semantics, and version 7, whose checkpoints predate closed upper edges, the CosTheta beam
+selection and the removal of AFB. The AFB rejection also matters for runs using AFB only as a
+selector, without configured observables. Binary enum encoding does not require
+self-describing Serde input. Standalone observable transport separately uses protocol
+version 5, and independent aggregates use layout version 3. Workspaces through version 6
+additionally require a restart because their recorded histograms may represent legacy pairing. The manifest retains the
 resolved Gaussian-reference request and version-3 convention for physical absolute
 contributions at distinct channel points. Earlier workspaces require a fresh run with
 `--restart`; resume verifies the version and reference request before restoring settings
@@ -2172,7 +2173,7 @@ its encoded latest files for archives. Resume reads the committed iteration's fu
 JSON checkpoints, never the mutable convenience latest files; statistics-only checkpoint
 formats are not adopted here.
 
-Workspace version 7 retains main's version-4 fingerprinting of the exact selected integrand collection after warm-up and
+Workspace version 8 retains main's version-4 fingerprinting of the exact selected integrand collection after warm-up and
 before observable checkpoints are restored. Preparation restores saved non-model settings on
 private clones while preserving current model overrides, selects graph groups, and warms only
 that selection. Excluded groups do not enter the resume fingerprint. Settings and workspace

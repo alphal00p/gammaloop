@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::result::Result as StdResult;
 use std::sync::Arc;
 
-pub(crate) const PROTOCOL_VERSION: u32 = 4;
+pub(crate) const PROTOCOL_VERSION: u32 = 5;
 
 /// Stable identity of the resolved observable program and its statistical policy.
 /// See [`ObservableBundleDefinition::worker`] for the worker/accumulator boundary.
@@ -309,10 +309,14 @@ pub struct HistogramDefinition {
     pub supports_misbinning_mitigation: bool,
     /// Lower continuous boundary, or approximate floating representation of the first category.
     pub x_min: f64,
-    /// Exclusive continuous boundary; integer domains use approximate display bounds only.
+    /// Upper continuous boundary, exclusive unless `include_upper_edge` is set; integer
+    /// domains use approximate display bounds only.
     pub x_max: f64,
     /// Number of in-range bins, excluding underflow and overflow.
     pub n_bins: usize,
+    /// Whether a continuous coordinate equal to `x_max` belongs to the last bin.
+    #[serde(default)]
+    pub include_upper_edge: bool,
     /// Whether exporters should display the horizontal axis logarithmically.
     pub log_x_axis: bool,
     /// Whether exporters should display the vertical axis logarithmically.
@@ -333,11 +337,13 @@ impl HistogramDefinition {
     /// Continuous lookup for a configured definition; discrete layouts never use it.
     pub(crate) fn continuous_binning(&self) -> ContinuousBinning {
         ContinuousBinning::new(self.x_min, self.x_max, self.n_bins)
+            .including_upper_edge(self.include_upper_edge)
     }
 
     pub(crate) fn matches_snapshot(&self, snapshot: &HistogramSnapshot) -> bool {
         if self.kind != snapshot.kind
             || self.n_bins != snapshot.bins.len()
+            || self.include_upper_edge != snapshot.include_upper_edge
             || self.phase != snapshot.phase
             || self.value_transform != snapshot.value_transform
             || self.discrete_min_bin_id != snapshot.discrete_min_bin_id
@@ -390,6 +396,7 @@ impl HistogramDefinition {
     pub(crate) fn matches(&self, state: &HistogramAccumulatorState) -> bool {
         self.kind == state.kind
             && self.n_bins == state.bins.len()
+            && self.include_upper_edge == state.include_upper_edge
             && (self.kind == HistogramSnapshotKind::Discrete
                 || (self.x_min == state.x_min && self.x_max == state.x_max))
             && self.phase == state.phase
@@ -417,6 +424,7 @@ impl HistogramDefinition {
             x_min: settings.x_min,
             x_max: settings.x_max,
             n_bins: settings.n_bins,
+            include_upper_edge: settings.include_upper_edge,
             log_x_axis: settings.log_x_axis,
             log_y_axis: settings.log_y_axis,
             discrete_min_bin_id: None,
@@ -446,6 +454,7 @@ impl HistogramDefinition {
             x_min: min as f64,
             x_max: max as f64 + 1.0,
             n_bins,
+            include_upper_edge: false,
             log_x_axis: false,
             log_y_axis: settings.log_y_axis,
             discrete_min_bin_id: Some(min),
@@ -487,6 +496,7 @@ impl HistogramDefinition {
                     log_x_axis: self.log_x_axis,
                     log_y_axis: self.log_y_axis,
                     n_bins: self.n_bins,
+                    include_upper_edge: self.include_upper_edge,
                 },
                 self.supports_misbinning_mitigation,
             )

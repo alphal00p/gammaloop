@@ -1344,7 +1344,6 @@ mod tests {
         assert_eq!(receiver.snapshot_bundle(), expected.snapshot_bundle());
     }
 
-
     #[test]
     fn snapshot_totals_reject_spread_contradicting_the_covariance_matrix() {
         let definition = definition();
@@ -1377,7 +1376,12 @@ mod tests {
         let original = receiver.snapshot_bundle();
         original.validate().unwrap();
         let mut contradictory = original.clone();
-        contradictory.histograms.get_mut("x").unwrap().correlations.rows[0][0] =
+        contradictory
+            .histograms
+            .get_mut("x")
+            .unwrap()
+            .correlations
+            .rows[0][0] =
             Moment::with_centered(2.0, CenteredMoment::from_parts(2, 0.0, 0.0, 2.0).unwrap());
         assert!(contradictory.validate().is_err());
         assert!(receiver.prepare_merge_snapshot(&contradictory).is_err());

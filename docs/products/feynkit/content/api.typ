@@ -80,13 +80,37 @@ accumulation. Weighting and group-local mitigation take place when the draw is f
 GammaLoop's native adapter forwards this context API: convert a diagnostic event once with
 `to_observable_event`, then pass the converted event to its runtime's `event_classifier`.
 
-The forward/backward quantity uses `type = "afb", pdgs = [5], beam_pdg = 11` to select every
-outgoing bottom quark relative to the incoming electron, irrespective of beam ordering or
-earlier light-quark entries. PDGs match with their signs. Defaults select all positive-PDG
-quarks and beam PDG 11; they no longer select the first quark or incoming slot 1. The former
-`a_f_b` spelling is accepted on input, but serialization emits `afb`. The quantity retains
-the exact cosine: for an identity-transformed AFB histogram ending at 1, exact +1 belongs to
-the last in-range bin. Other upper edges and transformed histograms remain half-open.
+Angular hemispheres use a `particle` quantity with `quantity = "CosTheta"`. Its optional
+`beam_pdg` selects the first incoming particle with that PDG, irrespective of beam ordering;
+without a matching incoming particle the quantity has no entries. Omitting `beam_pdg` keeps the
+second incoming particle. PDGs match with their signs, and every matching outgoing particle
+contributes an entry. Other quantities and computations reject `beam_pdg`. The cosine is
+computed from momenta scaled by their largest component and clamped to $[-1, 1]$, so extreme
+finite scales and rounding cannot leave the physical range. Continuous histograms are half-open,
+`[x_min, x_max)`, unless `include_upper_edge = true` assigns a transformed coordinate equal to
+`x_max` to the last bin. Discrete histograms reject the field. The retired `afb` quantity is
+replaced by a two-bin histogram with full covariance:
+
+```toml
+[quantities.b_cos]
+type = "particle"
+pdgs = [5]
+quantity = "CosTheta"
+beam_pdg = 11
+
+[observables.b_hemispheres]
+quantity = "b_cos"
+x_min = -1.0
+x_max = 1.0
+n_bins = 2
+include_upper_edge = true
+covariance = { type = "full" }
+```
+
+With $lambda = (-1, 1)$ over the backward and forward bins, $F - B = lambda^T mu$ has variance
+$lambda^T Sigma lambda = "Var"(B) + "Var"(F) - 2 "Cov"(B, F)$, using
+`HistogramSnapshot::variance` and `HistogramSnapshot::covariance`. Ratios such as
+$A_"FB" = (F - B) / (F + B)$ follow from the same covariance by linear error propagation.
 
 *Behavior change for existing cards.* A positive finite `misbinning_max_normalized_distance`
 now selects connected-cluster averaging. Previously a distance-only card selected opposite-sign
@@ -340,11 +364,13 @@ The wire payload is Serde-compatible, including binary codecs; full snapshots ar
 worker transport format.
 
 Observable definitions, sample and delta transport, and statistics-only recovery use
-protocol version 4. Restoring data is different from reading settings for a fresh run:
-protocol 3 could bind that same distance to legacy-paired moments. Older definitions and
-deltas are rejected. Start fresh receivers and replay original draws under the new definition.
-Never change a version or definition ID on already-mitigated data. Campaign checkpoints and
-contributions use independent-estimate version 2; recreate old campaign caches. The explicit
+protocol version 5. Restoring data is different from reading settings for a fresh run:
+protocol 3 could bind that same distance to legacy-paired moments, and protocol 4 neither
+recorded closed upper edges and the CosTheta beam nor rejected the retired AFB quantity.
+Older definitions and deltas are rejected. Start fresh receivers and replay original draws
+under the new definition. Never change a version or definition ID on already-mitigated data.
+Campaign checkpoints and contributions use independent-estimate version 3, whose layouts
+record `include_upper_edge`; recreate old campaign caches. The explicit
 pre-correlation GammaLoop JSON importer retains historical estimator provenance for analysis.
 
 Individual histogram accumulators and snapshots also support Serde/Bincode checkpoints,

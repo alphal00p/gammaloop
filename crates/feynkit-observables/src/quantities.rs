@@ -8,7 +8,7 @@ use crate::{
     PairQuantity, PairingMode, ParticleQuantitySettings, QuantityOrder, QuantityOrdering,
     QuantitySettings, Result,
 };
-use feynkit_kinematics::{FourMomentum, KinematicScalar, ThreeMomentum};
+use feynkit_kinematics::{FourMomentum, KinematicScalar};
 use numerica::domains::float::RealLike;
 use serde::Serialize;
 use smallvec::{SmallVec, smallvec};
@@ -126,12 +126,51 @@ impl IntegralDefinition {
     }
 }
 
+/// Incoming particle that `CosTheta` is measured against.
+/// See [`crate::QuantityComputationSettings::beam_pdg`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) enum BeamReference {
+    /// Incoming particle at this position, used when no beam PDG is configured.
+    IncomingSlot(usize),
+    /// First incoming particle with this PDG, independent of the incoming order.
+    Pdg(isize),
+}
+
+impl BeamReference {
+    pub(crate) fn from_pdg(pdg: Option<isize>) -> Self {
+        pdg.map_or(Self::IncomingSlot(1), Self::Pdg)
+    }
+
+    pub(crate) fn pdg(self) -> Option<isize> {
+        match self {
+            Self::IncomingSlot(_) => None,
+            Self::Pdg(pdg) => Some(pdg),
+        }
+    }
+
+    fn find<'a, Scalar: ObservableScalar>(
+        self,
+        event: &'a PreparedEvent<'_, Scalar>,
+    ) -> Option<&'a FourMomentum<Scalar>> {
+        match self {
+            Self::IncomingSlot(slot) => event.incoming().get(slot),
+            Self::Pdg(pdg) => event
+                .incoming_pdgs()
+                .iter()
+                .zip(event.incoming())
+                .find_map(|(candidate, momentum)| (*candidate == pdg).then_some(momentum)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) enum ResolvedQuantityComputation {
     Scalar {
         quantity: FilterQuantity,
         ordering: QuantityOrdering,
         order: QuantityOrder,
+        /// Present exactly for `CosTheta`.
+        beam: Option<BeamReference>,
     },
     Count,
     Pair {
@@ -153,7 +192,6 @@ impl ResolvedQuantityComputation {
     fn process_momenta<Scalar: ObservableScalar>(
         &self,
         momenta: &[&FourMomentum<Scalar>],
-        incoming_beam: Option<&FourMomentum<Scalar>>,
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
         match self {
@@ -161,7 +199,9 @@ impl ResolvedQuantityComputation {
                 quantity,
                 ordering,
                 order,
+                beam,
             } => {
+                let incoming_beam = beam.and_then(|beam| beam.find(event));
                 let mut entries = momenta
                     .iter()
                     .filter_map(|momentum| {
@@ -288,10 +328,8 @@ impl ObjectQuantityDefinition {
         &self,
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
-        let incoming_beam = event.incoming().get(1);
         let momenta = self.source.collect_momenta(event);
-        self.computation
-            .process_momenta(&momenta, incoming_beam, event)
+        self.computation.process_momenta(&momenta, event)
     }
 
     fn required_clustering_handle(&self) -> Option<ClusteringHandle> {
@@ -344,77 +382,10 @@ impl MetadataQuantityDefinition {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct ForwardBackwardDefinition {
-    pdgs: Vec<isize>,
-    beam_pdg: isize,
-}
-
-impl ForwardBackwardDefinition {
-    fn process_event<Scalar: ObservableScalar>(
-        &self,
-        event: &PreparedEvent<'_, Scalar>,
-    ) -> ObservableEntries<Scalar> {
-        let Some(beam) = event
-            .incoming_pdgs()
-            .iter()
-            .zip(event.incoming())
-            .find_map(|(pdg, momentum)| (*pdg == self.beam_pdg).then_some(momentum))
-        else {
-            return ObservableEntries::new();
-        };
-        event
-            .outgoing_pdgs()
-            .iter()
-            .zip(event.outgoing())
-            .filter(|(pdg, _)| self.pdgs.binary_search(pdg).is_ok())
-            .map(|(_, outgoing)| {
-                ObservableEntry::unit_continuous(Self::cosine(&beam.spatial, &outgoing.spatial))
-            })
-            .collect()
-    }
-
-    fn cosine<Scalar: ObservableScalar>(
-        beam: &ThreeMomentum<Scalar>,
-        outgoing: &ThreeMomentum<Scalar>,
-    ) -> Scalar {
-        let scaled = |momentum: &ThreeMomentum<Scalar>| {
-            let scale =
-                momentum
-                    .components()
-                    .into_iter()
-                    .fold(momentum.px.zero(), |maximum, component| {
-                        let absolute = component.norm();
-                        if absolute > maximum {
-                            absolute
-                        } else {
-                            maximum
-                        }
-                    });
-            momentum.map_ref(|component| component.clone() / scale.clone())
-        };
-        let beam = scaled(beam);
-        let outgoing = scaled(outgoing);
-        let cosine = beam.dot(&outgoing) / (beam.norm() * outgoing.norm());
-        if !cosine.is_finite() {
-            return cosine;
-        }
-        let one = cosine.one();
-        if cosine > one {
-            one
-        } else if cosine < -one.clone() {
-            -one
-        } else {
-            cosine
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub(crate) enum ObservableDefinition {
     Integral(IntegralDefinition),
     ObjectQuantity(ObjectQuantityDefinition),
     Metadata(MetadataQuantityDefinition),
-    ForwardBackward(ForwardBackwardDefinition),
 }
 
 impl ObservableDefinition {
@@ -433,15 +404,6 @@ impl ObservableDefinition {
                     clustering_registry,
                     default_clustered_pdgs,
                 )?)
-            }
-            QuantitySettings::AFB { pdgs, beam_pdg } => {
-                let mut pdgs = pdgs.clone();
-                pdgs.sort_unstable();
-                pdgs.dedup();
-                ObservableDefinition::ForwardBackward(ForwardBackwardDefinition {
-                    pdgs,
-                    beam_pdg: *beam_pdg,
-                })
             }
             QuantitySettings::Integral {} => ObservableDefinition::Integral(IntegralDefinition),
             QuantitySettings::GraphId {} => {
@@ -475,7 +437,6 @@ impl ObservableDefinition {
             ObservableDefinition::Integral(definition) => definition.process_event(event),
             ObservableDefinition::ObjectQuantity(definition) => definition.process_event(event),
             ObservableDefinition::Metadata(definition) => definition.process_event(event),
-            ObservableDefinition::ForwardBackward(definition) => definition.process_event(event),
         }
     }
 
@@ -494,7 +455,6 @@ impl ObservableDefinition {
                 definition.supports_misbinning_mitigation()
             }
             ObservableDefinition::Integral(_) | ObservableDefinition::Metadata(_) => false,
-            ObservableDefinition::ForwardBackward(_) => true,
         }
     }
 
@@ -504,12 +464,7 @@ impl ObservableDefinition {
                 ObservableCoordinateKind::Discrete
             }
             ObservableDefinition::ObjectQuantity(definition) => definition.coordinate_kind(),
-            ObservableDefinition::ForwardBackward(_) => ObservableCoordinateKind::Continuous,
         }
-    }
-
-    pub(crate) fn continuous_closed_upper_endpoint(&self) -> Option<f64> {
-        matches!(self, Self::ForwardBackward(_)).then_some(1.0)
     }
 }
 

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-pub(super) const VERSION: u32 = 2;
+pub(super) const VERSION: u32 = 3;
 
 /// Canonical in-range bin identity. Discrete bins are sorted by identifier, not
 /// display order. See [`IndependentEstimateLayout::from_snapshots`].
@@ -51,6 +51,7 @@ pub struct EstimateHistogramLayout {
     pub(super) original_bin_count: usize,
     pub(super) phase: ObservablePhase,
     pub(super) value_transform: ObservableValueTransform,
+    pub(super) include_upper_edge: bool,
     #[serde(
         serialize_with = "HistogramEstimator::serialize_checkpoint",
         deserialize_with = "HistogramEstimator::deserialize_checkpoint"
@@ -73,6 +74,10 @@ impl EstimateHistogramLayout {
     /// Presentation title, not an observable identity; see [`IndependentEstimateLayout`].
     pub fn title(&self) -> &str {
         &self.title
+    }
+    /// Whether the last continuous bin includes its upper edge; see [`EstimateBin`].
+    pub fn include_upper_edge(&self) -> bool {
+        self.include_upper_edge
     }
     /// Estimator provenance, including mitigation bias; see [`IndependentEstimateLayout`].
     pub fn estimator(&self) -> HistogramEstimator {
@@ -128,6 +133,7 @@ impl EstimateHistogramLayout {
             original_bin_count: snapshot.correlations.original_bin_count,
             phase: snapshot.phase,
             value_transform: snapshot.value_transform,
+            include_upper_edge: snapshot.include_upper_edge,
             estimator: snapshot.correlations.estimator,
             bins,
             statistics: statistics.into_iter().collect(),
@@ -149,7 +155,8 @@ impl EstimateHistogramLayout {
             && self.bins.windows(2).all(|pair| match self.kind {
                 HistogramSnapshotKind::Continuous => pair[0].x_max == pair[1].x_min,
                 HistogramSnapshotKind::Discrete => pair[0].bin_id < pair[1].bin_id,
-            });
+            })
+            && !(self.include_upper_edge && self.kind == HistogramSnapshotKind::Discrete);
         let valid_statistics = self.statistics.windows(2).all(|pair| pair[0] < pair[1])
             && self.statistics.iter().all(|statistic| match statistic {
                 EstimateStatistic::Covariance { left, right } => {
@@ -180,6 +187,7 @@ impl EstimateHistogramLayout {
             && self.kind == other.kind
             && self.phase == other.phase
             && self.value_transform == other.value_transform
+            && self.include_upper_edge == other.include_upper_edge
             && self.estimator.same_definition(other.estimator)
             && self.bins.len() == other.bins.len()
             && self.bins.iter().zip(&other.bins).all(|(left, right)| {
@@ -203,6 +211,7 @@ impl EstimateHistogramLayout {
             || self.kind != snapshot.kind
             || self.phase != snapshot.phase
             || self.value_transform != snapshot.value_transform
+            || self.include_upper_edge != snapshot.include_upper_edge
             || !self
                 .estimator
                 .same_definition(snapshot.correlations.estimator)

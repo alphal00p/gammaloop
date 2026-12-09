@@ -137,8 +137,10 @@ new payloads. Artifact-only compilation, including a failed compilation attempt,
 the next explicit save. Metadata reads never repair, upgrade or write to a state;
 read-only sessions keep their existing restrictions. Old states without a sidecar
 report `Missing`; explicitly load and save them to create one.
-Metadata schema 4 accompanies observable protocol 4. A fresh run with a positive distance-only
-misbinning setting now clusters cuts within each complete event group. Remove any explicit
+Metadata schema 5 accompanies observable protocol 5, which records closed upper edges and the
+CosTheta beam selection and no longer accepts the retired `afb` quantity; use a two-bin
+`CosTheta` histogram with full covariance instead. A fresh run with a positive distance-only
+misbinning setting clusters cuts within each complete event group. Remove any explicit
 `misbinning_mode` from the card. Restart earlier integration workspaces and rebuild accumulated
 observables from draws under the chosen rule. Older metadata sidecars
 report `UnsupportedSchema`; regenerate them by explicitly loading and saving a compatible
