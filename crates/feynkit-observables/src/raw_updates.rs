@@ -1,14 +1,15 @@
 //! Checked raw population operations. Removing draws is not negative weighting.
 
 use crate::binning::HistogramBinPosition;
-use crate::correlations::{CenteredMoment, Moment};
+use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment};
 use crate::{
-    HistogramAccumulatorState, HistogramBinSnapshot, HistogramSnapshot, HistogramSnapshotKind,
-    HistogramStatisticsSnapshot, ObservableAccumulatorBundle, ObservableBatchDelta,
-    ObservableBinAccumulator, ObservableBundleDefinition, ObservableError,
+    CovarianceMode, HistogramAccumulatorState, HistogramBinSnapshot, HistogramSnapshot,
+    HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableAccumulatorBundle,
+    ObservableBatchDelta, ObservableBinAccumulator, ObservableBundleDefinition, ObservableError,
     ObservableSnapshotBundle, Result,
 };
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy)]
 struct BinTotals {
@@ -66,21 +67,36 @@ impl BinTotals {
         let samples = total_samples
             .checked_sub(removed_samples)
             .ok_or(ObservableError::InvalidCount)?;
-        let value = Self {
-            sum: Arithmetic::sum(self.sum, -other.sum)?,
-            square: Arithmetic::subtract_nonnegative(self.square, other.square)?,
-            centered: self
-                .centered
-                .padded(total_samples)?
-                .removed_scalar(other.centered.padded(removed_samples)?)?,
-            entries: self
-                .entries
-                .checked_sub(other.entries)
-                .ok_or(ObservableError::InvalidCount)?,
-            mitigated: self
-                .mitigated
-                .checked_sub(other.mitigated)
-                .ok_or(ObservableError::InvalidCount)?,
+        let entries = self
+            .entries
+            .checked_sub(other.entries)
+            .ok_or(ObservableError::InvalidCount)?;
+        let mitigated = self
+            .mitigated
+            .checked_sub(other.mitigated)
+            .ok_or(ObservableError::InvalidCount)?;
+        let total = self.centered.padded(total_samples)?;
+        let removed = other.centered.padded(removed_samples)?;
+        // Every fill counts an entry, so a bin without remaining entries holds only zero
+        // draws. Restore that exact state rather than a cancelled residual.
+        let value = if entries == 0 {
+            Arithmetic::require_cancelled(self.sum, other.sum, total_samples)?;
+            Arithmetic::require_cancelled(self.square, other.square, total_samples)?;
+            Self {
+                sum: 0.0,
+                square: 0.0,
+                centered: total.removed_leaving_zeros(removed)?,
+                entries,
+                mitigated,
+            }
+        } else {
+            Self {
+                sum: Arithmetic::sum(self.sum, -other.sum)?,
+                square: Arithmetic::subtract_nonnegative(self.square, other.square)?,
+                centered: total.removed_scalar(removed)?,
+                entries,
+                mitigated,
+            }
         };
         value.validate(samples)?;
         Ok(value)
@@ -91,6 +107,8 @@ impl BinTotals {
             || !self.square.is_finite()
             || self.square < 0.0
             || self.mitigated > self.entries
+            || (self.entries == 0
+                && (self.sum != 0.0 || self.square != 0.0 || !self.centered.holds_only_zeros()))
         {
             return Err(ObservableError::InvalidMoments);
         }
@@ -133,17 +151,38 @@ impl Arithmetic {
         Ok(result.max(0.0))
     }
 
+    /// Require two sums of the same `samples` draws to agree to their accumulated rounding,
+    /// because removing them leaves exactly zero.
+    fn require_cancelled(left: f64, right: f64, samples: usize) -> Result<()> {
+        let residual = Self::sum(left, -right)?;
+        let tolerance = 64.0 * f64::EPSILON * samples.max(1) as f64 * left.abs().max(right.abs());
+        if residual.abs() > tolerance {
+            return Err(ObservableError::RebuildRequired);
+        }
+        Ok(())
+    }
+
+    /// Remove a scalar sum over bins. Without remaining entries in those bins every
+    /// remaining draw contributes zero, so the remainder is restored exactly.
     fn remove_scalar_moment(
         left: Moment,
         right: Moment,
         left_samples: usize,
         right_samples: usize,
+        remaining_entries: usize,
     ) -> Result<Moment> {
+        let total = left.centered.padded(left_samples)?;
+        let removed = right.centered.padded(right_samples)?;
+        if remaining_entries == 0 {
+            Self::require_cancelled(left.total(), right.total(), left_samples)?;
+            return Ok(Moment::with_centered(
+                0.0,
+                total.removed_leaving_zeros(removed)?,
+            ));
+        }
         Ok(Moment::with_centered(
             Self::subtract_nonnegative(left.total(), right.total())?,
-            left.centered
-                .padded(left_samples)?
-                .removed_scalar(right.centered.padded(right_samples)?)?,
+            total.removed_scalar(removed)?,
         ))
     }
 }
@@ -469,6 +508,24 @@ impl<'source> HistogramSource<'source> {
             (0..bin_count + 2).map(|index| self.bin(index).centered),
             samples,
         )?;
+        let validate_covariance_sum = |total: Moment, end: usize| -> Result<()> {
+            let mut sum = CovarianceMatrixSum::new(samples);
+            for index in 0..end {
+                sum.add_marginal(canonical_bin(index)?.centered)?;
+            }
+            for (left, row) in correlations.rows.iter().enumerate() {
+                for moment in row.iter().take(end.saturating_sub(left + 1)) {
+                    sum.add_pair(moment.centered);
+                }
+            }
+            sum.validate_total(total.centered)
+        };
+        if correlations.mode.records_every_in_range_pair(bin_count) {
+            validate_covariance_sum(correlations.in_range_total, bin_count)?;
+        }
+        if correlations.mode == CovarianceMode::Full {
+            validate_covariance_sum(correlations.including_flows_total, bin_count + 2)?;
+        }
         if samples == 0 && self.counters().iter().any(|count| *count != 0) {
             return Err(ObservableError::InvalidCount);
         }
@@ -843,6 +900,9 @@ impl ObservableAccumulatorBundle {
                     cross.push((left, right, value));
                 }
             }
+            let remaining_entries = |indices: Range<usize>| -> usize {
+                indices.map(|index| bins[&index].entries).sum()
+            };
             let dyadic = state
                 .correlations
                 .aggregates
@@ -866,6 +926,7 @@ impl ObservableAccumulatorBundle {
                         incoming,
                         state.total_sample_count(),
                         delta.sample_count,
+                        remaining_entries(aggregate.start..aggregate.end),
                     )?;
                     value
                         .centered
@@ -884,6 +945,7 @@ impl ObservableAccumulatorBundle {
                 }),
                 state.total_sample_count(),
                 delta.sample_count,
+                remaining_entries(0..state.bins.len()),
             )?;
             let including_flows = Arithmetic::remove_scalar_moment(
                 state.correlations.including_flows_total,
@@ -895,6 +957,7 @@ impl ObservableAccumulatorBundle {
                 }),
                 state.total_sample_count(),
                 delta.sample_count,
+                remaining_entries(0..state.bins.len() + 2),
             )?;
             for moment in [in_range, including_flows] {
                 moment
@@ -1260,6 +1323,66 @@ mod tests {
         receiver.validate_raw_state().unwrap();
     }
 
+    #[test]
+    fn removing_every_bin_entry_restores_the_exact_empty_bin() {
+        let definition = definition();
+        let filled = batch(&definition, &[0.1, 0.7, 1e8 + 0.3]);
+        let mut worker = definition.worker();
+        for _ in 0..2 {
+            worker
+                .accumulate_contribution(&ObservableSample::new(&definition, Vec::new()).unwrap())
+                .unwrap();
+        }
+        let empty = worker.take_delta();
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&empty).unwrap();
+        receiver.merge_delta(&filled).unwrap();
+        receiver.remove_delta(&filled).unwrap();
+        receiver.validate_raw_state().unwrap();
+        let mut expected = definition.accumulator();
+        expected.merge_delta(&empty).unwrap();
+        assert_eq!(receiver.snapshot_bundle(), expected.snapshot_bundle());
+    }
+
+
+    #[test]
+    fn snapshot_totals_reject_spread_contradicting_the_covariance_matrix() {
+        let definition = definition();
+        let make_sample = |weight: f64| {
+            ObservableSample::new(
+                &definition,
+                vec![HistogramSample {
+                    observable_index: 0,
+                    bins: [(0, weight), (1, -weight)]
+                        .into_iter()
+                        .map(|(index, weight)| BinContribution {
+                            index,
+                            weight,
+                            entry_count: 1,
+                            mitigated_fill_count: 0,
+                        })
+                        .collect(),
+                    statistics: HistogramStatisticsSnapshot {
+                        in_range_entry_count: 2,
+                        ..HistogramStatisticsSnapshot::default()
+                    },
+                }],
+            )
+            .unwrap()
+        };
+        let mut receiver = definition.accumulator();
+        for weight in [1.0, -1.0] {
+            receiver.accumulate_sample(&make_sample(weight)).unwrap();
+        }
+        let original = receiver.snapshot_bundle();
+        original.validate().unwrap();
+        let mut contradictory = original.clone();
+        contradictory.histograms.get_mut("x").unwrap().correlations.rows[0][0] =
+            Moment::with_centered(2.0, CenteredMoment::from_parts(2, 0.0, 0.0, 2.0).unwrap());
+        assert!(contradictory.validate().is_err());
+        assert!(receiver.prepare_merge_snapshot(&contradictory).is_err());
+        assert_eq!(receiver.snapshot_bundle(), original);
+    }
     #[test]
     fn snapshot_totals_reject_spread_inconsistent_with_marginal_bins_atomically() {
         let definition = definition();

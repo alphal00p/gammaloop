@@ -1,6 +1,6 @@
 //! Sparse sample contributions and addable batch sufficient statistics.
 
-use crate::correlations::{CenteredMoment, Moment};
+use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment};
 use crate::definition::PROTOCOL_VERSION;
 use crate::pending::PendingMoments;
 use crate::processing::GroupBinContribution;
@@ -54,6 +54,7 @@ impl HistogramSample {
                 bin.index >= bin_count + 2
                     || !bin.weight.is_finite()
                     || bin.mitigated_fill_count > bin.entry_count
+                    || (bin.entry_count == 0 && bin.weight != 0.0)
             })
         {
             return Err(ObservableError::InvalidContribution(
@@ -334,6 +335,10 @@ impl HistogramDelta {
                     || !bin.sum_weights_squared.is_finite()
                     || bin.sum_weights_squared < 0.0
                     || bin.mitigated_fill_count > bin.entry_count
+                    || (bin.entry_count == 0
+                        && (bin.sum_weights != 0.0
+                            || bin.sum_weights_squared != 0.0
+                            || !bin.centered.holds_only_zeros()))
             })
             || !self.in_range_sum_squared.is_finite()
             || self.in_range_sum_squared < 0.0
@@ -413,6 +418,12 @@ impl HistogramDelta {
             )?;
         }
         self.validate_missing_pairs(covariance, bins, samples)?;
+        if covariance.records_every_in_range_pair(bins) {
+            self.validate_covariance_sum(self.in_range_centered, bins, samples)?;
+        }
+        if covariance == CovarianceMode::Full {
+            self.validate_covariance_sum(self.including_flows_centered, bins + 2, samples)?;
+        }
         if self
             .dyadic_moments
             .windows(2)
@@ -461,17 +472,44 @@ impl HistogramDelta {
         Ok(())
     }
 
+    /// Check a total against the covariance matrix of the bins below `end`.
+    /// Omitted pairs have no joint support. See [`CovarianceMatrixSum`].
+    fn validate_covariance_sum(
+        &self,
+        total: CenteredMoment,
+        end: usize,
+        samples: usize,
+    ) -> Result<()> {
+        let mut sum = CovarianceMatrixSum::new(samples);
+        for bin in self.bins.iter().take_while(|bin| bin.index < end) {
+            sum.add_marginal(bin.centered)?;
+        }
+        for moment in self
+            .cross_moments
+            .iter()
+            .filter(|moment| moment.right < end)
+        {
+            sum.add_pair(moment.centered);
+        }
+        sum.validate_total(total)
+    }
+
     fn validate_missing_pairs(
         &self,
         covariance: CovarianceMode,
         bins: usize,
         samples: usize,
     ) -> Result<()> {
-        if matches!(covariance, CovarianceMode::None | CovarianceMode::Dyadic) {
-            return Ok(());
-        }
+        let band = match covariance {
+            CovarianceMode::Full => None,
+            CovarianceMode::Banded { max_bin_distance } => Some(max_bin_distance),
+            CovarianceMode::None | CovarianceMode::Dyadic => return Ok(()),
+        };
         let mut candidates = Vec::new();
         for bin in &self.bins {
+            if band.is_some() && bin.index >= bins {
+                break;
+            }
             let centered = bin.centered.padded(samples)?;
             if centered.mean_left() != 0.0 {
                 let deviation =
@@ -479,26 +517,36 @@ impl HistogramDelta {
                 candidates.push((bin.index, centered.mean_left().abs() / deviation));
             }
         }
-        candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
         let limit = 1.0 + 128.0 * f64::EPSILON * samples.max(1) as f64;
+        let require = |left: usize, right: usize| {
+            let pair = (left.min(right), left.max(right));
+            self.cross_moments
+                .binary_search_by_key(&pair, |moment| (moment.left, moment.right))
+                .map(drop)
+                .map_err(|_| ObservableError::InvalidMoments)
+        };
+        if let Some(max_bin_distance) = band {
+            // Bins are in index order: stop each scan at the band edge.
+            for (position, &(left, left_ratio)) in candidates.iter().enumerate() {
+                for &(right, right_ratio) in &candidates[position + 1..] {
+                    if right - left > max_bin_distance {
+                        break;
+                    }
+                    if left_ratio * right_ratio > limit {
+                        require(left, right)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        // Visit the most constrained pairs first and stop once none can remain.
+        candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
         for (position, &(left, left_ratio)) in candidates.iter().enumerate() {
             for &(right, right_ratio) in &candidates[position + 1..] {
                 if left_ratio * right_ratio <= limit {
                     break;
                 }
-                let pair = (left.min(right), left.max(right));
-                if let CovarianceMode::Banded { max_bin_distance } = covariance
-                    && (pair.1 >= bins || pair.1 - pair.0 > max_bin_distance)
-                {
-                    continue;
-                }
-                if self
-                    .cross_moments
-                    .binary_search_by_key(&pair, |moment| (moment.left, moment.right))
-                    .is_err()
-                {
-                    return Err(ObservableError::InvalidMoments);
-                }
+                require(left, right)?;
             }
         }
         Ok(())
@@ -1667,6 +1715,44 @@ mod tests {
                 assert_eq!(receiver.snapshot_bundle(), before);
             }
         }
+    }
+
+    #[test]
+    fn zero_entry_bins_cannot_carry_weight() {
+        let definition = definition(CovarianceMode::Full);
+        let weighted_without_entries = HistogramSample {
+            observable_index: 0,
+            bins: vec![BinContribution {
+                index: 0,
+                weight: 1.0,
+                entry_count: 0,
+                mitigated_fill_count: 0,
+            }],
+            statistics: HistogramStatisticsSnapshot::default(),
+        };
+        assert!(ObservableSample::new(&definition, vec![weighted_without_entries]).is_err());
+
+        let mut worker = definition.worker();
+        worker
+            .accumulate_contribution(&sample(&definition, &[(0, 1.0)]))
+            .unwrap();
+        let valid = worker.take_delta();
+        let mut invalid = valid.clone();
+        invalid.histograms[0].bins[0].entry_count = 0;
+        invalid.histograms[0].statistics.in_range_entry_count = 0;
+        assert!(invalid.validate(&definition).is_err());
+        let mut receiver = definition.accumulator();
+        let before = receiver.snapshot_bundle();
+        assert!(receiver.merge_delta(&invalid).is_err());
+        assert_eq!(receiver.snapshot_bundle(), before);
+
+        receiver.merge_delta(&valid).unwrap();
+        let mut snapshot = receiver.snapshot_bundle();
+        let histogram = snapshot.histograms.get_mut("x").unwrap();
+        histogram.bins[0].entry_count = 0;
+        histogram.statistics.in_range_entry_count = 0;
+        assert!(snapshot.validate().is_err());
+        assert!(receiver.prepare_merge_snapshot(&snapshot).is_err());
     }
 
     #[test]

@@ -539,3 +539,47 @@ fn filled_marginals_do_not_populate_unobserved_cross_moments() {
     assert!(delta.histograms()[0].cross_moments.is_empty());
     delta.validate(&definition).unwrap();
 }
+
+#[test]
+fn full_covariance_totals_must_match_the_recorded_matrix() {
+    let definition = definition(8, CovarianceMode::Full, false);
+    let mut worker = definition.worker();
+    for weight in [1.0, -1.0] {
+        worker
+            .accumulate_sample(&[vec![event(0.5, weight), event(1.5, -weight)]], &1.0)
+            .unwrap();
+    }
+    let delta = worker.take_delta();
+    delta.validate(&definition).unwrap();
+    let mut value = serde_json::to_value(&delta).unwrap();
+    let pair = &mut value["histograms"][0]["cross_moments"][0];
+    assert_eq!(pair["centered"]["co_moment"], json!(-2.0));
+    pair["centered"]["co_moment"] = json!(2.0);
+    pair["sum_products"] = json!(2.0);
+    let contradictory: ObservableBatchDelta = serde_json::from_value(value).unwrap();
+    assert!(contradictory.validate(&definition).is_err());
+    let mut receiver = definition.accumulator();
+    let before = receiver.snapshot_bundle();
+    assert!(receiver.merge_delta(&contradictory).is_err());
+    assert_eq!(receiver.snapshot_bundle(), before);
+}
+
+#[test]
+fn banded_deltas_require_constrained_pairs_only_inside_the_band() {
+    let definition = definition(8, CovarianceMode::Banded { max_bin_distance: 1 }, false);
+    let mut worker = definition.worker();
+    let events = [-0.5, 0.5, 1.5, 3.5].map(|value| event(value, 1.0));
+    worker.accumulate_sample(&[events.to_vec()], &1.0).unwrap();
+    let delta = worker.take_delta();
+    delta.validate(&definition).unwrap();
+    let pairs = delta.histograms()[0]
+        .cross_moments
+        .iter()
+        .map(|moment| (moment.left, moment.right))
+        .collect::<Vec<_>>();
+    assert_eq!(pairs, [(0, 1)]);
+    let mut value = serde_json::to_value(&delta).unwrap();
+    value["histograms"][0]["cross_moments"] = json!([]);
+    let missing: ObservableBatchDelta = serde_json::from_value(value).unwrap();
+    assert!(missing.validate(&definition).is_err());
+}
