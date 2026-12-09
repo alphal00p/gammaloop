@@ -10,7 +10,7 @@ use std::result::Result as StdResult;
 
 /// Optional categorical coordinates supplied by the event producer.
 /// See [`Event::new`] for constructing an event with default metadata.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct EventMetadata {
     pub graph_id: Option<isize>,
     pub graph_group_id: Option<isize>,

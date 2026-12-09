@@ -1343,23 +1343,24 @@ impl ProcessIntegrand {
     ///
     /// # Errors
     /// Rejects incompatible process/runtime definitions or invalid moments before mutation.
-    pub fn drain_pending_observables_from(&mut self, other: &mut Self) -> Result<()> {
+    pub fn drain_pending_observables_from(
+        &mut self,
+        other: &mut Self,
+    ) -> StdResult<(), ObservableError> {
         match (self, other) {
             (ProcessIntegrand::Amplitude(lhs), ProcessIntegrand::Amplitude(rhs)) => {
-                Ok(drain_pending_observables_from_runtime(
+                drain_pending_observables_from_runtime(
                     lhs.event_processing_runtime_mut(),
                     rhs.event_processing_runtime_mut(),
-                )?)
+                )
             }
             (ProcessIntegrand::CrossSection(lhs), ProcessIntegrand::CrossSection(rhs)) => {
-                Ok(drain_pending_observables_from_runtime(
+                drain_pending_observables_from_runtime(
                     lhs.event_processing_runtime_mut(),
                     rhs.event_processing_runtime_mut(),
-                )?)
+                )
             }
-            _ => Err(eyre!(
-                "Cannot merge event-processing runtime for incompatible process integrands."
-            )),
+            _ => Err(ObservableError::IncompatibleDefinition),
         }
     }
 

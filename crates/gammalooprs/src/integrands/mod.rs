@@ -166,7 +166,10 @@ impl Integrand {
     ///
     /// # Errors
     /// Rejects incompatible initialized runtimes or invalid statistics before either is changed.
-    pub fn drain_pending_observables_from(&mut self, other: &mut Integrand) -> Result<()> {
+    pub fn drain_pending_observables_from(
+        &mut self,
+        other: &mut Integrand,
+    ) -> Result<(), ObservableError> {
         match (self, other) {
             (Integrand::ProcessIntegrand(lhs), Integrand::ProcessIntegrand(rhs)) => {
                 lhs.drain_pending_observables_from(rhs)

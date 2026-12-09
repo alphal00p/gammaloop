@@ -1623,19 +1623,29 @@ impl Integrate {
         Ok(())
     }
 
-    fn collect_workspace_observable_snapshots(
+    fn collect_committed_observable_snapshots(
         &self,
         workspace_path: &std::path::Path,
         slot_metas: impl IntoIterator<Item = SlotMeta>,
     ) -> Result<BTreeMap<String, ObservableSnapshotBundle>> {
-        let mut observables = BTreeMap::new();
         if !workspace_state_path(workspace_path).exists() {
-            return Ok(observables);
+            return Ok(BTreeMap::new());
         }
         let (_, committed) = read_existing_workspace_state(workspace_path)?;
+        self.collect_observable_snapshots(workspace_path, committed.iter, slot_metas)
+    }
+
+    /// Loads the observable checkpoints written for `iteration`, so they match the integration
+    /// state of that same iteration.
+    fn collect_observable_snapshots(
+        &self,
+        workspace_path: &std::path::Path,
+        iteration: usize,
+        slot_metas: impl IntoIterator<Item = SlotMeta>,
+    ) -> Result<BTreeMap<String, ObservableSnapshotBundle>> {
+        let mut observables = BTreeMap::new();
         for slot_meta in slot_metas {
-            let snapshot_path =
-                observable_resume_state_path(workspace_path, &slot_meta, committed.iter);
+            let snapshot_path = observable_resume_state_path(workspace_path, &slot_meta, iteration);
             if !snapshot_path.exists() {
                 continue;
             }
@@ -1773,8 +1783,9 @@ impl Integrate {
 
             return Ok(IntegrationOutput {
                 result: build_integration_result(&integration_state, &targets),
-                observables: self.collect_workspace_observable_snapshots(
+                observables: self.collect_observable_snapshots(
                     &workspace_path,
+                    integration_state.iter,
                     selected_slots.iter().map(|slot| slot.slot_meta.clone()),
                 )?,
                 workspace_path,
@@ -1990,7 +2001,7 @@ impl Integrate {
         };
 
         Ok(IntegrationOutput {
-            observables: self.collect_workspace_observable_snapshots(
+            observables: self.collect_committed_observable_snapshots(
                 &workspace_path,
                 selected_slots.iter().map(|slot| slot.slot_meta.clone()),
             )?,

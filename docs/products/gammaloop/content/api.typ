@@ -133,10 +133,12 @@ Managed saves take an exclusive state lock and leave a pending marker until all
 payloads, generation summaries, model files, run history and configuration files
 have been written. Publication uses an atomic metadata replacement; readers use
 shared leases. Interrupted saves fail closed rather than serving old metadata for
-new payloads. Artifact-only compilation, including a failed compilation attempt, invalidates the sidecar until
-the next explicit save. Metadata reads never repair, upgrade or write to a state;
-read-only sessions keep their existing restrictions. Old states without a sidecar
-report `Missing`; explicitly load and save them to create one.
+new payloads. Artifact-only compilation holds the exclusive state lock for its whole duration
+and checks for a published state only under that lock, so it cannot overtake a concurrent
+first save. When the state was published, compilation, including a failed attempt,
+invalidates the sidecar until the next explicit save. Metadata reads never repair, upgrade or
+write to a state; read-only sessions keep their existing restrictions. Old states without a
+sidecar report `Missing`; explicitly load and save them to create one.
 Metadata schema 5 accompanies observable protocol 5, which records closed upper edges and the
 CosTheta beam selection and no longer accepts the retired `afb` quantity; use a two-bin
 `CosTheta` histogram with full covariance instead. A fresh run with a positive distance-only
