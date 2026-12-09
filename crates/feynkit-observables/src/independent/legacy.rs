@@ -6,7 +6,7 @@ use super::layout::{
     NormalizedHistogram,
 };
 use crate::{
-    DiscreteBinOrdering, HistogramEstimator, HistogramSnapshotKind, ObservableError,
+    CenteredMoment, DiscreteBinOrdering, HistogramEstimator, HistogramSnapshotKind, ObservableError,
     ObservablePhase, ObservableValueTransform, Result,
 };
 use serde::Deserialize;
@@ -87,7 +87,8 @@ impl LegacyBin {
             return Ok(None);
         }
         let minimum_norm = self.sum_weights.abs() / (samples as f64).sqrt();
-        let recorded_norm = self.sum_weights_squared.max(f64::from_bits(1)).sqrt();
+        let recorded_norm =
+            (self.sum_weights_squared + CenteredMoment::subnormal_roundoff(samples)).sqrt();
         if minimum_norm > recorded_norm * (1.0 + 64.0 * f64::EPSILON * samples as f64) {
             return Err(ObservableError::InvalidMoments);
         }
@@ -407,6 +408,31 @@ mod tests {
         assert_eq!(imported.histograms()["x"].bin(0).unwrap().error, None);
     }
 
+
+    #[test]
+    fn single_subnormal_draw_imports_despite_rounded_square() {
+        let weight = 2.6e-162;
+        let mut value = legacy();
+        let histogram = &mut value["histograms"]["x"];
+        histogram["sample_count"] = json!(1);
+        histogram["statistics"]["in_range_entry_count"] = json!(1);
+        for (index, bin) in histogram["bins"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            let sum = if index == 0 { weight } else { 0.0 };
+            bin["entry_count"] = json!(usize::from(index == 0));
+            bin["sum_weights"] = json!(sum);
+            bin["sum_weights_squared"] = json!(sum * sum);
+        }
+        histogram["underflow_bin"]["entry_count"] = json!(0);
+        histogram["underflow_bin"]["sum_weights"] = json!(0.0);
+        histogram["underflow_bin"]["sum_weights_squared"] = json!(0.0);
+        let imported = import(&value).unwrap();
+        assert_eq!(imported.histograms()["x"].bin(0).unwrap().mean, Some(weight));
+    }
     #[test]
     fn categorical_import_preserves_identity_despite_display_order() {
         let mut value = legacy();

@@ -540,15 +540,21 @@ fn sort_observable_entries<Scalar: ObservableScalar>(
     entries.sort_by(|lhs, rhs| compare_sort_keys(&lhs.sort_key, &rhs.sort_key, order));
 }
 
+/// Order comparable keys in the requested direction, followed by incomparable
+/// (`NaN`) keys in either direction. This total preorder is what `sort_by`
+/// requires, so an invalid key never displaces a valid leading entry.
 fn compare_sort_keys<Scalar: ObservableScalar>(
     lhs: &Scalar,
     rhs: &Scalar,
     order: QuantityOrder,
 ) -> Ordering {
-    let base = lhs.partial_cmp(rhs).unwrap_or(Ordering::Equal);
-    match order {
-        QuantityOrder::Ascending => base,
-        QuantityOrder::Descending => base.reverse(),
+    let comparable = |key: &Scalar| key.partial_cmp(key).is_some();
+    match lhs.partial_cmp(rhs) {
+        Some(base) => match order {
+            QuantityOrder::Ascending => base,
+            QuantityOrder::Descending => base.reverse(),
+        },
+        None => comparable(rhs).cmp(&comparable(lhs)),
     }
 }
 
@@ -599,6 +605,24 @@ impl ObservablePhase {
         match self {
             ObservablePhase::Real => weight.re.clone(),
             ObservablePhase::Imag => weight.im.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{QuantityOrder, compare_sort_keys};
+
+    #[test]
+    fn incomparable_sort_keys_follow_valid_keys_in_both_orders() {
+        for (order, expected) in [
+            (QuantityOrder::Ascending, [1.0, 2.0, 3.0]),
+            (QuantityOrder::Descending, [3.0, 2.0, 1.0]),
+        ] {
+            let mut keys = [f64::NAN, 2.0, f64::NAN, 3.0, 1.0];
+            keys.sort_by(|lhs, rhs| compare_sort_keys(lhs, rhs, order));
+            assert_eq!(keys[..3], expected);
+            assert!(keys[3..].iter().all(|key| key.is_nan()));
         }
     }
 }

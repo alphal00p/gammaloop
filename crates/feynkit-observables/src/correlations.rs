@@ -39,6 +39,17 @@ enum CovarianceCheckpoint {
 }
 
 impl CovarianceMode {
+    /// Whether every pair of in-range bins has recorded joint moments, so the in-range
+    /// total must equal the sum of its covariance matrix. Only [`Self::Full`] also
+    /// covers both flow bins. See [`CovarianceMatrixSum`].
+    pub(crate) fn records_every_in_range_pair(self, bins: usize) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Banded { max_bin_distance } => max_bin_distance >= bins.saturating_sub(1),
+            Self::None | Self::Dyadic => false,
+        }
+    }
+
     pub(crate) fn serialize_checkpoint<Output: Serializer>(
         &self,
         serializer: Output,
@@ -306,6 +317,11 @@ impl CenteredMoment {
         Ok(())
     }
 
+    /// Whether every represented draw is zero, as for a bin without entries.
+    pub(crate) fn holds_only_zeros(self) -> bool {
+        self.mean_left == 0.0 && self.mean_right == 0.0 && self.co_moment == 0.0
+    }
+
     /// Include zero-valued draws omitted by sparse storage. See the type example.
     ///
     /// # Errors
@@ -399,15 +415,7 @@ impl CenteredMoment {
             return Ok(self);
         }
         if count == 0 {
-            let spread_scale =
-                (self.co_moment.abs().max(other.co_moment.abs()) / self.count.max(1) as f64).sqrt();
-            if !Self::agrees(self.mean_left, other.mean_left, spread_scale, self.count)
-                || !Self::agrees(self.mean_right, other.mean_right, spread_scale, self.count)
-                || !Self::agrees(self.co_moment, other.co_moment, 0.0, self.count)
-            {
-                return Err(ObservableError::RebuildRequired);
-            }
-            return Ok(Self::default());
+            return self.removed_leaving_zeros(other);
         }
         let ratio = other.count as f64 / count as f64;
         let mean_left = (self.mean_left - other.mean_left).mul_add(ratio, self.mean_left);
@@ -418,7 +426,10 @@ impl CenteredMoment {
         let tolerance =
             64.0 * f64::EPSILON * (self.co_moment.abs() + other.co_moment.abs() + correction.abs());
         if scalar {
-            if co_moment < -tolerance {
+            // A residual spread within rounding of the cancelled terms has lost its
+            // information; reporting it would turn a nonzero uncertainty into zero. A truly
+            // constant population cancels exactly, with zero tolerance.
+            if co_moment < -tolerance || (count >= 2 && tolerance > 0.0 && co_moment <= tolerance) {
                 return Err(ObservableError::RebuildRequired);
             }
             co_moment = co_moment.max(0.0);
@@ -430,6 +441,34 @@ impl CenteredMoment {
             co_moment = 0.0;
         }
         Self::from_parts(count, mean_left, mean_right, co_moment)
+    }
+
+    /// Remove a population containing every nonzero draw, leaving only zero draws.
+    /// The remainder is known exactly, so cancellation cannot lose information: only
+    /// agreement between both padded populations is checked. See [`Self::removed`].
+    ///
+    /// # Errors
+    /// Rejects a larger removed population, and reports material disagreement as
+    /// cancellation requiring a rebuild.
+    pub(crate) fn removed_leaving_zeros(self, other: Self) -> Result<Self> {
+        self.validate()?;
+        let count = self
+            .count
+            .checked_sub(other.count)
+            .ok_or(ObservableError::InvalidCount)?;
+        let other = other.padded(self.count)?;
+        let spread_scale =
+            (self.co_moment.abs().max(other.co_moment.abs()) / self.count.max(1) as f64).sqrt();
+        if !Self::agrees(self.mean_left, other.mean_left, spread_scale, self.count)
+            || !Self::agrees(self.mean_right, other.mean_right, spread_scale, self.count)
+            || !Self::agrees(self.co_moment, other.co_moment, 0.0, self.count)
+        {
+            return Err(ObservableError::RebuildRequired);
+        }
+        Ok(Self {
+            count,
+            ..Self::default()
+        })
     }
 
     /// Scale both coordinates without prematurely squaring the coefficient.
@@ -462,14 +501,19 @@ impl CenteredMoment {
             && (actual - expected).abs() <= tolerance.max(absolute_floor)
     }
 
+    /// Rounding allowance for comparing two accumulations of `products` products in
+    /// the subnormal range. A rounded product can differ from its exact value by half a
+    /// subnormal spacing, and subnormal sums lie exactly on that uniform lattice. For N
+    /// draws the raw path rounds up to N products; the centered path rounds up to N−1
+    /// merge corrections (including zero padding) and the final mean-product term.
+    /// One spacing per product therefore covers both paths. See [`Self::validate_raw`].
+    pub(crate) fn subnormal_roundoff(products: usize) -> f64 {
+        products as f64 * f64::from_bits(1)
+    }
+
     /// Check raw reporting sums against the authoritative scalar centered state.
     /// See the type example. This does not obtain variance by raw subtraction.
-    ///
-    /// In the subnormal range a rounded product can differ from its exact value by
-    /// half a subnormal spacing. For N accumulated draws the raw path rounds up to
-    /// N squares. The centered path rounds up to N−1 merge corrections (including zero padding)
-    /// and the final mean-square term. Subnormal sums lie on the same uniform
-    /// lattice. Allow one spacing per draw when comparing those two paths.
+    /// Subnormal squares are compared within [`Self::subnormal_roundoff`].
     ///
     /// # Errors
     /// Rejects malformed counters, nonfinite/negative squares, and inconsistent reporting sums.
@@ -481,7 +525,7 @@ impl CenteredMoment {
         let expected_sum = centered.mean_left * samples as f64;
         let expected_square = centered.co_moment + expected_sum * centered.mean_left;
         let cancellation_scale = square.sqrt() * (samples as f64).sqrt();
-        let square_roundoff = samples as f64 * f64::from_bits(1);
+        let square_roundoff = Self::subnormal_roundoff(samples);
         if !Self::agrees(sum, expected_sum, cancellation_scale, samples)
             || !Self::agrees_with_floor(square, expected_square, 0.0, samples, square_roundoff)
         {
@@ -497,11 +541,12 @@ impl CenteredMoment {
     pub fn validate_product(self, product: f64, samples: usize) -> Result<()> {
         let centered = self.padded(samples)?;
         let centering = (centered.mean_left * samples as f64) * centered.mean_right;
-        if !Self::agrees(
+        if !Self::agrees_with_floor(
             product,
             centered.co_moment + centering,
             centered.co_moment.abs().max(centering.abs()),
             samples,
+            Self::subnormal_roundoff(samples),
         ) {
             return Err(ObservableError::InvalidMoments);
         }
@@ -751,6 +796,79 @@ impl CenteredMoment {
         }
         let centered = self.padded(samples)?;
         Ok((centered.co_moment / samples as f64) / (samples - 1) as f64)
+    }
+}
+
+/// Centered spread of a bin total implied by its covariance matrix,
+/// `Σᵢ Cᵢᵢ + 2 Σᵢ<ⱼ Cᵢⱼ`, when every relevant pair is recorded. A pair enters
+/// through its raw product `Cᵢⱼ + N μᵢ μⱼ`, so a pair without joint support
+/// contributes nothing and the centering `N Σᵢ<ⱼ μᵢ μⱼ` is applied once from the
+/// marginal means. Unlike the triangle bounds of [`CenteredMoment::validate_sum`],
+/// this identity detects a total that contradicts its recorded covariances.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CovarianceMatrixSum {
+    samples: usize,
+    diagonal: f64,
+    products: f64,
+    mean_sum: f64,
+    mean_pairs: f64,
+    absolute_mean_sum: f64,
+    magnitude: f64,
+    terms: usize,
+}
+
+impl CovarianceMatrixSum {
+    pub(crate) fn new(samples: usize) -> Self {
+        Self {
+            samples,
+            ..Self::default()
+        }
+    }
+
+    /// Add a complete marginal population, padded with its implicit zero draws.
+    ///
+    /// # Errors
+    /// Rejects a marginal population larger than the sample count.
+    pub(crate) fn add_marginal(&mut self, marginal: CenteredMoment) -> Result<()> {
+        let marginal = marginal.padded(self.samples)?;
+        self.mean_pairs += marginal.mean_left * self.mean_sum;
+        self.mean_sum += marginal.mean_left;
+        self.absolute_mean_sum += marginal.mean_left.abs();
+        self.diagonal += marginal.co_moment;
+        self.magnitude += marginal.co_moment.abs();
+        self.terms += 1;
+        Ok(())
+    }
+
+    /// Add the jointly nonzero subset of one recorded off-diagonal pair.
+    pub(crate) fn add_pair(&mut self, joint: CenteredMoment) {
+        let centering = (joint.mean_left * joint.count as f64) * joint.mean_right;
+        self.products += joint.co_moment + centering;
+        self.magnitude += 2.0 * (joint.co_moment.abs() + centering.abs());
+        self.terms += 1;
+    }
+
+    /// Compare the recorded total with the matrix sum, allowing accumulated rounding
+    /// of every term, of the per-draw totals, and of subnormal products.
+    ///
+    /// # Errors
+    /// Rejects a malformed total or one contradicting the recorded covariance matrix.
+    pub(crate) fn validate_total(self, total: CenteredMoment) -> Result<()> {
+        let total = total.padded(self.samples)?;
+        let samples = self.samples as f64;
+        let expected = 2.0f64.mul_add(
+            samples.mul_add(-self.mean_pairs, self.products),
+            self.diagonal,
+        );
+        let scale = self.magnitude
+            + total.co_moment.abs()
+            + (samples * self.absolute_mean_sum) * self.absolute_mean_sum;
+        let tolerance = 64.0 * f64::EPSILON * (samples + self.terms as f64) * scale
+            + CenteredMoment::subnormal_roundoff(self.samples.saturating_mul(self.terms + 1));
+        if !expected.is_finite() || (total.co_moment - expected).abs() > tolerance {
+            return Err(ObservableError::InvalidMoments);
+        }
+        Ok(())
     }
 }
 
@@ -1302,6 +1420,15 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn subnormal_cross_products_validate_within_lattice_roundoff() {
+        let weight = 2.6e-162;
+        let pair = CenteredMoment::from_pair(weight, weight);
+        let merged = pair.merged(pair).unwrap();
+        merged.validate_product(2.0 * (weight * weight), 2).unwrap();
+        assert!(merged.validate_product(6.0 * (weight * weight), 2).is_err());
+    }
     #[test]
     fn square_roundoff_preserves_scalar_validation_guards() {
         let moments = CenteredMoment::from_value(1.0).padded(16).unwrap();
@@ -1581,6 +1708,30 @@ mod tests {
                 .abs()
                 < 1e-15
         );
+    }
+
+    #[test]
+    fn dominant_draw_removal_requires_rebuild_instead_of_zero_spread() {
+        let dominant = CenteredMoment::from_value(3.0 * 2f64.powi(52));
+        let merged = CenteredMoment::from_value(1.0)
+            .merged(CenteredMoment::from_value(-1.0))
+            .unwrap()
+            .merged(dominant)
+            .unwrap();
+        assert!(matches!(
+            merged.removed_scalar(dominant),
+            Err(ObservableError::RebuildRequired)
+        ));
+    }
+
+    #[test]
+    fn constant_population_removal_keeps_exact_zero_spread() {
+        let value = CenteredMoment::from_value(0.1);
+        let merged = value.merged(value).unwrap().merged(value).unwrap();
+        let remaining = merged.removed_scalar(value).unwrap();
+        assert_eq!(remaining.count(), 2);
+        assert_eq!(remaining.mean_left(), 0.1);
+        assert_eq!(remaining.co_moment(), 0.0);
     }
 
     #[test]
