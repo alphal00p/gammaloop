@@ -1373,10 +1373,10 @@ mod tests {
         );
         assert_eq!(
             supported.items["HistogramSnapshot"].members.len(),
-            17,
+            18,
             "published snapshot fields belong in the member catalogue"
         );
-        assert_eq!(members.len(), 49);
+        assert_eq!(members.len(), 50);
         let undocumented = members
             .iter()
             .filter(|(_, member)| {
