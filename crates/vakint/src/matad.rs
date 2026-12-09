@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::{collections::HashMap, sync::LazyLock};
 
+use crate::master_precision::MasterPrecisionWarnings;
 use crate::matad_numerics::DIRECT_SUBSTITUTIONS;
 use crate::utils::vakint_macros::{vk_parse, vk_symbol};
 use crate::utils::{self, set_precision_in_polynomial_atom, undress_vakint_symbols};
@@ -100,7 +101,26 @@ pub struct MATAD {
     settings: VakintSettings,
 }
 
+#[cfg(test)]
+#[path = "matad/routing_tests.rs"]
+mod routing_tests;
+
 impl MATAD {
+    /// MATAD edge number and momentum orientation for each Vakint parent slot.
+    fn edge_momenta(integral_name: &str) -> Result<&'static [(usize, i64)], VakintError> {
+        match integral_name.split("_pinch_").next().unwrap() {
+            "I1L" => Ok(&[(1, 1)]),
+            "I2L" | "I2L_MM0" | "I2L_M00" => Ok(&[(2, 1), (3, 1), (1, 1)]),
+            // MATAD uses p4=p1+p6 and p5=p6-p3. With parent
+            // k1=p4, k2=p5, k3=p6, Vakint's k3-k1 and k2-k3
+            // are therefore -p1 and -p3, respectively.
+            "I3L" => Ok(&[(4, 1), (5, 1), (6, 1), (1, -1), (2, 1), (3, -1)]),
+            _ => Err(VakintError::InvalidGenericExpression(format!(
+                "Integral {} is not supported by MATAD.",
+                integral_name
+            ))),
+        }
+    }
     pub fn with_settings(settings: VakintSettings) -> Self {
         MATAD { settings }
     }
@@ -145,6 +165,13 @@ impl MATAD {
     }
 
     pub fn substitute_masters_directly(&self, result: AtomView) -> Result<Atom, VakintError> {
+        symbolica_data::Asset::prepare(crate::data_assets::ALL, "vakint/numerics/matad_numerics/")?;
+        MasterPrecisionWarnings::new(&self.settings).check_substitutions(
+            result,
+            DIRECT_SUBSTITUTIONS
+                .iter()
+                .map(|(source, (target, condition))| (source, target, Some(condition))),
+        );
         let processed_constants = DIRECT_SUBSTITUTIONS
             .iter()
             .map(|(src, (trgt, condition))| {
@@ -227,6 +254,13 @@ impl MATAD {
     }
 
     pub fn substitute_poly_gamma(&self, result: AtomView) -> Result<Atom, VakintError> {
+        symbolica_data::Asset::prepare(crate::data_assets::ALL, "vakint/numerics/matad_numerics/")?;
+        MasterPrecisionWarnings::new(&self.settings).check_substitutions(
+            result,
+            POLY_GAMMA_SUBSTITUTIONS
+                .iter()
+                .map(|(source, target)| (source, target, None)),
+        );
         let processed_constants = POLY_GAMMA_SUBSTITUTIONS
             .iter()
             .map(|(src, trgt)| {
@@ -272,6 +306,13 @@ impl MATAD {
     }
 
     pub fn substitute_hpls(&self, result: AtomView) -> Result<Atom, VakintError> {
+        symbolica_data::Asset::prepare(crate::data_assets::ALL, "vakint/numerics/matad_numerics/")?;
+        MasterPrecisionWarnings::new(&self.settings).check_substitutions(
+            result,
+            HPL_SUBSTITUTIONS
+                .iter()
+                .map(|(source, target)| (source, target, None)),
+        );
         let processed_constants = HPL_SUBSTITUTIONS
             .iter()
             .map(|(src, trgt)| {
@@ -295,6 +336,14 @@ impl MATAD {
     }
 
     pub fn substitute_additional_constants(&self, result: AtomView) -> Result<Atom, VakintError> {
+        symbolica_data::Asset::prepare(crate::data_assets::ALL, "vakint/numerics/matad_numerics/")?;
+        crate::citations::USED_CITATIONS.record(crate::citations::CitationSource::Matad);
+        MasterPrecisionWarnings::new(&self.settings).check_substitutions(
+            result,
+            ADDITIONAL_CONSTANTS
+                .iter()
+                .map(|(source, target)| (source, target, None)),
+        );
         let processed_constants = ADDITIONAL_CONSTANTS
             .iter()
             .map(|(src, trgt)| {
@@ -314,6 +363,151 @@ impl MATAD {
         }));
 
         Ok(r)
+    }
+
+    /// Materialize an exact expression already reduced to MATAD's master basis.
+    pub(crate) fn finalize_reduced_masters(
+        &self,
+        mut evaluated_integral: Atom,
+        loop_count: i64,
+        euclidean_sign_power: Option<i64>,
+        muv_sq_atom: &Atom,
+        options: &MATADOptions,
+    ) -> Result<Atom, VakintError> {
+        let settings = &self.settings;
+        let mut normalization = vk_parse!(
+            format!(
+                "(
+                    (𝑖*(𝜋^((4-2*{eps})/2)))\
+                  * (exp(-EulerGamma))^({eps})\
+                  * (exp(-logmUVmu-log_mu_sq))^({eps})\
+                 )^{loop_count}",
+                eps = settings.epsilon_symbol,
+            )
+            .as_str()
+        )
+        .unwrap();
+
+        if let Some(sign_power) = euclidean_sign_power {
+            normalization *= vk_parse!(format!("((-1)^{sign_power})").as_str()).unwrap();
+        }
+
+        let mut complete_normalization = normalization
+            * settings
+                .get_integral_normalization_factor_atom()?
+                .replace(S.n_loops.to_pattern())
+                .with(Atom::num(loop_count).to_pattern());
+        complete_normalization = complete_normalization
+            .replace(Atom::var(vk_symbol!(settings.epsilon_symbol.as_str())).to_pattern())
+            .with(vk_parse!("ep").unwrap().to_pattern());
+
+        evaluated_integral *= complete_normalization;
+
+        if options.expand_masters {
+            let expansion_depth = settings.number_of_terms_in_epsilon_expansion - loop_count - 1;
+            if options.direct_numerical_substition {
+                debug!(
+                    "{}: Substitute masters directly with their numerical values, with terms up to and including {}^{} ...",
+                    "MATAD".green(),
+                    settings.epsilon_symbol,
+                    expansion_depth
+                );
+                evaluated_integral =
+                    self.substitute_masters_directly(evaluated_integral.as_view())?;
+            } else {
+                debug!(
+                    "{}: Expanding masters and including terms up to and including {}^{} ...",
+                    "MATAD".green(),
+                    settings.epsilon_symbol,
+                    expansion_depth
+                );
+                evaluated_integral = self.expand_matad_masters(evaluated_integral.as_view())?;
+            }
+            debug!(
+                "{}: Series expansion of the result up to and including terms of order {}^{} ...",
+                "MATAD".green(),
+                settings.epsilon_symbol,
+                expansion_depth
+            );
+            evaluated_integral = match evaluated_integral.series(
+                vk_symbol!("ep"),
+                Atom::Zero.as_view(),
+                Rational::from(expansion_depth),
+            ) {
+                Ok(a) => a,
+                Err(e) => return Err(VakintError::SymbolicaError(e.to_string())),
+            }
+            .to_atom();
+
+            if let Some(m) = evaluated_integral
+                .pattern_match(&vk_parse!("Oep(x_,y_)").unwrap().to_pattern(), None, None)
+                .next()
+            {
+                return Err(VakintError::MATADError(format!(
+                    "MATAD expansion yielded terms beyond expansion depth supported: Oep({},{})",
+                    m.get(&S.x_).unwrap(),
+                    m.get(&S.y_).unwrap(),
+                )));
+            }
+            if options.direct_numerical_substition {
+                debug!(
+                    "{}: Substituting PolyGamma and period constants...",
+                    "MATAD".green()
+                );
+                evaluated_integral = evaluated_integral.expand();
+                evaluated_integral = self.substitute_poly_gamma(evaluated_integral.as_view())?;
+                evaluated_integral =
+                    self.substitute_additional_constants(evaluated_integral.as_view())?;
+            } else if options.susbstitute_masters {
+                debug!("{}: Substituting masters with HPLs ...", "MATAD".green());
+                evaluated_integral = self.substitute_masters(evaluated_integral.as_view())?;
+                if options.substitute_hpls {
+                    evaluated_integral = evaluated_integral.expand();
+                    debug!("{}: Substituting HPLs with numerics ...", "MATAD".green());
+                    evaluated_integral = self.substitute_hpls(evaluated_integral.as_view())?;
+                    evaluated_integral =
+                        self.substitute_poly_gamma(evaluated_integral.as_view())?;
+                    evaluated_integral =
+                        self.substitute_additional_constants(evaluated_integral.as_view())?;
+                }
+            }
+            if let Some(m) = evaluated_integral
+                .pattern_match(&vk_parse!("Oep(x_,y_)").unwrap().to_pattern(), None, None)
+                .next()
+            {
+                return Err(VakintError::MATADError(format!(
+                    "MATAD expansion yielded terms beyond expansion depth supported: Oep({},{})",
+                    m.get(&S.x_).unwrap(),
+                    m.get(&S.y_).unwrap(),
+                )));
+            }
+        }
+
+        evaluated_integral = evaluated_integral
+            .replace(vk_parse!("ep").unwrap().to_pattern())
+            .with(Atom::var(vk_symbol!(settings.epsilon_symbol.as_str())).to_pattern());
+
+        if !settings.use_dot_product_notation {
+            evaluated_integral = Vakint::convert_from_dot_notation(evaluated_integral.as_view());
+        }
+
+        let log_muv_mu_sq = function!(
+            Symbol::LOG,
+            muv_sq_atom.clone() / Atom::var(vk_symbol!(settings.mu_r_sq_symbol.as_str()))
+        );
+        let log_mu_sq = function!(
+            Symbol::LOG,
+            Atom::var(vk_symbol!(settings.mu_r_sq_symbol.as_str()))
+        );
+
+        evaluated_integral = evaluated_integral
+            .replace(vk_parse!("logmUVmu").unwrap().to_pattern())
+            .with(log_muv_mu_sq.to_pattern());
+        evaluated_integral = evaluated_integral
+            .replace(vk_parse!("log_mu_sq").unwrap().to_pattern())
+            .with(log_mu_sq.to_pattern());
+
+        Ok(evaluated_integral)
     }
 }
 
@@ -368,19 +562,7 @@ impl Vakint {
         let (muv_atom, muv_sq_atom) =
             Vakint::identify_uv_mass_symbols(integral.canonical_expression.as_ref().unwrap())?;
 
-        // Here we map the propagators in the correct order for the definition of the topology in MATAD
-        let vakint_to_matad_edge_map = match integral_name.as_str().split("_pinch_").next().unwrap()
-        {
-            "I1L" => vec![1],
-            "I2L" | "I2L_MM0" | "I2L_M00" => vec![2, 3, 1],
-            "I3L" => vec![4, 5, 6, 1, 2, 3],
-            _ => {
-                return Err(VakintError::InvalidGenericExpression(format!(
-                    "Integral {} is not supported by MATAD.",
-                    integral_name
-                )));
-            }
-        };
+        let vakint_to_matad_edge_map = MATAD::edge_momenta(&integral_name)?;
 
         let mut numerator = Vakint::convert_to_dot_notation(settings, input_numerator)?;
 
@@ -429,8 +611,6 @@ impl Vakint {
             }
         }
 
-        let vakint_to_matad_edge_map_copy = vakint_to_matad_edge_map.clone();
-
         numerator = numerator.replace(
                 function!(S.dot, function!(S.k, S.id1_a), function!(S.k, S.id2_a))
             .to_pattern()).when(&(Condition::from((S.id1_, number_condition()))
@@ -450,15 +630,17 @@ impl Vakint {
                             get_integer_from_atom(match_in.get(S.id2_).unwrap().to_atom().as_view()).unwrap()
                         );
                     }
-                    let i_edge1 =
-                        vakint_to_matad_edge_map_copy[(id1 as usize) - 1];
-                    let i_edge2 =
-                        vakint_to_matad_edge_map_copy[(id2 as usize) - 1];
+                    let (i_edge1, orientation1) =
+                        vakint_to_matad_edge_map[(id1 as usize) - 1];
+                    let (i_edge2, orientation2) =
+                        vakint_to_matad_edge_map[(id2 as usize) - 1];
                     // in MATAD, the loop momenta dot products need to be written p<i>.p<i>
                     // The outter dot will be converted to an inner dot in the next step
                     // Also keep in mind that in MATAD propagators are euclidean propagators so
                     // a minus sign is necessary here.
-                    vk_parse!(format!("-dot(p{},p{})", i_edge1, i_edge2).as_str()).unwrap()
+                    // A contracted LMB can select oppositely oriented parent
+                    // edges. Preserve both signs in addition to the Wick sign.
+                    vk_parse!(format!("{}*dot(p{},p{})", -orientation1 * orientation2, i_edge1, i_edge2).as_str()).unwrap()
                 });
 
         if matches!(integral_name.as_str(), "I2L_MM0" | "I2L_M00") {
@@ -522,7 +704,7 @@ impl Vakint {
             .iter()
             .zip(vakint_to_matad_edge_map)
             .enumerate()
-            .map(|(index, (power, matad_edge_index))| {
+            .map(|(index, (power, &(matad_edge_index, _)))| {
                 if masses.get(&(index + 1)).is_some_and(Atom::is_zero) {
                     format!("(p{matad_edge_index}.p{matad_edge_index})^({})", -power)
                 } else {
@@ -595,7 +777,8 @@ impl Vakint {
         }
         vars.insert("additional_symbols".into(), additional_symbols_str);
 
-        let rendered = Self::render_template(include_str!("../templates/run_matad.txt"), &vars);
+        let template = crate::data_assets::TEMPLATES_RUN_MATAD_TXT.text()?;
+        let rendered = Self::render_template(&template, &vars);
 
         crate::citations::USED_CITATIONS.record(crate::citations::CitationSource::Matad);
         let form_result = self.run_form(

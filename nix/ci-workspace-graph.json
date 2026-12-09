@@ -216,10 +216,14 @@
       "linnet"
     ],
     "vakint": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-py",
       "feynkit-tensor",
       "idenso",
       "spenso",
-      "spenso-macros"
+      "spenso-macros",
+      "symbolica-data"
     ]
   },
   "normal_dependency_features": {
@@ -554,10 +558,14 @@
       ]
     },
     "vakint": {
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-py": [],
       "feynkit-tensor": [],
       "idenso": [],
       "spenso": [],
-      "spenso-macros": []
+      "spenso-macros": [],
+      "symbolica-data": []
     }
   },
   "package_dirs": {
@@ -802,6 +810,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
       "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
@@ -825,6 +834,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
       "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
@@ -857,6 +867,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
       "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
@@ -934,17 +945,30 @@
       "symbolica-utils"
     ],
     "vakint": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-py",
       "feynkit-tensor",
+      "feynkit-ufo",
       "gammaloop-workspace-hack",
       "idenso",
+      "kurvst",
+      "linnest",
       "linnet",
+      "linnet-py",
+      "linnet-render-py",
       "spenso",
+      "spenso-hep-lib",
       "spenso-macros",
+      "spynso3",
+      "symbolica-data",
       "symbolica-notation",
-      "symbolica-utils"
+      "symbolica-utils",
+      "three-dimensional-reps"
     ]
   },
   "resolved_test_dependencies": {
@@ -981,6 +1005,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
       "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
@@ -1134,6 +1159,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
       "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
@@ -1157,6 +1183,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
       "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
@@ -1189,6 +1216,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
       "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
@@ -1266,17 +1294,30 @@
       "symbolica-utils"
     ],
     "vakint": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-py",
       "feynkit-tensor",
+      "feynkit-ufo",
       "gammaloop-workspace-hack",
       "idenso",
+      "kurvst",
+      "linnest",
       "linnet",
+      "linnet-py",
+      "linnet-render-py",
       "spenso",
+      "spenso-hep-lib",
       "spenso-macros",
+      "spynso3",
+      "symbolica-data",
       "symbolica-notation",
-      "symbolica-utils"
+      "symbolica-utils",
+      "three-dimensional-reps"
     ]
   },
   "symbolica_normal_packages": [
@@ -1574,10 +1615,15 @@
       "linnet"
     ],
     "vakint": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-py",
       "feynkit-tensor",
       "idenso",
       "spenso",
-      "spenso-macros"
+      "spenso-macros",
+      "symbolica-data"
     ]
   },
   "test_dependency_features": {
@@ -1952,10 +1998,15 @@
       ]
     },
     "vakint": {
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-py": [],
       "feynkit-tensor": [],
       "idenso": [],
       "spenso": [],
-      "spenso-macros": []
+      "spenso-macros": [],
+      "symbolica-data": []
     }
   },
   "workspace_root": "."

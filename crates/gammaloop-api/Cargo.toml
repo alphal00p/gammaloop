@@ -142,7 +142,7 @@ extension-module = [
   "gammalooprs/extension-module",
   "pyo3/extension-module"
 ]
-abi3 = ["pyo3?/abi3", "pyo3?/abi3-py37"]
+abi3 = ["pyo3?/abi3", "pyo3?/abi3-py39"]
 python = [
   "dep:pyo3-stub-gen-derive",
   "dep:numpy",
