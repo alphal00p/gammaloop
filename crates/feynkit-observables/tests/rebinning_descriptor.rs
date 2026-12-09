@@ -12,6 +12,7 @@ fn snapshot(bins: usize, mode: CovarianceMode) -> HistogramSnapshot {
         value_transform: ObservableValueTransform::Identity,
         x_min: 0.0,
         x_max: bins as f64,
+        include_upper_edge: false,
         log_x_axis: false,
         log_y_axis: false,
         n_bins: bins,

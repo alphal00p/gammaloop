@@ -276,6 +276,9 @@ pub struct HistogramSnapshot {
     pub x_min: Option<f64>,
     /// Upper bound of a continuous histogram, or `None` for a discrete histogram.
     pub x_max: Option<f64>,
+    /// Whether a coordinate equal to `x_max` was assigned to the last bin; always
+    /// `false` for a discrete histogram.
+    pub include_upper_edge: bool,
     /// Number of statistically independent Monte Carlo samples represented by the snapshot.
     pub sample_count: usize,
     /// Whether compatible renderers should display the horizontal axis logarithmically.
@@ -414,7 +417,10 @@ impl HistogramSnapshot {
                         ));
                     }
                 }
-                if self.discrete_ordering.is_none() || self.x_min.is_some() || self.x_max.is_some()
+                if self.discrete_ordering.is_none()
+                    || self.x_min.is_some()
+                    || self.x_max.is_some()
+                    || self.include_upper_edge
                 {
                     return Err(ObservableError::InvalidDefinition(
                         "invalid discrete histogram geometry".into(),
@@ -551,6 +557,7 @@ impl HistogramSnapshot {
             || self.kind != other.kind
             || self.x_min != other.x_min
             || self.x_max != other.x_max
+            || self.include_upper_edge != other.include_upper_edge
             || self.log_x_axis != other.log_x_axis
             || self.log_y_axis != other.log_y_axis
             || self.discrete_min_bin_id != other.discrete_min_bin_id
@@ -757,8 +764,11 @@ pub struct ContinuousHistogramConfig {
     pub value_transform: ObservableValueTransform,
     /// Inclusive lower finite bound in transformed coordinates.
     pub x_min: f64,
-    /// Exclusive upper finite bound in transformed coordinates.
+    /// Upper finite bound in transformed coordinates, exclusive unless
+    /// [`Self::include_upper_edge`] is set.
     pub x_max: f64,
+    /// Assign a coordinate equal to `x_max` to the last bin instead of the overflow.
+    pub include_upper_edge: bool,
     /// Request logarithmic horizontal-axis display, without changing binning.
     pub log_x_axis: bool,
     /// Request logarithmic vertical-axis display.
@@ -776,6 +786,7 @@ impl Default for ContinuousHistogramConfig {
             value_transform: ObservableValueTransform::Identity,
             x_min: 0.0,
             x_max: 1.0,
+            include_upper_edge: false,
             log_x_axis: false,
             log_y_axis: false,
             n_bins: 1,
@@ -805,6 +816,8 @@ pub struct HistogramAccumulatorState {
     pub(crate) x_min: f64,
     /// Upper continuous bound, or one past the largest discrete bin identifier as an `f64`.
     pub(crate) x_max: f64,
+    /// Whether a continuous coordinate equal to `x_max` belongs to the last bin.
+    pub(crate) include_upper_edge: bool,
     /// Number of committed statistically independent Monte Carlo samples.
     pub(crate) sample_count: usize,
     pub(crate) new_sample_count: usize,
@@ -840,6 +853,7 @@ struct HistogramAccumulatorWire {
     supports_misbinning_mitigation: bool,
     x_min: f64,
     x_max: f64,
+    include_upper_edge: bool,
     sample_count: usize,
     new_sample_count: usize,
     log_x_axis: bool,
@@ -867,6 +881,7 @@ impl TryFrom<HistogramAccumulatorWire> for HistogramAccumulatorState {
             supports_misbinning_mitigation: wire.supports_misbinning_mitigation,
             x_min: wire.x_min,
             x_max: wire.x_max,
+            include_upper_edge: wire.include_upper_edge,
             sample_count: wire.sample_count,
             new_sample_count: wire.new_sample_count,
             log_x_axis: wire.log_x_axis,
@@ -924,6 +939,11 @@ impl HistogramAccumulatorState {
     /// Upper coordinate bound; see [`ContinuousHistogramConfig`].
     pub fn x_max(&self) -> f64 {
         self.x_max
+    }
+
+    /// Whether `x_max` belongs to the last bin; see [`ContinuousHistogramConfig`].
+    pub fn include_upper_edge(&self) -> bool {
+        self.include_upper_edge
     }
 
     /// Committed draws only; see [`Self::total_sample_count`] for pending-inclusive counts.
@@ -997,6 +1017,7 @@ impl HistogramAccumulatorState {
             }
             HistogramSnapshotKind::Discrete => {
                 if self.discrete_ordering.is_none()
+                    || self.include_upper_edge
                     || self.bin_labels.len() != self.bins.len()
                     || (self.x_min, self.x_max) != geometry.numeric_bounds()
                 {
@@ -1022,6 +1043,7 @@ impl HistogramAccumulatorState {
     /// Continuous lookup and edges; discrete accumulators never use it.
     pub(crate) fn continuous_binning(&self) -> ContinuousBinning {
         ContinuousBinning::new(self.x_min, self.x_max, self.bins.len())
+            .including_upper_edge(self.include_upper_edge)
     }
 
     pub(crate) fn snapshot_bins(
@@ -1204,6 +1226,7 @@ impl HistogramAccumulatorState {
             value_transform,
             x_min,
             x_max,
+            include_upper_edge,
             log_x_axis,
             log_y_axis,
             n_bins,
@@ -1230,6 +1253,7 @@ impl HistogramAccumulatorState {
             supports_misbinning_mitigation,
             x_min,
             x_max,
+            include_upper_edge,
             sample_count: 0,
             new_sample_count: 0,
             log_x_axis,
@@ -1287,6 +1311,7 @@ impl HistogramAccumulatorState {
             supports_misbinning_mitigation: false,
             x_min: min_bin_id as f64,
             x_max: max_bin_id as f64 + 1.0,
+            include_upper_edge: false,
             sample_count: 0,
             new_sample_count: 0,
             log_x_axis: false,
@@ -1366,6 +1391,7 @@ impl HistogramAccumulatorState {
             supports_misbinning_mitigation: self.supports_misbinning_mitigation,
             x_min,
             x_max,
+            include_upper_edge: self.include_upper_edge,
             sample_count,
             log_x_axis: self.log_x_axis,
             log_y_axis: self.log_y_axis,
@@ -1487,6 +1513,7 @@ impl HistogramAccumulatorState {
             supports_misbinning_mitigation: snapshot.supports_misbinning_mitigation,
             x_min,
             x_max,
+            include_upper_edge: snapshot.include_upper_edge,
             sample_count: snapshot.sample_count,
             new_sample_count: 0,
             log_x_axis: snapshot.log_x_axis,
@@ -1612,6 +1639,7 @@ impl HistogramAccumulatorState {
             || self.kind != other.kind
             || self.x_min != other.x_min
             || self.x_max != other.x_max
+            || self.include_upper_edge != other.include_upper_edge
             || self.log_x_axis != other.log_x_axis
             || self.log_y_axis != other.log_y_axis
             || self.discrete_min_bin_id != other.discrete_min_bin_id

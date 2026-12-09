@@ -196,22 +196,25 @@ fn previous_distance_only_card_can_start_fresh_but_legacy_results_cannot_resume(
 }
 
 #[test]
-fn protocol_two_afb_snapshot_is_rejected_before_reinterpreting_its_definition() {
+fn protocol_four_snapshots_and_retired_afb_settings_are_rejected() {
     let settings: EventProcessingSettings = serde_json::from_value(json!({
-        "quantities": {"angle": {"type": "afb"}},
+        "quantities": {"angle": {"type": "particle", "pdgs": [5], "quantity": "CosTheta"}},
         "observables": {"angle": {"quantity": "angle", "x_min": -1.0, "x_max": 1.0, "n_bins": 2}}
     }))
     .unwrap();
     let definition = ObservableBundleDefinition::new(&settings).unwrap();
-    let mut document = serde_json::to_value(definition.accumulator().snapshot_bundle()).unwrap();
-    document["definition"]["version"] = json!(2);
-    document["definition"]["settings"]["quantities"]["angle"] = json!({"type":"a_f_b"});
-    let error = serde_json::from_value::<ObservableSnapshotBundle>(document).unwrap_err();
+    let document = serde_json::to_value(definition.accumulator().snapshot_bundle()).unwrap();
+    let mut previous = document.clone();
+    previous["definition"]["version"] = json!(4);
+    let error = serde_json::from_value::<ObservableSnapshotBundle>(previous).unwrap_err();
     assert!(
         error
             .to_string()
             .contains("unsupported observable definition version")
     );
+    let mut retired = document;
+    retired["definition"]["settings"]["quantities"]["angle"] = json!({"type": "afb"});
+    assert!(serde_json::from_value::<ObservableSnapshotBundle>(retired).is_err());
 }
 
 #[test]

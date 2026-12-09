@@ -1734,6 +1734,8 @@ impl PyHistogramAccumulator {
     ///     Request logarithmic horizontal-axis rendering.
     /// log_y_axis : bool, default=True
     ///     Request logarithmic vertical-axis rendering.
+    /// include_upper_edge : bool, default=False
+    ///     Assign a coordinate equal to ``x_max`` to the last bin instead of the overflow.
     ///
     /// Raises
     /// ------
@@ -1744,7 +1746,7 @@ impl PyHistogramAccumulator {
         clippy::too_many_arguments,
         reason = "Preserve the Python keyword-based histogram constructor"
     )]
-    #[pyo3(signature = (title, x_min, x_max, n_bins, type_description="AL".to_string(), phase="real".to_string(), value_transform="identity".to_string(), log_x_axis=false, log_y_axis=true))]
+    #[pyo3(signature = (title, x_min, x_max, n_bins, type_description="AL".to_string(), phase="real".to_string(), value_transform="identity".to_string(), log_x_axis=false, log_y_axis=true, include_upper_edge=false))]
     fn continuous(
         title: String,
         x_min: f64,
@@ -1755,6 +1757,7 @@ impl PyHistogramAccumulator {
         value_transform: String,
         log_x_axis: bool,
         log_y_axis: bool,
+        include_upper_edge: bool,
     ) -> PyResult<Self> {
         Ok(Self {
             inner: HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
@@ -1764,6 +1767,7 @@ impl PyHistogramAccumulator {
                 value_transform: py_value_transform_to_transform(&value_transform)?,
                 x_min,
                 x_max,
+                include_upper_edge,
                 log_x_axis,
                 log_y_axis,
                 n_bins,
@@ -2175,6 +2179,11 @@ impl PyHistogramSnapshot {
     #[getter]
     fn x_max(&self) -> Option<f64> {
         self.inner.x_max
+    }
+    /// Whether a coordinate equal to the upper bound belongs to the last bin.
+    #[getter]
+    fn include_upper_edge(&self) -> bool {
+        self.inner.include_upper_edge
     }
     /// Independent Monte Carlo attempt count.
     #[getter]

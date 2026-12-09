@@ -56,6 +56,7 @@ impl HistogramAccumulatorState {
     /// let mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
     ///     title: "x".into(), type_description: "AL".into(), phase: ObservablePhase::Real,
     ///     value_transform: ObservableValueTransform::Identity, x_min: 0.0, x_max: 1.0,
+    ///     include_upper_edge: false,
     ///     log_x_axis: false, log_y_axis: false, n_bins: 1,
     /// })?;
     /// histogram.fill_continuous_sample(&[(0.2, 10.0), (0.3, -9.0)])?;
@@ -180,6 +181,7 @@ mod tests {
                 value_transform: ObservableValueTransform::Identity,
                 x_min: 0.0,
                 x_max: 1.0,
+                include_upper_edge: false,
                 log_x_axis: false,
                 log_y_axis: false,
                 n_bins: 1,

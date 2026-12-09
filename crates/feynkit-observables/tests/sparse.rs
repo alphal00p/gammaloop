@@ -566,7 +566,13 @@ fn full_covariance_totals_must_match_the_recorded_matrix() {
 
 #[test]
 fn banded_deltas_require_constrained_pairs_only_inside_the_band() {
-    let definition = definition(8, CovarianceMode::Banded { max_bin_distance: 1 }, false);
+    let definition = definition(
+        8,
+        CovarianceMode::Banded {
+            max_bin_distance: 1,
+        },
+        false,
+    );
     let mut worker = definition.worker();
     let events = [-0.5, 0.5, 1.5, 3.5].map(|value| event(value, 1.0));
     worker.accumulate_sample(&[events.to_vec()], &1.0).unwrap();

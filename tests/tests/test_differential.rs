@@ -241,6 +241,7 @@ fn continuous_histogram(x_min: f64, x_max: f64, n_bins: usize) -> HistogramSetti
         x_min,
         x_max,
         n_bins,
+        include_upper_edge: false,
         log_x_axis: false,
         log_y_axis: true,
         title: None,

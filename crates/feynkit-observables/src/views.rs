@@ -232,7 +232,7 @@ impl Serialize for HistogramSnapshotView<'_> {
             .geometry()
             .expect("validated histogram geometry")
             .continuous_bounds();
-        let mut state = serializer.serialize_struct("HistogramSnapshot", 18)?;
+        let mut state = serializer.serialize_struct("HistogramSnapshot", 19)?;
         state.serialize_field(
             "correlations",
             &CorrelationView {
@@ -251,6 +251,7 @@ impl Serialize for HistogramSnapshotView<'_> {
         )?;
         state.serialize_field("x_min", &x_min)?;
         state.serialize_field("x_max", &x_max)?;
+        state.serialize_field("include_upper_edge", &histogram.include_upper_edge)?;
         state.serialize_field("sample_count", &histogram.total_sample_count())?;
         state.serialize_field("log_x_axis", &histogram.log_x_axis)?;
         state.serialize_field("log_y_axis", &histogram.log_y_axis)?;

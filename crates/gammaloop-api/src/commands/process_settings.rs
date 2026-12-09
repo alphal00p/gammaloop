@@ -110,14 +110,6 @@ fn quantity_templates() -> &'static [KindedTemplate<QuantitySettings>] {
                 "jet quantity template",
             ),
             build_kinded_template(
-                QuantitySettings::AFB {
-                    pdgs: vec![1, 2, 3, 4, 5, 6],
-                    beam_pdg: 11,
-                },
-                "type",
-                "afb quantity template",
-            ),
-            build_kinded_template(
                 QuantitySettings::Integral {},
                 "type",
                 "integral quantity template",
@@ -343,7 +335,6 @@ pub(crate) fn quantity_kind(settings: &QuantitySettings) -> &'static str {
     match settings {
         QuantitySettings::Particle(_) => "particle",
         QuantitySettings::Jet(_) => "jet",
-        QuantitySettings::AFB { .. } => "afb",
         QuantitySettings::Integral {} => "integral",
         QuantitySettings::GraphId {} => "graph_id",
         QuantitySettings::GraphGroupId {} => "graph_group_id",
@@ -368,7 +359,6 @@ pub(crate) fn summarize_quantity(settings: &QuantitySettings) -> String {
     match settings {
         QuantitySettings::Particle(settings) => summarize_particle_quantity(settings),
         QuantitySettings::Jet(settings) => summarize_jet_quantity(settings),
-        QuantitySettings::AFB { .. } => "forward/backward asymmetry".to_string(),
         QuantitySettings::Integral {} => "integral weight".to_string(),
         QuantitySettings::GraphId {} => "graph id metadata".to_string(),
         QuantitySettings::GraphGroupId {} => "graph-group id metadata".to_string(),
@@ -418,10 +408,14 @@ fn summarize_jet_quantity(settings: &JetQuantitySettings) -> String {
 fn summarize_quantity_computation(settings: &QuantityComputationSettings) -> String {
     match settings.computation {
         QuantityComputation::Scalar => format!(
-            "computation=scalar quantity={} ordering={} order={}",
+            "computation=scalar quantity={} ordering={} order={}{}",
             settings.quantity.unwrap_or(FilterQuantity::PT),
             settings.ordering.unwrap_or(QuantityOrdering::Quantity),
-            settings.order
+            settings.order,
+            settings
+                .beam_pdg
+                .map(|pdg| format!(" beam_pdg={pdg}"))
+                .unwrap_or_default()
         ),
         QuantityComputation::Count => "computation=count".to_string(),
         QuantityComputation::Pair => format!(
@@ -442,10 +436,15 @@ pub(crate) fn summarize_observable(settings: &ObservableSettings) -> String {
     };
     let histogram_summary = match &settings.histogram {
         HistogramSettings::Continuous(histogram) => format!(
-            "continuous bins={} range=[{}, {}] log_x_axis={} title={} type_description={}",
+            "continuous bins={} range=[{}, {}{} log_x_axis={} title={} type_description={}",
             histogram.n_bins,
             histogram.x_min,
             histogram.x_max,
+            if histogram.include_upper_edge {
+                "]"
+            } else {
+                ")"
+            },
             histogram.log_x_axis,
             histogram
                 .title

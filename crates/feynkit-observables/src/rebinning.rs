@@ -111,7 +111,28 @@ impl HistogramSnapshot {
 
     /// Covariance of two estimated means, using the indexing of [`Self::variance`].
     /// Unknown covariance is an error, never an implicit zero.
-    /// See [`crate::HistogramAccumulatorState::configure_statistics`] for an example.
+    ///
+    /// With full covariance, a linear combination `λᵀμ` of bins has variance `λᵀΣλ`.
+    /// For example, the forward-backward difference over closed cosine hemispheres:
+    ///
+    /// ```
+    /// use feynkit_observables::{ContinuousHistogramConfig, CovarianceMode, HistogramAccumulatorState};
+    /// let mut hemispheres = HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+    ///     title: "b_hemispheres".into(), x_min: -1.0, x_max: 1.0, n_bins: 2,
+    ///     include_upper_edge: true, ..Default::default()
+    /// })?;
+    /// hemispheres.configure_statistics(CovarianceMode::Full)?;
+    /// // Per-draw differences F - B are 2, -1 and 0.
+    /// for draw in [&[(1.0, 2.0)][..], &[(-0.5, 1.0)], &[(0.8, 3.0), (-1.0, 3.0)]] {
+    ///     hemispheres.fill_continuous_sample(draw)?;
+    /// }
+    /// let snapshot = hemispheres.snapshot();
+    /// // λ = (-1, 1) over (backward, forward).
+    /// let variance = snapshot.variance(0)? + snapshot.variance(1)? - 2.0 * snapshot.covariance(0, 1)?;
+    /// // Variance of the mean of (2, -1, 0): (14/3) / (3 · 2).
+    /// assert!((variance - 7.0 / 9.0).abs() < 1e-15);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     ///
     /// # Errors
     /// Fails for invalid indices, missing cross moments, insufficient samples,
@@ -368,6 +389,7 @@ impl HistogramSnapshot {
             supports_misbinning_mitigation: self.supports_misbinning_mitigation,
             x_min: self.x_min,
             x_max: self.x_max,
+            include_upper_edge: self.include_upper_edge,
             sample_count: self.sample_count,
             log_x_axis: self.log_x_axis,
             log_y_axis: self.log_y_axis,

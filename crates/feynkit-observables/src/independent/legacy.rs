@@ -6,8 +6,8 @@ use super::layout::{
     NormalizedHistogram,
 };
 use crate::{
-    CenteredMoment, DiscreteBinOrdering, HistogramEstimator, HistogramSnapshotKind, ObservableError,
-    ObservablePhase, ObservableValueTransform, Result,
+    CenteredMoment, DiscreteBinOrdering, HistogramEstimator, HistogramSnapshotKind,
+    ObservableError, ObservablePhase, ObservableValueTransform, Result,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -243,6 +243,7 @@ impl LegacyHistogram {
             original_bin_count: count,
             phase: self.phase,
             value_transform: self.value_transform,
+            include_upper_edge: false,
             estimator,
             bins: self
                 .bins
@@ -408,7 +409,6 @@ mod tests {
         assert_eq!(imported.histograms()["x"].bin(0).unwrap().error, None);
     }
 
-
     #[test]
     fn single_subnormal_draw_imports_despite_rounded_square() {
         let weight = 2.6e-162;
@@ -431,7 +431,10 @@ mod tests {
         histogram["underflow_bin"]["sum_weights"] = json!(0.0);
         histogram["underflow_bin"]["sum_weights_squared"] = json!(0.0);
         let imported = import(&value).unwrap();
-        assert_eq!(imported.histograms()["x"].bin(0).unwrap().mean, Some(weight));
+        assert_eq!(
+            imported.histograms()["x"].bin(0).unwrap().mean,
+            Some(weight)
+        );
     }
     #[test]
     fn categorical_import_preserves_identity_despite_display_order() {

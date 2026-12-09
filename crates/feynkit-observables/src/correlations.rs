@@ -1420,7 +1420,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn subnormal_cross_products_validate_within_lattice_roundoff() {
         let weight = 2.6e-162;
