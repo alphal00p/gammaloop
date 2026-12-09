@@ -159,8 +159,10 @@ and caller-supplied history/settings writes. A durable pending marker invalidate
 interrupted saves; atomic sidecar replacement publishes schema-versioned BLAKE3
 content identities. Readers take shared leases, and `State::load_at_revision`
 checks the observed revision under the same lease as loading. Artifact-only
-compilation invalidates metadata rather than publishing an in-memory configuration
-that has not been saved. Overwriting a state prunes obsolete managed process and
+compilation takes the exclusive lease before checking for a published manifest and keeps it
+until compilation ends, so it cannot overtake a concurrent first save. It invalidates
+published metadata rather than publishing an in-memory configuration that has not been
+saved. Overwriting a state prunes obsolete managed process and
 integrand records so catalogue and subsequent loading agree. Read-only checks stay
 at command boundaries and metadata reads never create locks or repair files.
 Write preflight rejects symlink roots and managed descendants before any payload mutation

@@ -6,6 +6,11 @@ use std::io::Error as IoError;
 use thiserror::Error;
 
 /// Invalid definitions, incompatible statistics, or failed snapshot transport.
+///
+/// Variants are matched rather than compared; see [`EventClassifier::classify`] for an
+/// example that matches [`Self::UnknownObservable`].
+///
+/// [`EventClassifier::classify`]: crate::EventClassifier::classify
 #[derive(Debug, Error)]
 pub enum ObservableError {
     #[error("unknown observable '{0}'")]

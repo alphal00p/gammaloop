@@ -19,6 +19,7 @@ use std::os::unix::fs as unix_fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::thread;
 use tempfile::{self, TempDir};
 
 fn fixture_metadata() -> StateMetadata {
@@ -99,8 +100,13 @@ fn fixture_metadata() -> StateMetadata {
 }
 
 fn save_fixture(root: &Path, metadata: StateMetadata) {
-    let publication = StateWriteGuard::acquire(root).unwrap();
+    let mut publication = StateWriteGuard::acquire(root).unwrap();
     publication.start_mutation().unwrap();
+    write_fixture_artifacts(root, &metadata);
+    publication.publish(metadata).unwrap();
+}
+
+fn write_fixture_artifacts(root: &Path, metadata: &StateMetadata) {
     let program = root.join(&metadata.processes[0].integrands[0].program_file);
     fs::create_dir_all(program.parent().unwrap()).unwrap();
     fs::write(program, b"not a decodable evaluator").unwrap();
@@ -108,7 +114,6 @@ fn save_fixture(root: &Path, metadata: StateMetadata) {
     fs::write(root.join("symbolica_state.bin"), b"not a symbolic archive").unwrap();
     fs::write(root.join("model.json"), r#"{"name":"fixture"}"#).unwrap();
     fs::write(root.join("model_parameters.json"), "{}").unwrap();
-    publication.publish(metadata).unwrap();
 }
 
 fn reader() -> (TempDir, StateMetadataReader) {
@@ -394,7 +399,7 @@ fn publication_revisions_fail_closed_and_survive_relocation() {
             .domain_id
     );
     {
-        let _aborted_save = StateWriteGuard::begin(folder.path()).unwrap();
+        let _aborted_save = StateWriteGuard::begin_if_published(folder.path()).unwrap();
     }
     assert!(matches!(
         StateMetadataReader::open(folder.path()),
@@ -508,7 +513,7 @@ fn overwrite_prunes_only_obsolete_managed_records() {
 #[test]
 fn compilation_invalidates_metadata_but_leaves_full_loading_available() {
     let (folder, _reader) = reader();
-    StateWriteGuard::begin(folder.path())
+    StateWriteGuard::begin_if_published(folder.path())
         .unwrap()
         .invalidate()
         .unwrap();
@@ -517,6 +522,36 @@ fn compilation_invalidates_metadata_but_leaves_full_loading_available() {
         Err(MetadataError::Missing)
     ));
     assert!(StateReadGuard::acquire(folder.path()).is_ok());
+}
+
+#[test]
+fn compiling_an_unpublished_root_holds_the_lease_without_starting_a_mutation() {
+    let folder = tempfile::tempdir().unwrap();
+    let compile = StateWriteGuard::begin_if_published(folder.path()).unwrap();
+    assert!(!folder.path().join("state_metadata.pending").exists());
+    #[cfg(unix)]
+    assert!(File::open(folder.path()).unwrap().try_lock().is_err());
+    compile.invalidate().unwrap();
+    #[cfg(unix)]
+    assert!(File::open(folder.path()).unwrap().try_lock().is_ok());
+}
+
+#[test]
+fn compilation_checks_publication_only_after_a_concurrent_first_save() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut first_save = StateWriteGuard::acquire(folder.path()).unwrap();
+    first_save.start_mutation().unwrap();
+    let root = folder.path().to_path_buf();
+    let compile = thread::spawn(move || StateWriteGuard::begin_if_published(&root).unwrap());
+    write_fixture_artifacts(folder.path(), &fixture_metadata());
+    first_save.publish(fixture_metadata()).unwrap();
+    let compile = compile.join().unwrap();
+    assert!(folder.path().join("state_metadata.pending").exists());
+    compile.invalidate().unwrap();
+    assert!(matches!(
+        StateMetadataReader::open(folder.path()),
+        Err(MetadataError::Missing)
+    ));
 }
 
 #[test]
@@ -783,7 +818,7 @@ fn publication_rejects_symlink_ancestors_and_controls_before_writing() {
         unix_fs::symlink(outside.path(), &link).unwrap();
         assert!(
             matches!(
-                StateWriteGuard::begin(folder.path()),
+                StateWriteGuard::begin_if_published(folder.path()),
                 Err(MetadataError::ArtifactPath(_))
             ),
             "{name}"
@@ -824,7 +859,7 @@ fn parent_directory_aliases_are_resolved_and_read_root_aliases_are_allowed() {
     assert_eq!(original.metadata().revision, aliased.metadata().revision);
     aliased.verify_integrity().unwrap();
     assert!(matches!(
-        StateWriteGuard::begin(&root_alias),
+        StateWriteGuard::begin_if_published(&root_alias),
         Err(MetadataError::ArtifactPath(_))
     ));
     original.verify_integrity().unwrap();
@@ -835,7 +870,7 @@ fn parent_directory_aliases_are_resolved_and_read_root_aliases_are_allowed() {
 fn publication_rechecks_symlinks_before_pruning_obsolete_processes() {
     let (folder, _) = reader();
     let outside = tempfile::tempdir().unwrap();
-    let publication = StateWriteGuard::begin(folder.path()).unwrap();
+    let publication = StateWriteGuard::begin_if_published(folder.path()).unwrap();
     fs::rename(
         folder.path().join("processes"),
         outside.path().join("processes"),

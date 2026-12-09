@@ -15,6 +15,7 @@ use walkdir::{DirEntry, Error as WalkError, WalkDir};
 const METADATA: &str = "state_metadata.json";
 const LOCK: &str = "state_metadata.lock";
 const PENDING: &str = "state_metadata.pending";
+const MANIFEST: &str = "state_manifest.toml";
 
 #[derive(Deserialize)]
 struct MetadataHeader {
@@ -42,7 +43,7 @@ fn managed_entries(root: &Path) -> impl Iterator<Item = Result<DirEntry, WalkErr
                     entry.file_name().to_str(),
                     Some(
                         "processes"
-                            | "state_manifest.toml"
+                            | MANIFEST
                             | "state_manifest.toml.tmp"
                             | "symbolica_state.bin"
                             | "model.json"
@@ -60,7 +61,7 @@ fn managed_entries(root: &Path) -> impl Iterator<Item = Result<DirEntry, WalkErr
 }
 
 fn validate_control_paths(root: &Path) -> Result<(), MetadataError> {
-    for name in [LOCK, PENDING, METADATA, "state_manifest.toml"] {
+    for name in [LOCK, PENDING, METADATA, MANIFEST] {
         reject_symlink(&root.join(name))?;
     }
     Ok(())
@@ -135,18 +136,27 @@ impl StateReadGuard {
 
 pub(crate) struct StateWriteGuard {
     root: PathBuf,
+    mutating: bool,
     _lock: File,
     #[cfg(unix)]
     _directory: File,
 }
 
 impl StateWriteGuard {
-    pub(crate) fn begin(root: &Path) -> Result<Self, MetadataError> {
-        let guard = Self::acquire(root)?;
-        if guard.root.join(PENDING).try_exists()? {
-            return Err(MetadataError::IncompleteSave);
+    /// Takes the exclusive lease before looking for a published state manifest, so a
+    /// concurrent first save either finishes before the check or waits for the caller.
+    /// Only a published state is marked as mutating; [`Self::invalidate`] then withdraws it.
+    ///
+    /// # Errors
+    /// Rejects symlinked control paths, and a published state with an interrupted save.
+    pub(crate) fn begin_if_published(root: &Path) -> Result<Self, MetadataError> {
+        let mut guard = Self::acquire(root)?;
+        if guard.root.join(MANIFEST).try_exists()? {
+            if guard.root.join(PENDING).try_exists()? {
+                return Err(MetadataError::IncompleteSave);
+            }
+            guard.start_mutation()?;
         }
-        guard.start_mutation()?;
         Ok(guard)
     }
 
@@ -168,6 +178,7 @@ impl StateWriteGuard {
         lock.lock()?;
         Ok(Self {
             root,
+            mutating: false,
             _lock: lock,
             #[cfg(unix)]
             _directory: directory,
@@ -190,10 +201,12 @@ impl StateWriteGuard {
         Ok(())
     }
 
-    pub(crate) fn start_mutation(&self) -> Result<(), MetadataError> {
+    pub(crate) fn start_mutation(&mut self) -> Result<(), MetadataError> {
         Self::validate_paths(&self.root)?;
         File::create(self.root.join(PENDING))?.sync_all()?;
-        Self::sync_directory(&self.root)
+        Self::sync_directory(&self.root)?;
+        self.mutating = true;
+        Ok(())
     }
 
     pub(crate) fn publish(self, mut metadata: StateMetadata) -> Result<(), MetadataError> {
@@ -301,7 +314,12 @@ impl StateWriteGuard {
         result
     }
 
+    /// Withdraws the published revision this lease is mutating. A lease that never started a
+    /// mutation leaves the state untouched and is simply released.
     pub(crate) fn invalidate(self) -> Result<(), MetadataError> {
+        if !self.mutating {
+            return Ok(());
+        }
         match fs::remove_file(self.root.join(METADATA)) {
             Ok(()) => (),
             Err(error) if error.kind() == ErrorKind::NotFound => (),
@@ -472,7 +490,7 @@ impl StateMetadataReader {
 
     fn read_verified_document(guard: &StateReadGuard) -> Result<Value, MetadataError> {
         let root = &guard.root;
-        if !root.join("state_manifest.toml").is_file() || !root.join(METADATA).is_file() {
+        if !root.join(MANIFEST).is_file() || !root.join(METADATA).is_file() {
             return Err(MetadataError::Missing);
         }
         let document = fs::read(root.join(METADATA))?;

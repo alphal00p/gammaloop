@@ -3384,11 +3384,7 @@ impl State {
         let compile_pool = rayon::ThreadPoolBuilder::new()
             .num_threads(global_settings.n_cores.compile)
             .build()?;
-        let publication = folder
-            .join(STATE_MANIFEST_FILE)
-            .is_file()
-            .then(|| StateWriteGuard::begin(&folder))
-            .transpose()?;
+        let publication = StateWriteGuard::begin_if_published(&folder)?;
         let reports = self.process_list.compile(
             &folder,
             override_existing,
@@ -3396,9 +3392,7 @@ impl State {
             integrand_name,
             &compile_pool,
         );
-        if let Some(publication) = publication {
-            publication.invalidate()?;
-        }
+        publication.invalidate()?;
         reports
     }
 
@@ -4060,18 +4054,11 @@ impl State {
         let compile_pool = rayon::ThreadPoolBuilder::new()
             .num_threads(settings.n_cores.compile)
             .build()?;
-        let publication = root_folder
-            .join(STATE_MANIFEST_FILE)
-            .is_file()
-            .then(|| StateWriteGuard::begin(&root_folder))
-            .transpose()?;
-
+        let publication = StateWriteGuard::begin_if_published(&root_folder)?;
         let result =
             self.process_list
                 .compile(&root_folder, override_compiled, None, None, &compile_pool);
-        if let Some(publication) = publication {
-            publication.invalidate()?;
-        }
+        publication.invalidate()?;
         result.map(|_| ())
     }
 
@@ -4175,7 +4162,7 @@ impl State {
         StateWriteGuard::validate_paths(&selected_root_folder)?;
         fs::create_dir_all(&selected_root_folder)?;
         selected_root_folder = selected_root_folder.canonicalize()?;
-        let publication = StateWriteGuard::acquire(&selected_root_folder)?;
+        let mut publication = StateWriteGuard::acquire(&selected_root_folder)?;
         if selected_root_folder.join(STATE_MANIFEST_FILE).exists() {
             load_state_manifest(&selected_root_folder)?;
         }
