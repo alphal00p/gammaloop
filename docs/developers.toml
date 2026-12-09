@@ -411,7 +411,8 @@ anchor = "pub enum CovarianceMode {"
 # Reviewed 2026-12-06: binary histogram checkpoints use discriminants without changing tagged JSON or compiled-definition fingerprints.
 # Reviewed 2026-12-08: the raw squared-sum comparison accounts for subnormal rounding per draw.
 # Reviewed 2026-12-09: centered-moment removal bounds subnormal roundoff, and full-covariance totals are validated against the recorded matrix.
-digest = "d530f8a03d82f145390e4b15a8c31cfe0452a943"
+# Reviewed 2026-12-09: CenteredMoment::validate_raw states the subnormal allowance instead of linking the crate-private helper; covariance semantics are unchanged.
+digest = "fe28a47e7a15ebc76647fafc5957a68139edcb69"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning.rs"
