@@ -9,7 +9,7 @@ use crate::generation::staged;
 use crate::generation::{DiagramPair, GenerationError, GenerationReport};
 use crate::grouping;
 use crate::grouping::DiagramLabels;
-use crate::{GenerationControl, Grouping, Naming, NumeratorOptions, Run, Selection, Stage};
+use crate::{Grouping, Naming, NumeratorOptions, Run, Selection, Stage};
 #[cfg(test)]
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,20 +98,8 @@ impl DiagramSet {
     ) -> Result<BuiltDiagramSet, GenerationError> {
         // The composed operation has one terminal notification; route's intermediate Done
         // must not finish the caller's progress display or trigger terminal cancellation.
-        let routing_run = match &run.progress {
-            Some(callback) => {
-                let callback = Arc::clone(callback);
-                run.clone().progress(move |progress| {
-                    if progress.stage == Stage::Done {
-                        GenerationControl::Continue
-                    } else {
-                        callback(progress)
-                    }
-                })
-            }
-            None => run.clone(),
-        };
-        self.route(options, &routing_run)?.numerators(run)
+        self.route(options, &run.intermediate_stage())?
+            .numerators(run)
     }
 }
 

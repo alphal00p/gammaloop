@@ -1,4 +1,5 @@
 use super::{Bound, PyAny, PyModule, PyResult, Python, pyclass, pymethods};
+use crate::display;
 use feynkit_generator::{Counts, GenerationProgress, GenerationReport, LoopCounts, Stage};
 pub use linnet_py::PyPlanReport;
 use pyo3::types::PyDict;
@@ -9,6 +10,7 @@ use pyo3_stub_gen::derive::gen_stub_pyclass_enum;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 #[cfg(not(feature = "python-stubs"))]
 use pyo3_stub_gen_derive::remove_gen_stub;
+use std::fmt::Write;
 
 /// A stage in the physics discovery, construction, selection, or grouping pipeline.
 ///
@@ -210,6 +212,94 @@ impl PyCounts {
         }
         Ok(result)
     }
+    /// Return a compact summary of these discovery totals.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert "Counts(" in repr(counts)
+    fn __repr__(&self) -> String {
+        format!(
+            "Counts(diagrams={}, skeletons={}, dressings={}, sum_inv_aut={}, complete={})",
+            self.0.diagrams,
+            self.0.skeletons,
+            self.0.dressings,
+            self.0.sum_inv_aut,
+            self.0.complete
+        )
+    }
+    /// Render these exact discovery counts and per-loop totals as an HTML summary card.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> html = counts._repr_html_()
+    /// >>> assert "Diagram counts" in html
+    fn _repr_html_(&self) -> String {
+        let status = if self.0.complete {
+            "completed"
+        } else {
+            "incomplete"
+        };
+        let mut rows = vec![
+            (
+                "Diagrams",
+                display::escape_html(&self.0.diagrams.to_string()),
+            ),
+            (
+                "Skeletons",
+                display::escape_html(&self.0.skeletons.to_string()),
+            ),
+            (
+                "Dressings",
+                display::escape_html(&self.0.dressings.to_string()),
+            ),
+            (
+                "Sum 1/Aut",
+                format!(
+                    "<code>{}</code>",
+                    display::escape_html(&self.0.sum_inv_aut.to_string())
+                ),
+            ),
+            (
+                "Physical weight",
+                format!(
+                    "<code>{}</code>",
+                    display::escape_html(&self.0.physical_weight.to_string())
+                ),
+            ),
+        ];
+        if !self.0.per_loop.is_empty() {
+            let mut sub = String::from(
+                "<table style=\"border-collapse:collapse;font-size:.9em\"><thead><tr>\
+                 <th style=\"text-align:left;padding:.15rem .7rem .15rem 0\">Loops</th>\
+                 <th style=\"text-align:right;padding:.15rem .7rem .15rem 0\">Skeletons</th>\
+                 <th style=\"text-align:right;padding:.15rem .7rem .15rem 0\">Dressings</th>\
+                 <th style=\"text-align:right;padding:.15rem .7rem .15rem 0\">Diagrams</th>\
+                 <th style=\"text-align:right;padding:.15rem 0\">Sum 1/Aut</th></tr></thead><tbody>",
+            );
+            for (loops, counts) in &self.0.per_loop {
+                write!(
+                    sub,
+                    "<tr><td style=\"padding:.15rem .7rem .15rem 0\">{loops}</td>\
+                     <td style=\"text-align:right;padding:.15rem .7rem .15rem 0\">{}</td>\
+                     <td style=\"text-align:right;padding:.15rem .7rem .15rem 0\">{}</td>\
+                     <td style=\"text-align:right;padding:.15rem .7rem .15rem 0\">{}</td>\
+                     <td style=\"text-align:right;padding:.15rem 0\"><code>{}</code></td></tr>",
+                    display::escape_html(&counts.skeletons.to_string()),
+                    display::escape_html(&counts.dressings.to_string()),
+                    display::escape_html(&counts.diagrams.to_string()),
+                    display::escape_html(&counts.sum_inv_aut.to_string()),
+                )
+                .expect("writing to String cannot fail");
+            }
+            sub.push_str("</tbody></table>");
+            rows.push(("Per loop", sub));
+        }
+        display::record_html(status, "Diagram counts", &rows)
+    }
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -280,6 +370,57 @@ impl PyLoopCounts {
             self.0.physical_weight.numer(),
             self.0.physical_weight.denom(),
         )
+    }
+    /// Return a compact summary of these single-loop totals.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert "LoopCounts(" in repr(loop_counts)
+    fn __repr__(&self) -> String {
+        format!(
+            "LoopCounts(diagrams={}, skeletons={}, dressings={}, sum_inv_aut={})",
+            self.0.diagrams, self.0.skeletons, self.0.dressings, self.0.sum_inv_aut
+        )
+    }
+    /// Render these single-loop counts as an HTML summary card.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert "Loop counts" in loop_counts._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let rows = [
+            (
+                "Diagrams",
+                display::escape_html(&self.0.diagrams.to_string()),
+            ),
+            (
+                "Skeletons",
+                display::escape_html(&self.0.skeletons.to_string()),
+            ),
+            (
+                "Dressings",
+                display::escape_html(&self.0.dressings.to_string()),
+            ),
+            (
+                "Sum 1/Aut",
+                format!(
+                    "<code>{}</code>",
+                    display::escape_html(&self.0.sum_inv_aut.to_string())
+                ),
+            ),
+            (
+                "Physical weight",
+                format!(
+                    "<code>{}</code>",
+                    display::escape_html(&self.0.physical_weight.to_string())
+                ),
+            ),
+        ];
+        display::record_html("exact", "Loop counts", &rows)
     }
 }
 
@@ -458,7 +599,7 @@ impl PyGenerationReport {
     fn __repr__(&self) -> String {
         format!("{:?}", self.inner)
     }
-    /// Render the report counters as a notebook table.
+    /// Render the report counters as a notebook card.
     ///
     /// Examples
     /// --------
@@ -467,27 +608,31 @@ impl PyGenerationReport {
     /// >>> assert "<table>" in report._repr_html_()
     pub(super) fn _repr_html_(&self) -> String {
         let rows = [
-            ("Topologies", self.inner.topology_count.to_string()),
+            (
+                "Topologies",
+                display::escape_html(&self.inner.topology_count.to_string()),
+            ),
             (
                 "Interaction assignments",
-                self.inner.interaction_assignment_count.to_string(),
+                display::escape_html(&self.inner.interaction_assignment_count.to_string()),
             ),
-            ("retained diagrams", self.inner.retained_count.to_string()),
+            (
+                "retained diagrams",
+                display::escape_html(&self.inner.retained_count.to_string()),
+            ),
             (
                 "Zero numerators removed",
-                self.inner.zero_numerator_count.to_string(),
+                display::escape_html(&self.inner.zero_numerator_count.to_string()),
             ),
-        ]
-        .into_iter()
-        .map(|(k, v)| format!("<tr><th>{k}</th><td>{v}</td></tr>"))
-        .collect::<String>();
-        format!(
-            "<div class=\"feynkit-generation-report\"><strong>Generation report ({})</strong><table>{rows}</table></div>",
+        ];
+        display::record_html(
             if self.inner.completed {
                 "completed"
             } else {
                 "cancelled"
-            }
+            },
+            "Generation report",
+            &rows,
         )
     }
 }

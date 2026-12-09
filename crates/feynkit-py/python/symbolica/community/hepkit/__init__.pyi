@@ -710,6 +710,17 @@ class BuiltDiagramSet:
         exclude : sequence[str] or None, optional
             MIME types to omit from the returned bundle.
         """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Return Marimo MIME data with static output and an optional live diagram gallery widget.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> mime_type, _ = built._mime_()
+        >>> assert mime_type
+        """
 
 @typing.final
 class CancellationToken:
@@ -1594,6 +1605,27 @@ class Counts:
 
         >>> assert sum(c.diagrams for c in counts.per_loop.values()) == counts.diagrams
         """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a compact summary of these discovery totals.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "Counts(" in repr(counts)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render these exact discovery counts and per-loop totals as an HTML summary card.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> html = counts._repr_html_()
+        >>> assert "Diagram counts" in html
+        """
 
 @typing.final
 class Coupling:
@@ -1884,7 +1916,7 @@ class CutAmplitude:
         --------
         >>> assert 1 not in hep.CutAmplitude(loops=hep.Range.exact(0)).loops
         """
-    def __new__(cls, *, orders: typing.Optional[Orders] = None, loops: typing.Optional[Range] = None) -> CutAmplitude:
+    def __new__(cls, *, orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> CutAmplitude:
         r"""
         Constrain each amplitude separated by a physical cut.
 
@@ -1892,13 +1924,17 @@ class CutAmplitude:
         --------
         >>> side = hep.CutAmplitude(orders=hep.Orders().max("QED", 2), loops=hep.Range.exact(0))
         >>> assert not side.orders.is_empty()
+        >>> short = hep.CutAmplitude(orders={"QED": (0, 2)}, loops=0)
+        >>> assert repr(short) == repr(side)
 
         Parameters
         ----------
-        orders : Orders | None
-            Coupling-order constraints for each cut amplitude.
-        loops : Range | None
-            Loop interval for each cut amplitude; None is unrestricted.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
+            Coupling-order constraints for each cut amplitude; a mapping gives plain orders,
+            exactly as Orders(plain=...).
+        loops : Range | int | tuple[int, int | None] | None
+            Loop interval for each cut amplitude; an int is exact, a pair matches Range.between
+            (Range.at_least for a None maximum), and None is unrestricted.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -2096,23 +2132,25 @@ class Cuts:
         --------
         >>> assert hep.Cuts(symmetrize_left_right=True).symmetrize_left_right
         """
-    def __new__(cls, *, amplitude: typing.Optional[CutAmplitude] = None, blobs: typing.Optional[Range] = None, spectators: typing.Optional[Range] = None, sewn_tadpoles: builtins.bool = False, symmetrize_left_right: builtins.bool = False) -> Cuts:
+    def __new__(cls, *, amplitude: typing.Optional[CutAmplitude] = None, blobs: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, spectators: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, sewn_tadpoles: builtins.bool = False, symmetrize_left_right: builtins.bool = False) -> Cuts:
         r"""
         Configure physical cut discovery.
 
         Examples
         --------
-        >>> cuts = hep.Cuts(spectators=hep.Range.exact(0), symmetrize_left_right=True)
+        >>> cuts = hep.Cuts(blobs=1, spectators=hep.Range.exact(0), symmetrize_left_right=True)
         >>> assert 1 not in cuts.spectators and cuts.symmetrize_left_right
+        >>> assert 2 not in cuts.blobs and 5 in hep.Cuts(blobs=(1, None)).blobs
 
         Parameters
         ----------
         amplitude : CutAmplitude | None
             Constraints on each amplitude separated by the cut.
-        blobs : Range | None
-            Allowed number of cut blobs; None is unrestricted.
-        spectators : Range | None
-            Allowed spectator count; None is unrestricted.
+        blobs : Range | int | tuple[int, int | None] | None
+            Allowed number of cut blobs; an int is exact, a pair matches Range.between
+            (Range.at_least for a None maximum), and None is unrestricted.
+        spectators : Range | int | tuple[int, int | None] | None
+            Allowed spectator count, with the same shorthands; None is unrestricted.
         sewn_tadpoles : bool
             Veto graphs in which sewing each incoming leg to its outgoing partner
             creates a tadpole; False keeps them.
@@ -2862,7 +2900,7 @@ class DiagramSet:
 
         >>> assert sum(1 for item in discovered) == len(discovered)
         """
-    def route(self, options: typing.Optional[NumeratorOptions] = None, *, run: typing.Optional[Run] = None) -> RoutedSet:
+    def route(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> RoutedSet:
         r"""
         Finalize signed geometry without evaluating local rules or projectors.
 
@@ -2872,15 +2910,33 @@ class DiagramSet:
 
         >>> routed = discovered.route(hep.NumeratorOptions(naming=hep.Naming.named()))
         >>> assert len(routed) == len(discovered)
+        >>> assert len(discovered.route(naming="D")) == len(discovered)
 
         Parameters
         ----------
         options : NumeratorOptions | None
             Naming and momentum bases are applied now; numerator settings are retained.
+            Mutually exclusive with any non-None keyword field below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor, retained for construction.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector, retained for construction.
+        naming : Naming | str | None
+            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
             Scheduling, cancellation and progress for routing.
+
+        Raises
+        ------
+        TypeError
+            If options is combined with any non-None inline NumeratorOptions field (including
+            filter_zero_color=False).
         """
-    def build(self, options: typing.Optional[NumeratorOptions] = None, *, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
+    def build(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
         r"""
         Construct Feynman diagrams and numerators from these compact discoveries.
 
@@ -2890,17 +2946,36 @@ class DiagramSet:
 
         >>> built = discovered.build(hep.NumeratorOptions(naming=hep.Naming.named("sample")))
         >>> assert len(built) == len(discovered)
+        >>> short = discovered.build(naming="sample")
+        >>> assert [d.name for d in short] == [d.name for d in built]
 
         Parameters
         ----------
         options : NumeratorOptions | None
             Numerator, naming, zero-color filtering, and loop-momentum-basis settings.
+            Mutually exclusive with any non-None keyword field below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        naming : Naming | str | None
+            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
             Execution settings, cancellation, and progress callback for this build.
+
+        Raises
+        ------
+        TypeError
+            If options is combined with any non-None inline NumeratorOptions field (including
+            filter_zero_color=False).
         """
     def _repr_html_(self) -> builtins.str:
         r"""
-        Render discovery counts and completion without constructing diagrams or numerators.
+        Render compact discovery counts, loop distribution, and a sample preview table without constructing numerators.
 
         Examples
         --------
@@ -5463,7 +5538,7 @@ class GenerationReport:
         """
     def _repr_html_(self) -> builtins.str:
         r"""
-        Render the report counters as a notebook table.
+        Render the report counters as a notebook card.
 
         Examples
         --------
@@ -7209,6 +7284,26 @@ class LoopCounts:
 
         >>> weight = loop_counts.physical_weight
         >>> assert weight.denominator > 0
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a compact summary of these single-loop totals.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "LoopCounts(" in repr(loop_counts)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render these single-loop counts as an HTML summary card.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "Loop counts" in loop_counts._repr_html_()
         """
 
 @typing.final
@@ -9087,7 +9182,7 @@ class NumeratorOptions:
         --------
         >>> assert hep.NumeratorOptions(filter_zero_color=True).filter_zero_color
         """
-    def __new__(cls, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None) -> NumeratorOptions:
+    def __new__(cls, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None) -> NumeratorOptions:
         r"""
         Set numerator, naming, color filtering, and loop-momentum-basis demands.
 
@@ -9097,6 +9192,7 @@ class NumeratorOptions:
         >>> factor = S("factor")
         >>> options = hep.NumeratorOptions(prefactor=factor)
         >>> assert options.prefactor == factor
+        >>> assert repr(hep.NumeratorOptions(naming="D").naming) == repr(hep.Naming.named("D"))
 
         Parameters
         ----------
@@ -9104,8 +9200,9 @@ class NumeratorOptions:
             Global numerator prefactor; None uses one.
         projector : Expression | None
             Optional numerator projector.
-        naming : Naming | None
-            Explicit graph naming policy; None requests no names.
+        naming : Naming | str | None
+            Explicit graph naming policy; a string is the prefix of Naming.named(prefix), and
+            None requests no names.
         filter_zero_color : bool
             Remove diagrams whose constructed color numerator vanishes.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
@@ -9207,22 +9304,25 @@ class Orders:
     >>> orders = hep.Orders().min("QED", 3).max("QED", 2)
     >>> assert orders.is_empty()
     """
-    def __new__(cls, *, plain: typing.Optional[typing.Mapping[builtins.str, Range]] = None, squared: typing.Optional[typing.Mapping[builtins.str, Range]] = None, perturbative: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None) -> Orders:
+    def __new__(cls, *, plain: typing.Optional[typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, squared: typing.Optional[typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, perturbative: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None) -> Orders:
         r"""
         Construct coupling-order bounds for discovery and resolved interference.
 
         Examples
         --------
-        >>> orders = hep.Orders(plain={"QED": hep.Range.exact(2)})
+        >>> orders = hep.Orders(plain={"QED": hep.Range.exact(2), "QCD": (0, 2)})
         >>> assert not orders.is_empty()
+        >>> assert repr(hep.Orders(plain={"QED": 2})) == repr(hep.Orders().exact("QED", 2))
 
         Parameters
         ----------
-        plain : dict[str, Range] | None
-            Bounds on coupling powers of each amplitude or generated diagram.
-        squared : dict[str, Range] | None
-            Bounds on summed coupling powers of interfering amplitude pairs.
-        perturbative : dict[str, int] | None
+        plain : Mapping[str, Range | int | tuple[int, int | None]] | None
+            Bounds on coupling powers of each amplitude or generated diagram. An int is an
+            exact power and a pair matches Range.between, or Range.at_least for a None maximum.
+        squared : Mapping[str, Range | int | tuple[int, int | None]] | None
+            Bounds on summed coupling powers of interfering amplitude pairs, with the same
+            shorthands as plain.
+        perturbative : Mapping[str, int] | None
             Perturbative expansion powers for cross-section cut-content resolution.
         """
     def max(self, name: builtins.str, maximum: builtins.int) -> Orders:
@@ -10495,6 +10595,16 @@ class PreparedDiagram:
 
         >>> assert "loops=0" in repr(diagram)
         """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this compact prepared diagram metadata as an HTML card without constructing numerators.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "PreparedDiagram" in diagram._repr_html_()
+        """
 
 @typing.final
 class PreparedEdge:
@@ -10734,7 +10844,7 @@ class Process:
         alternatives : sequence[sequence[Particle | ParticleSelector | str | int]]
             Allowed outgoing particle lists.
         """
-    def amplitude(self, *, loops: Loops, orders: typing.Optional[Orders] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[typing.Any] = None, prune_dressings: typing.Optional[typing.Any] = None, select: typing.Optional[typing.Any] = None) -> Request:
+    def amplitude(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[typing.Any] = None, prune_dressings: typing.Optional[typing.Any] = None, select: typing.Optional[typing.Any] = None) -> Request:
         r"""
         Create an amplitude (including vacuum) discovery request with explicit total loops.
 
@@ -10744,13 +10854,17 @@ class Process:
 
         >>> request = process.amplitude(loops=hep.Loops.total(0))
         >>> compact = request.generate()
+        >>> short = process.amplitude(loops=0, orders={"QED": 2})
+        >>> assert repr(short.loops) == repr(hep.Loops.total(0))
 
         Parameters
         ----------
-        loops : Loops
-            Required finite total loop range for amplitudes or forward loop range for cross sections.
-        orders : Orders or None, optional
-            Plain, squared, and applicable perturbative order constraints.
+        loops : Loops | int | tuple[int, int]
+            Required finite total loop range. An int or (minimum, maximum) pair means
+            Loops.total(...); an explicit Loops must be total.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Plain and squared order constraints; a mapping gives plain orders, exactly as
+            Orders(plain=...).
         restrict : Restrict or None, optional
             Model-validated particle and vertex restrictions.
         topology : TopologyRules or None, optional
@@ -10764,7 +10878,7 @@ class Process:
         select : callable or None, optional
             Arbitrary bool predicate receiving a complete graph.GenerationDiagramView.
         """
-    def cross_section(self, *, loops: Loops, orders: typing.Optional[Orders] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[typing.Any] = None, prune_dressings: typing.Optional[typing.Any] = None, select: typing.Optional[typing.Any] = None) -> Request:
+    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[typing.Any] = None, prune_dressings: typing.Optional[typing.Any] = None, select: typing.Optional[typing.Any] = None) -> Request:
         r"""
         Create a cross-section discovery request with explicit forward loops.
 
@@ -10775,13 +10889,17 @@ class Process:
         >>> forward = process.cross_section(loops=hep.Loops.forward(1),
         ...     cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)))
         >>> compact = forward.generate()
+        >>> short = process.cross_section(loops=1, cuts=hep.Cuts(blobs=1, spectators=0))
+        >>> assert repr(short.loops) == repr(hep.Loops.forward(1))
 
         Parameters
         ----------
-        loops : Loops
-            Required finite total loop range for amplitudes or forward loop range for cross sections.
-        orders : Orders or None, optional
-            Plain, squared, and applicable perturbative order constraints.
+        loops : Loops | int | tuple[int, int]
+            Required finite forward-graph loop range. An int or (minimum, maximum) pair means
+            Loops.forward(...); an explicit Loops must be forward.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Plain, squared, and perturbative order constraints; a mapping gives plain orders,
+            exactly as Orders(plain=...).
         restrict : Restrict or None, optional
             Model-validated particle and vertex restrictions.
         topology : TopologyRules or None, optional
@@ -11348,6 +11466,49 @@ class Request:
         run : Run or None, optional
             Execution controls; None uses Run defaults.
         """
+    def build(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
+        r"""
+        Discover diagrams and construct their numerators, as ``generate().build(...)``
+        under one Run.
+
+        Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings
+        apply to discovery exactly as in :meth:`generate`. When this call returns normally
+        (including an incomplete result after cancellation), progress receives one terminal
+        ``Stage.Done`` after numerator construction; errors raise before emitting ``Stage.Done``.
+        The result is a BuiltDiagramSet, not an amplitude: call ``into_amplitude()`` to check
+        completion and keep squared-order pairs.
+
+        Examples
+        --------
+        Using the setup in the ``Request`` class example:
+
+        >>> built = request.build(naming="D", run=hep.Run(threads=1))
+        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+        >>> amplitude = built.into_amplitude()
+
+        Parameters
+        ----------
+        options : NumeratorOptions | None
+            Complete numerator options; mutually exclusive with any non-None keyword field below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        naming : Naming | str | None
+            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress for discovery and construction.
+
+        Raises
+        ------
+        TypeError
+            If options is combined with any non-None inline NumeratorOptions field (including
+            filter_zero_color=False).
+        """
     def count(self, *, run: typing.Optional[Run] = None) -> Counts:
         r"""
         Count physical assignments and exact weights without constructing diagrams.
@@ -11374,6 +11535,17 @@ class Request:
 
         >>> report = request.explain()
         >>> criteria = report.criteria
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this request's physics criteria and active hooks as an HTML summary card.
+
+        Examples
+        --------
+        Using the setup in the ``Request`` class example:
+
+        >>> html = request._repr_html_()
+        >>> assert "Generation request" in html
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -11694,6 +11866,26 @@ class RoutedSet:
         run : Run | None
             Scheduling, cancellation and progress for numerator construction.
         """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Describe the routed diagram count and completion state.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert "RoutedSet(" in repr(routed)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render routed geometry counts and a signed preview table without constructing numerators.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert "RoutedSet" in routed._repr_html_()
+        """
 
 @typing.final
 class Run:
@@ -11730,7 +11922,7 @@ class Run:
         >>> run.cancellation.cancel()
         >>> assert run.cancellation.is_cancelled
         """
-    def __new__(cls, *, threads: typing.Optional[builtins.int] = None, classes: typing.Optional[Classes] = None, parallel: builtins.bool = True, check_heredity: builtins.bool = False, cancellation: typing.Optional[CancellationToken] = None, progress: typing.Optional[typing.Any] = None, thread_safe: builtins.bool = False) -> Run:
+    def __new__(cls, *, threads: typing.Optional[builtins.int] = None, classes: typing.Optional[Classes] = None, parallel: builtins.bool = True, check_heredity: builtins.bool = False, cancellation: typing.Optional[CancellationToken] = None, progress: typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], bool | None] | None = 'auto', thread_safe: builtins.bool = False) -> Run:
         r"""
         Construct execution controls.
 
@@ -11753,8 +11945,10 @@ class Run:
         cancellation : CancellationToken or None, optional
             Shared cancellation flag; None creates an execution control token.
         progress : callable, str or None, optional
-            Calling-thread observer of each stage's latest snapshot, at most every 150 ms;
-            "auto" for notebook display, or None.
+            Defaults to "auto": show a live Marimo progress bar (for stages with a known
+            total) or spinner (for unknown totals) when running in a Marimo notebook.
+            Pass None to disable progress display, or a calling-thread observer receiving
+            each stage's latest snapshot (at most every 150 ms).
         thread_safe : bool, optional
             Opt into one reused predicate worker; Graph snapshots require False.
         """
@@ -11896,6 +12090,26 @@ class SignedRoutedDiagram:
 
         >>> first.validate()
         """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Describe the finalized routed diagram name, sign, and symmetry weight.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert "SignedRoutedDiagram(" in repr(first)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this finalized signed geometry as an HTML summary card without constructing numerators.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert "SignedRoutedDiagram" in first._repr_html_()
+        """
 
 @typing.final
 class Skeleton:
@@ -11969,6 +12183,16 @@ class Skeleton:
         Using the setup in this class example:
 
         >>> assert "loops=0" in repr(skeleton)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this skeleton summary as an HTML card.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "Skeleton" in skeleton._repr_html_()
         """
 
 @typing.final
@@ -13422,7 +13646,8 @@ class ThreeMomentum:
 @typing.final
 class TopologyRules:
     r"""
-    Topology constraints with shared native defaults and no process-dependent presets.
+    Topology constraints with shared native defaults. The defaults are unrestricted; the only
+    preset, amputated(), is the same opt-in as Rust's TopologyRules::amputated().
 
     Examples
     --------
@@ -13513,14 +13738,15 @@ class TopologyRules:
         --------
         >>> assert 1 not in hep.TopologyRules(factorized_loops=hep.Range.exact(0)).factorized_loops
         """
-    def __new__(cls, *, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range] = None, factorized_loops: typing.Optional[Range] = None) -> TopologyRules:
+    def __new__(cls, *, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
         r"""
         Set independent topology constraints for discovery.
 
         Examples
         --------
-        >>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=hep.Range.exact(0))
+        >>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))
         >>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops
+        >>> assert 1 in rules.factorized_loops and 2 not in rules.factorized_loops
 
         Parameters
         ----------
@@ -13538,10 +13764,52 @@ class TopologyRules:
             Mass-qualified tadpole veto; None disables it.
         snails : Veto | None
             Mass-qualified snail veto; None disables it.
-        fermion_loops : Range | None
-            Allowed number of closed fermion loops; None is unrestricted.
-        factorized_loops : Range | None
-            Allowed number of factorized loops; None is unrestricted.
+        fermion_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of closed fermion loops; an int is exact, a pair matches
+            Range.between (Range.at_least for a None maximum), and None is unrestricted.
+        factorized_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of factorized loops, with the same shorthands; None is unrestricted.
+        """
+    @staticmethod
+    def amputated(*, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
+        r"""
+        Amputated-amplitude preset shared with Rust's TopologyRules::amputated(): enable the
+        self_energies, tadpoles and snails vetoes for both massive and massless insertions
+        (Veto.all()). All other fields retain their TopologyRules() defaults.
+
+        The keywords match the constructor. Omitted or None self_energies, tadpoles and snails
+        keep the preset's Veto.all(); an explicit Veto, such as Veto() or Veto.massless(),
+        replaces it.
+
+        Examples
+        --------
+        >>> rules = hep.TopologyRules.amputated(snails=hep.Veto.massless())
+        >>> assert rules.self_energies.enabled() and rules.tadpoles.enabled()
+        >>> assert repr(rules.snails) == repr(hep.Veto.massless())
+        >>> assert not hep.TopologyRules.amputated(tadpoles=hep.Veto()).tadpoles.enabled()
+
+        Parameters
+        ----------
+        bridges : Bridges | None
+            Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.
+        self_loops : bool
+            Allow graph edges joining a vertex to itself.
+        zero_flow_edges : bool
+            Allow edges carrying identically zero momentum.
+        max_vertices : int | None
+            Optional upper bound on the number of internal vertices.
+        self_energies : Veto | None
+            Mass-qualified self-energy veto; None keeps Veto.all().
+        tadpoles : Veto | None
+            Mass-qualified tadpole veto; None keeps Veto.all().
+        snails : Veto | None
+            Mass-qualified snail veto; None keeps Veto.all().
+        fermion_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of closed fermion loops, with the constructor's shorthands; None is
+            unrestricted.
+        factorized_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of factorized loops, with the constructor's shorthands; None is
+            unrestricted.
         """
     def __repr__(self) -> builtins.str:
         r"""

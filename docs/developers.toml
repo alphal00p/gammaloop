@@ -312,7 +312,10 @@ anchor = "impl Request {"
 # No-impact attestation 2026-11-28 (amplitude left/right symmetrization; pending
 # owner confirmation): test requests spell out the new left_right field of Symmetrize.
 # Stage ownership, order and persistence are unchanged.
-digest = "a62cebcccb8a3fbf2d2851cee01271beda83df32"
+# Reviewed 2026-12-09: Request::build composes generate and DiagramSet::build under one
+# Run with a single terminal Done and still returns BuiltDiagramSet; architecture-current
+# records it, the shared TopologyRules::amputated() preset and the Python shorthands.
+digest = "2908e8a07631f70d3eeb8638804c36efa6a39b02"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -2409,7 +2412,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 adds
 # Idenso's GL16 metric simplification and chain precheck expression test fixtures);
 # production and runtime source ownership are unchanged.
-digest = "f3c5ce33f34400594f80faa5769c769dc7cad7de"
+# No-impact attestation 2026-12-09 (pending owner confirmation): feynkit-py embeds
+# crates/feynkit-py/tests/staged_shorthand_contract.py with include_str! alongside
+# request_decorator_contract.py; production and runtime source-tier ownership are unchanged.
+digest = "aa40a9e846053e1c17af755562efcf98bde2583e"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

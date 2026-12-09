@@ -579,6 +579,7 @@
       "crates/feynkit-py/tests/installed_offline_rendering.py"
       "crates/feynkit-py/tests/native_forwarding.py"
       "crates/feynkit-py/tests/request_decorator_contract.py"
+      "crates/feynkit-py/tests/staged_shorthand_contract.py"
       "crates/spynso3/tests/installed_tensor_network_display.py"
       "crates/linnet-py/tests/test_community_rendering.py"
       "crates/linnet-py/tests/rendering_metrics.py"

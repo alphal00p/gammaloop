@@ -140,7 +140,7 @@ for via_model in (True, False):
         run = fk.Run(threads=2, progress=progress, cancellation=cancellation_token)
         return request.generate(run=run).build(run=run).group(fk.Grouping("up_to_scalar"), run=run)
 
-    assert inspect.signature(fk.Run).parameters["progress"].default is None
+    assert inspect.signature(fk.Run).parameters["progress"].default == "auto"
     with patch.dict(sys.modules, {"marimo": None}):
         baseline = generate()
     with patch.dict(sys.modules, {"marimo": marimo}):
@@ -159,12 +159,31 @@ for via_model in (True, False):
         marimo.status.spinner.assert_not_called()
         marimo.status.progress_bar.assert_not_called()
 
+        # Omitting run= defaults to automatic notebook progress, while explain() stays silent.
+        default_req = process.amplitude(loops=fk.Loops.total(1), restrict=restriction, topology=topology)
+        default_req.explain()
+        marimo.status.spinner.assert_not_called()
+        marimo.status.progress_bar.assert_not_called()
+        assert len(default_req.generate()) == len(baseline)
+        assert marimo.status.spinner.call_count >= 1
+        assert context.__exit__.call_count == context.__enter__.call_count
+        context.reset_mock()
+        marimo.status.spinner.reset_mock()
+        marimo.status.progress_bar.reset_mock()
+
         visible = []
         marimo.output._output.flush.side_effect = lambda: visible.append(indicator.update.call_args.args[-2])
         result = generate()
-        # One spinner per operation (generate, build, group); stage changes reuse it.
-        assert marimo.status.spinner.call_count == context.__enter__.call_count == 3
-        marimo.status.progress_bar.assert_not_called()
+        # Unknown-total stages use a spinner; known-total stages upgrade to progress_bar.
+        assert marimo.status.spinner.call_count >= 3
+        assert marimo.status.progress_bar.call_count >= 2
+        assert all(
+            call.kwargs.get("show_rate") is False
+            and call.kwargs.get("show_eta") is False
+            and call.kwargs.get("remove_on_exit") is True
+            and call.kwargs.get("total", 0) > 0
+            for call in marimo.status.progress_bar.call_args_list
+        )
         context.__exit__.assert_called_with(None, None, None)
         assert context.__exit__.call_count == context.__enter__.call_count
         titles = list(dict.fromkeys(call.args[-2] for call in indicator.update.call_args_list))
@@ -1695,4 +1714,64 @@ fn request_decorators_preserve_dispatch_gc_and_heredity_contracts() {
             ))
             .unwrap();
     });
+}
+
+/// Run one function of `tests/staged_shorthand_contract.py` with the native module.
+fn check_staged_shorthands(check: &str, with_model: bool) {
+    Python::initialize();
+    Python::attach(|py| {
+        let module = PyModule::new(py, "symbolica.community.hepkit").unwrap();
+        crate::initialize_feynkit(&module).unwrap();
+        let locals = PyDict::new(py);
+        locals
+            .set_item("__name__", "staged_shorthand_contract")
+            .unwrap();
+        let code = CString::new(include_str!("../../tests/staged_shorthand_contract.py")).unwrap();
+        py.run(&code, Some(&locals), Some(&locals)).unwrap();
+        let check = locals.get_item(check).unwrap().unwrap();
+        if with_model {
+            check.call1((
+                &module,
+                include_str!("../../tests/fixtures/scalars_2p_3p.json"),
+            ))
+        } else {
+            check.call1((&module,))
+        }
+        .unwrap();
+    });
+}
+
+#[test]
+fn range_and_order_shorthands_match_typed_inputs_and_reject_bools() {
+    check_staged_shorthands("check_range_and_order_shorthands", false);
+}
+
+#[test]
+fn amputated_topology_preset_matches_rust_and_accepts_overrides() {
+    check_staged_shorthands("check_topology_presets", false);
+}
+
+#[test]
+fn naming_shorthand_keeps_names_opt_in() {
+    check_staged_shorthands("check_naming_shorthand", false);
+}
+
+#[test]
+fn request_shorthands_keep_explicit_loop_domains() {
+    check_staged_shorthands("check_request_shorthands", true);
+}
+
+#[test]
+fn inline_numerator_options_exclude_explicit_options() {
+    check_staged_shorthands("check_inline_numerator_options", false);
+}
+
+#[test]
+fn request_build_preserves_hooks_progress_and_cancellation() {
+    check_staged_shorthands("check_request_build_execution", false);
+}
+
+#[test]
+fn concise_standard_model_amplitude_matches_typed_form() {
+    check_staged_shorthands("check_standard_model_snippet", false);
 }

@@ -274,7 +274,7 @@ pub fn stub_info() -> StubResult<StubInfo> {
                 "FeynKit did not contribute a symbolica.community.hepkit stub module",
             )
         })?;
-    // Render empty tensor selector defaults as Python tuples.
+    // Render non-literal Rust default expressions as clean Python stub literals.
     for class in module.class.values_mut() {
         for method in class.methods.values_mut().flatten() {
             if class.name == "TensorReducer" && method.name == "__new__" {
@@ -282,6 +282,13 @@ pub fn stub_info() -> StubResult<StubInfo> {
                     if matches!(parameter.name, "integrated" | "external") {
                         parameter.default =
                             pyo3_stub_gen::generate::ParameterDefault::Expr("()".to_owned());
+                    }
+                }
+            } else if class.name == "Run" && method.name == "__new__" {
+                for parameter in &mut method.parameters.keyword_only {
+                    if parameter.name == "progress" {
+                        parameter.default =
+                            pyo3_stub_gen::generate::ParameterDefault::Expr("'auto'".to_owned());
                     }
                 }
             }

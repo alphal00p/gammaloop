@@ -1,8 +1,9 @@
 use super::{
-    Arc, Bound, Model, Py, PyAmplitudeOptions, PyAny, PyDiagramGroup, PyDiagramStyle,
-    PyDiagramView, PyFeynmanDiagram, PyGenerationReport, PyGrouping, PyModule, PyNumeratorOptions,
-    PyParticle, PyRenderSettings, PyResult, PyRun, PySelection, PyVertexRule, Python, display,
-    error, execution, pyclass, pymethods,
+    Arc, Bound, LoopMomentumBases, Model, NamingInput, Py, PyAmplitudeOptions, PyAny,
+    PyDiagramGroup, PyDiagramStyle, PyDiagramView, PyFeynmanDiagram, PyGenerationReport,
+    PyGrouping, PyModule, PyNumeratorOptions, PyParticle, PyRenderSettings, PyResult, PyRun,
+    PySelection, PyVertexRule, Python, PythonExpression, display, error, execution, pyclass,
+    pymethods,
 };
 use crate::amplitude::PyAmplitude;
 use crate::display::PREVIEW_LIMIT;
@@ -22,7 +23,9 @@ use pyo3::{IntoPyObject, IntoPyObjectExt, PyErr, PyRef};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 #[cfg(not(feature = "python-stubs"))]
 use pyo3_stub_gen_derive::remove_gen_stub;
+use std::collections::BTreeMap;
 use std::ffi::CString;
+use std::fmt::Write;
 
 /// An external state from a prepared diagram. Obtain records from PreparedDiagram.legs or external edge endpoints.
 ///
@@ -298,6 +301,26 @@ impl PySkeleton {
             self.inner.view().n_vertices()
         )
     }
+    /// Render this skeleton summary as an HTML card.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert "Skeleton" in skeleton._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let view = self.inner.view();
+        let aut = self
+            .inner
+            .automorphisms()
+            .map_or_else(|| "> 2^128".to_owned(), |value| value.to_string());
+        let rows = [
+            ("Loops", view.loops().to_string()),
+            ("Vertices", view.n_vertices().to_string()),
+            ("Automorphisms", aut),
+        ];
+        display::record_html("compact topology", "Skeleton", &rows)
+    }
 }
 
 /// A physically prepared assignment without numerators, names, or canonical diagram IDs. Obtained by indexing or iterating DiagramSet.
@@ -481,6 +504,35 @@ impl PyPreparedDiagram {
             self.inner().aut()
         )
     }
+    /// Render this compact prepared diagram metadata as an HTML card without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert "PreparedDiagram" in diagram._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let inner = self.inner();
+        let orders = if inner.orders().is_empty() {
+            "—".to_owned()
+        } else {
+            inner
+                .orders()
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let rows = [
+            ("Loops", inner.loops().to_string()),
+            ("Automorphisms", inner.aut().to_string()),
+            ("Orders", display::escape_html(&orders)),
+            ("Vertices", inner.rules().len().to_string()),
+            ("Edges", inner.edges().len().to_string()),
+            ("External legs", inner.legs().count().to_string()),
+        ];
+        display::record_html("compact discovery (no numerator)", "PreparedDiagram", &rows)
+    }
 }
 
 /// Compact physical discoveries returned by Request.generate(). Iteration does not construct Feynman diagrams; build() explicitly constructs numerators.
@@ -595,25 +647,64 @@ impl PyDiagramSet {
     ///
     /// >>> routed = discovered.route(hep.NumeratorOptions(naming=hep.Naming.named()))
     /// >>> assert len(routed) == len(discovered)
+    /// >>> assert len(discovered.route(naming="D")) == len(discovered)
     ///
     /// Parameters
     /// ----------
     /// options : NumeratorOptions | None
     ///     Naming and momentum bases are applied now; numerator settings are retained.
+    ///     Mutually exclusive with any non-None keyword field below.
+    /// prefactor : Expression | None
+    ///     Inline NumeratorOptions field: global numerator prefactor, retained for construction.
+    /// projector : Expression | None
+    ///     Inline NumeratorOptions field: optional numerator projector, retained for construction.
+    /// naming : Naming | str | None
+    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+    /// filter_zero_color : bool | None
+    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
     /// run : Run | None
     ///     Scheduling, cancellation and progress for routing.
-    #[pyo3(signature=(options=None,*,run=None))]
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If options is combined with any non-None inline NumeratorOptions field (including
+    ///     filter_zero_color=False).
+    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
+    )]
     fn route(
         &self,
         py: Python<'_>,
         options: Option<&PyNumeratorOptions>,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        naming: Option<NamingInput>,
+        filter_zero_color: Option<bool>,
+        loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
     ) -> PyResult<PyRoutedSet> {
-        let options = options.map_or_else(Default::default, |v| v.inner.clone());
+        let options = PyNumeratorOptions::resolve(
+            options,
+            prefactor,
+            projector,
+            naming,
+            filter_zero_color,
+            loop_momentum_bases,
+        )?;
         let set = Arc::clone(&self.inner);
-        let inner = execution::execute(py, Arc::clone(&self.model), None, run, move |_, run| {
-            set.route(&options, &run)
-        })?;
+        let inner = execution::execute(
+            py,
+            Arc::clone(&self.model),
+            None,
+            run,
+            Some("Routing diagrams"),
+            move |_, run| set.route(&options, &run),
+        )?;
         Ok(PyRoutedSet {
             inner: Arc::new(inner),
             model: Arc::clone(&self.model),
@@ -627,31 +718,71 @@ impl PyDiagramSet {
     ///
     /// >>> built = discovered.build(hep.NumeratorOptions(naming=hep.Naming.named("sample")))
     /// >>> assert len(built) == len(discovered)
+    /// >>> short = discovered.build(naming="sample")
+    /// >>> assert [d.name for d in short] == [d.name for d in built]
     ///
     /// Parameters
     /// ----------
     /// options : NumeratorOptions | None
     ///     Numerator, naming, zero-color filtering, and loop-momentum-basis settings.
+    ///     Mutually exclusive with any non-None keyword field below.
+    /// prefactor : Expression | None
+    ///     Inline NumeratorOptions field: global numerator prefactor.
+    /// projector : Expression | None
+    ///     Inline NumeratorOptions field: optional numerator projector.
+    /// naming : Naming | str | None
+    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+    /// filter_zero_color : bool | None
+    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
     /// run : Run | None
     ///     Execution settings, cancellation, and progress callback for this build.
-    #[pyo3(signature=(options=None,*,run=None))]
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If options is combined with any non-None inline NumeratorOptions field (including
+    ///     filter_zero_color=False).
+    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
+    )]
     fn build(
         &self,
         py: Python<'_>,
         options: Option<&PyNumeratorOptions>,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        naming: Option<NamingInput>,
+        filter_zero_color: Option<bool>,
+        loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
     ) -> PyResult<PyBuiltDiagramSet> {
-        let options = options.map_or_else(Default::default, |v| v.inner.clone());
+        let options = PyNumeratorOptions::resolve(
+            options,
+            prefactor,
+            projector,
+            naming,
+            filter_zero_color,
+            loop_momentum_bases,
+        )?;
         let set = self.inner.clone();
-        let inner = execution::execute(py, self.model.clone(), None, run, move |_, run| {
-            set.build(&options, &run)
-        })?;
+        let inner = execution::execute(
+            py,
+            self.model.clone(),
+            None,
+            run,
+            Some("Building diagrams"),
+            move |_, run| set.build(&options, &run),
+        )?;
         Ok(PyBuiltDiagramSet {
             inner: Arc::new(inner),
             model: self.model.clone(),
         })
     }
-    /// Render discovery counts and completion without constructing diagrams or numerators.
+    /// Render compact discovery counts, loop distribution, and a sample preview table without constructing numerators.
     ///
     /// Examples
     /// --------
@@ -660,7 +791,98 @@ impl PyDiagramSet {
     /// >>> html = discovered._repr_html_()
     /// >>> assert "retained diagrams" in html
     fn _repr_html_(&self) -> String {
-        self.report()._repr_html_()
+        let report = self.inner.report();
+        let count = self.inner.len();
+        let skeletons = self.inner.skeletons().len();
+        let mut by_loop: BTreeMap<usize, usize> = BTreeMap::new();
+        for index in 0..count {
+            if let Some(diagram) = self.inner.get(index) {
+                *by_loop.entry(diagram.loops()).or_default() += 1;
+            }
+        }
+        let loop_summary = if by_loop.is_empty() {
+            "—".to_owned()
+        } else {
+            by_loop
+                .into_iter()
+                .map(|(loops, n)| format!("{loops}-loop: {n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut rows = vec![
+            (
+                "Topologies",
+                display::escape_html(&report.topology_count.to_string()),
+            ),
+            (
+                "Interaction assignments",
+                display::escape_html(&report.interaction_assignment_count.to_string()),
+            ),
+            (
+                "retained diagrams",
+                display::escape_html(&report.retained_count.to_string()),
+            ),
+            ("Unique skeletons", skeletons.to_string()),
+            ("Loop breakdown", display::escape_html(&loop_summary)),
+        ];
+        if count > 0 {
+            let shown = count.min(PREVIEW_LIMIT);
+            let mut preview = String::from(
+                "<table style=\"border-collapse:collapse;font-size:.9em\"><thead><tr>\
+                 <th style=\"text-align:left;padding:.15rem .65rem .15rem 0\">#</th>\
+                 <th style=\"text-align:right;padding:.15rem .65rem .15rem 0\">Loops</th>\
+                 <th style=\"text-align:right;padding:.15rem .65rem .15rem 0\">Aut</th>\
+                 <th style=\"text-align:left;padding:.15rem .65rem .15rem 0\">Orders</th>\
+                 <th style=\"text-align:right;padding:.15rem 0\">V / E</th></tr></thead><tbody>",
+            );
+            for index in 0..shown {
+                let diagram = self.inner.get(index).expect("valid compact index");
+                let orders = if diagram.orders().is_empty() {
+                    "—".to_owned()
+                } else {
+                    diagram
+                        .orders()
+                        .iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                write!(
+                    preview,
+                    "<tr><td style=\"padding:.15rem .65rem .15rem 0\">{index}</td>\
+                     <td style=\"text-align:right;padding:.15rem .65rem .15rem 0\">{}</td>\
+                     <td style=\"text-align:right;padding:.15rem .65rem .15rem 0\">{}</td>\
+                     <td style=\"padding:.15rem .65rem .15rem 0\"><code>{}</code></td>\
+                     <td style=\"text-align:right;padding:.15rem 0\">{} / {}</td></tr>",
+                    diagram.loops(),
+                    diagram.aut(),
+                    display::escape_html(&orders),
+                    diagram.rules().len(),
+                    diagram.edges().len(),
+                )
+                .expect("writing to String cannot fail");
+            }
+            preview.push_str("</tbody></table>");
+            if count > shown {
+                write!(
+                    preview,
+                    "<small style=\"opacity:.7\">Showing {shown} of {count} compact discoveries (no numerators constructed).</small>"
+                )
+                .expect("writing to String cannot fail");
+            }
+            rows.push(("Preview", preview));
+        }
+        let kind = format!(
+            "{count} diagram{} · {skeletons} skeleton{} · {}",
+            if count == 1 { "" } else { "s" },
+            if skeletons == 1 { "" } else { "s" },
+            if report.completed {
+                "completed"
+            } else {
+                "cancelled"
+            }
+        );
+        display::record_html(&kind, "DiagramSet", &rows)
     }
     /// Describe the compact result count and completion state.
     ///
@@ -859,8 +1081,8 @@ impl PySkeletonIterator {
     frozen
 )]
 pub struct PyBuiltDiagramSet {
-    inner: Arc<BuiltDiagramSet>,
-    model: Arc<Model>,
+    pub(super) inner: Arc<BuiltDiagramSet>,
+    pub(super) model: Arc<Model>,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[pymethods]
@@ -975,9 +1197,14 @@ impl PyBuiltDiagramSet {
     ) -> PyResult<Self> {
         let set = self.inner.clone();
         let selection = selection.inner.clone();
-        execution::execute(py, self.model.clone(), None, run, move |_, run| {
-            set.select(&selection, &run)
-        })
+        execution::execute(
+            py,
+            self.model.clone(),
+            None,
+            run,
+            Some("Selecting diagrams"),
+            move |_, run| set.select(&selection, &run),
+        )
         .map(|inner| Self {
             inner: Arc::new(inner),
             model: self.model.clone(),
@@ -1009,9 +1236,14 @@ impl PyBuiltDiagramSet {
             let warning = CString::new(warning).expect("the grouping warning has no interior NUL");
             PyErr::warn(py, &py.get_type::<PyUserWarning>(), &warning, 1)?;
         }
-        execution::execute(py, self.model.clone(), None, run, move |_, run| {
-            Arc::unwrap_or_clone(set).group(&grouping, &run)
-        })
+        execution::execute(
+            py,
+            self.model.clone(),
+            None,
+            run,
+            Some("Grouping diagrams"),
+            move |_, run| Arc::unwrap_or_clone(set).group(&grouping, &run),
+        )
         .map(|inner| Self {
             inner: Arc::new(inner),
             model: self.model.clone(),
@@ -1148,6 +1380,19 @@ impl PyBuiltDiagramSet {
     ) -> PyResult<Py<PyAny>> {
         let view = self.render(py, None, None, Some(PREVIEW_LIMIT))?;
         view._repr_mimebundle_(py, include, exclude)
+    }
+
+    /// Return Marimo MIME data with static output and an optional live diagram gallery widget.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> mime_type, _ = built._mime_()
+    /// >>> assert mime_type
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let view = self.render(py, None, None, Some(PREVIEW_LIMIT))?;
+        view._mime_(py)
     }
 }
 /// An owning iterator returned by iter(built); its backing result remains alive while the iterator is retained.
@@ -1295,9 +1540,14 @@ impl PyRoutedSet {
     ) -> PyResult<Self> {
         let set = Arc::clone(&self.inner);
         let selection = selection.inner.clone();
-        let inner = execution::execute(py, Arc::clone(&self.model), None, run, move |_, run| {
-            set.select(&selection, &run)
-        })?;
+        let inner = execution::execute(
+            py,
+            Arc::clone(&self.model),
+            None,
+            run,
+            Some("Selecting routed diagrams"),
+            move |_, run| set.select(&selection, &run),
+        )?;
         Ok(Self {
             inner: Arc::new(inner),
             model: Arc::clone(&self.model),
@@ -1319,13 +1569,129 @@ impl PyRoutedSet {
     #[pyo3(signature=(*,run=None))]
     fn numerators(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyBuiltDiagramSet> {
         let set = Arc::clone(&self.inner);
-        let inner = execution::execute(py, Arc::clone(&self.model), None, run, move |_, run| {
-            set.as_ref().clone().numerators(&run)
-        })?;
+        let inner = execution::execute(
+            py,
+            Arc::clone(&self.model),
+            None,
+            run,
+            Some("Constructing numerators"),
+            move |_, run| set.as_ref().clone().numerators(&run),
+        )?;
         Ok(PyBuiltDiagramSet {
             inner: Arc::new(inner),
             model: Arc::clone(&self.model),
         })
+    }
+    /// Describe the routed diagram count and completion state.
+    ///
+    /// Examples
+    /// --------
+    /// Using the class example:
+    ///
+    /// >>> assert "RoutedSet(" in repr(routed)
+    fn __repr__(&self) -> String {
+        format!(
+            "RoutedSet(diagrams={}, completed={})",
+            self.inner.len(),
+            self.inner.report().completed
+        )
+    }
+    /// Render routed geometry counts and a signed preview table without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the class example:
+    ///
+    /// >>> assert "RoutedSet" in routed._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let report = self.inner.report();
+        let count = self.inner.len();
+        let mut rows = vec![
+            ("Routed diagrams", count.to_string()),
+            (
+                "Topologies",
+                display::escape_html(&report.topology_count.to_string()),
+            ),
+            (
+                "Interaction assignments",
+                display::escape_html(&report.interaction_assignment_count.to_string()),
+            ),
+        ];
+        if count > 0 {
+            let shown = count.min(PREVIEW_LIMIT);
+            let mut preview = String::from(
+                "<table style=\"border-collapse:collapse;font-size:.9em\"><thead><tr>\
+                 <th style=\"text-align:left;padding:.15rem .65rem .15rem 0\">#</th>\
+                 <th style=\"text-align:left;padding:.15rem .65rem .15rem 0\">Name</th>\
+                 <th style=\"text-align:left;padding:.15rem .65rem .15rem 0\">ID</th>\
+                 <th style=\"text-align:right;padding:.15rem .65rem .15rem 0\">Weight</th>\
+                 <th style=\"text-align:left;padding:.15rem 0\">Loop basis</th></tr></thead><tbody>",
+            );
+            for index in 0..shown {
+                let diagram = self.inner.get(index).expect("valid routed index");
+                let name = diagram.name().unwrap_or("—");
+                let full_id = diagram
+                    .id()
+                    .map(|id| id.to_string())
+                    .unwrap_or_else(|_| "—".to_owned());
+                let short_id = if full_id.len() > 12 {
+                    format!("{}…", &full_id[..12])
+                } else {
+                    full_id.clone()
+                };
+                let sign = if diagram.sign() < 0 { "−" } else { "+" };
+                let weight = format!(
+                    "{sign}{}/{}",
+                    diagram.multiplicity(),
+                    diagram.automorphism_order()
+                );
+                let basis = diagram
+                    .loop_momentum_basis()
+                    .loop_edges
+                    .iter()
+                    .map(|edge| edge.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let basis_text = if basis.is_empty() {
+                    "tree".to_owned()
+                } else {
+                    format!("[{basis}]")
+                };
+                write!(
+                    preview,
+                    "<tr><td style=\"padding:.15rem .65rem .15rem 0\">{index}</td>\
+                     <td style=\"padding:.15rem .65rem .15rem 0\"><code>{}</code></td>\
+                     <td style=\"padding:.15rem .65rem .15rem 0\"><code title=\"{}\">{}</code></td>\
+                     <td style=\"text-align:right;padding:.15rem .65rem .15rem 0\"><code>{}</code></td>\
+                     <td style=\"padding:.15rem 0\"><code>{}</code></td></tr>",
+                    display::escape_html(name),
+                    display::escape_html(&full_id),
+                    display::escape_html(&short_id),
+                    display::escape_html(&weight),
+                    display::escape_html(&basis_text),
+                )
+                .expect("writing to String cannot fail");
+            }
+            preview.push_str("</tbody></table>");
+            if count > shown {
+                write!(
+                    preview,
+                    "<small style=\"opacity:.7\">Showing {shown} of {count} routed geometries (no numerators constructed).</small>"
+                )
+                .expect("writing to String cannot fail");
+            }
+            rows.push(("Preview", preview));
+        }
+        let kind = format!(
+            "{count} routed diagram{} · {}",
+            if count == 1 { "" } else { "s" },
+            if report.completed {
+                "completed"
+            } else {
+                "cancelled"
+            }
+        );
+        display::record_html(&kind, "RoutedSet", &rows)
     }
 }
 
@@ -1434,5 +1800,87 @@ impl PySignedRoutedDiagram {
     /// >>> first.validate()
     fn validate(&self) -> PyResult<()> {
         self.inner().validate().map_err(error::diagram)
+    }
+    /// Describe the finalized routed diagram name, sign, and symmetry weight.
+    ///
+    /// Examples
+    /// --------
+    /// Using the class example:
+    ///
+    /// >>> assert "SignedRoutedDiagram(" in repr(first)
+    fn __repr__(&self) -> String {
+        format!(
+            "SignedRoutedDiagram(name={:?}, sign={}, multiplicity={}, aut={})",
+            self.inner().name(),
+            self.inner().sign(),
+            self.inner().multiplicity(),
+            self.inner().automorphism_order(),
+        )
+    }
+    /// Render this finalized signed geometry as an HTML summary card without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the class example:
+    ///
+    /// >>> assert "SignedRoutedDiagram" in first._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let inner = self.inner();
+        let full_id = inner
+            .id()
+            .map(|id| id.to_string())
+            .unwrap_or_else(|_| "—".to_owned());
+        let basis = inner
+            .loop_momentum_basis()
+            .loop_edges
+            .iter()
+            .map(|edge| edge.0.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rows = [
+            (
+                "Name",
+                format!(
+                    "<code>{}</code>",
+                    display::escape_html(inner.name().unwrap_or("(unnamed)"))
+                ),
+            ),
+            (
+                "ID",
+                format!("<code>{}</code>", display::escape_html(&full_id)),
+            ),
+            (
+                "Sign",
+                if inner.sign() < 0 {
+                    "−1".to_owned()
+                } else {
+                    "+1".to_owned()
+                },
+            ),
+            (
+                "Symmetry weight",
+                format!(
+                    "<code>{}/{}</code>",
+                    inner.multiplicity(),
+                    inner.automorphism_order()
+                ),
+            ),
+            (
+                "Loop basis edges",
+                format!(
+                    "<code>{}</code>",
+                    display::escape_html(&if basis.is_empty() {
+                        "tree".to_owned()
+                    } else {
+                        format!("[{basis}]")
+                    })
+                ),
+            ),
+        ];
+        display::record_html(
+            "signed geometry (no numerator)",
+            "SignedRoutedDiagram",
+            &rows,
+        )
     }
 }
