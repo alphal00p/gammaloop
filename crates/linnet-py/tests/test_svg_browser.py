@@ -286,7 +286,7 @@ class SvgBrowserTests(unittest.TestCase):
                         help = svg.locator(".linnet-navigation-help")
                         help.hover()
                         self.assertTrue(
-                            svg.locator(".linnet-navigation-hint").is_visible()
+                            page.locator(".linnet-navigation-hint").is_visible()
                         )
                         page.mouse.move(0, 0)
                         page.get_by_role("button", name="Close graph details").click()

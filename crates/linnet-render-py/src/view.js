@@ -386,30 +386,12 @@ export default {
                 new Function('document', 'window', 'ResizeObserver', script.textContent)(
                   doc, mounted.contentWindow, mounted.contentWindow.ResizeObserver);
               }
-              // A notebook frame owns presentation outside the graph camera.
-              // Keep the live navigation controls in a separate row so they
-              // never obscure labels, including on touch devices.
-              for (const svg of doc.querySelectorAll('svg[data-linnet-interactive]')) {
-                if (svg.parentElement.closest('svg')) continue;
-                const controls = svg.querySelector('.linnet-toolbar');
-                let row = svg.previousElementSibling;
-                if (controls) {
-                  row = doc.createElement('div');
-                  row.className = 'linnet-control-row';
-                  const style = doc.createElement('style');
-                  style.textContent = [...svg.querySelectorAll('style')].map(style =>
-                    style.textContent.replaceAll('svg[data-linnet-interactive]', '.linnet-control-row')).join('\n');
-                  row.append(style, controls);
-                  svg.before(row);
-                }
-                if (row?.classList.contains('linnet-control-row') && row.dataset.theme !== svg.dataset.theme) {
-                  if (svg.dataset.theme) row.dataset.theme = svg.dataset.theme;
-                  else row.removeAttribute('data-theme');
-                }
-              }
             };
+            // Navigation floats in each SVG's top-right corner and reserves no
+            // frame height. Only lazily mounted collection children need a
+            // second activation pass; theme changes stay within each SVG.
             controls = new owner.win.MutationObserver(activate);
-            controls.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-theme'] });
+            controls.observe(doc.body, { childList: true, subtree: true });
             activate();
             let fitFrame;
             const fit = () => {

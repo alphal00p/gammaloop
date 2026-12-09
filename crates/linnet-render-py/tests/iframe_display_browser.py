@@ -325,11 +325,22 @@ def main():
                                     prefix.with_name(prefix.name + "-100.png"),
                                 )
                                 frame.locator(".linnet-navigation-help").focus()
-                                assert frame.locator(
-                                    ".linnet-navigation-hint"
-                                ).is_visible()
+                                hint = page.locator(".linnet-navigation-hint")
+                                assert hint.is_visible()
                                 settle(frame)
-                                assert_fits(frame, ".linnet-navigation-hint")
+                                hint_box = hint.bounding_box()
+                                assert hint_box["x"] >= 0 and hint_box["y"] >= 0, (
+                                    hint_box
+                                )
+                                assert (
+                                    hint_box["x"] + hint_box["width"]
+                                    <= page.viewport_size["width"]
+                                ), hint_box
+                                assert (
+                                    hint_box["y"] + hint_box["height"]
+                                    <= page.viewport_size["height"]
+                                ), hint_box
+                                assert_fits(frame)
                                 screenshot(
                                     page,
                                     page.locator("#host"),

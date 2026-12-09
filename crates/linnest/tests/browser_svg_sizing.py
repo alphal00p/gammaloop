@@ -6,6 +6,106 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+# Alpha channels of the toolbar's computed paints: its color, background and
+# border, then the zoom label color, the help glyph color and the help ring's
+# border. Chromium serializes `transparent` as rgba(0, 0, 0, 0) and color-mix()
+# results as color(srgb ...).
+TOOLBAR_ALPHAS = """toolbar => {
+    const alpha = color => {
+        const slash = color.match(/\\/\\s*([\\d.]+)(%?)\\s*\\)$/);
+        if (slash) return slash[2] ? slash[1] / 100 : +slash[1];
+        const rgba = color.match(/^rgba\\(.*,\\s*([\\d.]+)\\)$/);
+        return rgba ? +rgba[1] : 1;
+    };
+    const style = getComputedStyle(toolbar);
+    const help = toolbar.querySelector('.linnet-navigation-help');
+    return [
+        style.color,
+        style.backgroundColor,
+        style.borderTopColor,
+        getComputedStyle(toolbar.querySelector('output')).color,
+        getComputedStyle(help).color,
+        getComputedStyle(help, '::before').borderTopColor,
+    ].map(alpha);
+}"""
+
+# Host notebook rules that would paint the idle toolbar's text visible if the
+# zoom label or help glyph stopped inheriting the toolbar's transparent color.
+HOSTILE_HOST_CSS = """
+    output, span { color: crimson; }
+    .linnet-navigation-help::before { border-color: crimson; }
+"""
+
+
+def assert_toolbar_reveal(page, svg, camera):
+    """The idle zoom pill paints nothing; hover, focus, Tab, and zoom reveal it."""
+    toolbar = svg.locator(".linnet-toolbar")
+
+    def wait_for(visible, state):
+        predicate = (
+            "a => [0, 3, 4, 5].every(i => a[i] === 1) && a.every(x => x > 0.2)"
+            if visible
+            else "a => a.every(x => x === 0)"
+        )
+        toolbar.evaluate(
+            f"""async toolbar => {{
+                const alphas = {TOOLBAR_ALPHAS};
+                const done = {predicate};
+                for (let i = 0; i < 120 && !done(alphas(toolbar)); i++)
+                    await new Promise(requestAnimationFrame);
+            }}"""
+        )
+        alphas = toolbar.evaluate(TOOLBAR_ALPHAS)
+        if visible:
+            assert all(alphas[i] == 1 for i in (0, 3, 4, 5)), (state, alphas)
+            assert min(alphas) > 0.2, (state, alphas)
+        else:
+            assert alphas == [0] * 6, (state, alphas)
+        # Transparent paints hide the pill; an opacity layer would misplace it in
+        # WebKit's foreignObject, so none may be reintroduced in any state.
+        assert toolbar.evaluate("t => getComputedStyle(t).opacity") == "1", state
+
+    def rest():
+        page.mouse.move(1190, 790)
+        page.evaluate("document.activeElement && document.activeElement.blur()")
+
+    def tab_until(selector, state):
+        for _ in range(12):
+            page.keyboard.press("Tab")
+            if svg.evaluate("(svg, s) => document.activeElement?.matches(s) ?? false", selector):
+                return
+        raise AssertionError(f"Tab never focused {selector} ({state})")
+
+    rest()
+    assert toolbar.get_attribute("data-zoomed") is None
+    assert toolbar.is_visible() and toolbar.locator("output").is_visible()
+    wait_for(False, "rest")
+    svg.hover()
+    wait_for(True, "hover")
+    rest()
+    wait_for(False, "rest after hover")
+    camera.focus()
+    wait_for(True, "focus-within")
+    # Keyboard users reveal the pill by tabbing into the drawing and onto help.
+    rest()
+    wait_for(False, "rest before Tab")
+    tab_until(".linnet-viewport", "Tab to camera")
+    wait_for(True, "Tab to camera")
+    tab_until(".linnet-navigation-help", "Tab to help")
+    wait_for(True, "Tab to help")
+    rest()
+    wait_for(False, "rest after Tab")
+    camera.focus()
+    camera.press("+")
+    rest()
+    assert toolbar.get_attribute("data-zoomed") is not None
+    wait_for(True, "zoomed")
+    camera.focus()
+    camera.press("0")
+    rest()
+    assert toolbar.get_attribute("data-zoomed") is None
+    wait_for(False, "rest after reset")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -191,7 +291,8 @@ def main():
             # A small notebook diagram should be readable and centered above
             # its caption, without blank space reserved for hidden details.
             page.set_content(
-                f"<style>{(source / 'interactive.css').read_text()}</style>"
+                f"<style>{HOSTILE_HOST_CSS}</style>"
+                + f"<style>{(source / 'interactive.css').read_text()}</style>"
                 + """
                 <figure id="compact" style="width:800px;margin:0;text-align:center">
                   <svg data-linnet-interactive viewBox="0 0 150 75"
@@ -212,6 +313,7 @@ def main():
             camera = compact.locator(".linnet-viewport")
             label = camera.locator("text")
             assert svg.locator("output").inner_text() == "100%"
+            assert_toolbar_reveal(page, svg, camera)
             assert 220 < svg.bounding_box()["height"] < 230
             assert abs(label.evaluate("e => e.getScreenCTM().a") * 9 - 27) < 0.01
             for width, expected in ((320, "71%"), (220, "49%"), (800, "100%")):
@@ -232,9 +334,11 @@ def main():
                             && art.top >= outer.top - .1 && art.bottom <= outer.bottom + .1,
                         noToolbarRow: viewport.y.baseVal.value === 0
                             && Math.abs(viewport.height.baseVal.value - outer.height) < .1,
-                        compactControls: controls.width < 84 && controls.height <= 28
+                        compactControls: controls.width < 84 && controls.height <= 22
                             && controls.right <= outer.right && controls.top >= outer.top
-                            && controls.left > outer.right - 88,
+                            && controls.left > outer.right - 88
+                            && outer.right - controls.right <= 4.5 && controls.top - outer.top <= 4.5
+                            && !svg.querySelector('.linnet-toolbar').hasAttribute('data-zoomed'),
                         captionGap: caption.top - outer.bottom,
                     };
                 }""")
@@ -245,7 +349,7 @@ def main():
                 # toolbar row or adding output height, and remains accessible
                 # by keyboard as well as hover.
                 help = compact.locator(".linnet-navigation-help")
-                hint = compact.locator(".linnet-navigation-hint")
+                hint = page.locator(".linnet-navigation-hint")
                 height = svg.bounding_box()["height"]
                 help.focus()
                 assert hint.is_visible()
@@ -262,6 +366,23 @@ def main():
                 assert camera.get_attribute("viewBox") == initial_camera
                 camera.focus()
                 assert not hint.is_visible()
+                if width == 320:
+                    # Panning at fitted 71% keeps data-zoomed off; zooming turns it on.
+                    camera.press("ArrowRight")
+                    assert (
+                        svg.locator(".linnet-toolbar").get_attribute("data-zoomed")
+                        is None
+                    )
+                    camera.press("+")
+                    assert (
+                        svg.locator(".linnet-toolbar").get_attribute("data-zoomed")
+                        is not None
+                    )
+                    camera.press("0")
+                    assert (
+                        svg.locator(".linnet-toolbar").get_attribute("data-zoomed")
+                        is None
+                    )
             before = label.bounding_box()
             height = svg.bounding_box()["height"]
             target = compact.locator('[data-linnet-kind="node"]')
@@ -280,9 +401,12 @@ def main():
             assert not panel.is_visible() and svg.bounding_box()["height"] == height
             camera.press("+")
             assert svg.locator("output").inner_text() == "105%"
+            toolbar = svg.locator(".linnet-toolbar")
+            assert toolbar.get_attribute("data-zoomed") is not None
             assert abs(label.evaluate("e => e.getScreenCTM().a") - 3.15) < 1e-3
             camera.press("0")
             assert svg.locator("output").inner_text() == "100%"
+            assert toolbar.get_attribute("data-zoomed") is None
             assert abs(label.evaluate("e => e.getScreenCTM().a") - 3) < 1e-3
             assert label.bounding_box() == before
             assert svg.bounding_box()["height"] == height
@@ -300,10 +424,13 @@ def main():
                     },
                 )
             assert svg.locator("output").inner_text() == "223%"
+            assert toolbar.get_attribute("data-zoomed") is not None
             assert svg.bounding_box()["height"] == height
+            assert toolbar.bounding_box()["height"] <= 22
             assert camera.evaluate("e => getComputedStyle(e).overflow") == "hidden"
             assert camera.get_attribute("y") == "0"
             camera.press("0")
+            assert toolbar.get_attribute("data-zoomed") is None
             assert label.bounding_box() == before
             assert not errors, errors
             print(
@@ -390,11 +517,11 @@ def main():
                 assert camera.get_attribute("height") == "180"
                 help = svg.locator(".linnet-navigation-help")
                 help.hover()
-                hint = svg.locator(".linnet-navigation-hint")
+                hint = page.locator(".linnet-navigation-hint")
                 assert hint.is_visible()
                 assert hint.evaluate("""element => {
                     const bounds = element.getBoundingClientRect();
-                    return element.contains(document.elementFromPoint(
+                    return element.contains(element.getRootNode().elementFromPoint(
                         bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
                 }""")
                 help.focus()

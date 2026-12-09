@@ -48,43 +48,22 @@ def _(mo):
 def _():
     from symbolica import S
     from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import (
-        Loops,
-        Model,
-        Naming,
-        NumeratorOptions,
-        TopologyRules,
-        Veto,
-    )
+    from symbolica.community.hepkit import Model, TopologyRules
 
     model = Model.phi3()
-    return (
-        Bridges,
-        Loops,
-        Model,
-        Naming,
-        NumeratorOptions,
-        S,
-        TopologyRules,
-        Veto,
-        model,
-    )
+    return Bridges, Model, S, TopologyRules, model
 
 
 @app.cell
-def _(Bridges, Loops, Naming, NumeratorOptions, TopologyRules, Veto, mo, model, table):
+def _(Bridges, TopologyRules, mo, model, table):
     _request = model.process(["phi"], [9000001, "phi"]).amplitude(
-        loops=Loops.total((0, 1)),
-        topology=TopologyRules(
+        loops=(0, 1),
+        topology=TopologyRules.amputated(
             max_vertices=3,
-            self_loops=True,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=Veto.all(),
-            tadpoles=Veto.all(),
-            snails=Veto.massless(),
         ),
     )
-    _generated = _request.generate().build(NumeratorOptions(naming=Naming.named("D")))
+    _generated = _request.build(naming="D")
 
     diagram = next(
         item

@@ -73,10 +73,9 @@ from symbolica.community import hepkit as hep
 diagram = (
     hep.Model.phi3().process(["phi"], ["phi", "phi"])
     .amplitude(
-        loops=hep.Loops.total(1),
+        loops=1,
         topology=hep.TopologyRules(max_vertices=3, bridges=hep.Bridges.at_most(0)),
     )
-    .generate()
     .build()
     .diagrams[0]
 )

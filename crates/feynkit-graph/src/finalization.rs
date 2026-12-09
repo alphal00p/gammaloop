@@ -94,15 +94,20 @@ impl FinalFrame {
             })
     }
 
+    /// Whether a tensor is a number without index history, which
+    /// [`Self::translate_tensor`] returns unchanged.
+    fn is_untransported(tensor: &SymbolicTensor<PartialStructure>) -> Result<bool, DiagramError> {
+        Ok(tensor.is_scalar()
+            && matches!(tensor.expression().as_view(), AtomView::Num(_))
+            && tensor.explicit_indices()?.next().is_none())
+    }
+
     fn translate_tensor(
         &self,
         owners: &IndexOwners,
         tensor: &SymbolicTensor<PartialStructure>,
     ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
-        if tensor.is_scalar()
-            && matches!(tensor.expression().as_view(), AtomView::Num(_))
-            && tensor.explicit_indices()?.next().is_none()
-        {
+        if Self::is_untransported(tensor)? {
             return Ok(tensor.clone());
         }
         if !tensor.structure().open_positions().is_empty() {
@@ -427,6 +432,7 @@ impl FeynmanDiagramBuilder {
         // have nothing to remap.
         let translate_atom = |atom: &mut Atom| -> Result<(), DiagramError> {
             if let Some(frame) = &frame
+                && !matches!(atom.as_view(), AtomView::Num(_))
                 && owners.contains(atom)
             {
                 *atom = relabel(frame, atom)?;
@@ -437,7 +443,9 @@ impl FeynmanDiagramBuilder {
         // literal zero. The interface owner transports that hidden history too.
         let translate =
             |tensor: &mut SymbolicTensor<PartialStructure>| -> Result<(), DiagramError> {
-                if let Some(frame) = &frame {
+                if let Some(frame) = &frame
+                    && !FinalFrame::is_untransported(tensor)?
+                {
                     *tensor = frame.translate_tensor(&owners, tensor)?;
                 }
                 Ok(())
@@ -514,7 +522,7 @@ impl FeynmanDiagramBuilder {
             model: self.model,
             id: OnceCell::new(),
             name: self.name,
-            graph,
+            graph: Arc::new(graph),
             symmetry_factor: self.symmetry_factor,
             overall_factor: self.overall_factor,
             numerator,

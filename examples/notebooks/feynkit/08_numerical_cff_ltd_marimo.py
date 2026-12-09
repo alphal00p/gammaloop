@@ -80,17 +80,13 @@ def _(hep):
     diagram = (
         model.process(["phi"], ["phi", "phi"])
         .amplitude(
-            loops=hep.Loops.total(1),
-            topology=hep.TopologyRules(
+            loops=1,
+            topology=hep.TopologyRules.amputated(
                 max_vertices=3,
                 bridges=hep.Bridges.at_most(0),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
             ),
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(naming="D")
         .diagrams[0]
     )
     cff = diagram.integrate_energy(method="cff")

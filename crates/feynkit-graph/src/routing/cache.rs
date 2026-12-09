@@ -1,11 +1,58 @@
 //! Share canonical routing on an exact ordered amplitude skeleton.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, RwLock};
 
 use linnet::half_edge::involution::HedgePair;
 
 use crate::{DiagramError, EdgeId, ExternalState, FeynmanDiagram, LoopMomentumBasis};
+
+thread_local! {
+    // Every routed diagram rebuilds its key: reuse one buffer per thread so a
+    // cache hit allocates nothing.
+    static KEY: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Hashes the packed key words with FxHash's multiply-rotate step.
+///
+/// Keys are request-owned diagram skeletons rather than adversarial input, so
+/// SipHash's collision resistance buys nothing here; equality still decides
+/// every lookup.
+#[derive(Debug, Default, Clone, Copy)]
+struct WordHasher(u64);
+
+impl WordHasher {
+    const SEED: u64 = 0x517c_c1b7_2722_0a95;
+
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
+    }
+}
+
+impl Hasher for WordHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        // `[usize]` hashes its contents as one native-endian byte slice.
+        let (words, remainder) = bytes.as_chunks::<8>();
+        for word in words {
+            self.add(u64::from_ne_bytes(*word));
+        }
+        for byte in remainder {
+            self.add(u64::from(*byte));
+        }
+    }
+
+    fn write_usize(&mut self, word: usize) {
+        self.add(word as u64);
+    }
+}
+
+type Plans = HashMap<Box<[usize]>, Arc<LoopMomentumBasis>, BuildHasherDefault<WordHasher>>;
 
 /// Request-owned canonical routing shared across particle decorations.
 ///
@@ -14,30 +61,33 @@ use crate::{DiagramError, EdgeId, ExternalState, FeynmanDiagram, LoopMomentumBas
 /// No isomorphism search or change of momentum coordinates is performed here.
 #[derive(Debug, Default)]
 pub struct CanonicalRoutingCache {
-    plans: RwLock<HashMap<Box<[usize]>, Arc<LoopMomentumBasis>>>,
+    plans: RwLock<Plans>,
 }
 
 impl CanonicalRoutingCache {
+    /// Write the key into `key`, returning whether the diagram has one.
+    ///
     /// One packed word sequence avoids hashing each enum field separately.
     /// The node/edge counts, edge tags and fixed-width records make its encoding
     /// unambiguous; the final length-prefixed sequence retains canonical DFS order.
     /// Paired externals, dummy attachments, cuts and vacuum routing stay on the
     /// general forest path. Only connected results are inserted into the cache.
-    fn key(diagram: &FeynmanDiagram, ordered: &[EdgeId]) -> Option<Vec<usize>> {
+    fn key(diagram: &FeynmanDiagram, ordered: &[EdgeId], key: &mut Vec<usize>) -> bool {
         let graph = &diagram.graph;
         if !diagram.cuts.is_empty()
             || graph.node_bound() < 2
             || graph.n_live() != graph.node_bound()
         {
-            return None;
+            return false;
         }
         let dangling = 2 * graph.n_edges() - graph.n_hedges();
-        let mut key = Vec::with_capacity(3 + 5 * graph.n_edges() + 2 * dangling + ordered.len());
+        key.clear();
+        key.reserve(3 + 5 * graph.n_edges() + 2 * dangling + ordered.len());
         key.extend([graph.node_bound(), graph.n_edges()]);
         let mut external_count = 0;
         for (pair, _, data) in graph.iter_edges() {
             if data.data.is_dummy {
-                return None;
+                return false;
             }
             match (pair, &data.data.external) {
                 (HedgePair::Paired { source, sink }, None) => {
@@ -63,12 +113,12 @@ impl CanonicalRoutingCache {
                         usize::from(external.state == ExternalState::Outgoing),
                     ]);
                 }
-                _ => return None,
+                _ => return false,
             }
         }
         key.push(ordered.len());
         key.extend(ordered.iter().map(|edge| edge.0));
-        (external_count > 0).then_some(key)
+        external_count > 0
     }
 
     pub(crate) fn route(
@@ -76,17 +126,22 @@ impl CanonicalRoutingCache {
         diagram: FeynmanDiagram,
         ordered: &[EdgeId],
     ) -> Result<FeynmanDiagram, DiagramError> {
-        let Some(key) = Self::key(&diagram, ordered) else {
-            return diagram.with_canonical_loop_momentum_basis_finalized(ordered);
+        // A miss copies the key out of the scratch buffer before routing.
+        let lookup = KEY.with_borrow_mut(|key| {
+            Self::key(&diagram, ordered, key).then(|| {
+                self.plans
+                    .read()
+                    .expect("routing cache poisoned")
+                    .get(key.as_slice())
+                    .map(Arc::clone)
+                    .ok_or_else(|| Box::<[usize]>::from(key.as_slice()))
+            })
+        });
+        let key = match lookup {
+            None => return diagram.with_canonical_loop_momentum_basis_finalized(ordered),
+            Some(Ok(basis)) => return Ok(diagram.with_routing(basis)),
+            Some(Err(key)) => key,
         };
-        if let Some(basis) = self
-            .plans
-            .read()
-            .expect("routing cache poisoned")
-            .get(key.as_slice())
-        {
-            return Ok(diagram.with_routing(Arc::clone(basis)));
-        }
         let diagram = diagram.with_canonical_loop_momentum_basis_finalized(ordered)?;
         // A complete spanning tree certifies the connected amplitude domain.
         // Disconnected amplitudes retain their component-specific forest path.
@@ -94,7 +149,7 @@ impl CanonicalRoutingCache {
             self.plans
                 .write()
                 .expect("routing cache poisoned")
-                .entry(key.into_boxed_slice())
+                .entry(key)
                 .or_insert_with(|| Arc::clone(&diagram.loop_momentum_basis));
         }
         Ok(diagram)
@@ -108,9 +163,36 @@ mod tests {
     use linnet::half_edge::involution::Flow;
     use linnet::half_edge::remap::HedgeRemap;
     use linnet::permutation::Permutation;
+    use std::hash::BuildHasher;
 
     use super::*;
     use crate::{DiagramEdge, DiagramVertex, ExternalLeg, FeynmanDiagramBuilder, ONE, VertexSlot};
+
+    fn key(diagram: &FeynmanDiagram, ordered: &[EdgeId]) -> Option<Vec<usize>> {
+        let mut key = Vec::new();
+        CanonicalRoutingCache::key(diagram, ordered, &mut key).then_some(key)
+    }
+
+    #[test]
+    fn a_reused_key_buffer_holds_only_the_new_key() {
+        let diagram = amplitude(0, 0, false, None);
+        let ordered = diagram.canonical_internal_edge_order().unwrap();
+        let mut reused = vec![usize::MAX; 256];
+        assert!(CanonicalRoutingCache::key(&diagram, &ordered, &mut reused));
+        assert_eq!(Some(reused), key(&diagram, &ordered));
+    }
+
+    #[test]
+    fn word_hasher_reads_every_byte_of_a_key() {
+        let hash = |key: &[usize]| BuildHasherDefault::<WordHasher>::default().hash_one(key);
+        assert_ne!(hash(&[1, 2, 3]), hash(&[1, 2, 4]));
+        assert_ne!(hash(&[1, 2]), hash(&[1, 2, 0]));
+        let mut partial = WordHasher::default();
+        partial.write(&[1, 2, 3]);
+        let mut other = WordHasher::default();
+        other.write(&[1, 2, 4]);
+        assert_ne!(partial.finish(), other.finish());
+    }
 
     fn amplitude(
         reversals: usize,
@@ -211,8 +293,7 @@ mod tests {
             .unwrap();
         let mut map = (0..reversed.graph.n_hedges()).collect::<Vec<_>>();
         map.swap(source.0, sink.0);
-        reversed
-            .graph
+        Arc::make_mut(&mut reversed.graph)
             .permute_hedges(&HedgeRemap::from_permutation(&Permutation::from_map(map)))
             .unwrap();
         let expected = reversed
@@ -235,7 +316,7 @@ mod tests {
 
         let cut = crate::tests::cut_scalar_bubble();
         let ordered = cut.canonical_internal_edge_order().unwrap();
-        assert!(CanonicalRoutingCache::key(&cut, &ordered).is_none());
+        assert!(key(&cut, &ordered).is_none());
         let expected = cut
             .clone()
             .with_canonical_loop_momentum_basis_finalized(&ordered)
@@ -249,7 +330,7 @@ mod tests {
         let cache = CanonicalRoutingCache::default();
         let mut diagram = amplitude(0, 0, false, None);
         let ordered = diagram.canonical_internal_edge_order().unwrap();
-        let original_key = CanonicalRoutingCache::key(&diagram, &ordered).unwrap();
+        let original_key = key(&diagram, &ordered).unwrap();
         cache.route(diagram.clone(), &ordered).unwrap();
         let paired = diagram
             .graph
@@ -264,14 +345,10 @@ mod tests {
             .collect::<Vec<_>>();
         let mut map = (0..diagram.graph.n_hedges()).collect::<Vec<_>>();
         map.swap(paired[0].1.0, paired[1].1.0);
-        diagram
-            .graph
+        Arc::make_mut(&mut diagram.graph)
             .permute_hedges(&HedgeRemap::from_permutation(&Permutation::from_map(map)))
             .unwrap();
-        assert_ne!(
-            CanonicalRoutingCache::key(&diagram, &ordered).unwrap(),
-            original_key
-        );
+        assert_ne!(key(&diagram, &ordered).unwrap(), original_key);
         let expected = diagram
             .clone()
             .with_canonical_loop_momentum_basis_finalized(&ordered)
@@ -289,7 +366,7 @@ mod tests {
         let ordered = first.canonical_internal_edge_order().unwrap();
         let first = cache.route(first, &ordered).unwrap();
         let mut decorated = amplitude(0, 0, false, None);
-        decorated.graph[linnet::half_edge::NodeIndex(0)].numerator =
+        Arc::make_mut(&mut decorated.graph)[linnet::half_edge::NodeIndex(0)].numerator =
             idenso::tensor::SymbolicTensor::infer(symbolica::atom::Atom::num(37))
                 .unwrap()
                 .into();

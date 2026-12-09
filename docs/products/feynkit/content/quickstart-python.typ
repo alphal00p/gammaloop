@@ -23,7 +23,7 @@ import symbolica.community.hepkit as fk
 
 model = fk.Model("crates/feynkit-model/tests/fixtures/scalars_2p_3p.json")
 request = model.process(["scalar_0"], ["scalar_0", "scalar_0"]).amplitude(
-    loops=fk.Loops.total(0),
+    loops=0,
     topology=fk.TopologyRules(max_vertices=3),
 )
 counts = request.count()
@@ -62,31 +62,40 @@ Restrictions belong to the request: pass `restrict=fk.Restrict().only_vertices([
 or `.exclude_particles([...])` to `process.amplitude(...)` or `process.cross_section(...)`.
 Allow clauses intersect and exclusions unite; `.only_vertices([])` permits no interactions.
 
-Every physics request requires a finite loop interval: `fk.Loops.total(0)` for a tree
-amplitude, or `fk.Loops.forward(1)` for a forward graph with a two-particle tree cut.
+Every physics request requires a finite loop interval: an integer or `(min, max)` pair
+takes the request's own domain (`loops=0` or `fk.Loops.total(0)` for a tree amplitude,
+and `loops=1` or `fk.Loops.forward(1)` for a forward graph with a two-particle tree cut).
+Coupling orders accept plain mappings such as `orders={"QCD": 2}` alongside `fk.Orders(...)`,
+and `fk.TopologyRules.amputated(...)` provides the common preset vetoing self-energies,
+tadpoles, and snails.
 `request.explain()` describes planning constraints; `request.count()` returns exact discovery
 totals without constructing numerators. `request.generate()` returns a compact `DiagramSet`,
-whose indexing and iteration expose prepared assignments. `compact.route(options)`
+whose indexing and iteration expose prepared assignments. `compact.route(...)`
 finalizes signed geometry and resolves named or ID-keyed loop-momentum bases.
 The returned `RoutedSet` supports selection by ID, canonical name, pinned name
 and cut before `numerators()` constructs local rules or external projectors.
-Numerator options passed to `route()` are retained for that later operation.
+Numerator options passed to `route()` (either via `fk.NumeratorOptions(...)` or inline
+keywords such as `naming="D"`) are retained for that later operation.
 With zero-color filtering enabled, a valid name, pin or forced cut can match at
 the routed stage and then disappear during `numerators()`, leaving an empty built
 set. Unknown keys and stale pins still raise selection errors. Vetoes also resolve
 against routed sources before filtering. Numerators are constructed only for the
 selected subset, and `zero_numerator_count` counts zeros removed from that subset.
-Selection preserves canonical output order and interrupted-discovery name semantics. `compact.build(fk.NumeratorOptions(...))`
-constructs a `BuiltDiagramSet`; use its `select`, `group`, and `into_amplitude` methods for
-those later operations. Threading, cancellation, and progress belong to `fk.Run(...)` passed
-to the operation. None of these calls changes the process or request.
+Selection preserves canonical output order and interrupted-discovery name semantics.
+`request.build(...)` composes discovery and numerator construction in one call (and
+`compact.build(...)` builds from an existing `DiagramSet`), returning a `BuiltDiagramSet`;
+use its `select`, `group`, and `into_amplitude` methods for those later operations.
+Threading, cancellation, and progress belong to `fk.Run(...)` passed to the operation
+(defaulting to `progress="auto"`, which shows Marimo progress bars in notebooks and stays
+silent elsewhere). None of these calls changes the process or request.
 
 Shared defaults apply no particle, coupling-order, bridge, or cyclic-subgraph restriction.
 Self-loops are allowed and zero-flow edges are rejected. Names are not computed by default:
-pass `fk.NumeratorOptions(naming=fk.Naming.named("D"))` to `build` when names are needed.
+pass `naming="D"` (or `fk.NumeratorOptions(naming=fk.Naming.named("D"))`) to `route` or `build` when names are needed.
 The example above leaves `diagram.name` as `None`, including after serialization.
 
-In notebooks, displaying a `Process` draws the external states around a central blob.
+In notebooks, displaying a `Process` renders a compact card pairing the reaction schematic
+around a central blob with its MathML reaction, model, PDG signature, and channel summary.
 `process.render()` returns a displayable `DiagramView` and accepts typed settings,
 for example `process.render(config=fk.RenderSettings(node_radius=5))`.
 Use `help(fk.RenderSettings)` to discover the options.

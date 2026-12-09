@@ -62,25 +62,13 @@ def _():
     from pathlib import Path
 
     from symbolica.community.hepkit import (
-        Loops,
-        Naming,
-        NumeratorOptions,
         Restrict,
         TopologyRules,
         UfoLoader,
     )
 
     UFO_MODEL = Path(__file__).resolve().parents[3] / "assets/models/ufo/scalars"
-    return (
-        Loops,
-        Naming,
-        NumeratorOptions,
-        Restrict,
-        TopologyRules,
-        UFO_MODEL,
-        UfoLoader,
-        os,
-    )
+    return Restrict, TopologyRules, UFO_MODEL, UfoLoader, os
 
 
 @app.cell(hide_code=True)
@@ -213,13 +201,13 @@ def _(mo):
 
 
 @app.cell
-def _(Loops, Naming, NumeratorOptions, Restrict, TopologyRules, model):
+def _(Restrict, TopologyRules, model):
     _request = model.process(["scalar_0"], ["scalar_0", "scalar_0"]).amplitude(
-        loops=Loops.total(0),
+        loops=0,
         restrict=Restrict().only_vertices(["V_3_SCALAR_000"]),
         topology=TopologyRules(max_vertices=3),
     )
-    generated = _request.generate().build(NumeratorOptions(naming=Naming.named("D")))
+    generated = _request.build(naming="D")
     {
         "diagrams": len(generated.diagrams),
         "topologies_considered": generated.report.topology_count,

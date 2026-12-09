@@ -11,15 +11,18 @@ full symbolic operator and uses Spenso's tensor printer. Convert a built collect
 later grouping and squaring.
 
 Built collections use a thumbnail strip and one shared graph viewer. Construct them with
-`process.amplitude(loops=hepkit.Loops.total(...)).generate().build()` or
-`process.cross_section(loops=hepkit.Loops.forward(...)).generate().build()`.
+`process.amplitude(loops=...).build()` or `process.cross_section(loops=...).build()`
+(or stage-by-stage through `count()`, `generate()`, `route()`, and `numerators()`).
 In the latter case these are the actual cut forward-scattering diagrams. Selecting a thumbnail changes the inspected graph;
 it does not alter the diagrams or their momentum routing. Expanded collection
 graphs keep a fixed viewport height, with hover previews overlaid and click-to-pin
 details. Displays preview at most six diagrams; `.diagrams` exposes the full
-collection. Compact `DiagramSet` results expose prepared assignments and skeletons before
+collection. Every staged object — `Process`, `Request`, `Counts`, `LoopCounts`,
+`DiagramSet`, `PreparedDiagram`, `Skeleton`, `RoutedSet`, `SignedRoutedDiagram`,
+`BuiltDiagramSet`, `GenerationReport`, and `Amplitude` — renders a compact notebook
+display automatically. Compact `DiagramSet` results expose prepared assignments and skeletons before
 numerator construction; call `build()` explicitly for the physics diagram display. Names
-remain absent unless the build requests `NumeratorOptions(naming=Naming.named(...))`.
+remain absent unless the build requests `naming="D"` (or `NumeratorOptions(naming=Naming.named(...))`).
 Single-diagram SVG and Typst exports remain available independently.
 
 For complete executable examples, open the #link("guides/showcases/")[FeynKit showcase gallery].

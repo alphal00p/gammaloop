@@ -66,19 +66,14 @@ def _(Symbols):
     import math
     import time
 
+    from symbolica import E, S
     from symbolica.community.graph import Bridges
     from symbolica.community.hepkit import (
-        Loops,
         Model,
-        Naming,
-        NumeratorOptions,
-        Orders,
-        Range,
         Restrict,
         TensorReducer,
         TopologyRules,
     )
-    from symbolica import E, S
     from symbolica.community.tensor import Representation, TensorName
 
     D = S("D")
@@ -90,12 +85,7 @@ def _(Symbols):
         Bridges,
         D,
         E,
-        Loops,
         Model,
-        Naming,
-        NumeratorOptions,
-        Orders,
-        Range,
         Restrict,
         S,
         TensorReducer,
@@ -337,12 +327,7 @@ def _(mo):
 def _(
     Bridges,
     E,
-    Loops,
     Model,
-    Naming,
-    NumeratorOptions,
-    Orders,
-    Range,
     Restrict,
     TensorReducer,
     TopologyRules,
@@ -352,7 +337,7 @@ def _(
     _vacuum_model = Model.yang_mills()
 
     _request = _vacuum_model.process([], []).amplitude(
-        loops=Loops.total(2),
+        loops=2,
         restrict=Restrict().exclude_particles(
             [
                 _particle
@@ -360,16 +345,14 @@ def _(
                 if abs(_particle.pdg_code) != 21
             ]
         ),
-        orders=Orders().exact("QCD", 2),
+        orders={"QCD": 2},
         topology=TopologyRules(
             max_vertices=2,
             bridges=Bridges.one_pi_in_loops(),
-            factorized_loops=Range.exact(1),
+            factorized_loops=1,
         ),
     )
-    _vacuum_result = _request.generate().build(
-        NumeratorOptions(naming=Naming.named("D"))
-    )
+    _vacuum_result = _request.build(naming="D")
     if len(_vacuum_result) != 1:
         raise RuntimeError("expected one pure-gluon theta vacuum graph")
 

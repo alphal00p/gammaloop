@@ -4,6 +4,7 @@ use feynkit_kinematics::symbols as kinematics_symbols;
 use idenso::tensor::SymbolicTensor;
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use linnet::half_edge::involution::{Flow, HedgePair};
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
@@ -264,7 +265,7 @@ impl FeynmanDiagram {
             failure.map_or(Ok(result), |message| Err(error(message)))
         };
         diagram.validation.take();
-        diagram.graph = diagram.graph.map_result(
+        diagram.graph = Arc::new(Arc::unwrap_or_clone(diagram.graph).map_result(
             |_, id, mut vertex| {
                 vertex.numerator = NumeratorInterface::translate(&vertex.numerator, |atom| {
                     translate(atom, Some(original_vertices[id.0]))
@@ -281,7 +282,7 @@ impl FeynmanDiagram {
                 Ok(data)
             },
             |_, data| Ok(data),
-        )?;
+        )?);
         diagram.numerator = DiagramNumerator::default();
         diagram.validate()?;
         Ok(diagram)
@@ -436,7 +437,7 @@ mod tests {
         let old_edge = parent.graph[&old_hedge].0;
         let old_loop = parent.loop_momentum_basis.loop_edges[0].0;
         parent.validation.take();
-        parent.graph[NodeIndex(1)].numerator = NumeratorInterface::admit(
+        Arc::make_mut(&mut parent.graph)[NodeIndex(1)].numerator = NumeratorInterface::admit(
             function!(symbols::hedge_index(), old_hedge.0, 1)
                 * function!(symbols::vertex_index(), 1, 2)
                 * function!(symbols::edge_index(), old_edge, 3)
@@ -512,9 +513,7 @@ mod tests {
         assert!(parent.excise(&empty, &[VertexId(2)]).is_err());
         let mut pending = parent.clone();
         let survivor = parent.graph[NodeIndex(0)].clone();
-        pending
-            .graph
-            .identify_nodes(&[NodeIndex(0), NodeIndex(1)], survivor);
+        Arc::make_mut(&mut pending.graph).identify_nodes(&[NodeIndex(0), NodeIndex(1)], survivor);
         assert!(matches!(
             pending.excise(&empty, &[VertexId(1)]),
             Err(DiagramError::UnknownVertex { vertex: 1, .. })
