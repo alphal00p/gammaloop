@@ -1,7 +1,7 @@
 //! Immutable compiled definitions shared by sparse workers and dense accumulators.
 
 use crate::binning;
-use crate::binning::{HistogramBinPosition, HistogramGeometry};
+use crate::binning::{ContinuousBinning, HistogramBinPosition, HistogramGeometry};
 use crate::clustering_registry::CompiledClusteringRegistry;
 use crate::correlations::HistogramCorrelations;
 use crate::processing::HistogramObservable;
@@ -330,6 +330,11 @@ pub struct HistogramDefinition {
 }
 
 impl HistogramDefinition {
+    /// Continuous lookup for a configured definition; discrete layouts never use it.
+    pub(crate) fn continuous_binning(&self) -> ContinuousBinning {
+        ContinuousBinning::new(self.x_min, self.x_max, self.n_bins)
+    }
+
     pub(crate) fn matches_snapshot(&self, snapshot: &HistogramSnapshot) -> bool {
         if self.kind != snapshot.kind
             || self.n_bins != snapshot.bins.len()

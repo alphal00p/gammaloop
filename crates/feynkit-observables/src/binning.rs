@@ -47,15 +47,77 @@ pub(crate) struct HistogramGeometry(HistogramDomain);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum HistogramDomain {
-    Continuous {
-        minimum: f64,
-        maximum: f64,
-        count: usize,
-    },
-    Discrete {
-        minimum: isize,
-        count: usize,
-    },
+    Continuous(ContinuousBinning),
+    Discrete { minimum: isize, count: usize },
+}
+
+/// Uniform continuous bins `[edge(i), edge(i + 1))` between finite bounds.
+///
+/// Published edges are `(maximum - minimum) * (i / count) + minimum`, with exact endpoints.
+/// Lookup assigns a value to the bin whose published edges enclose it, so classification
+/// agrees with every reported bin boundary even where a direct index computation rounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ContinuousBinning {
+    minimum: f64,
+    maximum: f64,
+    count: usize,
+}
+
+impl ContinuousBinning {
+    /// Bounds are validated by [`HistogramGeometry::new`] or by the owning definition.
+    pub(crate) fn new(minimum: f64, maximum: f64, count: usize) -> Self {
+        Self {
+            minimum,
+            maximum,
+            count,
+        }
+    }
+
+    pub(crate) fn edge(self, index: usize) -> f64 {
+        if index == 0 {
+            self.minimum
+        } else if index == self.count {
+            self.maximum
+        } else {
+            (self.maximum - self.minimum) * (index as f64 / self.count as f64) + self.minimum
+        }
+    }
+
+    /// Return `None` for nonfinite values or an invalid layout.
+    pub(crate) fn position(self, value: f64) -> Option<HistogramBinPosition> {
+        let Self {
+            minimum,
+            maximum,
+            count,
+        } = self;
+        if count == 0
+            || maximum <= minimum
+            || !minimum.is_finite()
+            || !maximum.is_finite()
+            || !(maximum - minimum).is_finite()
+            || !value.is_finite()
+        {
+            return None;
+        }
+        if value < minimum {
+            return Some(HistogramBinPosition::Underflow);
+        }
+        if value >= maximum {
+            return Some(HistogramBinPosition::Overflow);
+        }
+        // The direct estimate can round across a published edge, for example when
+        // `value - minimum` cancels. Move to the bin whose edges enclose the value;
+        // `edge(0) <= value < edge(count)` bounds both searches.
+        let mut index =
+            (((value - minimum) / (maximum - minimum) * count as f64) as usize).min(count - 1);
+        while value < self.edge(index) {
+            index -= 1;
+        }
+        while value >= self.edge(index + 1) {
+            index += 1;
+        }
+        Some(HistogramBinPosition::InRange(index))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,11 +147,9 @@ impl HistogramGeometry {
                         "invalid continuous histogram geometry".into(),
                     ));
                 }
-                Ok(Self(HistogramDomain::Continuous {
-                    minimum,
-                    maximum,
-                    count,
-                }))
+                Ok(Self(HistogramDomain::Continuous(ContinuousBinning::new(
+                    minimum, maximum, count,
+                ))))
             }
             HistogramSnapshotKind::Discrete => {
                 let minimum = discrete_minimum.ok_or_else(|| {
@@ -105,9 +165,7 @@ impl HistogramGeometry {
 
     pub(crate) fn numeric_bounds(self) -> (f64, f64) {
         match self.0 {
-            HistogramDomain::Continuous {
-                minimum, maximum, ..
-            } => (minimum, maximum),
+            HistogramDomain::Continuous(binning) => (binning.minimum, binning.maximum),
             HistogramDomain::Discrete { minimum, count } => (
                 minimum as f64,
                 discrete_max_bin_id(minimum, count).expect("validated discrete geometry") as f64
@@ -118,9 +176,7 @@ impl HistogramGeometry {
 
     pub(crate) fn continuous_bounds(self) -> (Option<f64>, Option<f64>) {
         match self.0 {
-            HistogramDomain::Continuous {
-                minimum, maximum, ..
-            } => (Some(minimum), Some(maximum)),
+            HistogramDomain::Continuous(binning) => (Some(binning.minimum), Some(binning.maximum)),
             HistogramDomain::Discrete { .. } => (None, None),
         }
     }
@@ -136,23 +192,16 @@ impl HistogramGeometry {
     #[inline]
     pub(crate) fn bin(self, position: HistogramBinPosition) -> HistogramBinGeometry {
         let (x_min, x_max, bin_id) = match (self.0, position) {
-            (
-                HistogramDomain::Continuous {
-                    minimum,
-                    maximum,
-                    count,
-                },
-                HistogramBinPosition::InRange(index),
-            ) => (
-                Some(continuous_bin_edge(minimum, maximum, index, count)),
-                Some(continuous_bin_edge(minimum, maximum, index + 1, count)),
+            (HistogramDomain::Continuous(binning), HistogramBinPosition::InRange(index)) => (
+                Some(binning.edge(index)),
+                Some(binning.edge(index + 1)),
                 None,
             ),
-            (HistogramDomain::Continuous { minimum, .. }, HistogramBinPosition::Underflow) => {
-                (None, Some(minimum), None)
+            (HistogramDomain::Continuous(binning), HistogramBinPosition::Underflow) => {
+                (None, Some(binning.minimum), None)
             }
-            (HistogramDomain::Continuous { maximum, .. }, HistogramBinPosition::Overflow) => {
-                (Some(maximum), None, None)
+            (HistogramDomain::Continuous(binning), HistogramBinPosition::Overflow) => {
+                (Some(binning.maximum), None, None)
             }
             (HistogramDomain::Discrete { minimum, .. }, HistogramBinPosition::InRange(index)) => {
                 (None, None, Some(minimum + index as isize))
@@ -625,43 +674,6 @@ impl HistogramBinPosition {
     }
 }
 
-pub(crate) fn continuous_bin_edge(minimum: f64, maximum: f64, index: usize, count: usize) -> f64 {
-    if index == 0 {
-        minimum
-    } else if index == count {
-        maximum
-    } else {
-        (maximum - minimum) * (index as f64 / count as f64) + minimum
-    }
-}
-
-pub(crate) fn histogram_bin_position(
-    value: f64,
-    x_min: f64,
-    x_max: f64,
-    num_bins: usize,
-) -> Option<HistogramBinPosition> {
-    if num_bins == 0
-        || x_max <= x_min
-        || !x_min.is_finite()
-        || !x_max.is_finite()
-        || !(x_max - x_min).is_finite()
-        || !value.is_finite()
-    {
-        return None;
-    }
-
-    if value < x_min {
-        return Some(HistogramBinPosition::Underflow);
-    }
-    if value >= x_max {
-        return Some(HistogramBinPosition::Overflow);
-    }
-
-    let index = ((value - x_min) / (x_max - x_min) * num_bins as f64) as usize;
-    Some(HistogramBinPosition::InRange(index.min(num_bins - 1)))
-}
-
 pub(crate) fn histogram_bin_position_discrete(
     value: isize,
     min_bin_id: isize,
@@ -781,21 +793,76 @@ mod tests {
 
     #[test]
     fn continuous_predecessor_of_upper_edge_stays_in_range() {
+        let binning = ContinuousBinning::new(-1.0, 1.0, 2);
         assert_eq!(
-            histogram_bin_position(f64::from_bits(1.0_f64.to_bits() - 1), -1.0, 1.0, 2),
+            binning.position(1.0_f64.next_down()),
             Some(HistogramBinPosition::InRange(1))
         );
-        assert_eq!(
-            histogram_bin_position(1.0, -1.0, 1.0, 2),
-            Some(HistogramBinPosition::Overflow)
-        );
+        assert_eq!(binning.position(1.0), Some(HistogramBinPosition::Overflow));
     }
 
     #[test]
     fn continuous_edges_preserve_endpoints_without_overflow() {
-        assert_eq!(continuous_bin_edge(-1e308, 0.0, 0, 3), -1e308);
-        assert_eq!(continuous_bin_edge(-1e308, 0.0, 3, 3), 0.0);
-        assert!(continuous_bin_edge(-1e308, 0.0, 2, 3).is_finite());
+        let binning = ContinuousBinning::new(-1e308, 0.0, 3);
+        assert_eq!(binning.edge(0), -1e308);
+        assert_eq!(binning.edge(3), 0.0);
+        assert!(binning.edge(2).is_finite());
+    }
+
+    #[test]
+    fn continuous_lookup_agrees_with_published_interior_edges() {
+        // `value - minimum` rounds to the full half-width, but the value is backward.
+        let symmetric = ContinuousBinning::new(-1.0, 1.0, 2);
+        assert_eq!(
+            symmetric.position(-(2.0_f64.powi(-55))),
+            Some(HistogramBinPosition::InRange(0))
+        );
+        assert_eq!(
+            symmetric.position(0.0),
+            Some(HistogramBinPosition::InRange(1))
+        );
+        assert_eq!(
+            symmetric.position(-0.0),
+            Some(HistogramBinPosition::InRange(1))
+        );
+        // The direct estimate of the published edge `15 / 22` is 14.999999999999998.
+        let unit = ContinuousBinning::new(0.0, 1.0, 22);
+        assert_eq!(unit.edge(15), 15.0 / 22.0);
+        assert_eq!(
+            unit.position(15.0 / 22.0),
+            Some(HistogramBinPosition::InRange(15))
+        );
+
+        for (minimum, maximum, count) in [
+            (-1.0, 1.0, 2),
+            (0.0, 1.0, 22),
+            (-3.0, 7.0, 17),
+            (0.1, 0.7, 1000),
+            (-8e307, 8e307, 9),
+            (-1e308, 0.0, 3),
+            (1e16, 1e16 + 64.0, 8),
+            (-5e-324, 5e-324, 2),
+        ] {
+            let binning = ContinuousBinning::new(minimum, maximum, count);
+            for index in 0..count {
+                let lower = binning.edge(index);
+                let upper = binning.edge(index + 1);
+                if lower == upper {
+                    continue;
+                }
+                assert_eq!(
+                    binning.position(lower),
+                    Some(HistogramBinPosition::InRange(index)),
+                    "edge {index} of [{minimum}, {maximum}) / {count}"
+                );
+                assert_eq!(
+                    binning.position(upper.next_down()),
+                    Some(HistogramBinPosition::InRange(index)),
+                    "predecessor of edge {} of [{minimum}, {maximum}) / {count}",
+                    index + 1
+                );
+            }
+        }
     }
 
     #[test]

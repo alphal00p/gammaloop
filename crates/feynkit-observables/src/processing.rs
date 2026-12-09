@@ -279,13 +279,10 @@ impl HistogramObservable {
                         HistogramBinPosition::InRange(self.histogram.n_bins - 1),
                     ));
                 }
-                binning::histogram_bin_position(
-                    value,
-                    self.histogram.x_min,
-                    self.histogram.x_max,
-                    self.histogram.n_bins,
-                )
-                .map(|position| (value, position))
+                self.histogram
+                    .continuous_binning()
+                    .position(value)
+                    .map(|position| (value, position))
             }
             ObservableCoordinate::Discrete(bin_id) => Some((
                 *bin_id as f64,
