@@ -72,21 +72,18 @@ impl HistogramAccumulatorState {
                 expected: self.kind,
             });
         }
-        let (min, max, bins) = (self.x_min, self.x_max, self.bins.len());
+        let binning = self.continuous_binning();
         if self.correlations.estimator != HistogramEstimator::Unmodified {
             return Err(ObservableError::IncompatibleState(
                 "misbinning mitigation must be resumed through event-group processing".into(),
             )
             .into());
         }
-        self.fill_sample_bins(entries.iter().map(|&(value, weight)| {
-            let position = if value.is_finite() {
-                binning::histogram_bin_position(value, min, max, bins)
-            } else {
-                None
-            };
-            (position, weight)
-        }))?;
+        self.fill_sample_bins(
+            entries
+                .iter()
+                .map(|&(value, weight)| (binning.position(value), weight)),
+        )?;
         Ok(())
     }
 

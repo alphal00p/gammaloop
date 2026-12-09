@@ -1,7 +1,9 @@
 //! Sparse raw statistical state, snapshot transport, and reconstruction.
 
 use crate::binning;
-use crate::binning::{HistogramBinGeometry, HistogramBinPosition, HistogramGeometry};
+use crate::binning::{
+    ContinuousBinning, HistogramBinGeometry, HistogramBinPosition, HistogramGeometry,
+};
 use crate::correlations::{CenteredMoment, HistogramCorrelations};
 use crate::{
     CovarianceMode, DiscreteBinOrdering, ObservableBundleDefinition, ObservableError,
@@ -1017,6 +1019,11 @@ impl HistogramAccumulatorState {
         )
     }
 
+    /// Continuous lookup and edges; discrete accumulators never use it.
+    pub(crate) fn continuous_binning(&self) -> ContinuousBinning {
+        ContinuousBinning::new(self.x_min, self.x_max, self.bins.len())
+    }
+
     pub(crate) fn snapshot_bins(
         &self,
     ) -> impl ExactSizeIterator<Item = HistogramBinSnapshotView<'_>> {
@@ -1090,15 +1097,10 @@ impl HistogramAccumulatorState {
             HistogramBinPosition::Underflow => Some(HistogramMedianPosition::Underflow),
             HistogramBinPosition::Overflow => Some(HistogramMedianPosition::Overflow),
             HistogramBinPosition::InRange(index) => {
-                let min =
-                    binning::continuous_bin_edge(self.x_min, self.x_max, index, self.bins.len());
-                let max = binning::continuous_bin_edge(
-                    self.x_min,
-                    self.x_max,
-                    index + 1,
-                    self.bins.len(),
-                );
-                Some(HistogramMedianPosition::InRange(0.5 * (min + max)))
+                let binning = self.continuous_binning();
+                Some(HistogramMedianPosition::InRange(
+                    0.5 * (binning.edge(index) + binning.edge(index + 1)),
+                ))
             }
         }
     }
