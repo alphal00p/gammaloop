@@ -13,6 +13,7 @@ pub(crate) enum CitationSource {
     Matad = 2,
     Fmft = 4,
     PySecDec = 8,
+    RustRed = 32,
 }
 
 /// Monotonic, process-wide usage; reporting never clears another caller's flags.
@@ -58,6 +59,7 @@ impl CitationUsage {
             CitationSource::Matad,
             CitationSource::Fmft,
             CitationSource::PySecDec,
+            CitationSource::RustRed,
         ] {
             if used & source as u8 != 0 {
                 citations.push(source.citation());
@@ -113,8 +115,17 @@ impl CitationSource {
   eprint = {1707.01710},
   archivePrefix = {arXiv}
 }"#.into(),
-                reasons: vec!["Vakint used the FMFT four-loop massive-tadpole backend.".into()],
+                reasons: vec!["Vakint used the FMFT four-loop massive-tadpole backend or its master-basis evaluations.".into()],
                 description: "".into(),
+                relevance: None,
+            },
+            Self::RustRed => Citation {
+                id: "https://github.com/alphal00p/rustred".into(),
+                url: "https://github.com/alphal00p/rustred".into(),
+                reference: "RustRed: native integration-by-parts reduction.".into(),
+                bibtex: "@software{rustred, title={RustRed}, url={https://github.com/alphal00p/rustred}}".into(),
+                reasons: vec!["Vakint used native RustRed reduction with its shipped, checked artifacts.".into()],
+                description: "Four-loop candidate evaluation is checked pointwise, not a full-family closure certificate.".into(),
                 relevance: None,
             },
             Self::PySecDec => Citation {

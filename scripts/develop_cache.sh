@@ -65,36 +65,40 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 cache_home = Path(sys.argv[2])
-consumer = root / "crates" / "linnet-render-py"
-manifest = consumer / "data.json"
-manifest_bytes = manifest.read_bytes()
-assets = json.loads(manifest_bytes)["assets"]
-
 hasher = hashlib.sha256()
-hasher.update(manifest_bytes)
 entries = []
-for asset in assets:
-    if asset.get("package") is not None:
-        continue
-    name, rel = Path(asset["name"]), Path(asset["path"])
-    if name.is_absolute() or ".." in name.parts or rel.is_absolute() or ".." in rel.parts:
-        raise SystemExit(f"invalid render asset path in {manifest}: {asset!r}")
-    source = consumer / rel
-    if not source.is_file():
-        raise SystemExit(0)
-    data = source.read_bytes()
-    hasher.update(str(name).encode("utf-8"))
-    hasher.update(b"\0")
-    hasher.update(data)
-    hasher.update(b"\0")
-    entries.append((name, data))
-
-license_file = consumer / "fonts" / "STIX-Two-OFL.txt"
 license_data = None
-if license_file.is_file():
-    license_data = license_file.read_bytes()
-    hasher.update(b"STIX-Two-OFL.txt\0")
-    hasher.update(license_data)
+for consumer_name in ("linnet-render-py", "vakint"):
+    consumer = root / "crates" / consumer_name
+    manifest = consumer / "data.json"
+    if not manifest.is_file():
+        continue
+    manifest_bytes = manifest.read_bytes()
+    assets = json.loads(manifest_bytes)["assets"]
+    hasher.update(consumer_name.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(manifest_bytes)
+    for asset in assets:
+        if asset.get("package") is not None:
+            continue
+        name, rel = Path(asset["name"]), Path(asset["path"])
+        if name.is_absolute() or ".." in name.parts or rel.is_absolute() or ".." in rel.parts:
+            raise SystemExit(f"invalid render asset path in {manifest}: {asset!r}")
+        source = consumer / rel
+        if not source.is_file():
+            raise SystemExit(0)
+        data = source.read_bytes()
+        hasher.update(str(name).encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(data)
+        hasher.update(b"\0")
+        entries.append((name, data))
+    if consumer_name == "linnet-render-py":
+        license_file = consumer / "fonts" / "STIX-Two-OFL.txt"
+        if license_file.is_file():
+            license_data = license_file.read_bytes()
+            hasher.update(b"STIX-Two-OFL.txt\0")
+            hasher.update(license_data)
 
 parent = cache_home / "gammaloop-render-data"
 dest = parent / hasher.hexdigest()[:32]
