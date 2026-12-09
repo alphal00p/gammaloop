@@ -356,7 +356,11 @@ anchor = "pub struct Model {"
 # model ownership and fingerprints are unchanged.
 # Reviewed 2026-12-01: rebased onto main (#266 Model::scalar_symbol) with staged model
 # ownership, serialization, and fingerprints unchanged.
-digest = "6292e284e656715e8b8f9614ae02f6bb155fcf10"
+# Reviewed 2026-12-09: Parameter::is_zero is the single structural-zero test, and
+# with_zero_parameters/with_massless_particles rebuild a new validated model with exact
+# internal zeros. Evaluation requests pass exact zeros as known values. The architecture
+# records both; model ownership, serialization and fingerprints are unchanged.
+digest = "129edbda89547f65e129555ba0b7e1dacd9d5747"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

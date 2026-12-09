@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use feynkit_generator::ParticleSelector;
 use feynkit_graph::symbols;
 use feynkit_model::{
     ComplexValue, Coupling, CouplingId, EvaluatedValues, EvaluationRequest, LorentzStructure,
@@ -3049,6 +3050,38 @@ impl PyModel {
     #[getter]
     fn restriction(&self) -> Option<String> {
         self.inner.restriction().map(str::to_owned)
+    }
+
+    /// Return a copy in which the given particles are massless.
+    ///
+    /// Each particle's mass parameter becomes exactly zero, so its antiparticle
+    /// and every particle sharing that parameter, such as a Goldstone boson
+    /// sharing its gauge boson's mass, become massless too. Widths and Yukawa
+    /// couplings keep their values. Values that depend on a zeroed mass are
+    /// cleared; ``recompute_with`` evaluates them again.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import hepkit as hep
+    /// >>> model = hep.Model.standard_model()
+    /// >>> massless = model.with_massless(["t", 5])
+    /// >>> assert massless.particle("t~").is_massless
+    /// >>> assert not model.particle("t").is_massless
+    ///
+    /// Parameters
+    /// ----------
+    /// particles : sequence[Particle | ParticleSelector | str | int]
+    ///     Particles, names or PDG codes whose masses are set to zero.
+    fn with_massless(&self, particles: Vec<SelectorInput>) -> PyResult<Self> {
+        let particles = particles
+            .into_iter()
+            .map(|particle| ParticleSelector::from(particle).resolve(&self.inner))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error::generation(error.into()))?;
+        self.inner
+            .with_massless_particles(particles)
+            .map(Self::from)
+            .map_err(error::model)
     }
 
     /// Return all particle species in deterministic model order.

@@ -340,6 +340,12 @@ impl ModelGammaLoopExt for Model {
                     parameter_values.push(Complex::new(F(value.re), F(value.im)));
                 }
                 ParameterNature::Internal if parameter.name == "ZERO" => {}
+                // Exact zeros are known values, not dependents to recompute.
+                ParameterNature::Internal if parameter.is_zero() => {
+                    function_map
+                        .add_aliases([(key, Atom::Zero)])
+                        .map_err(|error| eyre!("{error}"))?;
+                }
                 ParameterNature::Internal => {
                     if let Some(body) = &parameter.expression {
                         expressions.push(key.clone());

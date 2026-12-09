@@ -8349,6 +8349,29 @@ class Model:
         outgoing : sequence[Particle | ParticleSelector | str | int]
             Outgoing states, validated against this model.
         """
+    def with_massless(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> Model:
+        r"""
+        Return a copy in which the given particles are massless.
+
+        Each particle's mass parameter becomes exactly zero, so its antiparticle
+        and every particle sharing that parameter, such as a Goldstone boson
+        sharing its gauge boson's mass, become massless too. Widths and Yukawa
+        couplings keep their values. Values that depend on a zeroed mass are
+        cleared; ``recompute_with`` evaluates them again.
+
+        Examples
+        --------
+        >>> from symbolica.community import hepkit as hep
+        >>> model = hep.Model.standard_model()
+        >>> massless = model.with_massless(["t", 5])
+        >>> assert massless.particle("t~").is_massless
+        >>> assert not model.particle("t").is_massless
+
+        Parameters
+        ----------
+        particles : sequence[Particle | ParticleSelector | str | int]
+            Particles, names or PDG codes whose masses are set to zero.
+        """
     def particle(self, name: builtins.str) -> Particle:
         r"""
         Look up a particle by name.
