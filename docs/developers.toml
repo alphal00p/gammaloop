@@ -17,6 +17,9 @@ id = "gammaloop-architecture"
 # Reviewed 2026-12-08: PR #412's changed observable, metadata, evaluation and state
 # scopes implement the centered-statistics, typed-boundary, lease and v5 resume
 # contracts in architecture-current.typ. Unrelated physics scopes are unchanged.
+# Reviewed 2026-12-09: review-round-3 scopes (CosTheta beam and closed upper edges replacing
+# AFB, published-edge lookup, stricter moment validation, the compile lease, protocol 5,
+# metadata schema 5, workspace 8 and layout 3) are recorded in architecture-current.typ.
 title = "GammaLoop architecture"
 summary = "Application shell, domain core, state lifecycle, integration and event pipelines, persistence, concurrency, and tests."
 source = "docs/architecture/architecture-current.typ"
@@ -101,13 +104,15 @@ anchor = "fn load_selected_at_revision("
 # documents rejecting states through version 26.
 # Reviewed 2026-12-06: shared read leases and save publication cover payloads plus caller settings; expected-revision loads reject changed snapshots.
 # Reviewed 2026-12-07: rebased publication leases retain main's version-26 tensor archives and transactional model-parameter display loading.
-digest = "389ce4ab0dac68af9e4e83c25bd0093ae8c3e5e9"
+# Reviewed 2026-12-09: artifact compilation takes the exclusive lease before checking for a published manifest; State::load, version-27 persistence and load order are unchanged.
+digest = "c4e956397337586e56d5d35da8b677c11b3a0107"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
 symbol = "gammaloop_api::state_metadata::StateMetadataReader"
 anchor = "pub struct StateMetadataReader {"
-digest = "1e7deca383037a0ef471c240191cd8cf443b3b98"
+# Reviewed 2026-12-09: StateWriteGuard::begin_if_published holds the lease through compilation and invalidates only a published state; reader leases and verification are unchanged.
+digest = "a9da1edf9d806a1ccb0b2ac6f70757388a0bfdfa"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/describe.rs"
@@ -155,7 +160,8 @@ anchor = "fn default_workspace_path(&self"
 # recovery shuts down the renderer; non-streamed runs preserve unwinding.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
 # Reviewed 2026-12-07: observable presence checks no longer construct snapshots; read-only workspace placement and restoration formats are unchanged.
-digest = "adc4807e31380b267b72a9ac4c0e0b7199721fe1"
+# Reviewed 2026-12-09: --show-summary-only loads the observable checkpoints of the one integration state it read; workspace placement is unchanged.
+digest = "87effa45809c2ca4a16539730499fa846e47388a"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrands/evaluation.rs"
@@ -177,7 +183,8 @@ anchor = "pub struct EvaluationResult {"
 # Reviewed 2026-10-29: architecture-current.typ documents reusable sample
 # contributions, separate outer weights, and explicit observable accumulation.
 # Reviewed 2026-12-07: direct diagnostic merges and borrowed median/count summaries preserve serialized fields and rendered values.
-digest = "11c19872b5200f3b628e0394b6a946a6688381db"
+# Reviewed 2026-12-09: only a documentation literal gains include_upper_edge; the evaluation result boundary is unchanged.
+digest = "ac8f0a51c8459fb80f4dd1748ea95234a2c370c9"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrands/process/mod.rs"
@@ -217,7 +224,8 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-05: Input guards and standalone-runtime delegation are documented; the sample boundary is preserved.
 # Reviewed 2026-12-06: metadata shares catalogue inputs, labels and dimension rules; backend-path inspection never activates evaluators.
 # Reviewed 2026-12-08: read-only warm-up validation preserves compatible observable runtime statistics.
-digest = "473241af68647919786754b42fa0f7f6060218d6"
+# Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
+digest = "46b3bd3cd1c076b8c87bd7c0b21a6ff19298fbb3"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -256,13 +264,15 @@ digest = "d765702a5471c117a6b27c09490d78b66c0655e5"
 path = "crates/feynkit-observables/src/binning.rs"
 symbol = "feynkit_observables::binning::HistogramGeometry"
 anchor = "pub(crate) struct HistogramGeometry(HistogramDomain);"
-digest = "f7d96e788f9d3f5a11af77112a782d5a5b24eab7"
+# Reviewed 2026-12-09: continuous lookup agrees with the published edges, and the optional closed upper edge assigns x_max to the last bin; both are documented.
+digest = "cacee69d033f2ee3ef0e5307ed7ee6ec74d50f81"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/definition.rs"
 symbol = "feynkit_observables::ObservableBundleDefinition"
 anchor = "pub struct ObservableBundleDefinition {"
-digest = "491dc8a09cb73fd4bdf6f37a4307639c1c666a43"
+# Reviewed 2026-12-09: protocol 5 adds include_upper_edge to histogram identity and removes the AFB forward-backward definition.
+digest = "fa271028e0afe5b09d64a7d0439e0c406db90493"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/classification.rs"
@@ -276,13 +286,15 @@ path = "crates/feynkit-observables/src/independent/legacy.rs"
 symbol = "feynkit_observables::IndependentEstimateAccumulator::import_legacy_json"
 anchor = "pub fn import_legacy_json("
 # Reviewed 2026-12-08: explicit analysis-only legacy import preserves means, not unrecorded covariance or raw-resume state.
-digest = "33390fd946ba06b81bbc61b03776fb9f335c3dcb"
+# Reviewed 2026-12-09: imported layouts keep an open upper edge, and one-draw norms allow subnormal roundoff; the import stays analysis-only.
+digest = "7276e87fdcb87ddeb39a7dfeff9d4f2b1fef64d5"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/sparse.rs"
 symbol = "feynkit_observables::ObservableBatchDelta"
 anchor = "pub struct ObservableBatchDelta {"
-digest = "c1409410c15c485293802ca78f10b17c0dc16912"
+# Reviewed 2026-12-09: ingress rejects zero-entry bins with content and checks complete covariance totals; banded validation stops at the band edge.
+digest = "241dce6bde17ad739e993ecc8a49fabf4f70fc89"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/pending.rs"
@@ -295,13 +307,15 @@ path = "crates/feynkit-observables/src/processing.rs"
 symbol = "feynkit_observables::processing::HistogramObservable"
 anchor = "pub(crate) struct HistogramObservable {"
 # Reviewed 2026-12-08: group-local cluster averaging and its estimator provenance are documented alongside the legacy rule.
-digest = "9b037e7b5cee0badbf668949491cb0fb7beeeb76"
+# Reviewed 2026-12-09: bin coordinates use the shared continuous lookup without the AFB endpoint case; cluster averaging is unchanged.
+digest = "8573f2c97327d64b9850afb51283c199b12b67be"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
 symbol = "feynkit_observables::QuantityEvaluator"
 anchor = "pub struct QuantityEvaluator {"
-digest = "8100f74791bfd6f56741c0e3c26d54ebcd051b78"
+# Reviewed 2026-12-09: CosTheta optionally selects its beam by PDG and replaces AFB; NaN ordering keys sort after valid entries.
+digest = "115ef87c7064d8586a16520025861a9494897755"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"
@@ -319,13 +333,15 @@ digest = "5c58e392d72c23a83933485ca425fcff61ef9ae5"
 path = "crates/feynkit-observables/src/independent/accumulator.rs"
 symbol = "feynkit_observables::IndependentEstimateAccumulator"
 anchor = "pub struct IndependentEstimateAccumulator {"
-digest = "f116a1f6f5f52e6cdffcf06ed0a3b7e37cb5ac14"
+# Reviewed 2026-12-09: estimate layouts carry include_upper_edge; the independent aggregation algebra is unchanged.
+digest = "b9a26f8db85cc37f74713efb9195ce4680d9a4fd"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/layout.rs"
 symbol = "feynkit_observables::IndependentEstimateLayout"
 anchor = "pub struct IndependentEstimateLayout {"
-digest = "9597c33aec28e5c38e86a5b9d6518ee3458ad57e"
+# Reviewed 2026-12-09: layout version 3 compares include_upper_edge as part of bin identity.
+digest = "ac0a9d22bd01474024e29355d5d39d2a43459653"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/numbers.rs"
@@ -337,13 +353,15 @@ digest = "450ad3146bd88b935b5b9a3b83d52a7601ab3090"
 path = "crates/feynkit-observables/src/raw_updates.rs"
 symbol = "feynkit_observables::PreparedRawMerge"
 anchor = "pub struct PreparedRawMerge<'merge> {"
-digest = "487f3ced6fc69a1e8d5485656ebb908a5123636a"
+# Reviewed 2026-12-09: removal reports RebuildRequired near cancellation, complete covariance totals are validated, and zero-entry bins with content are rejected.
+digest = "151d68997c4458d8ac418a2a2db5c3c11c1d089c"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/views.rs"
 symbol = "feynkit_observables::ObservableStatisticsSnapshot"
 anchor = "pub struct ObservableStatisticsSnapshot {"
-digest = "fee9c1865be79ae9a7ba9f9b03b04546d9f59b97"
+# Reviewed 2026-12-09: serialized snapshots carry include_upper_edge after x_max; borrowed publication is unchanged.
+digest = "6097c7c468c3b6facbc16da25b4bbdb7f8357c8d"
 
 [[section.note.scope]]
 path = "crates/feynkit-py/src/observables.rs"
@@ -368,20 +386,23 @@ digest = "489030b5f1b96a0cbd46911f50d08603abf066c6"
 path = "crates/feynkit-observables/src/events.rs"
 symbol = "feynkit_observables::Event"
 anchor = "pub struct Event<Scalar> {"
-digest = "111576c6860d14a583a5b8729be9016816d901f3"
+# Reviewed 2026-12-09: EventMetadata derives Copy and Hash; event ownership and grouping are unchanged.
+digest = "cfda58bba419ec727e4eca3f0ab63382de18a565"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/settings.rs"
 symbol = "feynkit_observables::ObservableSettings"
 anchor = "pub struct ObservableSettings {"
-digest = "78f515af84090e6c8237a18a112af6435d70d2ff"
+# Reviewed 2026-12-09: the afb quantity is removed; scalar CosTheta accepts beam_pdg and continuous histograms accept include_upper_edge.
+digest = "1f6fafb088e9660856f46710d82d60bd76694f5f"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/statistics.rs"
 symbol = "feynkit_observables::HistogramAccumulatorState"
 anchor = "pub struct HistogramAccumulatorState {"
 # Reviewed 2026-12-08: explicit drains, preflighted borrowed merges, and shared geometry/projection are documented in the architecture note.
-digest = "ac5d93800d84405c11ad651e9fe8e75c91545b4d"
+# Reviewed 2026-12-09: accumulator state and snapshots record include_upper_edge, discrete histograms reject it, and lookup uses the published edges.
+digest = "5dac89140846a56f6a087526c76878fe0bce8b44"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/correlations.rs"
@@ -389,13 +410,15 @@ symbol = "feynkit_observables::CovarianceMode"
 anchor = "pub enum CovarianceMode {"
 # Reviewed 2026-12-06: binary histogram checkpoints use discriminants without changing tagged JSON or compiled-definition fingerprints.
 # Reviewed 2026-12-08: the raw squared-sum comparison accounts for subnormal rounding per draw.
-digest = "2116465d21e2e57585498ebab09fc6627bb0f935"
+# Reviewed 2026-12-09: centered-moment removal bounds subnormal roundoff, and full-covariance totals are validated against the recorded matrix.
+digest = "d530f8a03d82f145390e4b15a8c31cfe0452a943"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning.rs"
 symbol = "feynkit_observables::HistogramSnapshot"
 anchor = "impl HistogramSnapshot {"
-digest = "9e3d564ee72f4b09b97ace027565eebc3209aed0"
+# Reviewed 2026-12-09: rebinned snapshots keep include_upper_edge; the covariance example derives Var(F - B) from a two-bin CosTheta histogram.
+digest = "747f8318609a79036bfef631a4768e2e8a7caa39"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/memory.rs"
@@ -407,7 +430,8 @@ digest = "3aa1939b3f590e5c04b36ee2f440a27334fcc161"
 path = "crates/feynkit-observables/src/sample.rs"
 symbol = "feynkit_observables::HistogramAccumulatorState"
 anchor = "impl HistogramAccumulatorState {"
-digest = "ddc1874568aa0743eed6903af2b60048381e8e3d"
+# Reviewed 2026-12-09: sample filling uses the shared continuous lookup and the upper-edge flag.
+digest = "7a755dabc248dae7c697f1bb93c0f5f6d1aafd13"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/python.rs"
@@ -435,7 +459,8 @@ anchor = "struct GammaLoopAPI {"
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
 # Reviewed 2026-12-05: No public event-schema impact: only the removed, nonserialized clustering cache initializer changes.
 # Reviewed 2026-12-06: the independent StateMetadataReader is registered without constructing GammaLoopAPI.
-digest = "3291af41530bd103148720e53b5d692d0e5716e3"
+# Reviewed 2026-12-09: HistogramAccumulator.continuous accepts include_upper_edge and HistogramSnapshot exposes it; the API boundary is otherwise unchanged.
+digest = "2e75c77611a86ee8282f796ca7d00eb8af4f3eb2"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"
@@ -742,6 +767,8 @@ digest = "ccbd32fabd88c87ebf421dbef01d767862b88b2d"
 id = "integration-dashboard"
 # Reviewed 2026-12-08: fallible diagnostics and iteration-addressed v5 checkpoints
 # retain the status renderer's ownership and completed-iteration resume contract.
+# Reviewed 2026-12-09: summary-only reads one committed iteration, fresh runs reset observable
+# draws, and workspace version 8 keeps the completed-iteration resume contract.
 title = "Integration dashboard architecture"
 summary = "Renderer-neutral status flow, Ratatui terminal ownership, suspend/shutdown behavior, keyboard controls, and verification boundaries."
 source = "docs/architecture/ratatui-integration-dashboard.typ"
@@ -771,7 +798,8 @@ anchor = "fn dashboard_event_loop(receiver"
 # recovery shuts down the renderer; non-streamed runs preserve unwinding.
 # Post-stack source reconciliation. The dashboard event and rendering boundaries retain their existing ownership.
 # Reviewed 2026-12-07: resume presence checks are allocation-free; terminal ownership and summary semantics are unchanged.
-digest = "adc4807e31380b267b72a9ac4c0e0b7199721fe1"
+# Reviewed 2026-12-09: summary-only output reads numerics and observables from one committed iteration; terminal ownership and status flow are unchanged.
+digest = "87effa45809c2ca4a16539730499fa846e47388a"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrate/render_ratatui.rs"
@@ -800,7 +828,8 @@ anchor = "mod render_ratatui;"
 # Reviewed 2026-12-05: No dashboard impact: standalone histogram output errors are converted at the application boundary.
 # Reviewed 2026-12-06: workspace version 4 rejects earlier binary diagnostic-histogram layouts before resume.
 # Reviewed 2026-12-07: workers move into the coordinator before finalization; borrowed publication and direct diagnostics retain checkpoint format, authority ordering, and renderer behavior.
-digest = "3595daa2523b1feaf6d4f8a2541a8b418aabe7c9"
+# Reviewed 2026-12-09: fresh integrations reset observable draws and the workspace manifest moves to version 8; status flow and terminal ownership are unchanged.
+digest = "9634cdc19aab01bf3ae3615cc830155d2d244485"
 
 [[section.note]]
 id = "uv-renormalization"
