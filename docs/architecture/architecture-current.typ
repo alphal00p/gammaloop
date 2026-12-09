@@ -311,8 +311,16 @@ Its `amplitude(loops=...)` and `cross_section(loops=...)` constructors produce a
 native `Orders`, `Restrict`, `TopologyRules`, `Cuts` and `Symmetrize` values.
 `Classes` is an execution-only `Run` policy, not persisted `Request` data. Loops are explicit
 for every request, including vacuum requests. Both languages use the same minimal defaults;
-there are no Python-only topology presets or keyword-to-filter translators.
-Python count inputs reject booleans in scalar and container forms.
+there are no Python-only topology presets or keyword-to-filter translators. The one preset,
+`TopologyRules::amputated()` (`TopologyRules.amputated()` in Python), is shared: it enables the
+three existing vetoes (`self_energies`, `tadpoles`, `snails`) for both mass classes (`Veto::all()`)
+and leaves every other field at its `TopologyRules` default. Python accepts plain shorthands that desugar to the typed values: a loop count or
+`(min, max)` pair takes the request's own domain (`Loops.total` for amplitudes,
+`Loops.forward` for cross sections; explicit `Loops` keep theirs and are validated), a count
+or `(min, max | None)` pair is the matching `Range`, an order mapping is `Orders(plain=...)`, and
+a naming string is a name prefix. Build stages accept either a `NumeratorOptions` or its
+non-`None` fields as keywords, never both. Python count inputs reject booleans in scalar and container
+forms.
 
 `Request.generate` performs complete physics preparation while retaining compact diagrams and
 shared skeleton storage. `Request.count` uses the same physical acceptance with exact integer
@@ -321,7 +329,10 @@ into a `RoutedSet`, whose `select` can restrict identities and cuts before const
 local rules or projectors. `RoutedSet.numerators` constructs only retained sources; its
 zero count excludes sources rejected by routed selection. `DiagramSet.build` composes
 routing and numerator construction; the resulting `BuiltDiagramSet` owns subsequent `select` and
-`group` stages. Naming is opt-in. Complete discovery sorts canonical physical sources;
+`group` stages. `Request.build` composes `generate` and `build` under one `Run`, emitting one
+terminal `Stage::Done` on `Ok` (including incomplete cancelled results) and none on `Err`; it still
+returns the `BuiltDiagramSet`, so `into_amplitude`
+remains the explicit completion and interference-pair boundary. Naming is opt-in. Complete discovery sorts canonical physical sources;
 CP orbits retain their least canonical accepted compact source independently of visit
 order and Classes. Selectors and named loop bases validate names, IDs and `name@ID` pins, rejecting
 unknown or ambiguous keys in complete inventories and preserving incomplete-set limits. Private collection storage keeps diagram/source/order-class

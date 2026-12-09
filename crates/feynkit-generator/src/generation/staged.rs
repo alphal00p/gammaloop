@@ -1018,6 +1018,47 @@ impl Request {
             classes,
         })
     }
+    /// Compose [`Self::generate`] and [`DiagramSet::build`] under one [`Run`].
+    ///
+    /// Both stage boundaries stay explicit: this returns the built set, not an amplitude, so
+    /// completion checks and squared-order interference pairs are still resolved by
+    /// [`BuiltDiagramSet::into_amplitude`]. Hooks, cancellation and heredity checks apply to
+    /// discovery exactly as in [`Self::generate`]. When this call returns `Ok` (including an
+    /// incomplete result after cancellation), the progress callback receives one terminal
+    /// [`Stage::Done`] from numerator construction; errors returned as `Err` stop before emitting
+    /// `Stage::Done`. Cancellation observed during discovery or routing yields an incomplete
+    /// result with zero built diagrams, whereas cancellation during numerator construction can
+    /// retain already-built diagrams; in every cancelled case `into_amplitude` rejects the
+    /// incomplete result.
+    ///
+    /// # Errors
+    /// Propagates discovery, routing and numerator-construction errors from the two stages.
+    ///
+    /// ```no_run
+    /// # use std::sync::Arc;
+    /// # use feynkit_amplitude::AmplitudeOptions;
+    /// # use feynkit_generator::{
+    /// #     GenerationError, Loops, Naming, NumeratorOptions, Process, Run, TopologyRules,
+    /// # };
+    /// # use feynkit_model::Model;
+    /// # fn example(model: Arc<Model>) -> Result<(), GenerationError> {
+    /// let request = Process::new(["g", "g"], ["H", "g"])
+    ///     .amplitude(Loops::total(1..=1))
+    ///     .with_topology(TopologyRules::amputated());
+    /// let options = NumeratorOptions::default().with_naming(Naming::prefix("D"));
+    /// let built = request.build(model, &options, &Run::default())?;
+    /// let amplitude = built.into_amplitude(AmplitudeOptions::default())?;
+    /// # Ok(()) }
+    /// ```
+    pub fn build(
+        &self,
+        model: Arc<Model>,
+        options: &NumeratorOptions,
+        run: &Run,
+    ) -> Result<BuiltDiagramSet, GenerationError> {
+        self.generate(model, &run.intermediate_stage())?
+            .build(options, run)
+    }
     pub fn count(&self, model: Arc<Model>, run: &Run) -> Result<Counts, GenerationError> {
         let generator = Generator::new(model);
         let search = generator.search(self, run.classes, |_, _| {}, |_, _| {})?;
@@ -2642,6 +2683,144 @@ mod tests {
         assert_eq!(built.len(), set.len());
         assert!(built.iter().all(|d| d.name().is_none()));
         built.validate_groups().unwrap();
+    }
+
+    #[test]
+    fn amputated_topology_preset_vetoes_only_insertions() {
+        let unrestricted = TopologyRules::default();
+        assert!(
+            !unrestricted.self_energies.enabled()
+                && !unrestricted.tadpoles.enabled()
+                && !unrestricted.snails.enabled()
+        );
+        assert_eq!(
+            TopologyRules::amputated(),
+            unrestricted
+                .with_self_energies(Veto::all())
+                .with_tadpoles(Veto::all())
+                .with_snails(Veto::all())
+        );
+        // Explicit overrides replace the preset's vetoes field by field.
+        let relaxed = TopologyRules::amputated().with_snails(Veto::default());
+        assert!(!relaxed.snails.enabled() && relaxed.tadpoles == Veto::all());
+
+        // The unrestricted default keeps one-loop gg -> Hg diagrams with self-energy, tadpole
+        // or snail insertions on external legs; the preset removes them.
+        let model = Arc::new(Model::standard_model());
+        let run = Run::default().threads(1);
+        let request = |topology| {
+            Process::new(["g", "g"], ["H", "g"])
+                .amplitude(Loops::total(1..=1))
+                .with_orders(Orders::new().exact("QCD", 3))
+                .with_topology(topology)
+        };
+        let all = request(TopologyRules::default())
+            .generate(Arc::clone(&model), &run)
+            .unwrap();
+        let amputated = request(TopologyRules::amputated())
+            .generate(model, &run)
+            .unwrap();
+        assert!(all.report().completed && amputated.report().completed);
+        assert!(!amputated.is_empty() && amputated.len() < all.len());
+    }
+
+    #[test]
+    fn request_build_composes_discovery_and_numerators() {
+        let model = model();
+        let options = NumeratorOptions::default().with_naming(Naming::prefix("D"));
+        let stages = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&stages);
+        let run = Run::default().threads(1).progress(move |p| {
+            captured.lock().unwrap().push(p.stage);
+            GenerationControl::Continue
+        });
+        let built = request().build(Arc::clone(&model), &options, &run).unwrap();
+        // Discovery's Done is intermediate; only numerator construction terminates.
+        let stages = stages.lock().unwrap().clone();
+        assert_eq!(stages.iter().filter(|&&s| s == Stage::Done).count(), 1);
+        assert_eq!(stages.last(), Some(&Stage::Done));
+        assert!(stages.contains(&Stage::Dressing) && stages.contains(&Stage::Numerators));
+
+        let staged = request()
+            .generate(Arc::clone(&model), &Run::default().threads(1))
+            .unwrap()
+            .build(&options, &Run::default().threads(1))
+            .unwrap();
+        assert!(built.report().completed && built.len() == 3);
+        let summary = |set: &BuiltDiagramSet| {
+            set.iter()
+                .map(|d| {
+                    (
+                        d.name().map(str::to_owned),
+                        d.id().unwrap(),
+                        d.to_dot().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(summary(&built), summary(&staged));
+        assert!(built.iter().all(|d| d.name().unwrap().starts_with('D')));
+        built.into_amplitude(Default::default()).unwrap();
+
+        // Discovery hooks run inside the composed operation.
+        let visited = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&visited);
+        let none = request()
+            .select(move |_| {
+                seen.fetch_add(1, AtomicOrdering::Relaxed);
+                false
+            })
+            .build(Arc::clone(&model), &options, &Run::default().threads(1))
+            .unwrap();
+        assert!(none.is_empty() && none.report().completed);
+        assert!(visited.load(AtomicOrdering::Relaxed) > 0);
+
+        // Cancellation before discovery leaves an empty incomplete result that cannot become an
+        // amplitude.
+        let run = Run::default().threads(1);
+        run.cancellation().cancel();
+        let cancelled = request().build(Arc::clone(&model), &options, &run).unwrap();
+        assert!(cancelled.is_empty() && !cancelled.report().completed);
+        assert!(matches!(
+            cancelled.into_amplitude(Default::default()),
+            Err(GenerationError::IncompleteAmplitude)
+        ));
+
+        // Cancellation during numerator construction retains already-built diagrams, still emits
+        // one terminal Done on Ok, and is rejected by into_amplitude.
+        let partial_stages = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&partial_stages);
+        let run = Run::default().threads(1).progress(move |p| {
+            captured.lock().unwrap().push(p.stage);
+            if p.stage == Stage::Numerators && p.completed >= BigUint::from(1u8) {
+                GenerationControl::Cancel
+            } else {
+                GenerationControl::Continue
+            }
+        });
+        let partial = request().build(Arc::clone(&model), &options, &run).unwrap();
+        let partial_stages = partial_stages.lock().unwrap().clone();
+        assert_eq!(partial.len(), 1);
+        assert!(!partial.report().completed);
+        assert_eq!(
+            partial_stages.iter().filter(|&&s| s == Stage::Done).count(),
+            1
+        );
+        assert_eq!(partial_stages.last(), Some(&Stage::Done));
+        assert!(matches!(
+            partial.into_amplitude(Default::default()),
+            Err(GenerationError::IncompleteAmplitude)
+        ));
+
+        // Errors return before emitting Stage::Done.
+        let error_stages = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&error_stages);
+        let run = Run::default().threads(0).progress(move |p| {
+            captured.lock().unwrap().push(p.stage);
+            GenerationControl::Continue
+        });
+        assert!(request().build(model, &options, &run).is_err());
+        assert!(!error_stages.lock().unwrap().contains(&Stage::Done));
     }
 
     #[test]

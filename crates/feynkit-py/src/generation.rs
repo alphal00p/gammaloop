@@ -13,6 +13,7 @@ pub use reports::{
     PyCounts, PyGenerationProgress, PyGenerationReport, PyLoopCounts, PyPlanReport, PyStage,
 };
 pub use results::{PyBuiltDiagramSet, PyDiagramSet, PyPreparedDiagram, PySkeleton};
+use specs::{LoopMomentumBases, LoopsInput, NamingInput, OrdersInput};
 pub use specs::{
     PyAmplitudeOptions, PyCutAmplitude, PyCuts, PyGrouping, PyLoops, PyNaming, PyNumeratorOptions,
     PyOrders, PyRange, PyRestrict, PySelection, PySymmetrize, PyTopologyRules, PyVeto,
@@ -24,8 +25,8 @@ use crate::graph::PyFeynmanDiagram;
 use crate::model::{PyModel, PyParticle, PyVertexRule};
 use crate::render_settings::PyDiagramStyle;
 use feynkit_generator::{
-    CancellationToken, DiagramGroup, GroupMember, ModelProcessExt, ParticleSelector, Process,
-    Request, Run, VertexSelector,
+    CancellationToken, DiagramGroup, GenerationType, GroupMember, Loops, ModelProcessExt,
+    ParticleSelector, Process, Range, Request, Run, TopologyRules, VertexSelector, Veto,
 };
 use feynkit_graph::DiagramId;
 use feynkit_model::Model;
@@ -45,12 +46,13 @@ use pyo3::prelude::PyResult;
 use pyo3::prelude::Python;
 use pyo3::prelude::pyclass;
 use pyo3::prelude::pymethods;
-use pyo3::types::{PyAny, PyBool, PyDict, PyModule};
+use pyo3::types::{PyAny, PyDict, PyModule, PyString};
 use pyo3::{FromPyObject, IntoPyObjectExt, PyTraverseError, PyVisit};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::{PyStubType, TypeInfo};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use symbolica::api::python::PythonExpression;
 
@@ -342,6 +344,13 @@ pub(crate) struct OrderRangeInput<const UNBOUNDED: bool = false> {
     pub(crate) maximum: Option<usize>,
 }
 
+impl OrderRangeInput {
+    /// The validated finite inclusive interval.
+    pub(crate) fn finite(&self) -> RangeInclusive<usize> {
+        self.minimum..=self.maximum.expect("finite range input")
+    }
+}
+
 impl<const UNBOUNDED: bool> Default for OrderRangeInput<UNBOUNDED> {
     fn default() -> Self {
         Self {
@@ -369,25 +378,7 @@ impl<'a, 'py, const UNBOUNDED: bool> FromPyObject<'a, 'py> for OrderRangeInput<U
     type Error = PyErr;
 
     fn extract(value: pyo3::Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        if value.is_instance_of::<PyBool>() {
-            return Err(PyTypeError::new_err(
-                "order must be a non-negative integer or a (minimum, maximum) pair",
-            ));
-        }
-        let (minimum, maximum) = if let Ok(exact) = value.extract::<usize>() {
-            (exact, Some(exact))
-        } else if let Ok((minimum, maximum)) =
-            value.extract::<(Bound<'_, PyAny>, Option<Bound<'_, PyAny>>)>()
-        {
-            (
-                PyRange::integer(&minimum)?,
-                maximum.as_ref().map(PyRange::integer).transpose()?,
-            )
-        } else {
-            return Err(PyTypeError::new_err(
-                "order must be a non-negative integer or a (minimum, maximum) pair",
-            ));
-        };
+        let (minimum, maximum) = PyRange::bounds(&value)?;
         if !UNBOUNDED && maximum.is_none() {
             return Err(PyValueError::new_err(
                 "this order requires a finite maximum",
@@ -733,13 +724,17 @@ impl PyProcess {
     ///
     /// >>> request = process.amplitude(loops=hep.Loops.total(0))
     /// >>> compact = request.generate()
+    /// >>> short = process.amplitude(loops=0, orders={"QED": 2})
+    /// >>> assert repr(short.loops) == repr(hep.Loops.total(0))
     ///
     /// Parameters
     /// ----------
-    /// loops : Loops
-    ///     Required finite total loop range for amplitudes or forward loop range for cross sections.
-    /// orders : Orders or None, optional
-    ///     Plain, squared, and applicable perturbative order constraints.
+    /// loops : Loops | int | tuple[int, int]
+    ///     Required finite total loop range. An int or (minimum, maximum) pair means
+    ///     Loops.total(...); an explicit Loops must be total.
+    /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+    ///     Plain and squared order constraints; a mapping gives plain orders, exactly as
+    ///     Orders(plain=...).
     /// restrict : Restrict or None, optional
     ///     Model-validated particle and vertex restrictions.
     /// topology : TopologyRules or None, optional
@@ -756,8 +751,8 @@ impl PyProcess {
     #[allow(clippy::too_many_arguments)]
     fn amplitude(
         &self,
-        loops: &PyLoops,
-        orders: Option<&PyOrders>,
+        loops: LoopsInput,
+        orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
         topology: Option<&PyTopologyRules>,
         symmetrize: Option<&PySymmetrize>,
@@ -767,7 +762,7 @@ impl PyProcess {
     ) -> PyResult<PyRequest> {
         PyRequest::new(
             self,
-            Request::amplitude(self.inner.clone(), loops.inner.clone()),
+            Request::amplitude(self.inner.clone(), loops.into_loops(Loops::total)),
             orders,
             restrict,
             topology,
@@ -787,13 +782,17 @@ impl PyProcess {
     /// >>> forward = process.cross_section(loops=hep.Loops.forward(1),
     /// ...     cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)))
     /// >>> compact = forward.generate()
+    /// >>> short = process.cross_section(loops=1, cuts=hep.Cuts(blobs=1, spectators=0))
+    /// >>> assert repr(short.loops) == repr(hep.Loops.forward(1))
     ///
     /// Parameters
     /// ----------
-    /// loops : Loops
-    ///     Required finite total loop range for amplitudes or forward loop range for cross sections.
-    /// orders : Orders or None, optional
-    ///     Plain, squared, and applicable perturbative order constraints.
+    /// loops : Loops | int | tuple[int, int]
+    ///     Required finite forward-graph loop range. An int or (minimum, maximum) pair means
+    ///     Loops.forward(...); an explicit Loops must be forward.
+    /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+    ///     Plain, squared, and perturbative order constraints; a mapping gives plain orders,
+    ///     exactly as Orders(plain=...).
     /// restrict : Restrict or None, optional
     ///     Model-validated particle and vertex restrictions.
     /// topology : TopologyRules or None, optional
@@ -812,8 +811,8 @@ impl PyProcess {
     #[allow(clippy::too_many_arguments)]
     fn cross_section(
         &self,
-        loops: &PyLoops,
-        orders: Option<&PyOrders>,
+        loops: LoopsInput,
+        orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
         topology: Option<&PyTopologyRules>,
         cuts: Option<&PyCuts>,
@@ -824,7 +823,7 @@ impl PyProcess {
     ) -> PyResult<PyRequest> {
         PyRequest::new(
             self,
-            Request::cross_section(self.inner.clone(), loops.inner.clone()),
+            Request::cross_section(self.inner.clone(), loops.into_loops(Loops::forward)),
             orders,
             restrict,
             topology,
@@ -865,7 +864,7 @@ impl PyRequest {
     fn new(
         process: &PyProcess,
         mut inner: Request,
-        orders: Option<&PyOrders>,
+        orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
         topology: Option<&PyTopologyRules>,
         cuts: Option<&PyCuts>,
@@ -875,7 +874,7 @@ impl PyRequest {
         select: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         if let Some(v) = orders {
-            inner = inner.with_orders(v.inner.clone());
+            inner = inner.with_orders(v.into());
         }
         if let Some(v) = restrict {
             inner = inner.with_restrict(v.inner.clone());
@@ -1239,10 +1238,97 @@ impl PyRequest {
     #[pyo3(signature=(*,run=None))]
     fn generate(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyDiagramSet> {
         let model = self.model.clone();
-        let inner = execution::execute(py, model.clone(), Some(self), run, move |request, run| {
-            request.expect("request execution").generate(model, &run)
-        })?;
+        let inner = execution::execute(
+            py,
+            model.clone(),
+            Some(self),
+            run,
+            Some("Generating diagrams"),
+            move |request, run| request.expect("request execution").generate(model, &run),
+        )?;
         Ok(PyDiagramSet {
+            inner: Arc::new(inner),
+            model: self.model.clone(),
+        })
+    }
+    /// Discover diagrams and construct their numerators, as ``generate().build(...)``
+    /// under one Run.
+    ///
+    /// Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings
+    /// apply to discovery exactly as in :meth:`generate`. When this call returns normally
+    /// (including an incomplete result after cancellation), progress receives one terminal
+    /// ``Stage.Done`` after numerator construction; errors raise before emitting ``Stage.Done``.
+    /// The result is a BuiltDiagramSet, not an amplitude: call ``into_amplitude()`` to check
+    /// completion and keep squared-order pairs.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Request`` class example:
+    ///
+    /// >>> built = request.build(naming="D", run=hep.Run(threads=1))
+    /// >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+    /// >>> amplitude = built.into_amplitude()
+    ///
+    /// Parameters
+    /// ----------
+    /// options : NumeratorOptions | None
+    ///     Complete numerator options; mutually exclusive with any non-None keyword field below.
+    /// prefactor : Expression | None
+    ///     Inline NumeratorOptions field: global numerator prefactor.
+    /// projector : Expression | None
+    ///     Inline NumeratorOptions field: optional numerator projector.
+    /// naming : Naming | str | None
+    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+    /// filter_zero_color : bool | None
+    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+    /// run : Run | None
+    ///     Execution settings, cancellation, and progress for discovery and construction.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If options is combined with any non-None inline NumeratorOptions field (including
+    ///     filter_zero_color=False).
+    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
+    )]
+    fn build(
+        &self,
+        py: Python<'_>,
+        options: Option<&PyNumeratorOptions>,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        naming: Option<NamingInput>,
+        filter_zero_color: Option<bool>,
+        loop_momentum_bases: Option<LoopMomentumBases>,
+        run: Option<&PyRun>,
+    ) -> PyResult<PyBuiltDiagramSet> {
+        let options = PyNumeratorOptions::resolve(
+            options,
+            prefactor,
+            projector,
+            naming,
+            filter_zero_color,
+            loop_momentum_bases,
+        )?;
+        let model = self.model.clone();
+        let inner = execution::execute(
+            py,
+            model.clone(),
+            Some(self),
+            run,
+            Some("Building diagrams"),
+            move |request, run| {
+                request
+                    .expect("request execution")
+                    .build(model, &options, &run)
+            },
+        )?;
+        Ok(PyBuiltDiagramSet {
             inner: Arc::new(inner),
             model: self.model.clone(),
         })
@@ -1263,9 +1349,14 @@ impl PyRequest {
     #[pyo3(signature=(*,run=None))]
     fn count(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyCounts> {
         let model = self.model.clone();
-        execution::execute(py, model.clone(), Some(self), run, move |request, run| {
-            request.expect("request execution").count(model, &run)
-        })
+        execution::execute(
+            py,
+            model.clone(),
+            Some(self),
+            run,
+            Some("Counting diagrams"),
+            move |request, run| request.expect("request execution").count(model, &run),
+        )
         .map(PyCounts)
     }
     /// Explain active criteria without searching.
@@ -1278,10 +1369,194 @@ impl PyRequest {
     /// >>> criteria = report.criteria
     fn explain(&self, py: Python<'_>) -> PyResult<PyPlanReport> {
         let model = self.model.clone();
-        execution::execute(py, model.clone(), Some(self), None, move |request, _| {
-            request.expect("request execution").explain(&model)
-        })
+        execution::execute(
+            py,
+            model.clone(),
+            Some(self),
+            None,
+            None,
+            move |request, _| request.expect("request execution").explain(&model),
+        )
         .map(Into::into)
+    }
+    /// Render this request's physics criteria and active hooks as an HTML summary card.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Request`` class example:
+    ///
+    /// >>> html = request._repr_html_()
+    /// >>> assert "Generation request" in html
+    fn _repr_html_(&self) -> String {
+        fn fmt_range(range: Range) -> String {
+            match range.bounds() {
+                (0, None) => "unrestricted".to_owned(),
+                (min, Some(max)) if min == max => min.to_string(),
+                (min, Some(max)) if min > max => format!("empty ({min}..={max})"),
+                (min, Some(max)) => format!("{min}..={max}"),
+                (min, None) => format!("{min}.."),
+            }
+        }
+        fn fmt_veto(veto: Veto) -> &'static str {
+            match (veto.massive, veto.massless) {
+                (true, true) => "all",
+                (true, false) => "massive",
+                (false, true) => "massless",
+                (false, false) => "off",
+            }
+        }
+        let process = self.inner.process();
+        let legs = |s: &[ParticleSelector]| {
+            if s.is_empty() {
+                "∅".to_owned()
+            } else {
+                s.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        let process_label = format!(
+            "{} → {}",
+            legs(process.incoming()),
+            process
+                .outgoing_alternatives()
+                .iter()
+                .map(|state| legs(state))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
+        let loops = match self.inner.loops() {
+            Loops::Total(range) if range.start() == range.end() => {
+                format!("total {}", range.start())
+            }
+            Loops::Total(range) => format!("total {}..={}", range.start(), range.end()),
+            Loops::Forward(range) if range.start() == range.end() => {
+                format!("forward {}", range.start())
+            }
+            Loops::Forward(range) => format!("forward {}..={}", range.start(), range.end()),
+        };
+        let mut order_parts = Vec::new();
+        let orders = self.inner.orders();
+        for (name, range) in &orders.plain {
+            order_parts.push(format!("{name}: {}", fmt_range(*range)));
+        }
+        for (name, range) in &orders.squared {
+            order_parts.push(format!("squared {name}: {}", fmt_range(*range)));
+        }
+        for (name, power) in &orders.perturbative {
+            order_parts.push(format!("perturbative {name}: {power}"));
+        }
+        let orders_text = if order_parts.is_empty() {
+            "unrestricted".to_owned()
+        } else {
+            order_parts.join(", ")
+        };
+        let topo = self.inner.topology();
+        let topology_text = if *topo == TopologyRules::amputated() {
+            "amputated (self-energies, tadpoles, snails vetoed)".to_owned()
+        } else if *topo == TopologyRules::default() {
+            "default (no topology vetoes)".to_owned()
+        } else {
+            let mut parts = Vec::new();
+            if topo.self_energies.enabled() {
+                parts.push(format!("self_energies={}", fmt_veto(topo.self_energies)));
+            }
+            if topo.tadpoles.enabled() {
+                parts.push(format!("tadpoles={}", fmt_veto(topo.tadpoles)));
+            }
+            if topo.snails.enabled() {
+                parts.push(format!("snails={}", fmt_veto(topo.snails)));
+            }
+            if !topo.self_loops {
+                parts.push("self_loops=false".to_owned());
+            }
+            if topo.zero_flow_edges {
+                parts.push("zero_flow_edges=true".to_owned());
+            }
+            if let Some(max_v) = topo.max_vertices {
+                parts.push(format!("max_vertices={max_v}"));
+            }
+            if topo.fermion_loops != Range::Unrestricted {
+                parts.push(format!("fermion_loops={}", fmt_range(topo.fermion_loops)));
+            }
+            if topo.factorized_loops != Range::Unrestricted {
+                parts.push(format!(
+                    "factorized_loops={}",
+                    fmt_range(topo.factorized_loops)
+                ));
+            }
+            if topo.bridges != TopologyRules::default().bridges {
+                parts.push(format!("bridges={:?}", topo.bridges));
+            }
+            if parts.is_empty() {
+                "default".to_owned()
+            } else {
+                parts.join(", ")
+            }
+        };
+        let mut rows = vec![
+            ("Model", display::escape_html(self.model.name())),
+            (
+                "Process",
+                format!("<code>{}</code>", display::escape_html(&process_label)),
+            ),
+            ("Loops", display::escape_html(&loops)),
+            ("Orders", display::escape_html(&orders_text)),
+            ("Topology", display::escape_html(&topology_text)),
+        ];
+        if self.inner.kind() == GenerationType::CrossSection {
+            let cuts = self.inner.cuts();
+            let mut cut_parts = vec![
+                format!("blobs={}", fmt_range(cuts.blobs)),
+                format!("spectators={}", fmt_range(cuts.spectators)),
+            ];
+            if cuts.amplitude.loops != Range::Unrestricted {
+                cut_parts.push(format!("cut_loops={}", fmt_range(cuts.amplitude.loops)));
+            }
+            if cuts.sewn_tadpoles {
+                cut_parts.push("sewn_tadpoles=true".to_owned());
+            }
+            if cuts.symmetrize_left_right {
+                cut_parts.push("symmetrize_left_right=true".to_owned());
+            }
+            rows.push(("Cuts", display::escape_html(&cut_parts.join(", "))));
+        }
+        let sym = self.inner.symmetrization();
+        let mut sym_parts = Vec::new();
+        if sym.initial {
+            sym_parts.push("initial");
+        }
+        if sym.final_state {
+            sym_parts.push("final_state");
+        }
+        if sym.external_fermions {
+            sym_parts.push("external_fermions");
+        }
+        if sym.left_right {
+            sym_parts.push("left_right");
+        }
+        if !sym_parts.is_empty() {
+            rows.push(("Symmetrize", display::escape_html(&sym_parts.join(", "))));
+        }
+        let mut hooks = Vec::new();
+        if self.prune_skeletons.is_some() {
+            hooks.push("prune_skeletons");
+        }
+        if self.prune_dressings.is_some() {
+            hooks.push("prune_dressings");
+        }
+        if self.select.is_some() {
+            hooks.push("select");
+        }
+        if !hooks.is_empty() {
+            rows.push(("Hooks", display::escape_html(&hooks.join(", "))));
+        }
+        display::record_html(
+            "Generation request",
+            &format!("{} · {process_label}", self.inner.kind()),
+            &rows,
+        )
     }
     /// Describe the current value.
     ///
@@ -1438,12 +1713,17 @@ impl PyRun {
     /// cancellation : CancellationToken or None, optional
     ///     Shared cancellation flag; None creates an execution control token.
     /// progress : callable, str or None, optional
-    ///     Calling-thread observer of each stage's latest snapshot, at most every 150 ms;
-    ///     "auto" for notebook display, or None.
+    ///     Defaults to "auto": show a live Marimo progress bar (for stages with a known
+    ///     total) or spinner (for unknown totals) when running in a Marimo notebook.
+    ///     Pass None to disable progress display, or a calling-thread observer receiving
+    ///     each stage's latest snapshot (at most every 150 ms).
     /// thread_safe : bool, optional
     ///     Opt into one reused predicate worker; Graph snapshots require False.
     #[new]
-    #[pyo3(signature=(*,threads=None,classes=None,parallel=true,check_heredity=false,cancellation=None,progress=None,thread_safe=false))]
+    #[pyo3(
+        signature=(*, threads=None, classes=None, parallel=true, check_heredity=false, cancellation=None, progress=Some(Python::attach(|py| PyString::new(py, "auto").into_any().unbind())), thread_safe=false),
+        text_signature = "($cls, *, threads=None, classes=None, parallel=True, check_heredity=False, cancellation=None, progress='auto', thread_safe=False)"
+    )]
     #[allow(
         clippy::too_many_arguments,
         reason = "Python exposes the independent Run controls as keyword-only arguments"
@@ -1455,6 +1735,10 @@ impl PyRun {
         parallel: bool,
         check_heredity: bool,
         cancellation: Option<&PyCancellationToken>,
+        #[gen_stub(override_type(
+            type_repr = "typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], bool | None] | None",
+            imports = ("collections.abc", "typing")
+        ))]
         progress: Option<Py<PyAny>>,
         thread_safe: bool,
     ) -> PyResult<Self> {

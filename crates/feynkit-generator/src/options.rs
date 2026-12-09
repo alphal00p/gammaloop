@@ -552,6 +552,30 @@ impl TopologyRules {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Amputated-amplitude preset: enable the [`Self::self_energies`], [`Self::tadpoles`] and
+    /// [`Self::snails`] vetoes for both massive and massless insertions ([`Veto::all`]).
+    ///
+    /// Every other field keeps its [`TopologyRules::default`] value (for example `Bridges::Any`,
+    /// `self_loops = true`, `zero_flow_edges = false`, `max_vertices = None`, and unrestricted
+    /// `fermion_loops` and `factorized_loops` ranges). [`Default`] itself leaves the three vetoes
+    /// disabled; this preset is an explicit opt-in shared by Rust and Python.
+    ///
+    /// ```
+    /// use feynkit_generator::{TopologyRules, Veto};
+    /// let rules = TopologyRules::amputated().with_snails(Veto::massive());
+    /// assert_eq!(rules.self_energies, Veto::all());
+    /// assert_eq!(rules.tadpoles, Veto::all());
+    /// assert_eq!(rules.snails, Veto::massive());
+    /// assert!(rules.self_loops && rules.max_vertices.is_none());
+    /// ```
+    pub fn amputated() -> Self {
+        Self {
+            self_energies: Veto::all(),
+            tadpoles: Veto::all(),
+            snails: Veto::all(),
+            ..Self::default()
+        }
+    }
     pub fn with_bridges(mut self, v: Bridges) -> Self {
         self.bridges = v;
         self
@@ -1490,6 +1514,25 @@ impl Run {
     ) -> Self {
         self.progress = Some(Arc::new(v));
         self
+    }
+    /// Controls for a stage inside a composed operation: identical to this Run, except that
+    /// the stage's terminal [`Stage::Done`] is withheld from the progress callback. The
+    /// composed operation reports a single terminal notification from its last stage, so an
+    /// intermediate Done can neither finish a caller's display nor cancel the next stage.
+    pub(crate) fn intermediate_stage(&self) -> Self {
+        match &self.progress {
+            Some(callback) => {
+                let callback = Arc::clone(callback);
+                self.clone().progress(move |progress| {
+                    if progress.stage == Stage::Done {
+                        GenerationControl::Continue
+                    } else {
+                        callback(progress)
+                    }
+                })
+            }
+            None => self.clone(),
+        }
     }
     pub fn cancellation_requested(&self) -> bool {
         if !self.cancellation.is_cancelled()

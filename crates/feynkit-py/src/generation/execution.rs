@@ -117,7 +117,20 @@ impl ProgressDelivery {
                             "{counts} · {:.1}s elapsed",
                             self.started.elapsed().as_secs_f64()
                         );
-                        display.lock().unwrap().update(py, title, &subtitle)?;
+                        let (completed, total) = match (
+                            usize::try_from(&inner.completed).ok(),
+                            inner
+                                .total
+                                .as_ref()
+                                .and_then(|value| usize::try_from(value).ok()),
+                        ) {
+                            (Some(completed), Some(total)) if total > 0 => (completed, Some(total)),
+                            _ => (0, None),
+                        };
+                        display
+                            .lock()
+                            .unwrap()
+                            .update(py, title, &subtitle, completed, total)?;
                     }
                     if let Some(callback) = &self.progress {
                         let reply = callback.call1(py, (PyGenerationProgress { inner },))?;
@@ -145,6 +158,7 @@ pub(super) fn execute<T: Send>(
     model: Arc<Model>,
     hooks: Option<&PyRequest>,
     controls: Option<&PyRun>,
+    initial_title: Option<&str>,
     work: impl FnOnce(Option<Request>, Run) -> Result<T, GenerationError> + Send,
 ) -> PyResult<T> {
     let mut request = hooks.map(|v| v.inner.clone());
@@ -161,13 +175,27 @@ pub(super) fn execute<T: Send>(
     let prune_dressings = hooks.and_then(|v| v.prune_dressings.as_ref().map(|p| p.clone_ref(py)));
     let select = hooks.and_then(|v| v.select.as_ref().map(|p| p.clone_ref(py)));
     py.check_signals()?;
-    let automatic = progress.as_ref().is_some_and(|value| {
+    let automatic = if controls.is_none() {
+        initial_title.is_some()
+    } else {
+        initial_title.is_some()
+            && progress.as_ref().is_some_and(|value| {
+                value
+                    .bind(py)
+                    .extract::<String>()
+                    .is_ok_and(|s| s == "auto")
+            })
+    };
+    let progress = if progress.as_ref().is_some_and(|value| {
         value
             .bind(py)
             .extract::<String>()
             .is_ok_and(|s| s == "auto")
-    });
-    let progress = if automatic { None } else { progress };
+    }) {
+        None
+    } else {
+        progress
+    };
     if progress
         .as_ref()
         .is_some_and(|callback| !callback.bind(py).is_callable())
@@ -196,8 +224,8 @@ pub(super) fn execute<T: Send>(
     let check = cancelled.clone();
     run = run.cancellation_check(move || check.load(Ordering::Relaxed));
     let marimo_progress = if automatic {
-        MarimoProgress::detect(py, "Generating diagrams", "Starting generation")?
-            .map(|display| Arc::new(Mutex::new(display)))
+        let title = initial_title.unwrap_or("Generating diagrams");
+        MarimoProgress::detect(py, title, "Starting")?.map(|display| Arc::new(Mutex::new(display)))
     } else {
         None
     };
