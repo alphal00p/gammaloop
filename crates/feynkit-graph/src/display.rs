@@ -69,7 +69,8 @@ impl FeynmanDiagram {
     ///
     /// GammaLoop's shared physics layout owns particle styling, label measurement,
     /// force settings, and left/right amplitude placement. Finalized cross sections
-    /// contain paired initial-state edges, opened for drawing by default. Set
+    /// contain paired initial-state edges, opened for drawing by default with the
+    /// templates' `open-initial-states`, which also opens them in DOT drawings. Set
     /// `options.split-initial-state` to false to retain their sewn appearance.
     /// Inspection and highlighting always refer to the original diagram.
     ///
@@ -261,12 +262,11 @@ impl FeynmanDiagram {
   if not ("mode", "amplitude-mode", "cross-section-mode").any(key => options.keys().contains(key)) {{
     options += (mode: "{}",)
   }}
-  // Open only the sewn initial-state connections; final-state cut edges remain paired.
+  // GammaLoop's shared layout opens the sewn initial-state connections; open
+  // them here first so the selection can follow the opened halves.
   if options.at("split-initial-state", default: true) {{
-    let initial = graph.edges(raw).filter(e => e.source != none and e.sink != none and e.data.at("is_cut", default: none) != none).map(e => e.edge)
-    if initial.len() > 0 {{
-      raw = graph.cut(raw, left: subgraph.select(raw, sink: initial), right: subgraph.select(raw, source: initial))
-{remap_highlight}    }}
+    let opened = physics-layout.open-initial-states(raw, graph: graph, subgraph: subgraph)
+{remap_highlight}    raw = opened
   }}
   let style = config.at("style", default: (:))
   let node-label-default = if options.at("show-node-index", default: false) or options.at("debug", default: false) {{ (:) }} else {{ (node-label: none) }}
@@ -279,6 +279,7 @@ impl FeynmanDiagram {
     config + (options: options, style: style, draw: drawing.at("draw", default: (:)) + draw),
     input: raw,
     graph: graph,
+    subgraph: subgraph,
     renderer: renderer,
     physics: physics,
     edge-style: (map: particle-map, default-edge: physics.default-edge),
@@ -291,7 +292,7 @@ impl FeynmanDiagram {
                 "cross-section"
             },
             remap_highlight = if highlight.is_some() {
-                "      highlighted = subgraph.select(raw, hedges: graph.edges(raw).map(e => (e.source, e.sink).filter(h => h != none and subgraph.contains(highlighted, h.origin)).map(h => h.hedge)).flatten())\n"
+                "    highlighted = subgraph.select(opened, hedges: graph.edges(opened).map(e => (e.source, e.sink).filter(h => h != none and subgraph.contains(highlighted, h.at(\"origin\", default: h.hedge))).map(h => h.hedge)).flatten())\n"
             } else { "" },
         )
         .expect("writing to a string cannot fail");

@@ -421,6 +421,15 @@ CLI paint overrides accept named colors and hex colors, for example
 Amplitude preparation orders incoming and outgoing edges by edge ID and places their columns.
 Cross-section preparation pairs sides through `is_cut`, places incoming legs in the left column
 and outgoing legs in the right column, and hard-pins each pair to the same Y coordinate.
+A cross section may also arrive as the unsplit forward-scattering graph: each initial-state
+connection is one edge between two vertices, tagged by `is_cut` (compact DOT, FeynKit's native
+drawing) or by the `connection` of a non-null `external` statement (annotated FeynKit DOT).
+Before mode detection, `layout` calls `open-initial-states` from `layout-core.typ`, which opens
+each such edge into a left leg at its sink and a right leg at its source, both carrying the tag.
+Final-state cut edges stay paired. FeynKit's generated document calls the same function. The
+option `split-initial-state=false` (`config.options` or the `layout` argument) keeps the edges
+sewn, and auto mode still lays such a graph out as a cross section; dangling-pair inputs need no
+opening and render unchanged.
 Explicit user XY placements retain precedence over automatic placement; supplying one axis
 does not disable automatic placement of the other.
 Whenever preparation runs, every dangling edge receives `graph.pos(z: graph.pin(0))`, even if
