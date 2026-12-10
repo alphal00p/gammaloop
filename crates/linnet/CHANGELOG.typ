@@ -9,6 +9,11 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 === Fixed
 
+- Keep node identity through the DOT writers: `DotGraph::write_fmt` and `write_io` now
+  write `id=<index>` on every named node, so parsing the output keeps each node's index
+  instead of reordering named nodes by name (`v10` before `v2`). With pending
+  identifications, live nodes are written at their rank. Output for unnamed nodes is
+  unchanged unless identifications are pending.
 - Enforce bijective permutation mappings at construction and serde/bincode decoding,
   preventing aliased mutable slice iteration. Serialized `map`/`inv` fields and their
   wire format are unchanged; invalid or inconsistent stored mappings are now rejected.

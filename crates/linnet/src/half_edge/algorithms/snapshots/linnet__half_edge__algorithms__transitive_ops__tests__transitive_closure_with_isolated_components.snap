@@ -3,20 +3,20 @@ source: src/half_edge/algorithms/transitive_ops.rs
 expression: closure_graph.debug_dot()
 ---
 digraph {
-  a1;
-  a2;
-  b1;
-  b2;
-  bottom3;
-  c1;
-  c2;
-  center2;
-  d1;
-  isolated1;
-  isolated2;
-  left3;
-  right3;
-  top3;
+  a1[id=0];
+  a2[id=1];
+  b1[id=2];
+  b2[id=3];
+  bottom3[id=4];
+  c1[id=5];
+  c2[id=6];
+  center2[id=7];
+  d1[id=8];
+  isolated1[id=9];
+  isolated2[id=10];
+  left3[id=11];
+  right3[id=12];
+  top3[id=13];
 
   a1:0	-> b1:1	 [id=0 ];
   b1:2	-> c1:3	 [id=1 ];
