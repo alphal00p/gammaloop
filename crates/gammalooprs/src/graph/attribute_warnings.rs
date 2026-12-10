@@ -1,7 +1,7 @@
 //! Warn about DOT attributes that neither FeynKit nor GammaLoop interprets.
 
 use ahash::AHashSet;
-use feynkit_graph::{DotDiagram, VertexId};
+use feynkit_graph::{DotDiagram, DotDialect, VertexId};
 use tracing::warn;
 
 struct AttributeSpec {
@@ -125,8 +125,7 @@ const NODE_SPEC: AttributeSpec = AttributeSpec {
 };
 
 /// Warn once per unknown attribute of a compact DOT graph, naming its first owner by
-/// its DOT name. FeynKit's annotated export, which carries a model fingerprint, is not
-/// checked.
+/// its DOT name. FeynKit's annotated export is not checked.
 pub(crate) fn warn_about_unknown_attributes(dot: &DotDiagram) {
     for message in unknown_attribute_warnings(dot) {
         warn!("{message}");
@@ -136,10 +135,11 @@ pub(crate) fn warn_about_unknown_attributes(dot: &DotDiagram) {
 fn unknown_attribute_warnings(dot: &DotDiagram) -> Vec<String> {
     let DotDiagram {
         diagram,
+        dialect,
         attributes,
         ..
     } = dot;
-    if attributes.graph.contains_key("model_fingerprint") {
+    if *dialect == DotDialect::Annotated {
         return Vec::new();
     }
     let vertex_name = |vertex: Option<VertexId>| {
