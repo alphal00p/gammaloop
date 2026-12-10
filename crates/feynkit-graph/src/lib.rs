@@ -5,9 +5,8 @@
 //! Runtime cut evaluators, subtraction data, parametrizations, and caches belong
 //! to applications consuming these diagrams.
 //!
-//! JSON and annotated DOT carry `numerator_source = derived | explicit`.
-//! Missing provenance retains the legacy Explicit contract (including omitted
-//! DOT numerators, which mean one). Unknown modes are rejected. A Derived
+//! JSON and annotated DOT carry `numerator_source = derived | explicit`, and both
+//! require it together with the aggregate numerator. Unknown modes are rejected. A Derived
 //! aggregate is reconstructed from checked local edges followed by vertices;
 //! its expression/interface is an independently checked value summary. Export
 //! certifies whole-product alias injectivity and exact collision history.
@@ -78,7 +77,6 @@ symbolica::initialize!(|| spenso::symbolica_init::in_symbolica_initializer(|| {
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::ptr;
 use std::str::FromStr;
@@ -93,13 +91,12 @@ use idenso::tensor::SymbolicTensor;
 use idenso::tensor::composition::TensorCompositionError;
 use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
 use linnet::half_edge::builder::HedgeGraphBuilder;
-use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair, Orientation};
+use linnet::half_edge::involution::{EdgeData, EdgeIndex, Flow, HedgePair, Orientation};
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike, SubSetOps};
 use linnet::half_edge::tree::SimpleTraversalTree;
 use linnet::half_edge::{HedgeGraph, NodeIndex};
-use linnet::parser::DotGraph;
-use linnet::parser::dot_value;
 use linnet::parser::set::DotGraphSet;
+use linnet::parser::{DotEdgeData, DotGraph, DotHedgeData, DotVertexData, GlobalData};
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use spenso::shadowing::TensorCollectFilter;
@@ -581,12 +578,20 @@ pub enum DiagramError {
         attribute: &'static str,
         value: String,
     },
+    /// A DOT attribute whose value FeynKit could derive from the graph, but which states a
+    /// different value.
+    #[error("DOT attribute '{attribute}' on {target} contradicts the graph: {reason}")]
+    ContradictoryDotAttribute {
+        target: String,
+        attribute: &'static str,
+        reason: String,
+    },
     #[error("external index {0} cannot be incremented while importing DOT")]
     DotExternalIndexOverflow(usize),
     #[error("failed to parse DOT: {0}")]
     DotParse(String),
     #[error(
-        "diagram DOT model fingerprint {serialized} does not match supplied model structure {actual}; a legacy full fingerprint matches only an unchanged model"
+        "diagram DOT model fingerprint {serialized} does not match supplied model structure {actual}"
     )]
     DotModelFingerprintMismatch {
         serialized: String,
@@ -747,7 +752,6 @@ struct DiagramSerde {
     symmetry_factor: u128,
     overall_factor: String,
     numerator: String,
-    #[serde(default)]
     numerator_source: NumeratorSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     num_interface: Option<Vec<String>>,
@@ -2299,11 +2303,40 @@ impl FeynmanDiagram {
         Ok(())
     }
 
-    /// Serialize to a stable DOT dialect that can be parsed by [`Self::from_dot`].
-    /// The graph's `feynkit_name` attribute contains a JSON optional string, so
-    /// an absent name remains distinct from an explicitly empty name.
-    pub fn to_dot(&self) -> Result<String, DiagramError> {
-        let mut output = String::new();
+    /// The annotated DOT of this diagram as a linnet [`DotGraph`], which
+    /// [`DotDiagram::from_dot_graph`] reads back as this diagram.
+    ///
+    /// The graph keeps the diagram's indices: DOT node `n`, edge `e` and half-edge `h` are
+    /// [`VertexId`] `n`, [`EdgeId`] `e` and the `h`-th entry of [`Self::half_edges`], so the
+    /// ports of the written DOT carry the half-edge order. Nodes are named `v{id}` and carry
+    /// the vertex name in [`DotKeys::FEYNKIT_NAME`]; edge orientation is the graph's own.
+    /// Statement values are raw strings, which linnet quotes when writing, and every key is
+    /// one of [`DotDiagram::ANNOTATED_KEYS`]. The graph's [`DotKeys::FEYNKIT_NAME`] is a
+    /// JSON optional string, so an absent name remains distinct from an explicitly empty
+    /// one. An application adds its own statements by the same indices.
+    ///
+    /// ```
+    /// # use feynkit_graph::{DiagramError, DotKeys, FeynmanDiagram, VertexId};
+    /// # use feynkit_model::Model;
+    /// # use linnet::half_edge::NodeIndex;
+    /// # fn main() -> Result<(), DiagramError> {
+    /// let diagram = FeynmanDiagram::from_dot(
+    ///     Model::phi3(),
+    ///     "digraph { ext [style=invis]; ext -> a [particle=phi]; a -> b [particle=phi]; \
+    ///      b -> a [particle=phi]; b -> ext [particle=phi]; }",
+    /// )?;
+    /// let dot = diagram.to_dot_graph()?;
+    /// let node = &dot.graph[NodeIndex(1)];
+    /// assert_eq!(node.name.as_deref(), Some("v1"));
+    /// let vertex = diagram.vertex(VertexId(1)).unwrap();
+    /// assert_eq!(node.statements[DotKeys::FEYNKIT_NAME], vertex.name);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns an error when a numerator cannot be written or when a vertex rule or particle
+    /// is missing from the model.
+    pub fn to_dot_graph(&self) -> Result<DotGraph, DiagramError> {
         let snapshot = self.serde_view()?;
         let loop_momentum_edges = self
             .loop_momentum_basis
@@ -2312,50 +2345,34 @@ impl FeynmanDiagram {
             .map(|edge| edge.0.to_string())
             .collect::<Vec<_>>()
             .join(",");
-        writeln!(output, "digraph feynkit {{")?;
-        let mut graph = vec![
-            (
-                DotKeys::FEYNKIT_NAME,
-                dot_value(&serde_json::to_string(&self.name)?),
-            ),
+        let mut statements = vec![
+            (DotKeys::FEYNKIT_NAME, serde_json::to_string(&self.name)?),
             (
                 DotKeys::MODEL_FINGERPRINT,
-                dot_value(&self.model.structure_fingerprint().to_string()),
+                self.model.structure_fingerprint().to_string(),
             ),
             (DotKeys::SYMMETRY_FACTOR, self.symmetry_factor.to_string()),
-            (DotKeys::OVERALL_FACTOR, dot_value(&snapshot.overall_factor)),
-            (DotKeys::NUMERATOR, dot_value(&snapshot.numerator)),
-            (
-                DotKeys::NUMERATOR_PREFACTOR,
-                dot_value(&snapshot.numerator_prefactor),
-            ),
-            (DotKeys::PROJECTOR, dot_value(&snapshot.projector)),
-            (
-                DotKeys::LOOP_MOMENTUM_EDGES,
-                dot_value(&loop_momentum_edges),
-            ),
+            (DotKeys::OVERALL_FACTOR, snapshot.overall_factor),
+            (DotKeys::NUMERATOR, snapshot.numerator),
+            (DotKeys::NUMERATOR_PREFACTOR, snapshot.numerator_prefactor),
+            (DotKeys::PROJECTOR, snapshot.projector),
+            (DotKeys::LOOP_MOMENTUM_EDGES, loop_momentum_edges),
             (
                 DotKeys::LOOP_MOMENTUM_BASIS,
-                dot_value(&serde_json::to_string(self.loop_momentum_basis())?),
+                serde_json::to_string(self.loop_momentum_basis())?,
             ),
-            (
-                DotKeys::HALF_EDGE_ORDER,
-                dot_value(&serde_json::to_string(&snapshot.half_edge_order)?),
-            ),
-            (
-                DotKeys::CUTS,
-                dot_value(&serde_json::to_string(&self.cuts)?),
-            ),
+            (DotKeys::CUTS, serde_json::to_string(&self.cuts)?),
             (
                 DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES,
-                dot_value(&serde_json::to_string(&self.topology_threshold_candidates)?),
+                serde_json::to_string(&self.topology_threshold_candidates)?,
             ),
             (
                 DotKeys::NUMERATOR_SOURCE,
-                dot_value(match snapshot.numerator_source {
+                match snapshot.numerator_source {
                     NumeratorSource::Derived => "derived",
                     NumeratorSource::Explicit => "explicit",
-                }),
+                }
+                .to_owned(),
             ),
         ];
         for (key, interface) in [
@@ -2367,106 +2384,156 @@ impl FeynmanDiagram {
             (DotKeys::PROJECTOR_INTERFACE, &snapshot.projector_interface),
         ] {
             if let Some(interface) = interface {
-                graph.push((key, dot_value(&serde_json::to_string(interface)?)));
+                statements.push((key, serde_json::to_string(interface)?));
             }
         }
         // Only selection-only diagrams carry this attribute.
         if !self.spectator_cuts.is_empty() {
-            graph.push((
+            statements.push((
                 DotKeys::SPECTATOR_CUTS,
-                dot_value(&serde_json::to_string(&self.spectator_cuts)?),
+                serde_json::to_string(&self.spectator_cuts)?,
             ));
         }
-        writeln!(output, "  graph [{}];", Self::dot_statements(&graph))?;
+        let global_data = GlobalData {
+            name: "feynkit".to_owned(),
+            statements: statements
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+            ..GlobalData::from(())
+        };
+        let mut graph = self.graph.map_data_ref_result(
+            |_, _, _| Ok(DotVertexData::empty()),
+            |_, id, _, edge| {
+                Ok::<_, DiagramError>(EdgeData {
+                    orientation: edge.orientation,
+                    data: self.edge_dot_data(edge.data, &snapshot.edges[id.0].1)?,
+                })
+            },
+            |_| Ok(DotHedgeData::default()),
+        )?;
         // serde_view collects these same immutable iterators in order. Reuse its
         // checked notation rather than reconstructing the local carriers again.
         for ((id, vertex), serialized) in self.vertices().zip(&snapshot.vertices) {
-            let mut statements = vec![
-                ("id", id.0.to_string()),
-                (DotKeys::FEYNKIT_NAME, dot_value(&vertex.name)),
-            ];
-            if let Some(rule) = vertex.interaction {
-                statements.push((DotKeys::INTERACTION_ID, rule.index().to_string()));
-                statements.push((
-                    DotKeys::INTERACTION,
-                    dot_value(&self.model.vertex_rule_by_id(rule)?.name),
-                ));
-            }
-            if let Some(interface) = &serialized.num_interface {
-                statements.push((
-                    DotKeys::NUM_INTERFACE,
-                    dot_value(&serde_json::to_string(interface)?),
-                ));
-            }
-            statements.push((DotKeys::NUMERATOR, dot_value(&serialized.numerator)));
-            writeln!(
-                output,
-                "  v{} [{}];",
-                id.0,
-                Self::dot_statements(&statements)
-            )?;
+            graph[NodeIndex(id.0)] = self.vertex_dot_data(id, vertex, serialized)?;
         }
-        for ((id, endpoints, edge), (_, serialized)) in self.edges().zip(&snapshot.edges) {
-            let source = endpoints
-                .source
-                .map(|vertex| format!("v{}", vertex.0))
-                .unwrap_or_else(|| format!("ext{}", id.0));
-            let target = endpoints
-                .target
-                .map(|vertex| format!("v{}", vertex.0))
-                .unwrap_or_else(|| format!("ext{}", id.0));
-            if endpoints.source.is_none() || endpoints.target.is_none() {
-                // Linnet consumes invisible DOT endpoints as dangling half-edges,
-                // never as interaction vertices in the imported graph.
-                writeln!(output, "  ext{} [style=invis];", id.0)?;
-            }
-            let particle = self.model.particle_by_id(edge.particle)?;
-            let orientation =
-                linnet::half_edge::EdgeAccessors::orientation(&self.graph, EdgeIndex(id.0));
-            let direction = match orientation {
-                Orientation::Default => "forward",
-                Orientation::Reversed => "back",
-                Orientation::Undirected => "none",
-            };
-            let mut statements = vec![
-                ("id", id.0.to_string()),
-                (DotKeys::PARTICLE_ID, edge.particle.index().to_string()),
-                (DotKeys::PDG, particle.pdg_code.to_string()),
-                (DotKeys::PARTICLE, dot_value(&particle.name)),
-                (DotKeys::DIRECTED, edge.directed.to_string()),
-                (DotKeys::SOURCE_SLOT, edge.source_slot.0.to_string()),
-                (DotKeys::TARGET_SLOT, edge.target_slot.0.to_string()),
-                ("dir", direction.to_owned()),
-                (
-                    DotKeys::EXTERNAL,
-                    dot_value(&serde_json::to_string(&edge.external)?),
-                ),
-                (DotKeys::IS_DUMMY, edge.is_dummy.to_string()),
-                (DotKeys::NUMERATOR, dot_value(&serialized.numerator)),
-            ];
-            if let Some(interface) = &serialized.num_interface {
-                statements.push((
-                    DotKeys::NUM_INTERFACE,
-                    dot_value(&serde_json::to_string(interface)?),
-                ));
-            }
-            writeln!(
-                output,
-                "  {source} -> {target} [{}];",
-                Self::dot_statements(&statements)
-            )?;
-        }
-        writeln!(output, "}}")?;
-        Ok(output)
+        let dot = DotGraph { global_data, graph };
+        debug_assert!(
+            Self::dot_half_edges(&dot).eq(self.half_edges()),
+            "mapping the diagram graph keeps its half-edge order"
+        );
+        Ok(dot)
     }
 
-    /// `key=value` DOT statements separated by commas; values are already escaped.
-    fn dot_statements(statements: &[(&str, String)]) -> String {
-        statements
-            .iter()
-            .map(|(key, value)| format!("{key}={value}"))
-            .collect::<Vec<_>>()
-            .join(", ")
+    /// The annotated DOT node of vertex `id`.
+    fn vertex_dot_data(
+        &self,
+        id: VertexId,
+        vertex: &DiagramVertex,
+        serialized: &DiagramVertexSerde,
+    ) -> Result<DotVertexData, DiagramError> {
+        let mut data = DotVertexData::empty();
+        data.name = Some(format!("v{}", id.0));
+        data.add_statement(DotKeys::FEYNKIT_NAME, &vertex.name);
+        if let Some(rule) = vertex.interaction {
+            data.add_statement(DotKeys::INTERACTION_ID, rule.index());
+            data.add_statement(
+                DotKeys::INTERACTION,
+                &self.model.vertex_rule_by_id(rule)?.name,
+            );
+        }
+        if let Some(interface) = &serialized.num_interface {
+            data.add_statement(DotKeys::NUM_INTERFACE, serde_json::to_string(interface)?);
+        }
+        data.add_statement(DotKeys::NUMERATOR, &serialized.numerator);
+        Ok(data)
+    }
+
+    /// The annotated DOT statements of `edge`.
+    fn edge_dot_data(
+        &self,
+        edge: &DiagramEdge,
+        serialized: &DiagramEdgeSerde,
+    ) -> Result<DotEdgeData, DiagramError> {
+        let particle = self.model.particle_by_id(edge.particle)?;
+        let mut data = DotEdgeData::empty();
+        data.add_statement(DotKeys::PARTICLE_ID, edge.particle.index());
+        data.add_statement(DotKeys::PDG, particle.pdg_code);
+        data.add_statement(DotKeys::PARTICLE, &particle.name);
+        data.add_statement(DotKeys::DIRECTED, edge.directed);
+        data.add_statement(DotKeys::SOURCE_SLOT, edge.source_slot.0);
+        data.add_statement(DotKeys::TARGET_SLOT, edge.target_slot.0);
+        data.add_statement(DotKeys::EXTERNAL, serde_json::to_string(&edge.external)?);
+        data.add_statement(DotKeys::IS_DUMMY, edge.is_dummy);
+        data.add_statement(DotKeys::NUMERATOR, &serialized.numerator);
+        if let Some(interface) = &serialized.num_interface {
+            data.add_statement(DotKeys::NUM_INTERFACE, serde_json::to_string(interface)?);
+        }
+        Ok(data)
+    }
+
+    /// The half-edges of `dot` in its half-edge order, listed as [`Self::half_edges`]
+    /// lists those of a diagram. Annotated DOT carries this order in its ports.
+    fn dot_half_edges(dot: &DotGraph) -> impl Iterator<Item = DiagramHalfEdge> + '_ {
+        dot.iter_hedges().map(|(hedge, _)| DiagramHalfEdge {
+            edge: EdgeId(dot[&hedge].0),
+            endpoint: match dot.flow(hedge) {
+                Flow::Source => DiagramEndpoint::Source,
+                Flow::Sink => DiagramEndpoint::Target,
+            },
+        })
+    }
+
+    /// The half-edge order of annotated `dot`, which its half-edge indices (the ports of
+    /// the text) carry. A stated [`DotKeys::HALF_EDGE_ORDER`] must state that same order.
+    ///
+    /// # Errors
+    /// Returns [`DiagramError::ContradictoryDotAttribute`] when a stated order differs
+    /// from the ports', and [`DiagramError::InvalidDotAttribute`] when it is not a JSON
+    /// list of half-edges.
+    fn annotated_half_edge_order(dot: &DotGraph) -> Result<Vec<DiagramHalfEdge>, DiagramError> {
+        let stated: Option<Vec<DiagramHalfEdge>> = Self::json_attribute(
+            &dot.global_data.statements,
+            "graph",
+            DotKeys::HALF_EDGE_ORDER,
+        )?;
+        let order = Self::dot_half_edges(dot).collect::<Vec<_>>();
+        if stated.is_some_and(|stated| stated != order) {
+            return Err(DiagramError::ContradictoryDotAttribute {
+                target: "graph".to_owned(),
+                attribute: DotKeys::HALF_EDGE_ORDER,
+                reason: "the stated half-edge order differs from the order of the ports, \
+                         which now carry it"
+                    .to_owned(),
+            });
+        }
+        Ok(order)
+    }
+
+    /// The annotated DOT text of this diagram: [`Self::to_dot_graph`] written by linnet.
+    ///
+    /// [`Self::from_dot`] reads it back as this diagram, so writing the result again gives
+    /// the same text.
+    ///
+    /// ```
+    /// # use feynkit_graph::{DiagramError, FeynmanDiagram};
+    /// # use feynkit_model::Model;
+    /// # fn main() -> Result<(), DiagramError> {
+    /// let diagram = FeynmanDiagram::from_dot(
+    ///     Model::phi3(),
+    ///     "digraph { ext [style=invis]; ext -> a [particle=phi]; a -> b [particle=phi]; \
+    ///      b -> a [particle=phi]; b -> ext [particle=phi]; }",
+    /// )?;
+    /// let dot = diagram.to_dot()?;
+    /// let restored = FeynmanDiagram::from_dot(diagram.model_arc(), &dot)?;
+    /// assert_eq!(restored.to_dot()?, dot);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::to_dot_graph`].
+    pub fn to_dot(&self) -> Result<String, DiagramError> {
+        Ok(self.to_dot_graph()?.debug_dot())
     }
 
     /// Parse compact model-aware DOT or the stable dialect emitted by [`Self::to_dot`].
@@ -2480,358 +2547,202 @@ impl FeynmanDiagram {
 
     /// Parse the stable dialect emitted by [`Self::to_dot`]. All of its factors are explicit.
     fn from_annotated_dot(model: Arc<Model>, parsed: DotGraph) -> Result<DotDiagram, DiagramError> {
-        let serialized_fingerprint = parsed
-            .global_data
-            .statements
-            .get(DotKeys::MODEL_FINGERPRINT)
-            .ok_or_else(|| DiagramError::MissingDotAttribute {
-                target: "graph".to_owned(),
-                attribute: DotKeys::MODEL_FINGERPRINT,
-            })?;
+        // The full writer states every key read below as required; none has a default,
+        // and a key FeynKit could derive must agree with the derived value.
+        let statements = &parsed.global_data.statements;
+        let graph = "graph";
+        let contradiction =
+            |target: &str, attribute, reason: String| DiagramError::ContradictoryDotAttribute {
+                target: target.to_owned(),
+                attribute,
+                reason,
+            };
+        let serialized_fingerprint =
+            Self::required_attribute(statements, graph, DotKeys::MODEL_FINGERPRINT)?;
         let actual_fingerprint = model.structure_fingerprint();
-        // DOT written before structure fingerprints carries the full model fingerprint,
-        // which identifies only the unchanged model. Export upgrades it.
-        if serialized_fingerprint != &actual_fingerprint.to_string()
-            && serialized_fingerprint != &model.fingerprint().to_string()
-        {
+        if serialized_fingerprint != &actual_fingerprint.to_string() {
             return Err(DiagramError::DotModelFingerprintMismatch {
                 serialized: serialized_fingerprint.clone(),
                 actual: actual_fingerprint,
             });
         }
-        let name = parsed
-            .global_data
-            .statements
-            .get(DotKeys::FEYNKIT_NAME)
-            .map(|name| serde_json::from_str::<Option<String>>(name))
-            .transpose()?
-            .unwrap_or_else(|| Some(parsed.global_data.name.clone()));
-        let symmetry_factor = parsed
-            .global_data
-            .statements
-            .get(DotKeys::SYMMETRY_FACTOR)
-            .map_or(Ok(1), |value| {
-                value
-                    .parse()
-                    .map_err(|_| DiagramError::InvalidDotAttribute {
-                        target: "graph".to_owned(),
-                        attribute: DotKeys::SYMMETRY_FACTOR,
-                        value: value.clone(),
-                    })
+        Self::required_attribute(statements, graph, DotKeys::NUMERATOR)?;
+        Self::required_attribute(statements, graph, DotKeys::NUMERATOR_SOURCE)?;
+        let numerator = Self::dot_numerator(&model, statements)?.expect("the numerator is stated");
+        let expression = |key| {
+            let value = Self::required_attribute(statements, graph, key)?.clone();
+            Self::parse_expression(Some(&model), key, value)
+        };
+        let basis: LoopMomentumBasis =
+            Self::required_json(statements, graph, DotKeys::LOOP_MOMENTUM_BASIS)?;
+        let loop_edges =
+            Self::listed_edges(statements, DotKeys::LOOP_MOMENTUM_EDGES)?.ok_or_else(|| {
+                DiagramError::MissingDotAttribute {
+                    target: graph.to_owned(),
+                    attribute: DotKeys::LOOP_MOMENTUM_EDGES,
+                }
             })?;
-        let overall_factor = parsed
-            .global_data
-            .statements
-            .get(DotKeys::OVERALL_FACTOR)
-            .cloned()
-            .unwrap_or_else(|| "1".to_owned());
-        let numerator_prefactor = parsed
-            .global_data
-            .statements
-            .get(DotKeys::NUMERATOR_PREFACTOR)
-            .cloned()
-            .unwrap_or_else(|| "1".to_owned());
-        let projector = parsed
-            .global_data
-            .statements
-            .get(DotKeys::PROJECTOR)
-            .cloned()
-            .unwrap_or_else(|| "1".to_owned());
-        let loop_momentum_edges = parsed
-            .global_data
-            .statements
-            .get(DotKeys::LOOP_MOMENTUM_EDGES)
-            .map(|edges| {
-                edges
-                    .split(',')
-                    .filter(|edge| !edge.is_empty())
-                    .map(|edge| {
-                        edge.parse()
-                            .map(EdgeId)
-                            .map_err(|_| DiagramError::InvalidDotAttribute {
-                                target: "graph".to_owned(),
-                                attribute: DotKeys::LOOP_MOMENTUM_EDGES,
-                                value: edges.clone(),
-                            })
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
-        let cuts = parsed
-            .global_data
-            .statements
-            .get(DotKeys::CUTS)
-            .ok_or_else(|| DiagramError::MissingDotAttribute {
-                target: "graph".to_owned(),
-                attribute: DotKeys::CUTS,
-            })
-            .and_then(|cuts| {
-                serde_json::from_str::<Vec<DiagramCut>>(cuts).map_err(|_| {
-                    DiagramError::InvalidDotAttribute {
-                        target: "graph".to_owned(),
-                        attribute: DotKeys::CUTS,
-                        value: cuts.clone(),
-                    }
-                })
-            })?;
-        let topology_threshold_candidates = parsed
-            .global_data
-            .statements
-            .get(DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES)
-            .ok_or_else(|| DiagramError::MissingDotAttribute {
-                target: "graph".to_owned(),
-                attribute: DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES,
-            })
-            .and_then(|candidates| {
-                serde_json::from_str::<Vec<DiagramThresholdCandidate>>(candidates).map_err(|_| {
-                    DiagramError::InvalidDotAttribute {
-                        target: "graph".to_owned(),
-                        attribute: DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES,
-                        value: candidates.clone(),
-                    }
-                })
-            })?;
-
-        let spectator_cuts = parsed
-            .global_data
-            .statements
-            .get(DotKeys::SPECTATOR_CUTS)
-            .map(|spectator_cuts| {
-                serde_json::from_str::<Vec<DiagramSpectatorCut>>(spectator_cuts).map_err(|_| {
-                    DiagramError::InvalidDotAttribute {
-                        target: "graph".to_owned(),
-                        attribute: DotKeys::SPECTATOR_CUTS,
-                        value: spectator_cuts.clone(),
-                    }
-                })
-            })
-            .transpose()?
-            .unwrap_or_default();
-
-        // An absent aggregate numerator is one.
-        let numerator = Self::dot_numerator(&model, &parsed.global_data.statements, Some("1"))?
-            .expect("an absent numerator is one");
+        if !loop_edges
+            .iter()
+            .map(|&edge| EdgeId(edge))
+            .eq(basis.loop_edges.iter().copied())
+        {
+            return Err(contradiction(
+                graph,
+                DotKeys::LOOP_MOMENTUM_EDGES,
+                format!(
+                    "the loop edges of {} are {:?}",
+                    DotKeys::LOOP_MOMENTUM_BASIS,
+                    basis.loop_edges
+                ),
+            ));
+        }
+        let spectator_cuts: Option<Vec<DiagramSpectatorCut>> =
+            Self::json_attribute(statements, graph, DotKeys::SPECTATOR_CUTS)?;
         let mut derived_summary = None;
-        let mut builder = FeynmanDiagramBuilder::new(Arc::clone(&model), name)
-            .symmetry_factor(symmetry_factor)
-            .overall_factor(Self::parse_expression(
-                Some(&model),
-                "overall factor",
-                overall_factor,
-            )?)
-            .numerator_prefactor(NumeratorInterface::admit(
-                Self::parse_expression(Some(&model), "numerator prefactor", numerator_prefactor)?,
-                parsed
-                    .global_data
-                    .statements
-                    .get(DotKeys::NUMERATOR_PREFACTOR_INTERFACE)
-                    .map(|value| NumeratorInterface::parse_with_model(value, &model))
-                    .transpose()?,
-            )?)
-            .projector(NumeratorInterface::admit(
-                Self::parse_expression(Some(&model), "projector", projector)?,
-                parsed
-                    .global_data
-                    .statements
-                    .get(DotKeys::PROJECTOR_INTERFACE)
-                    .map(|value| NumeratorInterface::parse_with_model(value, &model))
-                    .transpose()?,
-            )?)
-            .cuts(cuts)
-            .topology_threshold_candidates(topology_threshold_candidates)
-            .spectator_cuts(spectator_cuts);
+        let mut builder = FeynmanDiagramBuilder::new(
+            Arc::clone(&model),
+            Self::required_json(statements, graph, DotKeys::FEYNKIT_NAME)?,
+        )
+        .symmetry_factor(Self::parsed_attribute(
+            statements,
+            graph,
+            DotKeys::SYMMETRY_FACTOR,
+        )?)
+        .overall_factor(expression(DotKeys::OVERALL_FACTOR)?)
+        .numerator_prefactor(Self::ported_expression(
+            &model,
+            statements,
+            expression(DotKeys::NUMERATOR_PREFACTOR)?,
+            DotKeys::NUMERATOR_PREFACTOR_INTERFACE,
+        )?)
+        .projector(Self::ported_expression(
+            &model,
+            statements,
+            expression(DotKeys::PROJECTOR)?,
+            DotKeys::PROJECTOR_INTERFACE,
+        )?)
+        .loop_momentum_basis(basis)
+        .cuts(Self::required_json(statements, graph, DotKeys::CUTS)?)
+        .topology_threshold_candidates(Self::required_json(
+            statements,
+            graph,
+            DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES,
+        )?)
+        .spectator_cuts(spectator_cuts.unwrap_or_default());
         match numerator {
             DotNumerator::Explicit(summary) => builder = builder.numerator(summary),
             DotNumerator::Derived(summary) => derived_summary = Some(summary),
         }
+        // A vertex or edge numerator with the tensor ports it declares.
+        let fragment = |statements: &BTreeMap<String, String>, target: &str, field| {
+            let value = Self::required_attribute(statements, target, DotKeys::NUMERATOR)?;
+            let expression = Self::parse_expression(Some(&model), field, value.clone())?;
+            Self::ported_expression(&model, statements, expression, DotKeys::NUM_INTERFACE)
+        };
 
         let mut node_map = BTreeMap::new();
         for (node, _, data) in parsed.iter_nodes() {
             let target = format!("vertex {}", node.0);
-            let vertex_name = data
-                .statements
-                .get(DotKeys::FEYNKIT_NAME)
-                .cloned()
-                .or_else(|| data.name.clone())
-                .unwrap_or_else(|| format!("v{}", node.0));
-            let interaction = data
-                .statements
-                .get(DotKeys::INTERACTION_ID)
-                .map(|id| {
-                    id.parse::<usize>()
-                        .map_err(|_| DiagramError::InvalidDotAttribute {
-                            target: target.clone(),
-                            attribute: DotKeys::INTERACTION_ID,
-                            value: id.clone(),
-                        })
-                        .and_then(|id| model.vertex_rule_id_at(id).map_err(Into::into))
-                })
-                .transpose()?;
-            if data.statements.contains_key(DotKeys::EXTERNAL_STATE) {
+            let statements = &data.statements;
+            if statements.contains_key(DotKeys::EXTERNAL_STATE) {
                 return Err(DiagramError::Invariant {
                     operation: "reading finalized DOT vertices",
                     message: "external states must be represented by dangling or sewn edges, not vertices".into(),
                 });
             }
+            let interaction = if statements.contains_key(DotKeys::INTERACTION)
+                || statements.contains_key(DotKeys::INTERACTION_ID)
+            {
+                let rule = model.vertex_rule_id_at(Self::parsed_attribute(
+                    statements,
+                    &target,
+                    DotKeys::INTERACTION_ID,
+                )?)?;
+                let name = Self::required_attribute(statements, &target, DotKeys::INTERACTION)?;
+                let expected = &model.vertex_rule_by_id(rule)?.name;
+                if name != expected {
+                    return Err(contradiction(
+                        &target,
+                        DotKeys::INTERACTION,
+                        format!("interaction {} is {expected}", rule.index()),
+                    ));
+                }
+                Some(rule)
+            } else {
+                None
+            };
             let vertex = DiagramVertex {
-                name: vertex_name,
+                name: Self::required_attribute(statements, &target, DotKeys::FEYNKIT_NAME)?.clone(),
                 interaction,
-                numerator: NumeratorInterface::admit(
-                    Self::parse_expression(
-                        Some(&model),
-                        "vertex numerator",
-                        data.statements
-                            .get(DotKeys::NUMERATOR)
-                            .cloned()
-                            .unwrap_or_else(|| "1".to_owned()),
-                    )?,
-                    data.statements
-                        .get(DotKeys::NUM_INTERFACE)
-                        .map(|value| NumeratorInterface::parse_with_model(value, &model))
-                        .transpose()?,
-                )?
-                .into(),
+                numerator: fragment(statements, &target, "vertex numerator")?.into(),
             };
             node_map.insert(node, builder.add_vertex(vertex));
         }
 
+        let externals = parsed
+            .iter_edges()
+            .map(|(_, edge, data)| {
+                let target = format!("edge {}", edge.0);
+                Self::required_json::<Option<ExternalLeg>>(
+                    &data.data.statements,
+                    &target,
+                    DotKeys::EXTERNAL,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let mut next_external = 0;
-        for (_, _, data) in parsed.iter_edges() {
-            if let Some(value) = data.data.statements.get(DotKeys::EXTERNAL)
-                && let Some(external) = serde_json::from_str::<Option<ExternalLeg>>(value)?
-            {
-                next_external = next_external.max(
-                    external
-                        .index
-                        .checked_add(1)
-                        .ok_or(DiagramError::DotExternalIndexOverflow(external.index))?,
-                );
-            }
+        for leg in externals.iter().flatten() {
+            let after = (leg.index.checked_add(1))
+                .ok_or(DiagramError::DotExternalIndexOverflow(leg.index))?;
+            next_external = next_external.max(after);
         }
-        for (pair, edge_id, data) in parsed.iter_edges() {
+        for ((pair, edge_id, data), external) in parsed.iter_edges().zip(externals) {
             let target = format!("edge {}", edge_id.0);
-            let _pdg: i64 = data
-                .data
-                .statements
-                .get(DotKeys::PDG)
-                .ok_or_else(|| DiagramError::MissingDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::PDG,
-                })?
-                .parse()
-                .map_err(|_| DiagramError::InvalidDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::PDG,
-                    value: data.data.statements[DotKeys::PDG].clone(),
-                })?;
-            let _particle_name = data
-                .data
-                .statements
-                .get(DotKeys::PARTICLE)
-                .cloned()
-                .ok_or_else(|| DiagramError::MissingDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::PARTICLE,
-                })?;
-            let particle_id = data
-                .data
-                .statements
-                .get(DotKeys::PARTICLE_ID)
-                .ok_or_else(|| DiagramError::MissingDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::PARTICLE_ID,
-                })?
-                .parse::<usize>()
-                .map_err(|_| DiagramError::InvalidDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::PARTICLE_ID,
-                    value: data.data.statements[DotKeys::PARTICLE_ID].clone(),
-                })?;
+            let statements = &data.data.statements;
+            let particle = model.particle_id_at(Self::parsed_attribute(
+                statements,
+                &target,
+                DotKeys::PARTICLE_ID,
+            )?)?;
+            let resolved = model.particle_by_id(particle)?;
+            let pdg: i64 = Self::parsed_attribute(statements, &target, DotKeys::PDG)?;
+            if pdg != resolved.pdg_code {
+                return Err(contradiction(
+                    &target,
+                    DotKeys::PDG,
+                    format!(
+                        "particle {} has PDG code {}",
+                        resolved.name, resolved.pdg_code
+                    ),
+                ));
+            }
+            if Self::required_attribute(statements, &target, DotKeys::PARTICLE)? != &resolved.name {
+                return Err(contradiction(
+                    &target,
+                    DotKeys::PARTICLE,
+                    format!("particle {} is {}", particle.index(), resolved.name),
+                ));
+            }
             let mut edge = DiagramEdge {
-                external: data
-                    .data
-                    .statements
-                    .get(DotKeys::EXTERNAL)
-                    .map(|value| serde_json::from_str::<Option<ExternalLeg>>(value))
-                    .transpose()?
-                    .flatten(),
-                is_dummy: data
-                    .data
-                    .statements
-                    .get(DotKeys::IS_DUMMY)
-                    .map(|value| {
-                        value
-                            .parse::<bool>()
-                            .map_err(|_| DiagramError::InvalidDotAttribute {
-                                target: target.clone(),
-                                attribute: DotKeys::IS_DUMMY,
-                                value: value.clone(),
-                            })
-                    })
-                    .transpose()?
-                    .unwrap_or(false),
-                particle: model.particle_id_at(particle_id)?,
-                directed: data.orientation != Orientation::Undirected,
-                numerator: NumeratorInterface::admit(
-                    Self::parse_expression(
-                        Some(&model),
-                        "edge numerator",
-                        data.data
-                            .statements
-                            .get(DotKeys::NUMERATOR)
-                            .cloned()
-                            .unwrap_or_else(|| "1".to_owned()),
-                    )?,
-                    data.data
-                        .statements
-                        .get(DotKeys::NUM_INTERFACE)
-                        .map(|value| NumeratorInterface::parse_with_model(value, &model))
-                        .transpose()?,
-                )?
-                .into(),
+                external,
+                is_dummy: Self::parsed_attribute(statements, &target, DotKeys::IS_DUMMY)?,
+                particle,
+                directed: Self::parsed_attribute(statements, &target, DotKeys::DIRECTED)?,
+                numerator: fragment(statements, &target, "edge numerator")?.into(),
                 source_slot: VertexSlot(0),
                 target_slot: VertexSlot(0),
             };
-            let source_slot = data
-                .data
-                .statements
-                .get(DotKeys::SOURCE_SLOT)
-                .ok_or_else(|| DiagramError::MissingDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::SOURCE_SLOT,
-                })?
-                .parse()
-                .map(VertexSlot)
-                .map_err(|_| DiagramError::InvalidDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::SOURCE_SLOT,
-                    value: data.data.statements[DotKeys::SOURCE_SLOT].clone(),
-                })?;
-            let target_slot = data
-                .data
-                .statements
-                .get(DotKeys::TARGET_SLOT)
-                .ok_or_else(|| DiagramError::MissingDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::TARGET_SLOT,
-                })?
-                .parse()
-                .map(VertexSlot)
-                .map_err(|_| DiagramError::InvalidDotAttribute {
-                    target: target.clone(),
-                    attribute: DotKeys::TARGET_SLOT,
-                    value: data.data.statements[DotKeys::TARGET_SLOT].clone(),
-                })?;
-            if let Some(directed) = data.data.statements.get(DotKeys::DIRECTED) {
-                edge.directed =
-                    directed
-                        .parse()
-                        .map_err(|_| DiagramError::InvalidDotAttribute {
-                            target: target.clone(),
-                            attribute: DotKeys::DIRECTED,
-                            value: directed.clone(),
-                        })?;
-            }
+            let source_slot = VertexSlot(Self::parsed_attribute(
+                statements,
+                &target,
+                DotKeys::SOURCE_SLOT,
+            )?);
+            let target_slot = VertexSlot(Self::parsed_attribute(
+                statements,
+                &target,
+                DotKeys::TARGET_SLOT,
+            )?);
 
             match pair {
                 HedgePair::Paired { source, sink } | HedgePair::Split { source, sink, .. } => {
@@ -2887,34 +2798,8 @@ impl FeynmanDiagram {
                 .map(|(_, _, edge)| edge.orientation)
                 .collect(),
         );
-        builder.half_edge_order = Some(
-            match parsed.global_data.statements.get(DotKeys::HALF_EDGE_ORDER) {
-                Some(order) => serde_json::from_str(order)?,
-                None => parsed
-                    .iter_hedges()
-                    .map(|(hedge, _)| DiagramHalfEdge {
-                        edge: EdgeId(parsed[&hedge].0),
-                        endpoint: match parsed.flow(hedge) {
-                            Flow::Source => DiagramEndpoint::Source,
-                            Flow::Sink => DiagramEndpoint::Target,
-                        },
-                    })
-                    .collect(),
-            },
-        );
-        if let Some(basis) = parsed
-            .global_data
-            .statements
-            .get(DotKeys::LOOP_MOMENTUM_BASIS)
-        {
-            builder.loop_momentum_basis = Some(serde_json::from_str(basis)?);
-        }
-        let stored_basis = builder.loop_momentum_basis.is_some();
+        builder.half_edge_order = Some(Self::annotated_half_edge_order(&parsed)?);
         let diagram = builder.build()?;
-        let diagram = match loop_momentum_edges.filter(|_| !stored_basis) {
-            Some(edges) => diagram.with_loop_momentum_edges(&edges),
-            None => Ok(diagram),
-        }?;
         if let Some(summary) = derived_summary {
             Self::validate_numerator_summary(diagram.numerator()?, &summary)?;
         }
@@ -2948,8 +2833,7 @@ impl FeynmanDiagram {
     ///
     /// Each graph accepts the same compact or annotated dialect as [`Self::from_dot`].
     /// Annotated exports must carry the structure fingerprint of `model`; numeric
-    /// parameter values may differ. A legacy full model fingerprint is accepted
-    /// only for the unchanged model.
+    /// parameter values may differ.
     /// This is the canonical
     /// import path for a set of finalized cross-section diagrams because their
     /// typed physical cuts are retained graph by graph.
@@ -3889,29 +3773,42 @@ mod tests {
     #[test]
     fn compact_dot_records_attributes_and_explicit_factors() {
         let model = scalar_model();
-        let dot = DotDiagram::from_dot(
-            model,
-            r#"digraph triangle {
-                graph [num="5", tool="x"];
-                ext [style=invis];
-                a [num="2", tag=left];
-                ext -> a:4 [id=0, particle="phi"];
-                b -> ext [id=1, particle="phi", num="7"];
-                c -> ext [id=2, particle="phi"];
-                a -> b [id=3, particle="phi", num="3", lmb_id=0, label=q];
-                b -> c [id=4, particle="phi"];
-                c -> a [id=5, particle="phi"];
-            }"#,
-        )
-        .unwrap();
+        let triangle = |leg: &str| {
+            DotDiagram::from_dot(
+                Arc::clone(&model),
+                &format!(
+                    r#"digraph triangle {{
+                        graph [num="5", tool="x"];
+                        ext [style=invis];
+                        a [num="2", tag=left];
+                        ext -> a:4 [id=0, particle="phi"];
+                        b -> ext [id=1, particle="phi"{leg}];
+                        c -> ext [id=2, particle="phi"];
+                        a -> b [id=3, particle="phi", num="3", lmb_id=0, label=q];
+                        b -> c [id=4, particle="phi"];
+                        c -> a [id=5, particle="phi"];
+                    }}"#
+                ),
+            )
+        };
+        // External legs carry no numerator fragment: a leg `num` other than one, or a leg
+        // `num_interface` with ports, is refused.
+        for (leg, key) in [
+            (r#", num="7""#, DotKeys::NUM),
+            (r#", num_interface="[\"x\"]""#, DotKeys::NUM_INTERFACE),
+        ] {
+            assert!(matches!(
+                triangle(leg),
+                Err(DiagramError::InvalidDotAttribute { attribute, .. }) if attribute == key
+            ));
+        }
+        let dot = triangle(r#", num="1", num_interface="[]""#).unwrap();
         assert_eq!(dot.explicit.vertices, BTreeSet::from([VertexId(0)]));
         assert_eq!(dot.explicit.edges, BTreeSet::from([EdgeId(3)]));
         assert!(!dot.explicit.projector);
         assert_eq!(dot.attributes.graph["tool"], "x");
         assert_eq!(dot.attributes.vertices[0]["tag"], "left");
         assert_eq!(dot.attributes.edges[3]["label"], "q");
-        // External legs carry no numerator fragment: their `num` stays an attribute.
-        assert_eq!(dot.attributes.edges[1]["num"], "7");
         assert_eq!(dot.diagram.numerator().unwrap().expression(), &Atom::num(6));
         assert_eq!(
             dot.diagram.numerator_prefactor().expression(),
@@ -4344,11 +4241,12 @@ mod tests {
             cut_scalar_bubble(),
             selection_only_scalar_bubble(),
         ] {
-            let dot = diagram.to_dot().unwrap().replace(
-                &format!("model_fingerprint=\"{}\", ", model.structure_fingerprint()),
-                "",
-            );
-            let restored = DotDiagram::from_dot(model.clone(), &dot).unwrap();
+            let mut dot = diagram.to_dot_graph().unwrap();
+            dot.global_data
+                .statements
+                .remove(DotKeys::MODEL_FINGERPRINT)
+                .unwrap();
+            let restored = DotDiagram::from_dot_graph(model.clone(), dot).unwrap();
             assert_eq!(restored.dialect, DotDialect::Compact);
             assert_eq!(
                 restored.diagram.to_json().unwrap(),
@@ -4406,6 +4304,186 @@ mod tests {
             )
             .unwrap();
         builder.build().unwrap()
+    }
+
+    /// A twelve-point scalar ring with an external leg at every vertex. Vertex `i` is
+    /// named `n{11 - i}`, so neither the vertex names nor the DOT node names `v{i}` sort
+    /// in index order. `half_edge_order` replaces the order of the half-edges as added.
+    fn twelve_point_ring(half_edge_order: Option<Vec<DiagramHalfEdge>>) -> FeynmanDiagram {
+        let model = scalar_model();
+        let rule = model.vertex_rule_id_at(0).unwrap();
+        let particle = model.particle_id_at(0).unwrap();
+        let mut builder = FeynmanDiagram::builder(Arc::clone(&model), "ring");
+        let vertices = (0..12)
+            .map(|index| {
+                builder.add_vertex(DiagramVertex::interaction(format!("n{}", 11 - index), rule))
+            })
+            .collect::<Vec<_>>();
+        for (index, &vertex) in vertices.iter().enumerate() {
+            let name = format!("p{index}");
+            if index % 2 == 0 {
+                let leg = external_edge(particle, &name, index, ExternalState::Incoming);
+                builder.add_edge(None, vertex, leg).unwrap();
+            } else {
+                let leg = external_edge(particle, &name, index, ExternalState::Outgoing);
+                builder.add_edge(vertex, None, leg).unwrap();
+            }
+        }
+        for (index, &vertex) in vertices.iter().enumerate() {
+            let next = vertices[(index + 1) % vertices.len()];
+            builder
+                .add_edge(vertex, next, DiagramEdge::new(particle, false))
+                .unwrap();
+        }
+        match half_edge_order {
+            Some(order) => builder.half_edge_order(order),
+            None => builder,
+        }
+        .build()
+        .unwrap()
+    }
+
+    /// Annotated DOT keeps the diagram's vertex, edge and half-edge indices through
+    /// linnet, so it reads back as the same diagram without a `half_edge_order` key,
+    /// even when names sort unlike indices and half-edges are not in insertion order.
+    #[test]
+    fn annotated_dot_round_trips_the_diagram_frame() {
+        let mut order = twelve_point_ring(None).half_edges().collect::<Vec<_>>();
+        order.reverse();
+        let diagram = twelve_point_ring(Some(order.clone()));
+        assert_eq!(diagram.half_edges().collect::<Vec<_>>(), order);
+
+        let graph = diagram.to_dot_graph().unwrap();
+        for (node, _, data) in graph.iter_nodes() {
+            assert_eq!(data.name, Some(format!("v{}", node.0)));
+            assert_eq!(
+                data.statements[DotKeys::FEYNKIT_NAME],
+                format!("n{}", 11 - node.0)
+            );
+        }
+        for (_, edge, data) in graph.iter_edges() {
+            let (_, _, expected) = diagram.edges().nth(edge.0).unwrap();
+            assert_eq!(
+                data.data.statements[DotKeys::EXTERNAL],
+                serde_json::to_string(&expected.external).unwrap()
+            );
+        }
+
+        let dot = diagram.to_dot().unwrap();
+        let restored = FeynmanDiagram::from_dot(diagram.model_arc(), &dot).unwrap();
+        assert_eq!(restored.half_edges().collect::<Vec<_>>(), order);
+        assert_eq!(restored.to_json().unwrap(), diagram.to_json().unwrap());
+        assert_eq!(restored.to_dot().unwrap(), dot);
+    }
+
+    /// A stated `half_edge_order` is consumed when it is the graph's own order and refused
+    /// otherwise, so a port-less file from before ports carried the order fails loudly.
+    #[test]
+    fn stated_half_edge_order_must_match_the_graph() {
+        let mut order = twelve_point_ring(None).half_edges().collect::<Vec<_>>();
+        order.reverse();
+        let diagram = twelve_point_ring(Some(order.clone()));
+        let read = |stated: String| {
+            let mut dot = diagram.to_dot_graph().unwrap();
+            (dot.global_data.statements).insert(DotKeys::HALF_EDGE_ORDER.into(), stated);
+            DotDiagram::from_dot_graph(diagram.model_arc(), dot)
+        };
+        let json = |order: &[DiagramHalfEdge]| serde_json::to_string(order).unwrap();
+        let read_back = read(json(&order)).unwrap();
+        assert!(read_back.attributes.graph.is_empty());
+        order.reverse();
+        assert!(matches!(
+            read(json(&order)),
+            Err(DiagramError::ContradictoryDotAttribute {
+                attribute: DotKeys::HALF_EDGE_ORDER,
+                ..
+            })
+        ));
+        assert!(matches!(
+            read("[0".into()),
+            Err(DiagramError::InvalidDotAttribute {
+                attribute: DotKeys::HALF_EDGE_ORDER,
+                ..
+            })
+        ));
+    }
+
+    /// The annotated reader requires every key the writer always states, and refuses a
+    /// derivable key that disagrees with the value it reads elsewhere.
+    #[test]
+    fn annotated_reader_requires_written_keys_and_checks_derivable_ones() {
+        let diagram = one_loop();
+        let written = diagram.to_dot_graph().unwrap();
+        let read = |edit: &dyn Fn(&mut DotGraph)| {
+            let mut dot = written.clone();
+            edit(&mut dot);
+            DotDiagram::from_dot_graph(diagram.model_arc(), dot)
+        };
+        let (vertex, edge) = (NodeIndex(0), EdgeIndex(0));
+        // Interfaces and spectator cuts are written only when present; without
+        // `model_fingerprint` the graph is compact.
+        let optional = [
+            DotKeys::MODEL_FINGERPRINT,
+            DotKeys::NUM_INTERFACE,
+            DotKeys::NUMERATOR_PREFACTOR_INTERFACE,
+            DotKeys::PROJECTOR_INTERFACE,
+            DotKeys::SPECTATOR_CUTS,
+        ];
+        let keys = |statements: &BTreeMap<String, String>| {
+            (statements.keys())
+                .filter(|key| !optional.contains(&key.as_str()))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut checked = 0;
+        for (entity, keys) in [
+            (DotEntity::Graph, keys(&written.global_data.statements)),
+            (DotEntity::Vertex, keys(&written[vertex].statements)),
+            (DotEntity::Edge, keys(&written[edge].statements)),
+        ] {
+            for key in keys {
+                let missing = read(&|dot| {
+                    match entity {
+                        DotEntity::Graph => dot.global_data.statements.remove(&key),
+                        DotEntity::Vertex => dot.graph[vertex].statements.remove(&key),
+                        DotEntity::Edge => dot.graph[edge].statements.remove(&key),
+                    }
+                    .unwrap();
+                });
+                match missing {
+                    Err(DiagramError::MissingDotAttribute { attribute, .. })
+                        if attribute == key => {}
+                    other => panic!("{entity:?} without {key}: {other:?}"),
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 20, "only {checked} keys checked");
+
+        for (key, edit) in [
+            (
+                DotKeys::LOOP_MOMENTUM_EDGES,
+                &(|dot: &mut DotGraph| {
+                    (dot.global_data.statements)
+                        .insert(DotKeys::LOOP_MOMENTUM_EDGES.into(), "".into());
+                }) as &dyn Fn(&mut DotGraph),
+            ),
+            (DotKeys::INTERACTION, &|dot| {
+                dot.graph[vertex].add_statement(DotKeys::INTERACTION, "not_a_rule");
+            }),
+            (DotKeys::PDG, &|dot| {
+                dot.graph[edge].add_statement(DotKeys::PDG, 99999);
+            }),
+            (DotKeys::PARTICLE, &|dot| {
+                dot.graph[edge].add_statement(DotKeys::PARTICLE, "not_a_particle");
+            }),
+        ] {
+            match read(edit) {
+                Err(DiagramError::ContradictoryDotAttribute { attribute, .. })
+                    if attribute == key => {}
+                other => panic!("contradictory {key}: {other:?}"),
+            }
+        }
     }
 
     /// The sewn scalar box: beam i enters at a or b and leaves at c or d, and the
@@ -5686,10 +5764,9 @@ mod tests {
     #[test]
     fn json_and_dot_round_trip() {
         let diagram = one_loop();
-        let from_json =
-            FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json().unwrap()).unwrap();
-        assert_eq!(from_json.loop_count(), 1);
-        assert_eq!(from_json.vertices().count(), 2);
+        let json = diagram.to_json().unwrap();
+        let from_json = FeynmanDiagram::from_json(diagram.model_arc(), &json).unwrap();
+        assert_eq!(from_json.to_json().unwrap(), json);
 
         let dot = diagram.to_dot().unwrap();
         assert!(
@@ -5697,9 +5774,7 @@ mod tests {
             "canonical DOT must not contain trailing whitespace"
         );
         let from_dot = FeynmanDiagram::from_dot(diagram.model_arc(), &dot).unwrap();
-        assert_eq!(from_dot.name(), Some("bubble"));
-        assert_eq!(from_dot.loop_count(), 1);
-        assert_eq!(from_dot.edges().count(), 4);
+        assert_eq!(from_dot.to_json().unwrap(), json);
     }
 
     #[test]
@@ -5792,10 +5867,12 @@ mod tests {
     fn annotated_dot_registry_lists_exactly_the_written_keys() {
         let registry = DotDiagram::ANNOTATED_KEYS;
         for (entity, emitted) in emitted_annotated_keys() {
+            // The ports carry the half-edge order; the reader only checks a stated one.
             let registered = registry
                 .for_entity(entity)
                 .iter()
                 .map(|key| key.name)
+                .filter(|&name| name != DotKeys::HALF_EDGE_ORDER)
                 .collect::<BTreeSet<_>>();
             assert_eq!(
                 emitted.iter().map(String::as_str).collect::<BTreeSet<_>>(),
@@ -6028,6 +6105,21 @@ mod tests {
         ));
     }
 
+    /// `diagram` read back from its annotated DOT with the explicit graph numerator
+    /// `aggregate` on `ports` in place of its derived one.
+    fn with_explicit_graph_numerator(
+        diagram: &FeynmanDiagram,
+        aggregate: &str,
+        ports: &[String],
+    ) -> Result<FeynmanDiagram, DiagramError> {
+        let mut dot = diagram.to_dot_graph()?;
+        let graph = &mut dot.global_data.statements;
+        graph.insert(DotKeys::NUMERATOR_SOURCE.into(), "explicit".into());
+        graph.insert(DotKeys::NUMERATOR.into(), aggregate.into());
+        graph.insert(DotKeys::NUM_INTERFACE.into(), serde_json::to_string(ports)?);
+        DotDiagram::from_dot_graph(diagram.model_arc(), dot).map(|dot| dot.diagram)
+    }
+
     #[test]
     fn imports_upgrade_unscoped_aggregates_and_reject_mismatches() {
         let [x, y, mu] =
@@ -6041,7 +6133,6 @@ mod tests {
             .with_numerator(NumeratorInterface::admit(&factored * &contraction, None).unwrap())
             .unwrap();
         let scoped = diagram.serde_view().unwrap();
-        let dot = diagram.to_dot().unwrap();
         // Every export declares the aggregate's ports alongside its expression.
         let source = |aggregate: Atom| {
             let (expression, interface) =
@@ -6051,33 +6142,18 @@ mod tests {
                 interface.map(|interface| interface.canonical_port_strings()),
             )
         };
-        let declared = |interface: &Option<Vec<String>>| {
-            let ports = serde_json::to_string(interface.as_ref().unwrap()).unwrap();
-            format!("num_interface={}", dot_value(&ports))
-        };
-        // Serialize the diagram as a legacy artifact (without `numerator_source`)
-        // with a replacement graph-level aggregate. The graph attributes precede
-        // every fragment's own declaration.
+        // Serialize the diagram with a replacement explicit graph-level aggregate.
         let import = |(aggregate, interface): &(String, Option<Vec<String>>)| {
             let mut data = diagram.serde_view().unwrap();
             data.numerator_source = NumeratorSource::Explicit;
             data.numerator = aggregate.clone();
             data.num_interface = interface.clone();
-            let replaced = dot
-                .replacen("numerator_source=\"derived\", ", "", 1)
-                .replacen(
-                    &format!("numerator={}", dot_value(&scoped.numerator)),
-                    &format!("numerator={}", dot_value(aggregate)),
-                    1,
-                )
-                .replacen(&declared(&scoped.num_interface), &declared(interface), 1);
-            assert_ne!(replaced, dot);
             [
                 FeynmanDiagram::from_json(
                     diagram.model_arc(),
                     &serde_json::to_string(&data).unwrap(),
                 ),
-                FeynmanDiagram::from_dot(diagram.model_arc(), &replaced),
+                with_explicit_graph_numerator(&diagram, aggregate, interface.as_deref().unwrap()),
             ]
         };
         // Under collision-only scoping, an expanded unscoped aggregate already
@@ -6174,7 +6250,6 @@ mod tests {
             )
             .unwrap();
         let repeated_scoped = repeated.serde_view().unwrap();
-        let repeated_dot = repeated.to_dot().unwrap();
         let reordered_ports = vec![
             port_b.to_canonical_string(),
             port_a.to_canonical_string(),
@@ -6195,25 +6270,12 @@ mod tests {
             repeated_json.numerator_source = NumeratorSource::Explicit;
             repeated_json.numerator = legacy_repeated.clone();
             repeated_json.num_interface = Some(reordered_ports.clone());
-            let repeated_dot_replaced = repeated_dot
-                .replacen("numerator_source=\"derived\", ", "", 1)
-                .replacen(
-                    &format!("numerator={}", dot_value(&repeated_scoped.numerator)),
-                    &format!("numerator={}", dot_value(&legacy_repeated)),
-                    1,
-                )
-                .replacen(
-                    &declared(&repeated_scoped.num_interface),
-                    &declared(&Some(reordered_ports.clone())),
-                    1,
-                );
-            assert_ne!(repeated_dot_replaced, repeated_dot);
             for restored in [
                 FeynmanDiagram::from_json(
                     repeated.model_arc(),
                     &serde_json::to_string(&repeated_json).unwrap(),
                 ),
-                FeynmanDiagram::from_dot(repeated.model_arc(), &repeated_dot_replaced),
+                with_explicit_graph_numerator(&repeated, &legacy_repeated, &reordered_ports),
             ] {
                 let restored = restored.unwrap();
                 restored.validate().unwrap();
@@ -6706,14 +6768,15 @@ mod tests {
         let mut source = diagram.serde_view().unwrap();
         source.num_interface = Some(NumeratorInterface(vec![port(37)]).canonical_port_strings());
         assert!(FeynmanDiagram::from_serde(diagram.model_arc(), source).is_err());
-        let dot = diagram.to_dot().unwrap();
-        assert!(
-            FeynmanDiagram::from_dot(
-                diagram.model_arc(),
-                &dot.replacen("numerator=\"0\"", "numerator=\"1\"", 1)
-            )
-            .is_err()
-        );
+        let mut dot = diagram.to_dot_graph().unwrap();
+        let numerator = dot
+            .global_data
+            .statements
+            .get_mut(DotKeys::NUMERATOR)
+            .unwrap();
+        assert_eq!(numerator, "0");
+        *numerator = "1".into();
+        assert!(DotDiagram::from_dot_graph(diagram.model_arc(), dot).is_err());
         let mut source = diagram.serde_view().unwrap();
         let other = diagram.vertices().find(|(id, _)| *id != vertex).unwrap().0;
         source.vertices[other.0].numerator =
@@ -6722,40 +6785,46 @@ mod tests {
         assert!(FeynmanDiagram::from_serde(diagram.model_arc(), source).is_err());
     }
 
+    /// JSON and annotated DOT always state the graph numerator's source, and import requires
+    /// it; annotated DOT also requires the numerator.
     #[test]
-    fn source_provenance_is_explicit_for_legacy_and_rejects_unknown_modes() {
+    fn numerator_source_is_required_in_json_and_dot() {
         let diagram = one_loop();
         let source = diagram.to_json().unwrap();
-        let legacy = source.replace("  \"numerator_source\": \"derived\",\n", "");
-        assert_ne!(legacy, source);
-        let restored = FeynmanDiagram::from_json(diagram.model_arc(), &legacy).unwrap();
-        assert!(matches!(restored.numerator, DiagramNumerator::Explicit(_)));
+        let missing = source.replace("  \"numerator_source\": \"derived\",\n", "");
+        assert_ne!(missing, source);
+        let error = FeynmanDiagram::from_json(diagram.model_arc(), &missing).unwrap_err();
+        assert!(error.to_string().contains("numerator_source"), "{error}");
         let unknown = source.replace(
             "\"numerator_source\": \"derived\"",
             "\"numerator_source\": \"unknown\"",
         );
         assert_ne!(unknown, source);
         assert!(FeynmanDiagram::from_json(diagram.model_arc(), &unknown).is_err());
-        let dot = diagram.to_dot().unwrap();
-        let legacy = dot
-            .replace(", numerator_source=derived", "")
-            .replace(", numerator_source=\"derived\"", "");
-        let restored = FeynmanDiagram::from_dot(diagram.model_arc(), &legacy).unwrap();
-        assert!(matches!(restored.numerator, DiagramNumerator::Explicit(_)));
+        // The annotated graph statements of `diagram` after `edit`.
+        let import = |edit: &dyn Fn(&mut BTreeMap<String, String>)| {
+            let mut dot = diagram.to_dot_graph().unwrap();
+            assert_eq!(
+                dot.global_data.statements[DotKeys::NUMERATOR_SOURCE],
+                "derived"
+            );
+            edit(&mut dot.global_data.statements);
+            DotDiagram::from_dot_graph(diagram.model_arc(), dot).map(|dot| dot.diagram)
+        };
+        for key in [DotKeys::NUMERATOR, DotKeys::NUMERATOR_SOURCE] {
+            assert!(matches!(
+                import(&|graph| {
+                    graph.remove(key).unwrap();
+                }),
+                Err(DiagramError::MissingDotAttribute { attribute, .. }) if attribute == key
+            ));
+        }
         assert!(
-            FeynmanDiagram::from_dot(
-                diagram.model_arc(),
-                &dot.replace(
-                    "numerator_source=\"derived\"",
-                    "numerator_source=\"unknown\""
-                )
-            )
+            import(&|graph| {
+                graph.insert(DotKeys::NUMERATOR_SOURCE.into(), "unknown".into());
+            })
             .is_err()
         );
-        let omitted = legacy.replace("numerator=\"1\", ", "");
-        assert!(!omitted.contains(", numerator=\"1\","));
-        let restored = FeynmanDiagram::from_dot(diagram.model_arc(), &omitted).unwrap();
-        assert!(matches!(restored.numerator, DiagramNumerator::Explicit(_)));
     }
 
     #[test]
@@ -7375,33 +7444,21 @@ mod tests {
         ));
     }
 
+    /// The full model fingerprint that earlier annotated files carried is refused: only the
+    /// structure fingerprint binds a file.
     #[test]
-    fn canonical_dot_with_a_legacy_full_fingerprint_binds_only_the_unchanged_model() {
+    fn annotated_dot_refuses_a_full_model_fingerprint() {
         let diagram = one_loop();
-        let model = Arc::new(diagram.model().clone());
-        let dot = diagram.to_dot().unwrap();
-        let legacy = dot.replace(
-            &format!("model_fingerprint=\"{}\"", model.structure_fingerprint()),
-            &format!("model_fingerprint=\"{}\"", model.fingerprint()),
+        let model = diagram.model_arc();
+        let mut full = diagram.to_dot_graph().unwrap();
+        full.global_data.statements.insert(
+            DotKeys::MODEL_FINGERPRINT.into(),
+            model.fingerprint().to_string(),
         );
-        assert_ne!(legacy, dot);
-
-        let imported = FeynmanDiagram::from_dot(Arc::clone(&model), &legacy).unwrap();
-        assert_eq!(imported.to_dot().unwrap(), dot);
-        assert_eq!(imported.id().unwrap(), diagram.id().unwrap());
-
-        let error = FeynmanDiagram::from_dot(with_mass(&diagram, 2.0), &legacy).unwrap_err();
         assert!(matches!(
-            error,
-            DiagramError::DotModelFingerprintMismatch { .. }
+            DotDiagram::from_dot_graph(model, full),
+            Err(DiagramError::DotModelFingerprintMismatch { .. })
         ));
-        assert!(error.to_string().contains("only an unchanged model"));
-        for header in [&dot, &legacy] {
-            assert!(matches!(
-                FeynmanDiagram::from_dot(Arc::new(Model::empty("different-model")), header),
-                Err(DiagramError::DotModelFingerprintMismatch { .. })
-            ));
-        }
     }
 
     #[test]
@@ -7421,13 +7478,15 @@ mod tests {
         let metadata = diagram.edges().next().unwrap().2.external.clone();
         let mut overflow = metadata.clone();
         overflow.as_mut().unwrap().index = usize::MAX;
-        let dot = diagram.to_dot().unwrap().replacen(
-            &dot_value(&serde_json::to_string(&metadata).unwrap()),
-            &dot_value(&serde_json::to_string(&overflow).unwrap()),
-            1,
-        );
+        let mut dot = diagram.to_dot_graph().unwrap();
+        let external = dot.graph[EdgeIndex(0)]
+            .statements
+            .get_mut(DotKeys::EXTERNAL)
+            .unwrap();
+        assert_eq!(*external, serde_json::to_string(&metadata).unwrap());
+        *external = serde_json::to_string(&overflow).unwrap();
         assert!(matches!(
-            FeynmanDiagram::from_dot(diagram.model_arc(), &dot),
+            DotDiagram::from_dot_graph(diagram.model_arc(), dot),
             Err(DiagramError::DotExternalIndexOverflow(index)) if index == usize::MAX
         ));
     }
@@ -7435,12 +7494,13 @@ mod tests {
     #[test]
     fn dot_import_requires_canonical_particle_attribute() {
         let diagram = one_loop();
-        let dot = diagram
-            .to_dot()
-            .unwrap()
-            .replacen("particle=\"phi\", ", "", 1);
+        let mut dot = diagram.to_dot_graph().unwrap();
+        dot.graph[EdgeIndex(0)]
+            .statements
+            .remove(DotKeys::PARTICLE)
+            .unwrap();
         assert!(matches!(
-            FeynmanDiagram::from_dot(diagram.model_arc(), &dot),
+            DotDiagram::from_dot_graph(diagram.model_arc(), dot),
             Err(DiagramError::MissingDotAttribute {
                 target,
                 attribute: "particle"

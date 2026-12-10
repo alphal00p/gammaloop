@@ -11,7 +11,6 @@ use super::{
     VertexSlot, is_unit, symbols,
 };
 use linnet::half_edge::subgraph::Inclusion;
-use serde::de::DeserializeOwned;
 use std::sync::LazyLock;
 use symbolica::atom::AtomCore;
 use symbolica::atom::{AtomView, FunctionBuilder, Symbol};
@@ -143,16 +142,10 @@ impl FeynmanDiagram {
         ] {
             Self::refuse_lonely_interface(attributes, "graph", metadata, keys)?;
             if let Some(expression) = expression {
-                *destination = NumeratorInterface::admit(
-                    expression,
-                    attributes
-                        .get(metadata)
-                        .map(|value| NumeratorInterface::parse_with_model(value, &model))
-                        .transpose()?,
-                )?;
+                *destination = Self::ported_expression(&model, attributes, expression, metadata)?;
             }
         }
-        let numerator = Self::dot_numerator(&model, attributes, None)?;
+        let numerator = Self::dot_numerator(&model, attributes)?;
         let mut explicit = ExplicitFactors {
             projector: attributes.contains_key(DotKeys::PROJECTOR),
             ..ExplicitFactors::default()
@@ -178,13 +171,7 @@ impl FeynmanDiagram {
                 |_, value| Self::parse_expression(Some(&model), "vertex numerator", value),
             )?
             .map(|num| {
-                NumeratorInterface::admit(
-                    num,
-                    data.statements
-                        .get(DotKeys::NUM_INTERFACE)
-                        .map(|value| NumeratorInterface::parse_with_model(value, &model))
-                        .transpose()?,
-                )
+                Self::ported_expression(&model, &data.statements, num, DotKeys::NUM_INTERFACE)
             })
             .transpose()?;
             let given = numerator.is_some();
@@ -351,6 +338,7 @@ impl FeynmanDiagram {
                 {
                     // A cut internal edge is a sewn initial state: its target receives the
                     // incoming copy and its source emits the outgoing one.
+                    Self::check_leg_numerator(&model, attributes, &target)?;
                     let incoming = builder.add_generation_external(
                         nodes[&parsed.node_id(sink)],
                         Flow::Sink,
@@ -484,9 +472,8 @@ impl FeynmanDiagram {
                     vec![added]
                 }
                 HedgePair::Unpaired { hedge, flow } => {
-                    // Only propagators carry a numerator fragment: the `num` of an
-                    // external leg or a sewn initial state is ignored like any other
-                    // attribute FeynKit does not use, and its `numerator` must be one.
+                    // Only propagators carry a numerator fragment: the `num` or
+                    // `numerator` of an external leg or a sewn initial state must be one.
                     Self::check_leg_numerator(&model, attributes, &target)?;
                     if let Some(tag) = tag {
                         tagged_legs.entry(tag).or_default().push((flow, particle));
@@ -551,20 +538,16 @@ impl FeynmanDiagram {
                 }
             }
         }
-        if let Some(listed) = attributes.get(DotKeys::LOOP_MOMENTUM_EDGES) {
+        if let Some(listed) = Self::listed_edges(attributes, DotKeys::LOOP_MOMENTUM_EDGES)? {
             let invalid = |message: &str| DiagramError::InvalidDotAttribute {
                 target: "graph".into(),
                 attribute: DotKeys::LOOP_MOMENTUM_EDGES,
-                value: format!("{listed}: {message}"),
+                value: format!("{}: {message}", attributes[DotKeys::LOOP_MOMENTUM_EDGES]),
             };
             let edges = listed
-                .split(',')
-                .filter(|edge| !edge.is_empty())
+                .into_iter()
                 .map(|edge| {
-                    edge.trim()
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|edge| builder_edges.get(&edge).copied())
+                    (builder_edges.get(&edge).copied())
                         .filter(|edge| internal.contains(edge))
                         .ok_or_else(|| invalid("not an uncut internal edge"))
                 })
@@ -642,12 +625,31 @@ impl FeynmanDiagram {
             transport_tensor(&mut builder.projector)?;
             builder.overall_factor = transport(&builder.overall_factor)?;
         } else {
-            builder.half_edge_order = Some(
-                match Self::json_attribute(attributes, "graph", DotKeys::HALF_EDGE_ORDER)? {
-                    Some(order) => order,
-                    None => Self::compact_half_edge_order(&parsed, &builder),
-                },
-            );
+            let ported = Self::compact_half_edge_order(&parsed, &builder);
+            let stated: Option<Vec<DiagramHalfEdge>> =
+                Self::json_attribute(attributes, "graph", DotKeys::HALF_EDGE_ORDER)?;
+            builder.half_edge_order = Some(match stated {
+                Some(order) => {
+                    // A stated order must list every half-edge of the graph once.
+                    let sorted = |order: &[DiagramHalfEdge]| {
+                        let mut sorted = order.to_vec();
+                        sorted.sort();
+                        sorted
+                    };
+                    if sorted(&order) != sorted(&ported) {
+                        return Err(DiagramError::InvalidDotAttribute {
+                            target: "graph".into(),
+                            attribute: DotKeys::HALF_EDGE_ORDER,
+                            value: format!(
+                                "{}: not an order of the graph's half-edges",
+                                attributes[DotKeys::HALF_EDGE_ORDER]
+                            ),
+                        });
+                    }
+                    order
+                }
+                None => ported,
+            });
         }
         // The two legs of a sewn initial state merge into one edge, whose attributes
         // are those of the incoming leg, completed by the outgoing one's.
@@ -774,16 +776,7 @@ impl FeynmanDiagram {
         parsed: &DotGraph,
         builder: &FeynmanDiagramBuilder,
     ) -> Vec<DiagramHalfEdge> {
-        let order = parsed
-            .iter_hedges()
-            .map(|(hedge, _)| DiagramHalfEdge {
-                edge: EdgeId(parsed[&hedge].0),
-                endpoint: match parsed.flow(hedge) {
-                    Flow::Source => DiagramEndpoint::Source,
-                    Flow::Sink => DiagramEndpoint::Target,
-                },
-            })
-            .collect::<Vec<_>>();
+        let order = Self::dot_half_edges(parsed).collect::<Vec<_>>();
         let incoming = |half: &DiagramHalfEdge| {
             let (endpoints, edge) = &builder.edges[half.edge.0];
             let sewn = endpoints.source.is_some() && endpoints.target.is_some();
@@ -944,24 +937,6 @@ impl FeynmanDiagram {
         Ok(split)
     }
 
-    /// The JSON value of `key`, if present.
-    fn json_attribute<T: DeserializeOwned>(
-        statements: &BTreeMap<String, String>,
-        target: &str,
-        key: &'static str,
-    ) -> Result<Option<T>, DiagramError> {
-        statements
-            .get(key)
-            .map(|value| {
-                serde_json::from_str(value).map_err(|error| DiagramError::InvalidDotAttribute {
-                    target: target.to_owned(),
-                    attribute: key,
-                    value: format!("{value}: {error}"),
-                })
-            })
-            .transpose()
-    }
-
     /// The parsed value of the compact `key`, or of its annotated spelling `alias`. A
     /// graph that gives both must give the same value.
     fn spelled(
@@ -1077,19 +1052,31 @@ impl FeynmanDiagram {
         Ok(particle)
     }
 
-    /// Refuse an annotated `numerator` on an external leg unless it is one: legs carry
-    /// no numerator fragment.
+    /// Refuse a `num` or `numerator` on an external leg unless it is one, and a
+    /// `num_interface` unless it is empty: legs carry no numerator fragment.
     fn check_leg_numerator(
         model: &Model,
         attributes: &BTreeMap<String, String>,
         target: &str,
     ) -> Result<(), DiagramError> {
-        if let Some(value) = attributes.get(DotKeys::NUMERATOR)
-            && !Self::parse_expression(Some(model), "edge numerator", value.clone())?.is_one()
+        for key in [DotKeys::NUM, DotKeys::NUMERATOR] {
+            if let Some(value) = attributes.get(key)
+                && !Self::parse_expression(Some(model), "edge numerator", value.clone())?.is_one()
+            {
+                return Err(DiagramError::InvalidDotAttribute {
+                    target: target.to_owned(),
+                    attribute: key,
+                    value: format!("{value}: external legs carry no numerator fragment"),
+                });
+            }
+        }
+        // Without a fragment, a leg declares no tensor ports.
+        if let Some(value) = attributes.get(DotKeys::NUM_INTERFACE)
+            && !serde_json::from_str::<Vec<String>>(value).is_ok_and(|ports| ports.is_empty())
         {
             return Err(DiagramError::InvalidDotAttribute {
                 target: target.to_owned(),
-                attribute: DotKeys::NUMERATOR,
+                attribute: DotKeys::NUM_INTERFACE,
                 value: format!("{value}: external legs carry no numerator fragment"),
             });
         }
@@ -2087,7 +2074,8 @@ mod tests {
             Err(DiagramError::NumeratorFragmentMismatch)
         ));
         // Ports without their expression, slots that do not fit their vertex, a
-        // direction for a particle without one and an unreadable order name the key.
+        // direction for a particle without one, and an unreadable order or one that does
+        // not list every half-edge name the key.
         for (graph, vertex, edge, key) in [
             ("", r#"num_interface="[]""#, "", "num_interface"),
             (
@@ -2106,6 +2094,12 @@ mod tests {
             ("", "", "source_slot=1", "source_slot"),
             ("", "", "directed=true", "directed"),
             (r#"half_edge_order="[0";"#, "", "", "half_edge_order"),
+            (
+                r#"half_edge_order="[{\"edge\":0,\"endpoint\":\"source\"}]";"#,
+                "",
+                "",
+                "half_edge_order",
+            ),
         ] {
             match read_edge(graph, vertex, edge) {
                 Err(DiagramError::InvalidDotAttribute { attribute, .. }) if attribute == key => {}

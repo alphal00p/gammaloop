@@ -4,7 +4,7 @@ use feynkit_generator::{
     Cuts, FeynmanDiagramRulesExt, Loops, Naming, NumeratorOptions, Process, Request, Restrict, Run,
     TopologyRules,
 };
-use feynkit_graph::{DotDiagram, DotDialect, FeynmanDiagram, NumeratorSource};
+use feynkit_graph::{DotDiagram, DotDialect, DotKeys, FeynmanDiagram, NumeratorSource};
 use feynkit_model::Model;
 use std::fmt::Write;
 use std::fs;
@@ -107,10 +107,13 @@ fn short_dot_round_trips_selection_only_and_explicit_numerators() {
     assert!(assert_short_round_trip(selection_only).contains("spectator_cuts"));
 
     // An explicit aggregate numerator is written and stays explicit.
-    let annotated = generated[0].to_dot().unwrap().replace(
-        r#"numerator_source="derived""#,
-        r#"numerator_source="explicit""#,
-    );
+    let mut annotated = generated[0].to_dot_graph().unwrap();
+    let source = (annotated.global_data.statements)
+        .get_mut(DotKeys::NUMERATOR_SOURCE)
+        .unwrap();
+    assert_eq!(source, "derived");
+    *source = "explicit".into();
+    let annotated = annotated.debug_dot();
     let explicit = FeynmanDiagram::from_dot(Arc::clone(&scalars), &annotated).unwrap();
     assert_eq!(explicit.numerator_source(), NumeratorSource::Explicit);
     // Completing an annotated input keeps its aggregate explicit.

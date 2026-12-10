@@ -1,10 +1,12 @@
 //! DOT import: a finalized diagram together with the input data it does not store.
 
 use super::{
-    Arc, BTreeMap, BTreeSet, DiagramError, DiagramNumerator, DiagramSourceMap, DotGraph,
+    Arc, Atom, BTreeMap, BTreeSet, DiagramError, DiagramNumerator, DiagramSourceMap, DotGraph,
     DotGraphSet, EdgeId, FeynmanDiagram, Model, NumeratorInterface, NumeratorSource,
     PartialStructure, SymbolicTensor, VertexId,
 };
+use serde::de::DeserializeOwned;
+use std::str::FromStr;
 
 /// DOT attributes of a graph and of each of its vertices and edges, after defaults and
 /// invisible-node attributes have been merged into every statement.
@@ -23,8 +25,9 @@ use super::{
 /// ```
 /// # use feynkit_graph::{DiagramError, DotDiagram, FeynmanDiagram};
 /// # fn example(diagram: &FeynmanDiagram) -> Result<(), DiagramError> {
-/// let annotated = diagram.to_dot()?.replacen("graph [", "graph [tool=\"x\", ", 1);
-/// let dot = DotDiagram::from_dot(diagram.model_arc(), &annotated)?;
+/// let mut annotated = diagram.to_dot_graph()?;
+/// annotated.global_data.statements.insert("tool".into(), "x".into());
+/// let dot = DotDiagram::from_dot_graph(diagram.model_arc(), annotated)?;
 /// // Only the statement FeynKit does not own is left for the application.
 /// assert_eq!(dot.attributes.graph.keys().collect::<Vec<_>>(), ["tool"]);
 /// # Ok(()) }
@@ -104,7 +107,7 @@ pub enum DotKeyInference {
 ///
 /// ```
 /// # use feynkit_graph::{DotKey, DotKeyInference, DotKeys};
-/// let key = DotKey::inferred(DotKeys::HALF_EDGE_ORDER);
+/// let key = DotKey::inferred(DotKeys::LOOP_MOMENTUM_BASIS);
 /// assert_eq!(key.inference, DotKeyInference::Inferred);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -209,7 +212,9 @@ impl DotKeys {
     pub const LOOP_MOMENTUM_EDGES: &'static str = "loop_momentum_edges";
     /// Annotated graph: the JSON loop momentum basis.
     pub const LOOP_MOMENTUM_BASIS: &'static str = "loop_momentum_basis";
-    /// Annotated graph: the JSON half-edge order.
+    /// Compact graph: the JSON half-edge order, stated when the initial-state tags do not
+    /// give it. The annotated dialect carries the order in its ports and accepts this key
+    /// only when it states the same order.
     pub const HALF_EDGE_ORDER: &'static str = "half_edge_order";
     /// Annotated graph: the JSON cuts.
     pub const CUTS: &'static str = "cuts";
@@ -425,7 +430,8 @@ pub struct ExplicitFactors {
 pub enum DotNumerator {
     /// `numerator_source="derived"`: the product of the fragments, which stays derived.
     Derived(SymbolicTensor<PartialStructure>),
-    /// `numerator_source="explicit"` or no source: the diagram's explicit aggregate.
+    /// `numerator_source="explicit"`, or no source in compact DOT: the diagram's explicit
+    /// aggregate.
     Explicit(SymbolicTensor<PartialStructure>),
 }
 
@@ -497,7 +503,7 @@ impl DotDiagram {
     /// | graph | `projector`, `projector_interface`, `numerator_prefactor_interface` | conditional | the model's projector; an interface beside an explicit expression |
     /// | graph | `loop_momentum_edges` | conditional | edge `lmb_id`, else the canonical basis |
     /// | graph | `loop_momentum_basis` | inferred | from the loop edges |
-    /// | graph | `half_edge_order` | inferred | the port order of the half-edges |
+    /// | graph | `half_edge_order` | inferred | the ports; never written, and a stated order must equal theirs |
     /// | graph | `cuts`, `topology_threshold_candidates` | conditional | the cut enumeration, with `final_state` |
     /// | graph | `spectator_cuts` | required | none |
     /// | vertex | `feynkit_name` | required | the node name |
@@ -783,19 +789,19 @@ impl FeynmanDiagram {
 
 impl FeynmanDiagram {
     /// The aggregate numerator a DOT graph states with [`DotKeys::NUMERATOR`], its
-    /// [`DotKeys::NUMERATOR_SOURCE`] (explicit when absent) and [`DotKeys::NUM_INTERFACE`].
-    /// Without [`DotKeys::NUMERATOR`], the graph states `absent` if given, and else none.
+    /// [`DotKeys::NUMERATOR_SOURCE`] and [`DotKeys::NUM_INTERFACE`], or none without
+    /// [`DotKeys::NUMERATOR`]. A numerator without a source is explicit: the compact
+    /// dialect treats a stated aggregate as explicit, and the annotated reader requires
+    /// the source before calling this.
     pub(crate) fn dot_numerator(
         model: &Model,
         statements: &BTreeMap<String, String>,
-        absent: Option<&str>,
     ) -> Result<Option<DotNumerator>, DiagramError> {
         let source = statements
             .get(DotKeys::NUMERATOR_SOURCE)
             .map(|value| value.parse::<NumeratorSource>())
             .transpose()?;
-        let Some(value) = (statements.get(DotKeys::NUMERATOR).map(String::as_str)).or(absent)
-        else {
+        let Some(value) = statements.get(DotKeys::NUMERATOR) else {
             if statements.contains_key(DotKeys::NUM_INTERFACE)
                 || source == Some(NumeratorSource::Explicit)
             {
@@ -806,16 +812,114 @@ impl FeynmanDiagram {
             }
             return Ok(None);
         };
-        let numerator = NumeratorInterface::admit(
-            Self::parse_expression(Some(model), "numerator", value.to_owned())?,
-            statements
-                .get(DotKeys::NUM_INTERFACE)
-                .map(|value| NumeratorInterface::parse_with_model(value, model))
-                .transpose()?,
+        let numerator = Self::ported_expression(
+            model,
+            statements,
+            Self::parse_expression(Some(model), "numerator", value.clone())?,
+            DotKeys::NUM_INTERFACE,
         )?;
-        Ok(Some(match source.unwrap_or_default() {
+        Ok(Some(match source.unwrap_or(NumeratorSource::Explicit) {
             NumeratorSource::Explicit => DotNumerator::Explicit(numerator),
             NumeratorSource::Derived => DotNumerator::Derived(numerator),
         }))
+    }
+
+    /// The comma-separated edge indices of `key` on the graph, if present.
+    pub(crate) fn listed_edges(
+        statements: &BTreeMap<String, String>,
+        key: &'static str,
+    ) -> Result<Option<Vec<usize>>, DiagramError> {
+        statements
+            .get(key)
+            .map(|listed| {
+                (listed
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|edge| !edge.is_empty()))
+                .map(|edge| {
+                    edge.parse().map_err(|_| DiagramError::InvalidDotAttribute {
+                        target: "graph".into(),
+                        attribute: key,
+                        value: listed.clone(),
+                    })
+                })
+                .collect()
+            })
+            .transpose()
+    }
+
+    /// `expression` with the tensor ports that `statements` declare under `interface`.
+    pub(crate) fn ported_expression(
+        model: &Model,
+        statements: &BTreeMap<String, String>,
+        expression: Atom,
+        interface: &'static str,
+    ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
+        let ports = (statements.get(interface))
+            .map(|value| NumeratorInterface::parse_with_model(value, model))
+            .transpose()?;
+        NumeratorInterface::admit(expression, ports)
+    }
+
+    /// The JSON value of `key`, if present.
+    pub(crate) fn json_attribute<T: DeserializeOwned>(
+        statements: &BTreeMap<String, String>,
+        target: &str,
+        key: &'static str,
+    ) -> Result<Option<T>, DiagramError> {
+        statements
+            .get(key)
+            .map(|value| {
+                serde_json::from_str(value).map_err(|error| DiagramError::InvalidDotAttribute {
+                    target: target.to_owned(),
+                    attribute: key,
+                    value: format!("{value}: {error}"),
+                })
+            })
+            .transpose()
+    }
+
+    /// The value of `key`, which `target` must state.
+    pub(crate) fn required_attribute<'a>(
+        statements: &'a BTreeMap<String, String>,
+        target: &str,
+        key: &'static str,
+    ) -> Result<&'a String, DiagramError> {
+        statements
+            .get(key)
+            .ok_or_else(|| DiagramError::MissingDotAttribute {
+                target: target.to_owned(),
+                attribute: key,
+            })
+    }
+
+    /// The value of `key`, which `target` must state, parsed as `T`.
+    pub(crate) fn parsed_attribute<T: FromStr>(
+        statements: &BTreeMap<String, String>,
+        target: &str,
+        key: &'static str,
+    ) -> Result<T, DiagramError> {
+        let value = Self::required_attribute(statements, target, key)?;
+        value
+            .parse()
+            .map_err(|_| DiagramError::InvalidDotAttribute {
+                target: target.to_owned(),
+                attribute: key,
+                value: value.clone(),
+            })
+    }
+
+    /// The JSON value of `key`, which `target` must state.
+    pub(crate) fn required_json<T: DeserializeOwned>(
+        statements: &BTreeMap<String, String>,
+        target: &str,
+        key: &'static str,
+    ) -> Result<T, DiagramError> {
+        Self::json_attribute(statements, target, key)?.ok_or_else(|| {
+            DiagramError::MissingDotAttribute {
+                target: target.to_owned(),
+                attribute: key,
+            }
+        })
     }
 }

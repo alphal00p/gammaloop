@@ -1266,10 +1266,10 @@ pub mod test {
             digraph tadpole { graph [projector=1] edge[num="1𝑖"]
                 ext [style=invis]
                 node[num=1]
-                ext->v:0[particle=H mass=0 id=0]
-                ext->v:1[particle=H mass=0 id=1]
-                v:2->ext[particle=H mass=0 id=2]
-                v:3->ext[particle=H mass=0 id=3]
+                ext->v:0[particle=H mass=0 id=0 num=1]
+                ext->v:1[particle=H mass=0 id=1 num=1]
+                v:2->ext[particle=H mass=0 id=2 num=1]
+                v:3->ext[particle=H mass=0 id=3 num=1]
                 v->v[particle=H id=4 num=1 mass=1]
             }
         )

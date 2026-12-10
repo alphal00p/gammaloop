@@ -5033,8 +5033,8 @@ mod tests {
                 node [num=1];
                 edge [particle="scalar_0", num="1𝑖"];
                 ext [style=invis];
-                ext -> left [is_cut=0];
-                right -> ext [is_cut=0];
+                ext -> left [is_cut=0, num=1];
+                right -> ext [is_cut=0, num=1];
                 left -> right;
             }, "scalars"
         )
