@@ -23,6 +23,7 @@
 use linnet::half_edge::subgraph::ModifySubSet;
 mod canonical_form;
 mod compact_dot;
+mod compact_dot_writer;
 mod display;
 mod dot;
 pub mod expressions;
@@ -44,7 +45,7 @@ mod uv;
 
 pub use dot::{
     DotAttributes, DotDiagram, DotDialect, DotEntity, DotKey, DotKeyInference, DotKeys,
-    ExplicitFactors,
+    DotNumerator, DotSpelling, ExplicitFactors,
 };
 pub use integrals::{
     IntegralFamily, IntegralFamilyError, IntegralMapping, PropagatorMapping, QuadraticMomentum,
@@ -690,6 +691,15 @@ pub enum DiagramError {
         requested: Vec<EdgeId>,
         available: Vec<EdgeId>,
     },
+    /// The short (compact) DOT of a diagram reads back as a different diagram.
+    #[error("compact DOT cannot represent this diagram: {reason}")]
+    CompactUnrepresentable { reason: String },
+    /// The short (compact) DOT of a diagram does not read back.
+    #[error("compact DOT of this diagram does not read back: {source}")]
+    CompactReread {
+        #[source]
+        source: Box<DiagramError>,
+    },
 }
 
 /// How a diagram obtains its aggregate numerator.
@@ -703,7 +713,30 @@ pub enum NumeratorSource {
     Explicit,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The `numerator_source` spelling of DOT: `derived` or `explicit`.
+///
+/// ```
+/// # use feynkit_graph::NumeratorSource;
+/// assert_eq!("derived".parse::<NumeratorSource>().unwrap(), NumeratorSource::Derived);
+/// assert!("summed".parse::<NumeratorSource>().is_err());
+/// ```
+impl FromStr for NumeratorSource {
+    type Err = DiagramError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "derived" => Ok(Self::Derived),
+            "explicit" => Ok(Self::Explicit),
+            _ => Err(DiagramError::InvalidDotAttribute {
+                target: "graph".to_owned(),
+                attribute: DotKeys::NUMERATOR_SOURCE,
+                value: value.to_owned(),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DiagramSerde {
     id: DiagramId,
     model: ModelFingerprint,
@@ -731,7 +764,7 @@ struct DiagramSerde {
     spectator_cuts: Vec<DiagramSpectatorCut>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DiagramVertexSerde {
     name: String,
@@ -741,7 +774,7 @@ struct DiagramVertexSerde {
     num_interface: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DiagramEdgeSerde {
     external: Option<ExternalLeg>,
     is_dummy: bool,
@@ -2438,9 +2471,11 @@ impl FeynmanDiagram {
 
     /// Parse compact model-aware DOT or the stable dialect emitted by [`Self::to_dot`].
     ///
-    /// [`DotDiagram::from_dot`] also returns the input's attributes and explicit factors.
+    /// The diagram is as read: the model's Feynman rules do not fill in the fragments a
+    /// compact input leaves out (see [`DotDiagram::into_diagram`]). [`DotDiagram::from_dot`]
+    /// also returns the input's attributes and explicit factors.
     pub fn from_dot(model: impl Into<Arc<Model>>, input: &str) -> Result<Self, DiagramError> {
-        DotDiagram::from_dot(model, input).map(|dot| dot.diagram)
+        DotDiagram::from_dot(model, input)?.into_diagram()
     }
 
     /// Parse the stable dialect emitted by [`Self::to_dot`]. All of its factors are explicit.
@@ -2488,12 +2523,6 @@ impl FeynmanDiagram {
             .global_data
             .statements
             .get(DotKeys::OVERALL_FACTOR)
-            .cloned()
-            .unwrap_or_else(|| "1".to_owned());
-        let numerator = parsed
-            .global_data
-            .statements
-            .get(DotKeys::NUMERATOR)
             .cloned()
             .unwrap_or_else(|| "1".to_owned());
         let numerator_prefactor = parsed
@@ -2579,29 +2608,9 @@ impl FeynmanDiagram {
             .transpose()?
             .unwrap_or_default();
 
-        let numerator_source = match parsed.global_data.statements.get(DotKeys::NUMERATOR_SOURCE) {
-            None => NumeratorSource::Explicit,
-            Some(value) => match value.as_str() {
-                "derived" => NumeratorSource::Derived,
-                "explicit" => NumeratorSource::Explicit,
-                _ => {
-                    return Err(DiagramError::InvalidDotAttribute {
-                        target: "graph".to_owned(),
-                        attribute: DotKeys::NUMERATOR_SOURCE,
-                        value: value.clone(),
-                    });
-                }
-            },
-        };
-        let summary = NumeratorInterface::admit(
-            Self::parse_expression(Some(&model), "numerator", numerator)?,
-            parsed
-                .global_data
-                .statements
-                .get(DotKeys::NUM_INTERFACE)
-                .map(|value| NumeratorInterface::parse_with_model(value, &model))
-                .transpose()?,
-        )?;
+        // An absent aggregate numerator is one.
+        let numerator = Self::dot_numerator(&model, &parsed.global_data.statements, Some("1"))?
+            .expect("an absent numerator is one");
         let mut derived_summary = None;
         let mut builder = FeynmanDiagramBuilder::new(Arc::clone(&model), name)
             .symmetry_factor(symmetry_factor)
@@ -2631,9 +2640,9 @@ impl FeynmanDiagram {
             .cuts(cuts)
             .topology_threshold_candidates(topology_threshold_candidates)
             .spectator_cuts(spectator_cuts);
-        match numerator_source {
-            NumeratorSource::Explicit => builder = builder.numerator(summary),
-            NumeratorSource::Derived => derived_summary = Some(summary),
+        match numerator {
+            DotNumerator::Explicit(summary) => builder = builder.numerator(summary),
+            DotNumerator::Derived(summary) => derived_summary = Some(summary),
         }
 
         let mut node_map = BTreeMap::new();
@@ -2930,6 +2939,7 @@ impl FeynmanDiagram {
             dialect: DotDialect::Annotated,
             attributes,
             explicit,
+            numerator: None,
             source_map,
         })
     }
@@ -2948,7 +2958,7 @@ impl FeynmanDiagram {
         input: &str,
     ) -> Result<Vec<Self>, DiagramError> {
         DotDiagram::from_dot_set(model, input)
-            .map(|diagrams| diagrams.into_iter().map(|dot| dot.diagram).collect())
+            .and_then(|diagrams| diagrams.into_iter().map(DotDiagram::into_diagram).collect())
     }
 
     pub fn loop_count(&self) -> usize {
@@ -3954,25 +3964,44 @@ mod tests {
             model.clone(),
             r#"digraph bubble {
                 ext [style=invis];
-                ext -> a [particle="phi", is_cut=3];
-                b -> ext [particle="phi", is_cut=3];
-                a -> b [particle="phi", lmb_id=0];
-                b -> a [particle="phi"];
+                ext -> a [id=0, particle="phi", is_cut=3];
+                b -> ext [id=1, particle="phi", is_cut=3];
+                a -> b [id=2, particle="phi", lmb_id=0];
+                b -> a [id=3, particle="phi"];
             }"#,
         )
         .unwrap();
-        let internal = FeynmanDiagram::from_dot(
-            model,
+        // The sewn form keeps its DOT edge and half-edge indices, here those that
+        // sewing gives the split form.
+        let parsed: DotGraph = DotGraph::from_string(
             r#"digraph bubble {
-                b -> a [particle="phi", is_cut=3];
-                a -> b [particle="phi", lmb_id=0];
-                b -> a [particle="phi"];
+                b:5 -> a:0 [id=0, particle="phi", is_cut=3];
+                a:1 -> b:2 [id=1, particle="phi", lmb_id=0];
+                b:3 -> a:4 [id=2, particle="phi"];
             }"#,
         )
         .unwrap();
-        // Leg names and interaction slots follow the DOT statement order.
-        assert_eq!(internal.cuts(), split.cuts());
-        assert_eq!(internal.loop_momentum_basis(), split.loop_momentum_basis());
+        let internal = FeynmanDiagram::from_compact_dot(model, parsed.clone()).unwrap();
+        assert_eq!(
+            internal.source_map.edges(),
+            [EdgeId(0), EdgeId(1), EdgeId(2)]
+        );
+        assert!(
+            internal
+                .diagram
+                .half_edges()
+                .eq(parsed.iter_hedges().map(|(hedge, _)| DiagramHalfEdge {
+                    edge: EdgeId(parsed[&hedge].0),
+                    endpoint: match parsed.flow(hedge) {
+                        Flow::Source => DiagramEndpoint::Source,
+                        Flow::Sink => DiagramEndpoint::Target,
+                    },
+                }))
+        );
+        assert_eq!(
+            internal.diagram.to_json().unwrap(),
+            split.to_json().unwrap()
+        );
     }
 
     #[test]
@@ -4249,7 +4278,7 @@ mod tests {
     }
 
     #[test]
-    fn native_vertex_metadata_does_not_become_compact() {
+    fn annotated_vertex_keys_are_honoured_in_compact_dot() {
         let model = scalar_model();
         let input = r#"digraph sunset {
             a [ATTRIBUTES];
@@ -4257,67 +4286,75 @@ mod tests {
             a -> b [particle="phi"];
             a -> b [particle="phi"];
         }"#;
-        let compact = input.replace("ATTRIBUTES", "label=\"a\"");
-        assert_eq!(
-            FeynmanDiagram::from_dot(model.clone(), &compact)
-                .unwrap()
-                .loop_count(),
-            2
-        );
-        let compact = input.replace("ATTRIBUTES", "num=\"2\", label=\"a\"");
-        assert_eq!(
-            FeynmanDiagram::from_dot(model.clone(), &compact)
-                .unwrap()
-                .numerator()
-                .unwrap()
-                .expression(),
-            &Atom::num(2)
-        );
-        let mut accepted = Vec::new();
-        for metadata in [
-            "interaction_id=9999",
-            "feynkit_name=\"native-vertex\"",
-            "numerator=\"2\"",
-            "external_state=\"incoming\"",
-            "external_index=0",
-            "external_connection=3",
+        let import = |attributes: &str| {
+            let input = input.replace("ATTRIBUTES", attributes);
+            let set =
+                FeynmanDiagram::from_dot_set(model.clone(), &input).map(|mut set| set.remove(0));
+            let single = FeynmanDiagram::from_dot(model.clone(), &input);
+            if let (Ok(set), Ok(single)) = (&set, &single) {
+                assert_eq!(set.to_json().unwrap(), single.to_json().unwrap());
+            }
+            single
+        };
+        let vertex_a = |diagram: &FeynmanDiagram| diagram.vertex(VertexId(0)).unwrap().clone();
+        let rule = model.vertex_rule_id("V_1").unwrap();
+        // A vertex `numerator` is the vertex's numerator, like `num`.
+        let numerator = import(r#"numerator="2""#).unwrap();
+        assert_eq!(numerator.numerator().unwrap().expression(), &Atom::num(2));
+        // As for `num`, the interaction is then recorded only when the vertex names it,
+        // by `int_id`, `interaction` or `interaction_id`.
+        assert_eq!(vertex_a(&numerator).interaction, None);
+        for named in [
+            r#"int_id="V_1""#,
+            r#"interaction="V_1""#,
+            "interaction_id=0",
         ] {
-            let annotated = input.replace("ATTRIBUTES", metadata);
-            for result in [
-                FeynmanDiagram::from_dot(model.clone(), &annotated).map(|_| ()),
-                FeynmanDiagram::from_dot_set(model.clone(), &annotated).map(|_| ()),
-            ] {
-                match result {
-                    Err(DiagramError::MissingDotAttribute {
-                        attribute: "model_fingerprint",
-                        ..
-                    }) => {}
-                    Ok(_) => accepted.push(metadata),
-                    Err(error) => panic!("unexpected error for {metadata}: {error}"),
-                }
+            let diagram = import(&format!(r#"numerator="2", {named}"#)).unwrap();
+            assert_eq!(vertex_a(&diagram).interaction, Some(rule));
+        }
+        assert_eq!(
+            vertex_a(&import(r#"feynkit_name="native-vertex""#).unwrap()).name,
+            "native-vertex"
+        );
+        // Values that contradict the graph or each other are errors naming their key.
+        for (attributes, key) in [
+            ("interaction_id=9999", "interaction_id"),
+            (r#"int_id="V_1", interaction_id=7"#, "interaction_id"),
+            (r#"num="3", numerator="2""#, "numerator"),
+            (r#"external_state="incoming""#, "external_state"),
+            ("external_index=0", "external_index"),
+            ("external_connection=3", "external_connection"),
+        ] {
+            match import(attributes) {
+                Err(DiagramError::InvalidDotAttribute { attribute, .. }) if attribute == key => {}
+                other => panic!("{attributes}: expected an error naming {key}, got {other:?}"),
             }
         }
-        assert!(
-            accepted.is_empty(),
-            "native vertex metadata was silently accepted as compact: {accepted:?}"
-        );
     }
 
     #[test]
-    fn canonical_dot_missing_fingerprint_does_not_become_compact() {
+    fn annotated_dot_without_its_fingerprint_reads_as_compact() {
         let model = scalar_model();
-        let diagram = FeynmanDiagram::from_dot(model.clone(), r#"digraph { ext [style=invis]; ext -> a [particle="phi"]; a -> ext [particle="phi"]; a -> ext [particle="phi"]; }"#).unwrap();
-        let dot = diagram.to_dot().unwrap().replace(
-            &format!("model_fingerprint=\"{}\", ", model.structure_fingerprint()),
-            "",
-        );
-        assert!(matches!(
-            FeynmanDiagram::from_dot(model, &dot),
-            Err(DiagramError::MissingDotAttribute {
-                attribute: "model_fingerprint",
-                ..
-            })
-        ));
+        let amplitude = FeynmanDiagram::from_dot(model.clone(), r#"digraph { ext [style=invis]; ext -> a [particle="phi"]; a -> ext [particle="phi"]; a -> ext [particle="phi"]; }"#).unwrap();
+        // Every key of the annotated export, including cuts, threshold candidates,
+        // spectator cuts, sewn legs without `is_cut`, slots and the loop basis, is read
+        // as an explicit value of the compact dialect.
+        for diagram in [
+            amplitude,
+            cut_scalar_bubble(),
+            selection_only_scalar_bubble(),
+        ] {
+            let dot = diagram.to_dot().unwrap().replace(
+                &format!("model_fingerprint=\"{}\", ", model.structure_fingerprint()),
+                "",
+            );
+            let restored = DotDiagram::from_dot(model.clone(), &dot).unwrap();
+            assert_eq!(restored.dialect, DotDialect::Compact);
+            assert_eq!(
+                restored.diagram.to_json().unwrap(),
+                diagram.to_json().unwrap()
+            );
+        }
     }
 
     fn external_edge(
@@ -5810,8 +5847,26 @@ mod tests {
             DotGraph::from_string(cut_scalar_line().to_dot().unwrap()).unwrap();
         assert_eq!(DotDialect::of(&annotated), DotDialect::Annotated);
 
+        // Only the model fingerprint selects the annotated dialect, since the compact
+        // reader reads every other annotated key, directly or as a compact spelling.
+        let others = |entity| {
+            (DotDiagram::ANNOTATED_KEYS.for_entity(entity).iter())
+                .filter(|key| key.name != DotKeys::MODEL_FINGERPRINT)
+        };
+        for entity in [DotEntity::Graph, DotEntity::Vertex, DotEntity::Edge] {
+            for key in others(entity) {
+                assert!(
+                    DotDiagram::COMPACT_KEYS.get(entity, key.name).is_some()
+                        || DotDiagram::COMPACT_SPELLINGS.iter().any(|spelling| {
+                            spelling.entity == entity && spelling.annotated == key.name
+                        }),
+                    "{entity:?} key {} is not read from compact DOT",
+                    key.name
+                );
+            }
+        }
         let statements = |entity| {
-            (DotDiagram::COMPACT_KEYS.for_entity(entity).iter())
+            others(entity)
                 .map(|key| format!("{}=\"1\"", key.name))
                 .collect::<Vec<_>>()
                 .join(", ")

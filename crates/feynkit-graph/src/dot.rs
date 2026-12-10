@@ -1,8 +1,9 @@
 //! DOT import: a finalized diagram together with the input data it does not store.
 
 use super::{
-    Arc, BTreeMap, BTreeSet, DiagramError, DiagramSourceMap, DotGraph, DotGraphSet, EdgeId,
-    FeynmanDiagram, Model, VertexId,
+    Arc, BTreeMap, BTreeSet, DiagramError, DiagramNumerator, DiagramSourceMap, DotGraph,
+    DotGraphSet, EdgeId, FeynmanDiagram, Model, NumeratorInterface, NumeratorSource,
+    PartialStructure, SymbolicTensor, VertexId,
 };
 
 /// DOT attributes of a graph and of each of its vertices and edges, after defaults and
@@ -293,6 +294,36 @@ impl DotKeys {
     }
 }
 
+/// An annotated key that the compact reader accepts in place of the compact key carrying
+/// the same information. When a graph carries both, they must agree.
+///
+/// ```
+/// # use feynkit_graph::{DotDiagram, DotEntity, DotKeys};
+/// let lmb = DotDiagram::COMPACT_SPELLINGS
+///     .iter()
+///     .find(|spelling| spelling.annotated == DotKeys::LOOP_MOMENTUM_EDGES)
+///     .unwrap();
+/// assert_eq!((lmb.compact_entity, lmb.compact), (DotEntity::Edge, DotKeys::LMB_ID));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DotSpelling {
+    pub entity: DotEntity,
+    pub annotated: &'static str,
+    pub compact_entity: DotEntity,
+    pub compact: &'static str,
+}
+
+impl DotSpelling {
+    const fn same(entity: DotEntity, annotated: &'static str, compact: &'static str) -> Self {
+        Self {
+            entity,
+            annotated,
+            compact_entity: entity,
+            compact,
+        }
+    }
+}
+
 /// The DOT dialect a [`DotDiagram`] was read from.
 ///
 /// ```
@@ -308,51 +339,25 @@ pub enum DotDialect {
 }
 
 impl DotDialect {
-    /// Graph keys that mark the annotated dialect.
-    const ANNOTATED_GRAPH_MARKS: [&'static str; 6] = [
-        DotKeys::MODEL_FINGERPRINT,
-        DotKeys::FEYNKIT_NAME,
-        DotKeys::HALF_EDGE_ORDER,
-        DotKeys::LOOP_MOMENTUM_BASIS,
-        DotKeys::CUTS,
-        DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES,
-    ];
-
-    /// Vertex keys that mark the annotated dialect, including partial annotated exports
-    /// and the earlier dialect that stored external legs as vertices.
-    const ANNOTATED_VERTEX_MARKS: [&'static str; 6] = [
-        DotKeys::INTERACTION_ID,
-        DotKeys::FEYNKIT_NAME,
-        DotKeys::NUMERATOR,
-        DotKeys::EXTERNAL_STATE,
-        DotKeys::EXTERNAL_INDEX,
-        DotKeys::EXTERNAL_CONNECTION,
-    ];
-
-    /// The dialect of `parsed`: annotated when its graph or one of its vertices carries
-    /// one of the marks above, compact otherwise. The annotated reader then refuses
-    /// a graph without [`DotKeys::MODEL_FINGERPRINT`] rather than letting the compact
-    /// reader ignore annotated data. Edge keys do not select the dialect: a compact
-    /// edge with [`DotKeys::PARTICLE_ID`] is refused with a conversion hint instead.
+    /// The dialect of `parsed`: annotated when its graph carries
+    /// [`DotKeys::MODEL_FINGERPRINT`], which binds the file to a model structure, and
+    /// compact otherwise.
+    ///
+    /// No other key selects the dialect. The compact reader consumes every other key
+    /// of the annotated dialect too, so a compact graph may carry any of them; see
+    /// [`DotDiagram::COMPACT_KEYS`] and [`DotDiagram::COMPACT_SPELLINGS`].
     ///
     /// ```
     /// # use feynkit_graph::DotDialect;
     /// # use linnet::parser::DotGraph;
-    /// let compact = DotGraph::from_string("digraph { a -> b [particle=\"a\"]; }").unwrap();
+    /// let compact = DotGraph::from_string("digraph { a [interaction_id=0]; a -> b; }").unwrap();
     /// assert_eq!(DotDialect::of(&compact), DotDialect::Compact);
-    /// let annotated = DotGraph::from_string("digraph { a [interaction_id=0]; }").unwrap();
+    /// let annotated = DotGraph::from_string("digraph { model_fingerprint=x; a -> b; }").unwrap();
     /// assert_eq!(DotDialect::of(&annotated), DotDialect::Annotated);
     /// ```
     #[must_use]
     pub fn of(parsed: &DotGraph) -> Self {
-        let marked = |statements: &BTreeMap<String, String>, marks: &[&str]| {
-            marks.iter().any(|mark| statements.contains_key(*mark))
-        };
-        if marked(&parsed.global_data.statements, &Self::ANNOTATED_GRAPH_MARKS)
-            || parsed
-                .iter_nodes()
-                .any(|(_, _, vertex)| marked(&vertex.statements, &Self::ANNOTATED_VERTEX_MARKS))
-        {
+        if (parsed.global_data.statements).contains_key(DotKeys::MODEL_FINGERPRINT) {
             Self::Annotated
         } else {
             Self::Compact
@@ -372,6 +377,29 @@ impl DotDialect {
             Self::Compact => &DotDiagram::COMPACT_KEYS,
         }
     }
+
+    /// Every key of `entity` that FeynKit's reader for this dialect consumes: its
+    /// [keys](Self::keys) and, for the compact dialect, the annotated spellings of
+    /// [`DotDiagram::COMPACT_SPELLINGS`].
+    ///
+    /// ```
+    /// # use feynkit_graph::{DotDialect, DotEntity, DotKeys};
+    /// let read = |dialect: DotDialect| dialect.read_keys(DotEntity::Vertex).collect::<Vec<_>>();
+    /// assert!(read(DotDialect::Compact).contains(&DotKeys::NUMERATOR));
+    /// assert!(!read(DotDialect::Compact).contains(&DotKeys::MODEL_FINGERPRINT));
+    /// ```
+    pub fn read_keys(self, entity: DotEntity) -> impl Iterator<Item = &'static str> {
+        let spellings = match self {
+            Self::Annotated => &[][..],
+            Self::Compact => DotDiagram::COMPACT_SPELLINGS,
+        };
+        (self.keys().for_entity(entity).iter().map(|key| key.name)).chain(
+            spellings
+                .iter()
+                .filter(move |spelling| spelling.entity == entity)
+                .map(|spelling| spelling.annotated),
+        )
+    }
 }
 
 /// The local numerator fragments and the projector a DOT input wrote explicitly.
@@ -379,11 +407,62 @@ impl DotDialect {
 /// Every other fragment is one, and an omitted projector is one, until the model's
 /// Feynman rules fill them in. The annotated dialect of [`FeynmanDiagram::to_dot`]
 /// records a finalized diagram, so all of its factors are explicit.
+///
+/// [`FeynmanDiagram::to_compact_dot_graph`] takes the same record: the factors it
+/// writes, because the model's rules would not rebuild them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExplicitFactors {
     pub vertices: BTreeSet<VertexId>,
     pub edges: BTreeSet<EdgeId>,
     pub projector: bool,
+}
+
+/// The aggregate numerator a compact input wrote with [`DotKeys::NUMERATOR`].
+///
+/// It refers to every local fragment, including those the model's Feynman rules fill in
+/// after reading, so it is checked once they have: [`Self::apply`].
+#[derive(Debug, Clone)]
+pub enum DotNumerator {
+    /// `numerator_source="derived"`: the product of the fragments, which stays derived.
+    Derived(SymbolicTensor<PartialStructure>),
+    /// `numerator_source="explicit"` or no source: the diagram's explicit aggregate.
+    Explicit(SymbolicTensor<PartialStructure>),
+}
+
+impl DotNumerator {
+    /// Check this numerator against the fragments of `diagram`, the diagram read with it
+    /// once its fragments are complete, and install an explicit one.
+    ///
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use feynkit_graph::{DiagramError, DotDiagram, NumeratorSource};
+    /// # use feynkit_model::Model;
+    /// # fn main() -> Result<(), DiagramError> {
+    /// let model = Arc::new(Model::from_json(include_str!(
+    ///     "../../feynkit-model/tests/fixtures/scalars_2p_3p.json"
+    /// ))?);
+    /// let input = r#"digraph { graph [numerator="6"]; ext [style=invis];
+    ///     a [num="2"]; b [num="3"]; ext -> a [particle=scalar_1];
+    ///     a -> b [particle=scalar_1]; a -> b [particle=scalar_1];
+    ///     b -> ext [particle=scalar_1]; }"#;
+    /// let dot = DotDiagram::from_dot(model, input)?;
+    /// let diagram = dot.numerator.as_ref().unwrap().apply(dot.diagram)?;
+    /// assert_eq!(diagram.numerator_source(), NumeratorSource::Explicit);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`DiagramError::NumeratorFragmentMismatch`] when the numerator differs from
+    /// the product of the fragments.
+    pub fn apply(&self, diagram: FeynmanDiagram) -> Result<FeynmanDiagram, DiagramError> {
+        match self {
+            Self::Derived(numerator) => {
+                FeynmanDiagram::validate_numerator_summary(diagram.numerator()?, numerator)?;
+                Ok(diagram)
+            }
+            Self::Explicit(numerator) => diagram.with_explicit_numerator(numerator.clone()),
+        }
+    }
 }
 
 /// A diagram read from DOT, with the attributes and explicit factors of its input.
@@ -394,6 +473,10 @@ pub struct DotDiagram {
     pub dialect: DotDialect,
     pub attributes: DotAttributes,
     pub explicit: ExplicitFactors,
+    /// The aggregate numerator of a compact input, to [apply](DotNumerator::apply) once
+    /// the model's rules have completed the fragments. The annotated dialect stores it
+    /// in [`Self::diagram`].
+    pub numerator: Option<DotNumerator>,
     /// The finalized vertex and edge of each DOT vertex and edge.
     pub source_map: DiagramSourceMap,
 }
@@ -472,12 +555,15 @@ impl DotDiagram {
         ],
     };
 
-    /// The keys FeynKit reads from compact DOT. It shares the edge key
-    /// [`DotKeys::NAME`] with the application and checks only the presence of the
-    /// application's [`DotKeys::MASS`], so the [`DotAttributes`] of a compact input keep
-    /// every statement.
+    /// The keys FeynKit reads from compact DOT, besides the annotated spellings of
+    /// [`Self::COMPACT_SPELLINGS`]. It shares the edge key [`DotKeys::NAME`] with the
+    /// application and checks only the presence of the application's [`DotKeys::MASS`],
+    /// so the [`DotAttributes`] of a compact input keep every statement.
     ///
-    /// Their [`DotKeyInference`] says when a short export writes them:
+    /// Their [`DotKeyInference`] says when a short export
+    /// ([`FeynmanDiagram::to_compact_dot_graph`]) writes them. The keys below the
+    /// line are those of the annotated dialect that have no compact spelling; a compact
+    /// input may give them to state what the compact reader would otherwise rebuild.
     ///
     /// | Entity | Key | Inference | Compact reader without it |
     /// |---|---|---|---|
@@ -493,11 +579,31 @@ impl DotDiagram {
     /// | edge | `is_dummy` | conditional | false |
     /// | edge | `lmb_id` | conditional | the canonical loop basis |
     /// | edge | `name` | conditional | the leg name `ext{index}` |
+    /// | — | — | — | — |
+    /// | graph | `feynkit_name` | conditional | the digraph name |
+    /// | graph | `symmetry_factor` | conditional | one |
+    /// | graph | `numerator`, `numerator_source`, `num_interface` | conditional | the product of the fragments; see [`DotNumerator`] |
+    /// | graph | `loop_momentum_basis` | inferred | the routing of the `lmb_id` edges, else the canonical basis |
+    /// | graph | `half_edge_order` | conditional | the port order, with the incoming half-edges of initial states by connection |
+    /// | graph | `cuts`, `topology_threshold_candidates` | conditional | the cut enumeration, with `final_state` |
+    /// | graph | `spectator_cuts` | conditional | none: the diagram has physical cuts |
+    /// | vertex | `feynkit_name` | conditional | the node name |
+    /// | edge | `external` | conditional | the leg of a dangling or `is_cut` edge |
+    /// | edge | `directed` | conditional | whether the particle differs from its antiparticle |
+    /// | edge | `source_slot`, `target_slot` | conditional | the matched interaction's leg order |
+    ///
+    /// Keys that refer to edges and half-edges by index (`cuts`,
+    /// `topology_threshold_candidates`, `spectator_cuts`, `loop_momentum_basis`,
+    /// `half_edge_order`, the graph `numerator` and `num_interface`, and the edge keys
+    /// `external`, `source_slot` and `target_slot`) need the DOT frame to be the
+    /// diagram's: a cross section written with dangling `is_cut` legs, which sewing
+    /// renumbers, refuses them.
     ///
     /// ```
     /// # use feynkit_graph::{DotDiagram, DotEntity, DotKeys};
     /// let keys = DotDiagram::COMPACT_KEYS;
     /// assert!(keys.get(DotEntity::Vertex, DotKeys::INT_ID).is_some());
+    /// assert!(keys.get(DotEntity::Graph, DotKeys::SPECTATOR_CUTS).is_some());
     /// ```
     pub const COMPACT_KEYS: DotKeys = DotKeys {
         graph: &[
@@ -507,11 +613,22 @@ impl DotDiagram {
             DotKey::conditional(DotKeys::PROJECTOR_INTERFACE),
             DotKey::conditional(DotKeys::OVERALL_FACTOR),
             DotKey::conditional(DotKeys::FINAL_STATE),
+            DotKey::conditional(DotKeys::FEYNKIT_NAME),
+            DotKey::conditional(DotKeys::SYMMETRY_FACTOR),
+            DotKey::conditional(DotKeys::NUMERATOR),
+            DotKey::conditional(DotKeys::NUMERATOR_SOURCE),
+            DotKey::conditional(DotKeys::NUM_INTERFACE),
+            DotKey::inferred(DotKeys::LOOP_MOMENTUM_BASIS),
+            DotKey::conditional(DotKeys::HALF_EDGE_ORDER),
+            DotKey::conditional(DotKeys::CUTS),
+            DotKey::conditional(DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES),
+            DotKey::conditional(DotKeys::SPECTATOR_CUTS),
         ],
         vertex: &[
             DotKey::conditional(DotKeys::NUM),
             DotKey::conditional(DotKeys::NUM_INTERFACE),
             DotKey::conditional(DotKeys::INT_ID),
+            DotKey::conditional(DotKeys::FEYNKIT_NAME),
         ],
         edge: &[
             DotKey::required(DotKeys::PARTICLE),
@@ -522,8 +639,47 @@ impl DotDiagram {
             DotKey::conditional(DotKeys::IS_DUMMY),
             DotKey::conditional(DotKeys::LMB_ID),
             DotKey::conditional(DotKeys::NAME),
+            DotKey::conditional(DotKeys::EXTERNAL),
+            DotKey::conditional(DotKeys::DIRECTED),
+            DotKey::conditional(DotKeys::SOURCE_SLOT),
+            DotKey::conditional(DotKeys::TARGET_SLOT),
         ],
     };
+
+    /// The annotated keys the compact reader accepts in place of a compact key. A short
+    /// export writes the compact key.
+    ///
+    /// | Annotated key | Compact key |
+    /// |---|---|
+    /// | graph `numerator_prefactor` | graph `num` |
+    /// | vertex `numerator`, edge `numerator` | `num` of the same entity |
+    /// | vertex `interaction_id` (model index), `interaction` (name) | vertex `int_id` (name) |
+    /// | graph `loop_momentum_edges` (edge indices, in slot order) | edge `lmb_id` |
+    /// | edge `particle_id` (model index), only beside `particle` or `pdg` | edge `particle` |
+    ///
+    /// Every annotated key except [`DotKeys::MODEL_FINGERPRINT`] is thus either a compact
+    /// key or listed here.
+    ///
+    /// ```
+    /// # use feynkit_graph::{DotDiagram, DotEntity, DotKeys};
+    /// assert!(DotDiagram::COMPACT_SPELLINGS.iter().any(|spelling| {
+    ///     spelling.entity == DotEntity::Vertex && spelling.annotated == DotKeys::NUMERATOR
+    /// }));
+    /// ```
+    pub const COMPACT_SPELLINGS: &'static [DotSpelling] = &[
+        DotSpelling::same(DotEntity::Graph, DotKeys::NUMERATOR_PREFACTOR, DotKeys::NUM),
+        DotSpelling::same(DotEntity::Vertex, DotKeys::NUMERATOR, DotKeys::NUM),
+        DotSpelling::same(DotEntity::Edge, DotKeys::NUMERATOR, DotKeys::NUM),
+        DotSpelling::same(DotEntity::Vertex, DotKeys::INTERACTION_ID, DotKeys::INT_ID),
+        DotSpelling::same(DotEntity::Vertex, DotKeys::INTERACTION, DotKeys::INT_ID),
+        DotSpelling {
+            entity: DotEntity::Graph,
+            annotated: DotKeys::LOOP_MOMENTUM_EDGES,
+            compact_entity: DotEntity::Edge,
+            compact: DotKeys::LMB_ID,
+        },
+        DotSpelling::same(DotEntity::Edge, DotKeys::PARTICLE_ID, DotKeys::PARTICLE),
+    ];
 
     /// Parse compact model-aware DOT or the annotated dialect emitted by
     /// [`FeynmanDiagram::to_dot`].
@@ -554,6 +710,36 @@ impl DotDiagram {
             .collect()
     }
 
+    /// The diagram as read, for a caller that completes no fragments: with the
+    /// aggregate [`Self::numerator`] of its input applied to the fragments it wrote.
+    ///
+    /// The model's Feynman rules fill in the fragments a compact input leaves out; use
+    /// `FeynmanDiagramRulesExt::apply_feynman_rules` of `feynkit-generator` for that.
+    ///
+    /// ```
+    /// # use feynkit_graph::{DotDiagram, FeynmanDiagram};
+    /// # use feynkit_model::Model;
+    /// let model = Model::from_json(include_str!(
+    ///     "../../feynkit-model/tests/fixtures/scalars_2p_3p.json"
+    /// ))
+    /// .unwrap();
+    /// let input = r#"digraph { graph [numerator="7"]; ext [style=invis];
+    ///     a [num="2"]; ext -> a [particle=scalar_1]; a -> ext [particle=scalar_1];
+    ///     a -> ext [particle=scalar_1]; }"#;
+    /// // The stated aggregate contradicts the only fragment, so reading fails.
+    /// assert!(DotDiagram::from_dot(model, input).unwrap().into_diagram().is_err());
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`DiagramError::NumeratorFragmentMismatch`] when the aggregate differs
+    /// from the product of the fragments.
+    pub fn into_diagram(self) -> Result<FeynmanDiagram, DiagramError> {
+        match &self.numerator {
+            Some(numerator) => numerator.apply(self.diagram),
+            None => Ok(self.diagram),
+        }
+    }
+
     /// Read one parsed DOT graph in its dialect, as [`Self::from_dot`] does.
     ///
     /// An application can rewrite its own attributes of a parsed graph before
@@ -578,5 +764,58 @@ impl DotDiagram {
             DotDialect::Annotated => FeynmanDiagram::from_annotated_dot(model, parsed),
             DotDialect::Compact => FeynmanDiagram::from_compact_dot(model, parsed),
         }
+    }
+}
+
+impl FeynmanDiagram {
+    /// This diagram with `numerator` as its explicit aggregate, which must agree with the
+    /// product of its fragments.
+    fn with_explicit_numerator(
+        mut self,
+        numerator: SymbolicTensor<PartialStructure>,
+    ) -> Result<Self, DiagramError> {
+        self.numerator = DiagramNumerator::Explicit(numerator);
+        self.validation.take();
+        self.validate()?;
+        Ok(self)
+    }
+}
+
+impl FeynmanDiagram {
+    /// The aggregate numerator a DOT graph states with [`DotKeys::NUMERATOR`], its
+    /// [`DotKeys::NUMERATOR_SOURCE`] (explicit when absent) and [`DotKeys::NUM_INTERFACE`].
+    /// Without [`DotKeys::NUMERATOR`], the graph states `absent` if given, and else none.
+    pub(crate) fn dot_numerator(
+        model: &Model,
+        statements: &BTreeMap<String, String>,
+        absent: Option<&str>,
+    ) -> Result<Option<DotNumerator>, DiagramError> {
+        let source = statements
+            .get(DotKeys::NUMERATOR_SOURCE)
+            .map(|value| value.parse::<NumeratorSource>())
+            .transpose()?;
+        let Some(value) = (statements.get(DotKeys::NUMERATOR).map(String::as_str)).or(absent)
+        else {
+            if statements.contains_key(DotKeys::NUM_INTERFACE)
+                || source == Some(NumeratorSource::Explicit)
+            {
+                return Err(DiagramError::MissingDotAttribute {
+                    target: "graph".into(),
+                    attribute: DotKeys::NUMERATOR,
+                });
+            }
+            return Ok(None);
+        };
+        let numerator = NumeratorInterface::admit(
+            Self::parse_expression(Some(model), "numerator", value.to_owned())?,
+            statements
+                .get(DotKeys::NUM_INTERFACE)
+                .map(|value| NumeratorInterface::parse_with_model(value, model))
+                .transpose()?,
+        )?;
+        Ok(Some(match source.unwrap_or_default() {
+            NumeratorSource::Explicit => DotNumerator::Explicit(numerator),
+            NumeratorSource::Derived => DotNumerator::Derived(numerator),
+        }))
     }
 }

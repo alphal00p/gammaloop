@@ -18,11 +18,13 @@ struct EntityKeys {
 impl EntityKeys {
     fn new(dialect: DotDialect, entity: DotEntity) -> Self {
         let owned = dialect
-            .keys()
-            .for_entity(entity)
-            .iter()
-            .chain(RuntimeDotKeys::OWNED.for_entity(entity))
-            .map(|key| key.name)
+            .read_keys(entity)
+            .chain(
+                RuntimeDotKeys::OWNED
+                    .for_entity(entity)
+                    .iter()
+                    .map(|key| key.name),
+            )
             .collect();
         Self { entity, owned }
     }
@@ -99,8 +101,7 @@ impl EntityKeys {
                 ("group_master", RuntimeDotKeys::IS_GROUP_MASTER),
                 ("numprojector", DotKeys::PROJECTOR),
             ],
-            // A vertex `numerator` is no alias of `num`: it selects FeynKit's annotated
-            // dialect.
+            // A vertex or edge `numerator` is no misspelling: compact DOT reads it as `num`.
             DotEntity::Vertex => &[
                 ("inter_id", DotKeys::INT_ID),
                 ("vertex_rule", DotKeys::INT_ID),
@@ -110,7 +111,6 @@ impl EntityKeys {
                 ("iscut", DotKeys::IS_CUT),
                 ("lmb_index", DotKeys::LMB_ID),
                 ("momtrop_power", RuntimeDotKeys::MOMTROP_EDGE_POWER),
-                ("numerator", DotKeys::NUM),
                 ("pdg_code", DotKeys::PDG),
                 ("vakint_power", RuntimeDotKeys::VAKINT_EDGE_POWER),
             ],

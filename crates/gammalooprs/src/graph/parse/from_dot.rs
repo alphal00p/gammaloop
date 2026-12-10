@@ -569,23 +569,40 @@ mod tests {
     }
 
     #[test]
-    fn native_vertex_fields_need_the_model_fingerprint() {
+    fn annotated_vertex_numerators_are_honoured_in_compact_dot() {
         test_initialise().unwrap();
         let model = load_generic_model("sm");
-        // A vertex `numerator` belongs to FeynKit's annotated export, not to compact DOT's `num`.
-        let Err(error) = Graph::from_dot(
-            &EE_MUMU.replace(
-                "ext [style=invis];",
-                r#"a [numerator="3"]; ext [style=invis];"#,
-            ),
-            &model,
-        ) else {
-            panic!("a vertex numerator without the model fingerprint must not import");
+        let with = |attributes: &str| {
+            Graph::from_dot(
+                &EE_MUMU.replace(
+                    "ext [style=invis];",
+                    &format!("a [{attributes}]; ext [style=invis];"),
+                ),
+                &model,
+            )
         };
-        assert!(
-            format!("{error:?}").contains("model_fingerprint"),
-            "{error:?}"
+        let numerator = |graph: &Graph| {
+            let (_, _, vertex) = graph.underlying.iter_nodes().next().unwrap();
+            vertex.num.value.clone()
+        };
+        // Three times the model's vertex factor, in the index identities of its rule.
+        let rule = numerator(&with("").unwrap().remove(0));
+        let tripled = format!(
+            "3*{}",
+            NumeratorInterface::export(&rule).0.to_canonical_string()
         );
+        // A vertex `numerator` is FeynKit's annotated spelling of `num`.
+        let spelled = with(&format!(r#"numerator="{tripled}""#))
+            .unwrap()
+            .remove(0);
+        let compact = with(&format!(r#"num="{tripled}""#)).unwrap().remove(0);
+        assert!(numerator(&spelled).same_value(&numerator(&compact)));
+        assert!(!numerator(&spelled).same_value(&rule));
+        // A value contradicting `num` is refused with the key it gives.
+        let Err(error) = with(&format!(r#"num="{tripled}", numerator="2""#)) else {
+            panic!("contradicting vertex numerators must not import");
+        };
+        assert!(format!("{error:?}").contains("'numerator'"), "{error:?}");
     }
 
     #[test]

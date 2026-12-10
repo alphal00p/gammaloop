@@ -23,9 +23,13 @@ enum SlotAttribute {
     Ports,
 }
 
-/// The attributes of a compact DOT graph that FeynKit reads as expressions with slots.
-const GRAPH_ATTRIBUTES: [(&str, SlotAttribute); 5] = [
+/// The attributes of a compact DOT graph that FeynKit reads as expressions with slots,
+/// in their compact and annotated spellings.
+const GRAPH_ATTRIBUTES: [(&str, SlotAttribute); 8] = [
     (DotKeys::NUM, SlotAttribute::Expression),
+    (DotKeys::NUMERATOR_PREFACTOR, SlotAttribute::Expression),
+    (DotKeys::NUMERATOR, SlotAttribute::Expression),
+    (DotKeys::NUM_INTERFACE, SlotAttribute::Ports),
     (DotKeys::PROJECTOR, SlotAttribute::Expression),
     (DotKeys::OVERALL_FACTOR, SlotAttribute::Expression),
     (DotKeys::NUMERATOR_PREFACTOR_INTERFACE, SlotAttribute::Ports),
@@ -33,8 +37,9 @@ const GRAPH_ATTRIBUTES: [(&str, SlotAttribute); 5] = [
 ];
 
 /// The vertex and edge attributes of compact DOT that FeynKit reads with slots.
-const LOCAL_ATTRIBUTES: [(&str, SlotAttribute); 2] = [
+const LOCAL_ATTRIBUTES: [(&str, SlotAttribute); 3] = [
     (DotKeys::NUM, SlotAttribute::Expression),
+    (DotKeys::NUMERATOR, SlotAttribute::Expression),
     (DotKeys::NUM_INTERFACE, SlotAttribute::Ports),
 ];
 

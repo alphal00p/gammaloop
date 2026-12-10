@@ -14,8 +14,8 @@ in file-name order; `import graphs --inline-dot '<DOT>'` reads a string instead.
 each graph with FeynKit's DOT importer, the one behind `FeynmanDiagram.from_dot`, against the
 active model. It accepts two dialects: the compact physics DOT this page describes, and the
 annotated DOT written by FeynKit's `FeynmanDiagram.to_dot()`. The annotated dialect is
-recognized by graph attributes such as `model_fingerprint`; the fingerprint must match the active
-model, and the diagram is restored exactly, including its loop momentum basis and physical cuts.
+recognized by its graph attribute `model_fingerprint`, which must match the active model; the
+diagram is then restored exactly, including its loop momentum basis and physical cuts.
 
 FeynKit matches particles and interactions, sews cross-section initial states, finds physical
 cuts and routes momenta. It then applies the model's Feynman rules to every factor the input
@@ -164,9 +164,13 @@ This ordering does not renumber either collection: edge IDs continue to determin
 A cross-section input marks each initial state with an `is_cut` tag, either on one internal edge
 or on two dangling legs with the same tag. Every external leg of a cross section needs a tag. In
 the split form, one leg must be incoming and the other outgoing, both of the same particle. They
-still have distinct edge IDs and distinct half-edge IDs. A tagged internal edge is split at
-import: its target receives the incoming leg and its source emits the outgoing one. For example,
-these two statements in a larger graph identify one pair:
+still have distinct edge IDs and distinct half-edge IDs. A tagged internal edge is the sewn
+initial state itself: its target receives the incoming leg and its source emits the outgoing one.
+In this sewn form the edge IDs follow the DOT order, and the tags identify the connections:
+sorted numerically, they number the initial states `0, 1, ...`, which is also the order of the
+cross-section's external momenta. The incoming half-edges of the tagged edges are therefore
+ordered among their own positions by connection; every other half-edge keeps its DOT order. For
+example, these two statements in a larger graph identify one split pair:
 
 // docs-example: syntax
 ```text
@@ -180,7 +184,7 @@ sharing `is_cut=0` is what associates them. Use one tag per initial-state pair, 
 particle data on its two legs. A cut-tagged dangling leg without its opposite-flow partner is
 invalid.
 
-On import, FeynKit sews matching legs into one edge, then sorts the cut tags numerically and
+On import, FeynKit sews matching split legs into one edge, then sorts the cut tags numerically and
 moves the resulting cut edges and their incoming half-edges to leading indices `0, 1, ...`.
 These cut entries determine the cross-section's external momentum order. The other edges follow
 in DOT order, and the other half-edges are renumbered too. Indices in `num`, `projector` and
@@ -244,10 +248,14 @@ GammaLoop input field. `multiplicity_factor` is likewise a legacy field; current
 `group_id`, `is_group_master`, and `overall_factor`. GammaLoop no longer reads the `particle_id`,
 `vertex_rule_id`, `initial_state_connection` and half-edge `ufo_order` fields of its earlier DOT
 exports: name particles with `particle` or `pdg` and interactions with `int_id`, and let FeynKit
-order the vertex slots. The vertex fields `interaction_id`, `feynkit_name`, `numerator`,
-`external_state`, `external_index` and `external_connection` belong to FeynKit's annotated export:
-a graph that uses one must carry that export's `model_fingerprint` for the active model, so a
-compact vertex factor is written `num`.
+order the vertex slots. Compact DOT may also give any other field of FeynKit's annotated export,
+such as a vertex `numerator`, `interaction_id` or `feynkit_name`, or the graph `symmetry_factor`,
+`cuts`, `spectator_cuts` or `loop_momentum_edges`: FeynKit uses its value where it would
+otherwise infer one, and refuses one that contradicts the rest of the graph or its compact
+spelling, such as a vertex `numerator` beside a different `num`. Keys that refer to edge or
+half-edge indices need the sewn form of a cross section, since sewing split legs renumbers them.
+The vertex fields `external_state`, `external_index` and `external_connection` of an earlier
+export are refused.
 
 == Numerators and loop bases
 

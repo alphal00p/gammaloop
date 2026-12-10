@@ -10640,12 +10640,12 @@ mod tests {
                 edge [particle="scalar_1" num=1]
                 node [num=1]
 
-                v2 -> v3 [id=0 is_cut=0]
-                v0 -> v1 [id=1 lmb_id=0 num="Q(1,spenso::mink(4,1))"]
-                v0 -> v1 [id=2]
-                v3 -> v0 [id=3 lmb_id=1 num="Q(3,spenso::mink(4,1))"]
-                v1 -> v2 [id=4]
-                v2 -> v3 [id=5]
+                v2:11 -> v3:0 [id=0 is_cut=0]
+                v0:1 -> v1:2 [id=1 lmb_id=0 num="Q(1,spenso::mink(4,1))"]
+                v0:3 -> v1:4 [id=2]
+                v3:5 -> v0:6 [id=3 lmb_id=1 num="Q(3,spenso::mink(4,1))"]
+                v1:7 -> v2:8 [id=4]
+                v2:9 -> v3:10 [id=5]
             },
             "scalars"
         )?;
