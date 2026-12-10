@@ -26,10 +26,11 @@ replaces the corresponding factor; it must use the tensor indices of the model's
 under Numerators and loop bases. GammaLoop refuses a graph whose numerators, projector and
 factors together leave a tensor index uncontracted, apart from the colour indices of external
 legs. It finally applies the attributes FeynKit does not
-interpret: `group_id`, `is_group_master` and `params` on the graph, `dod` on vertices, and
-`name`, `mass`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on edges. Any other attribute
-of compact DOT, apart from Graphviz presentation attributes, produces a warning that suggests the
-canonical spelling of a likely typo or older alias.
+interpret: `group_id`, `is_group_master`, `params` and `threshold_counterterms` on the graph,
+`dod` on vertices, and `name`, `mass`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on
+edges, together with the `name_autogen` and `dod_autogen` markers of a full export. Any other
+attribute, in compact or annotated DOT and apart from Graphviz presentation attributes, produces
+a warning that suggests the canonical spelling of a likely typo or older alias.
 
 == Explore a DOT diagram
 

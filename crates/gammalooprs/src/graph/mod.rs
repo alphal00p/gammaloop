@@ -52,6 +52,7 @@ use crate::uv::uv_graph::UVE;
 pub(crate) mod attribute_warnings;
 pub mod autogen;
 pub mod cuts;
+pub(crate) mod dot_keys;
 pub mod global;
 pub mod threshold_counterterms;
 

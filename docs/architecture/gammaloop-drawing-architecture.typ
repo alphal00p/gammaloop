@@ -271,9 +271,9 @@ GraphViz-only presentation fields such as `label`, `shape`, `style`, `pos`,
 / `vakint_edge_power`: Optional integer controlling the momentum power used by vakint evaluation.
   This does not change the graph topology.
 
-Physics DOT exporters may also write fields such as `lmb_rep`, `dod_autogen`,
-`num_autogen`, and `name_autogen`. These are inspection/export metadata, not
-normal user input.
+Physics DOT exporters may also write `lmb_rep`, a display field that import never
+reads, and the `dod_autogen` and `name_autogen` markers, which import reads to keep
+the value beside them flagged as generated. None of these is normal user input.
 
 == Drawing DOT Syntax
 

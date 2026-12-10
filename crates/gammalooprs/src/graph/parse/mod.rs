@@ -105,7 +105,7 @@ impl ParseGraph {
         let graph = underlying.map_data_ref_result(
             |_, _, vertex| {
                 Ok(ParseVertex {
-                    name: Some(vertex.name.clone()),
+                    name: Some(Autogen::explicit(vertex.name.clone())),
                     vertex_rule: vertex.interaction,
                     dod: None,
                 })
@@ -694,13 +694,13 @@ impl Graph {
             |_, i, v| {
                 let numerator = vertex_numerator(i)?;
                 let dod = match v.dod {
-                    Some(dod) => Autogen::explicit(dod),
+                    Some(dod) => dod,
                     None => Autogen::generated(numerator.expression().all_dod(GS.emr_mom)?),
                 };
                 let num = Autogen::explicit(numerator);
 
                 Ok(Vertex {
-                    name: Autogen::from_option_or_generate(v.name, || i.to_string()),
+                    name: v.name.unwrap_or_else(|| Autogen::generated(i.to_string())),
                     num,
                     dod,
                     vertex_rule: v.vertex_rule,
@@ -724,7 +724,7 @@ impl Graph {
 
                 let numerator = edge_numerator(eid)?;
                 let dod = match e.dod {
-                    Some(dod) => Autogen::explicit(dod),
+                    Some(dod) => dod,
                     None => Autogen::generated(
                         numerator.expression().edge_dod(GS.emr_mom, usize::from(eid))? - 2,
                     ),
@@ -735,7 +735,7 @@ impl Graph {
                     Edge {
                         mass,
                         is_dummy: e.is_dummy,
-                        name: Autogen::from_option_or_generate(e.name, || eid.to_string()),
+                        name: e.name.unwrap_or_else(|| Autogen::generated(eid.to_string())),
                         particle: e.particle,
                         num,
                         dod,

@@ -1,6 +1,6 @@
 //! Import DOT graphs through FeynKit, then apply GammaLoop's own DOT attributes.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::iter;
 use std::path::Path;
@@ -11,7 +11,7 @@ use eyre::{Context, eyre};
 use feynkit_amplitude::ColorRepresentation;
 use feynkit_generator::FeynmanDiagramRulesExt;
 use feynkit_graph::{
-    DiagramEndpoint, DiagramError, DiagramHalfEdge, DotDiagram, FeynmanDiagram, symbols,
+    DiagramEndpoint, DiagramError, DiagramHalfEdge, DotDiagram, DotKeys, FeynmanDiagram, symbols,
 };
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::EdgeIndex;
@@ -20,6 +20,8 @@ use linnet::parser::set::DotGraphSet;
 use symbolica::atom::Atom;
 
 use crate::graph::attribute_warnings::warn_about_unknown_attributes;
+use crate::graph::autogen::Autogen;
+use crate::graph::dot_keys::RuntimeDotKeys;
 use crate::graph::threshold_counterterms::ThresholdCountertermSpec;
 use crate::graph::{Graph, GroupId};
 use crate::model::Model;
@@ -36,10 +38,13 @@ impl Graph {
     /// model's particles and interactions, and fills in every numerator fragment
     /// and projector the input omits from the model's Feynman rules. GammaLoop then
     /// applies the attributes FeynKit does not interpret: `group_id`,
-    /// `is_group_master` and `params` on the graph, `dod` on vertices, and `name`,
-    /// `mass`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on edges. An edge's
-    /// `mass` replaces the particle mass of its propagator denominator only; a
-    /// numerator the model fills in keeps the model's mass.
+    /// `is_group_master`, `params` and `threshold_counterterms` on the graph, `dod` on
+    /// vertices, and `name`, `mass`, `dod`, `momtrop_edge_power` and
+    /// `vakint_edge_power` on edges. An edge's `mass` replaces the particle mass of its
+    /// propagator denominator only; a numerator the model fills in keeps the model's
+    /// mass. The markers `name_autogen` and `dod_autogen` of a full export keep the
+    /// name or `dod` beside them flagged as generated. It warns about every attribute
+    /// that neither reads.
     ///
     /// The product of all numerator fragments, the projector and the factors must
     /// contract every tensor index but the colour indices of external legs, which the
@@ -119,7 +124,7 @@ impl Graph {
                 .chain(graph.iter_edges().map(|(_, _, edge)| &edge.data.statements));
             let mut expressions = Vec::new();
             for statements in statements {
-                for key in ["num", "projector", "overall_factor"] {
+                for key in [DotKeys::NUM, DotKeys::PROJECTOR, DotKeys::OVERALL_FACTOR] {
                     if let Some(atom) = statements.get(key).and_then(|value| {
                         string_utils::parse_expression_in_scope(value, model, &[]).ok()
                     }) {
@@ -229,16 +234,21 @@ impl ParseGraph {
     fn apply_dot_attributes(&mut self, dot: &DotDiagram) -> Result<()> {
         let attributes = &dot.attributes;
         let global = &mut self.global_data;
-        if let Some(group_id) = attributes.graph.get("group_id") {
-            global.group_id = Some(GroupId(group_id.strip_parse().context("group_id")?));
+        if let Some(group_id) = attributes.graph.get(RuntimeDotKeys::GROUP_ID) {
+            global.group_id = Some(GroupId(
+                group_id.strip_parse().context(RuntimeDotKeys::GROUP_ID)?,
+            ));
         }
-        if let Some(master) = attributes.graph.get("is_group_master") {
-            global.is_group_master = master.strip_parse().context("is_group_master")?;
+        if let Some(master) = attributes.graph.get(RuntimeDotKeys::IS_GROUP_MASTER) {
+            global.is_group_master = master
+                .strip_parse()
+                .context(RuntimeDotKeys::IS_GROUP_MASTER)?;
         }
         let model = dot.diagram.model();
-        let local_names = declared_param_locals(attributes.graph.get("params"));
+        let params = attributes.graph.get(RuntimeDotKeys::PARAMS);
+        let local_names = declared_param_locals(params);
         let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
-        if let Some(params) = attributes.graph.get("params") {
+        if let Some(params) = params {
             global.parameters = params
                 .split(';')
                 .map(str::trim)
@@ -249,7 +259,7 @@ impl ParseGraph {
                 })
                 .collect::<Result<_>>()?;
         }
-        if let Some(thresholds) = attributes.graph.get("threshold_counterterms") {
+        if let Some(thresholds) = attributes.graph.get(RuntimeDotKeys::THRESHOLD_COUNTERTERMS) {
             // Linnet decodes the quoted-string layer. Unknown Graphviz escapes remain
             // literal, preserving meaningful TOML backslashes for its own parser.
             let mut thresholds = ThresholdCountertermSpec::parse_toml(thresholds)
@@ -264,31 +274,51 @@ impl ParseGraph {
             )?;
             global.threshold_counterterms = Some(thresholds);
         }
+        // A full export marks the values it generated; the value beside a marker is
+        // read as written but keeps its generated flag.
+        let marked =
+            |attributes: &BTreeMap<String, String>, marker: &'static str| -> Result<bool> {
+                attributes
+                    .get(marker)
+                    .map_or(Ok(false), |value| value.strip_parse().context(marker))
+            };
+        let dod = |attributes: &BTreeMap<String, String>| -> Result<Option<Autogen<i32>>> {
+            let Some(dod) = attributes.get(RuntimeDotKeys::DOD) else {
+                return Ok(None);
+            };
+            Ok(Some(Autogen {
+                value: dod.strip_parse().context(RuntimeDotKeys::DOD)?,
+                autogenerated: marked(attributes, RuntimeDotKeys::DOD_AUTOGEN)?,
+            }))
+        };
         for (vertex, attributes) in attributes.vertices.iter().enumerate() {
-            if let Some(dod) = attributes.get("dod") {
-                self.graph[NodeIndex(vertex)].dod = Some(dod.strip_parse().context("vertex dod")?);
+            let data = &mut self.graph[NodeIndex(vertex)];
+            if let Some(name) = &mut data.name {
+                name.autogenerated = marked(attributes, RuntimeDotKeys::NAME_AUTOGEN)?;
             }
+            data.dod = dod(attributes).context("vertex")?;
         }
         for (edge, attributes) in attributes.edges.iter().enumerate() {
             let data = &mut self.graph[EdgeIndex(edge)];
-            if let Some(name) = attributes.get("name") {
-                data.name = Some(name.clone());
+            if let Some(name) = attributes.get(DotKeys::NAME) {
+                data.name = Some(Autogen::explicit(name.clone()));
             }
-            if let Some(mass) = attributes.get("mass") {
+            if let Some(name) = &mut data.name {
+                name.autogenerated = marked(attributes, RuntimeDotKeys::NAME_AUTOGEN)?;
+            }
+            if let Some(mass) = attributes.get(DotKeys::MASS) {
                 let mass = string_utils::parse_expression_in_scope(mass, model, &local_scalars)
-                    .context("mass")?;
+                    .context(DotKeys::MASS)?;
                 data.particle = data.particle.clone().override_mass(mass);
             }
-            if let Some(dod) = attributes.get("dod") {
-                data.dod = Some(dod.strip_parse().context("edge dod")?);
-            }
-            if let Some(power) = attributes.get("momtrop_edge_power") {
+            data.dod = dod(attributes).context("edge")?;
+            if let Some(power) = attributes.get(RuntimeDotKeys::MOMTROP_EDGE_POWER) {
                 data.momtrop_edge_power = Some(
                     string_utils::parse_expression_in_scope(power, model, &local_scalars)
-                        .context("momtrop_edge_power")?,
+                        .context(RuntimeDotKeys::MOMTROP_EDGE_POWER)?,
                 );
             }
-            if let Some(power) = attributes.get("vakint_edge_power") {
+            if let Some(power) = attributes.get(RuntimeDotKeys::VAKINT_EDGE_POWER) {
                 data.vakint_edge_power = Some(
                     power
                         .parse()
@@ -505,6 +535,37 @@ mod tests {
             assert!(dot.contains("projector"), "{dot}");
             assert_eq!(dot, explicit.debug_dot());
         }
+    }
+
+    #[test]
+    fn autogen_markers_keep_the_value_beside_them_generated() {
+        test_initialise().unwrap();
+        let model = load_generic_model("sm");
+        let graph: Graph = EE_MUMU
+            .replace(
+                "ext [style=invis];",
+                r#"a [dod=0, dod_autogen=true, name_autogen=true]; b [dod=0]; ext [style=invis];"#,
+            )
+            .replace(
+                r#"a -> b [id=2, particle="a"]"#,
+                r#"a -> b [id=2, particle="a", name=photon, name_autogen=true, dod=-2, dod_autogen=true]"#,
+            )
+            .as_str()
+            .into_graph(&model)
+            .unwrap();
+        let [a, b] = ["a", "b"].map(|name| {
+            let (_, _, vertex) = graph
+                .underlying
+                .iter_nodes()
+                .find(|(_, _, vertex)| vertex.name.value == name)
+                .unwrap();
+            vertex
+        });
+        assert!(a.name.autogenerated && a.dod.autogenerated && a.dod.value == 0);
+        assert!(!b.name.autogenerated && !b.dod.autogenerated);
+        let photon = &graph.underlying[EdgeIndex(2)];
+        assert_eq!(photon.name.value, "photon");
+        assert!(photon.name.autogenerated && photon.dod.autogenerated && photon.dod.value == -2);
     }
 
     #[test]

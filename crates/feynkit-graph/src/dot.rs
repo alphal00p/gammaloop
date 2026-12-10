@@ -579,18 +579,4 @@ impl DotDiagram {
             DotDialect::Compact => FeynmanDiagram::from_compact_dot(model, parsed),
         }
     }
-
-    /// Whether `parsed` uses the annotated dialect of [`FeynmanDiagram::to_dot`]
-    /// rather than compact DOT; see [`DotDialect::of`].
-    ///
-    /// ```
-    /// # use feynkit_graph::DotDiagram;
-    /// # use linnet::parser::DotGraph;
-    /// let compact = DotGraph::from_string("digraph { a -> b [particle=\"a\"]; }").unwrap();
-    /// assert!(!DotDiagram::is_annotated(&compact));
-    /// ```
-    #[must_use]
-    pub fn is_annotated(parsed: &DotGraph) -> bool {
-        DotDialect::of(parsed) == DotDialect::Annotated
-    }
 }

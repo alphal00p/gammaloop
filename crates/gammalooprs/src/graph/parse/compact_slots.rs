@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use color_eyre::Result;
 use eyre::Context;
-use feynkit_graph::DotDiagram;
+use feynkit_graph::{DotDialect, DotKeys};
 use linnet::parser::DotGraph;
 use symbolica::atom::{Atom, AtomCore};
 
+use crate::graph::dot_keys::RuntimeDotKeys;
 use crate::model::Model;
 use crate::numerator::aind::CompactSlotSpelling;
 
@@ -24,17 +25,17 @@ enum SlotAttribute {
 
 /// The attributes of a compact DOT graph that FeynKit reads as expressions with slots.
 const GRAPH_ATTRIBUTES: [(&str, SlotAttribute); 5] = [
-    ("num", SlotAttribute::Expression),
-    ("projector", SlotAttribute::Expression),
-    ("overall_factor", SlotAttribute::Expression),
-    ("numerator_prefactor_interface", SlotAttribute::Ports),
-    ("projector_interface", SlotAttribute::Ports),
+    (DotKeys::NUM, SlotAttribute::Expression),
+    (DotKeys::PROJECTOR, SlotAttribute::Expression),
+    (DotKeys::OVERALL_FACTOR, SlotAttribute::Expression),
+    (DotKeys::NUMERATOR_PREFACTOR_INTERFACE, SlotAttribute::Ports),
+    (DotKeys::PROJECTOR_INTERFACE, SlotAttribute::Ports),
 ];
 
 /// The vertex and edge attributes of compact DOT that FeynKit reads with slots.
 const LOCAL_ATTRIBUTES: [(&str, SlotAttribute); 2] = [
-    ("num", SlotAttribute::Expression),
-    ("num_interface", SlotAttribute::Ports),
+    (DotKeys::NUM, SlotAttribute::Expression),
+    (DotKeys::NUM_INTERFACE, SlotAttribute::Ports),
 ];
 
 /// Resolve GammaLoop expression names (active-model scalars, canonical graph
@@ -48,10 +49,11 @@ const LOCAL_ATTRIBUTES: [(&str, SlotAttribute); 2] = [
 /// `hedge(h)` slots to `hedge(h, 1)` and refuses a graph mixing the two
 /// spellings. An expression that does not parse is left for FeynKit to report.
 pub(crate) fn normalize_compact_slots(parsed: &mut DotGraph, model: &Model) -> Result<()> {
-    if DotDiagram::is_annotated(parsed) {
+    if DotDialect::of(parsed) == DotDialect::Annotated {
         return Ok(());
     }
-    let local_names = declared_param_locals(parsed.global_data.statements.get("params"));
+    let local_names =
+        declared_param_locals(parsed.global_data.statements.get(RuntimeDotKeys::PARAMS));
     let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
     let mut edge_locals = Vec::with_capacity(local_scalars.len() + 3);
     edge_locals.extend_from_slice(&local_scalars);
@@ -141,15 +143,15 @@ pub(crate) fn declared_param_locals(params: Option<&String>) -> Vec<String> {
 /// GammaLoop's runtime DOT dialect, whose expressions already use native slots.
 fn is_runtime_dot(parsed: &DotGraph) -> bool {
     let attributes = &parsed.global_data.statements;
-    attributes.contains_key("gammaloop_runtime")
-        || attributes.contains_key("canonical_cuts_required")
-        || (attributes.contains_key("projector")
+    attributes.contains_key(RuntimeDotKeys::GAMMALOOP_RUNTIME)
+        || attributes.contains_key(RuntimeDotKeys::CANONICAL_CUTS_REQUIRED)
+        || (attributes.contains_key(DotKeys::PROJECTOR)
             && parsed
                 .iter_nodes()
-                .all(|(_, _, vertex)| vertex.statements.contains_key("num"))
+                .all(|(_, _, vertex)| vertex.statements.contains_key(DotKeys::NUM))
             && parsed
                 .iter_edges()
-                .all(|(_, _, edge)| edge.data.statements.contains_key("num"))
+                .all(|(_, _, edge)| edge.data.statements.contains_key(DotKeys::NUM))
             && parsed.iter_hedges().all(|(_, hedge)| {
                 hedge
                     .statement
