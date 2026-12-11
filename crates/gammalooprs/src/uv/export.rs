@@ -13,6 +13,7 @@ use symbolica::atom::{Atom, AtomCore};
 use crate::cff::CutCFFIndex;
 use crate::graph::Graph;
 use crate::graph::cuts::{CutSet, ResidueSelector};
+use crate::graph::dot_keys::RuntimeDotKeys;
 use crate::integrands::process::ProcessIntegrand;
 use crate::model::Model;
 use crate::processes::process::Process;
@@ -523,7 +524,7 @@ fn node_expression_to_dot(
     dot_graph
         .global_data
         .statements
-        .insert("full_num".into(), full_num);
+        .insert(RuntimeDotKeys::FULL_NUM.into(), full_num);
 
     let mut dot = Vec::new();
     dot_graph
