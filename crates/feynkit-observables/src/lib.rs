@@ -46,7 +46,7 @@ pub use correlations::{
     UncertaintyStatus,
 };
 pub use definition::{HistogramDefinition, ObservableBundleDefinition, ObservableDefinitionId};
-pub use error::ObservableError;
+pub use error::{FloatEnvironment, MomentCheck, MomentLocation, MomentMismatch, ObservableError};
 pub use estimates::IndependentEstimate;
 pub use events::{Event, EventGroup, EventGroupList, EventMetadata};
 pub use feynkit_kinematics::{ClusteringResult, Jet, JetAlgorithm};

@@ -4,9 +4,9 @@ use crate::binning::HistogramBinPosition;
 use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment};
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramBinSnapshot, HistogramSnapshot,
-    HistogramSnapshotKind, HistogramStatisticsSnapshot, ObservableAccumulatorBundle,
-    ObservableBatchDelta, ObservableBinAccumulator, ObservableBundleDefinition, ObservableError,
-    ObservableSnapshotBundle, Result,
+    HistogramSnapshotKind, HistogramStatisticsSnapshot, MomentLocation,
+    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBinAccumulator,
+    ObservableBundleDefinition, ObservableError, ObservableSnapshotBundle, Result,
 };
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -338,6 +338,25 @@ impl<'source> HistogramSource<'source> {
         correlations.rows.iter().flatten().copied()
     }
 
+    /// Locations of [`Self::scalar_moments`], in the same order.
+    fn scalar_locations(self) -> impl Iterator<Item = MomentLocation> {
+        let correlations = match self {
+            Self::Accumulator(source) => &source.correlations,
+            Self::Snapshot(source) => &source.correlations,
+        };
+        correlations
+            .aggregates
+            .iter()
+            .map(|aggregate| MomentLocation::Aggregate {
+                start: aggregate.start,
+                end: aggregate.end,
+            })
+            .chain([
+                MomentLocation::InRangeTotal,
+                MomentLocation::IncludingFlowsTotal,
+            ])
+    }
+
     fn scalar_moments(self) -> impl Iterator<Item = Moment> {
         let correlations = match self {
             Self::Accumulator(source) => &source.correlations,
@@ -423,16 +442,26 @@ impl<'source> HistogramSource<'source> {
             let merged = moment.merged_joint(incoming)?;
             merged
                 .centered
-                .validate_product(merged.total(), merged.centered.count())?;
-            merged
-                .centered
-                .validate_marginals(merged_bin(left)?, merged_bin(right)?, samples)?;
+                .validate_product(merged.total(), merged.centered.count())
+                .and_then(|()| {
+                    merged.centered.validate_marginals(
+                        merged_bin(left)?,
+                        merged_bin(right)?,
+                        samples,
+                    )
+                })
+                .map_err(|error| error.at(MomentLocation::BinPair { left, right }))?;
         }
-        for (left, right) in self.scalar_moments().zip(other.scalar_moments()) {
+        for ((left, right), location) in self
+            .scalar_moments()
+            .zip(other.scalar_moments())
+            .zip(self.scalar_locations())
+        {
             let merged = left.merged(right, self.samples(), other.samples())?;
             merged
                 .centered
-                .validate_raw(merged.first_sum(), merged.total(), samples)?;
+                .validate_raw(merged.first_sum(), merged.total(), samples)
+                .map_err(|error| error.at(location))?;
         }
         Ok(())
     }
@@ -444,7 +473,12 @@ impl<'source> HistogramSource<'source> {
             Self::Snapshot(source) => source.bins.len(),
         };
         for index in 0..bin_count + 2 {
-            self.bin(index).validate(samples)?;
+            let bin = self.bin(index);
+            bin.validate(samples).map_err(|error| {
+                error
+                    .at(MomentLocation::canonical_bin(index, bin_count))
+                    .with_entries(bin.entries)
+            })?;
         }
         let correlations = match self {
             Self::Accumulator(source) => &source.correlations,
@@ -464,50 +498,64 @@ impl<'source> HistogramSource<'source> {
         };
         for (left, row) in correlations.rows.iter().enumerate() {
             for (offset, moment) in row.iter().enumerate() {
+                let right = left + offset + 1;
                 moment
                     .centered
-                    .validate_product(moment.total(), moment.centered.count())?;
-                moment.centered.validate_marginals(
-                    canonical_bin(left)?.centered,
-                    canonical_bin(left + offset + 1)?.centered,
-                    samples,
-                )?;
+                    .validate_product(moment.total(), moment.centered.count())
+                    .and_then(|()| {
+                        moment.centered.validate_marginals(
+                            canonical_bin(left)?.centered,
+                            canonical_bin(right)?.centered,
+                            samples,
+                        )
+                    })
+                    .map_err(|error| error.at(MomentLocation::BinPair { left, right }))?;
             }
         }
-        for moment in correlations
-            .aggregates
-            .iter()
-            .map(|aggregate| aggregate.moment)
-            .chain([
-                correlations.in_range_total,
-                correlations.including_flows_total,
-            ])
-        {
+        for (moment, location) in self.scalar_moments().zip(self.scalar_locations()) {
             moment
                 .centered
-                .validate_raw(moment.first_sum(), moment.total(), samples)?;
+                .validate_raw(moment.first_sum(), moment.total(), samples)
+                .map_err(|error| error.at(location))?;
         }
         for aggregate in &correlations.aggregates {
             if aggregate.start > aggregate.end || aggregate.end > bin_count {
                 return Err(ObservableError::InvalidMoments);
             }
-            aggregate.moment.centered.validate_sum(
-                (aggregate.start..aggregate.end).map(|index| {
-                    canonical_bin(index)
-                        .expect("aggregate range was checked against the bins")
-                        .centered
-                }),
-                samples,
-            )?;
+            aggregate
+                .moment
+                .centered
+                .validate_sum(
+                    (aggregate.start..aggregate.end).map(|index| {
+                        canonical_bin(index)
+                            .expect("aggregate range was checked against the bins")
+                            .centered
+                    }),
+                    samples,
+                )
+                .map_err(|error| {
+                    error.at(MomentLocation::Aggregate {
+                        start: aggregate.start,
+                        end: aggregate.end,
+                    })
+                })?;
         }
-        correlations.in_range_total.centered.validate_sum(
-            (0..bin_count).map(|index| self.bin(index).centered),
-            samples,
-        )?;
-        correlations.including_flows_total.centered.validate_sum(
-            (0..bin_count + 2).map(|index| self.bin(index).centered),
-            samples,
-        )?;
+        correlations
+            .in_range_total
+            .centered
+            .validate_sum(
+                (0..bin_count).map(|index| self.bin(index).centered),
+                samples,
+            )
+            .map_err(|error| error.at(MomentLocation::InRangeTotal))?;
+        correlations
+            .including_flows_total
+            .centered
+            .validate_sum(
+                (0..bin_count + 2).map(|index| self.bin(index).centered),
+                samples,
+            )
+            .map_err(|error| error.at(MomentLocation::IncludingFlowsTotal))?;
         let validate_covariance_sum = |total: Moment, end: usize| -> Result<()> {
             let mut sum = CovarianceMatrixSum::new(samples);
             for index in 0..end {
@@ -521,10 +569,12 @@ impl<'source> HistogramSource<'source> {
             sum.validate_total(total.centered)
         };
         if correlations.mode.records_every_in_range_pair(bin_count) {
-            validate_covariance_sum(correlations.in_range_total, bin_count)?;
+            validate_covariance_sum(correlations.in_range_total, bin_count)
+                .map_err(|error| error.at(MomentLocation::InRangeTotal))?;
         }
         if correlations.mode == CovarianceMode::Full {
-            validate_covariance_sum(correlations.including_flows_total, bin_count + 2)?;
+            validate_covariance_sum(correlations.including_flows_total, bin_count + 2)
+                .map_err(|error| error.at(MomentLocation::IncludingFlowsTotal))?;
         }
         if samples == 0 && self.counters().iter().any(|count| *count != 0) {
             return Err(ObservableError::InvalidCount);
@@ -548,12 +598,20 @@ impl<'source> HistogramSource<'source> {
         let samples = target_samples
             .checked_add(source_samples)
             .ok_or(ObservableError::InvalidCount)?;
+        let bin_count = target.bins.len();
         for (index, incoming) in self.bins() {
-            incoming.validate(source_samples)?;
-            HistogramSource::Accumulator(target)
-                .bin(index)
-                .add(incoming, target_samples, source_samples)?
-                .validate(samples)?;
+            let location = MomentLocation::canonical_bin(index, bin_count);
+            incoming
+                .validate(source_samples)
+                .map_err(|error| error.at(location).with_entries(incoming.entries))?;
+            let merged = HistogramSource::Accumulator(target).bin(index).add(
+                incoming,
+                target_samples,
+                source_samples,
+            )?;
+            merged
+                .validate(samples)
+                .map_err(|error| error.at(location).with_entries(merged.entries))?;
         }
         HistogramSource::Accumulator(target).validate_merged_moments(self)?;
         for (left, right) in HistogramSource::Accumulator(target)
@@ -642,8 +700,10 @@ impl PreparedRawMerge<'_> {
 
 impl ObservableAccumulatorBundle {
     pub(crate) fn validate_raw_state(&self) -> Result<()> {
-        for histogram in self.histograms.values() {
-            histogram.validate_raw_moments()?;
+        for (name, histogram) in &self.histograms {
+            histogram
+                .validate_raw_moments()
+                .map_err(|error| error.in_histogram(name))?;
         }
         Ok(())
     }
@@ -677,7 +737,9 @@ impl ObservableAccumulatorBundle {
             let source = source
                 .histogram(name)
                 .ok_or(ObservableError::IncompatibleDefinition)?;
-            source.validate_merge(target)?;
+            source
+                .validate_merge(target)
+                .map_err(|error| error.in_histogram(name))?;
         }
         Ok(PreparedRawMerge {
             receiver: self,
@@ -1084,7 +1146,8 @@ impl HistogramSnapshot {
             left.sort_by_key(|bin| bin.bin_id);
             right.sort_by_key(|bin| bin.bin_id);
         }
-        for (left, right) in left
+        let bin_count = self.bins.len();
+        for (index, (left, right)) in left
             .into_iter()
             .chain([&self.underflow_bin, &self.overflow_bin])
             .zip(
@@ -1092,12 +1155,21 @@ impl HistogramSnapshot {
                     .into_iter()
                     .chain([&other.underflow_bin, &other.overflow_bin]),
             )
+            .enumerate()
         {
-            BinTotals::from(left).validate(self.sample_count)?;
-            BinTotals::from(right).validate(other.sample_count)?;
-            BinTotals::from(left)
-                .add(right.into(), self.sample_count, other.sample_count)?
-                .validate(samples)?;
+            let location = MomentLocation::canonical_bin(index, bin_count);
+            let validate = |totals: BinTotals, samples| {
+                totals
+                    .validate(samples)
+                    .map_err(|error| error.at(location).with_entries(totals.entries))
+            };
+            let (left, right) = (BinTotals::from(left), BinTotals::from(right));
+            validate(left, self.sample_count)?;
+            validate(right, other.sample_count)?;
+            validate(
+                left.add(right, self.sample_count, other.sample_count)?,
+                samples,
+            )?;
         }
         HistogramSource::Snapshot(self)
             .validate_merged_moments(HistogramSource::Snapshot(other))?;

@@ -3,7 +3,10 @@
 //! it with the marginal populations and the zero-product remainder. This keeps
 //! sparse workers independent of the number of untouched histogram bins.
 
-use crate::{ObservableError, RebinningDescriptor, Result};
+use crate::{
+    FloatEnvironment, MomentCheck, MomentLocation, MomentMismatch, ObservableError,
+    RebinningDescriptor, Result,
+};
 use bincode_trait_derive::{Decode, Encode};
 use schemars::JsonSchema;
 use serde::de::Error as DeserializeError;
@@ -484,21 +487,46 @@ impl CenteredMoment {
     }
 
     fn agrees(actual: f64, expected: f64, scale: f64, count: usize) -> bool {
-        Self::agrees_with_floor(actual, expected, scale, count, 0.0)
+        Self::agrees_within(
+            actual,
+            expected,
+            Self::tolerance(actual, expected, scale, count, 0.0),
+        )
     }
 
-    fn agrees_with_floor(
+    /// Relative rounding allowance for `count` accumulated terms, at least `absolute_floor`.
+    fn tolerance(actual: f64, expected: f64, scale: f64, count: usize, absolute_floor: f64) -> f64 {
+        ((64.0 * f64::EPSILON * count.max(1) as f64) * actual.abs().max(expected.abs()).max(scale))
+            .max(absolute_floor)
+    }
+
+    fn agrees_within(actual: f64, expected: f64, tolerance: f64) -> bool {
+        actual.is_finite() && expected.is_finite() && (actual - expected).abs() <= tolerance
+    }
+
+    /// Report a failed consistency check of this state, padded to `samples` draws.
+    /// Callers add the location and entry count.
+    fn mismatch(
+        self,
+        samples: usize,
+        check: MomentCheck,
         actual: f64,
         expected: f64,
-        scale: f64,
-        count: usize,
-        absolute_floor: f64,
-    ) -> bool {
-        let tolerance = (64.0 * f64::EPSILON * count.max(1) as f64)
-            * actual.abs().max(expected.abs()).max(scale);
-        actual.is_finite()
-            && expected.is_finite()
-            && (actual - expected).abs() <= tolerance.max(absolute_floor)
+        tolerance: f64,
+    ) -> ObservableError {
+        ObservableError::InconsistentMoments(Box::new(MomentMismatch {
+            histogram: None,
+            location: MomentLocation::Unknown,
+            check,
+            samples,
+            entries: None,
+            mean: self.mean_left,
+            co_moment: self.co_moment,
+            actual,
+            expected,
+            tolerance,
+            float_environment: FloatEnvironment::current(),
+        }))
     }
 
     /// Rounding allowance for comparing two accumulations of `products` products in
@@ -513,10 +541,14 @@ impl CenteredMoment {
 
     /// Check raw reporting sums against the authoritative scalar centered state.
     /// See the type example. This does not obtain variance by raw subtraction.
-    /// Subnormal squares are compared within one subnormal spacing per accumulated product.
+    /// Subnormal squares are compared within one subnormal spacing per accumulated product,
+    /// so both sums must be accumulated with gradual underflow. Under flush-to-zero the
+    /// dropped subnormal products are reported, not tolerated; see [`crate::FloatEnvironment`].
     ///
     /// # Errors
-    /// Rejects malformed counters, nonfinite/negative squares, and inconsistent reporting sums.
+    /// Rejects malformed counters and nonfinite/negative squares as
+    /// [`ObservableError::InvalidMoments`], and inconsistent reporting sums as
+    /// [`ObservableError::InconsistentMoments`].
     pub fn validate_raw(self, sum: f64, square: f64, samples: usize) -> Result<()> {
         let centered = self.padded(samples)?;
         if centered.mean_left != centered.mean_right || centered.co_moment < 0.0 || square < 0.0 {
@@ -524,12 +556,38 @@ impl CenteredMoment {
         }
         let expected_sum = centered.mean_left * samples as f64;
         let expected_square = centered.co_moment + expected_sum * centered.mean_left;
-        let cancellation_scale = square.sqrt() * (samples as f64).sqrt();
-        let square_roundoff = Self::subnormal_roundoff(samples);
-        if !Self::agrees(sum, expected_sum, cancellation_scale, samples)
-            || !Self::agrees_with_floor(square, expected_square, 0.0, samples, square_roundoff)
+        if ![sum, square, expected_sum, expected_square]
+            .iter()
+            .all(|value| value.is_finite())
         {
             return Err(ObservableError::InvalidMoments);
+        }
+        let cancellation_scale = square.sqrt() * (samples as f64).sqrt();
+        let sum_tolerance = Self::tolerance(sum, expected_sum, cancellation_scale, samples, 0.0);
+        if !Self::agrees_within(sum, expected_sum, sum_tolerance) {
+            return Err(centered.mismatch(
+                samples,
+                MomentCheck::Sum,
+                sum,
+                expected_sum,
+                sum_tolerance,
+            ));
+        }
+        let square_tolerance = Self::tolerance(
+            square,
+            expected_square,
+            0.0,
+            samples,
+            Self::subnormal_roundoff(samples),
+        );
+        if !Self::agrees_within(square, expected_square, square_tolerance) {
+            return Err(centered.mismatch(
+                samples,
+                MomentCheck::Square,
+                square,
+                expected_square,
+                square_tolerance,
+            ));
         }
         Ok(())
     }
@@ -537,18 +595,30 @@ impl CenteredMoment {
     /// Check a raw cross-product sum against its centered pair. See [`Self::validate_raw`].
     ///
     /// # Errors
-    /// Rejects malformed counts, nonfinite products and inconsistent raw reporting state.
+    /// Rejects malformed counts and nonfinite products as [`ObservableError::InvalidMoments`],
+    /// and inconsistent raw reporting state as [`ObservableError::InconsistentMoments`].
     pub fn validate_product(self, product: f64, samples: usize) -> Result<()> {
         let centered = self.padded(samples)?;
         let centering = (centered.mean_left * samples as f64) * centered.mean_right;
-        if !Self::agrees_with_floor(
+        let expected = centered.co_moment + centering;
+        if !product.is_finite() || !expected.is_finite() {
+            return Err(ObservableError::InvalidMoments);
+        }
+        let tolerance = Self::tolerance(
             product,
-            centered.co_moment + centering,
+            expected,
             centered.co_moment.abs().max(centering.abs()),
             samples,
             Self::subnormal_roundoff(samples),
-        ) {
-            return Err(ObservableError::InvalidMoments);
+        );
+        if !Self::agrees_within(product, expected, tolerance) {
+            return Err(centered.mismatch(
+                samples,
+                MomentCheck::Product,
+                product,
+                expected,
+                tolerance,
+            ));
         }
         Ok(())
     }
@@ -564,11 +634,29 @@ impl CenteredMoment {
         let scale_right = (right.co_moment / samples.max(1) as f64).sqrt();
         let bound = left.spread_upper_bound().sqrt() * right.spread_upper_bound().sqrt();
         let tolerance = 128.0 * f64::EPSILON * samples.max(1) as f64 * bound;
-        if !Self::agrees(pair.mean_left, left.mean_left, scale_left, samples)
-            || !Self::agrees(pair.mean_right, right.mean_left, scale_right, samples)
-            || pair.co_moment.abs() > bound + tolerance
-        {
-            return Err(ObservableError::InvalidMoments);
+        for (actual, expected, scale) in [
+            (pair.mean_left, left.mean_left, scale_left),
+            (pair.mean_right, right.mean_left, scale_right),
+        ] {
+            let mean_tolerance = Self::tolerance(actual, expected, scale, samples, 0.0);
+            if !Self::agrees_within(actual, expected, mean_tolerance) {
+                return Err(pair.mismatch(
+                    samples,
+                    MomentCheck::MarginalMean,
+                    actual,
+                    expected,
+                    mean_tolerance,
+                ));
+            }
+        }
+        if pair.co_moment.abs() > bound + tolerance {
+            return Err(pair.mismatch(
+                samples,
+                MomentCheck::MarginalBound,
+                pair.co_moment.abs(),
+                bound,
+                tolerance,
+            ));
         }
         Ok(())
     }
@@ -620,11 +708,17 @@ impl CenteredMoment {
             components += 1;
         }
         let tolerance = 64.0 * f64::EPSILON * (samples as f64 + components as f64) * scale;
-        if !expected.is_finite()
-            || !scale.is_finite()
-            || (total.mean_left - expected).abs() > tolerance
-        {
+        if !expected.is_finite() || !scale.is_finite() {
             return Err(ObservableError::InvalidMoments);
+        }
+        if (total.mean_left - expected).abs() > tolerance {
+            return Err(total.mismatch(
+                samples,
+                MomentCheck::PartMean,
+                total.mean_left,
+                expected,
+                tolerance,
+            ));
         }
         if total.co_moment < 0.0 || !sum_spreads.is_finite() {
             return Err(ObservableError::InvalidMoments);
@@ -639,10 +733,22 @@ impl CenteredMoment {
             64.0 * f64::EPSILON * (samples as f64 + components as f64) * arithmetic_scale
                 + f64::from_bits(1).sqrt() * (components as f64 + 1.0);
         let minimum_spread = (largest_spread - (sum_spreads - largest_spread)).max(0.0);
-        if total_spread > sum_spreads + spread_tolerance
-            || total_spread + spread_tolerance < minimum_spread
-        {
-            return Err(ObservableError::InvalidMoments);
+        for (violated, bound) in [
+            (total_spread > sum_spreads + spread_tolerance, sum_spreads),
+            (
+                total_spread + spread_tolerance < minimum_spread,
+                minimum_spread,
+            ),
+        ] {
+            if violated {
+                return Err(total.mismatch(
+                    samples,
+                    MomentCheck::PartSpread,
+                    total_spread,
+                    bound,
+                    spread_tolerance,
+                ));
+            }
         }
         Ok(())
     }
@@ -865,8 +971,17 @@ impl CovarianceMatrixSum {
             + (samples * self.absolute_mean_sum) * self.absolute_mean_sum;
         let tolerance = 64.0 * f64::EPSILON * (samples + self.terms as f64) * scale
             + CenteredMoment::subnormal_roundoff(self.samples.saturating_mul(self.terms + 1));
-        if !expected.is_finite() || (total.co_moment - expected).abs() > tolerance {
+        if !expected.is_finite() {
             return Err(ObservableError::InvalidMoments);
+        }
+        if (total.co_moment - expected).abs() > tolerance {
+            return Err(total.mismatch(
+                self.samples,
+                MomentCheck::CovarianceSum,
+                total.co_moment,
+                expected,
+                tolerance,
+            ));
         }
         Ok(())
     }
@@ -1389,7 +1504,7 @@ impl HistogramCorrelations {
 #[cfg(test)]
 mod tests {
     use super::{CenteredMoment, HistogramEstimator};
-    use crate::ObservableError;
+    use crate::{FloatEnvironment, MomentCheck, MomentLocation, ObservableError};
     use bincode::{config, serde as bincode_serde};
     use serde::{Deserialize, Serialize};
 
@@ -1406,12 +1521,12 @@ mod tests {
             ] {
                 assert!(matches!(
                     moments.validate_raw(weight, inconsistent, 16),
-                    Err(ObservableError::InvalidMoments)
+                    Err(ObservableError::InconsistentMoments(_))
                 ));
             }
             assert!(matches!(
                 moments.validate_raw(weight * 1.01, square, 16),
-                Err(ObservableError::InvalidMoments)
+                Err(ObservableError::InconsistentMoments(_))
             ));
             assert!(matches!(
                 moments.validate_raw(weight, square, 15),
@@ -1432,22 +1547,70 @@ mod tests {
     fn square_roundoff_preserves_scalar_validation_guards() {
         let moments = CenteredMoment::from_value(1.0).padded(16).unwrap();
         moments.validate_raw(1.0, 1.0, 16).unwrap();
-        for square in [f64::NAN, f64::INFINITY, -f64::from_bits(1), 1.01] {
+        for square in [f64::NAN, f64::INFINITY, -f64::from_bits(1)] {
             assert!(matches!(
                 moments.validate_raw(1.0, square, 16),
                 Err(ObservableError::InvalidMoments)
             ));
         }
-        for sum in [f64::NAN, f64::INFINITY, 1.01] {
+        for sum in [f64::NAN, f64::INFINITY] {
             assert!(matches!(
                 moments.validate_raw(sum, 1.0, 16),
                 Err(ObservableError::InvalidMoments)
             ));
         }
+        for (sum, square) in [(1.0, 1.01), (1.01, 1.0)] {
+            assert!(matches!(
+                moments.validate_raw(sum, square, 16),
+                Err(ObservableError::InconsistentMoments(_))
+            ));
+        }
         assert!(matches!(
             CenteredMoment::default().validate_raw(0.0, f64::from_bits(1), 0),
-            Err(ObservableError::InvalidMoments)
+            Err(ObservableError::InconsistentMoments(_))
         ));
+    }
+
+    #[test]
+    fn inconsistent_square_reports_the_compared_numbers() {
+        let moments = CenteredMoment::from_value(3.0)
+            .merged(CenteredMoment::from_value(5.0))
+            .unwrap();
+        let centered = moments.padded(4).unwrap();
+        let expected = centered.co_moment() + (centered.mean_left() * 4.0) * centered.mean_left();
+        let square = expected + 10.0 * (64.0 * f64::EPSILON * 4.0 * expected);
+        let Err(ObservableError::InconsistentMoments(mismatch)) =
+            moments.validate_raw(8.0, square, 4)
+        else {
+            panic!("an inconsistent square must report its numbers");
+        };
+        assert_eq!(mismatch.check, MomentCheck::Square);
+        assert_eq!(mismatch.location, MomentLocation::Unknown);
+        assert_eq!(mismatch.histogram, None);
+        assert_eq!((mismatch.entries, mismatch.samples), (None, 4));
+        assert_eq!(
+            (mismatch.mean, mismatch.co_moment),
+            (2.0, centered.co_moment())
+        );
+        assert_eq!((mismatch.actual, mismatch.expected), (square, expected));
+        assert_eq!(mismatch.tolerance, 64.0 * f64::EPSILON * 4.0 * square);
+        assert_eq!(mismatch.float_environment, FloatEnvironment::current());
+        // The innermost location, entry count and name are kept.
+        let message = ObservableError::InconsistentMoments(mismatch)
+            .at(MomentLocation::Bin(3))
+            .with_entries(2)
+            .at(MomentLocation::Overflow)
+            .with_entries(7)
+            .in_histogram("pt")
+            .in_histogram("outer")
+            .to_string();
+        assert!(
+            message.starts_with(
+                "inconsistent histogram moments: histogram 'pt' bin 3 (2 entries in 4 samples"
+            ) && message.contains("raw sum of squares")
+                && message.contains("validating thread: "),
+            "{message}"
+        );
     }
 
     #[test]

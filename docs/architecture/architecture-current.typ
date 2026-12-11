@@ -1940,6 +1940,11 @@ statistics retain their own first moments to preserve their original signed summ
 For raw squared-sum validation, the rounding budget is at least one subnormal binary64
 spacing per draw. This accounts for independently rounded squares and centered corrections
 when the relative tolerance underflows. The check preserves both recorded moments.
+This budget assumes gradual underflow. Under flush-to-zero or denormals-are-zero, dropped
+subnormal squares are reported, not tolerated. A failed consistency check returns
+`ObservableError::InconsistentMoments`. It names the histogram, entry, check and compared
+numbers, and the subnormal mode of the validating thread (`FloatEnvironment`).
+Structurally invalid moments remain `ObservableError::InvalidMoments`.
 
 For fresh runs, a positive finite `misbinning_max_normalized_distance` selects connected
 clusters. This changes the interpretation of distance-only cards from the pairing era.
