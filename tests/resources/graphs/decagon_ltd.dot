@@ -1,7 +1,6 @@
 // arXiv:1906.06138, Appendix B.1: p_i enters between k_(i-1) and k_i.
 // All external momenta are incoming; k_n is the loop momentum.
 digraph decagon {
-    gammaloop_runtime=1;
     overall_factor=1; num=1; projector=1;
     node [num=1];
     edge [particle=scalar_0 num=1];

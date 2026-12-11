@@ -227,7 +227,11 @@ anchor = "struct GammaLoopAPI {"
 # GammaLoopAPI sessions, command dispatch, threading and the f64 boundary are unchanged.
 # Reviewed 2026-11-17: Architecture records Python evaluation records and independent observable accumulators, with the indexed FeynKit boundary retained.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
-digest = "b1e56100e6d9e0e3feea2af3dedbc8c021669020"
+# No-impact attestation 2026-12-11: only the `get_dot_files` docstring changed, describing
+# the DOT output levels after the removal of the unused UV switch and the split view.
+# Its DOT error messages keep the cause chain and name a cross section correctly.
+# GammaLoopAPI sessions, command dispatch, threading and the f64 boundary are unchanged.
+digest = "753584b2dad23b8343a05c8a469fceb171b08adc"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/lib.rs"
@@ -494,7 +498,7 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # ownership are unchanged.
 # Reviewed 2026-11-29 (pending owner confirmation): compact import renames a graph written
 # only with one-argument half-edge slots `hedge(h)` to `hedge(h,1)` before FeynKit reads it
-# and refuses a compact graph mixing the spellings; annotated and runtime DOT keep native
+# and refuses a compact graph mixing the spellings; annotated DOT keeps native
 # slots. architecture-current records the rule.
 # Reviewed 2026-12-01: rebased onto main (#266); GammaLoop DOT import resolves
 # public expression names, graph-local params, and edge-local eid/source/sink
@@ -502,7 +506,12 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # Reviewed 2026-12-06 (pending owner confirmation): rebased onto main (#366);
 # from_dot_diagram scopes numerator_prefactor and projector private indices before
 # multiplying the full numerator for index-closure validation.
-digest = "e1cadebe19b8b2226e32266070abb688065e22d4"
+# Reviewed 2026-12-11 (pending owner confirmation): the layered DOT refactor stack. Import
+# reads only GammaLoop's runtime keys beside FeynKit's; the retired `name_autogen` marker
+# warns and leaves the name as written; a `dod` marked `dod_autogen` must equal the
+# generated value. Runtime-DOT detection is removed: compact input, including the short
+# export, always gets the one-argument slot rule. Dialect dispatch is unchanged.
+digest = "797f5fa02ac6439d7ae7ac3d5e9b64fe954e70f5"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"

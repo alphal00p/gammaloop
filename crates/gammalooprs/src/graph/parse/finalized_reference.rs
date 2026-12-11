@@ -236,7 +236,7 @@ fn finalized_snapshot_round_trips_selection_only_spectator_cuts() {
         assert_eq!(restored, graph.finalized_spectator_cuts);
 
         // `save dot` writes the canonical form, and `import graphs` restores the state.
-        let dot = graph.dot_serialize(&DotExportSettings::default());
+        let dot = graph.dot_serialize(&DotExportSettings::default()).unwrap();
         assert!(dot.contains("spectator_cuts"), "{dot}");
         let imported = Graph::from_dot(&dot, &model).unwrap().remove(0);
         assert!(imported.finalized_cuts.is_empty());
@@ -244,7 +244,12 @@ fn finalized_snapshot_round_trips_selection_only_spectator_cuts() {
             imported.finalized_spectator_cuts,
             graph.finalized_spectator_cuts
         );
-        assert_eq!(imported.dot_serialize(&DotExportSettings::default()), dot);
+        assert_eq!(
+            imported
+                .dot_serialize(&DotExportSettings::default())
+                .unwrap(),
+            dot
+        );
 
         // Saved states keep it too.
         let bytes = bincode::encode_to_vec(&graph, bincode::config::standard()).unwrap();

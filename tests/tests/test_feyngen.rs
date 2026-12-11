@@ -2559,22 +2559,6 @@ fn default_cross_section_dot_export_reimports_with_cut_inventories() -> Result<(
         assert_eq!(inventories(&cli, process_name), generated);
     }
 
-    // The stack refused to re-import a split export, which carries no canonical cuts.
-    // The port's compact DOT import instead re-sews the matching `is_cut` legs and
-    // reinstalls the separating cuts, so the split drawing must re-import with the
-    // generated inventories.
-    let split_dir = workspace.path().join("split_dot_export");
-    cli.run_command(&format!(
-        "save dot {} --split-xs-by-initial-states",
-        split_dir.display()
-    ))?;
-    cli.run_command(&format!(
-        "import graphs '{}' -p split_reimported -i lo",
-        split_dir
-            .join("processes/cross_sections/original/lo")
-            .display()
-    ))?;
-    assert_eq!(inventories(&cli, "split_reimported"), generated);
     Ok(())
 }
 

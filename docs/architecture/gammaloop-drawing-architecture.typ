@@ -253,7 +253,7 @@ GraphViz-only presentation fields such as `label`, `shape`, `style`, `pos`,
 
 / `initial_state_connection`: Identifies mechanical forward-amplitude sewing metadata.
   Canonical cross-section cuts belong to the FeynKit `FeynmanDiagram` artifact
-  and are not inferred from runtime DOT.
+  and are not inferred from GammaLoop DOT.
 
 / `num`: Explicit edge numerator. The parser localizes `edgeid(...)`, `sourceid(...)`,
   and `sinkid(...)` placeholders to the concrete edge and hedge indices.
@@ -272,8 +272,8 @@ GraphViz-only presentation fields such as `label`, `shape`, `style`, `pos`,
   This does not change the graph topology.
 
 Physics DOT exporters may also write `lmb_rep`, a display field that import never
-reads, and the `dod_autogen` and `name_autogen` markers, which import reads to keep
-the value beside them flagged as generated. None of these is normal user input.
+reads, and the `dod_autogen` marker, which import reads to keep the `dod` beside it
+flagged as generated; that `dod` must equal the generated value. None of these is normal user input.
 
 == Drawing DOT Syntax
 

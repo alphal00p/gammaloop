@@ -261,9 +261,14 @@ impl Process {
                     .iter()
                     .map(|group| group.lu_prefactor(&term.graph, &term.cuts))
                     .collect::<Result<Vec<_>>>()?;
+                // The term owns its physical cuts; reattach them in this transient view,
+                // as `save dot` does, so that its forest node graphs have a DOT export.
+                // No UV forest computation reads them.
+                let mut graph = term.graph.clone();
+                graph.finalized_cuts = term.cuts.raw.clone();
 
                 export_graph(
-                    &term.graph,
+                    &graph,
                     model,
                     cut_structure,
                     orientation,
@@ -480,11 +485,7 @@ fn node_expression_to_dot(
             graph_name,
             crate::numerator::AppliedFeynmanRule::new(term.numerator.clone())?.expr,
         )
-        .to_dot_graph_with_settings(&DotExportSettings {
-            split_xs_by_initial_states: true,
-            output_full_numerator: false,
-            ..DotExportSettings::default()
-        })?;
+        .to_dot_graph_with_settings(&DotExportSettings::default())?;
     dot_graph
         .global_data
         .statements

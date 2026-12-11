@@ -947,7 +947,7 @@ impl CrossSection {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         for graph in &self.supergraphs {
             graph.write_dot_fmt(writer, settings)?;
             writeln!(writer)?;
@@ -1800,9 +1800,16 @@ impl CrossSectionGraph {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         self.graph_for_dot_export(settings)
             .dot_serialize_fmt(writer, settings)
+    }
+
+    /// [`Graph::debug_dot`] of this supergraph with its owned cuts reattached, as
+    /// `save dot` writes it, for error messages.
+    pub(crate) fn debug_dot(&self) -> String {
+        self.graph_for_dot_export(&DotExportSettings::default())
+            .debug_dot()
     }
 
     fn graph_for_dot_export(&self, settings: &DotExportSettings) -> Graph {

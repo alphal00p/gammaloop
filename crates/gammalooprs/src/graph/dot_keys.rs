@@ -21,20 +21,14 @@ impl RuntimeDotKeys {
     pub(crate) const PARAMS: &'static str = "params";
     /// Graph: threshold-counterterm directives, as TOML naming the input's edges.
     pub(crate) const THRESHOLD_COUNTERTERMS: &'static str = "threshold_counterterms";
-    /// Graph marker of runtime DOT, whose expressions already use native half-edge slots.
-    /// Read only: no current exporter writes it.
-    pub(crate) const GAMMALOOP_RUNTIME: &'static str = "gammaloop_runtime";
-    /// Graph marker of runtime DOT, like [`Self::GAMMALOOP_RUNTIME`].
-    pub(crate) const CANONICAL_CUTS_REQUIRED: &'static str = "canonical_cuts_required";
     /// Vertex, edge: the superficial degree of divergence.
     pub(crate) const DOD: &'static str = "dod";
     /// Edge: the propagator power used by momtrop.
     pub(crate) const MOMTROP_EDGE_POWER: &'static str = "momtrop_edge_power";
     /// Edge: the propagator power used by vakint.
     pub(crate) const VAKINT_EDGE_POWER: &'static str = "vakint_edge_power";
-    /// Vertex, edge marker: the name beside it was generated, not given.
-    pub(crate) const NAME_AUTOGEN: &'static str = "name_autogen";
-    /// Vertex, edge marker: the [`Self::DOD`] beside it was generated, not given.
+    /// Vertex, edge marker: the [`Self::DOD`] beside it was generated, not given. Import
+    /// checks that it still equals the generated value.
     pub(crate) const DOD_AUTOGEN: &'static str = "dod_autogen";
     /// Graph display key: the full numerator, written on request.
     pub(crate) const FULL_NUM: &'static str = "full_num";
@@ -50,9 +44,8 @@ impl RuntimeDotKeys {
     /// |---|---|---|---|
     /// | graph | `group_id`, `is_group_master`, `params` | required | no group, no parameters |
     /// | graph | `threshold_counterterms` | conditional | the default directives |
-    /// | graph | `gammaloop_runtime`, `canonical_cuts_required` | inferred | runtime DOT detected from its numerators |
     /// | vertex, edge | `dod` | conditional | generated from the numerator |
-    /// | vertex, edge | `name_autogen`, `dod_autogen` | inferred | the value beside it is explicit |
+    /// | vertex, edge | `dod_autogen` | inferred | the `dod` beside it is explicit |
     /// | edge | `name` | conditional | the edge label `e{id}` |
     /// | edge | `mass` | required | the particle's mass |
     /// | edge | `momtrop_edge_power`, `vakint_edge_power` | required | no power |
@@ -64,12 +57,9 @@ impl RuntimeDotKeys {
             DotKey::required(Self::IS_GROUP_MASTER),
             DotKey::required(Self::PARAMS),
             DotKey::conditional(Self::THRESHOLD_COUNTERTERMS),
-            DotKey::inferred(Self::GAMMALOOP_RUNTIME),
-            DotKey::inferred(Self::CANONICAL_CUTS_REQUIRED),
         ],
         vertex: &[
             DotKey::conditional(Self::DOD),
-            DotKey::inferred(Self::NAME_AUTOGEN),
             DotKey::inferred(Self::DOD_AUTOGEN),
         ],
         edge: &[
@@ -78,7 +68,6 @@ impl RuntimeDotKeys {
             DotKey::conditional(Self::DOD),
             DotKey::required(Self::MOMTROP_EDGE_POWER),
             DotKey::required(Self::VAKINT_EDGE_POWER),
-            DotKey::inferred(Self::NAME_AUTOGEN),
             DotKey::inferred(Self::DOD_AUTOGEN),
         ],
     };

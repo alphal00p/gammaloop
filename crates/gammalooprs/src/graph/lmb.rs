@@ -733,9 +733,9 @@ impl LMBwithEdges<[&EdgeIndex]> for CrossSectionGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -748,9 +748,9 @@ impl LMBwithEdges<[EdgeIndex]> for CrossSectionGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -763,9 +763,9 @@ impl LMBwithEdges<[&EdgeIndex]> for AmplitudeGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -778,9 +778,9 @@ impl LMBwithEdges<[EdgeIndex]> for AmplitudeGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())

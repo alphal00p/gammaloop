@@ -49,10 +49,9 @@ const LOCAL_ATTRIBUTES: [(&str, SlotAttribute); 3] = [
 /// graph.
 ///
 /// Annotated exports carry canonical expressions and native slots, so they are
-/// unchanged. Runtime DOT resolves public expression names without renaming
-/// native slots. Compact DOT additionally renames a graph written only with
-/// `hedge(h)` slots to `hedge(h, 1)` and refuses a graph mixing the two
-/// spellings. An expression that does not parse is left for FeynKit to report.
+/// unchanged. Compact DOT, including GammaLoop's short export, renames a graph
+/// written only with `hedge(h)` slots to `hedge(h, 1)` and refuses a graph mixing
+/// the two spellings. An expression that does not parse is left for FeynKit to report.
 pub(crate) fn normalize_compact_slots(parsed: &mut DotGraph, model: &Model) -> Result<()> {
     if DotDialect::of(parsed) == DotDialect::Annotated {
         return Ok(());
@@ -64,28 +63,24 @@ pub(crate) fn normalize_compact_slots(parsed: &mut DotGraph, model: &Model) -> R
     edge_locals.extend_from_slice(&local_scalars);
     edge_locals.extend(["eid", "source", "sink"]);
 
-    let renames = if is_runtime_dot(parsed) {
-        false
-    } else {
-        let mut spelling = CompactSlotSpelling::default();
-        visit_slot_attributes(parsed, |value, attribute, is_edge| {
-            let locals = if is_edge {
-                &edge_locals
-            } else {
-                &local_scalars
-            };
-            for expression in expressions(value, attribute, model, locals) {
-                spelling.record(expression.as_view());
-            }
-            Ok(())
-        })?;
-        spelling.is_one_argument().with_context(|| {
-            format!(
-                "Graph '{}' mixes one- and two-argument half-edge slots",
-                parsed.global_data.name
-            )
-        })?
-    };
+    let mut spelling = CompactSlotSpelling::default();
+    visit_slot_attributes(parsed, |value, attribute, is_edge| {
+        let locals = if is_edge {
+            &edge_locals
+        } else {
+            &local_scalars
+        };
+        for expression in expressions(value, attribute, model, locals) {
+            spelling.record(expression.as_view());
+        }
+        Ok(())
+    })?;
+    let renames = spelling.is_one_argument().with_context(|| {
+        format!(
+            "Graph '{}' mixes one- and two-argument half-edge slots",
+            parsed.global_data.name
+        )
+    })?;
 
     visit_slot_attributes(parsed, |value, attribute, is_edge| {
         let locals = if is_edge {
@@ -143,26 +138,6 @@ pub(crate) fn declared_param_locals(params: Option<&String>) -> Vec<String> {
         .filter(|entry| !entry.is_empty())
         .filter_map(string_utils::declared_local_scalar_name)
         .collect()
-}
-
-/// GammaLoop's runtime DOT dialect, whose expressions already use native slots.
-fn is_runtime_dot(parsed: &DotGraph) -> bool {
-    let attributes = &parsed.global_data.statements;
-    attributes.contains_key(RuntimeDotKeys::GAMMALOOP_RUNTIME)
-        || attributes.contains_key(RuntimeDotKeys::CANONICAL_CUTS_REQUIRED)
-        || (attributes.contains_key(DotKeys::PROJECTOR)
-            && parsed
-                .iter_nodes()
-                .all(|(_, _, vertex)| vertex.statements.contains_key(DotKeys::NUM))
-            && parsed
-                .iter_edges()
-                .all(|(_, _, edge)| edge.data.statements.contains_key(DotKeys::NUM))
-            && parsed.iter_hedges().all(|(_, hedge)| {
-                hedge
-                    .statement
-                    .as_ref()
-                    .is_some_and(|value| value.contains("ufo_order"))
-            }))
 }
 
 /// The parseable expressions of one attribute value.

@@ -382,8 +382,10 @@ impl FeynmanDiagram {
     /// `e` is edge `e`, so an application can add its own statements by index. Nodes
     /// are named after their vertices, or `v{index}` with [`DotKeys::FEYNKIT_NAME`]
     /// when the name is shared or reserved for a dangling endpoint. The application
-    /// must not write FeynKit's keys ([`DotDiagram::COMPACT_KEYS`]); in particular the
-    /// shared [`DotKeys::NAME`] of an external leg names the leg.
+    /// must not write FeynKit's keys ([`DotDiagram::COMPACT_KEYS`]). The one exception is
+    /// the shared [`DotKeys::NAME`], which on an external leg names the leg: this writer
+    /// omits it when the leg has FeynKit's default name `ext{k}`, and an application
+    /// whose own default differs may then write it, with that same value.
     ///
     /// ```
     /// # use std::sync::Arc;

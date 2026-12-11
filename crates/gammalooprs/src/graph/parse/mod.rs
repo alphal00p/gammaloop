@@ -1,4 +1,3 @@
-use feynkit_graph::DOD;
 use std::ops::Deref;
 
 use crate::cff::surface::SurfaceCache;
@@ -105,14 +104,13 @@ impl ParseGraph {
         let graph = underlying.map_data_ref_result(
             |_, _, vertex| {
                 Ok(ParseVertex {
-                    name: Some(Autogen::explicit(vertex.name.clone())),
+                    name: vertex.name.clone(),
                     vertex_rule: vertex.interaction,
                     dod: None,
                 })
             },
             |_, edge_id, _, data| {
-                let mut edge =
-                    ParseEdge::new(data.data.particle).with_label(format!("e{}", edge_id.0));
+                let mut edge = ParseEdge::new(data.data.particle, format!("e{}", edge_id.0));
                 edge.is_dummy = data.data.is_dummy;
                 Ok(EdgeData::new(edge, data.orientation))
             },
@@ -150,10 +148,14 @@ struct InitialGraphData {
 }
 
 impl Graph {
-    pub fn dot_serialize(&self, settings: &DotExportSettings) -> String {
+    /// The DOT text of [`Self::to_dot_graph_with_settings`].
+    ///
+    /// # Errors
+    /// Fails as [`Self::to_dot_graph_with_settings`] does.
+    pub fn dot_serialize(&self, settings: &DotExportSettings) -> Result<String> {
         let mut out = String::new();
-        self.dot_serialize_fmt(&mut out, settings).unwrap();
-        out
+        self.dot_serialize_fmt(&mut out, settings)?;
+        Ok(out)
     }
 
     pub(crate) fn dot_serialize_io(
@@ -167,24 +169,18 @@ impl Graph {
         g.write_io(writer)
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn dot_split_serialize_io(
-        &self,
-        writer: &mut impl std::io::Write,
-    ) -> Result<(), std::io::Error> {
-        let g = self.to_split_dotgraph();
-        g.write_io(writer)
-    }
-
+    /// Write the DOT text of [`Self::to_dot_graph_with_settings`] to `writer`.
+    ///
+    /// # Errors
+    /// Fails as [`Self::to_dot_graph_with_settings`] does, or when `writer` fails.
     pub fn dot_serialize_fmt(
         &self,
         writer: &mut impl std::fmt::Write,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
-        let g = self
-            .to_dot_graph_with_settings(settings)
-            .map_err(|_| std::fmt::Error)?;
-        g.write_fmt(writer)
+    ) -> Result<()> {
+        self.to_dot_graph_with_settings(settings)?
+            .write_fmt(writer)
+            .context("while writing DOT text")
     }
 
     /// Enrich a finalized FeynKit diagram with GammaLoop runtime caches.
@@ -693,14 +689,12 @@ impl Graph {
         let intermediate: UnderlyingGraph = graph.map_result(
             |_, i, v| {
                 let numerator = vertex_numerator(i)?;
-                let dod = match v.dod {
-                    Some(dod) => dod,
-                    None => Autogen::generated(numerator.expression().all_dod(GS.emr_mom)?),
-                };
+                let dod = Autogen::read_or_generate(v.dod, || Vertex::generated_dod(&numerator))
+                    .with_context(|| format!("`dod` of vertex {}", v.name))?;
                 let num = Autogen::explicit(numerator);
 
                 Ok(Vertex {
-                    name: v.name.unwrap_or_else(|| Autogen::generated(i.to_string())),
+                    name: Autogen::explicit(v.name),
                     num,
                     dod,
                     vertex_rule: v.vertex_rule,
@@ -723,19 +717,15 @@ impl Graph {
                 let mass = EdgeMass::from_atom(e.particle.mass_atom(model), model, param_builder)?;
 
                 let numerator = edge_numerator(eid)?;
-                let dod = match e.dod {
-                    Some(dod) => dod,
-                    None => Autogen::generated(
-                        numerator.expression().edge_dod(GS.emr_mom, usize::from(eid))? - 2,
-                    ),
-                };
+                let dod = Autogen::read_or_generate(e.dod, || Edge::generated_dod(eid, &numerator))
+                    .with_context(|| format!("`dod` of edge {}", e.name))?;
                 let num = Autogen::explicit(numerator);
 
                 Ok(EdgeData::new(
                     Edge {
                         mass,
                         is_dummy: e.is_dummy,
-                        name: e.name.unwrap_or_else(|| Autogen::generated(eid.to_string())),
+                        name: Autogen::explicit(e.name),
                         particle: e.particle,
                         num,
                         dod,
