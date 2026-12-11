@@ -1709,8 +1709,10 @@ impl ObservableSnapshotBundle {
     /// # Errors
     /// Rejects malformed histograms or a definition that does not match their names/layouts.
     pub fn validate(&self) -> Result<()> {
-        for histogram in self.histograms.values() {
-            histogram.validate()?;
+        for (name, histogram) in &self.histograms {
+            histogram
+                .validate()
+                .map_err(|error| error.in_histogram(name))?;
         }
         if let Some(definition) = &self.definition
             && (definition
@@ -1824,7 +1826,9 @@ impl ObservableSnapshotBundle {
                     "incompatible histogram layout for '{name}'"
                 )));
             }
-            histogram.validate_raw_merge(&other.histograms[name])?;
+            histogram
+                .validate_raw_merge(&other.histograms[name])
+                .map_err(|error| error.in_histogram(name))?;
         }
         for (name, other_histogram) in &other.histograms {
             let histogram = self
