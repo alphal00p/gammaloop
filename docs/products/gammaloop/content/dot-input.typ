@@ -354,19 +354,28 @@ levels:
     `dod`.],
   [Model], [Particles and interactions by name; derived data follow the model in use at import.],
     [Bound to the model structure; import refuses another one.],
-  [Guarantee], [`import graphs` restores an equivalent graph: saving that graph at the full level
-    writes the same text as saving the original at the full level.],
-    [Saving the imported graph again reproduces the file byte for byte.],
+  [Guarantee], [`import graphs` restores an equivalent graph: saving it again writes the same short
+    file, and at the full level the same text as saving the original at the full level.],
+    [Saving the imported graph again reproduces the file byte for byte, and at the short level
+    writes the original's short file.],
 )
 
+These guarantees hold for graph-level exports: generated diagrams and imported graphs. Once
+integrands have been generated, the full level writes the resolved threshold-counterterm
+directives; they import as explicit directives, so a short export of the imported graph then
+states them.
+
 Both levels record `group_id`, `is_group_master` and `params` when they are set; the short level
-writes `threshold_counterterms` only when they were given rather than generated. An amplitude
+writes `threshold_counterterms` only when they differ from the default that import generates,
+and on a group member only when they were given. An amplitude
 keeps its external legs dangling. A cross section is written as its sewn forward-scattering
 graph: at the short level each initial-state connection is one internal edge with an `is_cut`
 tag, and the graph has `final_state` when the physical cuts are not all separating cuts; at the
 full level the edge carries FeynKit's `external` record and the graph lists its cuts. Exports
-also carry display-only fields that import ignores: `lmb_rep` on edges and
-`overall_factor_evaluated` on the graph, and `full_num` with `-u/--output-full-numerator`. Use
+also carry display fields for drawings: `lmb_rep` on edges and `overall_factor_evaluated` on the
+graph, which import checks against the values it computes, refusing a contradiction by name, and
+`full_num` with `-u/--output-full-numerator`, which import ignores because recomputing the full
+numerator is expensive. Use
 the full level for files that must pin an exact state, such as bug reports and fixtures; the
 short level is smaller, easy to edit, and survives model edits that keep the named particles and
 interactions.
@@ -377,8 +386,10 @@ value because its default differs. GammaLoop writes the name of any other edge, 
 is not the default `e<id>` that import assigns an unnamed edge. The current spelling is `lmb_id`; older wiki examples may use
 `lmb_index`.
 
-DOT files saved by earlier GammaLoop versions are not supported. Import refuses or warns about
-fields the current format no longer writes; it never reinterprets them. In particular, files that
+DOT files saved by earlier GammaLoop versions are not supported, and import never reinterprets
+them. It refuses, naming the key, the runtime markers `gammaloop_runtime` and
+`canonical_cuts_required` and half-edge `source`/`sink` statements carrying `ufo_order`, and warns
+about the ignored `name_autogen` and `num_autogen` markers. In particular, files that
 earlier versions saved from graphs with eleven or more vertices may attach vertex `dod` and
 `num_interface` values to the wrong vertex. Generate such graphs again, or convert them as
 described below and let import derive `dod`.

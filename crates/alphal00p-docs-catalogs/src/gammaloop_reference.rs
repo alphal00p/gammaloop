@@ -813,7 +813,7 @@ mod tests {
         let rotation_type = setting(&reference, "runtime.stability.rotation_axis[].type");
         assert_eq!(
             rotation_type.possible_values,
-            ["euler_angles", "none", "x", "y", "z"]
+            ["axis_angle", "euler_angles", "none", "x", "y", "z"]
         );
         assert!(rotation_type.required);
         for (angle, description) in [

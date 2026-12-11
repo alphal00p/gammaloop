@@ -30,7 +30,8 @@ rendering run has these steps:
 + The drawing templates are extracted to `drawings/templates/`. GammaLoop owns
    its app templates there (`figure.typ`, `grid.typ`, `layout.typ`, `layout-core.typ`), while the
    shared Linnest/Kurvst package files keep their canonical workspace layout
-   under `drawings/templates/crates/{linnest,kurvst}/typst/`.
+   under `drawings/templates/crates/{linnest,kurvst}/typst/`, including the `linnest.wasm`,
+   `ec-layout.wasm` and `kurvst.wasm` plugins that the extracted `justfile` passes to the renderer.
 + Clinnet stages the input DOT and a generated Typst entrypoint for each graph, then the `linnet`
    CLI compiles it with an external Typst 0.15 executable. Its thin DOT adapter parses that input
    and delegates graph styling, layout, and drawing to Linnest's generic renderer.
@@ -240,20 +241,15 @@ GraphViz-only presentation fields such as `label`, `shape`, `style`, `pos`,
   reversed, and `none` means undirected. If omitted, GammaLoop derives the
   orientation from the particle.
 
-/ `source`: Half-edge payload for the source half-edge. GammaLoop expects JSON5 when the
-  payload carries structured data, for example `source="{ufo_order:2}"`.
-
-/ `sink`: Half-edge payload for the sink half-edge, with the same JSON5 convention as
-  `source`.
+/ `source`, `sink`: Linnet half-edge payloads, which GammaLoop does not read. The
+  `ufo_order` slot statements of earlier exports are refused: FeynKit assigns slots from
+  the interaction.
 
 / `lmb_id`: Loop-momentum-basis id for a chosen loop edge.
 
-/ `is_cut`: Shared sewing key on both dangling halves of a forward-amplitude
-  initial-state connection. Both halves also set `initial_state_connection=true`.
-
-/ `initial_state_connection`: Identifies mechanical forward-amplitude sewing metadata.
-  Canonical cross-section cuts belong to the FeynKit `FeynmanDiagram` artifact
-  and are not inferred from GammaLoop DOT.
+/ `is_cut`: The initial-state connection of a sewn internal edge, or the shared key of
+  the two dangling halves of a split one. Drawings open sewn edges into forward
+  scattering.
 
 / `num`: Explicit edge numerator. The parser localizes `edgeid(...)`, `sourceid(...)`,
   and `sinkid(...)` placeholders to the concrete edge and hedge indices.

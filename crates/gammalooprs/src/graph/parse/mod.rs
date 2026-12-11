@@ -2,6 +2,7 @@ use std::ops::Deref;
 
 use crate::cff::surface::SurfaceCache;
 use crate::graph::edge::EdgeExtraData;
+use crate::graph::threshold_counterterms::ThresholdCountertermSpec;
 use crate::graph::{
     FinalizedCut, FinalizedTopologyThresholdCandidate, GraphGroup, GroupId, LoopMomentumBasis,
 };
@@ -144,7 +145,7 @@ struct InitialGraphData {
     group_id: Option<GroupId>,
     is_group_master: bool,
     name: String,
-    threshold_counterterms: Autogen<super::threshold_counterterms::ThresholdCountertermSpec>,
+    threshold_counterterms: Autogen<ThresholdCountertermSpec>,
 }
 
 impl Graph {
@@ -658,10 +659,21 @@ impl Graph {
             group_id: global_data.group_id,
             is_group_master: global_data.is_group_master,
             name: global_data.name.clone(),
-            threshold_counterterms: Autogen::from_option_or_generate(
-                global_data.threshold_counterterms.clone(),
-                Default::default,
-            ),
+            threshold_counterterms: if ThresholdCountertermSpec::owned_by(
+                global_data.group_id,
+                global_data.is_group_master,
+            ) {
+                Autogen::read_or_recognize(
+                    global_data.threshold_counterterms.clone(),
+                    ThresholdCountertermSpec::default(),
+                )
+            } else {
+                // A member's stated directives stay explicit, so that grouping refuses them.
+                Autogen::from_option_or_generate(
+                    global_data.threshold_counterterms.clone(),
+                    Default::default,
+                )
+            },
         };
 
         let mut indices = NumIndices::parse(parse_graph, model);

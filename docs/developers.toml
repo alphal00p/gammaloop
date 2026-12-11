@@ -463,7 +463,15 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-06 (pending owner confirmation): rebased onto main (#366 collision-only
 # private index scoping in fragment_numerator, eagerly_scoped_fragment_numerator, and
 # Derived serde_view_with reconstruction); staged graph ownership and provenance are unchanged.
-digest = "7c812b5cca924d15bce99fbc62f9790be49c8be5"
+# Reviewed 2026-12-11 (pending owner confirmation): the layered DOT refactor stack. FeynKit
+# owns one key registry (DotKeys, DotDiagram::{ANNOTATED_KEYS, COMPACT_KEYS}); DotDialect::of
+# selects annotated DOT only by model_fingerprint, and the compact reader consumes hand-added
+# annotated keys, refusing inconsistent ones by name. Both emitters write through linnet by
+# index: to_dot_graph (annotated, without half_edge_order) and to_compact_dot_graph (minimal
+# keys checked by reading back, cross sections sewn with is_cut). numerator_source is required
+# in JSON and annotated DOT. architecture-current records the layered design and both levels;
+# FeynmanDiagram ownership is unchanged.
+digest = "37c4fca953051dac60277645e4ce8fe1b544ae4d"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -937,7 +945,11 @@ anchor = "pub fn extract_templates<P: AsRef<Path>>"
 # Reviewed 2026-10-15: Embedding now uses include_dir while retaining canonical
 # generated asset paths and shared drawing callbacks. This migration record remains
 # historical below its implemented preface.
-digest = "3dca6f84cadbe237f3beaa7ab05e11cea309cd41"
+# No-impact attestation 2026-12-11: only the extraction test changed; it now also checks
+# the ec-layout plugin and its licence, which the shared Typst package embedding ships.
+# extract_templates and its destination contract are unchanged; the drawing architecture
+# note lists the extracted plugins.
+digest = "4b3928aafb700cd5938ddaafc7429eb5ea18eac4"
 
 [[section.note]]
 id = "gammaloop-drawing-architecture"
@@ -1596,7 +1608,11 @@ anchor = "pub struct DotGraph<N: Topology = NodeForest> {"
 # note documents checked permutation admission; DOT ordering and wire formats
 # are unchanged.
 # Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
-digest = "3b4dd54b8ed6aa66d4fe14cedc5838e5c924458a"
+# Reviewed 2026-12-11 (pending owner confirmation): the DOT writers keep node identity,
+# writing `id=` on every named node so a parse restores node indices instead of ordering
+# named nodes by name; live nodes with pending identifications are written at their rank.
+# linnet-architecture records the index-preserving round trip.
+digest = "3c93bf60a70a3b738b8189f6856dbaa47bcdcd7f"
 
 [[section.note]]
 id = "vakint-architecture"

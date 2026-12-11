@@ -1,0 +1,30 @@
+digraph GL0102 {
+	v0;
+	v1;
+	v2;
+	v3;
+	v4;
+	v5;
+	v6;
+	v7;
+	v8;
+	v9;
+	v10;
+	v5:22 -> v6:23 [particle="e+" is_cut="0"];
+	v5:24 -> v6:25 [particle="e-" is_cut="1"];
+	v0:0 -> v1:1 [particle="d"];
+	v3:12 -> v0:13 [particle="d"];
+	v0:2 -> v10:3 [particle="g"];
+	v1:4 -> v2:5 [particle="d"];
+	v1:6 -> v6:7 [particle="a"];
+	v2:8 -> v3:9 [particle="d"];
+	v2:10 -> v5:11 [particle="a"];
+	v3:14 -> v4:15 [particle="g"];
+	v4:16 -> v8:17 [particle="g"];
+	v4:18 -> v9:19 [particle="g"];
+	v4:20 -> v9:21 [particle="g"];
+	v7:28 -> v8:29 [particle="g"];
+	v7:30 -> v8:31 [particle="g"];
+	v7:26 -> v10:27 [particle="g"];
+	v9:32 -> v10:33 [particle="g"];
+}

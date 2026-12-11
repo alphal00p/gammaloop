@@ -7507,11 +7507,11 @@ mod tests {
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:2}"]
-            a -> b [id=1 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            a -> b [id=2 particle="g" source="{ufo_order:1}" sink="{ufo_order:1}"]
-            b -> c [id=3 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            c -> outgoing [id=4 source="{ufo_order:1}"]
+            incoming -> a [id=0]
+            a -> b [id=1 lmb_id=0]
+            a -> b [id=2 particle="g"]
+            b -> c [id=3]
+            c -> outgoing [id=4]
         }, "sm")?;
         let owners = [EdgeIndex(1), EdgeIndex(2)];
         let filter = graph

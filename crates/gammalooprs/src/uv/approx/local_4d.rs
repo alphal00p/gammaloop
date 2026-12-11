@@ -7012,10 +7012,10 @@ mod tests {
             edge [particle=H num=1]
             node [num=1]
             ext [style=invis]
-            ext -> a:0 [id=0 sink="{ufo_order:0}"]
-            a:1 -> ext [id=1 source="{ufo_order:1}"]
-            a -> a [id=2 lmb_id=0 mass=2 source="{ufo_order:2}" sink="{ufo_order:3}"]
-            a -> a [id=3 lmb_id=1 mass=3 source="{ufo_order:4}" sink="{ufo_order:5}"]
+            ext -> a:0 [id=0]
+            a:1 -> ext [id=1]
+            a -> a [id=2 lmb_id=0 mass=2]
+            a -> a [id=3 lmb_id=1 mass=3]
         })?;
         let given = root_node(&graph);
         let settings = UVgenerationSettings {
@@ -12037,10 +12037,10 @@ mod tests {
             projector=1
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [particle=H id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            a -> b [particle=H id=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
-            b -> c [particle=H id=2 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            c -> a [particle=H id=3 source="{ufo_order:1}" sink="{ufo_order:2}"]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> c [particle=H id=2 lmb_id=1]
+            c -> a [particle=H id=3]
         })?;
         let [a, b, c, d, u, v]: [Atom; 6] =
             array::from_fn(|i| coad!(8, Atom::from(Aind::Normal(90 + i))));

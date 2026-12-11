@@ -9,7 +9,7 @@ use linnet::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Graph, lmb::LMBwithEdges};
+use super::{Graph, GroupId, lmb::LMBwithEdges};
 use crate::utils::serde_utils::{IsDefault, is_false, is_true};
 
 pub const THRESHOLD_COUNTERTERM_SCHEMA_VERSION: u32 = 1;
@@ -95,6 +95,12 @@ fn default_opaque_derivatives() -> bool {
 }
 
 impl ThresholdCountertermSpec {
+    /// Whether a graph owns its threshold-counterterm directives: an ungrouped graph or a
+    /// group master does, while a group member keeps its native default.
+    pub(crate) fn owned_by(group_id: Option<GroupId>, is_group_master: bool) -> bool {
+        group_id.is_none() || is_group_master
+    }
+
     pub(crate) fn validate_group_ids<'a>(specs: impl IntoIterator<Item = &'a Self>) -> Result<()> {
         let ids = specs
             .into_iter()

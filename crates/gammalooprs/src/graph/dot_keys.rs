@@ -1,10 +1,13 @@
 //! The DOT keys GammaLoop owns beside FeynKit's registry.
 
+use color_eyre::Result;
+use eyre::bail;
 use feynkit_graph::{DotEntity, DotKey, DotKeys};
+use linnet::parser::DotGraph;
 
 /// GammaLoop's runtime DOT keys: the values FeynKit does not model, which GammaLoop
 /// reads after FeynKit has read its own keys, and the display keys it writes for
-/// drawings and never reads on import.
+/// drawings; import checks them, apart from the full numerator.
 ///
 /// FeynKit owns every other key; see [`DotDialect::keys`](feynkit_graph::DotDialect::keys).
 /// The two registries share only the compact edge key [`DotKeys::NAME`], which names an
@@ -72,8 +75,48 @@ impl RuntimeDotKeys {
         ],
     };
 
-    /// The display keys of `entity`, which GammaLoop writes for drawings at both levels
-    /// and never reads on import.
+    /// Graph keys of earlier exports that marked a runtime DOT dialect, which no longer
+    /// exists. Import refuses them rather than reinterpret the file.
+    pub(crate) const RETIRED_GRAPH: [&'static str; 2] =
+        ["gammaloop_runtime", "canonical_cuts_required"];
+    /// The half-edge key of earlier exports that stated a UFO slot in a `source` or `sink`
+    /// statement. FeynKit now owns slots, so import refuses it.
+    pub(crate) const RETIRED_HALF_EDGE: &'static str = "ufo_order";
+
+    /// Refuse the retired keys of earlier exports in `parsed`, naming the key.
+    ///
+    /// # Errors
+    /// Fails when the graph states a key of [`Self::RETIRED_GRAPH`] or a half-edge
+    /// statement names [`Self::RETIRED_HALF_EDGE`].
+    pub(crate) fn refuse_retired(parsed: &DotGraph) -> Result<()> {
+        let graph = &parsed.global_data.name;
+        if let Some(key) = Self::RETIRED_GRAPH
+            .iter()
+            .find(|key| parsed.global_data.statements.contains_key(**key))
+        {
+            bail!(
+                "retired DOT attribute '{key}' on graph '{graph}': earlier GammaLoop exports \
+                 are not supported"
+            );
+        }
+        if let Some((hedge, _)) = parsed.graph.iter_hedges().find(|(_, data)| {
+            data.statement
+                .as_deref()
+                .is_some_and(|statement| statement.contains(Self::RETIRED_HALF_EDGE))
+        }) {
+            bail!(
+                "retired DOT attribute '{}' on half-edge {} of graph '{graph}': FeynKit assigns \
+                 UFO slots from the interaction",
+                Self::RETIRED_HALF_EDGE,
+                hedge.0
+            );
+        }
+        Ok(())
+    }
+
+    /// The display keys of `entity`, which GammaLoop writes for drawings at both levels.
+    /// Import checks [`Self::OVERALL_FACTOR_EVALUATED`] and [`Self::LMB_REP`] against the
+    /// values it computes and ignores [`Self::FULL_NUM`], whose recomputation is expensive.
     pub(crate) const fn display(entity: DotEntity) -> &'static [&'static str] {
         match entity {
             DotEntity::Graph => &[Self::FULL_NUM, Self::OVERALL_FACTOR_EVALUATED],
@@ -88,6 +131,38 @@ mod tests {
     use feynkit_graph::{DotDialect, DotEntity};
 
     use super::RuntimeDotKeys;
+    use crate::graph::Graph;
+    use crate::initialisation::test_initialise;
+    use crate::utils::load_generic_model;
+
+    #[test]
+    fn retired_runtime_markers_and_half_edge_slots_are_refused_by_name() {
+        test_initialise().unwrap();
+        let model = load_generic_model("scalars");
+        let bubble = |graph: &str, sink: &str| {
+            format!(
+                "digraph bubble {{ {graph} ext [style=invis]; edge [particle=scalar_1];
+                 ext -> a{sink}; a -> b [lmb_id=0]; a -> b; b -> ext; }}"
+            )
+        };
+        assert!(Graph::from_dot(&bubble("", ""), &model).is_ok());
+        for (input, key) in [
+            (bubble("gammaloop_runtime=true;", ""), "gammaloop_runtime"),
+            (
+                bubble("canonical_cuts_required=true;", ""),
+                "canonical_cuts_required",
+            ),
+            (bubble("", r#" [sink="{ufo_order:0}"]"#), "ufo_order"),
+        ] {
+            let Err(error) = Graph::from_dot(&input, &model) else {
+                panic!("{key} must be refused");
+            };
+            assert!(
+                format!("{error:#}").contains(&format!("retired DOT attribute '{key}'")),
+                "{error:#}"
+            );
+        }
+    }
 
     #[test]
     fn runtime_keys_share_only_the_declared_edge_keys_with_feynkit() {

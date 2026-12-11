@@ -59,6 +59,18 @@ impl<T> Autogen<T> {
     }
 }
 
+impl<T: PartialEq> Autogen<T> {
+    /// The value an input stated, or `generated` when it stated none. A stated value equal
+    /// to `generated` cannot be told apart from it, so it is flagged as generated too, and a
+    /// short export omits it again.
+    pub(crate) fn read_or_recognize(read: Option<T>, generated: T) -> Self {
+        match read {
+            Some(read) if read != generated => Self::explicit(read),
+            _ => Self::generated(generated),
+        }
+    }
+}
+
 impl<T: PartialEq + Display> Autogen<T> {
     /// The value an input gave, or the generated one when it gave none. An input value
     /// marked as generated, as a full export marks it, must equal the value generated

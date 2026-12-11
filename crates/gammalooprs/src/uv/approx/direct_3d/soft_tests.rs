@@ -718,13 +718,13 @@ fn disconnected_finite_counterterms_keep_their_contractions_apart() -> Result<()
         edge [particle="H" num=1];
         node [num=1];
         ext [style=invis];
-        ext -> A:0 [id=0 sink="{ufo_order:0}"];
-        C:1 -> ext [id=1 source="{ufo_order:0}"];
-        A -> B [id=2 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"];
-        A -> B [id=3 source="{ufo_order:2}" sink="{ufo_order:1}"];
-        A -> A [id=4 lmb_id=1 source="{ufo_order:3}" sink="{ufo_order:4}"];
-        C -> C [id=5 lmb_id=2 source="{ufo_order:1}" sink="{ufo_order:2}"];
-        B -> C [id=6 source="{ufo_order:2}" sink="{ufo_order:3}"];
+        ext -> A:0 [id=0];
+        C:1 -> ext [id=1];
+        A -> B [id=2 lmb_id=0];
+        A -> B [id=3];
+        A -> A [id=4 lmb_id=1];
+        C -> C [id=5 lmb_id=2];
+        B -> C [id=6];
     })?;
     let node = |edges: &[usize], dod, scheme| {
         let mut subgraph = graph.empty_subgraph::<SuBitGraph>();

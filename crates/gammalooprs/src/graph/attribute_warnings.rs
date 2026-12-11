@@ -87,8 +87,6 @@ impl EntityKeys {
                 "penwidth",
                 "pin",
                 "pos",
-                "sink",
-                "source",
                 "style",
             ],
         }
@@ -118,19 +116,11 @@ impl EntityKeys {
     }
 
     /// Keys earlier exports wrote that no layer reads any more, with why ignoring them
-    /// is safe.
+    /// is safe. Retired keys whose meaning import could change are refused instead; see
+    /// [`RuntimeDotKeys::refuse_retired`].
     const fn retired(&self) -> &'static [(&'static str, &'static str)] {
         match self.entity {
-            DotEntity::Graph => &[
-                (
-                    "gammaloop_runtime",
-                    "no longer read; one-argument slots are always normalised",
-                ),
-                (
-                    "canonical_cuts_required",
-                    "no longer read; one-argument slots are always normalised",
-                ),
-            ],
+            DotEntity::Graph => &[],
             DotEntity::Vertex | DotEntity::Edge => &[
                 (
                     "num_autogen",
@@ -330,12 +320,11 @@ mod tests {
         let warnings = unknown_attribute_warnings(&forward(
             &model,
             r#"node [inter_id=V_3, dod_autogen=true, num_autogen=true, name_autogen=true]; edge [weight=2, lmb_rep="k"];
-               graph [numprojector=1, group_id=0, full_num=1, gammaloop_runtime=1];"#,
+               graph [numprojector=1, group_id=0, full_num=1];"#,
         ));
         assert_eq!(
             warnings,
             [
-                "Unknown graph attribute 'gammaloop_runtime' on graph 'forward': no longer read; one-argument slots are always normalised.",
                 "Unknown graph attribute 'numprojector' on graph 'forward'; did you mean 'projector'?",
                 "Unknown node attribute 'inter_id' on graph 'forward', node 'a'; did you mean 'int_id'?",
                 "Unknown node attribute 'name_autogen' on graph 'forward', node 'a': no longer read; the `name` beside it is imported as written.",

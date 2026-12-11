@@ -106,6 +106,7 @@ impl Graph {
             .zip(set.global_data)
             .map(|(graph, global_data)| {
                 let mut parsed = DotGraph { graph, global_data };
+                RuntimeDotKeys::refuse_retired(&parsed)?;
                 normalize_compact_slots(&mut parsed, model)?;
                 DotDiagram::from_dot_graph(Arc::clone(model), parsed).map_err(&diagnose)
             })
@@ -201,7 +202,14 @@ impl Graph {
                 diagram.name().unwrap_or("<unnamed>")
             )
         })?;
-        Self::from_feynkit_parse_graph(&diagram, parsed)
+        let graph = Self::from_feynkit_parse_graph(&diagram, parsed)?;
+        graph.check_display_keys(&dot.attributes).with_context(|| {
+            format!(
+                "Invalid display attribute in graph '{}'",
+                diagram.name().unwrap_or("<unnamed>")
+            )
+        })?;
+        Ok(graph)
     }
 
     /// The colour indices of the external legs of `diagram`, in either orientation.

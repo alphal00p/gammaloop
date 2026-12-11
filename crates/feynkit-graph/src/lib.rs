@@ -13,7 +13,7 @@
 //! Explicit aggregates and every local/global factor still require independent
 //! source reconstruction. No numerator expansion or trusted archive is used.
 //!
-//! New readers accept old artifacts unchanged. Derived artifacts require updated
+//! Artifacts without `numerator_source` are rejected. Derived artifacts require updated
 //! readers: old readers ignore unknown fields/attributes and can silently lose
 //! derived history, so reading new Derived artifacts with them is unsupported.
 
