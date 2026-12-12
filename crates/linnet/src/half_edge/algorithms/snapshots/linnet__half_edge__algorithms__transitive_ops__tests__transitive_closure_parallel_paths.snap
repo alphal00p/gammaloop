@@ -3,14 +3,14 @@ source: src/half_edge/algorithms/transitive_ops.rs
 expression: closure_graph.debug_dot()
 ---
 digraph {
-  end;
-  path1_a;
-  path2_a;
-  path2_b;
-  path3_a;
-  path3_b;
-  path3_c;
-  start;
+  end[id=0];
+  path1_a[id=1];
+  path2_a[id=2];
+  path2_b[id=3];
+  path3_a[id=4];
+  path3_b[id=5];
+  path3_c[id=6];
+  start[id=7];
 
   path1_a:0	-> end:1	 [id=0 ];
   path1_a:2	-> path2_b:3	 [id=1 ];

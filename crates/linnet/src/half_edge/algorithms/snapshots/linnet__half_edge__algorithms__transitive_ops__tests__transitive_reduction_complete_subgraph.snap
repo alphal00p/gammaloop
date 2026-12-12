@@ -3,12 +3,12 @@ source: src/half_edge/algorithms/transitive_ops.rs
 expression: reduction_graph.debug_dot()
 ---
 digraph {
-  A;
-  B;
-  C;
-  D;
-  E;
-  F;
+  A[id=0];
+  B[id=1];
+  C[id=2];
+  D[id=3];
+  E[id=4];
+  F[id=5];
 
   A:0	-> B:1	 [id=0 ];
   E:3	-> F:2	 [id=1 ];

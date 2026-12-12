@@ -974,12 +974,12 @@ mod tests {
         };
         insta::assert_snapshot!(closure_graph.debug_dot(), @r"
         digraph {
-          a;
-          b;
-          c;
-          center;
-          d;
-          e;
+          a[id=0];
+          b[id=1];
+          c[id=2];
+          center[id=3];
+          d[id=4];
+          e[id=5];
 
           a:0	-> b:1	 [id=0 ];
           b:2	-> c:3	 [id=1 ];
@@ -1003,12 +1003,12 @@ mod tests {
         };
         insta::assert_snapshot!(reduction_graph.debug_dot(), @r"
         digraph {
-          a;
-          e;
-          d;
-          center;
-          c;
-          b;
+          a[id=0];
+          e[id=1];
+          d[id=2];
+          center[id=3];
+          c[id=4];
+          b[id=5];
 
           a:0	-> b:1	 [id=0 ];
           b:2	-> c:3	 [id=1 ];
@@ -1142,17 +1142,17 @@ mod tests {
         };
         insta::assert_snapshot!(closure_graph.debug_dot(), @r"
         digraph {
-          bottom;
-          l2_a;
-          l2_b;
-          l3_a;
-          l3_b;
-          l3_c;
-          l4_a;
-          l4_b;
-          l4_c;
-          l4_d;
-          top;
+          bottom[id=0];
+          l2_a[id=1];
+          l2_b[id=2];
+          l3_a[id=3];
+          l3_b[id=4];
+          l3_c[id=5];
+          l4_a[id=6];
+          l4_b[id=7];
+          l4_c[id=8];
+          l4_d[id=9];
+          top[id=10];
 
           l2_a:0	-> l3_a:1	 [id=0 ];
           l2_a:2	-> l3_b:3	 [id=1 ];
@@ -1202,17 +1202,17 @@ mod tests {
         };
         insta::assert_snapshot!(reduction_graph.debug_dot(), @r"
         digraph {
-          l4_d;
-          l4_c;
-          l2_b;
-          l3_a;
-          l4_a;
-          l3_c;
-          l3_b;
-          l4_b;
-          l2_a;
-          bottom;
-          top;
+          l4_d[id=0];
+          l4_c[id=1];
+          l2_b[id=2];
+          l3_a[id=3];
+          l4_a[id=4];
+          l3_c[id=5];
+          l3_b[id=6];
+          l4_b[id=7];
+          l2_a[id=8];
+          bottom[id=9];
+          top[id=10];
 
           l2_a:0	-> l3_a:1	 [id=0 ];
           l2_a:2	-> l3_b:3	 [id=1 ];

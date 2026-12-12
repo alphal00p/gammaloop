@@ -63,8 +63,8 @@ fn unchanged_flow_clone_preserves_reparsed_graph_state() {
         ..Default::default()
     };
     assert_eq!(
-        cloned.dot_serialize(&export),
-        reparsed.dot_serialize(&export)
+        cloned.dot_serialize(&export).unwrap(),
+        reparsed.dot_serialize(&export).unwrap()
     );
     assert_eq!(cloned.loop_momentum_basis, reparsed.loop_momentum_basis);
     assert_eq!(cloned.initial_state_cut, reparsed.initial_state_cut);

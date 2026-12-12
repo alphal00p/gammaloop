@@ -12,6 +12,22 @@
     .at(name, default: default)
 }
 
+// The connection tag of a sewn initial-state edge (both endpoints present):
+// its `is_cut` field (compact DOT, native FeynKit data) or else the
+// `connection` of its non-null `external` statement (annotated FeynKit DOT).
+// Dangling legs and ordinary internal edges have no tag.
+#let _initial-state-tag(edge) = {
+  if edge.source == none or edge.sink == none { return none }
+  let tag = _field(edge, "is_cut")
+  if tag != none { return tag }
+  let external = _field(edge, "external")
+  // Only a JSON object is FeynKit's leg record; other hand-written values are no tag.
+  if type(external) == str and external.trim().starts-with("{") {
+    external = json(bytes(external))
+  }
+  if type(external) == dictionary { external.at("connection", default: none) }
+}
+
 #let _resolved-mode(
   g,
   graph: none,
@@ -25,8 +41,40 @@
   let external = graph
     .edges(g)
     .filter(edge => edge.source == none or edge.sink == none)
-  let cut = graph.edges(g).any(edge => _field(edge, "is_cut") != none)
+  let cut = graph
+    .edges(g)
+    .any(edge => (
+      _field(edge, "is_cut") != none or _initial-state-tag(edge) != none
+    ))
   (amplitude: external.len() > 0 and not cut, cross-section: cut)
+}
+
+// Open every sewn initial-state edge of a forward-scattering graph: the left
+// leg keeps the original sink and the right leg the original source, and both
+// carry the edge's `is_cut` tag, so cross-section placement gives them one
+// shared Y group. Final-state cut edges stay paired. The result has no sewn
+// initial-state edge, so opening is idempotent.
+#let open-initial-states(g, graph: none, subgraph: none) = {
+  let tags = (:)
+  for edge in graph.edges(g) {
+    let tag = _initial-state-tag(edge)
+    if tag != none { tags.insert(str(edge.edge), tag) }
+  }
+  if tags.len() == 0 { return g }
+  assert(
+    subgraph != none,
+    message: "opening sewn initial states needs Linnest's subgraph module: pass `subgraph:` to `bind-layout` or `bind-render`, or set `split-initial-state: false`",
+  )
+  let initial = tags.keys().map(int)
+  g = graph.map(g, edge: edge => {
+    let tag = tags.at(str(edge.edge), default: none)
+    if tag != none and _field(edge, "is_cut") == none { (is_cut: tag) }
+  })
+  graph.cut(
+    g,
+    left: subgraph.select(g, sink: initial),
+    right: subgraph.select(g, source: initial),
+  )
 }
 
 // Match GammaLoop external-edge conventions with outward-facing particle
@@ -100,6 +148,7 @@
 #let layout(
   input,
   graph: none,
+  subgraph: none,
   renderer: none,
   physics: none,
   edge-style: none,
@@ -118,6 +167,7 @@
   style-options: (:),
   layout-passes: ((:),),
   auto-mode: false,
+  split-initial-state: true,
 ) = {
   // Explicit template-option map entries override the generated model map,
   // which itself extends the model-neutral aliases.
@@ -157,6 +207,9 @@
   // Native callers already have a graph; DOT callers share the same pipeline.
   for g in if type(input) == dictionary { (input,) } else { graph.parse(input) } {
     g = (renderer.attach-elements)(g, elements)
+    if split-initial-state {
+      g = open-initial-states(g, graph: graph, subgraph: subgraph)
+    }
     let mode = _resolved-mode(
       g,
       graph: graph,
@@ -218,6 +271,7 @@
   config,
   input: none,
   graph: none,
+  subgraph: none,
   renderer: none,
   physics: none,
   edge-style: none,
@@ -287,6 +341,7 @@
   layout(
     input,
     graph: graph,
+    subgraph: subgraph,
     renderer: renderer,
     physics: physics,
     edge-style: edge-style,
@@ -302,6 +357,7 @@
     amplitude-mode: mode == "amplitude",
     cross-section-mode: mode == "cross-section",
     auto-mode: mode == "auto",
+    split-initial-state: options.at("split-initial-state", default: true),
     elements: config.at("elements", default: (:)),
     style-options: styles,
     layout-passes: config.at("layouts", default: ((:),)),
@@ -312,12 +368,14 @@
 // returned function preserves the public GammaLoop layout signature.
 #let bind-layout(
   graph: none,
+  subgraph: none,
   renderer: none,
   physics: none,
   edge-style: none,
   diagram-options: (:),
 ) = layout.with(
   graph: graph,
+  subgraph: subgraph,
   renderer: renderer,
   physics: physics,
   edge-style: edge-style,
@@ -328,12 +386,14 @@
 // contract used by Clinnet-generated entrypoints.
 #let bind-render(
   graph: none,
+  subgraph: none,
   renderer: none,
   physics: none,
   edge-style: none,
   diagram-options: (:),
 ) = render-layout.with(
   graph: graph,
+  subgraph: subgraph,
   renderer: renderer,
   physics: physics,
   edge-style: edge-style,

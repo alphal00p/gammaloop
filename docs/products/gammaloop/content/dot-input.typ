@@ -14,8 +14,8 @@ in file-name order; `import graphs --inline-dot '<DOT>'` reads a string instead.
 each graph with FeynKit's DOT importer, the one behind `FeynmanDiagram.from_dot`, against the
 active model. It accepts two dialects: the compact physics DOT this page describes, and the
 annotated DOT written by FeynKit's `FeynmanDiagram.to_dot()`. The annotated dialect is
-recognized by graph attributes such as `model_fingerprint`; the fingerprint must match the active
-model, and the diagram is restored exactly, including its loop momentum basis and physical cuts.
+recognized by its graph attribute `model_fingerprint`, which must match the active model; the
+diagram is then restored exactly, including its loop momentum basis and physical cuts.
 
 FeynKit matches particles and interactions, sews cross-section initial states, finds physical
 cuts and routes momenta. It then applies the model's Feynman rules to every factor the input
@@ -26,10 +26,12 @@ replaces the corresponding factor; it must use the tensor indices of the model's
 under Numerators and loop bases. GammaLoop refuses a graph whose numerators, projector and
 factors together leave a tensor index uncontracted, apart from the colour indices of external
 legs. It finally applies the attributes FeynKit does not
-interpret: `group_id`, `is_group_master` and `params` on the graph, `dod` on vertices, and
-`name`, `mass`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on edges. Any other attribute
-of compact DOT, apart from Graphviz presentation attributes, produces a warning that suggests the
-canonical spelling of a likely typo or older alias.
+interpret: `group_id`, `is_group_master`, `params` and `threshold_counterterms` on the graph,
+`dod` on vertices, and `name`, `mass`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on
+edges, together with the `dod_autogen` marker of a full export, whose `dod` must equal the
+value GammaLoop generates. The markers `name_autogen` and `num_autogen` of earlier exports are
+no longer read and produce a warning. Any other attribute, in compact or annotated DOT and apart from Graphviz presentation attributes, produces
+a warning that suggests the canonical spelling of a likely typo or older alias.
 
 == Explore a DOT diagram
 
@@ -163,9 +165,13 @@ This ordering does not renumber either collection: edge IDs continue to determin
 A cross-section input marks each initial state with an `is_cut` tag, either on one internal edge
 or on two dangling legs with the same tag. Every external leg of a cross section needs a tag. In
 the split form, one leg must be incoming and the other outgoing, both of the same particle. They
-still have distinct edge IDs and distinct half-edge IDs. A tagged internal edge is split at
-import: its target receives the incoming leg and its source emits the outgoing one. For example,
-these two statements in a larger graph identify one pair:
+still have distinct edge IDs and distinct half-edge IDs. A tagged internal edge is the sewn
+initial state itself: its target receives the incoming leg and its source emits the outgoing one.
+In this sewn form the edge IDs follow the DOT order, and the tags identify the connections:
+sorted numerically, they number the initial states `0, 1, ...`, which is also the order of the
+cross-section's external momenta. The incoming half-edges of the tagged edges are therefore
+ordered among their own positions by connection; every other half-edge keeps its DOT order. For
+example, these two statements in a larger graph identify one split pair:
 
 // docs-example: syntax
 ```text
@@ -179,12 +185,12 @@ sharing `is_cut=0` is what associates them. Use one tag per initial-state pair, 
 particle data on its two legs. A cut-tagged dangling leg without its opposite-flow partner is
 invalid.
 
-On import, FeynKit sews matching legs into one edge, then sorts the cut tags numerically and
+On import, FeynKit sews matching split legs into one edge, then sorts the cut tags numerically and
 moves the resulting cut edges and their incoming half-edges to leading indices `0, 1, ...`.
 These cut entries determine the cross-section's external momentum order. The other edges follow
 in DOT order, and the other half-edges are renumbered too. Indices in `num`, `projector` and
 `overall_factor` expressions refer to the DOT input; FeynKit transports them to the sewn
-indices. Exports conventionally use the incoming cut half-edge index as the tag. On import, however, tags are non-negative integer matching and ordering
+indices. `save dot` writes the connection number `0, 1, ...` as the tag. On import, tags are non-negative integer matching and ordering
 values: they need not be contiguous or name an existing half-edge. The index bounds described
 above apply to `id` and numeric ports, not to these tags.
 
@@ -195,8 +201,11 @@ without any. Without `final_state`, every separating cut is physical. `import gr
 --process-spec '<process>'` then keeps only the cuts matching that process definition, for
 example `--process-spec 'e+ e- > mu+ mu- [{{1}}]'`.
 
-`just draw` renders compact DOT directly, without this physics import or sewing. The notebook
-instead imports compact DOT with FeynKit and selects physical cuts using `final_state`. Both renderers give incoming legs one shared, movable X coordinate on the left and outgoing legs
+`just draw` renders DOT files directly, without this physics import: it draws a split pair as
+given and opens each sewn initial-state edge, tagged by `is_cut` or, at the full level, by the
+`connection` of its `external` record, into an incoming leg on the left and an outgoing leg on the
+right that share the tag, so a saved cross section is drawn as forward scattering
+(`--input split-initial-state=false` keeps the edges sewn). The notebook instead imports compact DOT with FeynKit and selects physical cuts using `final_state`. Both renderers give incoming legs one shared, movable X coordinate on the left and outgoing legs
 another on the right. Initial Y positions follow half-edge order separately on each side.
 Cross sections additionally group Y coordinates by numeric `is_cut` identity: matching tags
 share a freely moving row, seeded from the mean of their starting positions. The tag's numeric
@@ -228,7 +237,7 @@ reflect the edge IDs in that newly exported DOT. Do not infer kinematic-list pos
   [Edge], [`dir`], [Must agree with the orientation that the particle fixes.],
   [Edge], [`name`, `mass`], [Optional stable name, and a Symbolica mass replacing the particle's in the propagator denominator; a numerator the model fills in keeps the model's mass, so give `num` to change it there too.],
   [Edge], [`lmb_id`], [Loop-momentum slot carried by this internal edge.],
-  [Edge], [`num`], [Replaces an internal edge's propagator numerator; ignored on external legs.],
+  [Edge], [`num`], [Replaces an internal edge's propagator numerator. External legs carry none: on a leg, any value but `1` is an error.],
   [Edge], [`is_cut`], [Cross-section initial-state tag.],
   [Edge], [`is_dummy`], [Dummy edge, outside interaction matching and the external legs.],
   [Edge], [`dod`, `momtrop_edge_power`, `vakint_edge_power`], [Evaluator controls.],
@@ -243,10 +252,14 @@ GammaLoop input field. `multiplicity_factor` is likewise a legacy field; current
 `group_id`, `is_group_master`, and `overall_factor`. GammaLoop no longer reads the `particle_id`,
 `vertex_rule_id`, `initial_state_connection` and half-edge `ufo_order` fields of its earlier DOT
 exports: name particles with `particle` or `pdg` and interactions with `int_id`, and let FeynKit
-order the vertex slots. The vertex fields `interaction_id`, `feynkit_name`, `numerator`,
-`external_state`, `external_index` and `external_connection` belong to FeynKit's annotated export:
-a graph that uses one must carry that export's `model_fingerprint` for the active model, so a
-compact vertex factor is written `num`.
+order the vertex slots. Compact DOT may also give any other field of FeynKit's annotated export,
+such as a vertex `numerator`, `interaction_id` or `feynkit_name`, or the graph `symmetry_factor`,
+`cuts`, `spectator_cuts` or `loop_momentum_edges`: FeynKit uses its value where it would
+otherwise infer one, and refuses one that contradicts the rest of the graph or its compact
+spelling, such as a vertex `numerator` beside a different `num`. Keys that refer to edge or
+half-edge indices need the sewn form of a cross section, since sewing split legs renumbers them.
+The vertex fields `external_state`, `external_index` and `external_connection` of an earlier
+export are refused.
 
 == Numerators and loop bases
 
@@ -290,7 +303,7 @@ by a graph-local `params` declaration or an edge-local `eid`, `source`, or
 `sink`. An explicit namespace such as `example::GC_11` or `UFO::MT` always
 selects that exact symbol. CLI generation prefactors and projectors resolve the
 same model and tensor names in the command parser's FeynKit frame (where `dot`
-denotes `spenso::dot` rather than runtime DOT's `gammalooprs::dot`).
+denotes `spenso::dot` rather than GammaLoop DOT's `gammalooprs::dot`).
 
 By contrast, generated `hedge(h)` or `hedge(h, k)` expressions contain explicit tensor-index
 identities: `h` is not a local port number within the statement. Preserve the exported topology,
@@ -326,13 +339,60 @@ import model assets/models/json/sm/sm.json
 import graphs ./my_graphs.dot
 ```
 
-Save loaded graphs back to DOT with `save dot ./my_graphs_exported`. The export is compact DOT
-with every factor explicit, which `import graphs` reads again: particle names, `int_id`
-interaction names, vertex and edge `num`, `projector`, `overall_factor`, `is_cut` tags, `lmb_id`,
-`params`, and the vertex and edge attributes GammaLoop applies. It does not record `group_id`,
-`is_group_master` or `final_state`: a re-imported cross section keeps every separating cut until
-`--process-spec` or its process definition selects the physical ones. The current spelling is
-`lmb_id`; older wiki examples may use `lmb_index`.
+Save loaded graphs back to DOT with `save dot ./my_graphs_exported`. FeynKit writes the physics of
+each graph and GammaLoop adds its own attributes to the same vertices and edges, at one of two
+levels:
+
+#table(
+  columns: (auto, 1fr, 1fr),
+  table.header([], [*Short* (default)], [*Full* (`--include-autogenerated-fields`)]),
+  [Dialect], [Compact DOT, as described on this page.], [FeynKit's annotated DOT, with `model_fingerprint`.],
+  [Content], [Edge particles, and only where import would derive something else for this graph:
+    factors, `lmb_id`, `int_id`, `num`, `projector`, and `final_state` or an explicit cut list;
+    GammaLoop's explicit values.],
+    [Every FeynKit field, and every GammaLoop value, with `dod_autogen` marking a generated
+    `dod`.],
+  [Model], [Particles and interactions by name; derived data follow the model in use at import.],
+    [Bound to the model structure; import refuses another one.],
+  [Guarantee], [`import graphs` restores an equivalent graph: saving it again writes the same short
+    file, and at the full level the same text as saving the original at the full level.],
+    [Saving the imported graph again reproduces the file byte for byte, and at the short level
+    writes the original's short file.],
+)
+
+These guarantees hold for graph-level exports: generated diagrams and imported graphs. Once
+integrands have been generated, the full level writes the resolved threshold-counterterm
+directives; they import as explicit directives, so a short export of the imported graph then
+states them.
+
+Both levels record `group_id`, `is_group_master` and `params` when they are set; the short level
+writes `threshold_counterterms` only when they differ from the default that import generates,
+and on a group member only when they were given. An amplitude
+keeps its external legs dangling. A cross section is written as its sewn forward-scattering
+graph: at the short level each initial-state connection is one internal edge with an `is_cut`
+tag, and the graph has `final_state` when the physical cuts are not all separating cuts; at the
+full level the edge carries FeynKit's `external` record and the graph lists its cuts. Exports
+also carry display fields for drawings: `lmb_rep` on edges and `overall_factor_evaluated` on the
+graph, which import checks against the values it computes, refusing a contradiction by name, and
+`full_num` with `-u/--output-full-numerator`, which import ignores because recomputing the full
+numerator is expensive. Use
+the full level for files that must pin an exact state, such as bug reports and fixtures; the
+short level is smaller, easy to edit, and survives model edits that keep the named particles and
+interactions.
+
+An edge `name` is written by its owner. FeynKit writes the name of an external leg or sewn
+initial state, except FeynKit's own default `ext<k>`, which GammaLoop then writes with the same
+value because its default differs. GammaLoop writes the name of any other edge, and only when it
+is not the default `e<id>` that import assigns an unnamed edge. The current spelling is `lmb_id`; older wiki examples may use
+`lmb_index`.
+
+DOT files saved by earlier GammaLoop versions are not supported, and import never reinterprets
+them. It refuses, naming the key, the runtime markers `gammaloop_runtime` and
+`canonical_cuts_required` and half-edge `source`/`sink` statements carrying `ufo_order`, and warns
+about the ignored `name_autogen` and `num_autogen` markers. In particular, files that
+earlier versions saved from graphs with eleven or more vertices may attach vertex `dod` and
+`num_interface` values to the wrong vertex. Generate such graphs again, or convert them as
+described below and let import derive `dod`.
 
 #callout("Keep external data on edges", [
   A shared invisible node is deliberately compact. Put each external particle, numerator, and

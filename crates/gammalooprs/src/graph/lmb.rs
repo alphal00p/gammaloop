@@ -733,9 +733,9 @@ impl LMBwithEdges<[&EdgeIndex]> for CrossSectionGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -748,9 +748,9 @@ impl LMBwithEdges<[EdgeIndex]> for CrossSectionGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -763,9 +763,9 @@ impl LMBwithEdges<[&EdgeIndex]> for AmplitudeGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -778,9 +778,9 @@ impl LMBwithEdges<[EdgeIndex]> for AmplitudeGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -1266,10 +1266,10 @@ pub mod test {
             digraph tadpole { graph [projector=1] edge[num="1𝑖"]
                 ext [style=invis]
                 node[num=1]
-                ext->v:0[particle=H mass=0 id=0]
-                ext->v:1[particle=H mass=0 id=1]
-                v:2->ext[particle=H mass=0 id=2]
-                v:3->ext[particle=H mass=0 id=3]
+                ext->v:0[particle=H mass=0 id=0 num=1]
+                ext->v:1[particle=H mass=0 id=1 num=1]
+                v:2->ext[particle=H mass=0 id=2 num=1]
+                v:3->ext[particle=H mass=0 id=3 num=1]
                 v->v[particle=H id=4 num=1 mass=1]
             }
         )

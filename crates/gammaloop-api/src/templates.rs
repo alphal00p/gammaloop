@@ -76,9 +76,10 @@ mod tests {
         assert!(templates.join("physics-edge-style.typ").is_file());
         assert!(templates.join("impl/physics-edge-style.typ").is_file());
 
-        assert!(templates
-            .join("crates/linnest/typst/linnest.wasm")
-            .is_file());
+        // The drawing justfile passes both Linnest plugins to the renderer.
+        for file in ["linnest.wasm", "ec-layout.wasm", "LICENSE.ec-layout"] {
+            assert!(templates.join(LINNEST_PACKAGE_DIR).join(file).is_file());
+        }
         assert!(templates
             .join("crates/linnest/typst/src/curve.typ")
             .is_file());

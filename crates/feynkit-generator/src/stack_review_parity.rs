@@ -7,7 +7,10 @@
 
 use std::ops::RangeInclusive;
 
+use feynkit_graph::DotKeys;
 use feynkit_graph::expressions::evaluate_overall_factor;
+use linnet::half_edge::involution::EdgeIndex;
+use linnet::parser::DotGraph;
 use symbolica::function;
 
 use super::tests::{fermion_model, scalar_cross_section_process, scalar_model, standard_model};
@@ -943,9 +946,12 @@ fn external_attachments(model: &Model, diagram: &FeynmanDiagram) -> Vec<External
     attachments
 }
 
-/// The DOT export with the attachment slots of two external legs that occupy slots of the
-/// same field at one vertex exchanged, if there are such legs.
-fn swap_same_field_external_slots(dot: &str, attachments: &[ExternalAttachment]) -> Option<String> {
+/// The annotated DOT of `diagram` with the attachment slots of two external legs that occupy
+/// slots of the same field at one vertex exchanged, if there are such legs.
+fn swap_same_field_external_slots(
+    diagram: &FeynmanDiagram,
+    attachments: &[ExternalAttachment],
+) -> Option<DotGraph> {
     let (first, second) = attachments
         .iter()
         .enumerate()
@@ -955,32 +961,23 @@ fn swap_same_field_external_slots(dot: &str, attachments: &[ExternalAttachment])
                 .find(|second| second.vertex == first.vertex && second.slot_pdg == first.slot_pdg)
                 .map(|second| (first, second))
         })?;
-    let retarget = |line: &str, attachment: &ExternalAttachment, slot: VertexSlot| {
-        let attribute = if attachment.incoming_flow {
-            "target_slot"
+    let mut dot = diagram.to_dot_graph().unwrap();
+    let mut retarget = |attachment: &ExternalAttachment, slot: VertexSlot| {
+        let key = if attachment.incoming_flow {
+            DotKeys::TARGET_SLOT
         } else {
-            "source_slot"
+            DotKeys::SOURCE_SLOT
         };
-        line.replacen(
-            &format!("{attribute}={}", attachment.slot.0),
-            &format!("{attribute}={}", slot.0),
-            1,
-        )
+        let written = dot.graph[EdgeIndex(attachment.edge.0)]
+            .statements
+            .get_mut(key)
+            .unwrap();
+        assert_eq!(*written, attachment.slot.0.to_string());
+        *written = slot.0.to_string();
     };
-    let swapped = dot
-        .lines()
-        .map(|line| {
-            if line.contains(&format!("[id={}, ", first.edge.0)) {
-                retarget(line, first, second.slot)
-            } else if line.contains(&format!("[id={}, ", second.edge.0)) {
-                retarget(line, second, first.slot)
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    Some(swapped)
+    retarget(first, second.slot);
+    retarget(second, first.slot);
+    Some(dot)
 }
 
 #[test]
@@ -1033,9 +1030,11 @@ fn stack_347_crossed_charged_amplitude_legs_keep_their_labels_through_finalizati
         assert_eq!(external_attachments(&model, &reloaded), finalized);
         // A W+ W+ W- W- contact vertex has two slots per charge. Exchanging the slots of two
         // same-field legs is a different attachment.
-        if let Some(swapped) = swap_same_field_external_slots(&dot, &finalized) {
+        if let Some(swapped) = swap_same_field_external_slots(diagram, &finalized) {
             same_field_pairs += 1;
-            let corrupted = FeynmanDiagram::from_dot(Arc::clone(&model), &swapped).unwrap();
+            let corrupted = DotDiagram::from_dot_graph(Arc::clone(&model), swapped)
+                .unwrap()
+                .diagram;
             assert_ne!(external_attachments(&model, &corrupted), finalized);
         }
     }

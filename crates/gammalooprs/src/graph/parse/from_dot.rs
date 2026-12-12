@@ -1,6 +1,6 @@
 //! Import DOT graphs through FeynKit, then apply GammaLoop's own DOT attributes.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::iter;
 use std::path::Path;
@@ -11,7 +11,7 @@ use eyre::{Context, eyre};
 use feynkit_amplitude::ColorRepresentation;
 use feynkit_generator::FeynmanDiagramRulesExt;
 use feynkit_graph::{
-    DiagramEndpoint, DiagramError, DiagramHalfEdge, DotDiagram, FeynmanDiagram, symbols,
+    DiagramEndpoint, DiagramError, DiagramHalfEdge, DotDiagram, DotKeys, FeynmanDiagram, symbols,
 };
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::EdgeIndex;
@@ -20,6 +20,8 @@ use linnet::parser::set::DotGraphSet;
 use symbolica::atom::Atom;
 
 use crate::graph::attribute_warnings::warn_about_unknown_attributes;
+use crate::graph::autogen::Autogen;
+use crate::graph::dot_keys::RuntimeDotKeys;
 use crate::graph::threshold_counterterms::ThresholdCountertermSpec;
 use crate::graph::{Graph, GroupId};
 use crate::model::Model;
@@ -36,10 +38,13 @@ impl Graph {
     /// model's particles and interactions, and fills in every numerator fragment
     /// and projector the input omits from the model's Feynman rules. GammaLoop then
     /// applies the attributes FeynKit does not interpret: `group_id`,
-    /// `is_group_master` and `params` on the graph, `dod` on vertices, and `name`,
-    /// `mass`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on edges. An edge's
-    /// `mass` replaces the particle mass of its propagator denominator only; a
-    /// numerator the model fills in keeps the model's mass.
+    /// `is_group_master`, `params` and `threshold_counterterms` on the graph, `dod` on
+    /// vertices, and `name`, `mass`, `dod`, `momtrop_edge_power` and
+    /// `vakint_edge_power` on edges. An edge's `mass` replaces the particle mass of its
+    /// propagator denominator only; a numerator the model fills in keeps the model's
+    /// mass. The marker `dod_autogen` of a full export keeps the `dod` beside it flagged
+    /// as generated, and that `dod` must equal the generated value. It warns about every
+    /// attribute that neither reads.
     ///
     /// The product of all numerator fragments, the projector and the factors must
     /// contract every tensor index but the colour indices of external legs, which the
@@ -101,6 +106,7 @@ impl Graph {
             .zip(set.global_data)
             .map(|(graph, global_data)| {
                 let mut parsed = DotGraph { graph, global_data };
+                RuntimeDotKeys::refuse_retired(&parsed)?;
                 normalize_compact_slots(&mut parsed, model)?;
                 DotDiagram::from_dot_graph(Arc::clone(model), parsed).map_err(&diagnose)
             })
@@ -119,7 +125,7 @@ impl Graph {
                 .chain(graph.iter_edges().map(|(_, _, edge)| &edge.data.statements));
             let mut expressions = Vec::new();
             for statements in statements {
-                for key in ["num", "projector", "overall_factor"] {
+                for key in [DotKeys::NUM, DotKeys::PROJECTOR, DotKeys::OVERALL_FACTOR] {
                     if let Some(atom) = statements.get(key).and_then(|value| {
                         string_utils::parse_expression_in_scope(value, model, &[]).ok()
                     }) {
@@ -196,7 +202,14 @@ impl Graph {
                 diagram.name().unwrap_or("<unnamed>")
             )
         })?;
-        Self::from_feynkit_parse_graph(&diagram, parsed)
+        let graph = Self::from_feynkit_parse_graph(&diagram, parsed)?;
+        graph.check_display_keys(&dot.attributes).with_context(|| {
+            format!(
+                "Invalid display attribute in graph '{}'",
+                diagram.name().unwrap_or("<unnamed>")
+            )
+        })?;
+        Ok(graph)
     }
 
     /// The colour indices of the external legs of `diagram`, in either orientation.
@@ -229,16 +242,21 @@ impl ParseGraph {
     fn apply_dot_attributes(&mut self, dot: &DotDiagram) -> Result<()> {
         let attributes = &dot.attributes;
         let global = &mut self.global_data;
-        if let Some(group_id) = attributes.graph.get("group_id") {
-            global.group_id = Some(GroupId(group_id.strip_parse().context("group_id")?));
+        if let Some(group_id) = attributes.graph.get(RuntimeDotKeys::GROUP_ID) {
+            global.group_id = Some(GroupId(
+                group_id.strip_parse().context(RuntimeDotKeys::GROUP_ID)?,
+            ));
         }
-        if let Some(master) = attributes.graph.get("is_group_master") {
-            global.is_group_master = master.strip_parse().context("is_group_master")?;
+        if let Some(master) = attributes.graph.get(RuntimeDotKeys::IS_GROUP_MASTER) {
+            global.is_group_master = master
+                .strip_parse()
+                .context(RuntimeDotKeys::IS_GROUP_MASTER)?;
         }
         let model = dot.diagram.model();
-        let local_names = declared_param_locals(attributes.graph.get("params"));
+        let params = attributes.graph.get(RuntimeDotKeys::PARAMS);
+        let local_names = declared_param_locals(params);
         let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
-        if let Some(params) = attributes.graph.get("params") {
+        if let Some(params) = params {
             global.parameters = params
                 .split(';')
                 .map(str::trim)
@@ -249,7 +267,7 @@ impl ParseGraph {
                 })
                 .collect::<Result<_>>()?;
         }
-        if let Some(thresholds) = attributes.graph.get("threshold_counterterms") {
+        if let Some(thresholds) = attributes.graph.get(RuntimeDotKeys::THRESHOLD_COUNTERTERMS) {
             // Linnet decodes the quoted-string layer. Unknown Graphviz escapes remain
             // literal, preserving meaningful TOML backslashes for its own parser.
             let mut thresholds = ThresholdCountertermSpec::parse_toml(thresholds)
@@ -264,31 +282,45 @@ impl ParseGraph {
             )?;
             global.threshold_counterterms = Some(thresholds);
         }
+        // A full export marks the values it generated; the value beside a marker is
+        // read as written but keeps its generated flag.
+        let marked =
+            |attributes: &BTreeMap<String, String>, marker: &'static str| -> Result<bool> {
+                attributes
+                    .get(marker)
+                    .map_or(Ok(false), |value| value.strip_parse().context(marker))
+            };
+        let dod = |attributes: &BTreeMap<String, String>| -> Result<Option<Autogen<i32>>> {
+            let Some(dod) = attributes.get(RuntimeDotKeys::DOD) else {
+                return Ok(None);
+            };
+            Ok(Some(Autogen {
+                value: dod.strip_parse().context(RuntimeDotKeys::DOD)?,
+                autogenerated: marked(attributes, RuntimeDotKeys::DOD_AUTOGEN)?,
+            }))
+        };
         for (vertex, attributes) in attributes.vertices.iter().enumerate() {
-            if let Some(dod) = attributes.get("dod") {
-                self.graph[NodeIndex(vertex)].dod = Some(dod.strip_parse().context("vertex dod")?);
-            }
+            let data = &mut self.graph[NodeIndex(vertex)];
+            data.dod = dod(attributes).context("vertex")?;
         }
         for (edge, attributes) in attributes.edges.iter().enumerate() {
             let data = &mut self.graph[EdgeIndex(edge)];
-            if let Some(name) = attributes.get("name") {
-                data.name = Some(name.clone());
+            if let Some(name) = attributes.get(DotKeys::NAME) {
+                data.name.clone_from(name);
             }
-            if let Some(mass) = attributes.get("mass") {
+            if let Some(mass) = attributes.get(DotKeys::MASS) {
                 let mass = string_utils::parse_expression_in_scope(mass, model, &local_scalars)
-                    .context("mass")?;
+                    .context(DotKeys::MASS)?;
                 data.particle = data.particle.clone().override_mass(mass);
             }
-            if let Some(dod) = attributes.get("dod") {
-                data.dod = Some(dod.strip_parse().context("edge dod")?);
-            }
-            if let Some(power) = attributes.get("momtrop_edge_power") {
+            data.dod = dod(attributes).context("edge")?;
+            if let Some(power) = attributes.get(RuntimeDotKeys::MOMTROP_EDGE_POWER) {
                 data.momtrop_edge_power = Some(
                     string_utils::parse_expression_in_scope(power, model, &local_scalars)
-                        .context("momtrop_edge_power")?,
+                        .context(RuntimeDotKeys::MOMTROP_EDGE_POWER)?,
                 );
             }
-            if let Some(power) = attributes.get("vakint_edge_power") {
+            if let Some(power) = attributes.get(RuntimeDotKeys::VAKINT_EDGE_POWER) {
                 data.vakint_edge_power = Some(
                     power
                         .parse()
@@ -508,23 +540,93 @@ mod tests {
     }
 
     #[test]
-    fn native_vertex_fields_need_the_model_fingerprint() {
+    fn dod_marker_keeps_a_generated_value_and_refuses_an_edited_one() {
         test_initialise().unwrap();
         let model = load_generic_model("sm");
-        // A vertex `numerator` belongs to FeynKit's annotated export, not to compact DOT's `num`.
-        let Err(error) = Graph::from_dot(
-            &EE_MUMU.replace(
-                "ext [style=invis];",
-                r#"a [numerator="3"]; ext [style=invis];"#,
-            ),
-            &model,
-        ) else {
-            panic!("a vertex numerator without the model fingerprint must not import");
+        let import = |vertex: &str, photon: &str| {
+            Graph::from_dot(
+                &EE_MUMU
+                    .replace(
+                        "ext [style=invis];",
+                        &format!("a [{vertex}]; b [dod=0]; ext [style=invis];"),
+                    )
+                    .replace(
+                        r#"a -> b [id=2, particle="a"]"#,
+                        &format!(r#"a -> b [id=2, particle="a", name=photon, {photon}]"#),
+                    ),
+                &model,
+            )
         };
-        assert!(
-            format!("{error:?}").contains("model_fingerprint"),
-            "{error:?}"
+        let graph = import(
+            "dod=0, dod_autogen=true, name_autogen=true",
+            "name_autogen=true, dod=-2, dod_autogen=true",
+        )
+        .unwrap()
+        .remove(0);
+        let [a, b] = ["a", "b"].map(|name| {
+            let (_, _, vertex) = graph
+                .underlying
+                .iter_nodes()
+                .find(|(_, _, vertex)| vertex.name.value == name)
+                .unwrap();
+            vertex
+        });
+        assert!(a.dod.autogenerated && a.dod.value == 0);
+        assert!(!b.dod.autogenerated);
+        // The retired name marker leaves the name as written.
+        assert!(!a.name.autogenerated);
+        let photon = &graph.underlying[EdgeIndex(2)];
+        assert_eq!(photon.name.value, "photon");
+        assert!(!photon.name.autogenerated);
+        assert!(photon.dod.autogenerated && photon.dod.value == -2);
+
+        // An edited value under the marker would be dropped by a later short export.
+        for (vertex, photon) in [
+            ("dod=5, dod_autogen=true", ""),
+            ("", "dod=7, dod_autogen=true"),
+        ] {
+            let Err(error) = import(vertex, photon) else {
+                panic!("an edited dod marked as generated must not import");
+            };
+            assert!(format!("{error:?}").contains("`dod`"), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn annotated_vertex_numerators_are_honoured_in_compact_dot() {
+        test_initialise().unwrap();
+        let model = load_generic_model("sm");
+        let with = |attributes: &str| {
+            Graph::from_dot(
+                &EE_MUMU.replace(
+                    "ext [style=invis];",
+                    &format!("a [{attributes}]; ext [style=invis];"),
+                ),
+                &model,
+            )
+        };
+        let numerator = |graph: &Graph| {
+            let (_, _, vertex) = graph.underlying.iter_nodes().next().unwrap();
+            vertex.num.value.clone()
+        };
+        // Three times the model's vertex factor, in the index identities of its rule.
+        let rule = numerator(&with("").unwrap().remove(0));
+        let tripled = format!(
+            "3*{}",
+            NumeratorInterface::export(&rule).0.to_canonical_string()
         );
+        // A vertex `numerator` is FeynKit's annotated spelling of `num`.
+        let spelled = with(&format!(r#"numerator="{tripled}""#))
+            .unwrap()
+            .remove(0);
+        let compact = with(&format!(r#"num="{tripled}""#)).unwrap().remove(0);
+        assert!(numerator(&spelled).same_value(&numerator(&compact)));
+        assert!(!numerator(&spelled).same_value(&rule));
+        // A value contradicting `num` is refused with the key it gives.
+        let Err(error) = with(&format!(r#"num="{tripled}", numerator="2""#)) else {
+            panic!("contradicting vertex numerators must not import");
+        };
+        assert!(format!("{error:?}").contains("'numerator'"), "{error:?}");
     }
 
     #[test]

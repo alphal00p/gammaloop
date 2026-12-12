@@ -13,6 +13,7 @@ use symbolica::atom::{Atom, AtomCore};
 use crate::cff::CutCFFIndex;
 use crate::graph::Graph;
 use crate::graph::cuts::{CutSet, ResidueSelector};
+use crate::graph::dot_keys::RuntimeDotKeys;
 use crate::integrands::process::ProcessIntegrand;
 use crate::model::Model;
 use crate::processes::process::Process;
@@ -260,9 +261,14 @@ impl Process {
                     .iter()
                     .map(|group| group.lu_prefactor(&term.graph, &term.cuts))
                     .collect::<Result<Vec<_>>>()?;
+                // The term owns its physical cuts; reattach them in this transient view,
+                // as `save dot` does, so that its forest node graphs have a DOT export.
+                // No UV forest computation reads them.
+                let mut graph = term.graph.clone();
+                graph.finalized_cuts = term.cuts.raw.clone();
 
                 export_graph(
-                    &term.graph,
+                    &graph,
                     model,
                     cut_structure,
                     orientation,
@@ -479,11 +485,7 @@ fn node_expression_to_dot(
             graph_name,
             crate::numerator::AppliedFeynmanRule::new(term.numerator.clone())?.expr,
         )
-        .to_dot_graph_with_settings(&DotExportSettings {
-            split_xs_by_initial_states: true,
-            output_full_numerator: false,
-            ..DotExportSettings::default()
-        })?;
+        .to_dot_graph_with_settings(&DotExportSettings::default())?;
     dot_graph
         .global_data
         .statements
@@ -523,7 +525,7 @@ fn node_expression_to_dot(
     dot_graph
         .global_data
         .statements
-        .insert("full_num".into(), full_num);
+        .insert(RuntimeDotKeys::FULL_NUM.into(), full_num);
 
     let mut dot = Vec::new();
     dot_graph

@@ -813,7 +813,7 @@ mod tests {
         let rotation_type = setting(&reference, "runtime.stability.rotation_axis[].type");
         assert_eq!(
             rotation_type.possible_values,
-            ["euler_angles", "none", "x", "y", "z"]
+            ["axis_angle", "euler_angles", "none", "x", "y", "z"]
         );
         assert!(rotation_type.required);
         for (angle, description) in [
@@ -876,7 +876,7 @@ mod tests {
         let reference = export().unwrap();
         let state_folder = argument(&reference, "gammaLoop", "state_folder");
         let boot_card = argument(&reference, "gammaLoop", "boot_commands_path");
-        let with_uv = argument(&reference, "gammaLoop save dot", "with_uv");
+        let full_numerator = argument(&reference, "gammaLoop save dot", "output_full_numerator");
         let tokens = argument(&reference, "gammaLoop generate amp", "tokens");
 
         assert_eq!(state_folder.action, CliArgumentAction::Set);
@@ -895,13 +895,16 @@ mod tests {
         assert_eq!((boot_card.arity.min, boot_card.arity.max), (1, Some(1)));
         assert_parses(&["gammaLoop", "run-card.toml"]);
 
-        assert_eq!(with_uv.action, CliArgumentAction::Set);
-        assert_eq!((with_uv.arity.min, with_uv.arity.max), (0, Some(1)));
-        assert!(with_uv.takes_values);
-        assert!(!with_uv.value_required);
-        assert_eq!(with_uv.default_missing_values, ["true"]);
-        assert_parses(&["gammaLoop", "save", "dot", "--with-uv"]);
-        assert_parses(&["gammaLoop", "save", "dot", "--with-uv=false"]);
+        assert_eq!(full_numerator.action, CliArgumentAction::Set);
+        assert_eq!(
+            (full_numerator.arity.min, full_numerator.arity.max),
+            (0, Some(1))
+        );
+        assert!(full_numerator.takes_values);
+        assert!(!full_numerator.value_required);
+        assert_eq!(full_numerator.default_missing_values, ["true"]);
+        assert_parses(&["gammaLoop", "save", "dot", "--output-full-numerator"]);
+        assert_parses(&["gammaLoop", "save", "dot", "--output-full-numerator=false"]);
 
         assert_eq!(tokens.action, CliArgumentAction::Append);
         assert_eq!((tokens.arity.min, tokens.arity.max), (1, None));

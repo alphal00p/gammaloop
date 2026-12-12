@@ -37,9 +37,10 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use feynkit_graph::{
     DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
-    DiagramId, DiagramSpectatorCut, DiagramThresholdCandidate, DiagramVertex, DotDiagram, EdgeId,
-    ExternalLeg, ExternalState, FeynmanDiagram, FeynmanDiagramBuilder, NumeratorInterface,
-    NumeratorSourceLabels, VertexId, VertexSlot,
+    DiagramId, DiagramSpectatorCut, DiagramThresholdCandidate, DiagramVertex, DotDiagram,
+    DotNumerator, EdgeId, ExplicitFactors, ExternalLeg, ExternalState, FeynmanDiagram,
+    FeynmanDiagramBuilder, NumeratorInterface, NumeratorSource, NumeratorSourceLabels, VertexId,
+    VertexSlot,
 };
 #[cfg(test)]
 use feynkit_model::VertexRule;
@@ -1850,6 +1851,24 @@ pub trait FeynmanDiagramRulesExt {
     /// one. Callers with an explicit projector retain that supplied expression.
     fn external_state_projector(&self)
     -> Result<SymbolicTensor<PartialStructure>, GenerationError>;
+
+    /// The numerator fragments and the projector that [`Self::apply_feynman_rules`] would
+    /// not rebuild: those that differ from the model's rules, and the fragments of
+    /// vertices without an interaction, which no rule fills. These are the factors a
+    /// short export, [`FeynmanDiagram::to_compact_dot_graph`], must write.
+    ///
+    /// A [`DotDiagram`] returns the factors its input wrote.
+    ///
+    /// ```no_run
+    /// # use feynkit_generator::{FeynmanDiagramRulesExt, GenerationError};
+    /// # use feynkit_graph::{DotDiagram, FeynmanDiagram};
+    /// # fn example(diagram: &FeynmanDiagram) -> Result<(), GenerationError> {
+    /// let short = diagram.to_compact_dot_graph(&diagram.explicit_factors()?)?;
+    /// let restored = DotDiagram::from_dot(diagram.model_arc(), &short.debug_dot())?;
+    /// assert_eq!(restored.apply_feynman_rules()?.to_dot()?, diagram.to_dot()?);
+    /// # Ok(()) }
+    /// ```
+    fn explicit_factors(&self) -> Result<ExplicitFactors, GenerationError>;
 }
 
 impl FeynmanDiagramRulesExt for FeynmanDiagram {
@@ -1866,30 +1885,70 @@ impl FeynmanDiagramRulesExt for FeynmanDiagram {
         self.validate()?;
         Generator::new(self.model_arc()).finalized_external_state_projector(self)
     }
+
+    fn explicit_factors(&self) -> Result<ExplicitFactors, GenerationError> {
+        self.validate()?;
+        let generator = Generator::new(self.model_arc());
+        let ruled = generator.construct_numerators(self.clone(), |_| true)?;
+        let vertices = (self.vertices().zip(ruled.vertices()))
+            .filter(|((_, vertex), (_, rule))| {
+                vertex.interaction.is_none() || !vertex.numerator.same_value(&rule.numerator)
+            })
+            .map(|((vertex, _), _)| vertex)
+            .collect();
+        let edges = (self.edges().zip(ruled.edges()))
+            .filter(|((_, _, edge), (_, _, rule))| !edge.numerator.same_value(&rule.numerator))
+            .map(|((edge, ..), _)| edge)
+            .collect();
+        let projector = !self
+            .projector()
+            .same_value(&generator.finalized_external_state_projector(self)?);
+        Ok(ExplicitFactors {
+            vertices,
+            edges,
+            projector,
+        })
+    }
 }
 
 impl FeynmanDiagramRulesExt for DotDiagram {
     fn apply_feynman_rules(&self) -> Result<FeynmanDiagram, GenerationError> {
         self.diagram.validate()?;
         let generator = Generator::new(self.diagram.model_arc());
-        let diagram =
+        let mut diagram =
             generator.construct_numerators(self.diagram.clone(), |owner| match owner {
                 NumeratorOwner::Vertex(vertex) => {
                     !self.explicit.vertices.contains(&VertexId(vertex))
                 }
                 NumeratorOwner::Edge(edge) => !self.explicit.edges.contains(&EdgeId(edge)),
             })?;
-        if self.explicit.projector {
-            return Ok(diagram);
+        if !self.explicit.projector {
+            let projector = generator.finalized_external_state_projector(&diagram)?;
+            diagram = diagram.with_projector(projector);
         }
-        let projector = generator.finalized_external_state_projector(&diagram)?;
-        Ok(diagram.with_projector(projector))
+        // An aggregate numerator refers to the fragments just completed. Replacing
+        // fragments derives the aggregate again, so an explicit one is installed anew.
+        let numerator = match (&self.numerator, self.diagram.numerator_source()) {
+            (Some(numerator), _) => Some(numerator.clone()),
+            (None, NumeratorSource::Explicit) => {
+                Some(DotNumerator::Explicit(self.diagram.numerator()?.clone()))
+            }
+            (None, NumeratorSource::Derived) => None,
+        };
+        match numerator {
+            Some(numerator) => Ok(numerator.apply(diagram)?),
+            None => Ok(diagram),
+        }
     }
 
     fn external_state_projector(
         &self,
     ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
         self.diagram.external_state_projector()
+    }
+
+    fn explicit_factors(&self) -> Result<ExplicitFactors, GenerationError> {
+        Ok(self.explicit.clone())
     }
 }
 

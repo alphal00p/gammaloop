@@ -68,7 +68,6 @@ use eyre::{Context, eyre};
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
 use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubGraphLike, SubSetOps};
-use linnet::parser::DotGraph;
 use spenso::shadowing::symbolica_utils::LogPrint;
 use symbolica::atom::Var;
 use symbolica::prelude::*;
@@ -785,7 +784,7 @@ impl Amplitude {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         for graph in &self.graphs {
             graph.write_dot_fmt(writer, settings)?;
             writeln!(writer)?;
@@ -1009,7 +1008,7 @@ impl AmplitudeGraph {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         if let Some(graph) = self.graph_with_materialized_threshold_counterterms(settings) {
             graph.dot_serialize_fmt(writer, settings)
         } else {
@@ -2740,7 +2739,7 @@ impl Amplitude {
                         "Found {} externals, expected {} for the graph {}",
                         new_external_particels.len(),
                         self.external_particles.len(),
-                        DotGraph::from(&graph).debug_dot()
+                        graph.debug_dot()
                     )
                 });
             }
@@ -3349,8 +3348,8 @@ pub mod test {
                 edge [particle=scalar_1 num="1𝑖"]
                 node [num=1]
                 e [style=invis]
-                e -> A:0 [id=4]
-                C:1 -> e [id=3]
+                e -> A:0 [id=4 num=1]
+                C:1 -> e [id=3 num=1]
                 A -> B [id=0]
                 B -> C [id=1]
                 A -> C [id=2 lmb_id=0]

@@ -30,7 +30,8 @@ rendering run has these steps:
 + The drawing templates are extracted to `drawings/templates/`. GammaLoop owns
    its app templates there (`figure.typ`, `grid.typ`, `layout.typ`, `layout-core.typ`), while the
    shared Linnest/Kurvst package files keep their canonical workspace layout
-   under `drawings/templates/crates/{linnest,kurvst}/typst/`.
+   under `drawings/templates/crates/{linnest,kurvst}/typst/`, including the `linnest.wasm`,
+   `ec-layout.wasm` and `kurvst.wasm` plugins that the extracted `justfile` passes to the renderer.
 + Clinnet stages the input DOT and a generated Typst entrypoint for each graph, then the `linnet`
    CLI compiles it with an external Typst 0.15 executable. Its thin DOT adapter parses that input
    and delegates graph styling, layout, and drawing to Linnest's generic renderer.
@@ -240,20 +241,15 @@ GraphViz-only presentation fields such as `label`, `shape`, `style`, `pos`,
   reversed, and `none` means undirected. If omitted, GammaLoop derives the
   orientation from the particle.
 
-/ `source`: Half-edge payload for the source half-edge. GammaLoop expects JSON5 when the
-  payload carries structured data, for example `source="{ufo_order:2}"`.
-
-/ `sink`: Half-edge payload for the sink half-edge, with the same JSON5 convention as
-  `source`.
+/ `source`, `sink`: Linnet half-edge payloads, which GammaLoop does not read. The
+  `ufo_order` slot statements of earlier exports are refused: FeynKit assigns slots from
+  the interaction.
 
 / `lmb_id`: Loop-momentum-basis id for a chosen loop edge.
 
-/ `is_cut`: Shared sewing key on both dangling halves of a forward-amplitude
-  initial-state connection. Both halves also set `initial_state_connection=true`.
-
-/ `initial_state_connection`: Identifies mechanical forward-amplitude sewing metadata.
-  Canonical cross-section cuts belong to the FeynKit `FeynmanDiagram` artifact
-  and are not inferred from runtime DOT.
+/ `is_cut`: The initial-state connection of a sewn internal edge, or the shared key of
+  the two dangling halves of a split one. Drawings open sewn edges into forward
+  scattering.
 
 / `num`: Explicit edge numerator. The parser localizes `edgeid(...)`, `sourceid(...)`,
   and `sinkid(...)` placeholders to the concrete edge and hedge indices.
@@ -271,9 +267,9 @@ GraphViz-only presentation fields such as `label`, `shape`, `style`, `pos`,
 / `vakint_edge_power`: Optional integer controlling the momentum power used by vakint evaluation.
   This does not change the graph topology.
 
-Physics DOT exporters may also write fields such as `lmb_rep`, `dod_autogen`,
-`num_autogen`, and `name_autogen`. These are inspection/export metadata, not
-normal user input.
+Physics DOT exporters may also write `lmb_rep`, a display field that import never
+reads, and the `dod_autogen` marker, which import reads to keep the `dod` beside it
+flagged as generated; that `dod` must equal the generated value. None of these is normal user input.
 
 == Drawing DOT Syntax
 
@@ -421,6 +417,15 @@ CLI paint overrides accept named colors and hex colors, for example
 Amplitude preparation orders incoming and outgoing edges by edge ID and places their columns.
 Cross-section preparation pairs sides through `is_cut`, places incoming legs in the left column
 and outgoing legs in the right column, and hard-pins each pair to the same Y coordinate.
+A cross section may also arrive as the unsplit forward-scattering graph: each initial-state
+connection is one edge between two vertices, tagged by `is_cut` (compact DOT, FeynKit's native
+drawing) or by the `connection` of a non-null `external` statement (annotated FeynKit DOT).
+Before mode detection, `layout` calls `open-initial-states` from `layout-core.typ`, which opens
+each such edge into a left leg at its sink and a right leg at its source, both carrying the tag.
+Final-state cut edges stay paired. FeynKit's generated document calls the same function. The
+option `split-initial-state=false` (`config.options` or the `layout` argument) keeps the edges
+sewn, and auto mode still lays such a graph out as a cross section; dangling-pair inputs need no
+opening and render unchanged.
 Explicit user XY placements retain precedence over automatic placement; supplying one axis
 does not disable automatic placement of the other.
 Whenever preparation runs, every dangling edge receives `graph.pos(z: graph.pin(0))`, even if
