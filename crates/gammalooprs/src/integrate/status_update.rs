@@ -921,7 +921,7 @@ impl StatisticsSection {
             return Vec::new();
         };
         let total_evals = counter.num_evals;
-        let stability_histograms = counter.numerical_stability_snapshot();
+        let stability_histograms = counter.numerical_stability();
 
         NumericalStabilityLevel::all()
             .into_iter()

@@ -38,10 +38,10 @@ pub use generation_progress::{
 };
 mod selection;
 pub use selection::{
-    CycleSignature, GraphGroupSelectionMode, GraphGroupSelectionPlan, GraphGroupSelectionReport,
-    GraphGroupSelectionSpec, GraphSelectionSignatureInventory, ParticleSignature,
-    RaisedCutSignatureInventory, RaisedPropagatorScope, RaisedPropagatorSignature,
-    SelectionPolarity, VertexSignature,
+    CycleSignature, GraphGroupNameError, GraphGroupSelectionMode, GraphGroupSelectionPlan,
+    GraphGroupSelectionReport, GraphGroupSelectionSpec, GraphSelectionSignatureInventory,
+    ParticleSignature, RaisedCutSignatureInventory, RaisedPropagatorScope,
+    RaisedPropagatorSignature, SelectionPolarity, VertexSignature,
 };
 pub(crate) use selection::{GraphCutSelectionSubject, GraphSelectionSubject};
 

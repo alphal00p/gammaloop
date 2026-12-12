@@ -1,0 +1,31 @@
+[package]
+name = "feynkit-observables"
+version = "0.1.0"
+edition.workspace = true
+description = "Precision-generic event quantities, selectors, and correlated histograms"
+repository = "https://github.com/alphal00p/gammaloop"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+blake3 = "1.8.3"
+bincode = { workspace = true, features = ["serde"] }
+bincode-trait-derive = { workspace = true }
+feynkit-kinematics = { version = "0.1.0", path = "../feynkit-kinematics", default-features = false }
+numerica = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+smallvec = { version = "1", features = ["serde"] }
+spenso = { workspace = true, default-features = false, features = ["symbolica"] }
+symbolica-utils = { workspace = true }
+thiserror = { workspace = true }
+pyo3 = { workspace = true, optional = true }
+
+[features]
+default = ["native"]
+python = ["dep:pyo3"]
+native = ["feynkit-kinematics/native", "spenso/default", "symbolica-utils/native"]
+wasm = ["feynkit-kinematics/wasm", "spenso/wasm", "symbolica-utils/wasm"]
+
+[dev-dependencies]
+toml = { workspace = true }

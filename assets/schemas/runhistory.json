@@ -871,6 +871,69 @@
         "min_count"
       ]
     },
+    "CovarianceMode": {
+      "description": "Which additional sample moments to record. Full mode includes both flow bins;\nbanded distance and dyadic alignment refer to ascending in-range bin indices.\nSee [`crate::HistogramAccumulatorState::configure_statistics`] for an example.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "full"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "max_bin_distance": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "banded"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "max_bin_distance"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "dyadic"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
     "Dep": {
       "type": "string",
       "enum": [
@@ -878,6 +941,7 @@
       ]
     },
     "DiscreteBinDomainSettings": {
+      "description": "Explicit or producer-inferred categorical bin domain. See [`EventProcessingSettings`].",
       "oneOf": [
         {
           "type": "object",
@@ -964,6 +1028,7 @@
       ]
     },
     "DiscreteBinLabelsSettings": {
+      "description": "Explicit or producer-inferred display labels. See [`EventProcessingSettings`].",
       "oneOf": [
         {
           "type": "object",
@@ -1047,6 +1112,7 @@
       ]
     },
     "DiscreteBinOrdering": {
+      "description": "Display ordering, independent of canonical bin identifiers. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "ascending_bin_id",
@@ -1506,6 +1572,7 @@
       ]
     },
     "EntrySelection": {
+      "description": "Choose all, the leading, or one indexed quantity entry. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "all",
@@ -1776,6 +1843,7 @@
       "additionalProperties": false
     },
     "FilterQuantity": {
+      "description": "Scalar momentum projection for particle and jet quantities. See [`QuantityComputationSettings::scalar`].",
       "type": "string",
       "enum": [
         "E",
@@ -2796,11 +2864,23 @@
       "additionalProperties": false
     },
     "JetAlgorithm": {
-      "type": "string",
-      "enum": [
-        "kt",
-        "cambridge_aachen",
-        "anti_kt"
+      "description": "Generalized-kt exponent choices supported by FastJet's standard algorithms.",
+      "oneOf": [
+        {
+          "description": "`p = 1`: soft particles cluster first.",
+          "type": "string",
+          "const": "kt"
+        },
+        {
+          "description": "`p = 0`: clustering is ordered only by angular separation.",
+          "type": "string",
+          "const": "cambridge_aachen"
+        },
+        {
+          "description": "`p = -1`: hard particles act as stable clustering seeds.",
+          "type": "string",
+          "const": "anti_kt"
+        }
       ]
     },
     "KinematicsSettings": {
@@ -2914,6 +2994,10 @@
           "description": "`vacuum`, `thermodynamic_equilibrium` at `runtime.general.inverse_temperature`, or its\n`zero_temperature_equilibrium` limit; equilibrium modes use the model's chemical potentials.",
           "$ref": "#/$defs/MediumMode"
         },
+        "phase_quenched_difference": {
+          "description": "Generate the phase-quenched minus unquenched difference; requires a non-vacuum mode.\nEvery fermion must lie on a closed quark loop, and no boson, including the external\nlegs, may carry an adjustable chemical potential. This interpretation holds when\n`det D_f(-mu_f) = det D_f(mu_f)^*` for each quark flavor, as with vector gauge and\nscalar couplings; axial and pseudoscalar quark couplings (Z, G0) are accepted but\nneed separate justification. For QCD vacuum graphs this is the contribution to\n`p_PQ - p_QCD`, with the usual Minkowski pressure conversion.",
+          "type": "boolean"
+        },
         "vacuum_subtraction": {
           "description": "Subtract each medium weight's vacuum limit, keeping only the medium-dependent part;\nrequires a non-vacuum mode.",
           "type": "boolean"
@@ -2952,6 +3036,7 @@
       ]
     },
     "ObservableFileFormat": {
+      "description": "Histogram export format; see [`crate::ObservableSnapshotBundle::to_json_file`].",
       "type": "string",
       "enum": [
         "none",
@@ -2960,6 +3045,7 @@
       ]
     },
     "ObservablePhase": {
+      "description": "Real or imaginary component of the weighted contribution. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "real",
@@ -2969,6 +3055,9 @@
     "ObservableSettings": {
       "type": "object",
       "properties": {
+        "covariance": {
+          "$ref": "#/$defs/CovarianceMode"
+        },
         "domain": {
           "anyOf": [
             {
@@ -2986,6 +3075,13 @@
         },
         "entry_selection": {
           "$ref": "#/$defs/EntrySelection"
+        },
+        "include_upper_edge": {
+          "description": "Continuous histograms only: assign a transformed coordinate equal to x_max to the last bin instead of the overflow.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "kind": {
           "anyOf": [
@@ -3021,11 +3117,13 @@
           ]
         },
         "misbinning_max_normalized_distance": {
+          "description": "Strict cluster link distance in transformed bin widths. Omitted or zero disables mitigation.",
           "type": [
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "minimum": 0.0
         },
         "n_bins": {
           "type": [
@@ -3093,6 +3191,7 @@
       ]
     },
     "ObservableValueTransform": {
+      "description": "Coordinate transformation applied before bin assignment. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "identity",
@@ -3202,12 +3301,14 @@
       "additionalProperties": false
     },
     "PairQuantity": {
+      "description": "Pairwise momentum projection; DeltaR uses pseudorapidity and wrapped azimuth.\nSee [`EventProcessingSettings`] for quantity configuration.",
       "type": "string",
       "enum": [
         "DeltaR"
       ]
     },
     "PairingMode": {
+      "description": "Pair selection before computing a pairwise quantity. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "all_pairs"
@@ -3834,6 +3935,7 @@
       "additionalProperties": false
     },
     "QuantityComputation": {
+      "description": "Produce one scalar per object, a count, or pairwise coordinates. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "scalar",
@@ -3842,6 +3944,7 @@
       ]
     },
     "QuantityOrder": {
+      "description": "Ascending or descending entry order. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "Ascending",
@@ -3849,6 +3952,7 @@
       ]
     },
     "QuantityOrdering": {
+      "description": "Key used to order quantity entries before entry selection. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "PT",
@@ -3858,10 +3962,20 @@
       ]
     },
     "QuantitySettings": {
+      "description": "Named quantity source and computation. See [`EventProcessingSettings`].",
       "oneOf": [
         {
+          "description": "PDG-filtered outgoing-particle quantity. See [`EventProcessingSettings`].",
           "type": "object",
           "properties": {
+            "beam_pdg": {
+              "description": "Beam for quantity = \"CosTheta\": the first incoming particle with this PDG, independent of the incoming order. Without a matching particle the quantity has no entries. Omit to use the second incoming particle.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int"
+            },
             "computation": {
               "description": "Quantity computation mode: scalar projection per object, exact object count, or pairwise quantity.",
               "$ref": "#/$defs/QuantityComputation"
@@ -3948,13 +4062,22 @@
           ]
         },
         {
+          "description": "Quantity of clustered outgoing jets. See [`EventProcessingSettings`].",
           "type": "object",
           "properties": {
             "algorithm": {
               "$ref": "#/$defs/JetAlgorithm"
             },
+            "beam_pdg": {
+              "description": "Beam for quantity = \"CosTheta\": the first incoming particle with this PDG, independent of the incoming order. Without a matching particle the quantity has no entries. Omit to use the second incoming particle.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int"
+            },
             "clustered_pdgs": {
-              "description": "Optional list of PDG IDs allowed to be clustered. Use null to derive the default from the model, or a compact list like [-1,1,21,82] in CLI key-value assignments.",
+              "description": "Optional list of PDG IDs allowed to be clustered. Use null for caller-supplied defaults, or a compact list like [-1,1,21,82] in CLI key-value assignments.",
               "type": [
                 "array",
                 "null"
@@ -4053,18 +4176,6 @@
             }
           },
           "additionalProperties": false,
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "a_f_b"
-            }
-          },
           "required": [
             "type"
           ]
@@ -5170,6 +5281,7 @@
       ]
     },
     "SelectorReduction": {
+      "description": "Whether any or every selected entry must pass a continuous cut. See [`EventProcessingSettings`].",
       "type": "string",
       "enum": [
         "any_in_range",

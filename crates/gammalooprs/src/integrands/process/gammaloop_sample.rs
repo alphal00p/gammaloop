@@ -1,6 +1,8 @@
 use crate::graph::GroupId;
 use crate::integrands::evaluation::EvaluationMetaData;
-use crate::integrands::process::{GraphTerm, SamplingMomentumSampleContext};
+use crate::integrands::process::{
+    GraphTerm, ResolvedDiscreteSelection, SamplingMomentumSampleContext,
+};
 use crate::momentum::sample::MomentumSample;
 use crate::momentum::{Rotation, ThreeMomentum};
 use crate::processes::CutGroupId;
@@ -49,7 +51,8 @@ fn unwrap_sample_impl<T: FloatLike>(
                 .iter()
                 .map(|x| F(T::from_f64_exact_binary(x.0)))
                 .collect();
-            (discrete.clone(), xs)
+            discrete_dimensions.extend_from_slice(discrete);
+            (discrete_dimensions, xs)
         }
         Sample::Discrete(_, index, sample) => {
             discrete_dimensions.push(*index);
@@ -500,7 +503,11 @@ pub(crate) fn parameterize<T: FloatLike, I: ProcessIntegrandImpl>(
     // Validate the warmed catalogue before decoding the existing discrete axes.
     // Complete triangular maps prepare cut/LU data internally. Production calls
     // this once at fixed precision and retains every completed row.
-    let (group_id, orientation_id, channel_id) = resolve_discrete_selection_for_sampling(
+    let ResolvedDiscreteSelection {
+        group_id,
+        orientation_id,
+        channel_id,
+    } = resolve_discrete_selection_for_sampling(
         &settings.sampling,
         &discrete_indices,
         integrand.get_group_structure().len(),
@@ -716,6 +723,7 @@ mod tests {
     use crate::momentum::sample::{LoopMomenta, MomentumSample};
     use crate::utils::F;
     use crate::{DependentMomentaConstructor, settings::runtime::kinematic::Externals};
+    use symbolica::numerical_integration::Sample;
 
     use super::{DiscreteGraphSample, GammaLoopSample, SamplingChannelId, unwrap_sample};
     use crate::settings::runtime::{
@@ -938,6 +946,10 @@ mod tests {
         );
         let (discrete, continuous) = unwrap_sample::<f64>(&sample);
         assert_eq!(discrete, vec![4, 2, 7]);
+        assert_eq!(continuous, vec![F(0.25), F(0.75)]);
+        let nested = Sample::Discrete(F(1.0), 3, Some(Box::new(sample)));
+        let (discrete, continuous) = unwrap_sample::<f64>(&nested);
+        assert_eq!(discrete, vec![3, 4, 2, 7]);
         assert_eq!(continuous, vec![F(0.25), F(0.75)]);
     }
 

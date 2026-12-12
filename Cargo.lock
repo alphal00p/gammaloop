@@ -128,6 +128,7 @@ dependencies = [
  "feynkit-graph",
  "feynkit-kinematics",
  "feynkit-model",
+ "feynkit-observables",
  "feynkit-tensor",
  "feynkit-ufo",
  "gammaloop-api",
@@ -1699,6 +1700,7 @@ dependencies = [
  "feynkit-graph",
  "feynkit-kinematics",
  "feynkit-model",
+ "feynkit-observables",
  "feynkit-tensor",
  "feynkit-ufo",
 ]
@@ -1787,8 +1789,11 @@ dependencies = [
 name = "feynkit-kinematics"
 version = "0.1.0"
 dependencies = [
+ "bincode 2.0.1",
+ "bincode-trait-derive",
  "linnet",
  "numerica",
+ "schemars",
  "serde",
  "serde_json",
  "spenso",
@@ -1815,6 +1820,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "feynkit-observables"
+version = "0.1.0"
+dependencies = [
+ "bincode 2.0.1",
+ "bincode-trait-derive",
+ "blake3",
+ "feynkit-kinematics",
+ "numerica",
+ "pyo3",
+ "schemars",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "spenso",
+ "symbolica-utils",
+ "thiserror 2.0.18",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "feynkit-py"
 version = "0.1.0"
 dependencies = [
@@ -1824,6 +1849,7 @@ dependencies = [
  "feynkit-graph",
  "feynkit-kinematics",
  "feynkit-model",
+ "feynkit-observables",
  "feynkit-tensor",
  "feynkit-ufo",
  "idenso",
@@ -2058,6 +2084,7 @@ version = "0.1.0"
 dependencies = [
  "ahash 0.8.12",
  "bincode 2.0.1",
+ "blake3",
  "chrono",
  "clap",
  "clap_complete",
@@ -2129,6 +2156,7 @@ dependencies = [
  "feynkit-graph",
  "feynkit-kinematics",
  "feynkit-model",
+ "feynkit-observables",
  "gammaloop-api",
  "gammaloop-workspace-hack",
  "gammalooprs",
@@ -2254,6 +2282,7 @@ dependencies = [
  "feynkit-graph",
  "feynkit-kinematics",
  "feynkit-model",
+ "feynkit-observables",
  "gammaloop-tracing-filter",
  "gammaloop-workspace-hack",
  "idenso",

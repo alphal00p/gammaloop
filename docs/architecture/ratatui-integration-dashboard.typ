@@ -101,10 +101,17 @@ but it is not an API or freshness authority.
 == Raised-energy integration updates
 
 The numerical-stability panel includes the median and processed percentage for each precision.
+These summaries read pending-inclusive counts and medians directly from the receiving histograms;
+rendering them does not allocate histogram snapshots. Diagnostic merges operate on checked
+centered-moment bundles, propagate failures, and preserve renderer-neutral status values.
+Version-5 checkpoints validate the fixed precision-histogram layouts on decoding.
 The startup message lists the configured precision and representation at every stability level.
 Per-sample records retain each attempt separately, including consecutive Double/LTD and
 Double/CFF attempts; dashboard histograms continue to aggregate by precision.
 An interrupted run may write diagnostic stability and observable previews, but resume state still
 represents the last completed iteration. Integration workspace manifests carry an explicit version;
-resume and summary reject an unsupported version before decoding state. Read-only sessions use
+resume and summary reject an unsupported version before decoding state. The committed
+integration-state iteration selects its corresponding per-slot observable files; later
+uncommitted files and mutable latest previews cannot replace that iteration on resume.
+Read-only sessions use
 sanitized state names for their current-directory output paths.

@@ -39,6 +39,16 @@ fn feynkit_ufo_entry() {}
 fn feynkit_kinematics_entry() {}
 
 #[alphal00p_docs::ty(
+    id = "ObservableBundleDefinition",
+    title = "Observable bundle definition",
+    summary = "Compiles observable definitions into sparse workers and independent receiving accumulators.",
+    format = "rust-markdown",
+    source = "crates/feynkit-observables/src/definition.rs",
+    source_id = "feynkit_observables::ObservableBundleDefinition"
+)]
+fn feynkit_observables_entry() {}
+
+#[alphal00p_docs::ty(
     id = "FeynmanDiagram",
     title = "FeynmanDiagram",
     summary = "Carries model-aware diagrams, momentum routing, and symbolic numerators.",
@@ -205,7 +215,7 @@ fn gammalooprs_precise_batch_sample_evaluation_result() {}
     title = "Mergeable histogram snapshot",
     summary = "Stores raw per-bin statistics, underflow, overflow, and metadata in a serializable snapshot.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/statistics.rs",
     source_id = "gammalooprs::observables::HistogramSnapshot"
 )]
 fn gammalooprs_histogram_snapshot() {}
@@ -213,9 +223,9 @@ fn gammalooprs_histogram_snapshot() {}
 #[alphal00p_docs::func(
     id = "HistogramSnapshot::merge",
     title = "Merge histogram snapshots",
-    summary = "Combines compatible raw-stat snapshots without losing reconstructible accumulator state.",
+    summary = "Pools compatible raw statistics from independent draws of the same population.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/statistics.rs",
     source_id = "gammalooprs::observables::HistogramSnapshot::merge"
 )]
 fn gammalooprs_histogram_snapshot_merge() {}
@@ -223,9 +233,9 @@ fn gammalooprs_histogram_snapshot_merge() {}
 #[alphal00p_docs::func(
     id = "HistogramSnapshot::rebin",
     title = "Rebin a histogram snapshot",
-    summary = "Combines contiguous continuous bins while preserving raw statistics and rejecting invalid factors.",
+    summary = "Combines contiguous bins when recorded covariance covers the required moments.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/rebinning.rs",
     source_id = "gammalooprs::observables::HistogramSnapshot::rebin"
 )]
 fn gammalooprs_histogram_snapshot_rebin() {}
@@ -235,7 +245,7 @@ fn gammalooprs_histogram_snapshot_rebin() {}
     title = "Histogram accumulator",
     summary = "Accumulates statistically independent samples before producing mergeable histogram snapshots.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/statistics.rs",
     source_id = "gammalooprs::observables::HistogramAccumulatorState"
 )]
 fn gammalooprs_histogram_accumulator_state() {}
@@ -245,7 +255,7 @@ fn gammalooprs_histogram_accumulator_state() {}
     title = "Snapshot a histogram accumulator",
     summary = "Captures the accumulator's current raw statistics in a serializable histogram snapshot.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/statistics.rs",
     source_id = "gammalooprs::observables::HistogramAccumulatorState::snapshot"
 )]
 fn gammalooprs_histogram_accumulator_state_snapshot() {}
@@ -1298,6 +1308,7 @@ pub(super) fn for_component(component: &str) -> Option<Vec<DocItem>> {
         "feynkit-model" => vec![__alphal00p_docs_ty_feynkit_model_entry()],
         "feynkit-ufo" => vec![__alphal00p_docs_ty_feynkit_ufo_entry()],
         "feynkit-kinematics" => vec![__alphal00p_docs_ty_feynkit_kinematics_entry()],
+        "feynkit-observables" => vec![__alphal00p_docs_ty_feynkit_observables_entry()],
         "feynkit-graph" => vec![__alphal00p_docs_ty_feynkit_graph_entry()],
         "feynkit-amplitude" => vec![__alphal00p_docs_ty_feynkit_amplitude_entry()],
         "feynkit-generator" => vec![__alphal00p_docs_ty_feynkit_generator_entry()],

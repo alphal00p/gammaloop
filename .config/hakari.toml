@@ -37,6 +37,7 @@ workspace-members = [
     "feynkit-generator",
     "feynkit-graph",
     "feynkit-py",
+    "feynkit-observables",
     "feynkit-tensor",
     "idenso",
     # These reusable crates expose a mutually exclusive `wasm` feature for
@@ -73,6 +74,7 @@ workspace-members = [
     "feynkit-graph",
     "feynkit-kinematics",
     "feynkit-model",
+    "feynkit-observables",
     "feynkit-tensor",
     "feynkit-ufo",
     "gammaloop-tracing-filter-macros",

@@ -2,6 +2,9 @@ use super::utils::*;
 use super::*;
 use gammaloop_api::StateLoadOption;
 use gammaloop_api::state::{CommandHistory, State};
+use gammaloop_integration_tests::CLIState;
+use gammalooprs::integrands::evaluation::EvaluationResult;
+use gammalooprs::observables::ObservableSnapshotBundle;
 use std::env;
 use std::fs;
 use std::process::Command;
@@ -387,6 +390,64 @@ fn lu_differential_json_observables_resume_from_workspace() -> Result<()> {
         std::fs::read(gammalooprs::integrate::workspace_state_path(&workspace))?
     );
 
+    Ok(())
+}
+
+#[test]
+fn lu_differential_fresh_multicore_integration_ignores_source_observable_draws() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    let mut cli = setup_sm_differential_lu_cli(
+        "lu_differential_fresh_multicore_integration_ignores_source_observable_draws",
+    )?;
+    cli.run_command(
+        r#"set process kv kinematics.externals='{"type":"constant","data":{"momenta":[[32.0,0.0,0.0,32.0],[32.0,0.0,0.0,-32.0]],"helicities":[1,-1]}}'"#,
+    )?;
+    configure_differential_leading_jet_observable(&mut cli)?;
+    cli.run_command(
+        "set process kv general.generate_events=false integrator.n_start=12 integrator.min_samples_for_update=12 integrator.n_max=12 integrator.n_increase=0 integrator.observables_output.format=[\"json\"]",
+    )?;
+    let integrate = |cli: &mut CLIState, name: &str| -> Result<ObservableSnapshotBundle> {
+        let workspace = cli.cli_settings.state.folder.join(name);
+        Integrate {
+            integrand_name: vec!["default".to_string()],
+            workspace_path: Some(workspace.clone()),
+            n_cores: Some(3),
+            restart: true,
+            ..Default::default()
+        }
+        .run(&mut cli.state, &cli.cli_settings)?;
+        let slot_workspace = selected_slot_workspace(cli, &workspace, None, Some("default"))?;
+        Ok(ObservableSnapshotBundle::from_json_file(
+            slot_workspace.join("observables_final.json"),
+        )?)
+    };
+
+    let reference = integrate(&mut cli, "reference_workspace")?;
+    assert!(
+        reference
+            .histograms
+            .values()
+            .all(|histogram| histogram.sample_count == 12)
+    );
+
+    // Leave committed and pending draws on the state's own integrand, as earlier
+    // evaluation through the API would. Every core clones the selected integrand.
+    let (process_id, integrand_name) = cli
+        .state
+        .find_integrand_ref(None, Some(&"default".to_string()))?;
+    let model = cli
+        .state
+        .resolve_model_for_integrand(process_id, &integrand_name)?;
+    let source = cli
+        .state
+        .process_list
+        .get_integrand_mut(process_id, &integrand_name)?;
+    source.warm_up(&model)?;
+    source.restore_observable_snapshot_bundle(&reference)?;
+    source.process_evaluation_result(&EvaluationResult::zero())?;
+    assert_eq!(source.pending_observable_sample_count(), 1);
+
+    assert_eq!(integrate(&mut cli, "fresh_workspace")?, reference);
     Ok(())
 }
 

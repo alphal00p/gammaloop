@@ -62,14 +62,15 @@ pub(super) fn discrete_histogram_bin_average_and_error(
             histogram.kind
         ));
     }
-    let bin = histogram
+    let (index, bin) = histogram
         .bins
         .iter()
-        .find(|bin| bin.bin_id == Some(bin_id))
+        .enumerate()
+        .find(|(_, bin)| bin.bin_id == Some(bin_id))
         .ok_or_else(|| eyre::eyre!("Discrete histogram bin_id {bin_id} is missing"))?;
     Ok((
         bin.average(histogram.sample_count),
-        bin.error(histogram.sample_count),
+        histogram.variance(index)?.sqrt(),
     ))
 }
 

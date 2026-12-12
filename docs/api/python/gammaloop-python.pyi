@@ -46,6 +46,11 @@ class BatchEvaluationResult:
     One evaluation record per input sample, plus optional batch stability diagnostics.
     """
     @property
+    def observable_delta(self) -> typing.Optional[ObservableBatchDelta]:
+        r"""
+        One sparse statistical batch for all returned rows, including zero samples.
+        """
+    @property
     def samples(self) -> builtins.list[EvaluationResult]:
         r"""
         Evaluation records in the same order as the requested samples.
@@ -246,6 +251,11 @@ class EvaluationResult:
     r"""
     Numerical value, metadata, stability records, and generated events for one sample.
     """
+    @property
+    def observable_delta(self) -> typing.Optional[ObservableBatchDelta]:
+        r"""
+        Optional sparse statistics requested with return_observables=True. Merge once.
+        """
     @property
     def integrand_result(self) -> complex:
         r"""
@@ -472,7 +482,17 @@ class GammaLoopAPI:
         Create empty observable statistics for the selected integrand.
         Evaluation itself never commits observable moments. See ``ObservableAccumulator``.
         """
-    def evaluate_sample(self, point: typing.Sequence[builtins.float], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, minimal_output: builtins.bool = False, return_events: typing.Optional[builtins.bool] = None, momentum_space: builtins.bool = False, integrator_weight: typing.Optional[builtins.float] = None, discrete_dim: typing.Optional[typing.Sequence[builtins.int]] = None, graph_name: typing.Optional[builtins.str] = None, orientation: typing.Optional[builtins.int] = None) -> EvaluationResult:
+    def observable_bundle_definition(self, process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None) -> typing.Any:
+        r"""
+        Export the resolved standalone bundle definition, including jet defaults and
+        categorical domains. This does not allocate histogram/covariance statistics.
+        """
+    def observable_bundle(self, process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None) -> ObservableBundle:
+        r"""
+        Instantiate an independent receiving bundle for sparse evaluation batches.
+        Example: ``bundle.merge_delta(api.evaluate_samples(points, return_observables=True).observable_delta)``.
+        """
+    def evaluate_sample(self, point: typing.Sequence[builtins.float], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, minimal_output: builtins.bool = False, return_events: typing.Optional[builtins.bool] = None, momentum_space: builtins.bool = False, integrator_weight: typing.Optional[builtins.float] = None, discrete_dim: typing.Optional[typing.Sequence[builtins.int]] = None, graph_name: typing.Optional[builtins.str] = None, orientation: typing.Optional[builtins.int] = None, return_observables: builtins.bool = False) -> EvaluationResult:
         r"""
         Evaluate one integration or momentum-space sample.
 
@@ -507,6 +527,9 @@ class GammaLoopAPI:
             Graph selected for momentum-space evaluation.
         orientation : int, optional
             Orientation index for ``graph_name`` in momentum-space evaluation.
+        return_observables : bool, default=False
+            Return a sparse observable_delta with the complete sampling weight.
+            Raw events are omitted unless return_events=True is also supplied.
 
         Returns
         -------
@@ -558,7 +581,7 @@ class GammaLoopAPI:
         This card verifies API and event plumbing. Its powered coupling selector is not an
         independently reviewed perturbative-order definition or normalization benchmark.
         """
-    def evaluate_samples(self, points: numpy.typing.NDArray[numpy.float64], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, minimal_output: builtins.bool = False, return_events: typing.Optional[builtins.bool] = None, momentum_space: builtins.bool = False, integrator_weights: typing.Optional[numpy.typing.NDArray[numpy.float64]] = None, discrete_dims: numpy.typing.NDArray[numpy.unsignedinteger] | None = None, graph_names: typing.Optional[typing.Sequence[typing.Optional[builtins.str]]] = None, orientations: typing.Optional[typing.Sequence[typing.Optional[builtins.int]]] = None) -> BatchEvaluationResult:
+    def evaluate_samples(self, points: numpy.typing.NDArray[numpy.float64], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, minimal_output: builtins.bool = False, return_events: typing.Optional[builtins.bool] = None, momentum_space: builtins.bool = False, integrator_weights: typing.Optional[numpy.typing.NDArray[numpy.float64]] = None, discrete_dims: numpy.typing.NDArray[numpy.unsignedinteger] | None = None, graph_names: typing.Optional[typing.Sequence[typing.Optional[builtins.str]]] = None, orientations: typing.Optional[typing.Sequence[typing.Optional[builtins.int]]] = None, return_observables: builtins.bool = False) -> BatchEvaluationResult:
         r"""
         Evaluate a batch of integration or momentum-space samples.
 
@@ -593,6 +616,9 @@ class GammaLoopAPI:
             Momentum-space graph selection for each sample.
         orientations : Sequence[int | None], optional
             Momentum-space orientation selection for each sample.
+        return_observables : bool, default=False
+            Return one sparse observable_delta for all rows, including zero samples.
+            Raw events are omitted unless return_events=True is also supplied.
 
         Returns
         -------
@@ -651,6 +677,51 @@ class GammaLoopAPI:
 
         The fixture exercises the API surface; its powered coupling selector is not a validated
         perturbative-order or normalization benchmark.
+        """
+    def evaluate_observables(self, points: numpy.typing.NDArray[numpy.float64], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, momentum_space: builtins.bool = False, integrator_weights: typing.Optional[numpy.typing.NDArray[numpy.float64]] = None, discrete_dims: numpy.typing.NDArray[numpy.unsignedinteger] | None = None, graph_names: typing.Optional[typing.Sequence[typing.Optional[builtins.str]]] = None, orientations: typing.Optional[typing.Sequence[typing.Optional[builtins.int]]] = None) -> ObservableBatchDelta:
+        r"""
+        Evaluate samples and return only a sparse observable delta.
+
+        Parameters
+        ----------
+        points : numpy.ndarray[numpy.float64]
+            Two-dimensional input, with the same row layout as evaluate_samples.
+            For a single sample, pass a one-row array.
+        process_id, integrand_name : optional
+            Select the integrand, as in evaluate_samples.
+        use_arb_prec : bool, default=False
+            Force Arb internal evaluation; observable statistics remain float64.
+        momentum_space : bool, default=False
+            Interpret rows as flattened spatial loop-momentum triplets.
+        integrator_weights, discrete_dims, graph_names, orientations : optional
+            Per-row sampling weights and selections, as in evaluate_samples.
+
+        Returns
+        -------
+        ObservableBatchDelta
+            Fully weighted sufficient statistics, ready for merge_delta or to_json.
+            Includes zero-weight and finite out-of-domain attempts in sample_count.
+
+        Raises
+        ------
+        Exception
+            On invalid inputs, evaluation failure, or invalid observable contributions.
+
+        Notes
+        -----
+        No full histogram bundle, sample-result list, or batch diagnostics are built.
+        Events needed for quantities and stability checks are transient: each sample
+        is accumulated and released before evaluating the next. Integrand-owned
+        observable statistics and event-generation settings are not modified.
+        Use evaluate_samples(return_observables=True) if numerical results are also needed.
+
+        Examples
+        --------
+        ```python
+        bundle = api.observable_bundle()
+        delta = api.evaluate_observables(points)
+        bundle.merge_delta(delta)
+        ```
         """
     def import_graphs(self, graphs: builtins.str, process_name: typing.Optional[builtins.str] = None, process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, format: builtins.str = 'dot', overwrite: builtins.bool = False, append: builtins.bool = False) -> None:
         r"""
@@ -1081,11 +1152,11 @@ class HistogramAccumulator:
     assert snapshot.bins[2].sum_weights == 3.0
     assert snapshot.bins[2].sum_weights_squared == 9.0
     assert right.snapshot().sample_count == 0
-    assert len(left.rebin(2).snapshot().bins) == 2
+    assert len(left.rebin(4).bins) == 1
     ```
     """
     @staticmethod
-    def continuous(title: builtins.str, x_min: builtins.float, x_max: builtins.float, n_bins: builtins.int, type_description: builtins.str = 'AL', phase: builtins.str = 'real', value_transform: builtins.str = 'identity', log_x_axis: builtins.bool = False, log_y_axis: builtins.bool = True) -> HistogramAccumulator:
+    def continuous(title: builtins.str, x_min: builtins.float, x_max: builtins.float, n_bins: builtins.int, type_description: builtins.str = 'AL', phase: builtins.str = 'real', value_transform: builtins.str = 'identity', log_x_axis: builtins.bool = False, log_y_axis: builtins.bool = True, include_upper_edge: builtins.bool = False) -> HistogramAccumulator:
         r"""
         Create an evenly binned continuous histogram accumulator.
 
@@ -1109,6 +1180,13 @@ class HistogramAccumulator:
             Request logarithmic horizontal-axis rendering.
         log_y_axis : bool, default=True
             Request logarithmic vertical-axis rendering.
+        include_upper_edge : bool, default=False
+            Assign a coordinate equal to ``x_max`` to the last bin instead of the overflow.
+
+        Raises
+        ------
+        ValueError
+            If bounds are nonfinite or unordered, the bin count is zero, or allocation fails.
         """
     @staticmethod
     def discrete(title: builtins.str, min_bin_id: builtins.int, max_bin_id: builtins.int, ordering: builtins.str = 'ascending_bin_id', labels: typing.Optional[typing.Sequence[builtins.str]] = None, type_description: builtins.str = 'AL', phase: builtins.str = 'real', log_y_axis: builtins.bool = True) -> HistogramAccumulator:
@@ -1145,23 +1223,26 @@ class HistogramAccumulator:
         """
     def merge_in_place(self, other: HistogramAccumulator) -> None:
         r"""
-        Move pending samples from another compatible accumulator into this one.
+        Move all committed and pending samples from another compatible accumulator.
+        The source is cleared on success. This Python compatibility method retains
+        draining behavior; Rust's same-named method instead borrows its source.
 
         Parameters
         ----------
         other : HistogramAccumulator
-            Compatible accumulator whose pending samples are consumed.
+            Compatible accumulator whose entire sample population is consumed.
 
         Raises
         ------
         ValueError
             If histogram definitions differ.
         """
-    def rebin(self, contiguous_bins: builtins.int) -> HistogramAccumulator:
+    def rebin(self, contiguous_bins: builtins.int) -> HistogramSnapshot:
         r"""
         Return a copy with each run of adjacent continuous bins combined.
 
-        Discrete histograms are copied unchanged.
+        Returns an analysis snapshot, not a resumable accumulator. Missing
+        covariance and discrete histograms are rejected.
 
         Parameters
         ----------
@@ -1176,6 +1257,11 @@ class HistogramAccumulator:
         ----------
         factor : float
             Scale applied to weight sums; squared-weight sums use its square.
+
+        Raises
+        ------
+        ValueError
+            If the factor is nonfinite or scaled moments overflow. The accumulator is unchanged.
         """
     def change_bin_ordering(self, ordering: builtins.str) -> None:
         r"""
@@ -1267,7 +1353,7 @@ class HistogramBin:
     @property
     def mitigated_fill_count(self) -> builtins.int:
         r"""
-        Number of fills produced by paired boundary-misbinning mitigation.
+        Number of original entries participating in non-singleton mitigation clusters.
         """
     def average(self, sample_count: builtins.int) -> builtins.float:
         r"""
@@ -1285,12 +1371,13 @@ class HistogramBin:
         """
     def error(self, sample_count: builtins.int) -> builtins.float:
         r"""
-        Compute the standard error of this bin's Monte Carlo mean.
+        Compute the standard error using validated centered sampling moments.
 
         Parameters
         ----------
         sample_count : int
-            Number of statistically independent samples represented by the histogram.
+            Histogram sample count, or a larger count that explicitly includes additional
+            zero-contribution draws. Smaller counts cannot describe the stored population.
 
         Returns
         -------
@@ -1301,12 +1388,13 @@ class HistogramBin:
 @typing.final
 class HistogramSnapshot:
     r"""
-    Immutable, mergeable histogram snapshot containing raw per-bin statistics.
+    Immutable raw histogram, retaining covariance and provenance for further analysis.
+    Example: histogram.rebinning_descriptor().uniform_factors().
     """
     @property
     def kind(self) -> builtins.str:
         r"""
-        ``"continuous"`` or ``"discrete"``.
+        Continuous or discrete coordinates.
         """
     @property
     def title(self) -> builtins.str:
@@ -1316,77 +1404,114 @@ class HistogramSnapshot:
     @property
     def type_description(self) -> builtins.str:
         r"""
-        HwU ``TYPE@`` description retained with the histogram.
+        HwU TYPE description.
         """
     @property
     def phase(self) -> builtins.str:
         r"""
-        Complex-weight component accumulated: ``"real"`` or ``"imag"``.
+        Accumulated complex-weight component.
         """
     @property
     def value_transform(self) -> builtins.str:
         r"""
-        Coordinate transform: ``"identity"`` or ``"log10"``.
+        Coordinate transformation applied before binning.
         """
     @property
     def supports_misbinning_mitigation(self) -> builtins.bool:
         r"""
-        Whether paired fills can mitigate bin-boundary instability.
+        Whether this histogram supports group-local boundary mitigation.
         """
     @property
     def x_min(self) -> typing.Optional[builtins.float]:
         r"""
-        Lower bound of a continuous histogram, otherwise ``None``.
+        Lower continuous bound, absent for discrete bins.
         """
     @property
     def x_max(self) -> typing.Optional[builtins.float]:
         r"""
-        Upper bound of a continuous histogram, otherwise ``None``.
+        Upper continuous bound, absent for discrete bins.
+        """
+    @property
+    def include_upper_edge(self) -> builtins.bool:
+        r"""
+        Whether a coordinate equal to the upper bound belongs to the last bin.
         """
     @property
     def sample_count(self) -> builtins.int:
         r"""
-        Number of statistically independent Monte Carlo samples represented.
+        Independent Monte Carlo attempt count.
         """
     @property
     def log_x_axis(self) -> builtins.bool:
         r"""
-        Whether compatible renderers should use a logarithmic horizontal axis.
+        Logarithmic horizontal display.
         """
     @property
     def log_y_axis(self) -> builtins.bool:
         r"""
-        Whether compatible renderers should use a logarithmic vertical axis.
+        Logarithmic vertical display.
         """
     @property
     def discrete_min_bin_id(self) -> typing.Optional[builtins.int]:
         r"""
-        Smallest discrete bin identifier, otherwise ``None``.
+        Smallest discrete identifier, absent for continuous bins.
         """
     @property
     def discrete_ordering(self) -> typing.Optional[builtins.str]:
         r"""
-        Discrete display ordering, otherwise ``None``.
+        Discrete display ordering.
         """
     @property
     def bins(self) -> builtins.list[HistogramBin]:
         r"""
-        Raw statistics for every in-range bin, in display order.
+        In-range bin statistics in display order.
         """
     @property
     def underflow_bin(self) -> HistogramBin:
         r"""
-        Raw statistics for entries below a continuous histogram's range.
+        Statistics below the histogram range.
         """
     @property
     def overflow_bin(self) -> HistogramBin:
         r"""
-        Raw statistics for entries above a continuous histogram's range.
+        Statistics above the histogram range.
         """
     @property
     def statistics(self) -> HistogramStats:
         r"""
-        Histogram-wide entry and mitigation counters.
+        Entry and mitigation counters.
+        """
+    def rebinning_descriptor(self) -> RebinningDescriptor:
+        r"""
+        Describe supported merges without constructing new histogram statistics.
+        """
+    def rebin(self, factor: builtins.int) -> HistogramSnapshot:
+        r"""
+        Return a fresh histogram merging equal-size consecutive groups.
+        """
+    def rebin_at(self, boundaries: typing.Sequence[builtins.int]) -> HistogramSnapshot:
+        r"""
+        Return a fresh histogram merging at current bin-boundary indices.
+        """
+    def rebin_to_edges(self, edges: typing.Sequence[builtins.float]) -> HistogramSnapshot:
+        r"""
+        Return a fresh histogram merging at existing physical edges.
+        """
+    def covariance(self, left: builtins.int, right: builtins.int) -> builtins.float:
+        r"""
+        Covariance of estimated means; missing statistics raise ValueError.
+        """
+    def integral(self, start: builtins.int = 0, end: typing.Optional[builtins.int] = None) -> tuple[typing.Optional[builtins.float], typing.Optional[builtins.float]]:
+        r"""
+        Integral (mean, standard error) over in-range bins. Insufficient samples yield None.
+        """
+    def statistical_status_json(self) -> builtins.str:
+        r"""
+        Describe uncertainty availability and estimator provenance as JSON.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize complete raw statistics, including retained covariance.
         """
 
 @typing.final
@@ -1405,9 +1530,9 @@ class HistogramStats:
         Number of entries skipped because their coordinate was non-finite.
         """
     @property
-    def mitigated_pair_count(self) -> builtins.int:
+    def mitigated_cluster_count(self) -> builtins.int:
         r"""
-        Number of entry pairs processed by boundary-misbinning mitigation.
+        Number of non-singleton clusters averaged across all complete event groups.
         """
 
 @typing.final
@@ -1885,6 +2010,30 @@ class ObservableAccumulator:
         r"""
         Commit one sample with an explicit outer weight, including zero-weight misses.
         """
+    def prepare_sample(self, sample: EvaluationResult, coefficient: builtins.float) -> ObservableSample:
+        r"""
+        Prepare raw retained events without forming statistical moments. The coefficient
+        is the complete outer weight. Elided event buffers cannot be replayed.
+        Example: part = accumulator.prepare_sample(result, result.integrator_weight).
+        """
+    def combine_same_draw(self, parts: typing.Sequence[ObservableSample]) -> ObservableSample:
+        r"""
+        Assemble disjoint parts of one draw, each containing complete mitigation
+        groups. Weights and group-local mitigation have already been applied.
+        Example: complete = accumulator.combine_same_draw([left, right]).
+        """
+    def accumulate_contribution(self, sample: ObservableSample) -> None:
+        r"""
+        Accumulate exactly one assembled draw. See combine_same_draw for usage.
+        """
+    def take_delta(self) -> ObservableBatchDelta:
+        r"""
+        Drain only the pending sparse batch, leaving committed checkpoints untouched.
+        """
+    def merge_delta(self, delta: ObservableBatchDelta) -> None:
+        r"""
+        Merge a compatible independent worker batch without reevaluating observables.
+        """
     def merge_in_place(self, other: ObservableAccumulator) -> None:
         r"""
         Merge independent sample statistics without changing the source accumulator.
@@ -1898,6 +2047,140 @@ class ObservableAccumulator:
     def snapshot(self) -> dict:
         r"""
         Return mergeable raw histogram statistics, without clearing or committing them.
+        """
+
+@typing.final
+class ObservableBatchDelta:
+    r"""
+    Sparse, independently mergeable observable statistics from an evaluation batch.
+    Use ``bundle.merge_delta(result.observable_delta)`` exactly once per batch.
+    """
+    @property
+    def sample_count(self) -> builtins.int:
+        r"""
+        Attempt count, including zero and selection-rejected samples.
+        """
+    def to_bytes(self) -> bytes:
+        r"""
+        Encode the same versioned binary format as FeynKit's ObservableBatchDelta.
+        Example: payload = result.observable_delta.to_bytes().
+        """
+    @staticmethod
+    def from_bytes(source: bytes) -> ObservableBatchDelta:
+        r"""
+        Decode exactly one delta; unsupported, truncated, or trailing data raises ValueError.
+        Example: delta = ObservableBatchDelta.from_bytes(payload).
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize the compact payload, not a full histogram snapshot.
+        """
+    @staticmethod
+    def from_json(source: builtins.str) -> ObservableBatchDelta:
+        r"""
+        Deserialize a payload; definition and structural validation occur at merge.
+        """
+
+@typing.final
+class ObservableBundle:
+    r"""
+    Receiving observable statistics instantiated with ``api.observable_bundle()``.
+    Workers return deltas; this object owns the full requested covariance storage.
+
+    Examples
+    --------
+    ```python
+    bundle = api.observable_bundle()
+    batch = api.evaluate_samples(points, return_observables=True)
+    bundle.merge_delta(batch.observable_delta)
+    histograms = bundle.snapshot()
+    ```
+    """
+    @staticmethod
+    def from_definition_json(source: builtins.str) -> ObservableBundle:
+        r"""
+        Instantiate from an exported definition without loading a GammaLoop process.
+        """
+    def merge_delta(self, delta: ObservableBatchDelta) -> None:
+        r"""
+        Merge a compatible independent batch. Callers own retry deduplication.
+        """
+    def snapshot(self) -> dict:
+        r"""
+        Return current histogram records without mutating the receiver.
+        """
+    def snapshot_json(self) -> builtins.str:
+        r"""
+        Export raw snapshot statistics and the definition for standalone resumption.
+        """
+
+@typing.final
+class ObservableSample:
+    r"""
+    Sparse contribution before moments are formed. Obtain it with
+    accumulator.prepare_sample(result, coefficient), combine disjoint parts of
+    one draw, then call accumulator.accumulate_contribution(complete).
+    """
+    def to_bytes(self) -> bytes:
+        r"""
+        Serialize the contribution without forming second moments. See the class example.
+        """
+    @staticmethod
+    def from_bytes(source: bytes) -> ObservableSample:
+        r"""
+        Decode the shared FeynKit/GammaLoop contribution format; validate its structure on use.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        JSON counterpart of to_bytes, for inspection or text transport.
+        """
+    @staticmethod
+    def from_json(source: builtins.str) -> ObservableSample:
+        r"""
+        Restore a JSON contribution; compatibility and structure are checked on use.
+        """
+
+@typing.final
+class RebinningDescriptor:
+    r"""
+    Compact merge capabilities of the current histogram, independent of sample values.
+    Example: options = histogram.rebinning_descriptor(); options.uniform_factors().
+    """
+    @property
+    def bin_count(self) -> builtins.int:
+        r"""
+        Number of current in-range bins. See the class example.
+        """
+    @property
+    def supported(self) -> builtins.bool:
+        r"""
+        Whether this histogram kind supports contiguous rebinning.
+        """
+    @property
+    def contiguous_end_limits(self) -> builtins.list[builtins.int]:
+        r"""
+        For each start, every exclusive end up to this limit is supported.
+        """
+    @property
+    def aggregate_ranges(self) -> builtins.list[tuple[builtins.int, builtins.int]]:
+        r"""
+        Additional supported (start, exclusive end) ranges, sorted and unique.
+        """
+    def uniform_factors(self) -> builtins.list[builtins.int]:
+        r"""
+        Supported equal-size merge factors, in ascending order.
+        """
+    def allows(self, boundaries: typing.Sequence[builtins.int]) -> builtins.bool:
+        r"""
+        Test a full partition without constructing statistics or raising for unsupported merges.
+        """
+    def rejection_reason(self, boundaries: typing.Sequence[builtins.int]) -> typing.Optional[builtins.str]:
+        r"""
+        Explain an unsupported partition; None means structurally supported.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize canonical index-based coverage, not histogram moments.
         """
 
 @typing.final
@@ -2196,6 +2479,54 @@ class StabilityResult:
     def total_time_seconds(self) -> builtins.float:
         r"""
         Total wall-clock time spent at this precision level, in seconds.
+        """
+
+@typing.final
+class StateMetadataReader:
+    r"""
+    Read saved-state metadata without constructing GammaLoopAPI or loading evaluators.
+
+    Example: reader = StateMetadataReader("state"); description = reader.describe_integrand().
+    Metadata failures raise ValueError(code, message); codes include missing,
+    incomplete_save, revision_mismatch, requires_preparation, and invalid_selection.
+    """
+    @property
+    def revision(self) -> builtins.str:
+        r"""
+        Portable identity of the saved metadata and recorded artifact contents.
+        """
+    @property
+    def metadata(self) -> typing.Any:
+        r"""
+        Detached catalogue, model references, artifact inventory, and saved definitions.
+        """
+    def __new__(cls, state_folder: builtins.str | os.PathLike | pathlib.Path, expected_revision: typing.Optional[builtins.str] = None) -> StateMetadataReader:
+        r"""
+        Open a committed metadata revision, without repairing or upgrading the state.
+        Example: reader = StateMetadataReader("state", expected_revision=revision).
+        """
+    def describe_integrand(self, *, process_id: typing.Optional[builtins.int] = None, process_name: typing.Optional[builtins.str] = None, integrand_name: typing.Optional[builtins.str] = None, graph_groups: typing.Optional[typing.Sequence[builtins.int]] = None, momentum_space: builtins.bool = False, overrides_json: builtins.str = '{}', preprocessing_commands: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Resolve selection and supported runtime overrides using data only.
+        `graph_groups` indexes the catalogue after sampling.graph_names filtering.
+        `overrides_json` is a runtime-settings object; arrays replace, objects merge.
+        Arbitrary preprocessing commands explicitly require full preparation.
+        Example: reader.describe_integrand(process_id=0, overrides_json='{"sampling":{"graphs":"monte_carlo"}}').
+        """
+    def ensure_current(self) -> None:
+        r"""
+        Check for a managed revision change without hashing large artifacts.
+        Example: reader.ensure_current().
+        """
+    def verify_integrity(self) -> None:
+        r"""
+        Explicitly hash saved artifacts to detect unmanaged edits or incomplete copies.
+        Example: reader.verify_integrity().
+        """
+    def read_json_artifact(self, path: builtins.str) -> typing.Any:
+        r"""
+        Read and verify one referenced JSON artifact, without constructing a Model.
+        Example: model = reader.read_json_artifact(reader.metadata["model"]["definition"]).
         """
 
 @typing.final

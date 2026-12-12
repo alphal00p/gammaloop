@@ -1,5 +1,8 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::result::Result as StdResult;
 
@@ -16,8 +19,8 @@ use crate::momentum::sample::{BareMomentumSample, LoopIndex, LoopMomenta, Moment
 use crate::momentum::{Rotation, ThreeMomentum};
 use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent, HistogramProcessInfo,
-    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableFileFormat,
-    ObservableSnapshotBundle,
+    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
+    ObservableBundleDefinition, ObservableError, ObservableFileFormat, ObservableSnapshotBundle,
 };
 use crate::processes::{
     CutGroupId, GraphGenerationStats, GraphGroupSelectionSpec, StandaloneExportSettings,
@@ -51,11 +54,17 @@ use tracing::{debug, warn};
 use typed_index_collections::TiVec;
 pub mod amplitude;
 pub mod cache_debugging;
+mod compiled_artifact;
 pub mod cross_section;
+pub use compiled_artifact::ExternalCompiledArtifact;
+mod discrete_selection;
+pub use discrete_selection::{DiscreteSelectionError, ResolvedDiscreteSelection};
 pub(crate) mod fermi_surface;
 pub mod gammaloop_sample;
 pub mod ir;
 pub mod sampling;
+use sampling::SamplingCatalogueInputs;
+use std::path::PathBuf;
 pub(crate) mod standalone;
 use crate::settings::RuntimeSettings;
 use crate::settings::global::RepresentationMode;
@@ -167,7 +176,7 @@ pub(crate) fn discrete_sampling_depth_for_settings(
 fn invalid_discrete_sampling_depth_error(
     settings: &DiscreteGraphSamplingSettings,
     actual_depth: usize,
-) -> eyre::Report {
+) -> DiscreteSelectionError {
     let mut axes = vec!["graph group"];
     if settings.sample_orientations {
         axes.push("orientation");
@@ -179,32 +188,35 @@ fn invalid_discrete_sampling_depth_error(
         axes.push("channel");
     }
 
-    eyre!(
-        "This integrand uses discrete graph sampling (sample_orientations = {}, sampling_type = {}), so x-space evaluation requires {} discrete dimensions [{}], but got {}.",
-        settings.sample_orientations,
-        discrete_sampling_type_name(&settings.sampling_type),
-        axes.len(),
-        axes.join(", "),
-        actual_depth
-    )
+    DiscreteSelectionError::InvalidDepth {
+        sample_orientations: settings.sample_orientations,
+        sampling_type: discrete_sampling_type_name(&settings.sampling_type),
+        expected: axes.len(),
+        axes: axes.join(", "),
+        actual: actual_depth,
+    }
 }
 
-pub(crate) fn resolve_discrete_selection_for_sampling(
+/// Validate the ordered graph/orientation/channel indices without constructing an evaluator.
+/// See [`ProcessIntegrand::expected_x_space_dimension`] for the evaluation entry point.
+///
+/// # Errors
+/// Rejects invalid depth, indices, and unavailable channel catalogues.
+pub fn resolve_discrete_selection_for_sampling(
     sampling: &SamplingSettings,
     discrete_dimensions: &[usize],
     group_count: usize,
     mut orientation_count_for_group: impl FnMut(GroupId) -> Option<usize>,
     mut channel_count_for_group: impl FnMut(GroupId) -> Result<Option<usize>>,
-) -> Result<(Option<GroupId>, Option<usize>, Option<SamplingChannelId>)> {
+) -> StdResult<ResolvedDiscreteSelection, DiscreteSelectionError> {
     match sampling {
         SamplingSettings::Default(_) | SamplingSettings::MultiChanneling(_) => {
             if !discrete_dimensions.is_empty() {
-                return Err(eyre!(
-                    "This integrand does not use discrete graph sampling; expected no discrete dimensions, got {:?}.",
-                    discrete_dimensions
-                ));
+                return Err(DiscreteSelectionError::UnexpectedDimensions {
+                    actual: discrete_dimensions.len(),
+                });
             }
-            Ok((None, None, None))
+            Ok(ResolvedDiscreteSelection::default())
         }
         SamplingSettings::DiscreteGraphs(settings) => {
             let expected_depth = discrete_sampling_depth_for_settings(settings);
@@ -217,28 +229,26 @@ pub(crate) fn resolve_discrete_selection_for_sampling(
 
             let group_id = GroupId(discrete_dimensions[0]);
             if group_id.0 >= group_count {
-                return Err(eyre!(
-                    "Discrete graph group index {} is out of range; the integrand has {} groups.",
-                    group_id.0,
-                    group_count
-                ));
+                return Err(DiscreteSelectionError::GroupOutOfRange {
+                    group: group_id.0,
+                    count: group_count,
+                });
             }
 
             let orientation = if settings.sample_orientations {
                 let orientation = discrete_dimensions[1];
                 let orientation_count = orientation_count_for_group(group_id).ok_or_else(|| {
-                    eyre!(
-                        "Could not determine orientation count for group {}.",
-                        group_id.0
-                    )
+                    DiscreteSelectionError::MissingCardinality {
+                        group: group_id.0,
+                        axis: "orientation",
+                    }
                 })?;
                 if orientation >= orientation_count {
-                    return Err(eyre!(
-                        "Orientation {} is out of range for graph group {}; the group has {} orientations.",
+                    return Err(DiscreteSelectionError::OrientationOutOfRange {
+                        group: group_id.0,
                         orientation,
-                        group_id.0,
-                        orientation_count
-                    ));
+                        count: orientation_count,
+                    });
                 }
                 Some(orientation)
             } else {
@@ -248,31 +258,65 @@ pub(crate) fn resolve_discrete_selection_for_sampling(
             let channel = match &settings.sampling_type {
                 DiscreteGraphSamplingType::SamplingMultiChanneling(_) => {
                     let channel_index = *discrete_dimensions.last().expect("validated depth");
-                    let channel_count = channel_count_for_group(group_id)?.ok_or_else(|| {
-                        eyre!(
-                            "Could not determine channel count for group {}.",
-                            group_id.0
-                        )
-                    })?;
+                    let channel_count = channel_count_for_group(group_id)
+                        .map_err(|source| DiscreteSelectionError::Catalogue {
+                            group: group_id.0,
+                            source: source.into(),
+                        })?
+                        .ok_or_else(|| DiscreteSelectionError::MissingCardinality {
+                            group: group_id.0,
+                            axis: "channel",
+                        })?;
                     if channel_index >= channel_count {
-                        return Err(eyre!(
-                            "Channel {} is out of range for graph group {}; the group has {} channels.",
-                            channel_index,
-                            group_id.0,
-                            channel_count
-                        ));
+                        return Err(DiscreteSelectionError::ChannelOutOfRange {
+                            group: group_id.0,
+                            channel: channel_index,
+                            count: channel_count,
+                        });
                     }
                     Some(SamplingChannelId::from(channel_index))
                 }
                 _ => None,
             };
 
-            Ok((Some(group_id), orientation, channel))
+            Ok(ResolvedDiscreteSelection {
+                group_id: Some(group_id),
+                orientation_id: orientation,
+                channel_id: channel,
+            })
         }
     }
 }
 
 impl ProcessIntegrand {
+    /// Inspect external-library references without loading libraries or warming evaluators.
+    /// A missing path denotes an evaluator still needing external compilation. Eager-only
+    /// evaluators are omitted. See `StateMetadataReader` in `gammaloop-api` for deployment use.
+    ///
+    /// # Errors
+    /// Propagates evaluator traversal errors; references are inspected without serialization.
+    pub fn external_artifact_paths(&mut self) -> Result<Vec<Option<PathBuf>>> {
+        let mut paths = Vec::new();
+        let mut visit = |evaluator: &mut GenericEvaluator| {
+            if !evaluator.is_eager_only() {
+                paths.push(
+                    evaluator
+                        .f64_compiled
+                        .as_ref()
+                        .map(|compiled| compiled.path().to_path_buf()),
+                );
+            }
+            Ok(())
+        };
+        match self {
+            Self::Amplitude(integrand) => integrand.for_each_generic_evaluator_mut(&mut visit)?,
+            Self::CrossSection(integrand) => {
+                integrand.for_each_generic_evaluator_mut(&mut visit)?
+            }
+        }
+        Ok(paths)
+    }
+
     pub fn generated_representations(&self) -> &[RepresentationMode] {
         match self {
             Self::Amplitude(integrand) => integrand.generated_representations(),
@@ -436,7 +480,7 @@ impl ProcessIntegrand {
     }
 
     pub fn warm_up(&mut self, model: &Model) -> Result<()> {
-        let settings = self.get_mut_settings();
+        let settings = self.get_settings();
         if matches!(
             &settings.sampling,
             SamplingSettings::DiscreteGraphs(settings) if settings.sample_orientations
@@ -547,6 +591,19 @@ impl ProcessIntegrand {
                 integrand.invalidate_runtime_caches();
                 &mut integrand.settings
             }
+        }
+    }
+
+    /// Set event export without invalidating the observable program or its statistics.
+    /// Scoped evaluation requests use this independently of sampling settings.
+    ///
+    /// ```ignore
+    /// integrand.set_generate_events(false);
+    /// ```
+    pub fn set_generate_events(&mut self, enabled: bool) {
+        match self {
+            Self::Amplitude(integrand) => integrand.settings.general.generate_events = enabled,
+            Self::CrossSection(integrand) => integrand.settings.general.generate_events = enabled,
         }
     }
 
@@ -743,7 +800,7 @@ impl ProcessIntegrand {
     pub fn resolve_discrete_selection(
         &self,
         discrete_dimensions: &[usize],
-    ) -> Result<(Option<GroupId>, Option<usize>, Option<SamplingChannelId>)> {
+    ) -> StdResult<ResolvedDiscreteSelection, DiscreteSelectionError> {
         let group_count = match self {
             ProcessIntegrand::Amplitude(integrand) => integrand.data.graph_group_structure.len(),
             ProcessIntegrand::CrossSection(integrand) => integrand.data.graph_group_structure.len(),
@@ -759,56 +816,12 @@ impl ProcessIntegrand {
     }
 
     pub fn expected_x_space_dimension(&self, discrete_dimensions: &[usize]) -> Result<usize> {
-        let settings = self.get_settings();
-        let (group_id, _, _) = self.resolve_discrete_selection(discrete_dimensions)?;
-        if matches!(
-            &settings.sampling,
-            SamplingSettings::DiscreteGraphs(DiscreteGraphSamplingSettings {
-                sampling_type: DiscreteGraphSamplingType::TropicalSampling(_),
-                ..
-            })
-        ) {
-            let group_id = group_id.ok_or_else(|| {
-                eyre!("Tropical sampling requires a discrete graph-group selection.")
-            })?;
-            let (loop_number, n_edges) = match self {
-                ProcessIntegrand::Amplitude(integrand) => {
-                    let master_graph = &integrand.data.graph_terms
-                        [integrand.data.graph_group_structure[group_id].master()];
-                    (
-                        master_graph.get_graph().get_loop_number(),
-                        master_graph.get_graph().iter_loop_edges().count(),
-                    )
-                }
-                ProcessIntegrand::CrossSection(integrand) => {
-                    let master_graph = &integrand.data.graph_terms
-                        [integrand.data.graph_group_structure[group_id].master()];
-                    (
-                        master_graph.get_graph().get_loop_number(),
-                        master_graph.get_graph().iter_loop_edges().count(),
-                    )
-                }
-            };
-            return Ok(get_n_dim_for_n_loop_momenta(
-                &settings.sampling,
-                loop_number,
-                Some(n_edges),
-            ));
+        match self {
+            Self::Amplitude(integrand) => integrand.expected_x_space_dimension(discrete_dimensions),
+            Self::CrossSection(integrand) => {
+                integrand.expected_x_space_dimension(discrete_dimensions)
+            }
         }
-
-        let loop_number = match self {
-            ProcessIntegrand::Amplitude(integrand) => {
-                integrand.data.graph_terms[0].graph.get_loop_number()
-            }
-            ProcessIntegrand::CrossSection(integrand) => {
-                integrand.data.graph_terms[0].graph.get_loop_number()
-            }
-        };
-        Ok(get_n_dim_for_n_loop_momenta(
-            &settings.sampling,
-            loop_number,
-            None,
-        ))
     }
 
     pub fn discrete_sampling_depth(&self) -> usize {
@@ -1025,10 +1038,8 @@ impl ProcessIntegrand {
                         "reference acceptance sample {sample_index} contains a non-finite coordinate"
                     ));
                 }
-                let mut sample = Sample::Continuous(
-                    F(1.0),
-                    coordinate.iter().copied().map(F).collect(),
-                );
+                let mut sample =
+                    Sample::Continuous(F(1.0), coordinate.iter().copied().map(F).collect());
                 for index in discrete_indices.iter().rev() {
                     sample = Sample::Discrete(F(1.0), *index, Some(Box::new(sample)));
                 }
@@ -1180,7 +1191,7 @@ impl ProcessIntegrand {
         }
 
         Ok(RawBatchEvaluationResult {
-            statistics: StatisticsCounter::from_evaluation_results(&results),
+            statistics: StatisticsCounter::from_evaluation_results(&results)?,
             samples: results,
         })
     }
@@ -1216,7 +1227,7 @@ impl ProcessIntegrand {
         }
 
         Ok(RawBatchEvaluationResult {
-            statistics: StatisticsCounter::from_evaluation_results(&results),
+            statistics: StatisticsCounter::from_evaluation_results(&results)?,
             samples: results,
         })
     }
@@ -1276,12 +1287,44 @@ impl ProcessIntegrand {
             Self::CrossSection(integrand) => integrand.event_processing_runtime(),
         };
         match runtime {
-            Some(runtime) => Ok(runtime.cleared_observable_clone()),
+            Some(runtime) => Ok(EventProcessingRuntime::from(runtime.definition())),
             None if self.get_settings().observables.is_empty() => {
                 Ok(EventProcessingRuntime::default())
             }
             None => Err(ObservableAccumulationError::NotInitialized),
         }
+    }
+
+    /// Return the resolved producer-independent observable definition without allocating statistics.
+    /// See [`Self::new_observable_bundle`] for instantiating a receiving accumulator.
+    ///
+    /// # Errors
+    /// Requires warmup when observables are configured.
+    pub fn observable_bundle_definition(
+        &self,
+    ) -> StdResult<ObservableBundleDefinition, ObservableAccumulationError> {
+        let runtime = match self {
+            Self::Amplitude(integrand) => integrand.event_processing_runtime(),
+            Self::CrossSection(integrand) => integrand.event_processing_runtime(),
+        };
+        match runtime {
+            Some(runtime) => Ok(runtime.definition().clone()),
+            None if self.get_settings().observables.is_empty() => {
+                Ok(ObservableBundleDefinition::default())
+            }
+            None => Err(ObservableAccumulationError::NotInitialized),
+        }
+    }
+
+    /// Instantiate empty receiving statistics, independently of the integrand's worker.
+    /// Merge worker batches with `ObservableAccumulatorBundle::merge_delta`.
+    ///
+    /// # Errors
+    /// Propagates definition availability errors from [`Self::observable_bundle_definition`].
+    pub fn new_observable_bundle(
+        &self,
+    ) -> StdResult<ObservableAccumulatorBundle, ObservableAccumulationError> {
+        Ok(self.observable_bundle_definition()?.accumulator())
     }
 
     pub fn process_evaluation_result(&mut self, result: &EvaluationResult) -> Result<()> {
@@ -1295,35 +1338,71 @@ impl ProcessIntegrand {
         }
     }
 
-    pub fn merge_event_processing_runtime(&mut self, other: &mut Self) -> Result<()> {
+    /// Transfer only pending observable draws, never the source's committed history.
+    /// See [`EventProcessingRuntime::drain_pending_from`] for the worker-level operation.
+    ///
+    /// # Errors
+    /// Rejects incompatible process/runtime definitions or invalid moments before mutation.
+    pub fn drain_pending_observables_from(
+        &mut self,
+        other: &mut Self,
+    ) -> StdResult<(), ObservableError> {
         match (self, other) {
             (ProcessIntegrand::Amplitude(lhs), ProcessIntegrand::Amplitude(rhs)) => {
-                merge_event_processing_runtime(lhs, rhs)
+                drain_pending_observables_from_runtime(
+                    lhs.event_processing_runtime_mut(),
+                    rhs.event_processing_runtime_mut(),
+                )
             }
             (ProcessIntegrand::CrossSection(lhs), ProcessIntegrand::CrossSection(rhs)) => {
-                merge_event_processing_runtime(lhs, rhs)
+                drain_pending_observables_from_runtime(
+                    lhs.event_processing_runtime_mut(),
+                    rhs.event_processing_runtime_mut(),
+                )
             }
-            _ => Err(eyre!(
-                "Cannot merge event-processing runtime for incompatible process integrands."
-            )),
+            _ => Err(ObservableError::IncompatibleDefinition),
         }
     }
 
-    pub fn update_event_processing_runtime(&mut self, iter: usize) {
-        match self {
-            ProcessIntegrand::Amplitude(integrand) => {
-                update_event_processing_runtime(integrand, iter)
-            }
-            ProcessIntegrand::CrossSection(integrand) => {
-                update_event_processing_runtime(integrand, iter)
-            }
+    /// Discard committed and pending observable draws, keeping the warmed definition.
+    /// A new integration starts from this state, even when the integrand was cloned from a
+    /// source that already accumulated draws. Integrands without observables are unchanged.
+    /// See [`Self::pending_observable_sample_count`] for the draws a reset removes.
+    pub fn reset_observable_statistics(&mut self) {
+        let runtime = match self {
+            Self::Amplitude(integrand) => integrand.event_processing_runtime_mut(),
+            Self::CrossSection(integrand) => integrand.event_processing_runtime_mut(),
+        };
+        if let Some(runtime) = runtime {
+            *runtime = EventProcessingRuntime::from(runtime.definition());
         }
     }
 
-    pub fn observable_accumulator_bundle(&self) -> Option<ObservableAccumulatorBundle> {
+    /// Number of observable draws accumulated since the last commit through
+    /// [`Self::update_event_processing_runtime`]. Cloning an integrand copies these draws.
+    pub fn pending_observable_sample_count(&self) -> usize {
+        let runtime = match self {
+            Self::Amplitude(integrand) => integrand.event_processing_runtime(),
+            Self::CrossSection(integrand) => integrand.event_processing_runtime(),
+        };
+        runtime.map_or(0, EventProcessingRuntime::pending_sample_count)
+    }
+
+    /// Commit pending observable draws; see [`EventProcessingRuntime`] for a worker example.
+    ///
+    /// # Errors
+    /// Rejects invalid moments or counter overflow without draining pending draws.
+    pub fn update_event_processing_runtime(&mut self) -> StdResult<(), ObservableError> {
         match self {
-            ProcessIntegrand::Amplitude(integrand) => observable_accumulator_bundle(integrand),
-            ProcessIntegrand::CrossSection(integrand) => observable_accumulator_bundle(integrand),
+            ProcessIntegrand::Amplitude(integrand) => update_event_processing_runtime(integrand),
+            ProcessIntegrand::CrossSection(integrand) => update_event_processing_runtime(integrand),
+        }
+    }
+
+    pub fn take_observable_delta(&mut self) -> Option<ObservableBatchDelta> {
+        match self {
+            ProcessIntegrand::Amplitude(integrand) => take_observable_delta(integrand),
+            ProcessIntegrand::CrossSection(integrand) => take_observable_delta(integrand),
         }
     }
 
@@ -1331,18 +1410,38 @@ impl ProcessIntegrand {
         match self {
             ProcessIntegrand::Amplitude(integrand) => integrand
                 .event_processing_runtime()
-                .is_some_and(EventProcessingRuntime::has_observables),
+                .is_some_and(|runtime| runtime.has_observables()),
             ProcessIntegrand::CrossSection(integrand) => integrand
                 .event_processing_runtime()
-                .is_some_and(EventProcessingRuntime::has_observables),
+                .is_some_and(|runtime| runtime.has_observables()),
         }
     }
 
-    pub fn observable_snapshot_bundle(&self) -> Option<ObservableSnapshotBundle> {
+    /// Snapshot configured observables; see [`EventProcessingRuntime`] for a worker example.
+    /// Returns `None` when no observable runtime is configured.
+    ///
+    /// # Errors
+    /// Rejects invalid pending moments or counter overflow without changing the integrand.
+    pub fn observable_snapshot_bundle(
+        &self,
+    ) -> StdResult<Option<ObservableSnapshotBundle>, ObservableError> {
         match self {
             ProcessIntegrand::Amplitude(integrand) => observable_snapshot_bundle(integrand),
             ProcessIntegrand::CrossSection(integrand) => observable_snapshot_bundle(integrand),
         }
+    }
+
+    pub(crate) fn observable_accumulator_view(
+        &self,
+    ) -> StdResult<Option<Cow<'_, ObservableAccumulatorBundle>>, ObservableError> {
+        let runtime = match self {
+            Self::Amplitude(integrand) => integrand.event_processing_runtime(),
+            Self::CrossSection(integrand) => integrand.event_processing_runtime(),
+        };
+        runtime
+            .filter(|runtime| runtime.has_observables())
+            .map(|runtime| runtime.accumulator_view())
+            .transpose()
     }
 
     pub fn write_observable_snapshots(
@@ -1350,11 +1449,19 @@ impl ProcessIntegrand {
         path: impl AsRef<Path>,
         format: ObservableFileFormat,
     ) -> Result<()> {
-        let Some(bundle) = self.observable_snapshot_bundle() else {
+        let Some(bundle) = self.observable_accumulator_view()? else {
             return Ok(());
         };
-
-        write_observable_snapshot_bundle(&bundle, path.as_ref(), format)
+        match format {
+            ObservableFileFormat::None => Ok(()),
+            ObservableFileFormat::Hwu => Ok(bundle.snapshot_bundle().write_hwu_file(path)?),
+            ObservableFileFormat::Json => {
+                let mut writer = BufWriter::new(File::create(path)?);
+                serde_json::to_writer_pretty(&mut writer, &bundle.snapshot_view())?;
+                writer.flush()?;
+                Ok(())
+            }
+        }
     }
 
     pub fn restore_observable_snapshot_bundle(
@@ -1474,7 +1581,12 @@ fn format_sampling_channel_label(edge_ids: &[usize]) -> String {
     )
 }
 
-pub(crate) fn histogram_process_info_for_integrand<I: ProcessIntegrandImpl>(
+/// Resolve observable categorical labels without warming the integrand.
+/// Saved-state metadata and observable workers share this process context.
+///
+/// # Errors
+/// Returns sampling-channel selection errors from the generated graph catalogue.
+pub fn histogram_process_info_for_integrand<I: ProcessIntegrandImpl>(
     integrand: &I,
 ) -> Result<HistogramProcessInfo> {
     let parameterization_settings = integrand
@@ -1487,16 +1599,13 @@ pub(crate) fn histogram_process_info_for_integrand<I: ProcessIntegrandImpl>(
         .collect_vec();
     let graph_to_group_id = (0..integrand.graph_count())
         .map(|graph_id| {
-            integrand
-                .graph_group_id_for_graph(graph_id)
-                .unwrap_or_else(|| {
-                    panic!(
-                        "graph {} is missing a graph-group mapping for histogram process info",
-                        graph_id
-                    )
-                })
+            integrand.graph_group_id_for_graph(graph_id).ok_or_else(|| {
+                eyre!(
+                    "graph {graph_id} is missing a graph-group mapping for histogram process info"
+                )
+            })
         })
-        .collect_vec();
+        .collect::<Result<Vec<_>>>()?;
     let graph_group_master_names = integrand
         .get_group_structure()
         .iter_enumerated()
@@ -1597,17 +1706,13 @@ pub(crate) fn prepare_buffered_event<T: FloatLike>(
     }
 
     let build_start = Instant::now();
-    let mut event = build_event()?;
+    let event = build_event()?;
     let mut event_processing_time = build_start.elapsed();
     let generated_event_count = usize::from(rotation.is_identity());
 
     let selector_start = Instant::now();
     let selectors_pass = if let Some(runtime) = event_processing_runtime {
-        if rotation.is_identity() {
-            runtime.process_event(&mut event)
-        } else {
-            runtime.process_event_for_selectors(&mut event)
-        }
+        runtime.process_event(&event)?
     } else {
         true
     };
@@ -1642,41 +1747,45 @@ fn process_evaluation_result_runtime<I: ProcessIntegrandImpl>(
     Ok(())
 }
 
-fn merge_event_processing_runtime<I: ProcessIntegrandImpl>(
-    integrand: &mut I,
-    other: &mut I,
-) -> Result<()> {
-    match (
-        integrand.event_processing_runtime_mut(),
-        other.event_processing_runtime_mut(),
-    ) {
-        (Some(lhs), Some(rhs)) => lhs.merge_samples(rhs),
+fn drain_pending_observables_from_runtime(
+    target: Option<&mut EventProcessingRuntime>,
+    source: Option<&mut EventProcessingRuntime>,
+) -> StdResult<(), ObservableError> {
+    match (target, source) {
+        (Some(target), Some(source)) => target.drain_pending_from(source),
+        (None, Some(source)) if source.pending_sample_count() != 0 => {
+            Err(ObservableError::IncompatibleDefinition)
+        }
         _ => Ok(()),
     }
 }
 
-fn update_event_processing_runtime<I: ProcessIntegrandImpl>(integrand: &mut I, iter: usize) {
+fn update_event_processing_runtime<I: ProcessIntegrandImpl>(
+    integrand: &mut I,
+) -> StdResult<(), ObservableError> {
     if let Some(runtime) = integrand.event_processing_runtime_mut() {
-        runtime.update_results(iter);
+        runtime.update_results()?;
     }
+    Ok(())
 }
 
-fn observable_accumulator_bundle<I: ProcessIntegrandImpl>(
-    integrand: &I,
-) -> Option<ObservableAccumulatorBundle> {
+fn take_observable_delta<I: ProcessIntegrandImpl>(
+    integrand: &mut I,
+) -> Option<ObservableBatchDelta> {
     integrand
-        .event_processing_runtime()
+        .event_processing_runtime_mut()
         .filter(|runtime| runtime.has_observables())
-        .map(EventProcessingRuntime::accumulator_bundle)
+        .map(|runtime| runtime.take_delta())
 }
 
 fn observable_snapshot_bundle<I: ProcessIntegrandImpl>(
     integrand: &I,
-) -> Option<ObservableSnapshotBundle> {
+) -> StdResult<Option<ObservableSnapshotBundle>, ObservableError> {
     integrand
         .event_processing_runtime()
         .filter(|runtime| runtime.has_observables())
-        .map(EventProcessingRuntime::snapshot_bundle)
+        .map(|runtime| runtime.snapshot_bundle())
+        .transpose()
 }
 
 fn restore_observable_snapshot_bundle<I: ProcessIntegrandImpl>(
@@ -1691,7 +1800,7 @@ fn restore_observable_snapshot_bundle<I: ProcessIntegrandImpl>(
             "Cannot restore observable snapshots for an integrand without configured observables"
         ));
     }
-    runtime.restore_snapshot_bundle(bundle)
+    Ok(runtime.restore_snapshot_bundle(bundle)?)
 }
 
 fn full_event_multiplicative_factor_precise<T: FloatLike>(
@@ -1719,18 +1828,6 @@ pub(crate) fn apply_full_event_multiplicative_factor_precise<T: FloatLike>(
                     .or_insert_with(|| full_factor.clone());
             }
         }
-    }
-}
-
-pub(crate) fn write_observable_snapshot_bundle(
-    bundle: &ObservableSnapshotBundle,
-    path: &Path,
-    format: ObservableFileFormat,
-) -> Result<()> {
-    match format {
-        ObservableFileFormat::None => Ok(()),
-        ObservableFileFormat::Hwu => bundle.write_hwu_file(path),
-        ObservableFileFormat::Json => bundle.to_json_file(path),
     }
 }
 
@@ -2502,6 +2599,47 @@ impl LmbMultiChannelingSetup {
         Ok(catalogue.coverage_report(&all_lmbs, &massless_edges))
     }
 
+    /// Export structural inputs without preparing kinematics or evaluators.
+    /// See `SamplingCatalogueInputs::resolve` for the shared catalogue resolver.
+    pub fn sampling_catalogue_inputs(&self) -> SamplingCatalogueInputs {
+        SamplingCatalogueInputs {
+            graph_name: self.graph.name.clone(),
+            all_lmbs: self
+                .all_bases
+                .iter_enumerated()
+                .map(|(id, basis)| {
+                    (
+                        usize::from(id),
+                        basis.loop_edges.iter().map(|edge| edge.0).collect(),
+                    )
+                })
+                .collect(),
+            optimized_lmbs: self
+                .lmb_basis_ids
+                .iter()
+                .map(|basis| usize::from(*basis))
+                .collect(),
+            parent_lmb: self
+                .graph
+                .loop_momentum_basis
+                .loop_edges
+                .iter()
+                .map(|edge| edge.0)
+                .collect(),
+            massless_edges: self
+                .graph
+                .underlying
+                .iter_edges()
+                .filter_map(|(_, id, edge)| {
+                    edge.data
+                        .particle
+                        .is_massless(&self.graph.model)
+                        .then_some(id.0)
+                })
+                .collect(),
+        }
+    }
+
     /// Resolve the same selection while supplying E-surface candidates already
     /// enumerated in the master graph frame. Surface existence and geometry are
     /// still prepared per cut/orientation before compilation.
@@ -2511,89 +2649,10 @@ impl LmbMultiChannelingSetup {
         parameterization_settings: &ParameterizationSettings,
         surface_edges: &[Vec<usize>],
     ) -> Result<SamplingChannelCatalogue> {
-        let mut all_lmbs = self
-            .all_bases
-            .iter_enumerated()
-            .map(|(basis_id, basis)| {
-                (
-                    usize::from(basis_id),
-                    basis.loop_edges.iter().map(|edge| edge.0).collect(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let explicit_basis_ids = parameterization_settings
-            .lmb_basis_ids
-            .get(&self.graph.name);
-        let optimized_lmbs = if let Some(basis_ids) = explicit_basis_ids {
-            for &basis_id in basis_ids {
-                self.validate_lmb_basis_id(basis_id, &self.graph.name)?;
-            }
-            // Explicit basis selection is exact and ordered. Automatic soft-coverage
-            // augmentation applies only when the user has not selected the bases.
-            all_lmbs = basis_ids.iter().map(|&id| all_lmbs[id].clone()).collect();
-            for selector in &resolved.selectors {
-                if let SamplingChannelSelector::Lmb(edges) = selector
-                    && !all_lmbs.iter().any(|(_, candidate)| candidate == edges)
-                {
-                    let matching_ids = self
-                        .all_bases
-                        .iter_enumerated()
-                        .filter_map(|(id, basis)| {
-                            basis
-                                .loop_edges
-                                .iter()
-                                .map(|edge| edge.0)
-                                .eq(edges.iter().copied())
-                                .then_some(usize::from(id))
-                        })
-                        .collect::<Vec<_>>();
-                    if !matching_ids.is_empty() {
-                        return Err(SamplingSelectionError::ExcludedLmb {
-                            graph: resolved.graph_name.clone(),
-                            edges: edges.clone(),
-                            basis_ids: matching_ids,
-                            available: all_lmbs,
-                        }
-                        .into());
-                    }
-                }
-            }
-            basis_ids.clone()
-        } else {
-            self.lmb_basis_ids
-                .iter()
-                .map(|basis| usize::from(*basis))
-                .collect()
-        };
-        let parent_lmb = self
-            .graph
-            .loop_momentum_basis
-            .loop_edges
-            .iter()
-            .map(|edge| edge.0)
-            .collect::<Vec<_>>();
-        let massless_edges = self
-            .graph
-            .underlying
-            .iter_edges()
-            .filter_map(|(_, edge_id, edge)| {
-                edge.data
-                    .particle
-                    .is_massless(&self.graph.model)
-                    .then_some(edge_id.0)
-            })
-            .collect::<Vec<_>>();
-        Ok(build_sampling_channel_catalogue_with_surfaces_and_coverage(
+        Ok(self.sampling_catalogue_inputs().resolve(
             resolved,
-            &all_lmbs,
-            &optimized_lmbs,
+            parameterization_settings,
             surface_edges,
-            &parent_lmb,
-            if explicit_basis_ids.is_some() {
-                &[]
-            } else {
-                &massless_edges
-            },
         )?)
     }
 
@@ -2783,15 +2842,7 @@ impl LmbMultiChannelingSetup {
                 graph_name
             )
         })?;
-        Ok(match entry {
-            SamplingCatalogueEntry::Lmb {
-                basis_id, edges, ..
-            } => {
-                format!("lmb[{basis_id}] {:?}", edges)
-            }
-            SamplingCatalogueEntry::Surface { edges, .. } => format!("surface:{edges:?}"),
-            SamplingCatalogueEntry::Named(channel) => channel.name.clone(),
-        })
+        Ok(entry.label())
     }
 
     pub fn sampling_channel_is_lmb(
@@ -3097,6 +3148,47 @@ pub trait ProcessIntegrandImpl {
     type G: GraphTerm;
 
     fn warm_up(&mut self, model: &Model) -> Result<()>;
+
+    /// Validate the discrete selection and return its continuous dimension.
+    /// See [`ProcessIntegrand::expected_x_space_dimension`] for the runtime entry point.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid graph, orientation, channel, or discrete depth.
+    fn expected_x_space_dimension(&self, discrete_dimensions: &[usize]) -> Result<usize> {
+        let sampling = &self.get_settings().sampling;
+        let ResolvedDiscreteSelection { group_id, .. } = resolve_discrete_selection_for_sampling(
+            sampling,
+            discrete_dimensions,
+            self.get_group_structure().len(),
+            |group_id| Some(self.get_master_graph(group_id).get_num_orientations()),
+            |group_id| {
+                let parameterization = sampling.get_parameterization_settings().unwrap_or_default();
+                self.get_master_graph(group_id)
+                    .sampling_channel_ids(&parameterization)
+                    .map(|channels| Some(channels.len()))
+            },
+        )?;
+        let (graph, edge_count) = if matches!(
+            sampling,
+            SamplingSettings::DiscreteGraphs(DiscreteGraphSamplingSettings {
+                sampling_type: DiscreteGraphSamplingType::TropicalSampling(_),
+                ..
+            })
+        ) {
+            let group_id = group_id.ok_or_else(|| {
+                eyre!("Tropical sampling requires a discrete graph-group selection.")
+            })?;
+            let graph = self.get_master_graph(group_id).get_graph();
+            (graph, Some(graph.iter_loop_edges().count()))
+        } else {
+            (self.get_graph(0).get_graph(), None)
+        };
+        Ok(get_n_dim_for_n_loop_momenta(
+            sampling,
+            graph.get_loop_number(),
+            edge_count,
+        ))
+    }
 
     /// Ordered generation choices; the first is the default for omitted level selections.
     fn generated_representations(&self) -> &[RepresentationMode] {
@@ -3853,6 +3945,8 @@ pub trait GraphTerm {
         parameterization_settings: &ParameterizationSettings,
     ) -> Result<LmbIndex>;
     fn get_tropical_sampler(&self) -> &SampleGenerator<3>;
+    /// Whether this graph carries the generated tropical table, without accessing it.
+    fn has_tropical_sampler(&self) -> bool;
     fn get_mut_param_builder(&mut self) -> &mut ParamBuilder<f64>;
     fn get_real_mass_vector(&self) -> Result<EdgeVec<Option<F<f64>>>>;
 
@@ -4979,6 +5073,61 @@ enum EvaluationSource<'a> {
 }
 
 impl<'a> EvaluationSource<'a> {
+    fn is_in_domain<I: ProcessIntegrandImpl>(&self, integrand: &I) -> Result<bool> {
+        let mut sample = match self {
+            Self::XSpace(sample) => *sample,
+            Self::Momentum { input, .. } => {
+                if input
+                    .loop_momenta
+                    .iter()
+                    .flatten()
+                    .any(|coordinate| !coordinate.0.is_finite())
+                {
+                    return Err(eyre!("Momentum-space coordinates must be finite."));
+                }
+                return Ok(true);
+            }
+            Self::Prepared { original, .. } => return original.is_in_domain(integrand),
+        };
+        let mut discrete_dimensions = SmallVec::<[usize; 3]>::new();
+        let coordinates = loop {
+            match sample {
+                Sample::Continuous(_, coordinates) => break coordinates,
+                Sample::Uniform(_, discrete, coordinates) => {
+                    discrete_dimensions.extend_from_slice(discrete);
+                    break coordinates;
+                }
+                Sample::Discrete(_, index, child) => {
+                    discrete_dimensions.push(*index);
+                    sample = child.as_deref().ok_or_else(|| {
+                        eyre!("Discrete sample is missing its continuous coordinates.")
+                    })?;
+                }
+            }
+        };
+        if coordinates
+            .iter()
+            .any(|coordinate| !coordinate.0.is_finite())
+        {
+            return Err(eyre!("Integration-space coordinates must be finite."));
+        }
+        if coordinates
+            .iter()
+            .all(|coordinate| coordinate.0 > 0.0 && coordinate.0 < 1.0)
+        {
+            return Ok(true);
+        }
+        let expected_dimension = integrand.expected_x_space_dimension(&discrete_dimensions)?;
+        if coordinates.len() != expected_dimension {
+            return Err(eyre!(
+                "Expected {} x-space coordinates for this integrand selection, got {}.",
+                expected_dimension,
+                coordinates.len()
+            ));
+        }
+        Ok(false)
+    }
+
     fn canonical_sample(&self) -> Option<&'a GammaLoopSample<ArbPrec>> {
         match self {
             Self::Prepared { sample, .. } => Some(sample),
@@ -5530,6 +5679,39 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
             "reference acceptance does not support tropical sampling"
         ));
     }
+    if !source.is_in_domain(integrand)? {
+        evaluation_metadata.total_timing = start_eval.elapsed();
+        let precision = create_stability_iterator(stability, use_arb_prec)
+            .first()
+            .ok_or_else(|| eyre!("Evaluation requires at least one stability level."))?
+            .precision;
+        macro_rules! zero_result {
+            ($scalar:ty, $variant:ident) => {{
+                let weight = F::<$scalar>::from_ff64(wgt);
+                let zero = weight.zero();
+                PreciseEvaluationResult::$variant(GenericEvaluationResult {
+                    reference_moments: matches!(target, EvaluationTarget::Reference(_)).then(
+                        || ReferenceMoments {
+                            second_moment: zero.zero(),
+                            jacobian_min: 0.0,
+                            jacobian_max: 0.0,
+                        },
+                    ),
+                    integrand_result: Complex::new_re(zero),
+                    absolute_integrand_result: Some(Complex::new_re(weight.zero())),
+                    parameterization_jacobian: Some(weight.one()),
+                    integrator_weight: weight,
+                    event_groups: Default::default(),
+                    evaluation_metadata,
+                })
+            }};
+        }
+        return Ok(match precision {
+            Precision::Double => zero_result!(f64, Double),
+            Precision::Quad => zero_result!(f128, Quad),
+            Precision::Arb => zero_result!(ArbPrec, Arb),
+        });
+    }
     let prepared = (|| {
         let mut anchor = source.prepare_draw(integrand, &mut evaluation_metadata)?;
         if let (Some(sample), EvaluationTarget::Physical(model)) = (&mut anchor, target) {
@@ -6028,6 +6210,7 @@ fn evaluate_momentum_configuration_precise<I: ProcessIntegrandImpl>(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::drain_pending_observables_from_runtime;
     use super::{
         GraphTerm, LmbMultiChannelingSetup, RuntimeCache, SamplingChannelCompileContext,
         SamplingChannelId, SamplingSelectionError, create_stability_iterator,
@@ -6045,6 +6228,7 @@ pub(crate) mod tests {
         BareMomentumSample, ExternalFourMomenta, LoopMomenta, MomentumSample,
     };
     use crate::momentum::signature::LoopExtSignature;
+    use crate::observables::{EventProcessingRuntime, ObservableError, ObservableSample};
     use crate::settings::RuntimeSettings;
     use crate::settings::global::OrientationPattern;
     use crate::settings::runtime::{
@@ -6062,6 +6246,32 @@ pub(crate) mod tests {
     use symbolica::atom::AtomCore;
     use three_dimensional_reps::RepresentationMode;
     use typed_index_collections::TiVec;
+
+    #[test]
+    fn pending_observable_drain_rejects_absent_receiver_without_losing_source() {
+        let mut source = EventProcessingRuntime::default();
+        let draw = ObservableSample::new(source.definition(), Vec::new()).unwrap();
+        source.accumulate_contribution(&draw).unwrap();
+        let before = source.clone().take_delta();
+        assert!(matches!(
+            drain_pending_observables_from_runtime(None, Some(&mut source)),
+            Err(ObservableError::IncompatibleDefinition)
+        ));
+        assert_eq!(source.clone().take_delta(), before);
+        let mut target = EventProcessingRuntime::default();
+        drain_pending_observables_from_runtime(Some(&mut target), Some(&mut source)).unwrap();
+        assert_eq!(target.take_delta().sample_count(), 1);
+        assert_eq!(source.take_delta().sample_count(), 0);
+    }
+
+    #[test]
+    fn pending_observable_drain_accepts_absent_or_empty_sources() {
+        let mut empty = EventProcessingRuntime::default();
+        drain_pending_observables_from_runtime(None, None).unwrap();
+        drain_pending_observables_from_runtime(None, Some(&mut empty)).unwrap();
+        drain_pending_observables_from_runtime(Some(&mut empty), None).unwrap();
+        assert_eq!(empty.take_delta().sample_count(), 0);
+    }
 
     /// Use the existing generated scalar cut fixture for a fixed-source body
     /// retry. Its normalized q target makes a missing/doubled J*w observable.
@@ -7589,7 +7799,7 @@ pub(crate) mod tests {
                 .as_f64()
                 .unwrap();
             assert!((reported - f64::from(exponent)).abs() < 1.0e-10);
-            let statistics = StatisticsCounter::from_evaluation_results(&[evaluation]);
+            let statistics = StatisticsCounter::from_evaluation_results(&[evaluation]).unwrap();
             let Some(NumericalStabilityMedian::InRange {
                 log10_relative_accuracy,
             }) = statistics
@@ -9019,9 +9229,9 @@ pub(crate) mod tests {
             |_| Ok::<Option<usize>, eyre::Report>(Some(8)),
         )
         .unwrap();
-        assert_eq!(selected.0, Some(GroupId(2)));
-        assert_eq!(selected.1, Some(5));
-        assert_eq!(selected.2, Some(SamplingChannelId::from(7)));
+        assert_eq!(selected.group_id, Some(GroupId(2)));
+        assert_eq!(selected.orientation_id, Some(5));
+        assert_eq!(selected.channel_id, Some(SamplingChannelId::from(7)));
 
         let error = super::resolve_discrete_selection_for_sampling(
             &settings,

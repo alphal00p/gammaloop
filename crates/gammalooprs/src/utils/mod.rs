@@ -4890,7 +4890,10 @@ pub(crate) fn compute_surface_and_volume<T: FloatLike>(n_dim: usize, radius: F<T
     )
 }
 
-pub(crate) fn get_n_dim_for_n_loop_momenta(
+/// Continuous x-space dimension shared by evaluation and saved-state descriptions.
+/// Tropical sampling requires the selected graph's loop-edge count in `n_edges`.
+/// See `ProcessIntegrand::expected_x_space_dimension` for validated discrete selections.
+pub fn get_n_dim_for_n_loop_momenta(
     settings: &SamplingSettings,
     n_loop_momenta: usize,
     n_edges: Option<usize>, // for tropical parameterization, we need to know the number of edges

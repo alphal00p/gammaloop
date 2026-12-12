@@ -528,6 +528,7 @@
   };
 
   workspacePackageExtraSourceRoots.compileTimeTest = {
+    "feynkit-observables" = ["crates/feynkit-observables/tests/fixtures/v3-legacy-distance.json"];
     spynso3 = [
       "crates/spynso3/tests/evaluator_horner.py"
       "crates/spynso3/tests/installed_symbolic_preview.py"

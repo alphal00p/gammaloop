@@ -35,6 +35,149 @@ as stable integration points. Prefer the state-loading and structured-operation 
 here; use the #link("reference/rust/")[Rust orientation] to choose a crate, then use that
 revision's Rustdoc for exact signatures, trait implementations, and lower-level types.
 
+=== Inspect saved states without loading evaluators
+
+Every explicit state save publishes `state_metadata.json`. Use the independent
+`StateMetadataReader`, not `StateLoadOption` or `GammaLoopAPI`, for catalogue and
+sampler setup. Reading does not import the Symbolica archive, decode graphs or
+expressions, activate shared libraries, compile sampling maps, or allocate histogram
+statistics. A model is a lazy, content-checked JSON reference rather than a symbolic
+object embedded in the metadata.
+
+```rust
+use gammaloop_api::state_metadata::{DescribeRequest, StateMetadataReader};
+
+let reader = StateMetadataReader::open("./state")?;
+let description = reader.describe_integrand(&DescribeRequest {
+    process_id: Some(0),
+    integrand_name: Some("default".into()),
+    ..Default::default()
+})?;
+let revision = &description.saved_revision;
+for branch in description.domain.branches() {
+    println!("{:?}: {} coordinates", branch.local_group, branch.continuous_dimensions);
+}
+```
+
+The Python reader is independent of an evaluator session:
+
+```python
+from gammaloop import StateMetadataReader
+
+reader = StateMetadataReader("./state")
+description = reader.describe_integrand(process_id=0, integrand_name="default")
+catalogue = reader.metadata
+model_data = reader.read_json_artifact(catalogue["model"]["definition"])
+```
+
+The catalogue retains saved process IDs, integrand kinds and names, ordered graph
+groups, member graph identities, and ungenerated entries. Omitted selections must
+identify exactly one integrand: ambiguous or missing selections are errors, not
+implicit first-entry choices. A description includes:
+
+- A conditional sampling domain. Follow `domain.axes` in order; each branch gives
+  continuous dimensionality, optional orientation/channel cardinalities, and its
+  group indices. Tropical dimensions use the selected group's loop-edge count;
+  momentum-space inputs are loop-major finite Cartesian three-vectors. Rust's
+  `domain.dimension(discrete_indices)` checks a complete local selection.
+- Effective sampling settings and the production channel catalogue, including
+  canonical selectors, ordered entries, and categorical labels. The resolver is
+  shared with evaluation; metadata never invents an alternative channel order.
+- FeynKit observable definitions and resolved histogram schemas, keyed by stable
+  observable names. Display titles may repeat. Uniform continuous axes are encoded
+  by their endpoints and bin count, rather than allocating an array of edges.
+  Covariance, the cluster mitigation distance, and selections remain user choices.
+  There are no bin contents, accumulated moments or covariance matrices.
+- Output components, supported details/diagnostics, and separate observable-support
+  and observables-configured flags. Numeric values exclude the outer sampler weight;
+  observable contributions already include it once.
+- Saved revision, integrand/program identity, domain identity, physics identity,
+  and effective configuration identity. These are conservative content/compatibility
+  keys, not a proof of algebraic equivalence between independently generated programs.
+- Generated representations, arithmetic precisions, configured precision ladder,
+  frozen compilation mode, required artifacts, producer platform, and external
+  compilation status. The external evaluator ABI has no independent version number:
+  this is reported explicitly, and actual loading still verifies host compatibility.
+  Compiled payloads may retain absolute library paths; relocating files does not
+  promise that those references can be activated without recompilation.
+  Libraries referenced outside the managed payload layout have a separate fingerprint
+  inventory; they are not silently copied into the state.
+- Physical context, model/parameter-file references, runtime model overlays,
+  kinematics, loop counts and frozen generation-point constraints.
+
+`sampling.graph_names` is an exact master-name filter preserving saved order, just
+as in evaluation. `graph_groups` optionally restricts/reorders the sampler's domain
+*after* that filter; it does not rebuild the integrand. Each branch therefore exposes
+`local_group`, `evaluation_group` (the discrete index to pass to that integrand), and
+`original_group` (its saved identity). Observable process categories describe the
+named-filtered integrand, not the sampler's compact index space.
+Reordering the same selected groups changes domain/configuration identities but
+not the physics identity; restricting the selected population changes both.
+Process IDs are saved IDs: selective full loading renumbers retained processes,
+so resolve `process_name` in that loaded state rather than reusing a saved numeric ID.
+
+Runtime overrides are JSON objects: Rust uses `DescribeRequest.overrides`; Python
+uses `overrides_json`. Objects merge recursively and arrays replace. Supported
+changes include sampling, quantities, selectors, observable policies, integration
+settings and stability levels/recording. Cache/event flags and selecting the always
+generated `SingleParametric` evaluator are supported. Changing rotations, model
+parameters, kinematics, subtraction, other general physics settings, or supplying
+arbitrary preprocessing commands reports `RequiresPreparation`. This conservative
+boundary does not bypass value-dependent generation constraints. Python metadata
+failures raise `ValueError(code, message)`, including `requires_preparation`,
+`invalid_selection`, `incomplete_save`, and `revision_mismatch`.
+
+=== Revision and immutability contract
+
+Managed saves take an exclusive state lock and leave a pending marker until all
+payloads, generation summaries, model files, run history and configuration files
+have been written. Publication uses an atomic metadata replacement; readers use
+shared leases. Interrupted saves fail closed rather than serving old metadata for
+new payloads. Artifact-only compilation holds the exclusive state lock for its whole duration
+and checks for a published state only under that lock, so it cannot overtake a concurrent
+first save. When the state was published, compilation, including a failed attempt,
+invalidates the sidecar until the next explicit save. Metadata reads never repair, upgrade or
+write to a state; read-only sessions keep their existing restrictions. Old states without a
+sidecar report `Missing`; explicitly load and save them to create one.
+Metadata schema 5 accompanies observable protocol 5, which records closed upper edges and the
+CosTheta beam selection and no longer accepts the retired `afb` quantity; use a two-bin
+`CosTheta` histogram with full covariance instead. A fresh run with a positive distance-only
+misbinning setting clusters cuts within each complete event group. Remove any explicit
+`misbinning_mode` from the card. Restart earlier integration workspaces and rebuild accumulated
+observables from draws under the chosen rule. Older metadata sidecars
+report `UnsupportedSchema`; regenerate them by explicitly loading and saving a compatible
+state. The full saved-generation payload still follows main's separate version-27 policy.
+On Unix, a directory lease also protects copied read-only states without
+`state_metadata.lock`; readers do not recreate the file. Existing lockfiles remain
+part of cooperative synchronization. Platforms without directory-lock support require
+the lockfile and report an explicit lease error when it is absent. Managed payload,
+control-file and mutation-ancestry symlinks are rejected before writing or pruning.
+Read-side root-directory aliases and explicitly referenced external libraries remain supported.
+Graph selection and copy replacement change in-memory state first; obsolete saved artifacts
+are removed only by explicit save. Manifests and metadata are atomically replaced so a
+failed manifest write cannot corrupt the previous manifest and block retry.
+
+`reader.ensure_current()` cheaply detects managed revision changes. Use
+`State::load_at_revision(path, expected_revision, selection)` to guard the transition
+from inspection to full loading. Content identities remain unchanged when a saved
+directory is copied byte-for-byte to another location. They do not rely on inode,
+mtime or the directory's absolute path. The locking contract assumes cooperating
+writers on a filesystem supporting advisory locks; first-time migration of an old
+state must not race a legacy reader/writer.
+The load lease ends after decoding; it is not a lifetime lock on an evaluation
+session. Keep deployed states and their external libraries immutable while workers
+use them, rather than overwriting libraries that may already be mapped into a process.
+
+An external file editor does not participate in that contract. After manual edits,
+untrusted transfers or deployment, call `reader.verify_integrity()` explicitly;
+it scans and hashes the recorded artifact inventory and checks for additions.
+The inventory covers saved root inputs and the process payload tree, not logs,
+drawings, integration workspaces or arbitrary output directories. Updating Monte
+Carlo results therefore does not change the saved-state revision.
+Do not use it on the sampler's ordinary metadata-only hot path. A failed save is
+not automatically rolled back: finish an explicit save from the owning session,
+or restore a known complete state before resuming readers.
+
 === Rust reference map
 
 This authored map separates the supported workflow from the much larger compiled surface.
@@ -143,22 +286,76 @@ connected workflows rather than forty unrelated entry points:
 #boundary("Result ownership", [
   Objects returned by evaluation and integration are snapshots. Mutating a Python list or
   dictionary derived from them does not update the live GammaLoop session. The explicit mutable
-  exception is `HistogramAccumulator`, whose methods update caller-owned aggregation state.
+  exceptions are `HistogramAccumulator`, `ObservableAccumulator`, and `ObservableBundle`,
+  whose methods update caller-owned aggregation state.
 ])
 
-#boundary("Caller-owned histogram correlation limit", [
-  Do not yet use `HistogramAccumulator.fill_continuous_sample` or `fill_discrete_sample` to replay
-  raw correlated event entries when more than one entry can land in the same bin. The helper
-  counts the call as one sample but currently accumulates the entries' squared weights separately,
-  unlike the native observable path, which groups their weights before recording one bin sample.
-  Keep production histograms in the configured native observable pipeline until this statistical
-  contract is aligned.
+#boundary("Caller-owned histogram sample boundary", [
+  Pass all correlated entries from one independent draw together to
+  `HistogramAccumulator.fill_continuous_sample` or `fill_discrete_sample`.
+  Each call counts as one sample, including empty calls. Splitting one draw across calls
+  incorrectly treats its parts as independent. Configure covariance and group-local
+  mitigation through the standalone FeynKit observable definitions.
 ])
 
 === Aggregate independent histogram samples
 
-This safe standalone use keeps one entry per bin in each independent sample. Merge pending worker
-state before committing it, then retain raw sums and squared sums for later combinations:
+For configured observables, `api.observable_bundle_definition()` exports a self-contained
+standalone definition with resolved model defaults and process-domain context.
+`api.observable_bundle()` instantiates an empty receiving bundle. These objects are independent
+of the integrand's internal statistics.
+GammaLoop forwards the configured observable definition; it does not select or enable covariance
+recording on the user's behalf. Configure that policy before producing samples or deltas. A receiver
+cannot recover moments that were not recorded, and a changed definition has a different identity.
+
+```python
+bundle = api.observable_bundle()
+delta = api.evaluate_observables(points)
+bundle.merge_delta(delta)
+histograms = bundle.snapshot()
+```
+
+`evaluate_observables` returns only `ObservableBatchDelta`: no numerical result wrapper, sample
+list, raw event buffers, or batch diagnostics. Pass a one-row array for a single sample.
+Each draw's transient events are reduced immediately, before evaluating the next draw. Workers
+never instantiate dense observable or covariance arrays; only the receiver owns those objects.
+The serialized delta contains the definition identity and sparse moments, not the definition.
+Transient events and numerical results required for evaluation and stability checks still exist.
+
+When numerical results are also wanted, use `evaluate_samples(points, return_observables=True)`
+and merge `batch.observable_delta`. The same option is available for `evaluate_sample`; its delta counts
+one attempt. Observable processing includes the supplied integration weights and counts finite
+out-of-domain zero results. Raw events are omitted from these responses unless `return_events=True`
+is also supplied. Attempting to replay an omitted event buffer through `add_sample` raises an
+error: merge the delta instead. The ordinary evaluation interface remains non-accumulating and
+unchanged when the new option is disabled.
+
+Rust callers use `ObservableBundleRequest::definition` or `instantiate`, and
+`EvaluateSamples::run_observables` for a delta alone, or `run_with_observables` for numerical results
+as well. Native integration workers likewise reduce sparse
+sample contributions and transfer only pending deltas. Distributed receivers must be initialized
+with the corresponding definition; retries and population separation remain integration-layer
+responsibilities. Python deltas offer `to_bytes` / `from_bytes` using the same versioned binary
+format as FeynKit's standalone bindings and Rust methods. JSON remains available for inspection.
+Unsupported versions, wrong payload kinds, truncation, and trailing bytes are errors; compatibility
+with the receiving definition is checked at merge.
+
+To assemble contributions from the same draw, use `accumulator.prepare_sample(result, coefficient)`
+on raw evaluation results, `accumulator.combine_same_draw(parts)`, and
+`accumulator.accumulate_contribution(complete)`. `ObservableSample` also supports binary and JSON
+transport. Each part must contain complete mitigation groups and its complete weight.
+Independent draws must not use this operation; merge their deltas instead. No group- or draw-ID
+inference, scheduling, or retry deduplication is performed by the observable layer.
+
+GammaLoop's `HistogramSnapshot` retains covariance and estimator provenance, rather than only
+projecting per-bin fields. Its `rebinning_descriptor()` reports supported uniform factors and
+arbitrary boundary partitions, including after previous rebinnings. Use `allows(boundaries)`
+or `rejection_reason(boundaries)` to inspect a choice before calling `rebin_at(boundaries)`.
+Snapshots also expose `rebin`, `rebin_to_edges`, `covariance`, `integral`, `statistical_status_json`,
+and full raw `to_json`. These operations delegate to the standalone statistical implementation.
+
+Entries within one histogram sample-fill call are correlated: weights landing in the same bin are summed before
+squaring. Retain raw sums and squared sums for later combinations of independent sample batches:
 
 // docs-example: compile gammaloop-python-histogram-accumulator
 ```python
@@ -179,13 +376,14 @@ assert snapshot.bins[0].sum_weights / snapshot.sample_count == 1.0
 assert snapshot.bins[2].sum_weights == 3.0
 assert snapshot.bins[2].sum_weights_squared == 9.0
 assert right.snapshot().sample_count == 0
-assert len(left.rebin(2).snapshot().bins) == 2
+assert len(left.rebin(4).bins) == 1
 ```
 
 `snapshot()` includes both committed and pending samples. `update_results()` moves pending values
 into the completed counters; it is not needed merely to inspect the current snapshot. A successful
-`merge_in_place` consumes only the donor's pending samples, so merge worker accumulators before
-committing them.
+`merge_in_place` consumes all donor statistics, including committed samples. Rebinning returns
+an analysis snapshot, not a resumable accumulator. With covariance recording disabled, the
+inclusive in-range merge remains available; other merges require the necessary cross moments.
 
 == Inspect and evaluate an existing state
 
@@ -322,6 +520,17 @@ Every momentum-space row must therefore have a coordinate count divisible by thr
 of complete triplets must match the selected integrand, graph, or graph group. `approach` axes use
 the same layout and dimension as their midpoint. The CLI, structured Rust API, and Python API all
 reach the same input builder and reject incomplete triplets before numerical evaluation.
+Momentum-space components must be finite. NaN and infinity are rejected before
+point-dependent preparation, including threshold solves, and integrand evaluation.
+
+Integration-space coordinates containing NaN or infinity remain errors, as do invalid
+discrete selections and incorrect dimensions. Otherwise, a finite coordinate outside
+the open interval `(0, 1)`, including either endpoint, returns a zero contribution,
+an explicit zero `absolute_integrand_result`, and empty event groups.
+Mapping, stability retries, integrand evaluation, and
+observable calculation are skipped. Batches retain one result per input in the
+original order, with the original sampler weight. Explicit accumulation still
+counts these zero samples for normalization and statistical errors.
 
 Precision selection is independent of the coordinate layout. With `use_arb_prec=false`, the
 configured stability ladder may evaluate and escalate through `f64`, `f128`, and arbitrary

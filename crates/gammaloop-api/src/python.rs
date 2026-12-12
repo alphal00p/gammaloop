@@ -5,17 +5,22 @@ use pyo3_stub_gen::{Result as StubResult, StubInfo};
 #[cfg(feature = "python-stubs")]
 use std::env;
 
+use crate::commands::observables::ObservableBundleRequest;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use gammaloop_tracing_filter::LogFormat;
 use gammalooprs::graph::{self, FeynmanGraph, Graph, LMBext};
 use gammalooprs::integrands::evaluation::{BatchSampleEvaluationResult, SampleEvaluationResult};
+use gammalooprs::observables::HistogramBinSnapshot;
 use gammalooprs::observables::{
-    AdditionalWeightKey, DiscreteBinOrdering, Event, EventGroup, GenericAdditionalWeightInfo,
-    GenericThresholdCountertermComponentWeight, GenericThresholdCountertermEventInfo,
-    HistogramAccumulatorState, HistogramSnapshot, HistogramStatisticsSnapshot,
-    ThresholdCountertermComponentOccurrence,
+    AdditionalWeightKey, CenteredMoment, ContinuousHistogramConfig, DiscreteBinOrdering, Event,
+    EventGroup, GenericAdditionalWeightInfo, GenericThresholdCountertermComponentWeight,
+    GenericThresholdCountertermEventInfo, HistogramAccumulatorState, HistogramSnapshot,
+    HistogramStatisticsSnapshot, ThresholdCountertermComponentOccurrence,
 };
-use gammalooprs::observables::{EventProcessingRuntime, ObservableSnapshotBundle};
+use gammalooprs::observables::{
+    EventProcessingRuntime, ObservableAccumulatorBundle, ObservableBatchDelta,
+    ObservableBundleDefinition, ObservableSample, ObservableSnapshotBundle, RebinningDescriptor,
+};
 use gammalooprs::processes::{
     DotExportSettings, ProcessCollection, ThresholdCountertermAssociationMetadata,
     ThresholdCountertermComponentKind, ThresholdCountertermComponentMetadata,
@@ -33,13 +38,18 @@ use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph};
 use linnet::parser::set::DotGraphSet;
 use linnet::parser::DotGraph;
 use numpy::{PyReadonlyArray1, PyReadonlyArray2};
+use pyo3::types::{PyBytes, PyBytesMethods};
 use std::fmt::Display;
+use std::sync::Arc;
 
+mod observable_estimates;
 mod residue_map;
+mod state_metadata;
 use residue_map::{
     PyLinearEnergyExpression, PyResidue, PyResidueMap, PyResidueMapKey, PyResidueVariant,
     PyThermalDistributionFactor, PyThermalNumerator, PyThermalWeight,
 };
+use state_metadata::PyStateMetadataReader;
 
 use crate::commands::evaluate_samples::EvaluateSamples;
 use crate::commands::import::model::ImportModel;
@@ -213,6 +223,7 @@ fn python_module(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
 }
 
 fn register_python_api(m: &Bound<PyModule>) -> PyResult<()> {
+    m.add_class::<PyStateMetadataReader>()?;
     m.add_class::<GammaLoopAPI>()?;
     m.add_class::<LogLevel>()?;
     m.add_class::<DotExportSettings>()?;
@@ -244,6 +255,10 @@ fn register_python_api(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<PyAdditionalWeight>()?;
     m.add_class::<PyHistogramAccumulator>()?;
     m.add_class::<PyObservableAccumulator>()?;
+    m.add_class::<PyObservableBundle>()?;
+    m.add_class::<PyObservableBatchDelta>()?;
+    m.add_class::<PyObservableSample>()?;
+    m.add_class::<PyRebinningDescriptor>()?;
     m.add_class::<PyHistogramSnapshot>()?;
     m.add_class::<PyHistogramBinSnapshot>()?;
     m.add_class::<PyHistogramStatisticsSnapshot>()?;
@@ -1365,20 +1380,264 @@ pub struct PyObservableAccumulator {
     inner: EventProcessingRuntime,
 }
 
+/// Sparse, independently mergeable observable statistics from an evaluation batch.
+/// Use ``bundle.merge_delta(result.observable_delta)`` exactly once per batch.
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
+#[pyclass(name = "ObservableBatchDelta", frozen, from_py_object)]
+#[derive(Clone)]
+pub struct PyObservableBatchDelta {
+    inner: Arc<ObservableBatchDelta>,
+}
+
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
+#[pymethods]
+impl PyObservableBatchDelta {
+    /// Encode the same versioned binary format as FeynKit's ObservableBatchDelta.
+    /// Example: payload = result.observable_delta.to_bytes().
+    fn to_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = self.inner.to_bytes().map_err(to_py_value_error)?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+    /// Decode exactly one delta; unsupported, truncated, or trailing data raises ValueError.
+    /// Example: delta = ObservableBatchDelta.from_bytes(payload).
+    #[staticmethod]
+    fn from_bytes(source: &Bound<'_, PyBytes>) -> PyResult<Self> {
+        Ok(Self {
+            inner: Arc::new(
+                ObservableBatchDelta::from_bytes(source.as_bytes()).map_err(to_py_value_error)?,
+            ),
+        })
+    }
+    /// Attempt count, including zero and selection-rejected samples.
+    #[getter]
+    fn sample_count(&self) -> usize {
+        self.inner.sample_count()
+    }
+    /// Serialize the compact payload, not a full histogram snapshot.
+    fn to_json(&self) -> PyResult<String> {
+        serde_json::to_string(self.inner.as_ref()).map_err(to_py_value_error)
+    }
+    /// Deserialize a payload; definition and structural validation occur at merge.
+    #[staticmethod]
+    fn from_json(source: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: Arc::new(serde_json::from_str(source).map_err(to_py_value_error)?),
+        })
+    }
+}
+
+/// Sparse contribution before moments are formed. Obtain it with
+/// accumulator.prepare_sample(result, coefficient), combine disjoint parts of
+/// one draw, then call accumulator.accumulate_contribution(complete).
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
+#[pyclass(name = "ObservableSample", frozen, from_py_object)]
+#[derive(Clone)]
+pub struct PyObservableSample {
+    inner: ObservableSample,
+}
+
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
+#[pymethods]
+impl PyObservableSample {
+    /// Serialize the contribution without forming second moments. See the class example.
+    fn to_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = self.inner.to_bytes().map_err(to_py_value_error)?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+    /// Decode the shared FeynKit/GammaLoop contribution format; validate its structure on use.
+    #[staticmethod]
+    fn from_bytes(source: &Bound<'_, PyBytes>) -> PyResult<Self> {
+        Ok(Self {
+            inner: ObservableSample::from_bytes(source.as_bytes()).map_err(to_py_value_error)?,
+        })
+    }
+    /// JSON counterpart of to_bytes, for inspection or text transport.
+    fn to_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.inner).map_err(to_py_value_error)
+    }
+    /// Restore a JSON contribution; compatibility and structure are checked on use.
+    #[staticmethod]
+    fn from_json(source: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: serde_json::from_str(source).map_err(to_py_value_error)?,
+        })
+    }
+}
+
+/// Compact merge capabilities of the current histogram, independent of sample values.
+/// Example: options = histogram.rebinning_descriptor(); options.uniform_factors().
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
+#[pyclass(name = "RebinningDescriptor", frozen, from_py_object)]
+#[derive(Clone)]
+pub struct PyRebinningDescriptor {
+    inner: RebinningDescriptor,
+}
+
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
+#[pymethods]
+impl PyRebinningDescriptor {
+    /// Number of current in-range bins. See the class example.
+    #[getter]
+    fn bin_count(&self) -> usize {
+        self.inner.bin_count()
+    }
+    /// Whether this histogram kind supports contiguous rebinning.
+    #[getter]
+    fn supported(&self) -> bool {
+        self.inner.is_supported()
+    }
+    /// For each start, every exclusive end up to this limit is supported.
+    #[getter]
+    fn contiguous_end_limits(&self) -> Vec<usize> {
+        self.inner.contiguous_end_limits().to_vec()
+    }
+    /// Additional supported (start, exclusive end) ranges, sorted and unique.
+    #[getter]
+    fn aggregate_ranges(&self) -> Vec<(usize, usize)> {
+        self.inner
+            .aggregate_ranges()
+            .iter()
+            .map(|range| (range.start, range.end))
+            .collect()
+    }
+    /// Supported equal-size merge factors, in ascending order.
+    fn uniform_factors(&self) -> Vec<usize> {
+        self.inner.uniform_factors().collect()
+    }
+    /// Test a full partition without constructing statistics or raising for unsupported merges.
+    fn allows(&self, boundaries: Vec<usize>) -> bool {
+        self.inner.check_boundaries(&boundaries).is_ok()
+    }
+    /// Explain an unsupported partition; None means structurally supported.
+    fn rejection_reason(&self, boundaries: Vec<usize>) -> Option<String> {
+        self.inner
+            .check_boundaries(&boundaries)
+            .err()
+            .map(|error| error.to_string())
+    }
+    /// Serialize canonical index-based coverage, not histogram moments.
+    fn to_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.inner).map_err(to_py_value_error)
+    }
+}
+
+/// Receiving observable statistics instantiated with ``api.observable_bundle()``.
+/// Workers return deltas; this object owns the full requested covariance storage.
+///
+/// Examples
+/// --------
+/// ```python
+/// bundle = api.observable_bundle()
+/// batch = api.evaluate_samples(points, return_observables=True)
+/// bundle.merge_delta(batch.observable_delta)
+/// histograms = bundle.snapshot()
+/// ```
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
+#[pyclass(name = "ObservableBundle", skip_from_py_object)]
+pub struct PyObservableBundle {
+    inner: ObservableAccumulatorBundle,
+}
+
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
+#[pymethods]
+impl PyObservableBundle {
+    /// Instantiate from an exported definition without loading a GammaLoop process.
+    #[staticmethod]
+    fn from_definition_json(source: &str) -> PyResult<Self> {
+        let definition: ObservableBundleDefinition =
+            serde_json::from_str(source).map_err(to_py_value_error)?;
+        Ok(Self {
+            inner: definition.accumulator(),
+        })
+    }
+    /// Merge a compatible independent batch. Callers own retry deduplication.
+    fn merge_delta(&mut self, delta: &PyObservableBatchDelta) -> PyResult<()> {
+        self.inner
+            .merge_delta(&delta.inner)
+            .map_err(to_py_value_error)
+    }
+    /// Return current histogram records without mutating the receiver.
+    fn snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        py_observable_dict_from_bundle(py, self.inner.snapshot_bundle())
+    }
+    /// Export raw snapshot statistics and the definition for standalone resumption.
+    fn snapshot_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.inner.snapshot_bundle()).map_err(to_py_value_error)
+    }
+}
+
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
 #[pymethods]
 impl PyObservableAccumulator {
     /// Commit one sample with an explicit outer weight, including zero-weight misses.
     fn add_sample(&mut self, sample: &PyEvaluationResult, coefficient: f64) -> PyResult<()> {
+        let contribution = self.prepare_sample(sample, coefficient)?;
+        self.accumulate_contribution(&contribution)
+    }
+
+    /// Prepare raw retained events without forming statistical moments. The coefficient
+    /// is the complete outer weight. Elided event buffers cannot be replayed.
+    /// Example: part = accumulator.prepare_sample(result, result.integrator_weight).
+    fn prepare_sample(
+        &mut self,
+        sample: &PyEvaluationResult,
+        coefficient: f64,
+    ) -> PyResult<PyObservableSample> {
+        if sample.events_elided {
+            return Err(to_py_value_error(
+                "raw events were omitted; merge the observable_delta instead",
+            ));
+        }
+        Ok(PyObservableSample {
+            inner: self
+                .inner
+                .prepare_sample(&sample.inner.evaluation.event_groups, &F(coefficient))
+                .map_err(to_py_value_error)?,
+        })
+    }
+
+    /// Assemble disjoint parts of one draw, each containing complete mitigation
+    /// groups. Weights and group-local mitigation have already been applied.
+    /// Example: complete = accumulator.combine_same_draw([left, right]).
+    fn combine_same_draw(
+        &self,
+        parts: Vec<PyRef<'_, PyObservableSample>>,
+    ) -> PyResult<PyObservableSample> {
+        Ok(PyObservableSample {
+            inner: self
+                .inner
+                .definition()
+                .combine_same_draw(parts.iter().map(|part| &part.inner))
+                .map_err(to_py_value_error)?,
+        })
+    }
+
+    /// Accumulate exactly one assembled draw. See combine_same_draw for usage.
+    fn accumulate_contribution(&mut self, sample: &PyObservableSample) -> PyResult<()> {
         self.inner
-            .accumulate_sample(&sample.inner.evaluation.event_groups, &F(coefficient))
+            .accumulate_contribution(&sample.inner)
+            .map_err(to_py_value_error)
+    }
+
+    /// Drain only the pending sparse batch, leaving committed checkpoints untouched.
+    fn take_delta(&mut self) -> PyObservableBatchDelta {
+        PyObservableBatchDelta {
+            inner: Arc::new(self.inner.take_delta()),
+        }
+    }
+
+    /// Merge a compatible independent worker batch without reevaluating observables.
+    fn merge_delta(&mut self, delta: &PyObservableBatchDelta) -> PyResult<()> {
+        self.inner
+            .merge_delta(&delta.inner)
             .map_err(to_py_value_error)
     }
 
     /// Merge independent sample statistics without changing the source accumulator.
     fn merge_in_place(&mut self, other: &PyObservableAccumulator) -> PyResult<()> {
+        let snapshot = other.inner.snapshot_bundle().map_err(to_py_value_error)?;
         self.inner
-            .merge_snapshot(&other.inner.snapshot_bundle())
+            .merge_snapshot(&snapshot)
             .map_err(to_py_value_error)
     }
 
@@ -1391,17 +1650,22 @@ impl PyObservableAccumulator {
     ) -> PyResult<Bound<'py, PyAny>> {
         let snapshots = accumulators
             .iter()
-            .map(|accumulator| accumulator.inner.snapshot_bundle())
-            .collect::<Vec<_>>();
-        let estimates = ObservableSnapshotBundle::sum_independent_estimates(&snapshots)
-            .map_err(to_py_value_error)?;
-        let json = serde_json::to_value(estimates.histograms).map_err(to_py_value_error)?;
+            .map(|accumulator| {
+                accumulator
+                    .inner
+                    .snapshot_bundle()
+                    .map_err(to_py_value_error)
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let estimates = observable_estimates::sum(&snapshots).map_err(to_py_value_error)?;
+        let json = serde_json::to_value(estimates).map_err(to_py_value_error)?;
         py_builtin_from_json_value(py, &json)
     }
 
     /// Return mergeable raw histogram statistics, without clearing or committing them.
     fn snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        py_observable_dict_from_bundle(py, &self.inner.snapshot_bundle())
+        let snapshot = self.inner.snapshot_bundle().map_err(to_py_value_error)?;
+        py_observable_dict_from_bundle(py, snapshot)
     }
 }
 
@@ -1435,7 +1699,7 @@ impl PyObservableAccumulator {
 /// assert snapshot.bins[2].sum_weights == 3.0
 /// assert snapshot.bins[2].sum_weights_squared == 9.0
 /// assert right.snapshot().sample_count == 0
-/// assert len(left.rebin(2).snapshot().bins) == 2
+/// assert len(left.rebin(4).bins) == 1
 /// ```
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(name = "HistogramAccumulator", skip_from_py_object)]
@@ -1470,9 +1734,19 @@ impl PyHistogramAccumulator {
     ///     Request logarithmic horizontal-axis rendering.
     /// log_y_axis : bool, default=True
     ///     Request logarithmic vertical-axis rendering.
+    /// include_upper_edge : bool, default=False
+    ///     Assign a coordinate equal to ``x_max`` to the last bin instead of the overflow.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If bounds are nonfinite or unordered, the bin count is zero, or allocation fails.
     #[staticmethod]
-    #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (title, x_min, x_max, n_bins, type_description="AL".to_string(), phase="real".to_string(), value_transform="identity".to_string(), log_x_axis=false, log_y_axis=true))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Preserve the Python keyword-based histogram constructor"
+    )]
+    #[pyo3(signature = (title, x_min, x_max, n_bins, type_description="AL".to_string(), phase="real".to_string(), value_transform="identity".to_string(), log_x_axis=false, log_y_axis=true, include_upper_edge=false))]
     fn continuous(
         title: String,
         x_min: f64,
@@ -1483,19 +1757,22 @@ impl PyHistogramAccumulator {
         value_transform: String,
         log_x_axis: bool,
         log_y_axis: bool,
+        include_upper_edge: bool,
     ) -> PyResult<Self> {
         Ok(Self {
-            inner: HistogramAccumulatorState::continuous(
+            inner: HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
                 title,
                 type_description,
-                py_phase_to_phase(&phase)?,
-                py_value_transform_to_transform(&value_transform)?,
+                phase: py_phase_to_phase(&phase)?,
+                value_transform: py_value_transform_to_transform(&value_transform)?,
                 x_min,
                 x_max,
+                include_upper_edge,
                 log_x_axis,
                 log_y_axis,
                 n_bins,
-            ),
+            })
+            .map_err(to_py_value_error)?,
         })
     }
 
@@ -1525,7 +1802,10 @@ impl PyHistogramAccumulator {
     /// ValueError
     ///     If the range, label count, ordering, or phase is invalid.
     #[staticmethod]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Preserve the Python keyword-based histogram constructor"
+    )]
     #[pyo3(signature = (title, min_bin_id, max_bin_id, ordering="ascending_bin_id".to_string(), labels=None, type_description="AL".to_string(), phase="real".to_string(), log_y_axis=true))]
     fn discrete(
         title: String,
@@ -1537,29 +1817,7 @@ impl PyHistogramAccumulator {
         phase: String,
         log_y_axis: bool,
     ) -> PyResult<Self> {
-        if max_bin_id < min_bin_id {
-            return Err(exceptions::PyValueError::new_err(format!(
-                "invalid discrete bin range: max_bin_id ({max_bin_id}) must be >= min_bin_id ({min_bin_id})"
-            )));
-        }
-        let n_bins = max_bin_id
-            .checked_sub(min_bin_id)
-            .and_then(|delta| delta.checked_add(1))
-            .ok_or_else(|| exceptions::PyValueError::new_err("invalid discrete bin range"))?
-            as usize;
-        let labels = match labels {
-            Some(labels) if labels.len() != n_bins => {
-                return Err(exceptions::PyValueError::new_err(format!(
-                    "expected {} labels for discrete range [{}, {}], got {}",
-                    n_bins,
-                    min_bin_id,
-                    max_bin_id,
-                    labels.len()
-                )));
-            }
-            Some(labels) => labels.into_iter().map(Some).collect(),
-            None => vec![None; n_bins],
-        };
+        let labels = labels.unwrap_or_default().into_iter().map(Some).collect();
         Ok(Self {
             inner: HistogramAccumulatorState::discrete(
                 title,
@@ -1577,15 +1835,17 @@ impl PyHistogramAccumulator {
 
     /// Return an immutable snapshot including committed and pending samples.
     fn snapshot(&self) -> PyHistogramSnapshot {
-        py_histogram_snapshot_from_snapshot(self.inner.snapshot())
+        PyHistogramSnapshot::from(self.inner.snapshot())
     }
 
-    /// Move pending samples from another compatible accumulator into this one.
+    /// Move all committed and pending samples from another compatible accumulator.
+    /// The source is cleared on success. This Python compatibility method retains
+    /// draining behavior; Rust's same-named method instead borrows its source.
     ///
     /// Parameters
     /// ----------
     /// other : HistogramAccumulator
-    ///     Compatible accumulator whose pending samples are consumed.
+    ///     Compatible accumulator whose entire sample population is consumed.
     ///
     /// Raises
     /// ------
@@ -1597,22 +1857,23 @@ impl PyHistogramAccumulator {
         other: &mut PyHistogramAccumulator,
     ) -> PyResult<()> {
         self.inner
-            .merge_in_place(&mut other.inner)
+            .drain_from(&mut other.inner)
             .map_err(to_py_value_error)
     }
 
     /// Return a copy with each run of adjacent continuous bins combined.
     ///
-    /// Discrete histograms are copied unchanged.
+    /// Returns an analysis snapshot, not a resumable accumulator. Missing
+    /// covariance and discrete histograms are rejected.
     ///
     /// Parameters
     /// ----------
     /// contiguous_bins : int
     ///     Positive number of old bins per new bin; it must divide the bin count.
-    fn rebin(&self, contiguous_bins: usize) -> PyResult<Self> {
+    fn rebin(&self, contiguous_bins: usize) -> PyResult<PyHistogramSnapshot> {
         self.inner
             .rebin(contiguous_bins)
-            .map(|inner| Self { inner })
+            .map(PyHistogramSnapshot::from)
             .map_err(to_py_value_error)
     }
 
@@ -1622,8 +1883,13 @@ impl PyHistogramAccumulator {
     /// ----------
     /// factor : float
     ///     Scale applied to weight sums; squared-weight sums use its square.
-    fn rescale(&mut self, factor: f64) {
-        self.inner.rescale(factor);
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the factor is nonfinite or scaled moments overflow. The accumulator is unchanged.
+    fn rescale(&mut self, factor: f64) -> PyResult<()> {
+        self.inner.rescale(factor).map_err(to_py_value_error)
     }
 
     /// Change the display ordering of a discrete histogram.
@@ -1683,27 +1949,164 @@ impl PyHistogramAccumulator {
     }
 }
 
+#[cfg(test)]
+mod histogram_rescaling_tests {
+    use super::{PyHistogramAccumulator, PyHistogramSnapshot};
+    use gammalooprs::observables::{ContinuousHistogramConfig, HistogramAccumulatorState};
+    use pyo3::exceptions::PyValueError;
+    use pyo3::types::PyAnyMethods;
+    use pyo3::{Bound, Python};
+
+    #[test]
+    fn python_histogram_bin_error_uses_checked_centered_moments() {
+        Python::initialize();
+        Python::attach(|python| {
+            let mut inner =
+                HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())
+                    .unwrap();
+            inner
+                .fill_continuous_sample(&[(0.5, 1e8), (-1.0, 2.0), (2.0, -2.0)])
+                .unwrap();
+            inner
+                .fill_continuous_sample(&[(0.5, 1e8 + 1.0), (-1.0, 4.0), (2.0, -4.0)])
+                .unwrap();
+            let snapshot = Bound::new(python, PyHistogramSnapshot::from(inner.snapshot())).unwrap();
+            let bin = snapshot.getattr("bins").unwrap().get_item(0).unwrap();
+            let error = bin
+                .call_method1("error", (2,))
+                .unwrap()
+                .extract::<f64>()
+                .unwrap();
+            assert_eq!(error, 0.5);
+            assert!(!bin.hasattr("centered_moment").unwrap());
+            for count in [0, 1] {
+                assert_eq!(
+                    bin.call_method1("error", (count,))
+                        .unwrap()
+                        .extract::<f64>()
+                        .unwrap(),
+                    0.0
+                );
+            }
+            for name in ["underflow_bin", "overflow_bin"] {
+                let flow = snapshot.getattr(name).unwrap();
+                assert_eq!(
+                    flow.call_method1("error", (2,))
+                        .unwrap()
+                        .extract::<f64>()
+                        .unwrap(),
+                    1.0
+                );
+                let padded = flow
+                    .call_method1("error", (4,))
+                    .unwrap()
+                    .extract::<f64>()
+                    .unwrap();
+                assert!((padded - (11.0_f64 / 12.0).sqrt()).abs() < 1e-15);
+            }
+            for name in [
+                "x_min",
+                "x_max",
+                "bin_id",
+                "label",
+                "entry_count",
+                "sum_weights",
+                "sum_weights_squared",
+                "mitigated_fill_count",
+            ] {
+                assert!(
+                    bin.hasattr(name).unwrap(),
+                    "missing existing bin attribute {name}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn python_histogram_merge_preserves_draining_compatibility() {
+        Python::initialize();
+        Python::attach(|python| {
+            let receiver = Bound::new(
+                python,
+                PyHistogramAccumulator {
+                    inner: HistogramAccumulatorState::continuous(
+                        ContinuousHistogramConfig::default(),
+                    )
+                    .unwrap(),
+                },
+            )
+            .unwrap();
+            let mut donor =
+                HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())
+                    .unwrap();
+            donor.fill_continuous_sample(&[(0.5, 2.0)]).unwrap();
+            donor.update_results();
+            donor.fill_continuous_sample(&[(0.5, 3.0)]).unwrap();
+            let source = Bound::new(python, PyHistogramAccumulator { inner: donor }).unwrap();
+            receiver.call_method1("merge_in_place", (&source,)).unwrap();
+            let merged = receiver.borrow().inner.snapshot();
+            assert_eq!(merged.sample_count, 2);
+            assert_eq!(merged.bins[0].sum_weights, 5.0);
+            assert_eq!(source.borrow().inner.snapshot().sample_count, 0);
+            assert_eq!(source.borrow().inner.snapshot().bins[0].sum_weights, 0.0);
+        });
+    }
+
+    #[test]
+    fn python_histogram_rescale_errors_preserve_pending_statistics() {
+        Python::initialize();
+        Python::attach(|python| {
+            let mut inner =
+                HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())
+                    .unwrap();
+            inner.fill_continuous_sample(&[(0.5, 2.0)]).unwrap();
+            inner.fill_continuous_sample(&[(0.5, 4.0)]).unwrap();
+            let histogram = Bound::new(python, PyHistogramAccumulator { inner }).unwrap();
+            let before = histogram.borrow().inner.snapshot();
+            for factor in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e200] {
+                let error = histogram.call_method1("rescale", (factor,)).unwrap_err();
+                assert!(error.is_instance_of::<PyValueError>(python));
+                assert_eq!(histogram.borrow().inner.snapshot(), before);
+            }
+            histogram.call_method1("rescale", (-2.0,)).unwrap();
+            let after = histogram.borrow().inner.snapshot();
+            assert_eq!(after.bins[0].sum_weights, -12.0);
+            assert_eq!(after.bins[0].sum_weights_squared, 80.0);
+            assert_eq!(after.sample_count, before.sample_count);
+        });
+    }
+}
+
 /// Raw statistics and optional coordinate metadata for one histogram bin.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
-#[pyclass(from_py_object, name = "HistogramBin", get_all)]
+#[pyclass(from_py_object, name = "HistogramBin")]
 #[derive(Clone)]
 pub struct PyHistogramBinSnapshot {
     /// Lower coordinate edge, or ``None`` for a discrete or overflow bin.
+    #[pyo3(get)]
     pub x_min: Option<f64>,
     /// Upper coordinate edge, or ``None`` for a discrete or underflow bin.
+    #[pyo3(get)]
     pub x_max: Option<f64>,
     /// Discrete bin identifier, or ``None`` for a continuous bin.
+    #[pyo3(get)]
     pub bin_id: Option<isize>,
     /// Optional label of a discrete bin.
+    #[pyo3(get)]
     pub label: Option<String>,
     /// Number of event entries accumulated in this bin.
+    #[pyo3(get)]
     pub entry_count: usize,
     /// Sum of per-sample projected weights for this bin.
+    #[pyo3(get)]
     pub sum_weights: f64,
     /// Sum of squared per-sample projected weights for this bin.
+    #[pyo3(get)]
     pub sum_weights_squared: f64,
-    /// Number of fills produced by paired boundary-misbinning mitigation.
+    /// Number of original entries participating in non-singleton mitigation clusters.
+    #[pyo3(get)]
     pub mitigated_fill_count: usize,
+    centered_moment: Option<CenteredMoment>,
 }
 
 /// Aggregate entry, NaN, and misbinning-mitigation counts for a histogram.
@@ -1715,49 +2118,183 @@ pub struct PyHistogramStatisticsSnapshot {
     pub in_range_entry_count: usize,
     /// Number of entries skipped because their coordinate was non-finite.
     pub nan_value_count: usize,
-    /// Number of entry pairs processed by boundary-misbinning mitigation.
-    pub mitigated_pair_count: usize,
+    /// Number of non-singleton clusters averaged across all complete event groups.
+    pub mitigated_cluster_count: usize,
 }
 
-/// Immutable, mergeable histogram snapshot containing raw per-bin statistics.
+/// Immutable raw histogram, retaining covariance and provenance for further analysis.
+/// Example: histogram.rebinning_descriptor().uniform_factors().
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
-#[pyclass(from_py_object, name = "HistogramSnapshot", get_all)]
+#[pyclass(from_py_object, name = "HistogramSnapshot", frozen)]
 #[derive(Clone)]
 pub struct PyHistogramSnapshot {
-    /// ``"continuous"`` or ``"discrete"``.
-    pub kind: String,
+    inner: HistogramSnapshot,
+}
+
+impl From<HistogramSnapshot> for PyHistogramSnapshot {
+    fn from(inner: HistogramSnapshot) -> Self {
+        Self { inner }
+    }
+}
+
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
+#[pymethods]
+impl PyHistogramSnapshot {
+    /// Continuous or discrete coordinates.
+    #[getter]
+    fn kind(&self) -> String {
+        format!("{:?}", self.inner.kind).to_lowercase()
+    }
     /// Human-readable histogram title.
-    pub title: String,
-    /// HwU ``TYPE@`` description retained with the histogram.
-    pub type_description: String,
-    /// Complex-weight component accumulated: ``"real"`` or ``"imag"``.
-    pub phase: String,
-    /// Coordinate transform: ``"identity"`` or ``"log10"``.
-    pub value_transform: String,
-    /// Whether paired fills can mitigate bin-boundary instability.
-    pub supports_misbinning_mitigation: bool,
-    /// Lower bound of a continuous histogram, otherwise ``None``.
-    pub x_min: Option<f64>,
-    /// Upper bound of a continuous histogram, otherwise ``None``.
-    pub x_max: Option<f64>,
-    /// Number of statistically independent Monte Carlo samples represented.
-    pub sample_count: usize,
-    /// Whether compatible renderers should use a logarithmic horizontal axis.
-    pub log_x_axis: bool,
-    /// Whether compatible renderers should use a logarithmic vertical axis.
-    pub log_y_axis: bool,
-    /// Smallest discrete bin identifier, otherwise ``None``.
-    pub discrete_min_bin_id: Option<isize>,
-    /// Discrete display ordering, otherwise ``None``.
-    pub discrete_ordering: Option<String>,
-    /// Raw statistics for every in-range bin, in display order.
-    pub bins: Vec<PyHistogramBinSnapshot>,
-    /// Raw statistics for entries below a continuous histogram's range.
-    pub underflow_bin: PyHistogramBinSnapshot,
-    /// Raw statistics for entries above a continuous histogram's range.
-    pub overflow_bin: PyHistogramBinSnapshot,
-    /// Histogram-wide entry and mitigation counters.
-    pub statistics: PyHistogramStatisticsSnapshot,
+    #[getter]
+    fn title(&self) -> &str {
+        &self.inner.title
+    }
+    /// HwU TYPE description.
+    #[getter]
+    fn type_description(&self) -> &str {
+        &self.inner.type_description
+    }
+    /// Accumulated complex-weight component.
+    #[getter]
+    fn phase(&self) -> String {
+        format!("{:?}", self.inner.phase).to_lowercase()
+    }
+    /// Coordinate transformation applied before binning.
+    #[getter]
+    fn value_transform(&self) -> String {
+        format!("{:?}", self.inner.value_transform).to_lowercase()
+    }
+    /// Whether this histogram supports group-local boundary mitigation.
+    #[getter]
+    fn supports_misbinning_mitigation(&self) -> bool {
+        self.inner.supports_misbinning_mitigation
+    }
+    /// Lower continuous bound, absent for discrete bins.
+    #[getter]
+    fn x_min(&self) -> Option<f64> {
+        self.inner.x_min
+    }
+    /// Upper continuous bound, absent for discrete bins.
+    #[getter]
+    fn x_max(&self) -> Option<f64> {
+        self.inner.x_max
+    }
+    /// Whether a coordinate equal to the upper bound belongs to the last bin.
+    #[getter]
+    fn include_upper_edge(&self) -> bool {
+        self.inner.include_upper_edge
+    }
+    /// Independent Monte Carlo attempt count.
+    #[getter]
+    fn sample_count(&self) -> usize {
+        self.inner.sample_count
+    }
+    /// Logarithmic horizontal display.
+    #[getter]
+    fn log_x_axis(&self) -> bool {
+        self.inner.log_x_axis
+    }
+    /// Logarithmic vertical display.
+    #[getter]
+    fn log_y_axis(&self) -> bool {
+        self.inner.log_y_axis
+    }
+    /// Smallest discrete identifier, absent for continuous bins.
+    #[getter]
+    fn discrete_min_bin_id(&self) -> Option<isize> {
+        self.inner.discrete_min_bin_id
+    }
+    /// Discrete display ordering.
+    #[getter]
+    fn discrete_ordering(&self) -> Option<String> {
+        self.inner
+            .discrete_ordering
+            .map(|ordering| ordering.as_str().to_string())
+    }
+    /// In-range bin statistics in display order.
+    #[getter]
+    fn bins(&self) -> Vec<PyHistogramBinSnapshot> {
+        self.inner
+            .bins
+            .iter()
+            .enumerate()
+            .map(|(index, bin)| {
+                PyHistogramBinSnapshot::from_bin(bin, self.inner.bin_moment(index).ok())
+            })
+            .collect()
+    }
+    /// Statistics below the histogram range.
+    #[getter]
+    fn underflow_bin(&self) -> PyHistogramBinSnapshot {
+        PyHistogramBinSnapshot::from_bin(
+            &self.inner.underflow_bin,
+            self.inner.bin_moment(self.inner.bins.len()).ok(),
+        )
+    }
+    /// Statistics above the histogram range.
+    #[getter]
+    fn overflow_bin(&self) -> PyHistogramBinSnapshot {
+        PyHistogramBinSnapshot::from_bin(
+            &self.inner.overflow_bin,
+            self.inner.bin_moment(self.inner.bins.len() + 1).ok(),
+        )
+    }
+    /// Entry and mitigation counters.
+    #[getter]
+    fn statistics(&self) -> PyHistogramStatisticsSnapshot {
+        py_histogram_statistics_from_snapshot(self.inner.statistics.clone())
+    }
+    /// Describe supported merges without constructing new histogram statistics.
+    fn rebinning_descriptor(&self) -> PyRebinningDescriptor {
+        PyRebinningDescriptor {
+            inner: self.inner.rebinning_descriptor(),
+        }
+    }
+    /// Return a fresh histogram merging equal-size consecutive groups.
+    fn rebin(&self, factor: usize) -> PyResult<Self> {
+        self.inner
+            .rebin(factor)
+            .map(Self::from)
+            .map_err(to_py_value_error)
+    }
+    /// Return a fresh histogram merging at current bin-boundary indices.
+    fn rebin_at(&self, boundaries: Vec<usize>) -> PyResult<Self> {
+        self.inner
+            .rebin_at(&boundaries)
+            .map(Self::from)
+            .map_err(to_py_value_error)
+    }
+    /// Return a fresh histogram merging at existing physical edges.
+    fn rebin_to_edges(&self, edges: Vec<f64>) -> PyResult<Self> {
+        self.inner
+            .rebin_to_edges(&edges)
+            .map(Self::from)
+            .map_err(to_py_value_error)
+    }
+    /// Covariance of estimated means; missing statistics raise ValueError.
+    fn covariance(&self, left: usize, right: usize) -> PyResult<f64> {
+        self.inner
+            .covariance(left, right)
+            .map_err(to_py_value_error)
+    }
+    /// Integral (mean, standard error) over in-range bins. Insufficient samples yield None.
+    #[pyo3(signature = (start=0, end=None))]
+    fn integral(&self, start: usize, end: Option<usize>) -> PyResult<(Option<f64>, Option<f64>)> {
+        let estimate = self
+            .inner
+            .integral(start..end.unwrap_or(self.inner.bins.len()))
+            .map_err(to_py_value_error)?;
+        Ok((estimate.mean, estimate.error))
+    }
+    /// Describe uncertainty availability and estimator provenance as JSON.
+    fn statistical_status_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.inner.statistical_status()).map_err(to_py_value_error)
+    }
+    /// Serialize complete raw statistics, including retained covariance.
+    fn to_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.inner).map_err(to_py_value_error)
+    }
 }
 
 /// Completed integration result, observable snapshots, and workspace location.
@@ -1932,29 +2469,23 @@ impl PyHistogramBinSnapshot {
         }
     }
 
-    /// Compute the standard error of this bin's Monte Carlo mean.
+    /// Compute the standard error using validated centered sampling moments.
     ///
     /// Parameters
     /// ----------
     /// sample_count : int
-    ///     Number of statistically independent samples represented by the histogram.
+    ///     Histogram sample count, or a larger count that explicitly includes additional
+    ///     zero-contribution draws. Smaller counts cannot describe the stored population.
     ///
     /// Returns
     /// -------
     /// float
     ///     Sample-mean standard error, or zero when it cannot be estimated reliably.
     fn error(&self, sample_count: usize) -> f64 {
-        if sample_count <= 1 {
-            return 0.0;
-        }
-        let n = sample_count as f64;
-        let variance_numerator =
-            self.sum_weights_squared - (self.sum_weights * self.sum_weights) / n;
-        if !variance_numerator.is_finite() || variance_numerator <= 0.0 {
-            0.0
-        } else {
-            (variance_numerator / (n * (n - 1.0))).sqrt()
-        }
+        self.centered_moment
+            .and_then(|moment| moment.variance(sample_count).ok())
+            .map(f64::sqrt)
+            .unwrap_or(0.0)
     }
 }
 
@@ -1975,7 +2506,10 @@ impl PyIntegrationOutput {
     fn observables<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let dict = PyDict::new(py);
         for (slot_key, bundle) in &self.inner.observables {
-            dict.set_item(slot_key, py_observable_dict_from_bundle(py, bundle)?)?;
+            dict.set_item(
+                slot_key,
+                py_observable_dict_from_bundle(py, bundle.clone())?,
+            )?;
         }
         Ok(dict)
     }
@@ -2027,11 +2561,22 @@ pub struct PyStabilityResult {
 #[derive(Clone)]
 pub struct PyEvaluationResult {
     inner: SampleEvaluationResult,
+    observable_delta: Option<Arc<ObservableBatchDelta>>,
+    events_elided: bool,
 }
 
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
 #[pymethods]
 impl PyEvaluationResult {
+    /// Optional sparse statistics requested with return_observables=True. Merge once.
+    #[getter]
+    fn observable_delta(&self) -> Option<PyObservableBatchDelta> {
+        self.observable_delta
+            .as_ref()
+            .map(|inner| PyObservableBatchDelta {
+                inner: inner.clone(),
+            })
+    }
     /// Complex physical contribution including map Jacobians and channel partitions, before the outer-grid weight.
     #[getter]
     fn integrand_result<'py>(&self, py: Python<'py>) -> Bound<'py, PyComplex> {
@@ -2163,11 +2708,22 @@ impl PyEvaluationResult {
 #[derive(Clone)]
 pub struct PyBatchEvaluationResult {
     inner: BatchSampleEvaluationResult,
+    observable_delta: Option<Arc<ObservableBatchDelta>>,
+    events_elided: bool,
 }
 
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
 #[pymethods]
 impl PyBatchEvaluationResult {
+    /// One sparse statistical batch for all returned rows, including zero samples.
+    #[getter]
+    fn observable_delta(&self) -> Option<PyObservableBatchDelta> {
+        self.observable_delta
+            .as_ref()
+            .map(|inner| PyObservableBatchDelta {
+                inner: inner.clone(),
+            })
+    }
     /// Evaluation records in the same order as the requested samples.
     #[getter]
     fn samples(&self) -> Vec<PyEvaluationResult> {
@@ -2175,7 +2731,11 @@ impl PyBatchEvaluationResult {
             .samples
             .iter()
             .cloned()
-            .map(|inner| PyEvaluationResult { inner })
+            .map(|inner| PyEvaluationResult {
+                inner,
+                observable_delta: None,
+                events_elided: self.events_elided,
+            })
             .collect()
     }
 
@@ -2185,7 +2745,7 @@ impl PyBatchEvaluationResult {
             .numerical_stability
             .as_ref()
             .map(|stability| {
-                py_observable_dict_from_bundle(py, &stability.as_observable_snapshot_bundle())
+                py_observable_dict_from_bundle(py, stability.as_observable_snapshot_bundle())
             })
             .transpose()
     }
@@ -2563,7 +3123,6 @@ fn event_from_py_event(event: &PyEvent) -> Event {
                 .as_ref()
                 .map(threshold_counterterm_event_from_py),
         },
-        derived_observable_data: Default::default(),
     }
 }
 
@@ -2581,11 +3140,11 @@ fn event_group_from_py_event_group(group: &PyEventGroup) -> EventGroup {
 
 fn py_observable_dict_from_bundle<'py>(
     py: Python<'py>,
-    bundle: &gammalooprs::observables::ObservableSnapshotBundle,
+    bundle: ObservableSnapshotBundle,
 ) -> PyResult<Bound<'py, PyDict>> {
     let dict = PyDict::new(py);
-    for (name, histogram) in &bundle.histograms {
-        dict.set_item(name, py_histogram_snapshot_from_snapshot(histogram.clone()))?;
+    for (name, histogram) in bundle.histograms {
+        dict.set_item(name, PyHistogramSnapshot::from(histogram))?;
     }
     Ok(dict)
 }
@@ -2630,58 +3189,19 @@ fn to_py_value_error(error: impl Display) -> PyErr {
     exceptions::PyValueError::new_err(error.to_string())
 }
 
-fn py_histogram_snapshot_from_snapshot(snapshot: HistogramSnapshot) -> PyHistogramSnapshot {
-    PyHistogramSnapshot {
-        kind: format!("{:?}", snapshot.kind).to_lowercase(),
-        title: snapshot.title,
-        type_description: snapshot.type_description,
-        phase: format!("{:?}", snapshot.phase).to_lowercase(),
-        value_transform: format!("{:?}", snapshot.value_transform).to_lowercase(),
-        supports_misbinning_mitigation: snapshot.supports_misbinning_mitigation,
-        x_min: snapshot.x_min,
-        x_max: snapshot.x_max,
-        sample_count: snapshot.sample_count,
-        log_x_axis: snapshot.log_x_axis,
-        log_y_axis: snapshot.log_y_axis,
-        discrete_min_bin_id: snapshot.discrete_min_bin_id,
-        discrete_ordering: snapshot
-            .discrete_ordering
-            .map(|ordering| ordering.as_str().to_string()),
-        bins: snapshot
-            .bins
-            .into_iter()
-            .map(|bin| PyHistogramBinSnapshot {
-                x_min: bin.x_min,
-                x_max: bin.x_max,
-                bin_id: bin.bin_id,
-                label: bin.label,
-                entry_count: bin.entry_count,
-                sum_weights: bin.sum_weights,
-                sum_weights_squared: bin.sum_weights_squared,
-                mitigated_fill_count: bin.mitigated_fill_count,
-            })
-            .collect(),
-        underflow_bin: PyHistogramBinSnapshot {
-            x_min: snapshot.underflow_bin.x_min,
-            x_max: snapshot.underflow_bin.x_max,
-            bin_id: snapshot.underflow_bin.bin_id,
-            label: snapshot.underflow_bin.label,
-            entry_count: snapshot.underflow_bin.entry_count,
-            sum_weights: snapshot.underflow_bin.sum_weights,
-            sum_weights_squared: snapshot.underflow_bin.sum_weights_squared,
-            mitigated_fill_count: snapshot.underflow_bin.mitigated_fill_count,
-        },
-        overflow_bin: PyHistogramBinSnapshot {
-            x_min: snapshot.overflow_bin.x_min,
-            x_max: snapshot.overflow_bin.x_max,
-            bin_id: snapshot.overflow_bin.bin_id,
-            label: snapshot.overflow_bin.label,
-            entry_count: snapshot.overflow_bin.entry_count,
-            sum_weights: snapshot.overflow_bin.sum_weights,
-            sum_weights_squared: snapshot.overflow_bin.sum_weights_squared,
-            mitigated_fill_count: snapshot.overflow_bin.mitigated_fill_count,
-        },
-        statistics: py_histogram_statistics_from_snapshot(snapshot.statistics),
+impl PyHistogramBinSnapshot {
+    fn from_bin(bin: &HistogramBinSnapshot, centered_moment: Option<CenteredMoment>) -> Self {
+        Self {
+            x_min: bin.x_min,
+            x_max: bin.x_max,
+            bin_id: bin.bin_id,
+            label: bin.label.clone(),
+            entry_count: bin.entry_count,
+            sum_weights: bin.sum_weights,
+            sum_weights_squared: bin.sum_weights_squared,
+            mitigated_fill_count: bin.mitigated_fill_count,
+            centered_moment,
+        }
     }
 }
 
@@ -2691,7 +3211,7 @@ fn py_histogram_statistics_from_snapshot(
     PyHistogramStatisticsSnapshot {
         in_range_entry_count: stats.in_range_entry_count,
         nan_value_count: stats.nan_value_count,
-        mitigated_pair_count: stats.mitigated_pair_count,
+        mitigated_cluster_count: stats.mitigated_cluster_count,
     }
 }
 
@@ -3714,6 +4234,42 @@ impl GammaLoopAPI {
         )
     }
 
+    /// Export the resolved standalone bundle definition, including jet defaults and
+    /// categorical domains. This does not allocate histogram/covariance statistics.
+    #[pyo3(signature = (process_id=None, integrand_name=None))]
+    pub fn observable_bundle_definition<'py>(
+        &mut self,
+        py: Python<'py>,
+        process_id: Option<usize>,
+        integrand_name: Option<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let definition = ObservableBundleRequest {
+            process_id,
+            integrand_name,
+        }
+        .definition(&mut self.gammaloop_state)
+        .map_err(to_py_value_error)?;
+        let value = serde_json::to_value(definition).map_err(to_py_value_error)?;
+        py_builtin_from_json_value(py, &value)
+    }
+
+    /// Instantiate an independent receiving bundle for sparse evaluation batches.
+    /// Example: ``bundle.merge_delta(api.evaluate_samples(points, return_observables=True).observable_delta)``.
+    #[pyo3(signature = (process_id=None, integrand_name=None))]
+    pub fn observable_bundle(
+        &mut self,
+        process_id: Option<usize>,
+        integrand_name: Option<String>,
+    ) -> PyResult<PyObservableBundle> {
+        let inner = ObservableBundleRequest {
+            process_id,
+            integrand_name,
+        }
+        .instantiate(&mut self.gammaloop_state)
+        .map_err(to_py_value_error)?;
+        Ok(PyObservableBundle { inner })
+    }
+
     /// Evaluate one integration or momentum-space sample.
     ///
     /// Parameters
@@ -3747,6 +4303,9 @@ impl GammaLoopAPI {
     ///     Graph selected for momentum-space evaluation.
     /// orientation : int, optional
     ///     Orientation index for ``graph_name`` in momentum-space evaluation.
+    /// return_observables : bool, default=False
+    ///     Return a sparse observable_delta with the complete sampling weight.
+    ///     Raw events are omitted unless return_events=True is also supplied.
     ///
     /// Returns
     /// -------
@@ -3800,7 +4359,7 @@ impl GammaLoopAPI {
     #[allow(clippy::too_many_arguments)]
     #[pyo3(
         name = "evaluate_sample",
-        signature = (point, process_id=None, integrand_name=None, use_arb_prec=false, minimal_output=false, return_events=None, momentum_space=false, integrator_weight=None, discrete_dim=None, graph_name=None, orientation=None)
+        signature = (point, process_id=None, integrand_name=None, use_arb_prec=false, minimal_output=false, return_events=None, momentum_space=false, integrator_weight=None, discrete_dim=None, graph_name=None, orientation=None, return_observables=false)
     )]
     pub fn evaluate_sample<'py>(
         &mut self,
@@ -3816,6 +4375,7 @@ impl GammaLoopAPI {
         discrete_dim: Option<Vec<usize>>,
         graph_name: Option<String>,
         orientation: Option<usize>,
+        return_observables: bool,
     ) -> Result<PyEvaluationResult> {
         let points =
             ndarray::Array2::from_shape_vec((1, point.len()), point).map_err(|e| eyre!(e))?;
@@ -3828,7 +4388,7 @@ impl GammaLoopAPI {
             ndarray::Array2::from_shape_vec((1, discrete_dims.len()), discrete_dims)
                 .map_err(|e| eyre!(e))?,
         );
-        let res = EvaluateSamples {
+        let request = EvaluateSamples {
             process_id,
             integrand_name,
             use_arb_prec,
@@ -3840,8 +4400,13 @@ impl GammaLoopAPI {
             discrete_dims: discrete_dims.as_ref().map(|dims| dims.view()),
             graph_names: Some(vec![graph_name]),
             orientations: Some(vec![orientation]),
-        }
-        .run(&mut self.gammaloop_state)?;
+        };
+        let (res, observable_delta) = if return_observables {
+            let result = request.run_with_observables(&mut self.gammaloop_state)?;
+            (result.evaluation, Some(Arc::new(result.observables)))
+        } else {
+            (request.run(&mut self.gammaloop_state)?, None)
+        };
         let gammalooprs::integrands::evaluation::BatchSampleEvaluationResult {
             mut samples,
             numerical_stability: _,
@@ -3849,7 +4414,11 @@ impl GammaLoopAPI {
         let value = samples.pop().ok_or_else(|| {
             eyre!("evaluate_sample did not return any result for the single input sample")
         })?;
-        Ok(PyEvaluationResult { inner: value })
+        Ok(PyEvaluationResult {
+            inner: value,
+            observable_delta,
+            events_elided: return_observables && return_events != Some(true),
+        })
     }
 
     /// Evaluate a batch of integration or momentum-space samples.
@@ -3885,6 +4454,9 @@ impl GammaLoopAPI {
     ///     Momentum-space graph selection for each sample.
     /// orientations : Sequence[int | None], optional
     ///     Momentum-space orientation selection for each sample.
+    /// return_observables : bool, default=False
+    ///     Return one sparse observable_delta for all rows, including zero samples.
+    ///     Raw events are omitted unless return_events=True is also supplied.
     ///
     /// Returns
     /// -------
@@ -3946,7 +4518,7 @@ impl GammaLoopAPI {
     #[allow(clippy::too_many_arguments)]
     #[pyo3(
         name = "evaluate_samples",
-        signature = (points, process_id=None, integrand_name=None, use_arb_prec=false, minimal_output=false, return_events=None, momentum_space=false, integrator_weights=None, discrete_dims=None, graph_names=None, orientations=None)
+        signature = (points, process_id=None, integrand_name=None, use_arb_prec=false, minimal_output=false, return_events=None, momentum_space=false, integrator_weights=None, discrete_dims=None, graph_names=None, orientations=None, return_observables=false)
     )]
     pub fn evaluate_samples<'py>(
         &mut self,
@@ -3966,6 +4538,7 @@ impl GammaLoopAPI {
         discrete_dims: Option<PyReadonlyArray2<'py, usize>>,
         graph_names: Option<Vec<Option<String>>>,
         orientations: Option<Vec<Option<usize>>>,
+        return_observables: bool,
     ) -> Result<PyBatchEvaluationResult> {
         let points_rust = points.as_array();
 
@@ -3983,8 +4556,98 @@ impl GammaLoopAPI {
             orientations,
         };
 
-        let res = evaluate_samples.run(&mut self.gammaloop_state)?;
-        Ok(PyBatchEvaluationResult { inner: res })
+        let (res, observable_delta) = if return_observables {
+            let result = evaluate_samples.run_with_observables(&mut self.gammaloop_state)?;
+            (result.evaluation, Some(Arc::new(result.observables)))
+        } else {
+            (evaluate_samples.run(&mut self.gammaloop_state)?, None)
+        };
+        Ok(PyBatchEvaluationResult {
+            inner: res,
+            observable_delta,
+            events_elided: return_observables && return_events != Some(true),
+        })
+    }
+
+    /// Evaluate samples and return only a sparse observable delta.
+    ///
+    /// Parameters
+    /// ----------
+    /// points : numpy.ndarray[numpy.float64]
+    ///     Two-dimensional input, with the same row layout as evaluate_samples.
+    ///     For a single sample, pass a one-row array.
+    /// process_id, integrand_name : optional
+    ///     Select the integrand, as in evaluate_samples.
+    /// use_arb_prec : bool, default=False
+    ///     Force Arb internal evaluation; observable statistics remain float64.
+    /// momentum_space : bool, default=False
+    ///     Interpret rows as flattened spatial loop-momentum triplets.
+    /// integrator_weights, discrete_dims, graph_names, orientations : optional
+    ///     Per-row sampling weights and selections, as in evaluate_samples.
+    ///
+    /// Returns
+    /// -------
+    /// ObservableBatchDelta
+    ///     Fully weighted sufficient statistics, ready for merge_delta or to_json.
+    ///     Includes zero-weight and finite out-of-domain attempts in sample_count.
+    ///
+    /// Raises
+    /// ------
+    /// Exception
+    ///     On invalid inputs, evaluation failure, or invalid observable contributions.
+    ///
+    /// Notes
+    /// -----
+    /// No full histogram bundle, sample-result list, or batch diagnostics are built.
+    /// Events needed for quantities and stability checks are transient: each sample
+    /// is accumulated and released before evaluating the next. Integrand-owned
+    /// observable statistics and event-generation settings are not modified.
+    /// Use evaluate_samples(return_observables=True) if numerical results are also needed.
+    ///
+    /// Examples
+    /// --------
+    /// ```python
+    /// bundle = api.observable_bundle()
+    /// delta = api.evaluate_observables(points)
+    /// bundle.merge_delta(delta)
+    /// ```
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep delta-only evaluation keyword selectors aligned with evaluate_samples"
+    )]
+    #[pyo3(signature = (points, process_id=None, integrand_name=None, use_arb_prec=false, momentum_space=false, integrator_weights=None, discrete_dims=None, graph_names=None, orientations=None))]
+    pub fn evaluate_observables<'py>(
+        &mut self,
+        points: PyReadonlyArray2<'py, f64>,
+        process_id: Option<usize>,
+        integrand_name: Option<String>,
+        use_arb_prec: bool,
+        momentum_space: bool,
+        integrator_weights: Option<PyReadonlyArray1<'py, f64>>,
+        #[gen_stub(override_type(
+            type_repr = "numpy.typing.NDArray[numpy.unsignedinteger] | None",
+            imports = ("numpy", "numpy.typing")
+        ))]
+        discrete_dims: Option<PyReadonlyArray2<'py, usize>>,
+        graph_names: Option<Vec<Option<String>>>,
+        orientations: Option<Vec<Option<usize>>>,
+    ) -> Result<PyObservableBatchDelta> {
+        let request = EvaluateSamples {
+            process_id,
+            integrand_name,
+            use_arb_prec,
+            minimal_output: true,
+            return_generated_events: None,
+            momentum_space,
+            points: points.as_array(),
+            integrator_weights: integrator_weights.as_ref().map(PyReadonlyArray1::as_array),
+            discrete_dims: discrete_dims.as_ref().map(PyReadonlyArray2::as_array),
+            graph_names,
+            orientations,
+        };
+        Ok(PyObservableBatchDelta {
+            inner: Arc::new(request.run_observables(&mut self.gammaloop_state)?),
+        })
     }
 
     /// Import DOT graphs into a new or existing process/integrand collection.
