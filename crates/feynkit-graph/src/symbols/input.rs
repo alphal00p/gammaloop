@@ -87,9 +87,37 @@ static HEADS: LazyLock<HashMap<String, Symbol>> = LazyLock::new(|| {
     .collect()
 });
 
+/// Whether a call's arguments cannot contain bare Spenso `in`/`out` chain markers.
+fn leaves_chain_body(head: &str) -> bool {
+    [
+        kinematics_symbols::momentum(),
+        symbols::spatial_momentum(),
+        kinematics_symbols::external_momentum(),
+        kinematics_symbols::loop_momentum(),
+        symbols::edge_index(),
+        symbols::vertex_index(),
+        symbols::hedge_index(),
+        AIND_SYMBOLS.cind,
+        AIND_SYMBOLS.find,
+        AIND_SYMBOLS.openind,
+        AIND_SYMBOLS.scope,
+        LibraryRep::from(Minkowski {}).symbol(),
+        LibraryRep::from(Lorentz {}).symbol(),
+        LibraryRep::from(Euclidean {}).symbol(),
+        LibraryRep::from(Bispinor {}).symbol(),
+        LibraryRep::from(SpinFundamental {}).symbol(),
+        LibraryRep::from(ColorFundamental {}).symbol(),
+        LibraryRep::from(ColorAdjoint {}).symbol(),
+    ]
+    .iter()
+    .any(|symbol| symbol.get_name() == head)
+}
+
 /// Parse graph input using canonical graph and tensor heads in function position.
 /// Bare scalars can name parameters and couplings of the supplied model, or the
-/// standard constants `dim` and `Nc`. Qualified names, Symbolica built-ins and
+/// standard constants `dim` and `Nc`. Inside `chain` and `trace` bodies, bare `in`
+/// and `out` resolve to Spenso's chain placeholders unless shadowed by `local_scalars`.
+/// Qualified names, Symbolica built-ins (including one-argument Euler `gamma(z)`), and
 /// the caller's namespace for unknown symbols retain their ordinary Symbolica
 /// meanings. GammaLoop DOT retains its native spatial `dot` head in the
 /// `gammalooprs` namespace.
@@ -115,7 +143,7 @@ pub fn parse_expression(
 
 /// Parse graph input like [`parse_expression`], keeping bare scalar names listed
 /// in `local_scalars` in `default_namespace` instead of resolving them as model
-/// parameters or built-in scalar constants.
+/// parameters, built-in scalar constants, or chain placeholders.
 ///
 /// ```
 /// use feynkit_graph::symbols;
@@ -143,28 +171,53 @@ pub fn parse_expression_in_scope(
     // scalar and a tensor head in one expression, for example g*g(i,j).
     let mut token =
         Token::parse(expression, ParseSettings::default()).map_err(ExpressionParseError)?;
-    let mut pending = vec![&mut token];
-    while let Some(node) = pending.pop() {
+    let mut pending = vec![(&mut token, false)];
+    while let Some((node, in_chain)) = pending.pop() {
         match node {
             Token::Fn(_, _, call) => {
                 if let Some((head, args)) = call.split_first_mut() {
-                    if let Token::ID(name) = head
-                        && let Some(&qualified) = HEADS.get(name.as_str())
-                        && !State::is_builtin(name.as_str())
-                        && !(qualified == SPENSO_TAG.dot && default_namespace == "gammalooprs")
-                    {
-                        *name = qualified.get_name().into();
+                    let mut chain_body_start = None;
+                    let mut child_in_chain = in_chain;
+                    if let Token::ID(name) = head {
+                        if let Some(&qualified) = HEADS.get(name.as_str())
+                            && (!State::is_builtin(name.as_str())
+                                || (qualified == AGS.gamma && args.len() != 1))
+                            && !(qualified == SPENSO_TAG.dot && default_namespace == "gammalooprs")
+                        {
+                            *name = qualified.get_name().into();
+                        }
+                        if name.as_str() == SPENSO_TAG.chain.get_name() {
+                            chain_body_start = Some(2);
+                        } else if name.as_str() == SPENSO_TAG.trace.get_name() {
+                            chain_body_start = Some(1);
+                        } else if in_chain && leaves_chain_body(name.as_str()) {
+                            child_in_chain = false;
+                        }
                     }
-                    pending.extend(args);
+                    for (position, arg) in args.iter_mut().enumerate() {
+                        let arg_in_chain = match chain_body_start {
+                            Some(start) => position >= start,
+                            None => child_in_chain,
+                        };
+                        pending.push((arg, arg_in_chain));
+                    }
                 }
             }
-            Token::Op(_, _, _, operands) => pending.extend(operands),
+            Token::Op(_, _, _, operands) => {
+                for operand in operands {
+                    pending.push((operand, in_chain));
+                }
+            }
             Token::ID(name)
                 if !name.contains("::")
                     && !State::is_builtin(name.as_str())
                     && !local_scalars.contains(&name.as_str()) =>
             {
-                if let Some(parameter) = model.and_then(|model| model.scalar_symbol(name)) {
+                if in_chain && name.as_str() == SPENSO_TAG.chain_in.get_stripped_name() {
+                    *name = SPENSO_TAG.chain_in.get_name().into();
+                } else if in_chain && name.as_str() == SPENSO_TAG.chain_out.get_stripped_name() {
+                    *name = SPENSO_TAG.chain_out.get_name().into();
+                } else if let Some(parameter) = model.and_then(|model| model.scalar_symbol(name)) {
                     *name = parameter.get_name().into();
                 } else if name.as_str() == symbols::dimension().get_stripped_name() {
                     *name = symbols::dimension().get_name().into();
@@ -195,6 +248,7 @@ pub fn parse_expression_in_scope(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NumeratorInterface;
     use symbolica::atom::AtomCore;
 
     #[test]
@@ -237,6 +291,112 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn resolves_three_arg_dirac_gamma_and_keeps_one_arg_euler_gamma() {
+        let dirac = parse_expression(
+            "gamma(bis(4,sink(1)),bis(4,source(1)),Q(eid,mink(4)))",
+            "gammalooprs",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            dirac,
+            Atom::parse(
+                "spenso::gamma(spenso::bis(4,sink(1)),spenso::bis(4,source(1)),Q(eid,spenso::mink(4)))",
+                "gammalooprs",
+                ParseSettings::default(),
+            )
+            .unwrap()
+        );
+        let euler = parse_expression("gamma(1/2)", "gammalooprs", None).unwrap();
+        assert_eq!(
+            euler,
+            Atom::parse("gamma(1/2)", "gammalooprs", ParseSettings::default()).unwrap()
+        );
+    }
+
+    #[test]
+    fn resolves_chain_and_trace_placeholders_and_admits_native_idenso_shorthands() {
+        let chain = parse_expression(
+            "chain(bis(4,i),bis(4,j),gamma(in,out,Q(0,mink(4))),gamma(in,out,P(1,mink(4))))",
+            "gammalooprs",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            chain,
+            Atom::parse(
+                "spenso::chain(spenso::bis(4,i),spenso::bis(4,j),spenso::gamma(spenso::in,spenso::out,Q(0,spenso::mink(4))),spenso::gamma(spenso::in,spenso::out,P(1,spenso::mink(4))))",
+                "gammalooprs",
+                ParseSettings::default(),
+            )
+            .unwrap()
+        );
+        let trace = parse_expression(
+            "trace(bis(4),gamma(in,out,Q(0,mink(4))),gamma(in,out,P(1,mink(4))))",
+            "gammalooprs",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            trace,
+            Atom::parse(
+                "spenso::trace(spenso::bis(4),spenso::gamma(spenso::in,spenso::out,Q(0,spenso::mink(4))),spenso::gamma(spenso::in,spenso::out,P(1,spenso::mink(4))))",
+                "gammalooprs",
+                ParseSettings::default(),
+            )
+            .unwrap()
+        );
+        // Outside chain/trace bodies (and inside chain endpoints or shadowed locals), `in`/`out` stay local.
+        assert_eq!(
+            parse_expression("in + out", "gammalooprs", None).unwrap(),
+            Atom::parse("in + out", "gammalooprs", ParseSettings::default()).unwrap()
+        );
+        assert_eq!(
+            parse_expression(
+                "chain(bis(4,in),bis(4,out),gamma(in,out,Q(in,mink(4))))",
+                "gammalooprs",
+                None,
+            )
+            .unwrap(),
+            Atom::parse(
+                "spenso::chain(spenso::bis(4,in),spenso::bis(4,out),spenso::gamma(spenso::in,spenso::out,Q(in,spenso::mink(4))))",
+                "gammalooprs",
+                ParseSettings::default(),
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            parse_expression_in_scope(
+                "trace(bis(4),in*gamma(spenso::in,out,Q(0,mink(4))))",
+                "gammalooprs",
+                None,
+                &["in"],
+            )
+            .unwrap(),
+            Atom::parse(
+                "spenso::trace(spenso::bis(4),in*spenso::gamma(spenso::in,spenso::out,Q(0,spenso::mink(4))))",
+                "gammalooprs",
+                ParseSettings::default(),
+            )
+            .unwrap()
+        );
+
+        // Idenso natively admits slashed vectors, linear combinations, scalar dots, chains, and traces.
+        for expr in [
+            "𝑖*gamma(bis(4,i),bis(4,j),Q(0,mink(4)))",
+            "gamma(bis(4,i),bis(4,j),2*Q(0,mink(4))-P(1,mink(4)))",
+            "g(Q(0,mink(4)),P(1,mink(4)))",
+            "spenso::dot(Q(0,mink(4)),P(1,mink(4)))",
+            "chain(bis(4,i),bis(4,j),gamma(in,out,Q(0,mink(4))),gamma(in,out,P(1,mink(4))))",
+            "trace(bis(4),gamma(in,out,Q(0,mink(4))),gamma(in,out,P(1,mink(4))))",
+        ] {
+            let parsed = parse_expression(expr, "gammalooprs", None).unwrap();
+            NumeratorInterface::admit(parsed, None)
+                .unwrap_or_else(|error| panic!("Idenso must admit `{expr}`: {error}"));
+        }
     }
 
     #[test]

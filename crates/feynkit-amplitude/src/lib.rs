@@ -190,6 +190,11 @@ impl SquaredPairing {
 pub struct AmplitudeLeg {
     pub index: usize,
     pub particle: ParticleId,
+    /// The [`DiagramEdge::effective_mass`](feynkit_graph::DiagramEdge::effective_mass) of
+    /// the leg's edge, which its spin sum uses: its mass override, otherwise the
+    /// particle's model mass, with a massless particle's mass written as `0`. Implicit and
+    /// explicitly stated equal masses therefore describe the same external state.
+    pub mass: Atom,
     pub state: ExternalState,
     pub slots: Vec<LibrarySlot<AbstractIndex>>,
     pub tensor_index: AbstractIndex,
@@ -577,6 +582,7 @@ impl Amplitude {
             let mut leg = AmplitudeLeg {
                 index: external.index,
                 particle: edge.data.particle,
+                mass: edge.data.effective_mass(diagram.model())?,
                 state: external.state,
                 slots: Vec::new(),
                 tensor_index: AbstractIndex::try_from(old_index.as_view())
@@ -727,12 +733,13 @@ impl SquaredAmplitude {
             let particle = self.amplitude.model().particle_by_id(leg.particle)?;
             if particle.spin == 3
                 && particle.color.unsigned_abs() != 1
-                && particle.is_massless(self.amplitude.model())
+                && leg.mass.is_zero()
                 && !references.contains_key(&index)
             {
                 result.covariant_colored.insert(index);
             }
             let sum = SpinSum::new(particle, self.amplitude.model())?
+                .with_mass(leg.mass.clone())?
                 .with_dimension(&self.amplitude.dimension().to_symbolic())?
                 .averaged(average_initial && leg.state == ExternalState::Incoming);
             let [ket, bra] = [

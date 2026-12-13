@@ -4957,12 +4957,18 @@ mod tests {
             full_expr: Atom::one(),
         });
         assert_eq!(denominators[0].mass_squared, Atom::Zero);
-        assert_ne!(
-            denominators[0].mass_squared,
+        // Import reads the model's `ZERO` override as `0`, so the runtime particle is
+        // massless too.
+        assert_eq!(
             graph.underlying[EdgeIndex(0)]
                 .particle
-                .mass_atom(&graph.model)
-                .pow(2)
+                .mass_atom(&graph.model),
+            Atom::Zero
+        );
+        assert!(
+            graph.underlying[EdgeIndex(0)]
+                .particle
+                .is_massless(&graph.model)
         );
 
         let source = GraphThreeDSource::from_exact_denominators(&graph, &denominators)?;

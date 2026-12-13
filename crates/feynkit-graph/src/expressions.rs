@@ -320,11 +320,7 @@ impl FeynmanDiagram {
         self.graph.denominator_of(
             subgraph,
             |edge_id, edge| {
-                let particle = self.model.particle_by_id(edge.particle)?;
-                let mass = particle
-                    .symbolic_mass(&self.model)
-                    .replace(symbolica::symbol!("UFO::ZERO"))
-                    .with(Atom::Zero);
+                let mass = edge.effective_mass(&self.model)?;
                 Ok(symbols.denominator(edge_id, &mass.pow(2), dimension))
             },
             |edge_id, _| {

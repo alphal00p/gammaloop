@@ -18,6 +18,7 @@ use symbolica::atom::{Atom, AtomCore};
 
 use crate::graph::Graph;
 use crate::graph::dot_keys::RuntimeDotKeys;
+use crate::graph::edge::PossibleParticle;
 use crate::processes::DotExportSettings;
 use crate::utils::{GS, W_};
 use crate::uv::UltravioletGraph;
@@ -226,6 +227,9 @@ impl Graph {
         for (pair, id, data) in self.underlying.iter_edges() {
             let particle = data.data.particle();
             let mut edge = DiagramEdge::new(particle, data.orientation != Orientation::Undirected);
+            if let PossibleParticle::MassOverriddenParticle { mass, .. } = &data.data.particle {
+                edge.mass = Some(mass.clone());
+            }
             edge.numerator = Arc::new(data.data.num.value.clone().into());
             edge.is_dummy = data.data.is_dummy;
             let (source, target, source_slot, target_slot, state) = match pair {

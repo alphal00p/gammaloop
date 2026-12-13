@@ -279,6 +279,13 @@ impl FeynmanDiagram {
                 });
             }
             let mut edge = DiagramEdge::new(particle, directed);
+            if let Some(value) = attributes.get(DotKeys::MASS) {
+                edge.mass = Some(Self::parse_expression(
+                    Some(&model),
+                    DotKeys::MASS,
+                    value.clone(),
+                )?);
+            }
             if let Some(value) = attributes.get(DotKeys::IS_DUMMY) {
                 edge.is_dummy =
                     value
@@ -680,6 +687,10 @@ impl FeynmanDiagram {
             .into_iter()
             .map(|edge| finalized[edge.0])
             .collect();
+        explicit.stated_edge_interfaces = (explicit.edges.iter())
+            .filter(|edge| edges[edge.0].contains_key(DotKeys::NUM_INTERFACE))
+            .copied()
+            .collect();
         let requested = loop_edges
             .values()
             .map(|edge| finalized[edge.0])
@@ -705,13 +716,18 @@ impl FeynmanDiagram {
             diagram.with_given_cuts(given)?
         };
         // Edge shorthand refers to the finalized frame, like transported expressions.
+        // Without a declared order, an edge numerator then takes the named algebra order,
+        // as the projector does, which its shorthand spelling does not change.
         let local = diagram
             .edges()
             .filter(|(edge, ..)| explicit.edges.contains(edge))
             .map(|(edge, _, data)| {
-                let resolved = NumeratorInterface::translate(&data.numerator, |atom| {
+                let mut resolved = NumeratorInterface::translate(&data.numerator, |atom| {
                     Ok::<_, DiagramError>(diagram.resolve_local_edge_indices(atom, edge))
                 })?;
+                if !explicit.stated_edge_interfaces.contains(&edge) {
+                    resolved = resolved.canonicalize_named_interface();
+                }
                 Ok((!resolved.same_value(&data.numerator)).then_some((edge, resolved.into())))
             })
             .filter_map(Result::transpose)

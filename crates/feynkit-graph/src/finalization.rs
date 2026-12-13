@@ -886,17 +886,18 @@ fn generated_graph(
                     }
                     _ => false,
                 },
-                |left_flow, mut left, right_flow, right| match (left_flow, right_flow) {
-                    (Flow::Sink, Flow::Source) => {
-                        left.data.source_slot = right.data.source_slot;
-                        (Flow::Sink, left)
-                    }
-                    (Flow::Source, Flow::Sink) => {
-                        let mut incoming = right;
-                        incoming.data.source_slot = left.data.source_slot;
-                        (Flow::Source, incoming)
-                    }
-                    _ => unreachable!("external connections have opposite process flows"),
+                // The sewn edge keeps the incoming leg's data. The outgoing leg supplies
+                // its source slot and completes a mass override only it states, as its
+                // DOT attributes complete the incoming leg's.
+                |left_flow, left, right_flow, right| {
+                    let (flow, mut incoming, outgoing) = match (left_flow, right_flow) {
+                        (Flow::Sink, Flow::Source) => (Flow::Sink, left, right),
+                        (Flow::Source, Flow::Sink) => (Flow::Source, right, left),
+                        _ => unreachable!("external connections have opposite process flows"),
+                    };
+                    incoming.data.source_slot = outgoing.data.source_slot;
+                    incoming.data.mass = incoming.data.mass.or(outgoing.data.mass);
+                    (flow, incoming)
                 },
             )
             .map_err(|error| DiagramError::Invariant {

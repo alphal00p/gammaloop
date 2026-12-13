@@ -120,6 +120,7 @@ impl crate::graph::Graph {
                     vertices: diagram.vertices().map(|(vertex, _)| vertex).collect(),
                     edges: diagram.edges().map(|(edge, ..)| edge).collect(),
                     projector: true,
+                    ..ExplicitFactors::default()
                 };
                 let graph = Self::from_dot_diagram(&dot)?;
                 graph.validate_full_numerator_tensor_network()?;

@@ -38,9 +38,9 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use feynkit_graph::{
     DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
     DiagramId, DiagramSpectatorCut, DiagramThresholdCandidate, DiagramVertex, DotDiagram,
-    DotNumerator, EdgeId, ExplicitFactors, ExternalLeg, ExternalState, FeynmanDiagram,
-    FeynmanDiagramBuilder, NumeratorInterface, NumeratorSource, NumeratorSourceLabels, VertexId,
-    VertexSlot,
+    DotDialect, DotNumerator, EdgeEndpoints, EdgeId, ExplicitFactors, ExternalLeg, ExternalState,
+    FeynmanDiagram, FeynmanDiagramBuilder, NumeratorInterface, NumeratorSource,
+    NumeratorSourceLabels, VertexId, VertexSlot,
 };
 #[cfg(test)]
 use feynkit_model::VertexRule;
@@ -64,6 +64,7 @@ use spenso::network::library::symbolic::ETS;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::{Minkowski, RepName};
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
+use symbolica::coefficient::CoefficientView;
 use symbolica::id::{AtomTreeIterator, MatchSettings};
 use symbolica::symbol;
 use thiserror::Error;
@@ -186,6 +187,14 @@ pub enum GenerationError {
     ArithmeticOverflow(&'static str),
     #[error("forced cut edge set {edges:?} does not match any generated physical cut")]
     UnknownForcedCut { edges: Vec<usize> },
+    #[error(
+        "mass override '{mass}' makes the model propagator numerator of '{particle}' singular; supply an explicit edge `num`"
+    )]
+    SingularPropagatorMass { particle: String, mass: String },
+    #[error(
+        "cannot apply nonzero mass override '{mass}' to massless fermion '{particle}' whose model propagator carries no mass parameter; supply an explicit edge `num`"
+    )]
+    MasslessFermionMassOverride { particle: String, mass: String },
     #[error(transparent)]
     Grouping(#[from] GroupingError),
     #[error("invalid generation grouping provenance: {0}")]
@@ -1584,6 +1593,9 @@ impl ExternalStatePosition {
     }
 }
 
+/// Propagator numerator templates by particle and edge mass override.
+type PropagatorTemplateCache = HashMap<(ParticleId, Option<Atom>), Arc<NumeratorTemplate>>;
+
 /// Localized factors depend on the immutable model and their index assignment,
 /// not on the rest of the diagram. Graph owners share these fully bound tensors
 /// and may outlive the generator. Misses still compute outside the lock and
@@ -1593,7 +1605,7 @@ struct NumeratorCache {
     interactions: RwLock<HashMap<InteractionNumeratorKey, Arc<SymbolicTensor<PartialStructure>>>>,
     propagators: RwLock<HashMap<PropagatorNumeratorKey, Arc<SymbolicTensor<PartialStructure>>>>,
     interaction_templates: RwLock<HashMap<InteractionNumeratorKey, Arc<NumeratorTemplate>>>,
-    propagator_templates: RwLock<HashMap<ParticleId, Arc<NumeratorTemplate>>>,
+    propagator_templates: RwLock<PropagatorTemplateCache>,
 }
 
 #[derive(Clone, Copy)]
@@ -1825,6 +1837,7 @@ struct InteractionNumeratorKey {
 #[derive(PartialEq, Eq, Hash)]
 struct PropagatorNumeratorKey {
     particle: ParticleId,
+    mass: Option<Atom>,
     edge: usize,
     hedges: [usize; 2],
 }
@@ -1853,11 +1866,15 @@ pub trait FeynmanDiagramRulesExt {
     -> Result<SymbolicTensor<PartialStructure>, GenerationError>;
 
     /// The numerator fragments and the projector that [`Self::apply_feynman_rules`] would
-    /// not rebuild: those that differ from the model's rules, and the fragments of
-    /// vertices without an interaction, which no rule fills. These are the factors a
-    /// short export, [`FeynmanDiagram::to_compact_dot_graph`], must write.
+    /// not rebuild: those that differ from the model's rules, the fragments of vertices
+    /// without an interaction and of edges whose mass override the model's propagator
+    /// refuses, which no rule fills. These are the factors a short export,
+    /// [`FeynmanDiagram::to_compact_dot_graph`], must write. The explicit edges whose
+    /// numerator reading would complete with the colour identity state their interface.
     ///
-    /// A [`DotDiagram`] returns the factors its input wrote.
+    /// A [`DotDiagram`] returns the factors its input wrote. An annotated input writes
+    /// every numerator in full, so it states the interface of each edge whose colour a
+    /// compact reading would complete.
     ///
     /// ```no_run
     /// # use feynkit_generator::{FeynmanDiagramRulesExt, GenerationError};
@@ -1889,7 +1906,32 @@ impl FeynmanDiagramRulesExt for FeynmanDiagram {
     fn explicit_factors(&self) -> Result<ExplicitFactors, GenerationError> {
         self.validate()?;
         let generator = Generator::new(self.model_arc());
-        let ruled = generator.construct_numerators(self.clone(), |_| true)?;
+        // The model has no propagator for a mass override it refuses, so such an edge
+        // needs its own numerator.
+        let mut refused = BTreeSet::new();
+        for (edge, _, data) in self.edges() {
+            let Some(mass) = data.mass_override() else {
+                continue;
+            };
+            if data.external.is_some() || data.is_dummy {
+                continue;
+            }
+            let particle = self.model().particle_by_id(data.particle)?;
+            match generator.propagator_numerator(particle, Some(&mass)) {
+                Ok(_) => {}
+                Err(
+                    GenerationError::SingularPropagatorMass { .. }
+                    | GenerationError::MasslessFermionMassOverride { .. },
+                ) => {
+                    refused.insert(edge);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let ruled = generator.construct_numerators(
+            self.clone(),
+            |owner| !matches!(owner, NumeratorOwner::Edge(edge) if refused.contains(&EdgeId(edge))),
+        )?;
         let vertices = (self.vertices().zip(ruled.vertices()))
             .filter(|((_, vertex), (_, rule))| {
                 vertex.interaction.is_none() || !vertex.numerator.same_value(&rule.numerator)
@@ -1897,15 +1939,19 @@ impl FeynmanDiagramRulesExt for FeynmanDiagram {
             .map(|((vertex, _), _)| vertex)
             .collect();
         let edges = (self.edges().zip(ruled.edges()))
-            .filter(|((_, _, edge), (_, _, rule))| !edge.numerator.same_value(&rule.numerator))
+            .filter(|((edge, _, data), (_, _, rule))| {
+                refused.contains(edge) || !data.numerator.same_value(&rule.numerator)
+            })
             .map(|((edge, ..), _)| edge)
-            .collect();
+            .collect::<BTreeSet<_>>();
+        let stated_edge_interfaces = self.stated_edge_interfaces(&edges)?;
         let projector = !self
             .projector()
             .same_value(&generator.finalized_external_state_projector(self)?);
         Ok(ExplicitFactors {
             vertices,
             edges,
+            stated_edge_interfaces,
             projector,
         })
     }
@@ -1922,6 +1968,13 @@ impl FeynmanDiagramRulesExt for DotDiagram {
                 }
                 NumeratorOwner::Edge(edge) => !self.explicit.edges.contains(&EdgeId(edge)),
             })?;
+        if self.dialect == DotDialect::Compact {
+            let completed = (self.explicit.edges)
+                .difference(&self.explicit.stated_edge_interfaces)
+                .copied()
+                .collect();
+            diagram = diagram.complete_edge_colors(&completed)?;
+        }
         if !self.explicit.projector {
             let projector = generator.finalized_external_state_projector(&diagram)?;
             diagram = diagram.with_projector(projector);
@@ -1948,7 +2001,138 @@ impl FeynmanDiagramRulesExt for DotDiagram {
     }
 
     fn explicit_factors(&self) -> Result<ExplicitFactors, GenerationError> {
-        Ok(self.explicit.clone())
+        let mut explicit = self.explicit.clone();
+        if self.dialect == DotDialect::Annotated {
+            explicit.stated_edge_interfaces =
+                self.diagram.stated_edge_interfaces(&explicit.edges)?;
+        }
+        Ok(explicit)
+    }
+}
+
+/// Colour completion of explicit compact edge numerators, which may omit the colour
+/// identity that the model's propagator carries.
+trait EdgeColorCompletionExt: Sized {
+    /// The model's colour identity of internal edge `edge` when its numerator names
+    /// neither of the edge's colour slots while each incident vertex numerator carries
+    /// the slot its own half-edge contracts with. A scalarized graph, whose vertices
+    /// carry no colour, gets none.
+    fn edge_color_completion(
+        &self,
+        edge: EdgeId,
+        endpoints: EdgeEndpoints,
+        data: &DiagramEdge,
+    ) -> Result<Option<SymbolicTensor<PartialStructure>>, GenerationError>;
+
+    /// The edges among `edges` whose numerator a compact reading would complete with
+    /// its [`Self::edge_color_completion`], so a short export states their interface.
+    fn stated_edge_interfaces(
+        &self,
+        edges: &BTreeSet<EdgeId>,
+    ) -> Result<BTreeSet<EdgeId>, GenerationError>;
+
+    /// Multiply its [`Self::edge_color_completion`] onto the numerator of each edge in
+    /// `edges`.
+    fn complete_edge_colors(self, edges: &BTreeSet<EdgeId>) -> Result<Self, GenerationError>;
+}
+
+impl EdgeColorCompletionExt for FeynmanDiagram {
+    fn edge_color_completion(
+        &self,
+        edge: EdgeId,
+        endpoints: EdgeEndpoints,
+        data: &DiagramEdge,
+    ) -> Result<Option<SymbolicTensor<PartialStructure>>, GenerationError> {
+        let (Some(source), Some(target)) = (endpoints.source, endpoints.target) else {
+            return Ok(None);
+        };
+        if data.external.is_some() || data.is_dummy {
+            return Ok(None);
+        }
+        let particle = self.model().particle_by_id(data.particle)?;
+        let legs = [
+            (DiagramEndpoint::Source, Flow::Source),
+            (DiagramEndpoint::Target, Flow::Sink),
+        ]
+        .map(|(endpoint, flow)| NumeratorHalfEdge {
+            edge: edge.0,
+            hedge: self
+                .half_edge_id(DiagramHalfEdge { edge, endpoint })
+                .expect("internal edge endpoint")
+                .0,
+            flow,
+            spin: particle.spin,
+            color: particle.color,
+        });
+        let instantiation = NumeratorInstantiation::new(NumeratorOwner::Edge(edge.0), &legs);
+        let Some(identity) = instantiation.edge_color_identity(particle.color)? else {
+            return Ok(None);
+        };
+        let identity = NumeratorInterface::admit(identity, None)?;
+        let edge_slots = identity.structure().logical_slots();
+        let written = data.numerator.structure().logical_slots();
+        if edge_slots.iter().any(|slot| {
+            written.iter().any(|port| {
+                port.aind == slot.aind && [slot.rep(), slot.rep().dual()].contains(&port.rep())
+            })
+        }) {
+            return Ok(None);
+        }
+        // Each endpoint carries the port of its own half-edge; a self-loop's vertex
+        // carries both.
+        for (vertex, leg) in [source, target].into_iter().zip(legs) {
+            let index = instantiation.index(leg, 1)?;
+            let Ok(aind) = AbstractIndex::try_from(index.as_view()).map(PartialIndex::from) else {
+                return Ok(None);
+            };
+            let Some(slot) = edge_slots.iter().find(|slot| slot.aind == aind) else {
+                return Ok(None);
+            };
+            let carried = self
+                .vertex(vertex)
+                .expect("an edge endpoint is a vertex")
+                .numerator
+                .structure()
+                .logical_slots()
+                .iter()
+                .any(|port| port.aind == slot.aind && port.rep() == slot.rep().dual());
+            if !carried {
+                return Ok(None);
+            }
+        }
+        Ok(Some(identity))
+    }
+
+    fn stated_edge_interfaces(
+        &self,
+        edges: &BTreeSet<EdgeId>,
+    ) -> Result<BTreeSet<EdgeId>, GenerationError> {
+        let mut stated = BTreeSet::new();
+        for (edge, endpoints, data) in self.edges().filter(|(edge, ..)| edges.contains(edge)) {
+            if self.edge_color_completion(edge, endpoints, data)?.is_some() {
+                stated.insert(edge);
+            }
+        }
+        Ok(stated)
+    }
+
+    fn complete_edge_colors(self, edges: &BTreeSet<EdgeId>) -> Result<Self, GenerationError> {
+        let mut completed = Vec::new();
+        for (edge, endpoints, data) in self.edges().filter(|(edge, ..)| edges.contains(edge)) {
+            if let Some(identity) = self.edge_color_completion(edge, endpoints, data)? {
+                let numerator = data
+                    .numerator
+                    .multiply(&identity)
+                    .map_err(DiagramError::from)?
+                    .canonicalize_named_interface();
+                completed.push((edge, Arc::new(numerator)));
+            }
+        }
+        if completed.is_empty() {
+            Ok(self)
+        } else {
+            Ok(self.with_numerator_fragments([], completed)?)
+        }
     }
 }
 
@@ -2582,7 +2766,10 @@ impl Generator {
                     .expect("internal edge endpoint")
                     .0
             });
-            edges.push((edge, self.edge_numerator(data.particle, edge.0, hedges)?));
+            edges.push((
+                edge,
+                self.edge_numerator(data.particle, data.mass_override().as_ref(), edge.0, hedges)?,
+            ));
         }
         Ok(diagram.with_numerator_fragments(vertices, edges)?)
     }
@@ -2807,12 +2994,125 @@ impl Generator {
         self.cache.stars.repair_graph(graph, &self.model)
     }
 
-    fn propagator_numerator(&self, particle: &Particle) -> Result<(Atom, bool), GenerationError> {
-        match self.model.particle_propagator(particle)? {
-            Some((id, reversed)) => {
-                Ok((self.model.propagator_by_id(id)?.numerator.clone(), reversed))
+    /// The model's propagator numerator of `particle` and whether it is the conjugate's,
+    /// with `mass_override`, a [`DiagramEdge::mass_override`] that writes a zero mass as
+    /// `0`, in place of the model mass. A massless propagator carries no mass to replace,
+    /// so a nonzero override of a massless fermion is refused, as is an override that
+    /// makes the numerator singular.
+    fn propagator_numerator(
+        &self,
+        particle: &Particle,
+        mass_override: Option<&Atom>,
+    ) -> Result<(Atom, bool), GenerationError> {
+        let model_mass =
+            (!particle.is_massless(&self.model)).then(|| particle.symbolic_mass(&self.model));
+        if let Some(new_mass) = mass_override
+            && model_mass.is_none()
+            && !new_mass.is_zero()
+            && particle.spin == 2
+        {
+            return Err(GenerationError::MasslessFermionMassOverride {
+                particle: particle.name.clone(),
+                mass: new_mass.to_plain_string(),
+            });
+        }
+        let Some((id, reversed)) = self.model.particle_propagator(particle)? else {
+            return Ok((Atom::one(), false));
+        };
+        let propagator = &self.model.propagator_by_id(id)?.numerator;
+        let numerator = match (mass_override, model_mass) {
+            (Some(new_mass), Some(model_mass)) if *new_mass != model_mass => {
+                let substituted = Self::substitute_propagator_mass(
+                    propagator.as_view(),
+                    model_mass.as_view(),
+                    new_mass,
+                    &particle.name,
+                )?;
+                // A function the mass enters, such as `log`, may diverge at the new mass.
+                if !substituted.is_finite() {
+                    return Err(GenerationError::SingularPropagatorMass {
+                        particle: particle.name.clone(),
+                        mass: new_mass.to_plain_string(),
+                    });
+                }
+                substituted
             }
-            None => Ok((Atom::one(), false)),
+            _ => propagator.clone(),
+        };
+        Ok((numerator, reversed))
+    }
+
+    fn substitute_propagator_mass(
+        view: AtomView<'_>,
+        model_mass: AtomView<'_>,
+        new_mass: &Atom,
+        particle: &str,
+    ) -> Result<Atom, GenerationError> {
+        if view == model_mass {
+            return Ok(new_mass.clone());
+        }
+        match view {
+            AtomView::Num(_) | AtomView::Var(_) => Ok(view.to_owned()),
+            AtomView::Add(add) => {
+                let terms = add
+                    .iter()
+                    .map(|term| {
+                        Self::substitute_propagator_mass(term, model_mass, new_mass, particle)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Atom::add_many(terms))
+            }
+            AtomView::Mul(mul) => {
+                let factors = mul
+                    .iter()
+                    .map(|factor| {
+                        Self::substitute_propagator_mass(factor, model_mass, new_mass, particle)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Atom::mul_many(factors))
+            }
+            AtomView::Pow(pow) => {
+                let (base, exp) = pow.get_base_exp();
+                let base = Self::substitute_propagator_mass(base, model_mass, new_mass, particle)?;
+                let exp = Self::substitute_propagator_mass(exp, model_mass, new_mass, particle)?;
+                // Zero to a power that is not positive, including `0^0`, has no value.
+                if base.is_zero() && !Self::is_positive_number(exp.as_view()) {
+                    return Err(GenerationError::SingularPropagatorMass {
+                        particle: particle.to_owned(),
+                        mass: new_mass.to_plain_string(),
+                    });
+                }
+                Ok(base.pow(exp))
+            }
+            AtomView::Fun(fun) => {
+                let mut builder = FunctionBuilder::new(fun.get_symbol());
+                for arg in fun.iter() {
+                    builder = builder.add_arg(Self::substitute_propagator_mass(
+                        arg, model_mass, new_mass, particle,
+                    )?);
+                }
+                Ok(builder.finish())
+            }
+        }
+    }
+
+    fn is_positive_number(view: AtomView<'_>) -> bool {
+        let AtomView::Num(number) = view else {
+            return false;
+        };
+        match number.get_coeff_view() {
+            CoefficientView::Natural(n_re, _, n_im, _) => n_im == 0 && n_re > 0,
+            CoefficientView::Large(re, im) => {
+                let re = re.to_rat();
+                im.to_rat().is_zero() && !re.is_negative() && !re.is_zero()
+            }
+            CoefficientView::Float(re, im) => {
+                im.is_zero() && !re.is_zero() && !re.to_float().is_negative()
+            }
+            CoefficientView::FiniteField(..)
+            | CoefficientView::RationalPolynomial(..)
+            | CoefficientView::Infinity(_)
+            | CoefficientView::Indeterminate => false,
         }
     }
 
@@ -3064,11 +3364,13 @@ impl Generator {
     fn edge_numerator(
         &self,
         particle_id: ParticleId,
+        mass_override: Option<&Atom>,
         edge: usize,
         hedges: [usize; 2],
     ) -> Result<Arc<SymbolicTensor<PartialStructure>>, GenerationError> {
         let key = PropagatorNumeratorKey {
             particle: particle_id,
+            mass: mass_override.cloned(),
             edge,
             hedges,
         };
@@ -3082,7 +3384,7 @@ impl Generator {
             return Ok(Arc::clone(numerator));
         }
         let particle = self.model.particle_by_id(particle_id)?;
-        let (propagator, reversed) = self.propagator_numerator(particle)?;
+        let (propagator, reversed) = self.propagator_numerator(particle, mass_override)?;
         let flows = if reversed {
             [Flow::Sink, Flow::Source]
         } else {
@@ -3099,12 +3401,13 @@ impl Generator {
             owner: NumeratorOwner::Edge(edge),
             legs: &legs,
         };
+        let template_key = (particle_id, mass_override.cloned());
         let cached = self
             .numerators
             .propagator_templates
             .read()
             .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .get(&particle_id)
+            .get(&template_key)
             .cloned();
         let template = if let Some(template) = cached {
             template
@@ -3138,7 +3441,7 @@ impl Generator {
                 .expect("propagator template cache was poisoned while publishing a rule");
             Arc::clone(
                 templates
-                    .entry(particle_id)
+                    .entry(template_key)
                     .or_insert_with(|| Arc::new(template)),
             )
         };
@@ -8505,10 +8808,10 @@ mod tests {
             .unwrap();
         let generator = Generator::new(model.clone());
         let (particle_numerator, particle_fallback) = generator
-            .propagator_numerator(model.particle_by_id(particle(&model, 1)).unwrap())
+            .propagator_numerator(model.particle_by_id(particle(&model, 1)).unwrap(), None)
             .unwrap();
         let (antiparticle_numerator, antiparticle_fallback) = generator
-            .propagator_numerator(model.particle_by_id(particle(&model, -1)).unwrap())
+            .propagator_numerator(model.particle_by_id(particle(&model, -1)).unwrap(), None)
             .unwrap();
         assert_eq!(particle_numerator, antiparticle_numerator);
         assert!(!particle_fallback);
@@ -8518,6 +8821,7 @@ mod tests {
                 model
                     .particle_by_id(canonical.edge(internal_edge).particle)
                     .unwrap(),
+                None,
             )
             .unwrap();
         let (first_flow, second_flow) = if used_antiparticle_fallback {
@@ -8725,10 +9029,10 @@ mod tests {
             .unwrap();
         let actual = &actual_data.numerator;
         let (antiparticle_propagator, antiparticle_fallback) = generator
-            .propagator_numerator(model.particle_by_id(particle(&model, -1)).unwrap())
+            .propagator_numerator(model.particle_by_id(particle(&model, -1)).unwrap(), None)
             .unwrap();
         let (particle_propagator, particle_fallback) = generator
-            .propagator_numerator(model.particle_by_id(particle(&model, 1)).unwrap())
+            .propagator_numerator(model.particle_by_id(particle(&model, 1)).unwrap(), None)
             .unwrap();
         assert!(!antiparticle_fallback);
         assert!(!particle_fallback);
@@ -8820,10 +9124,10 @@ mod tests {
         let generator = Generator::new(model.clone());
 
         let (antiparticle_numerator, antiparticle_fallback) = generator
-            .propagator_numerator(model.particle_by_id(particle(&model, -1)).unwrap())
+            .propagator_numerator(model.particle_by_id(particle(&model, -1)).unwrap(), None)
             .unwrap();
         let (particle_numerator, particle_fallback) = generator
-            .propagator_numerator(model.particle_by_id(particle(&model, 1)).unwrap())
+            .propagator_numerator(model.particle_by_id(particle(&model, 1)).unwrap(), None)
             .unwrap();
         assert_eq!(antiparticle_numerator, particle_numerator);
         assert!(antiparticle_fallback);
@@ -8856,15 +9160,15 @@ mod tests {
             let stripped = Model::from_json(&stripped.to_string()).unwrap();
             let stripped_generator = Generator::new(stripped.clone());
             let (_, fallback) = stripped_generator
-                .propagator_numerator(stripped.particle_by_id(particle_id).unwrap())
+                .propagator_numerator(stripped.particle_by_id(particle_id).unwrap(), None)
                 .unwrap();
             assert!(fallback, "{name} must fall back to its conjugate");
             for (edge, hedges) in [(3, [6, 7]), (4, [9, 8])] {
                 let expected = full_generator
-                    .edge_numerator(particle_id, edge, hedges)
+                    .edge_numerator(particle_id, None, edge, hedges)
                     .unwrap();
                 let actual = stripped_generator
-                    .edge_numerator(particle_id, edge, hedges)
+                    .edge_numerator(particle_id, None, edge, hedges)
                     .unwrap();
                 assert_eq!(
                     actual.expression(),
@@ -11881,11 +12185,17 @@ mod tests {
         assert!(!Arc::ptr_eq(&vertex, &other));
         // Symmetric rules can give equal values for distinct bindings; only
         // identical binding keys share the retained tensor.
-        let edge = generator.edge_numerator(particle, 5, [11, 12]).unwrap();
-        let cached_edge = generator.edge_numerator(particle, 5, [11, 12]).unwrap();
+        let edge = generator
+            .edge_numerator(particle, None, 5, [11, 12])
+            .unwrap();
+        let cached_edge = generator
+            .edge_numerator(particle, None, 5, [11, 12])
+            .unwrap();
         assert!(Arc::ptr_eq(&edge, &cached_edge));
         for (owner, hedges) in [(6, [11, 12]), (5, [12, 11])] {
-            let other = generator.edge_numerator(particle, owner, hedges).unwrap();
+            let other = generator
+                .edge_numerator(particle, None, owner, hedges)
+                .unwrap();
             assert!(!Arc::ptr_eq(&edge, &other));
             assert_ne!(edge.expression(), other.expression());
         }
@@ -12577,9 +12887,11 @@ mod tests {
         for pdg in [1, -1] {
             let particle_id = particle(&model, pdg);
             let particle = model.particle_by_id(particle_id).unwrap();
-            let (propagator, reversed) = generator.propagator_numerator(particle).unwrap();
+            let (propagator, reversed) = generator.propagator_numerator(particle, None).unwrap();
             for (edge, hedges) in [(5, [11, 17]), (8, [27, 21])] {
-                let actual = generator.edge_numerator(particle_id, edge, hedges).unwrap();
+                let actual = generator
+                    .edge_numerator(particle_id, None, edge, hedges)
+                    .unwrap();
                 let flows = if reversed {
                     [Flow::Sink, Flow::Source]
                 } else {
@@ -12631,10 +12943,12 @@ mod tests {
             let particle_id = particle(&model, 25);
             let generator = Generator::new(model);
             let particle = generator.model.particle_by_id(particle_id).unwrap();
-            let (propagator, reversed) = generator.propagator_numerator(particle).unwrap();
+            let (propagator, reversed) = generator.propagator_numerator(particle, None).unwrap();
             assert!(!reversed);
             for (edge, hedges) in [(5, [11, 17]), (8, [27, 21])] {
-                let actual = generator.edge_numerator(particle_id, edge, hedges).unwrap();
+                let actual = generator
+                    .edge_numerator(particle_id, None, edge, hedges)
+                    .unwrap();
                 let legs = [Flow::Source, Flow::Sink].map(|flow| NumeratorHalfEdge {
                     edge,
                     hedge: hedges[usize::from(flow == Flow::Sink)],
@@ -12821,5 +13135,666 @@ mod tests {
             expected
         );
         assert!(mapped.is_zero());
+    }
+
+    #[test]
+    fn edge_mass_override_updates_model_propagator_numerator_and_short_export() {
+        let model = Arc::new(standard_model());
+        let dot = r#"digraph haa_massless_top {
+            ext [style=invis];
+            ext -> v0 [particle="H"];
+            v0 -> v1 [particle="t", mass=0];
+            v1 -> v2 [particle="t", mass=m_custom];
+            v2 -> v0 [particle="t"];
+            v1 -> ext [particle="a"];
+            v2 -> ext [particle="a"];
+        }"#;
+        let imported = DotDiagram::from_dot(Arc::clone(&model), dot).unwrap();
+        let ruled = imported.apply_feynman_rules().unwrap();
+
+        let top_mass = model.particle("t").unwrap().symbolic_mass(&model);
+        let custom_mass = Atom::var(symbol!("feynkit_graph::m_custom"));
+        let mut saw_zero = false;
+        let mut saw_custom = false;
+        let mut saw_default = false;
+        for (_, _, edge) in ruled.edges() {
+            if edge.external.is_some() {
+                continue;
+            }
+            let expr = edge.numerator.expression();
+            match &edge.mass {
+                Some(mass) if mass.is_zero() => {
+                    assert!(!expr.contains(&top_mass), "mass=0 top must drop MT: {expr}");
+                    saw_zero = true;
+                }
+                Some(mass) if *mass == custom_mass => {
+                    assert!(
+                        expr.contains(&custom_mass) && !expr.contains(&top_mass),
+                        "mass=m_custom top must substitute MT -> m_custom: {expr}"
+                    );
+                    saw_custom = true;
+                }
+                None => {
+                    assert!(expr.contains(&top_mass), "default top must keep MT: {expr}");
+                    saw_default = true;
+                }
+                other => panic!("unexpected edge mass: {other:?}"),
+            }
+        }
+        assert!(saw_zero && saw_custom && saw_default);
+
+        // Short export must omit `num` on the mass-overridden edges and round-trip cleanly.
+        let explicit = ruled.explicit_factors().unwrap();
+        assert!(
+            explicit.edges.is_empty(),
+            "mass-overridden model propagators should not be marked explicit: {explicit:?}"
+        );
+        let short = ruled.to_compact_dot_graph(&explicit).unwrap().debug_dot();
+        assert!(
+            !short.contains("num="),
+            "short export must omit `num`: {short}"
+        );
+        let reread = DotDiagram::from_dot(Arc::clone(&model), &short)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        assert_eq!(reread.to_dot().unwrap(), ruled.to_dot().unwrap());
+    }
+
+    #[test]
+    fn edge_mass_override_rejects_singular_propagator_and_massive_massless_fermion() {
+        // Unitary-gauge massive vector with 1/MW^2 becomes singular at mass=0.
+        let mut definition = serde_json::to_value(standard_model()).unwrap();
+        for propagator in definition["propagators"].as_array_mut().unwrap() {
+            if propagator["particle"] == "Z" {
+                propagator["numerator"] = json!(
+                    "-1𝑖*(UFO::{}::Metric(UFO::{}::idx(1,1),UFO::{}::idx(1,2))-UFO::{}::P(UFO::{}::idx(1,1))*UFO::{}::P(UFO::{}::idx(1,2))*UFO::{}::MZ^(-2))"
+                );
+            }
+        }
+        let unitary_model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let singular_dot = r#"digraph z_unitary {
+            ext [style=invis];
+            ext -> a [particle="e-"];
+            ext -> a [particle="e+"];
+            a -> b [particle="Z", mass=0];
+            b -> ext [particle="mu-"];
+            b -> ext [particle="mu+"];
+        }"#;
+        let err = DotDiagram::from_dot(Arc::clone(&unitary_model), singular_dot)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap_err();
+        assert!(
+            matches!(err, GenerationError::SingularPropagatorMass { .. }),
+            "expected SingularPropagatorMass, got: {err}"
+        );
+
+        // Structurally massless fermion (`ve` has mass ZERO) refuses nonzero mass without `num`.
+        let sm = Arc::new(standard_model());
+        let ve_dot = r#"digraph ve_mass {
+            ext [style=invis];
+            ext -> a [particle="Z"];
+            a -> b [particle="ve", mass=1];
+            b -> a [particle="ve"];
+            b -> ext [particle="Z"];
+        }"#;
+        let err = DotDiagram::from_dot(Arc::clone(&sm), ve_dot)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap_err();
+        assert!(
+            matches!(err, GenerationError::MasslessFermionMassOverride { .. }),
+            "expected MasslessFermionMassOverride, got: {err}"
+        );
+
+        // Giving an explicit `num` bypasses the model propagator template and succeeds.
+        let ve_explicit_dot = r#"digraph ve_mass_explicit {
+            ext [style=invis];
+            ext -> a [particle="Z"];
+            a -> b [particle="ve", mass=1, num="𝑖*(gamma(bis(4,sink(1)),bis(4,source(1)),Q(eid,mink(4)))+g(bis(4,sink(1)),bis(4,source(1))))"];
+            b -> a [particle="ve"];
+            b -> ext [particle="Z"];
+        }"#;
+        assert!(
+            DotDiagram::from_dot(Arc::clone(&sm), ve_explicit_dot)
+                .unwrap()
+                .apply_feynman_rules()
+                .is_ok()
+        );
+
+        // Massless Feynman-gauge gluon with regulator mass succeeds without error.
+        let gluon_dot = r#"digraph gluon_mass {
+            ext [style=invis];
+            ext -> a [particle="g"];
+            a -> b [particle="g", mass=1];
+            b -> a [particle="g"];
+            b -> ext [particle="g"];
+        }"#;
+        assert!(
+            DotDiagram::from_dot(Arc::clone(&sm), gluon_dot)
+                .unwrap()
+                .apply_feynman_rules()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn explicit_compact_edge_num_auto_fills_colour_only_when_endpoints_carry_colour() {
+        let model = Arc::new(standard_model());
+        // Top-loop H -> aa: explicit massless edge `num` omits colour; vertices carry cof(3).
+        let short_num_dot = r#"digraph haa_short_num {
+            ext [style=invis];
+            ext -> v0 [particle="H"];
+            v0 -> v1 [particle="t", mass=0, num="𝑖*gamma(bis(4,sink(1)),bis(4,source(1)),Q(eid,mink(4)))"];
+            v1 -> v2 [particle="t"];
+            v2 -> v0 [particle="t"];
+            v1 -> ext [particle="a"];
+            v2 -> ext [particle="a"];
+        }"#;
+        let mass_only_dot = r#"digraph haa_mass_only {
+            ext [style=invis];
+            ext -> v0 [particle="H"];
+            v0 -> v1 [particle="t", mass=0];
+            v1 -> v2 [particle="t"];
+            v2 -> v0 [particle="t"];
+            v1 -> ext [particle="a"];
+            v2 -> ext [particle="a"];
+        }"#;
+        let short_ruled = DotDiagram::from_dot(Arc::clone(&model), short_num_dot)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        let mass_ruled = DotDiagram::from_dot(Arc::clone(&model), mass_only_dot)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        // Both diagrams contract to rank 0 (except external states, which are colour singlets).
+        assert_eq!(
+            short_ruled.numerator().unwrap().structure().logical_slots(),
+            mass_ruled.numerator().unwrap().structure().logical_slots()
+        );
+        let top_edge = short_ruled
+            .edges()
+            .find(|(_, _, edge)| edge.mass.as_ref().is_some_and(Atom::is_zero))
+            .unwrap()
+            .2;
+        assert!(
+            top_edge
+                .numerator
+                .expression()
+                .to_canonical_string()
+                .contains("cof"),
+            "colour identity must be added to explicit top edge numerator: {}",
+            top_edge.numerator.expression()
+        );
+
+        // The direct short export of the unruled input leaves the inferred interface
+        // unstated, so its import completes the colour identity again.
+        let input = DotDiagram::from_dot(Arc::clone(&model), short_num_dot).unwrap();
+        let direct = input
+            .diagram
+            .to_compact_dot_graph(&input.explicit_factors().unwrap())
+            .unwrap()
+            .debug_dot();
+        assert!(!direct.contains("num_interface"), "{direct}");
+        let restored = DotDiagram::from_dot(Arc::clone(&model), &direct)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        assert_eq!(
+            restored.to_dot().unwrap(),
+            short_ruled.to_dot().unwrap(),
+            "{direct}"
+        );
+        levels_round_trip(&model, &short_ruled);
+
+        // A stated non-empty interface opts the spin-only numerator out, through the
+        // direct short export and both export levels of the ruled diagram.
+        let stated = ExplicitFactors {
+            stated_edge_interfaces: input.explicit.edges.clone(),
+            ..input.explicit_factors().unwrap()
+        };
+        let opted_out_dot = input
+            .diagram
+            .to_compact_dot_graph(&stated)
+            .unwrap()
+            .debug_dot();
+        assert_eq!(opted_out_dot.matches("num_interface").count(), 1);
+        let opted_out_input = DotDiagram::from_dot(Arc::clone(&model), &opted_out_dot).unwrap();
+        assert_eq!(opted_out_input.explicit_factors().unwrap(), stated);
+        let opted_out = opted_out_input.apply_feynman_rules().unwrap();
+        let spin_only = |diagram: &FeynmanDiagram| {
+            let edge = diagram
+                .edges()
+                .find(|(_, _, edge)| edge.mass.as_ref().is_some_and(Atom::is_zero))
+                .unwrap()
+                .2;
+            !edge
+                .numerator
+                .expression()
+                .to_canonical_string()
+                .contains("cof")
+        };
+        assert!(spin_only(&opted_out));
+        let direct = opted_out_input
+            .diagram
+            .to_compact_dot_graph(&opted_out_input.explicit_factors().unwrap())
+            .unwrap()
+            .debug_dot();
+        assert_eq!(direct, opted_out_dot);
+        let short = levels_round_trip(&model, &opted_out);
+        assert_eq!(short.matches("num_interface").count(), 1, "{short}");
+        let annotated = DotDiagram::from_dot(Arc::clone(&model), &opted_out.to_dot().unwrap())
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        assert!(spin_only(&annotated));
+
+        // Scalarized graph with coloured particle (`node [num=1]`, `edge [num=1]`) must NOT
+        // receive a colour identity because its vertices carry no colour indices.
+        let scalarized_dot = r#"digraph scalarized_gluon {
+            node [num=1];
+            A -> A [particle="g", mass=1, num=1];
+        }"#;
+        let scalarized = DotDiagram::from_dot(Arc::clone(&model), scalarized_dot)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        let gluon = scalarized.edges().next().unwrap().2;
+        assert_eq!(gluon.numerator.expression(), &Atom::num(1));
+    }
+
+    /// The short export of `ruled`, after checking the guarantees of both export levels:
+    /// the short and the full export each import to a diagram whose short and full
+    /// exports equal `ruled`'s, and the imported input's own explicit factors give a
+    /// short export that restores it.
+    fn levels_round_trip(model: &Arc<Model>, ruled: &FeynmanDiagram) -> String {
+        let full = ruled.to_dot().unwrap();
+        let short = ruled
+            .to_compact_dot_graph(&ruled.explicit_factors().unwrap())
+            .unwrap()
+            .debug_dot();
+        for export in [&short, &full] {
+            let imported = DotDiagram::from_dot(Arc::clone(model), export).unwrap();
+            let reread = imported.apply_feynman_rules().unwrap();
+            assert_eq!(reread.to_dot().unwrap(), full, "imported from:\n{export}");
+            let reshort = reread
+                .to_compact_dot_graph(&reread.explicit_factors().unwrap())
+                .unwrap()
+                .debug_dot();
+            assert_eq!(reshort, short, "imported from:\n{export}");
+            let direct = imported
+                .diagram
+                .to_compact_dot_graph(&imported.explicit_factors().unwrap())
+                .unwrap()
+                .debug_dot();
+            let restored = DotDiagram::from_dot(Arc::clone(model), &direct)
+                .unwrap()
+                .apply_feynman_rules()
+                .unwrap();
+            assert_eq!(restored.to_dot().unwrap(), full, "short export:\n{direct}");
+        }
+        short
+    }
+    #[test]
+    fn refused_mass_overrides_keep_their_explicit_numerator_in_short_export() {
+        let sm = Arc::new(standard_model());
+        let ve_dot = r#"digraph ve_mass_explicit {
+            ext [style=invis];
+            ext -> a [particle="Z"];
+            a -> b [particle="ve", mass=1, num="𝑖*(gamma(bis(4,sink(1)),bis(4,source(1)),Q(eid,mink(4)))+g(bis(4,sink(1)),bis(4,source(1))))"];
+            b -> a [particle="ve"];
+            b -> ext [particle="Z"];
+        }"#;
+        let mut definition = serde_json::to_value(standard_model()).unwrap();
+        for propagator in definition["propagators"].as_array_mut().unwrap() {
+            if propagator["particle"] == "Z" {
+                propagator["numerator"] = json!(
+                    "-1𝑖*(UFO::{}::Metric(UFO::{}::idx(1,1),UFO::{}::idx(1,2))-UFO::{}::P(UFO::{}::idx(1,1))*UFO::{}::P(UFO::{}::idx(1,2))*UFO::{}::MZ^(-2))"
+                );
+            }
+        }
+        let unitary = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let z_dot = r#"digraph z_unitary_explicit {
+            ext [style=invis];
+            ext -> a [particle="e-"];
+            ext -> a [particle="e+"];
+            a -> b [particle="Z", mass=0, num="-𝑖*g(mink(4,source(1)),mink(4,sink(1)))"];
+            b -> ext [particle="mu-"];
+            b -> ext [particle="mu+"];
+        }"#;
+        for (model, dot) in [(sm, ve_dot), (unitary, z_dot)] {
+            let ruled = DotDiagram::from_dot(Arc::clone(&model), dot)
+                .unwrap()
+                .apply_feynman_rules()
+                .unwrap();
+            let (overridden, ..) = ruled
+                .edges()
+                .find(|(_, _, edge)| edge.mass.is_some())
+                .unwrap();
+            assert!(
+                ruled
+                    .explicit_factors()
+                    .unwrap()
+                    .edges
+                    .contains(&overridden)
+            );
+            let short = levels_round_trip(&model, &ruled);
+            assert!(
+                short.contains("mass=") && short.contains("num="),
+                "short export must keep the override and its numerator:\n{short}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_mass_overrides_match_for_both_spellings() {
+        let sm = Arc::new(standard_model());
+        let ve_numerator = |mass: &str| {
+            let dot = format!(
+                r#"digraph ve_zero {{
+                    ext [style=invis];
+                    ext -> a [particle="Z"];
+                    a -> b [particle="ve", mass={mass}];
+                    b -> a [particle="ve"];
+                    b -> ext [particle="Z"];
+                }}"#
+            );
+            let ruled = DotDiagram::from_dot(Arc::clone(&sm), &dot)
+                .unwrap()
+                .apply_feynman_rules()
+                .unwrap();
+            let edge = ruled
+                .edges()
+                .find(|(_, _, edge)| edge.mass.is_some())
+                .unwrap()
+                .2;
+            assert_eq!(edge.mass_override(), Some(Atom::Zero));
+            edge.numerator.expression().clone()
+        };
+        // A massless fermion takes either spelling of a zero mass.
+        assert_eq!(ve_numerator("ZERO"), ve_numerator("0"));
+
+        let mut definition = serde_json::to_value(standard_model()).unwrap();
+        for propagator in definition["propagators"].as_array_mut().unwrap() {
+            if propagator["particle"] == "Z" {
+                propagator["numerator"] = json!(
+                    "-1𝑖*(UFO::{}::Metric(UFO::{}::idx(1,1),UFO::{}::idx(1,2))-UFO::{}::P(UFO::{}::idx(1,1))*UFO::{}::P(UFO::{}::idx(1,2))*UFO::{}::MZ^(-2))"
+                );
+            }
+        }
+        let unitary = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        for mass in ["0", "ZERO"] {
+            let dot = format!(
+                r#"digraph z_unitary {{
+                    ext [style=invis];
+                    ext -> a [particle="e-"];
+                    ext -> a [particle="e+"];
+                    a -> b [particle="Z", mass={mass}];
+                    b -> ext [particle="mu-"];
+                    b -> ext [particle="mu+"];
+                }}"#
+            );
+            let err = DotDiagram::from_dot(Arc::clone(&unitary), &dot)
+                .unwrap()
+                .apply_feynman_rules()
+                .unwrap_err();
+            assert!(
+                matches!(err, GenerationError::SingularPropagatorMass { .. }),
+                "mass={mass} must make the unitary propagator singular, got: {err}"
+            );
+        }
+
+        // Zero to a power that is not positive, `0^0` included, is singular.
+        let mz = Atom::var(symbol!("UFO::MZ"));
+        for (power, singular) in [
+            (Atom::num(2), false),
+            (Atom::num(-2), true),
+            (mz.clone(), true),
+        ] {
+            let substituted = Generator::substitute_propagator_mass(
+                mz.pow(power).as_view(),
+                mz.as_view(),
+                &Atom::Zero,
+                "Z",
+            );
+            assert_eq!(
+                matches!(
+                    substituted,
+                    Err(GenerationError::SingularPropagatorMass { .. })
+                ),
+                singular,
+                "{substituted:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn stated_empty_edge_interface_keeps_its_colour_opt_out_through_short_export() {
+        let model = Arc::new(standard_model());
+        let ghost_loop = |attributes: &str| {
+            format!(
+                r#"digraph ghost_loop {{
+                    ext [style=invis];
+                    ext -> a [particle="g"];
+                    a -> b [particle="ghG"{attributes}];
+                    b -> a [particle="ghG"];
+                    b -> ext [particle="g"];
+                }}"#
+            )
+        };
+        let ruled = |dot: &str| {
+            DotDiagram::from_dot(Arc::clone(&model), dot)
+                .unwrap()
+                .apply_feynman_rules()
+                .unwrap()
+        };
+        let explicit_edge = |diagram: &FeynmanDiagram| {
+            diagram
+                .edges()
+                .find(|(_, endpoints, edge)| {
+                    edge.particle == model.particle_id("ghG").unwrap()
+                        && !edge
+                            .numerator
+                            .expression()
+                            .to_canonical_string()
+                            .contains("coad")
+                        && endpoints.source.is_some()
+                })
+                .map(|(edge, ..)| edge)
+        };
+
+        // The stated empty interface opts the scalar numerator out of colour completion,
+        // and the short export states it again.
+        let opted_out = ruled(&ghost_loop(r#", num="𝑖", num_interface="[]""#));
+        let edge = explicit_edge(&opted_out).expect("the opted-out edge stays colourless");
+        let explicit = opted_out.explicit_factors().unwrap();
+        assert_eq!(explicit.stated_edge_interfaces, BTreeSet::from([edge]));
+        let short = levels_round_trip(&model, &opted_out);
+        assert_eq!(short.matches(r#"num_interface="[]""#).count(), 1, "{short}");
+
+        // Without the stated interface the numerator is completed with the colour
+        // identity, so no edge needs an empty interface.
+        let completed = ruled(&ghost_loop(r#", num="𝑖""#));
+        assert_eq!(explicit_edge(&completed), None);
+        assert!(
+            completed
+                .explicit_factors()
+                .unwrap()
+                .stated_edge_interfaces
+                .is_empty()
+        );
+        let short = levels_round_trip(&model, &completed);
+        assert!(!short.contains(r#"num_interface="[]""#), "{short}");
+
+        // The annotated export records the opt-out only as a colourless numerator; its
+        // import states the empty interface again, so its short export keeps it.
+        let imported =
+            DotDiagram::from_dot(Arc::clone(&model), &opted_out.to_dot().unwrap()).unwrap();
+        assert_eq!(
+            imported.explicit_factors().unwrap().stated_edge_interfaces,
+            BTreeSet::from([edge])
+        );
+        let completed_import =
+            DotDiagram::from_dot(Arc::clone(&model), &completed.to_dot().unwrap()).unwrap();
+        assert!(
+            completed_import
+                .explicit_factors()
+                .unwrap()
+                .stated_edge_interfaces
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn colour_completion_requires_each_endpoint_to_carry_its_own_port() {
+        let model = Arc::new(standard_model());
+        let ruled = |dot: &str| {
+            DotDiagram::from_dot(Arc::clone(&model), dot)
+                .unwrap()
+                .apply_feynman_rules()
+                .unwrap()
+        };
+        let scalar = Arc::new(NumeratorInterface::admit(Atom::one(), None).unwrap());
+        // The ports `rep` and its dual on the source and target half-edge of `edge`.
+        let ports = |diagram: &FeynmanDiagram, edge: EdgeId, color: i64| {
+            let representation = ColorRepresentation::from_ufo(color).unwrap();
+            let port = |endpoint, representation: ColorRepresentation| {
+                let hedge = diagram
+                    .half_edge_id(DiagramHalfEdge { edge, endpoint })
+                    .unwrap()
+                    .0;
+                representation
+                    .representation()
+                    .to_symbolic([symbols::hedge_index().call((hedge as i64, 1))])
+            };
+            let carried = ETS.metric(
+                port(DiagramEndpoint::Source, representation.dual()),
+                port(DiagramEndpoint::Target, representation),
+            );
+            Arc::new(NumeratorInterface::admit(carried, None).unwrap())
+        };
+
+        // Top-loop H -> aa whose explicit top numerator, as imported, is colourless.
+        let imported = DotDiagram::from_dot(
+            Arc::clone(&model),
+            r#"digraph haa {
+                ext [style=invis];
+                ext -> v0 [particle="H"];
+                v0 -> v1 [particle="t", num="𝑖*gamma(bis(4,sink(1)),bis(4,source(1)),Q(eid,mink(4)))"];
+                v1 -> v2 [particle="t"];
+                v2 -> v0 [particle="t"];
+                v1 -> ext [particle="a"];
+                v2 -> ext [particle="a"];
+            }"#,
+        )
+        .unwrap();
+        let haa = imported.apply_feynman_rules().unwrap();
+        let (top, endpoints, colourless) = imported
+            .diagram
+            .edges()
+            .find(|(edge, ..)| imported.explicit.edges.contains(edge))
+            .map(|(edge, endpoints, data)| (edge, endpoints, Arc::clone(&data.numerator)))
+            .unwrap();
+        let (source, target) = (endpoints.source.unwrap(), endpoints.target.unwrap());
+        let completion = |diagram: &FeynmanDiagram| {
+            let (edge, endpoints, data) = diagram.edges().find(|(edge, ..)| *edge == top).unwrap();
+            diagram
+                .edge_color_completion(edge, endpoints, data)
+                .unwrap()
+        };
+        // Each endpoint carrying the port of its own half-edge completes the colour.
+        let colourless_top = haa
+            .clone()
+            .with_numerator_fragments([], [(top, Arc::clone(&colourless))])
+            .unwrap();
+        assert!(completion(&colourless_top).is_some());
+        // One endpoint carrying both ports while the other is scalar does not.
+        let lopsided = colourless_top
+            .with_numerator_fragments(
+                [(source, ports(&haa, top, 3)), (target, Arc::clone(&scalar))],
+                [],
+            )
+            .unwrap();
+        assert!(completion(&lopsided).is_none());
+
+        // A self-loop's vertex carries both ports of its edge.
+        let self_loop = ruled(
+            r#"digraph gluon_self_loop {
+                node [num=1];
+                A -> A [particle="g", mass=1, num=1];
+            }"#,
+        );
+        let (gluon, vertex) = self_loop
+            .edges()
+            .map(|(edge, endpoints, _)| (edge, endpoints.source.unwrap()))
+            .next()
+            .unwrap();
+        let coloured = self_loop
+            .clone()
+            .with_numerator_fragments([(vertex, ports(&self_loop, gluon, 8))], [])
+            .unwrap();
+        let (edge, endpoints, data) = coloured.edges().next().unwrap();
+        assert!(
+            coloured
+                .edge_color_completion(edge, endpoints, data)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn mass_override_refuses_a_propagator_function_that_diverges() {
+        let mut definition = serde_json::to_value(standard_model()).unwrap();
+        for propagator in definition["propagators"].as_array_mut().unwrap() {
+            if propagator["particle"] == "Z" {
+                propagator["numerator"] = json!(
+                    "-1𝑖*UFO::{}::Metric(UFO::{}::idx(1,1),UFO::{}::idx(1,2))*(1+log(UFO::{}::MZ))"
+                );
+            }
+        }
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let z_line = |attributes: &str| {
+            format!(
+                r#"digraph z_log {{
+                    ext [style=invis];
+                    ext -> a [particle="e-"];
+                    ext -> a [particle="e+"];
+                    a -> b [particle="Z", mass=0{attributes}];
+                    b -> ext [particle="mu-"];
+                    b -> ext [particle="mu+"];
+                }}"#
+            )
+        };
+        let err = DotDiagram::from_dot(Arc::clone(&model), &z_line(""))
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap_err();
+        assert!(
+            matches!(err, GenerationError::SingularPropagatorMass { .. }),
+            "log(0) must make the propagator singular, got: {err}"
+        );
+
+        // An explicit numerator still escapes the refused model propagator.
+        let ruled = DotDiagram::from_dot(
+            Arc::clone(&model),
+            &z_line(r#", num="-𝑖*g(mink(4,source(1)),mink(4,sink(1)))""#),
+        )
+        .unwrap()
+        .apply_feynman_rules()
+        .unwrap();
+        let (overridden, ..) = ruled
+            .edges()
+            .find(|(_, _, edge)| edge.mass.is_some())
+            .unwrap();
+        assert!(
+            ruled
+                .explicit_factors()
+                .unwrap()
+                .edges
+                .contains(&overridden)
+        );
+        levels_round_trip(&model, &ruled);
     }
 }

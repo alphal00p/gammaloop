@@ -11,8 +11,7 @@ use linnet::parser::DotGraph;
 ///
 /// FeynKit owns every other key; see [`DotDialect::keys`](feynkit_graph::DotDialect::keys).
 /// The two registries share only the compact edge key [`DotKeys::NAME`], which names an
-/// external leg for FeynKit and any edge for GammaLoop, and [`DotKeys::MASS`], whose
-/// presence FeynKit checks to explain an edge without a particle.
+/// external leg for FeynKit and any edge for GammaLoop.
 pub(crate) struct RuntimeDotKeys;
 
 impl RuntimeDotKeys {
@@ -50,7 +49,6 @@ impl RuntimeDotKeys {
     /// | vertex, edge | `dod` | conditional | generated from the numerator |
     /// | vertex, edge | `dod_autogen` | inferred | the `dod` beside it is explicit |
     /// | edge | `name` | conditional | the edge label `e{id}` |
-    /// | edge | `mass` | required | the particle's mass |
     /// | edge | `momtrop_edge_power`, `vakint_edge_power` | required | no power |
     ///
     /// [`DotKeyInference`]: feynkit_graph::DotKeyInference
@@ -67,7 +65,6 @@ impl RuntimeDotKeys {
         ],
         edge: &[
             DotKey::conditional(DotKeys::NAME),
-            DotKey::required(DotKeys::MASS),
             DotKey::conditional(Self::DOD),
             DotKey::required(Self::MOMTROP_EDGE_POWER),
             DotKey::required(Self::VAKINT_EDGE_POWER),

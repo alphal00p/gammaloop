@@ -48,17 +48,19 @@ const LOCAL_ATTRIBUTES: [(&str, SlotAttribute); 3] = [
 /// and normalize compact one-argument half-edge slots before FeynKit reads the
 /// graph.
 ///
-/// Annotated exports carry canonical expressions and native slots, so they are
-/// unchanged. Compact DOT, including GammaLoop's short export, renames a graph
+/// Edge `mass` expressions of both dialects resolve in the graph-local scope. Other
+/// attributes of annotated exports carry canonical expressions and native slots, so
+/// they are unchanged. Compact DOT, including GammaLoop's short export, renames a graph
 /// written only with `hedge(h)` slots to `hedge(h, 1)` and refuses a graph mixing
 /// the two spellings. An expression that does not parse is left for FeynKit to report.
 pub(crate) fn normalize_compact_slots(parsed: &mut DotGraph, model: &Model) -> Result<()> {
-    if DotDialect::of(parsed) == DotDialect::Annotated {
-        return Ok(());
-    }
     let local_names =
         declared_param_locals(parsed.global_data.statements.get(RuntimeDotKeys::PARAMS));
     let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
+    resolve_edge_masses(parsed, model, &local_scalars);
+    if DotDialect::of(parsed) == DotDialect::Annotated {
+        return Ok(());
+    }
     let mut edge_locals = Vec::with_capacity(local_scalars.len() + 3);
     edge_locals.extend_from_slice(&local_scalars);
     edge_locals.extend(["eid", "source", "sink"]);
@@ -125,6 +127,23 @@ pub(crate) fn normalize_compact_slots(parsed: &mut DotGraph, model: &Model) -> R
         }
         Ok(())
     })
+}
+
+/// Resolve GammaLoop expression names and the graph-local `locals` in edge `mass`
+/// expressions, of either dialect, before FeynKit parses them in its own namespace. An
+/// expression that does not parse is left for FeynKit to report.
+fn resolve_edge_masses(parsed: &mut DotGraph, model: &Model, locals: &[&str]) {
+    let edges = parsed
+        .iter_edges()
+        .map(|(_, edge, _)| edge)
+        .collect::<Vec<_>>();
+    for edge in edges {
+        if let Some(value) = parsed.graph[edge].statements.get_mut(DotKeys::MASS)
+            && let Ok(expression) = string_utils::parse_expression_in_scope(value, model, locals)
+        {
+            *value = expression.to_canonical_string();
+        }
+    }
 }
 
 /// Bare local scalar names declared in a graph's `params` attribute.

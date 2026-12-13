@@ -73,11 +73,8 @@ impl EnergyGraph {
                         .0,
                     label: format!("q{}", id.0),
                     mass_key: Some(
-                        diagram
-                            .model()
-                            .particle_by_id(edge.particle)
+                        edge.effective_mass(diagram.model())
                             .map_err(error::model)?
-                            .symbolic_mass(diagram.model())
                             .to_canonical_string(),
                     ),
                     signature: MomentumSignature {

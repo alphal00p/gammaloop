@@ -493,6 +493,10 @@ impl IndexedTensor {
         self.partial_engine().undo_trace()?.try_into_indexed()
     }
 
+    pub fn undo_shorthands(&self) -> Result<Self> {
+        self.partial_engine().undo_shorthands()?.try_into_indexed()
+    }
+
     pub fn collect<const N: usize>(&self, filter: TensorCollectFilter<N>) -> Result<Self> {
         self.partial_engine().collect(filter)?.try_into_indexed()
     }
