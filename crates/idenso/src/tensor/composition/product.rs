@@ -333,7 +333,7 @@ impl SymbolicTensor<PartialStructure> {
                 && matches!(source.expression.as_view(), AtomView::Fun(vector)
                     if vector.get_symbol().has_tag(&SPENSO_TAG.rank1))
             {
-                expression = Atom::mul_many(
+                expression = Atom::product(
                     iter::once(&expression).chain(
                         sources[pending..factor]
                             .iter()
@@ -365,11 +365,11 @@ impl SymbolicTensor<PartialStructure> {
             if sources.len() == 1 {
                 return Ok(sources[0].expression.clone());
             }
-            return Ok(Atom::mul_many(
+            return Ok(Atom::product(
                 sources.iter().map(|source| &source.expression),
             ));
         }
-        Ok(Atom::mul_many(iter::once(&expression).chain(
+        Ok(Atom::product(iter::once(&expression).chain(
             sources[pending..].iter().map(|source| &source.expression),
         )))
     }

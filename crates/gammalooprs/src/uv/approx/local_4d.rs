@@ -239,7 +239,7 @@ impl OnShellProjectionPoint {
                 return;
             }
             if momentum.get_symbol() == GS.emr_vec && momentum.get_nargs() == 2 {
-                let spatial = Atom::add_many((1..4).map(|component| {
+                let spatial = Atom::sum((1..4).map(|component| {
                     &self.velocity[component]
                         * function!(GS.delta_vec, GS.cind(component), momentum.get(1))
                 }));
@@ -2024,7 +2024,7 @@ impl Graph {
         let lorentz = spenso::mink!(GS.dim, Atom::from(Aind::new_dummy()));
         // Contract the contravariant spatial basis in Minkowski signature;
         // this gives v0*gamma0 - sum_i vi*gamma^i without commuting spinors.
-        let spatial_velocity = Atom::add_many((1..4).map(|component| {
+        let spatial_velocity = Atom::sum((1..4).map(|component| {
             &velocity[component] * function!(GS.delta_vec, GS.cind(component), &lorentz)
         }));
         // Gamma tensors store (row, column, Lorentz). The outgoing source
@@ -3833,7 +3833,7 @@ mod tests {
                     );
                     for left in 0..2 {
                         for right in 0..2 {
-                            let product = Atom::add_many((0..4).map(|inner| {
+                            let product = Atom::sum((0..4).map(|inner| {
                                 &matrices[left][row][inner] * &matrices[right][inner][column]
                             }));
                             assert_eq!(
@@ -4550,7 +4550,7 @@ mod tests {
                         if pair == original_pair {
                             continue;
                         }
-                        let regrouped = Atom::add_many(
+                        let regrouped = Atom::sum(
                             terms
                                 .iter()
                                 .enumerate()
@@ -7363,8 +7363,7 @@ mod tests {
                     .min_by(|(left, _), (right, _)| left.cmp(right))
                     .expect("a sum has a term");
                 if !weight.is_one() {
-                    **output =
-                        &weight * Atom::add_many(sum.iter().map(|term| term / weight.as_view()));
+                    **output = &weight * Atom::sum(sum.iter().map(|term| term / weight.as_view()));
                 }
             });
         let normalized = cooking.uncook(normalized.as_view());

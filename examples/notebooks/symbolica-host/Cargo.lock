@@ -980,14 +980,12 @@ dependencies = [
  "itertools 0.14.0",
  "linnest",
  "linnet",
- "nu-ansi-term",
  "once_cell",
  "serde",
  "serde_json",
  "spenso",
  "symbolica",
  "symbolica-notation",
- "symbolica-utils",
  "thiserror",
 ]
 
@@ -1323,7 +1321,7 @@ dependencies = [
 [[package]]
 name = "graphica"
 version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash 0.8.12",
  "dyn-clone",
@@ -1443,7 +1441,6 @@ dependencies = [
  "eyre",
  "itertools 0.14.0",
  "linnet",
- "nu-ansi-term",
  "spenso",
  "spenso-macros",
  "symbolica",
@@ -1988,8 +1985,8 @@ dependencies = [
 
 [[package]]
 name = "numerica"
-version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+version = "3.1.0"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash 0.8.12",
  "astro-float",
@@ -2047,17 +2044,18 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "oneloop"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/oneloopmaster?rev=73102242c9c35e92be30f4e1f877e141b8f73c6c#73102242c9c35e92be30f4e1f877e141b8f73c6c"
+source = "git+https://github.com/alphal00p/oneloopmaster?rev=9f9f04d27d165aa642594b067bb5ac9f0b862e5f#9f9f04d27d165aa642594b067bb5ac9f0b862e5f"
 dependencies = [
  "bincode",
  "symbolica",
  "symjit",
+ "xprec",
 ]
 
 [[package]]
 name = "oneloop-python"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/oneloopmaster?rev=73102242c9c35e92be30f4e1f877e141b8f73c6c#73102242c9c35e92be30f4e1f877e141b8f73c6c"
+source = "git+https://github.com/alphal00p/oneloopmaster?rev=9f9f04d27d165aa642594b067bb5ac9f0b862e5f#9f9f04d27d165aa642594b067bb5ac9f0b862e5f"
 dependencies = [
  "oneloop",
  "pyo3",
@@ -3170,8 +3168,8 @@ dependencies = [
 
 [[package]]
 name = "symbolica"
-version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+version = "3.0.2"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash 0.8.12",
  "append-only-vec",
@@ -3250,9 +3248,9 @@ dependencies = [
 
 [[package]]
 name = "symjit"
-version = "2.27.3"
+version = "2.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d5297d2ef25e396f984747fd0e480aaabb08e40e424f9cd07811efc6b20c140"
+checksum = "2ad639c28b6b52454df7bc85028197781a29876d68c9fd535ed75de9ba2da056"
 dependencies = [
  "ahash 0.8.12",
  "anyhow",
@@ -4230,9 +4228,9 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xprec"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39a30f7277acb4ef10faeec631c7fbb0ff92355bea37e1b01a63f3803c78e319"
+checksum = "6e736c2312fb577875c99665eae274f51a6b33489f00114602b69cf224f48a7c"
 dependencies = [
  "approx 0.5.1",
  "libm",

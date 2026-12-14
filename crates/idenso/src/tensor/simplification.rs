@@ -622,7 +622,7 @@ impl SymbolicTensor<PartialStructure> {
                             before.clone()
                         } else {
                             let mut full = before.with_identity_result(
-                                Atom::mul_many(
+                                Atom::product(
                                     spectators
                                         .iter()
                                         .copied()

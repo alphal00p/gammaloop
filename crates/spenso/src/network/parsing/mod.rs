@@ -1676,7 +1676,7 @@ where
                     let _span = profile::span(Timer::ScalarAddAccum);
                     // Count admitted terms, even though the batch sums them once.
                     profile::bump(Counter::ScalarAddAccum, scalar_terms.len() as u64);
-                    Atom::add_many(scalar_terms)
+                    Atom::sum(scalar_terms)
                 } else {
                     let mut scalars = Atom::Zero;
                     for term in scalar_terms {

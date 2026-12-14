@@ -754,8 +754,8 @@ fn map_explicit_slots<E>(
     };
     let all = |_: AtomView<'_>, _: &mut SlotMatcher| true;
     match expression {
-        AtomView::Add(sum) => Ok(children(sum.iter().collect(), &all)?.map(Atom::add_many)),
-        AtomView::Mul(product) => Ok(children(product.iter().collect(), &all)?.map(Atom::mul_many)),
+        AtomView::Add(sum) => Ok(children(sum.iter().collect(), &all)?.map(Atom::sum)),
+        AtomView::Mul(product) => Ok(children(product.iter().collect(), &all)?.map(Atom::product)),
         AtomView::Pow(power) => {
             let (base, exponent) = power.get_base_exp();
             Ok(children(vec![base, exponent], &all)?.map(|parts| parts[0].pow(&parts[1])))

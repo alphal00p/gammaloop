@@ -270,7 +270,7 @@ impl TraceEvaluation {
                         .position(|expected| expected.as_view() == slot)
                         .expect("kernel tensor arguments retain the explicit slots")]
                 });
-                self.evaluate(&(atom * Atom::mul_many(vectors).as_view()))
+                self.evaluate(&(atom * Atom::product(vectors).as_view()))
             });
             **output = value.clone();
         });

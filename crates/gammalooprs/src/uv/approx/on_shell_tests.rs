@@ -260,7 +260,7 @@ pub(crate) fn gamma_velocity_at_port(
         (&dummy, &port)
     };
     let slash = &velocity[0] * idenso::gamma0!(row.as_view(), column.as_view())
-        + Atom::add_many(
+        + Atom::sum(
             (1..4).map(|mu| &velocity[mu] * function!(GS.delta_vec, GS.cind(mu), &lorentz)),
         ) * idenso::gamma!(row.as_view(), column.as_view(), &lorentz);
     slash * numerator.replace(port).with(dummy)
@@ -593,7 +593,7 @@ fn fixed_boosted_os_matches_compact_operator_and_local_shell_projection() -> Res
                 {
                     **out = Atom::num(sigma)
                         * &mass
-                        * Atom::add_many((0..4).map(|mu| {
+                        * Atom::sum((0..4).map(|mu| {
                             &velocity[mu] * function!(GS.delta_vec, GS.cind(mu), momentum.get(1))
                         }));
                 }
@@ -1775,7 +1775,7 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
                             {
                                 **output = Atom::num(spatial[component - 1]);
                             } else if momentum.get_symbol() == GS.emr_vec {
-                                **output = Atom::add_many((1..=3).map(|component| {
+                                **output = Atom::sum((1..=3).map(|component| {
                                     Atom::num(spatial[component - 1])
                                         * function!(GS.delta_vec, GS.cind(component), index)
                                 }));

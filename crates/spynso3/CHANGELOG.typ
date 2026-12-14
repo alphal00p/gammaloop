@@ -7,6 +7,41 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `TensorName(..., print=...)` and `TensorName.vector(..., print=...)` accept a
+  `symbolica.Print` template for the complete tensor display in plain text,
+  LaTeX, Typst and MathML. A `print` callable may return a `Print` template
+  as well as a string.
+- A `print` callable of a tensor name may take `(expression, ctx)`, like any Symbolica
+  printer. `ctx.has_role("spenso::trace")` and `ctx.custom_role` tell whether it is shown
+  in a trace, chain, dot product, slash or bra-ket (`spenso::chain`, `spenso::dot`,
+  `spenso::slash`, `spenso::braket`). Callables with keyword settings still work.
+- A `print` callable of a tensor name runs once for each displayed call in a
+  complete export and on a notebook page, also when it declines, returns long
+  markup or a template that selects a missing argument. Such a template shows the
+  ordinary notation, and so does a returned string without any MathML markup. On a
+  notebook page, a callable result or a static `Print` template beyond
+  Symbolica's limit of 4096 bytes of MathML gives way to the ordinary notation as well,
+  while `to_html()` keeps it complete.
+- A notebook page shows a tensor whose index labels do not fit with its arguments
+  in logical order, also after `permute_axes`. Beyond 128 reordered arguments the
+  page states how many follow instead of falling back to the stored order.
+- `index_style="alphabet"` derives the letter of a graph index from its kind and
+  number instead of the other indices on display. `hedge(2, 1)`, `edge(2, 1)`,
+  `vertex(2, 1)` and `hedge(2, 2)` ordinarily have distinct labels that are the same in
+  every expression. A label shifts when an explicit index in the same expression uses
+  it. Very large numbers, custom index heads and custom palettes with little room can
+  give equal labels in separate expressions. Generated contraction dummies take the
+  first labels that the other indices of each expression leave free.
+- Index labels with matrices, vectors, cases or braces keep their notation in
+  every output format instead of showing an internal index name.
+- Tensors use Symbolica's structured layout in every output format. Gamma
+  matrices show their Lorentz index first, as in `γ^(μ,a,b)`, scalar products
+  keep their parentheses below products and powers. LaTeX writes slashed momenta
+  with `\cancel` and plain text writes `slashed(p)`. `index_gap` and `factor_gap` no
+  longer affect tensor notation in HTML.
+- Plain text, LaTeX and Typst output never contains terminal color codes. Neither
+  do `str()` and `repr()` of representations, slots and tensor names, nor the
+  descriptions of open axes in MathML.
 - MathML output loads the full STIX Two Math font from a pinned CDN URL when
   it is not installed locally. Expressions share the font download and contain
   no embedded font bytes.

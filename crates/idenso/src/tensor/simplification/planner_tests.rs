@@ -505,7 +505,7 @@ fn contracted_scalar_results_reuse_producer_observations() {
                 ));
             }
         }
-        let expected = Atom::add_many(pairings);
+        let expected = Atom::sum(pairings);
         assert_eq!((&dotted.expression / &coefficient).expand(), expected);
     }
 }

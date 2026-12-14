@@ -36,9 +36,11 @@ workspace-members = [
     "feynkit-cff",
     "feynkit-generator",
     "feynkit-graph",
+    "feynkit-model",
     "feynkit-py",
     "feynkit-observables",
     "feynkit-tensor",
+    "feynkit-ufo",
     "idenso",
     # These reusable crates expose a mutually exclusive `wasm` feature for
     # Tydenso's nested workspace. Their normal native feature sets are still
@@ -52,7 +54,9 @@ workspace-members = [
     "spenso-hep-lib",
     "spenso-macros",
     "spynso3",
+    "symbolica-notation",
     "symbolica-utils",
+    "three-dimensional-reps",
     "vakint",
 ]
 third-party = [

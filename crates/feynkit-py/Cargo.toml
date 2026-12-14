@@ -41,7 +41,7 @@ spynso3 = { path = "../spynso3", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Native notebooks use the same independent OneLOop reference as the Community host.
-oneloop-python = { optional = true, git = "https://github.com/alphal00p/oneloopmaster", rev = "73102242c9c35e92be30f4e1f877e141b8f73c6c", default-features = false, features = ["community"] }
+oneloop-python = { optional = true, git = "https://github.com/alphal00p/oneloopmaster", rev = "9f9f04d27d165aa642594b067bb5ac9f0b862e5f", default-features = false, features = ["community", "native"] }
 
 [dev-dependencies]
 tempfile = "3.8"

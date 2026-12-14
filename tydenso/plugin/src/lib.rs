@@ -8,7 +8,7 @@ use idenso::color::ColorSimplifySettings;
 use idenso::dirac::GammaSimplifySettings;
 use idenso::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
 use idenso::{Cookable, IndexTooling};
-use spenso::network::tags::SPENSO_TAG;
+use spenso::network::tags::{self, SPENSO_TAG};
 use spenso::portable_payload::{
     MATH_DISPLAY_ATTACHMENT_SCHEMA, MathDisplayDeclaration, MathDisplayDeclarations,
     NOTATION_ATTACHMENT_SCHEMA, NotationDeclarations, PortableRepresentationClass,
@@ -23,13 +23,12 @@ use symbolica::atom::{
     Atom, AtomCore, AtomView, DefaultNamespace, NamespacedSymbol, Symbol, SymbolAttribute,
     SymbolBuilder,
 };
+use symbolica::printer::{ColorMode, Render};
 use symbolica_typst_plugin::payload::{
     AttachmentSet, ParsedPayload, encode_atom_from_set, encode_atom_render_tree, parse_payload,
 };
 use wasm_minimal_protocol::*;
 
-#[cfg(test)]
-use spenso::network::tags::prepare_tensor_print;
 #[cfg(test)]
 use spenso::portable_payload::REPRESENTATION_ATTACHMENT_VERSION;
 #[cfg(test)]
@@ -1201,13 +1200,13 @@ fn atom_from_value_prepared(value: &Value, namespace: &str) -> Result<Atom, Stri
             }
             "representation" => representation_atom(map, None),
             "slot" => slot_atom(map),
-            "sum" => Ok(Atom::add_many(
+            "sum" => Ok(Atom::sum(
                 map_array(map, "terms")?
                     .iter()
                     .map(|term| atom_from_value_prepared(term, namespace))
                     .collect::<Result<Vec<_>, _>>()?,
             )),
-            "product" => Ok(Atom::mul_many(
+            "product" => Ok(Atom::product(
                 map_array(map, "factors")?
                     .iter()
                     .map(|factor| atom_from_value_prepared(factor, namespace))
@@ -1324,11 +1323,20 @@ fn render_string_request(input: &[u8]) -> Result<Vec<u8>, String> {
         None => return Err("missing expr".to_owned()),
     };
     let settings = print_settings(map_get(map, "settings"), "compact")?;
-    let mut options = settings.nice_symbolica();
-    options.color_builtin_symbols = false;
-    options.color_top_level_sum = false;
-    options.terms_on_new_line = false;
-    Ok(expr.printer(options).to_string().into_bytes())
+    // Typst receives plain text: bracket colors follow the color mode alone.
+    let options = settings
+        .nice_symbolica()
+        .color_mode(ColorMode::Never)
+        .color_builtin_symbols(false)
+        .color_top_level_sum(false)
+        .terms_on_new_line(false);
+    // Imported tensors carry their tags but no callbacks, so the structured printer
+    // supplies their notation.
+    Render::new(options)
+        .with_print(tags::tensor_print)
+        .format(&expr)
+        .map(String::into_bytes)
+        .map_err(|error| error.to_string())
 }
 
 fn symbol_from_atom(atom: &Atom, label: &str) -> Result<Symbol, String> {
@@ -2118,10 +2126,53 @@ mod tests {
                 .is_some()
         );
         let atom = decode_atom(&round_tripped, "round-tripped display math").unwrap();
-        let source = prepare_tensor_print(&atom)
-            .printer(SpensoPrintSettings::typst_options())
-            .to_string();
-        assert!(source.contains(r#"accent(p,"⃗") + upright("soft")"#));
+        // Imported tensors carry their tags but no callbacks, so the structured
+        // printer supplies their notation for this output only.
+        let source = Render::new(SpensoPrintSettings::typst_options())
+            .with_print(tags::tensor_print)
+            .format(&atom)
+            .unwrap();
+        assert!(source.contains(r#"arrow(p)+upright("soft")"#), "{source}");
+    }
+
+    #[test]
+    fn rendered_strings_use_tensor_notation_for_imported_tensors() {
+        let namespace = "tydenso_render_string_tensor_test";
+        let representation = dualizable_representation_value("vec", namespace);
+        let expression = tensor_value(
+            "T",
+            namespace,
+            vec![slot_value(representation, "mu", false)],
+        );
+        let payload = construct(&value_bytes(&expression)).unwrap();
+        // The imported head carries tags but no print callback.
+        let atom = decode_atom(&payload, "portable tensor").unwrap();
+        let canonical = atom.to_canonical_string();
+        assert!(canonical.contains("::T("), "{canonical}");
+        let request = cbor_map([("expr", Value::Bytes(payload))]);
+
+        let rendered = render_string_request(&value_bytes(&request)).unwrap();
+        let rendered = String::from_utf8(rendered).unwrap();
+        assert_eq!(rendered, "T^(mu)");
+    }
+
+    #[test]
+    fn rendered_strings_never_contain_terminal_colors() {
+        let namespace = "tydenso_plain_string_test";
+        let [a, b, c] =
+            ["a", "b", "c"].map(|name| Atom::var(parse_symbol(name, namespace, None).unwrap()));
+        let request = Value::Map(vec![(
+            Value::Text("expr".to_owned()),
+            Value::Bytes(encode_atom(&((a + b) * c)).unwrap()),
+        )]);
+
+        let rendered = render_string_request(&value_bytes(&request)).unwrap();
+        let rendered = String::from_utf8(rendered).unwrap();
+        // The grouping brackets are the ones that terminals color.
+        assert!(
+            rendered.contains('(') && !rendered.contains('\u{1b}'),
+            "{rendered:?}"
+        );
     }
 
     #[test]

@@ -156,7 +156,7 @@ fn auto_serializes_unlicensed_symbolic_fast_tensor_sum() {
     let right = tensor(parse!("a"), parse!("b"));
 
     // Each output entry contains two atoms, so this executes the guarded
-    // Atom::add_many path that previously always ran on a Rayon worker.
+    // Atom::sum path that previously always ran on a Rayon worker.
     let result = <ParamTensor<_> as FastTensorSum>::fast_tensor_sum(&[&left, &right], None)
         .expect("two compatible sparse tensors should use the fast symbolic sum");
     let DataTensor::Sparse(result) = result.tensor else {
@@ -1138,7 +1138,7 @@ fn bulk_atom_sum_accepts_closed_tensor_leaves_and_preserves_aliases() {
             if reversed {
                 terms.reverse();
             }
-            let expected = Atom::add_many(
+            let expected = Atom::sum(
                 terms
                     .iter()
                     .map(|&index| expected_terms[index].clone())
@@ -1261,10 +1261,10 @@ fn fused_numeric_contraction_matches_dual_indices_in_storage_order() {
                     let actual = match result {
                         FastTensorSumContract::Materialized(tensor) => tensor.scalar().unwrap(),
                         FastTensorSumContract::Terms(terms) => {
-                            Atom::add_many(terms.into_iter().map(|tensor| tensor.scalar().unwrap()))
+                            Atom::sum(terms.into_iter().map(|tensor| tensor.scalar().unwrap()))
                         }
                         FastTensorSumContract::ScaledTerms(terms) => {
-                            Atom::add_many(terms.into_iter().map(|term| {
+                            Atom::sum(terms.into_iter().map(|term| {
                                 term.tensor.scalar().unwrap() * term.scale.unwrap_or(Atom::num(1))
                             }))
                         }
@@ -1457,7 +1457,7 @@ fn large_scaled_tensor_sum_preserves_results_across_strategies() {
         ($method:ty) => {{
             let lib = Lib::new();
             let fn_lib = FnLib::new();
-            let coefficient = Atom::add_many(
+            let coefficient = Atom::sum(
                 (0..2048)
                     .map(|i| function!(symbol!("coefficient"), Atom::num(i)))
                     .collect::<Vec<_>>(),
@@ -2438,7 +2438,7 @@ fn parsed_scalar_tensor_and_pure_scalar_add_in_both_orders() {
     let input = &tensor + &scalar;
     // ParamNet realizes the compact dot in its existing component tensor owner.
     // Check the independent (+---) sum, rather than its input shorthand spelling.
-    let expected = Atom::add_many((0..4).map(|component| {
+    let expected = Atom::sum((0..4).map(|component| {
         let index = function!(AIND_SYMBOLS.cind, component);
         Atom::num(if component == 0 { 1 } else { -1 }) * p!(&index) * q!(&index)
     })) + &scalar;

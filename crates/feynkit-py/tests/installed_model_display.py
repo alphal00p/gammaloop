@@ -61,6 +61,9 @@ for members in (
 
 assert "charge=" in repr(model.particle("e-"))
 assert "mass=" in repr(model.particle("e-"))
+z_boson = model.particle("Z")._repr_html_()
+assert "<mi>Γ</mi>" in z_boson and ">WZ<" not in z_boson
+assert "ZERO" not in model.particle("a")._repr_html_()
 assert "expression=" in repr(model.couplings[0])
 assert "structure=" in repr(model.lorentz_structures[0])
 assert "numerator=" in repr(model.propagators[0])

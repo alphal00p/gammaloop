@@ -654,12 +654,13 @@ mod tests {
     use gammalooprs::settings::RuntimeSettings;
     use spenso::algebra::complex::Complex;
     use std::sync::Arc;
+    #[cfg(feature = "ufo-import")]
     use symbolica::atom::AtomCore;
     use symbolica::atom::{NamespacedSymbol, Symbol};
     use symbolica::domains::float::Complex as NativeComplex;
     #[cfg(feature = "ufo-import")]
     use symbolica::domains::rational::Rational;
-    use symbolica::printer::PrintOptions;
+    use symbolica::printer::{RenderExt, RenderOptions};
     use symbolica::{atom::Atom, parse};
     use tempfile::tempdir;
 
@@ -944,11 +945,11 @@ mod tests {
         let expression = &atom * &atom;
         let printed = || {
             [
-                PrintOptions::latex(),
-                PrintOptions::typst(),
-                PrintOptions::mathml(),
+                RenderOptions::latex(),
+                RenderOptions::typst(),
+                RenderOptions::mathml(),
             ]
-            .map(|options| expression.printer(options).to_string())
+            .map(|options| expression.render().with(&options).to_string())
         };
         let previous_display = printed();
         let previous_model = state.model.fingerprint();

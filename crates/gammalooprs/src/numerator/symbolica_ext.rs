@@ -428,7 +428,7 @@ impl ProtectedScalarBound {
                         None => {}
                     }
                 }
-                (bound, changed.map(Atom::mul_many))
+                (bound, changed.map(Atom::product))
             }
             AtomView::Add(sum) => {
                 let mut bound = Some(Self {
@@ -462,7 +462,7 @@ impl ProtectedScalarBound {
                         None => {}
                     }
                 }
-                let rebuilt = changed.map(Atom::add_many);
+                let rebuilt = changed.map(Atom::sum);
                 let candidate = rebuilt.as_ref().map_or(view, Atom::as_view);
                 if candidate.is_zero() {
                     return (Some(Self::ZERO), Some(Atom::Zero));
@@ -695,7 +695,7 @@ impl NumeratorAtomExt for AtomView<'_> {
         };
         let mut attempted = 0usize;
         let mut reduced = 0usize;
-        let result = Atom::add_many(groups.into_iter().map(|(key, scalar)| {
+        let result = Atom::sum(groups.into_iter().map(|(key, scalar)| {
             let mut has_inverse = false;
             scalar.visitor(&mut |part| match part {
                 AtomView::Fun(_) => false,
@@ -963,8 +963,8 @@ impl NumeratorAtomExt for AtomView<'_> {
                             })
                             .map(|(_, factor)| factor.to_owned())
                             .collect::<Vec<_>>();
-                        factors.push(Atom::add_many(sum.iter().map(|term| term * number)));
-                        **out = Atom::mul_many(factors);
+                        factors.push(Atom::sum(sum.iter().map(|term| term * number)));
+                        **out = Atom::product(factors);
                     })
                     .replace_map_bottom_up(|view, context, out| {
                         if context.function_level == 0 && matches!(view, AtomView::Add(_)) {
@@ -1506,7 +1506,7 @@ mod tests {
         assert_eq!(coefficients.len(), 2);
         assert_eq!(coefficients.get(&key.pow(-2)), Some(&spectator));
         assert_eq!(coefficients.get(&key.pow(3)), Some(&(3 * &spectator)));
-        let reconstructed = Atom::add_many(
+        let reconstructed = Atom::sum(
             rows.iter()
                 .map(|(factor, coefficient)| factor * coefficient),
         );
@@ -1703,7 +1703,7 @@ mod tests {
                     parse_lit!(opaque(a + 2 * (b + c))),
                     parse_lit!((r + 2 * (s + t)) ^ (1 / 2)),
                 ];
-                let source = core * Atom::mul_many(&protected);
+                let source = core * Atom::product(&protected);
                 let normalized = source.collect_compact_factors();
                 assert!(!normalized.is_zero());
                 assert_eq!(normalized.collect_compact_factors(), normalized);
@@ -1752,7 +1752,7 @@ mod tests {
                     });
                     assert_eq!(
                         evaluated.collect_compact_factors(),
-                        (expected * Atom::mul_many(&protected)).collect_compact_factors()
+                        (expected * Atom::product(&protected)).collect_compact_factors()
                     );
                 }
 

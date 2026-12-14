@@ -9,7 +9,7 @@ use spenso::network::{
 use spenso::structure::representation::LibraryRep;
 use spenso::structure::{OrderedStructure, TensorStructure};
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
-use symbolica::printer::PrintOptions;
+use symbolica::printer::RenderExt;
 
 use symbolica::symbol;
 
@@ -382,7 +382,7 @@ fn parse_val() {
     }
     "#);
     assert_eq!(net.simple_execute::<()>().unwrap(), expr);
-    println!("{}", expr.printer(PrintOptions::typst()))
+    println!("{}", expr.render().typst())
 }
 
 #[test]

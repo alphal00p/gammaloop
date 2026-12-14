@@ -2013,7 +2013,7 @@ fn grouped_atom_sum(terms: Vec<Atom>) -> Atom {
             .into_iter()
             .next()
             .expect("single grouped atom exists"),
-        _ => Atom::add_many(&terms),
+        _ => Atom::sum(&terms),
     }
 }
 

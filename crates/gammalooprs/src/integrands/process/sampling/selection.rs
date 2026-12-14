@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
+use symbolica::printer::RenderExt;
 
 use crate::settings::runtime::{
     HFunctionSettings, SamplingChannelDefinition, SamplingChannelSelection, SamplingChannelWeight,
@@ -15,8 +16,7 @@ use crate::settings::runtime::{
 };
 use color_eyre::eyre::{Result, WrapErr, eyre};
 use serde::{Deserialize, Serialize};
-use symbolica::atom::{Atom, AtomCore};
-use symbolica::printer::PrintOptions;
+use symbolica::atom::Atom;
 use symbolica::{symbol, try_parse};
 
 use super::context::{
@@ -140,7 +140,8 @@ impl fmt::Display for SamplingChannelSelector {
                 "{}",
                 SamplingMapDefinition::Lmb(edges.clone())
                     .to_atom()
-                    .printer(PrintOptions::file_no_namespace())
+                    .render()
+                    .file_no_namespace()
             ),
             Self::Named(name) => formatter.write_str(name),
         }

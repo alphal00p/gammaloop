@@ -93,7 +93,7 @@ class Amplitude:
         >>> assert not amplitude.is_conjugated
         >>> assert amplitude.conjugate().is_conjugated
         """
-    def __new__(cls, diagrams: typing.Sequence[FeynmanDiagram], *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
+    def __new__(cls, diagrams: typing.Sequence[FeynmanDiagram], *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
         r"""
         Sum weighted diagram operators with matching graph external indices.
 
@@ -113,7 +113,7 @@ class Amplitude:
             Additional scalar expressions assumed real under conjugation.
         """
     @staticmethod
-    def from_diagram(diagram: FeynmanDiagram, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
+    def from_diagram(diagram: FeynmanDiagram, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
         r"""
         Construct an amplitude from one complete diagram.
 
@@ -407,7 +407,7 @@ class AmplitudeOptions:
         >>> mass = S("mass")
         >>> assert hep.AmplitudeOptions(real=[mass]).real == [mass]
         """
-    def __new__(cls, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> AmplitudeOptions:
+    def __new__(cls, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> AmplitudeOptions:
         r"""
         Set amplitude dimension and symbols treated as real.
 
@@ -1283,7 +1283,7 @@ class CffRepresentation:
         group : CffSurfaceGroup
             A raised-surface group belonging to this result.
         """
-    def residue(self, group: CffSurfaceGroup, *, variable: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], root: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], surface: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], coefficient: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], replacements: typing.Optional[typing.Sequence[tuple[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]]]] = None) -> TensorExpression:
+    def residue(self, group: CffSurfaceGroup, *, variable: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], root: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], surface: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], coefficient: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], replacements: typing.Optional[typing.Sequence[tuple[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]]]] = None) -> TensorExpression:
         r"""
         Evaluate all pole-order contributions to a residue in an explicit variable.
         ``surface`` must be the group's energy surface expressed in that variable;
@@ -2079,7 +2079,7 @@ class CutPropagator:
     >>> cut = hep.CutPropagator(q0, energy, power=2)
     >>> residue = cut.apply(q0**2, q0)
     """
-    def __new__(cls, energy: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], on_shell_energy: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, power: builtins.int = 1, orientation: builtins.int = 1, prescription: builtins.int = 1, normalization: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> CutPropagator:
+    def __new__(cls, energy: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], on_shell_energy: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, power: builtins.int = 1, orientation: builtins.int = 1, prescription: builtins.int = 1, normalization: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> CutPropagator:
         r"""
         Construct a reciprocal-propagator cut with explicit orientation and i0 sign.
 
@@ -2121,7 +2121,7 @@ class CutPropagator:
         covariant : bool
             Emit a mass-shell CutDelta; otherwise show the energy-space Delta.
         """
-    def apply(self, coefficient: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], variable: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]) -> Expression:
+    def apply(self, coefficient: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], variable: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]) -> Expression:
         r"""
         Apply the complete derivative action and then set the energy on shell.
         Route the integrand to this independent energy variable before applying.
@@ -2330,7 +2330,7 @@ class DiagramCut:
 
         >>> cut_momenta = cut.momentum_signatures
         """
-    def propagators(self, *, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, prescription: builtins.int = 1, normalization: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> builtins.list[CutPropagator]:
+    def propagators(self, *, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, prescription: builtins.int = 1, normalization: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> builtins.list[CutPropagator]:
         r"""
         Construct the oriented cut-propagator distributions, separately from
         the remaining numerator, uncut propagators, and global factors.
@@ -2621,7 +2621,7 @@ class DiagramEdge:
         >>> source_text = edge.numerator
         >>> factor = edge.numerator_expression()
         """
-    def denominator_expression(self, *, power: builtins.int = 1, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
+    def denominator_expression(self, *, power: builtins.int = 1, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
         r"""
         Return this edge's tagged q² - m² denominator as a scalar TensorExpression.
 
@@ -2661,7 +2661,7 @@ class DiagramEdge:
         >>> energy = edge.energy_expression()
         >>> quadratic = energy ** 2
         """
-    def momentum_expression(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
+    def momentum_expression(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
         r"""
         Return the oriented edge momentum as a rank-one Minkowski TensorExpression.
 
@@ -4371,7 +4371,7 @@ class FeynmanDiagram:
         evaluate : bool
             Evaluate known graph-factor annotations while preserving other symbols.
         """
-    def denominator_expression(self, *, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
+    def denominator_expression(self, *, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
         r"""
         Return the product of internal propagator denominators as a scalar TensorExpression.
 
@@ -4483,7 +4483,7 @@ class FeynmanDiagram:
             Basis from this diagram instance. Supplying it enables routing and
             takes precedence over ``in_lmb``, including for a selected region.
         """
-    def uv_expansion(self, uv_mass: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, dimension: builtins.int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None) -> TensorExpression:
+    def uv_expansion(self, uv_mass: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, dimension: builtins.int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None) -> TensorExpression:
         r"""
         Expand the local integrand through its UV degree of divergence.
 
@@ -4523,7 +4523,7 @@ class FeynmanDiagram:
             Zero omits the denominator; negative powers put it in the numerator.
             Entries outside the selected internal edges are ignored.
         """
-    def uv_counterterm(self, uv_mass: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, dimension: builtins.int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None) -> TensorExpression:
+    def uv_counterterm(self, uv_mass: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, dimension: builtins.int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None) -> TensorExpression:
         r"""
         Return the additive local UV counterterm, the negative of ``uv_expansion``.
 
@@ -4576,7 +4576,7 @@ class FeynmanDiagram:
         >>> projected_numerator = projector * diagram.numerator_expression()
         >>> projected_numerator
         """
-    def tensor_reduce(self, dimension: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, expression: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, projector: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None) -> TensorExpression:
+    def tensor_reduce(self, dimension: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, expression: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, projector: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None) -> TensorExpression:
         r"""
         Reduce the numerator and projector using the diagram's internal edge momenta.
 
@@ -7213,7 +7213,7 @@ class Kinematics:
             Expression with compact scalar products.
         """
     @overload
-    def apply(self, expression: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]) -> Expression:
+    def apply(self, expression: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]) -> Expression:
         r"""
         Substitute scalar products without mutating global assumptions.
 
@@ -7597,7 +7597,7 @@ class LoopMomentumBasis:
             None retains indexed ``P`` calls. Naming also applies to already routed vectors.
         """
     @overload
-    def route_expression(self, expression: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, loop_momenta: typing.Optional[typing.Sequence[TensorName]] = None, external_momenta: typing.Optional[typing.Sequence[TensorName]] = None) -> Expression:
+    def route_expression(self, expression: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, loop_momenta: typing.Optional[typing.Sequence[TensorName]] = None, external_momenta: typing.Optional[typing.Sequence[TensorName]] = None) -> Expression:
         r"""
         Express edge momenta in this basis while retaining tensor index arguments.
 
@@ -11049,7 +11049,7 @@ class Particle:
         ValueError
             If the particle's UFO color representation is unsupported.
         """
-    def spin_sum(self, momentum: Expression, left: Expression, right: Expression, *, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> Expression:
+    def spin_sum(self, momentum: Expression, left: Expression, right: Expression, *, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> Expression:
         r"""
         Construct this particle's external-state spin or polarization sum.
 
@@ -11114,7 +11114,7 @@ class Particle:
             slots, or is not an unindexed name. Also raised for an invalid
             dimension or a concrete dimension with no physical vector states.
         """
-    def sum_spins(self, expression: Expression, momentum: Expression, *, edge: builtins.int, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> Expression:
+    def sum_spins(self, expression: Expression, momentum: Expression, *, edge: builtins.int, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> Expression:
         r"""
         Sum paired generated external wavefunctions for one edge.
 
@@ -13553,7 +13553,7 @@ class SquaredAmplitude:
         >>> assert set(summed.color_summed) == {leg.index for leg in amplitude.legs}
         """
     @staticmethod
-    def from_diagram(diagram: FeynmanDiagram, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> SquaredAmplitude:
+    def from_diagram(diagram: FeynmanDiagram, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> SquaredAmplitude:
         r"""
         Construct the coherent square of a single unsewn diagram.
 

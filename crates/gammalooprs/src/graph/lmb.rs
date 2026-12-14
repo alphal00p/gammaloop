@@ -1,5 +1,6 @@
 use linnet::num_traits::SignOrZero;
 use std::fmt::Display;
+use symbolica::printer::RenderExt;
 
 use bincode_trait_derive::{Decode, Encode};
 use derive_more::{From, Into};
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use symbolica::atom::{Atom, AtomCore, AtomOrView, FunctionBuilder, Symbol};
 use symbolica::id::Replacement;
 use symbolica::poly::PolyVariable;
-use symbolica::printer::PrintOptions;
+use symbolica::printer::RenderOptions;
 use symbolica::{function, symbol};
 use tabled::builder::Builder;
 use tabled::settings::Style;
@@ -560,12 +561,13 @@ impl<E, V, H> LMBext for HedgeGraph<E, V, H> {
                     GS.emr_mom
                         .call_args([usize::from(e)])
                         .replace_multiple(&reps)
-                        .printer(PrintOptions {
-                            color_builtin_symbols: false,
-                            color_top_level_sum: false,
-                            bracket_level_colors: None,
-                            ..Default::default()
-                        })
+                        .render()
+                        .with(
+                            &RenderOptions::new()
+                                .color_builtin_symbols(false)
+                                .color_top_level_sum(false)
+                                .bracket_level_colors(None),
+                        )
                         .to_string(),
                     Orientation::Default,
                 )

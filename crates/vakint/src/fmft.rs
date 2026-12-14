@@ -12,7 +12,7 @@ use colored::Colorize;
 use log::debug;
 use regex::Regex;
 use symbolica::atom::Symbol;
-use symbolica::printer::{AtomPrinter, PrintOptions};
+use symbolica::printer::{RenderExt, RenderOptions};
 use symbolica::{
     atom::{Atom, AtomCore, AtomView},
     domains::{integer::Integer, rational::Rational},
@@ -238,11 +238,12 @@ impl Vakint {
                 )
                 .next()
             {
-                AtomPrinter::new_with_options(
-                    m.get(&S.fun_).unwrap().as_atom_view(),
-                    PrintOptions::file_no_namespace(),
-                )
-                .to_string()
+                m.get(&S.fun_)
+                    .unwrap()
+                    .as_atom_view()
+                    .render()
+                    .with(&RenderOptions::file_no_namespace())
+                    .to_string()
             } else {
                 return err;
             }
@@ -359,7 +360,7 @@ impl Vakint {
             self.sanitize_user_expressions(settings, numerator.as_view(), true, &[muv_symbol])?;
 
         // let expression_str =
-        //     &AtomPrinter::new_with_options(numerator.as_view(), PrintOptions::file_no_namespace())
+        //     &numerator.as_view().render().with(&RenderOptions::file_no_namespace())
         //         .to_string();
 
         let dot_produce_replacer =

@@ -2019,7 +2019,7 @@ impl ForestTensorEvaluator {
         })?;
         let resolved = bound.resolved()?;
         drop(bound);
-        let value = Atom::add_many(resolved.iter().map(|(_, atom)| atom));
+        let value = Atom::sum(resolved.iter().map(|(_, atom)| atom));
         drop(resolved);
         let mut network = value.parse_into_net()?;
         drop(value);
@@ -3240,7 +3240,7 @@ fn forest_oracle_amputation_opens_native_fixed_spinor_components() -> Result<()>
             .to_atom()
     });
     let diagonal =
-        Atom::add_many((0..4).map(|index| {
+        Atom::sum((0..4).map(|index| {
             function!(GS.u, 0, GS.cind(index)) * function!(GS.ubar, 1, GS.cind(index))
         }));
     let identity = spenso::g!(&ports[0], &ports[1]);

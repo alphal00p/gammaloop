@@ -1266,7 +1266,7 @@ impl SlotContraction {
             let mut expression = if factors.len() == 1 {
                 factors[0].to_owned()
             } else {
-                Atom::mul_many(factors.iter())
+                Atom::product(factors.iter())
             };
             let mut component_value = None;
             for &representation in representations {
@@ -1335,7 +1335,7 @@ impl SlotContraction {
             output.push(expression);
         }
         Ok(Some(if changed {
-            Atom::mul_many(output)
+            Atom::product(output)
         } else {
             source.to_owned()
         }))
@@ -1428,7 +1428,7 @@ impl SlotContraction {
             }
         }
         let interface = InterfaceInference::merge_explicit_interface_sequence(&interfaces).ok()?;
-        Some((Atom::mul_many(factors), interface, spectators))
+        Some((Atom::product(factors), interface, spectators))
     }
 
     /// Plan an admitted interface. Raw Atom adapters enter admission here once;
@@ -1900,7 +1900,7 @@ impl SlotContraction {
             }
             return Some(FactorizedContraction {
                 proofs: Default::default(),
-                root: Atom::add_many(terms),
+                root: Atom::sum(terms),
                 status,
                 observations: scalar_form
                     .filter(|_| status == ReductionStatus::Complete)
@@ -1985,7 +1985,7 @@ impl SlotContraction {
                     // A refusal can follow tentative port substitutions or
                     // coefficient emission. Retain the exact source, discarding
                     // this component's scratch and tentative observations.
-                    let root = Atom::mul_many(
+                    let root = Atom::product(
                         component
                             .iter()
                             .map(|&node| scope.literal(node).map(|value| value.to_owned()))
@@ -2055,7 +2055,7 @@ impl SlotContraction {
                 source.to_owned()
             }
         } else {
-            Atom::mul_many(roots)
+            Atom::product(roots)
         };
         let observations = if retained_source {
             // Keeping the source's factorization also keeps its syntax facts.
@@ -2152,7 +2152,7 @@ impl SlotContraction {
             return Some((
                 FactorizedContraction {
                     proofs: Default::default(),
-                    root: Atom::mul_many(factors),
+                    root: Atom::product(factors),
                     status: ReductionStatus::Complete,
                     observations: scalar_form.map(DomainObservations::closed_scalar),
                 },
@@ -2216,7 +2216,7 @@ impl SlotContraction {
             rewrite.run_observed(prepared.as_atom_view(), observed, self)
         };
         match source {
-            AtomView::Add(sum) => Atom::add_many(sum.iter().map(rewrite_term)),
+            AtomView::Add(sum) => Atom::sum(sum.iter().map(rewrite_term)),
             _ => rewrite_term(source),
         }
     }
@@ -2894,7 +2894,7 @@ impl<'a> ComponentSum<'a, '_> {
                 None => open_slots = Some(state_slots),
                 Some(slots) => terminal &= *slots == state_slots,
             }
-            terms.push(Atom::mul_many(factors));
+            terms.push(Atom::product(factors));
         }
         self.terminal_slots = match (open_slots, scalar_form) {
             (Some(slots), Some(needs_dots)) if any_open && terminal => {
@@ -2904,7 +2904,7 @@ impl<'a> ComponentSum<'a, '_> {
         };
         Some(FactorizedContraction {
             proofs: Default::default(),
-            root: Atom::add_many(terms),
+            root: Atom::sum(terms),
             status: ReductionStatus::Complete,
             // Open slots leave a tensor, never a closed scalar.
             observations: scalar_form
@@ -3545,7 +3545,7 @@ mod tests {
             * symmetric(&e)
             * crate::color_f!(&a, &b, &f)
             * symmetric(&f);
-        let spectator = Atom::mul_many((0..32).map(|index| {
+        let spectator = Atom::product((0..32).map(|index| {
             let coefficient =
                 Atom::var(symbolica::symbol!(&format!("opaque_color_scope::x{index}")));
             (coefficient + &invariant).pow(2)
@@ -3710,12 +3710,12 @@ mod tests {
         let spectator = input("(1+x)*(t(mink(4,c))+routing(z)*u(mink(4,c)))");
         let first = input("(p(mink(4,a))+q(mink(4,a)))*r(mink(4,a))");
         let second = input("(p(mink(4,b))+s(mink(4,b)))*q(mink(4,b))");
-        let source = Atom::mul_many([&spectator, &first, &second]);
+        let source = Atom::product([&spectator, &first, &second]);
         let contracted = contractor
             .contract_factorized(source.as_view(), None, true)
             .unwrap();
         let result = contracted.root;
-        let expected = Atom::mul_many([
+        let expected = Atom::product([
             spectator,
             first.expand().schoonschip(),
             second.expand().schoonschip(),
@@ -3790,7 +3790,7 @@ mod tests {
     #[test]
     fn skewed_frontier_counts_each_opaque_coefficient_once() {
         let contractor = setup();
-        let scalar = Atom::add_many(
+        let scalar = Atom::sum(
             (0..512).map(|i| Atom::var(symbolica::symbol!(&format!("skewed_frontier::s{i}")))),
         );
         let source = (&scalar * input("p(mink(4,a))") + input("q(mink(4,a))"))
@@ -3810,7 +3810,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(result.root, Atom::add_many(expected));
+        assert_eq!(result.root, Atom::sum(expected));
     }
 
     #[test]
@@ -4001,7 +4001,7 @@ mod lazy_tests {
         let setup = component_tests::setup();
         let input = component_tests::input;
         let scalar =
-            Atom::add_many((0..512).map(|i| Atom::var(symbol!(&format!("selected_tape::s{i}")))));
+            Atom::sum((0..512).map(|i| Atom::var(symbol!(&format!("selected_tape::s{i}")))));
         let source = (&scalar * input("p(mink(4,a))") + input("q(mink(4,a))"))
             * input("t(mink(4,a),mink(4,b))");
         let tensor = SymbolicTensor::infer(source.clone()).unwrap();
@@ -4222,14 +4222,14 @@ mod lazy_tests {
             .unwrap()
         };
         for foreign in [false, true] {
-            let first = Atom::add_many((0..1000).map(|i| {
+            let first = Atom::sum((0..1000).map(|i| {
                 parse(&if foreign {
                     format!("t({i},spenso::mink(4,c))")
                 } else {
                     format!("x({i})")
                 })
             }));
-            let second = Atom::add_many((0..1000).map(|i| {
+            let second = Atom::sum((0..1000).map(|i| {
                 parse(&if foreign {
                     format!("u({i},spenso::mink(4,d))")
                 } else {
@@ -4237,7 +4237,7 @@ mod lazy_tests {
                 })
             }));
             let core = parse("spenso::g(spenso::mink(4,a),spenso::mink(4,b))*p(spenso::mink(4,a))");
-            let source = Atom::mul_many([core, first.clone(), second.clone()]);
+            let source = Atom::product([core, first.clone(), second.clone()]);
             let scope = ContractionScope::parse(source.as_view()).unwrap();
             assert_eq!(scope.ports.len(), 5, "one product and four factor leaves");
             assert_eq!(scope.network.graph.graph.n_live(), 5);
@@ -4256,7 +4256,7 @@ mod lazy_tests {
             assert!(result.status == ReductionStatus::Complete);
             assert_eq!(
                 result.root,
-                Atom::mul_many([parse("p(spenso::mink(4,b))"), first, second])
+                Atom::product([parse("p(spenso::mink(4,b))"), first, second])
             );
             for node in protected {
                 assert!(

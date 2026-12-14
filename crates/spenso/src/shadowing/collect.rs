@@ -129,7 +129,7 @@ impl Collectable for AtomView<'_> {
         if content.is_one() {
             return value.to_owned();
         }
-        &content * Atom::add_many(sum.iter().map(|term| term / content.as_view()))
+        &content * Atom::sum(sum.iter().map(|term| term / content.as_view()))
     }
 
     fn collect_collects(self) -> Atom {
@@ -180,7 +180,7 @@ impl Collectable for AtomView<'_> {
                 }
                 if selected.len() > 1 {
                     changed = true;
-                    **out = Atom::mul_many(selected).wrap_in_collect() * Atom::mul_many(spectators);
+                    **out = Atom::product(selected).wrap_in_collect() * Atom::product(spectators);
                 }
             });
             if !changed {

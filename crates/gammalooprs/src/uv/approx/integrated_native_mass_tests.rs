@@ -353,7 +353,7 @@ fn native_fixed_component_rational_identity_preserves_pole_owners_and_weights() 
         (&s + &t).pow(-2),
         integrated_loop_scale.pow(4),
     ];
-    let weight = &jet * Atom::mul_many(factors.iter());
+    let weight = &jet * Atom::product(factors.iter());
     let q0 = function!(GS.emr_mom, 2, function!(AIND_SYMBOLS.cind, 0));
     let q1 = function!(GS.emr_mom, 4, function!(AIND_SYMBOLS.cind, 1));
     let rep = (Minkowski {}).to_symbolic([GS.dim]);
@@ -487,7 +487,7 @@ fn native_complete_tensor_recomposition_preserves_factored_matrix_radial_distrib
     let jet = (Atom::one() + &epsilon * &logarithm)
         / ((Atom::num(2) - &epsilon) * (Atom::num(3) - &epsilon));
     let spectator_factors = [(&u + &v).pow(11), (&s + &t).pow(-2)];
-    let spectator = Atom::mul_many(spectator_factors.iter());
+    let spectator = Atom::product(spectator_factors.iter());
     let matrix_distribution = &a * (&identity * &radial + &independent * &radial)
         + &b * (&identity * &radial - &independent * &radial);
     let cooking = CookSettings::indices()
@@ -506,7 +506,7 @@ fn native_complete_tensor_recomposition_preserves_factored_matrix_radial_distrib
         rows.iter()
             .all(|(radial, matrix)| radial.is_scalar() && matrix.rank() == 4)
     );
-    let recomposed = input.with_checked_expression(Atom::add_many(
+    let recomposed = input.with_checked_expression(Atom::sum(
         rows.iter()
             .map(|(radial, matrix)| radial.expression() * matrix.expression()),
     ))?;
@@ -5567,7 +5567,7 @@ impl QcdMassReference {
         ]);
         let partial: SymbolicTensor<PartialStructure> = input.clone().into();
         let rows = partial.coefficient_list(filter)?;
-        let recomposed = input.with_checked_expression(Atom::add_many(
+        let recomposed = input.with_checked_expression(Atom::sum(
             rows.iter()
                 .map(|(radial, matrix)| radial.expression() * matrix.expression()),
         ))?;
@@ -5648,7 +5648,7 @@ impl QcdMassReference {
         let partial: SymbolicTensor<PartialStructure> = input.clone().into();
         let filter = spenso::shadowing::TensorCollectFilter::<0>::Tensors;
         let rows = partial.coefficient_list(filter)?;
-        let recomposed = input.with_checked_expression(Atom::add_many(
+        let recomposed = input.with_checked_expression(Atom::sum(
             rows.iter()
                 .map(|(word, coefficient)| word.expression() * coefficient.expression()),
         ))?;
@@ -5722,7 +5722,7 @@ impl QcdMassReference {
                             continue;
                         }
                         let index = tensor.expanded_index(index)?;
-                        let basis = Atom::mul_many(ports.iter().zip(index.iter()).map(
+                        let basis = Atom::product(ports.iter().zip(index.iter()).map(
                             |(port, coordinate)| {
                                 function!(
                                     ETS.delta,
@@ -5733,7 +5733,7 @@ impl QcdMassReference {
                         ));
                         entries.push(value * basis.as_view());
                     }
-                    Atom::add_many(entries)
+                    Atom::sum(entries)
                 }
             };
             drop(library);
@@ -5784,7 +5784,7 @@ fn native_d09_finite_matrix_completeness_keeps_dimensional_radial_spectators() -
                 * component(color, &color_column)
         })
         .collect::<Vec<_>>();
-    let complete = Atom::add_many(units.iter());
+    let complete = Atom::sum(units.iter());
     let rep = (Minkowski {}).to_symbolic([GS.dim]);
     let radial_factors = [
         function!(
@@ -5798,7 +5798,7 @@ fn native_d09_finite_matrix_completeness_keeps_dimensional_radial_spectators() -
             function!(GS.loop_mom, 2, &rep)
         ),
     ];
-    let radial = Atom::mul_many(&radial_factors);
+    let radial = Atom::product(&radial_factors);
     let a = Atom::var(symbol!("native_radial_matrix_regression::a"; Scalar));
     let b = Atom::var(symbol!("native_radial_matrix_regression::b"; Scalar));
     let spectator = (&a + &b).pow(11);

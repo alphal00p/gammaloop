@@ -287,7 +287,7 @@ impl ColorAlgebraSimplifier {
                 );
             }
         }
-        Some(Atom::add_many(terms))
+        Some(Atom::sum(terms))
     }
 
     /// color.h's two-block identity: a repeated ordered pair a b becomes
@@ -502,7 +502,7 @@ impl ColorAlgebraSimplifier {
                 terms.push(Atom::num(coefficient.clone()) * term);
             }
         }
-        Some(Atom::add_many(terms))
+        Some(Atom::sum(terms))
     }
 
     fn trace_prefix_commutators(
@@ -565,7 +565,7 @@ impl ColorAlgebraSimplifier {
                 );
             }
         }
-        Some(Atom::add_many(terms))
+        Some(Atom::sum(terms))
     }
 
     /// `term` as `rest * g(dummy, partner)`, with no other occurrence of
@@ -591,7 +591,7 @@ impl ColorAlgebraSimplifier {
         if rest.iter().any(|factor| factor.contains(dummy.as_view())) {
             return None;
         }
-        Some((Atom::mul_many(rest), partner))
+        Some((Atom::product(rest), partner))
     }
 
     fn trace_symmetric_terminal(rep: &Atom, adjoint: bool, generators: Vec<Atom>) -> Atom {

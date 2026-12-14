@@ -135,6 +135,7 @@ impl UvMarker {
 #[cfg(test)]
 mod tests {
     use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
+    use symbolica::printer::{ColorMode, PrintMode, RenderExt, RenderOptions};
     use symbolica::{atom::AtomCore, function, symbol};
 
     use super::*;
@@ -239,22 +240,33 @@ mod tests {
         assert!(!canonical.contains("K["));
         assert!(marked.to_canonical_string().contains("CT"));
         assert_eq!(
-            subgraph.printer(settings.nice_symbolica()).to_string(),
+            subgraph
+                .render()
+                .with(&settings.nice_symbolica())
+                .to_string(),
             "S_47⊛3s"
         );
         assert_eq!(
-            operations.printer(settings.nice_symbolica()).to_string(),
+            operations
+                .render()
+                .with(&settings.nice_symbolica())
+                .to_string(),
+            "Tr(Σ(⟨K[1]⟩))"
+        );
+        let terminal = settings.nice_symbolica().color_mode(ColorMode::Always);
+        assert_eq!(
+            marked.render().with(&terminal).to_string(),
+            "\u{1b}[0;38;5;5mTr(Σ(⟨K[1]⟩))\u{1b}[0m"
+        );
+        let uncolored = terminal.color_mode(ColorMode::Never);
+        assert_eq!(
+            marked.render().with(&uncolored).to_string(),
             "Tr(Σ(⟨K[1]⟩))"
         );
         assert_eq!(
-            marked.printer(settings.nice_symbolica()).to_string(),
-            nu_ansi_term::Color::Magenta
-                .paint("Tr(Σ(⟨K[1]⟩))")
-                .to_string()
-        );
-        assert_eq!(
             marked
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             r#"op("Tr")(Σ(⟨K[1]⟩))"#
         );
@@ -265,7 +277,8 @@ mod tests {
         let argument = Atom::one();
         assert_eq!(
             function!(GS.uv_truncate, Atom::one())
-                .printer(SpensoPrintSettings::compact().nice_symbolica())
+                .render()
+                .with(&SpensoPrintSettings::compact().nice_symbolica())
                 .to_string(),
             "Tr(1)"
         );
@@ -278,7 +291,8 @@ mod tests {
         ] {
             assert_eq!(
                 operation
-                    .printer(SpensoPrintSettings::typst_options())
+                    .render()
+                    .with(&SpensoPrintSettings::typst_options())
                     .to_string(),
                 expected
             );
@@ -291,7 +305,8 @@ mod tests {
         );
         assert_eq!(
             subgraph
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             "S_47⊛3s"
         );
@@ -299,9 +314,70 @@ mod tests {
         let marked = function!(GS.ct_marker, function!(GS.uv_truncate, argument));
         assert_eq!(
             marked
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             r#"op("Tr")(1)"#
+        );
+    }
+
+    #[test]
+    fn uv_shorthands_compose_with_arithmetic_and_files() {
+        let x = Atom::var(symbol!("x"));
+        let a = Atom::var(symbol!("a"));
+        let b = Atom::var(symbol!("b"));
+        let c = Atom::var(symbol!("c"));
+        let plain =
+            RenderOptions::new().custom_print_mode(SpensoPrintSettings::compact().print_mode());
+        let approx = function!(GS.uv_approx, &x);
+        let counterterm = function!(GS.ct_marker, &a + &b) * &c;
+        let printed =
+            |atom: &Atom, options: &RenderOptions| atom.render().with(options).to_string();
+
+        assert_eq!(printed(&approx.pow(2), &plain), "K[x]^2");
+        assert_eq!(printed(&(&a * &approx), &plain), "a*K[x]");
+        assert_eq!(printed(&counterterm, &plain), "c*(a+b)");
+        assert_eq!(
+            printed(
+                &function!(GS.uv_truncate, &x).pow(3),
+                &SpensoPrintSettings::typst_options()
+            ),
+            r#"op("Tr")(x)^3"#
+        );
+
+        // A colored counterterm keeps the parentheses of its sum.
+        let terminal = plain
+            .clone()
+            .color_mode(ColorMode::Always)
+            .color_builtin_symbols(true);
+        let colored = printed(&counterterm, &terminal);
+        let head = "\u{1b}[0;38;5;5m";
+        assert!(colored.starts_with(&format!("c*{head}")), "{colored:?}");
+        assert!(colored.contains(&format!("{head}a+b")), "{colored:?}");
+
+        // MathML receives markup, never the plain-text shorthand.
+        let mathml = plain.clone().mode(PrintMode::MathML);
+        let markup = printed(&approx, &mathml);
+        assert!(
+            markup.contains("<mi>K</mi>") && markup.contains("<mo>[</mo>"),
+            "{markup}"
+        );
+        let subgraph = function!(GS.uv_subgraph, Atom::var(symbol!("S_47")), Atom::num(0));
+        let markup = printed(&subgraph, &mathml);
+        assert!(
+            markup.contains("<mo>⊛</mo>") && !markup.contains("S_47"),
+            "{markup}"
+        );
+
+        // Files and default strings keep the native calls, which parse back.
+        for atom in [&approx, &counterterm, &subgraph] {
+            let file = printed(atom, &RenderOptions::file());
+            assert!(!file.contains("K[") && !file.contains('⊛'), "{file}");
+            assert!(!atom.to_string().contains("K["));
+        }
+        assert_eq!(
+            printed(&approx, &RenderOptions::file()),
+            "gammalooprs::Approx(gammalooprs::x)"
         );
     }
 }

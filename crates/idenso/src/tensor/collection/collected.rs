@@ -538,7 +538,7 @@ impl<'a> CollectedOutput<'a> {
                 pruned |= !term.coefficient.is_zero();
                 continue;
             }
-            emitted_terms.push(Atom::mul_many(
+            emitted_terms.push(Atom::product(
                 iter::once(coefficient).chain(
                     variables
                         .iter()
@@ -549,7 +549,7 @@ impl<'a> CollectedOutput<'a> {
             ));
             surviving_sectors.push((term.coefficient.clone(), term.exponents.to_vec()));
         }
-        let expression = Atom::add_many(emitted_terms);
+        let expression = Atom::sum(emitted_terms);
         // Numerical distribution can prove a cancellation against an opened
         // copy of a preserved sum. Accept that zero without changing any
         // surviving decomposition's arithmetic contexts.
@@ -928,7 +928,7 @@ mod tests {
         assert_eq!(output.collect_atom(&vanishing, None), Some(Atom::Zero));
 
         // Oversized preserved sums are skipped before polynomial materialization.
-        let big_sum = Atom::add_many((0..300).map(|k| parse!(&format!("cancel_big_{k}"))));
+        let big_sum = Atom::sum((0..300).map(|k| parse!(&format!("cancel_big_{k}"))));
         let non_cancelling =
             SymbolicTensor::infer(&m * &big_sum + parse!("cancel_offset")).unwrap();
         let mut bounded = CollectedOutput::new(&non_cancelling);

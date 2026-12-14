@@ -110,7 +110,7 @@ impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
                 !matches!(term.as_view(), AtomView::Add(_))
                     && PortRewriteState::exact_arithmetic(term.as_view())
             }) {
-                Atom::add_many(terms)
+                Atom::sum(terms)
             } else {
                 terms
                     .iter()
@@ -377,7 +377,7 @@ impl ExplicitIndexOccurrences {
         terms: impl Iterator<Item = AtomView<'a>> + Clone,
         separate: impl FnMut(AtomView<'a>) -> Option<Atom>,
     ) -> Option<Atom> {
-        Self::renamed_children(terms, separate).map(Atom::add_many)
+        Self::renamed_children(terms, separate).map(Atom::sum)
     }
 
     /// Whether expansion in `var` visits `value`, as the backend decides.
@@ -449,7 +449,7 @@ impl ExplicitIndexOccurrences {
                     if !closed.is_empty() && closed != Self::written_slots(base_view, slots) {
                         let left = Self::renamed(base_view, &closed, slots, dummies);
                         let right = Self::renamed(base_view, &closed, slots, dummies);
-                        return Some(Atom::mul_many([left, right]));
+                        return Some(Atom::product([left, right]));
                     }
                 }
                 let raised = match (base_view, Self::expanded_power(exponent_view)) {
@@ -486,7 +486,7 @@ impl ExplicitIndexOccurrences {
                     None => product.iter().any(|factor| Self::distributes(factor, var)),
                 };
                 if !any_distributes {
-                    return rewritten.map(Atom::mul_many);
+                    return rewritten.map(Atom::product);
                 }
                 let views: Vec<AtomView<'_>> = match &rewritten {
                     Some(factors) => factors.iter().map(Atom::as_view).collect(),
@@ -510,7 +510,7 @@ impl ExplicitIndexOccurrences {
                         }
                     }
                     if sibling_slots.is_empty() {
-                        return rewritten.map(Atom::mul_many);
+                        return rewritten.map(Atom::product);
                     }
                     let sole_view = views[sole];
                     let mut shared = HashSet::new();
@@ -520,19 +520,19 @@ impl ExplicitIndexOccurrences {
                         }
                     });
                     if shared.is_empty() {
-                        return rewritten.map(Atom::mul_many);
+                        return rewritten.map(Atom::product);
                     }
                     let closed = Self::closed_slots(sole_view, slots);
                     shared.retain(|slot| closed.contains(slot));
                     if shared.is_empty() {
-                        return rewritten.map(Atom::mul_many);
+                        return rewritten.map(Atom::product);
                     }
                     let renamed_sole = Self::renamed(sole_view, &shared, slots, dummies);
                     let mut factors = rewritten.unwrap_or_else(|| {
                         product.iter().map(|factor| factor.to_owned()).collect()
                     });
                     factors[sole] = renamed_sole;
-                    return Some(Atom::mul_many(factors));
+                    return Some(Atom::product(factors));
                 }
                 let mut written: Vec<HashSet<Slot<LibraryRep, AbstractIndex>>> = views
                     .iter()
@@ -575,7 +575,7 @@ impl ExplicitIndexOccurrences {
                     });
                     factors[position] = renamed_factor;
                 }
-                rewritten.map(Atom::mul_many)
+                rewritten.map(Atom::product)
             }
             _ => None,
         }
@@ -624,7 +624,7 @@ impl ExplicitIndexOccurrences {
             changed |= renamed.is_some() || scalar.as_view() != term;
             terms.push(scalar);
         }
-        changed.then(|| Atom::add_many(&terms))
+        changed.then(|| Atom::sum(&terms))
     }
 
     /// Bracket indexed factors together while keeping the selected scalar
@@ -676,11 +676,11 @@ impl ExplicitIndexOccurrences {
             if !coefficients.is_empty() {
                 if !indexed.is_empty() {
                     coefficients.push(SymbolicTensor::<PartialStructure>::scalar_power_expression(
-                        Atom::mul_many(indexed),
+                        Atom::product(indexed),
                         Some(true),
                     ));
                 }
-                return Atom::mul_many(coefficients);
+                return Atom::product(coefficients);
             }
         }
         SymbolicTensor::<PartialStructure>::scalar_power_expression(term.to_owned(), Some(true))
@@ -867,9 +867,9 @@ impl ExplicitIndexOccurrences {
                 }
                 Some(rebuilt)
             }
-            AtomView::Add(sum) => Self::renamed_children(sum.iter(), rename).map(Atom::add_many),
+            AtomView::Add(sum) => Self::renamed_children(sum.iter(), rename).map(Atom::sum),
             AtomView::Mul(product) => {
-                Self::renamed_children(product.iter(), rename).map(Atom::mul_many)
+                Self::renamed_children(product.iter(), rename).map(Atom::product)
             }
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();

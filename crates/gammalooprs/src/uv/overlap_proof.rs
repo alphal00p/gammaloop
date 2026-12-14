@@ -168,10 +168,10 @@ fn split_linear(
                 AtomView::Mul(product) => {
                     let (selected, spectators): (Vec<_>, Vec<_>) =
                         product.iter().partition(|part| contains(*part));
-                    let scalar = scalar * Atom::mul_many(spectators);
+                    let scalar = scalar * Atom::product(spectators);
                     if selected.iter().all(|part| literal(*part)) {
                         groups
-                            .entry(Atom::mul_many(selected))
+                            .entry(Atom::product(selected))
                             .or_default()
                             .push(scalar);
                     } else {
@@ -199,7 +199,7 @@ fn split_linear(
     visit(atom.as_view(), Atom::one(), contains, literal, &mut groups)?;
     Ok(groups
         .into_iter()
-        .map(|(key, terms)| (key, Atom::add_many(terms)))
+        .map(|(key, terms)| (key, Atom::sum(terms)))
         .collect())
 }
 
@@ -336,8 +336,8 @@ pub(super) fn check(input: &PhysicalOverlapInput) -> Result<()> {
     let mut zero_rows = BTreeMap::<i64, usize>::new();
     let mut control_rows = BTreeMap::<i64, Vec<(Atom, Atom)>>::new();
     for ((power, numerator), contributions) in rows {
-        let sum = Atom::add_many(contributions.iter().map(|(_, coefficient)| coefficient));
-        let omitted = Atom::add_many(
+        let sum = Atom::sum(contributions.iter().map(|(_, coefficient)| coefficient));
+        let omitted = Atom::sum(
             contributions
                 .iter()
                 .filter(|(node, _)| *node != input.negative_control_node)

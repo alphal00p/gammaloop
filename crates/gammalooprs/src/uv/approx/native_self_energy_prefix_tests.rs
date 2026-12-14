@@ -1066,10 +1066,9 @@ impl QcdMassReference {
                     let rows = partial.coefficient_list(
                         spenso::shadowing::TensorCollectFilter::<0>::TaggedTensors,
                     )?;
-                    let recomposed =
-                        input.with_checked_expression(Atom::add_many(rows.iter().map(
-                            |(word, coefficient)| word.expression() * coefficient.expression(),
-                        )))?;
+                    let recomposed = input.with_checked_expression(Atom::sum(rows.iter().map(
+                        |(word, coefficient)| word.expression() * coefficient.expression(),
+                    )))?;
                     Self::certify_finite_tagged_rows_zero(
                         "D09 open coefficient decomposition retains the exact native carrier",
                         input.try_sub(&recomposed)?,
@@ -1129,7 +1128,7 @@ impl QcdMassReference {
                             d.clone(), kk.clone(), pk.clone(),
                             Atom::var(GS.dim_epsilon), Atom::var(symbolica::atom::Symbol::PI),
                         ]).ok_or_else(|| eyre!("D09 finite open coefficient exceeds the unchanged Laurent scope"))?;
-                        let scalar = Atom::add_many(
+                        let scalar = Atom::sum(
                             rows.into_iter()
                                 .map(|(monomial, coefficient)| monomial * coefficient),
                         );
@@ -1653,7 +1652,7 @@ impl QcdMassReference {
                     );
                 }
                 ensure!(
-                    (Atom::add_many(expected_open_difference.iter()) - &proper_difference)
+                    (Atom::sum(expected_open_difference.iter()) - &proper_difference)
                         .together()
                         .is_zero()
                 );

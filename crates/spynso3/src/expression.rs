@@ -1678,6 +1678,7 @@ impl TensorExpression {
                 once,
                 bottom_up,
                 nested,
+                py,
             )?;
             return Self::preserving_interface(&self_, py, result.expr);
         }
@@ -1741,7 +1742,7 @@ impl TensorExpression {
         let result =
             self_
                 .as_super()
-                .replace_multiple(replacements, repeat, once, bottom_up, nested)?;
+                .replace_multiple(replacements, repeat, once, bottom_up, nested, py)?;
         Self::preserving_interface(&self_, py, result.expr)
     }
 
@@ -1914,7 +1915,7 @@ impl TensorExpression {
         complex: bool,
         extension: Option<Vec<ConvertibleToExpression>>,
     ) -> PyResult<Py<Self>> {
-        let result = self_.as_super().factor(complex, extension)?;
+        let result = self_.as_super().factor(complex, extension, py)?;
         Self::from_algebra_atom(&self_, py, result.expr)
     }
 
@@ -2136,7 +2137,7 @@ impl TensorExpression {
     /// >>> x, y = S("x", "y")
     /// >>> assert TensorExpression(1/x + 1/y).together().to_expression() == (x + y)/(x*y)
     fn together(self_: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
-        let result = self_.as_super().together()?;
+        let result = self_.as_super().together(py)?;
         Self::from_algebra_atom(&self_, py, result.expr)
     }
 
@@ -2156,7 +2157,7 @@ impl TensorExpression {
     /// >>> A = TensorName("A")(Representation.euc(3))("i")
     /// >>> assert ((x**2 - 1)/(x - 1)*A).cancel() == (x + 1)*A
     fn cancel(self_: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
-        let result = self_.as_super().cancel()?;
+        let result = self_.as_super().cancel(py)?;
         Self::from_algebra_atom(&self_, py, result.expr)
     }
 
@@ -6967,7 +6968,7 @@ mod tests {
             assert_eq!(unchanged.borrow(py).name_args, vec![Atom::num(7)]);
 
             let ordinary = expression.bind(py).borrow().to_expression();
-            let ordinary = ordinary.expand(None, None)?;
+            let ordinary = ordinary.expand(None, None, py)?;
             let ordinary = ordinary.into_pyobject(py)?;
             assert!(!ordinary.is_instance_of::<TensorExpression>());
 

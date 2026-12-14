@@ -4,9 +4,9 @@ use symbolica_notation::IndexDisplay;
 
 use spenso::network::library::symbolic::ExplicitKey;
 use spenso::network::tags;
-use spenso::network::tags::{SPENSO_TAG as T, mathml};
+use spenso::network::tags::{HeadSource, SPENSO_TAG as T, structured};
 use spenso::shadowing::IntoAtom;
-use spenso::shadowing::symbolica_utils::{SpensoPrintBackend, SpensoPrintSettings};
+use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
 use spenso::structure::dimension::Dimension;
 use spenso::structure::representation::{RepName, RepresentationMetadata};
@@ -18,7 +18,9 @@ use symbolica::atom::{
 };
 use symbolica::coefficient::CoefficientView;
 use symbolica::domains::rational::Rational;
-use symbolica::printer::{PrintOptions, PrintState, PrintUserData};
+use symbolica::printer::{
+    Precedence, PrintFragment, PrintOutput, PrintUserData, RenderExt, RenderOptions,
+};
 use symbolica::symbol;
 
 use crate::color::casimir::CofDimensionInvariantRewriter;
@@ -225,6 +227,47 @@ impl ColorSymbols {
     }
 }
 
+/// An upright operator name, as in `cas(2,F)`.
+macro_rules! operator_head {
+    ($name:literal) => {
+        HeadSource {
+            plain: $name,
+            latex: concat!(r"\operatorname{", $name, "}"),
+            typst: concat!("op(\"", $name, "\")"),
+            mathml: concat!("<mi mathvariant=\"normal\">", $name, "</mi>"),
+        }
+    };
+}
+
+/// A letter with a fixed letter subscript, as in `C_F`.
+macro_rules! scripted_head {
+    ($base:literal, $script:literal) => {
+        HeadSource {
+            plain: concat!($base, "_", $script),
+            latex: concat!($base, "_", $script),
+            typst: concat!($base, "_", $script),
+            mathml: concat!("<msub><mi>", $base, "</mi><mi>", $script, "</mi></msub>"),
+        }
+    };
+}
+
+/// `N_c` with symbol scripts, and the operator `Nc` without.
+const COLOR_COUNT: [HeadSource<'static>; 2] = [scripted_head!("N", "c"), operator_head!("Nc")];
+
+/// Presentation settings of the color scalars, or `None` for native notation.
+///
+/// Plain and LaTeX output need Spenso's settings, so `RenderOptions::file()` and the
+/// default display stay parseable. Typst and MathML default to the Typst settings.
+fn color_print_settings(opt: &RenderOptions) -> Option<SpensoPrintSettings> {
+    if opt.mode.is_mathml() {
+        return Some(match opt.custom_print_mode.get("spenso") {
+            Some(PrintUserData::Integer(encoded)) => SpensoPrintSettings::from(*encoded as usize),
+            _ => SpensoPrintSettings::typst(),
+        });
+    }
+    SpensoPrintSettings::resolve(opt).map(|resolved| resolved.presentation)
+}
+
 #[derive(Clone, Copy)]
 enum ColorInvariantPrintKind {
     Gram,
@@ -233,310 +276,200 @@ enum ColorInvariantPrintKind {
 }
 
 impl ColorInvariantPrintKind {
-    fn print(self, atom: AtomView<'_>, opt: &PrintOptions, state: &PrintState) -> Option<String> {
-        if opt.mode.is_mathml() {
-            return self.mathml(atom, opt, state);
+    fn arity(self) -> usize {
+        match self {
+            Self::Gram => 3,
+            Self::Casimir | Self::Index => 2,
         }
-        let resolved = SpensoPrintSettings::resolve(opt)?;
-        let settings = resolved.presentation;
-        let AtomView::Fun(f) = atom else { return None };
-        let args = f.iter().collect::<Vec<_>>();
-        let arity = if matches!(self, Self::Gram) { 3 } else { 2 };
-        if args.len() != arity {
-            return None;
+    }
+
+    /// The letter that carries the degree as a subscript, as in `C_(4)(F)`.
+    fn letter(self) -> &'static str {
+        match self {
+            Self::Gram => "G",
+            Self::Casimir => "C",
+            Self::Index => "I",
         }
-        if !settings.explicit_invariants && !settings.with_dim && small_integer(args[0]) == Some(2)
-        {
-            let alias = match self {
-                Self::Casimir if is_color_rep(args[1], "spenso::cof") => Some(("C_F", "CF")),
-                Self::Casimir if is_color_rep(args[1], "spenso::coad") => Some(("C_A", "CA")),
-                Self::Index if is_color_rep(args[1], "spenso::cof") => Some(("T_R", "TR")),
-                _ => None,
-            };
-            if let Some((script, plain)) = alias {
-                let label = if settings.symbol_scripts {
-                    script.to_owned()
-                } else {
-                    Self::function_head(plain, opt)
-                };
-                return Some(Self::colorize(&label, opt));
+    }
+
+    fn operator(self) -> HeadSource<'static> {
+        match self {
+            Self::Gram => operator_head!("gram"),
+            Self::Casimir => operator_head!("cas"),
+            Self::Index => operator_head!("idx"),
+        }
+    }
+
+    /// The conventional name of a quadratic invariant, with and without scripts.
+    fn quadratic_alias(self, representation: AtomView<'_>) -> Option<[HeadSource<'static>; 2]> {
+        match self {
+            Self::Casimir if is_color_rep(representation, "spenso::cof") => {
+                Some([scripted_head!("C", "F"), operator_head!("CF")])
             }
-        }
-        let (symbol, function) = match self {
-            Self::Gram => ("G", "gram"),
-            Self::Casimir => ("C", "cas"),
-            Self::Index => ("I", "idx"),
-        };
-        let mut degree = String::new();
-        args[0].format(&mut degree, opt, PrintState::new()).unwrap();
-        let head = if settings.symbol_scripts {
-            let (open, close) = resolved.script_delimiters();
-            // Group symbolic or multi-digit degrees so following powers apply to
-            // the complete invariant, never to part of its degree label.
-            if degree.chars().count() == 1 {
-                format!("{symbol}_{degree}")
-            } else {
-                format!("{symbol}_{open}{degree}{close}")
+            Self::Casimir if is_color_rep(representation, "spenso::coad") => {
+                Some([scripted_head!("C", "A"), operator_head!("CA")])
             }
-        } else {
-            Self::function_head(function, opt)
-        };
-        let mut arguments = args[1..]
-            .iter()
-            .map(|arg| Self::representation(*arg, opt))
-            .collect::<Vec<_>>();
-        if !settings.symbol_scripts {
-            arguments.insert(0, degree);
-        }
-        // These are scalar function arguments, not index lists: always delimit
-        // them, independently of the tensor parentheses/comma preferences.
-        Some(format!(
-            "{}({})",
-            Self::colorize(&head, opt),
-            arguments.join(",")
-        ))
-    }
-
-    fn mathml_settings(opt: &PrintOptions) -> SpensoPrintSettings {
-        match opt.custom_print_mode.get("spenso") {
-            Some(PrintUserData::Integer(encoded)) => SpensoPrintSettings::from(*encoded as usize),
-            _ => SpensoPrintSettings::typst(),
+            Self::Index if is_color_rep(representation, "spenso::cof") => {
+                Some([scripted_head!("T", "R"), operator_head!("TR")])
+            }
+            _ => None,
         }
     }
 
-    fn mathml_fits(atom: AtomView<'_>, depth: usize, remaining: &mut usize) -> bool {
-        if depth > 12
-            || *remaining == 0
-            || atom.get_byte_size() > 2048
-            || atom
-                .get_symbol()
-                .is_some_and(|symbol| symbol.get_name().len() > 1024)
-        {
-            return false;
-        }
-        *remaining -= 1;
-        atom.children()
-            .all(|child| Self::mathml_fits(child, depth + 1, remaining))
-    }
-
-    fn mathml_source(atom: AtomView<'_>, opt: &PrintOptions) -> Option<String> {
-        if !Self::mathml_fits(atom, 0, &mut 64) {
-            return None;
-        }
-        if let AtomView::Var(variable) = atom
-            && let Some(display) = IndexDisplay::from_symbol(variable.get_symbol())
-        {
-            return display.to_mathml();
-        }
-        let source = atom
-            .printer(PrintOptions {
-                max_terms: Some(64),
-                ..opt.clone()
-            })
-            .to_string();
-        mathml::fragment(source)
-    }
-
-    fn mathml_group(source: &str) -> String {
-        format!("<mrow><mo>(</mo>{source}<mo>)</mo></mrow>")
-    }
-
-    fn mathml_representation(
-        mut atom: AtomView<'_>,
-        opt: &PrintOptions,
-        settings: SpensoPrintSettings,
-    ) -> Option<String> {
-        let original = atom;
-        let mut dual = false;
-        if let AtomView::Fun(wrapper) = atom
-            && wrapper.get_symbol() == AIND_SYMBOLS.dind
-            && wrapper.get_nargs() == 1
-        {
-            dual = true;
-            atom = wrapper.iter().next()?;
-        }
-        let AtomView::Fun(rep) = atom else {
-            return Self::mathml_source(original, opt);
-        };
-        if !rep.get_symbol().has_tag(&T.representation) || rep.get_nargs() != 1 {
-            return Self::mathml_source(original, opt);
-        }
-        let mut label = match rep.get_symbol().get_name() {
-            "spenso::cof" => IndexDisplay::Symbol("F".to_owned()).to_mathml()?,
-            "spenso::coad" => IndexDisplay::Symbol("A".to_owned()).to_mathml()?,
-            _ => RepresentationMetadata::from_symbol(rep.get_symbol())?
-                .label
-                .to_mathml()?,
-        };
-        if dual {
-            label = format!("<mover accent=\"true\">{label}<mo>¯</mo></mover>");
-        }
-        if settings.with_dim {
-            let dimension = Self::mathml_source(rep.iter().next()?, opt)?;
-            label = if settings.symbol_scripts {
-                format!("<msub>{label}{dimension}</msub>")
-            } else {
-                format!("<mrow>{label}<mo>[</mo>{dimension}<mo>]</mo></mrow>")
-            };
-        }
-        (label.len() <= 4096).then_some(label)
-    }
-
-    fn mathml(self, atom: AtomView<'_>, opt: &PrintOptions, state: &PrintState) -> Option<String> {
-        if !Self::mathml_fits(atom, 0, &mut 64) {
-            return None;
-        }
+    /// The notation of `gram(k,R,S)`, `cas(k,R)` and `idx(k,R)`.
+    fn print(self, atom: AtomView<'_>, opt: &RenderOptions) -> Option<PrintOutput> {
+        let settings = color_print_settings(opt)?;
         let AtomView::Fun(function) = atom else {
             return None;
         };
-        let arity = if matches!(self, Self::Gram) { 3 } else { 2 };
-        if function.get_nargs() != arity {
+        if function.get_nargs() != self.arity() {
             return None;
         }
         let args = function.iter().collect::<Vec<_>>();
-        let settings = Self::mathml_settings(opt);
-        let alias = if !settings.explicit_invariants
+        if !settings.explicit_invariants
             && !settings.with_dim
             && small_integer(args[0]) == Some(2)
+            && let Some([scripted, operator]) = self.quadratic_alias(args[1])
         {
-            match self {
-                Self::Casimir if is_color_rep(args[1], "spenso::cof") => Some(("C", "F", "CF")),
-                Self::Casimir if is_color_rep(args[1], "spenso::coad") => Some(("C", "A", "CA")),
-                Self::Index if is_color_rep(args[1], "spenso::cof") => Some(("T", "R", "TR")),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let mut source = if let Some((head, script, plain)) = alias {
-            if settings.symbol_scripts {
-                format!("<msub><mi>{head}</mi><mi>{script}</mi></msub>")
-            } else {
-                format!("<mi mathvariant=\"normal\">{plain}</mi>")
-            }
-        } else {
-            let degree = Self::mathml_source(args[0], opt)?;
-            let (symbol, name) = match self {
-                Self::Gram => ("G", "gram"),
-                Self::Casimir => ("C", "cas"),
-                Self::Index => ("I", "idx"),
-            };
             let head = if settings.symbol_scripts {
-                format!("<msub><mi>{symbol}</mi>{degree}</msub>")
+                scripted
             } else {
-                format!("<mi mathvariant=\"normal\">{name}</mi>")
+                operator
             };
-            let mut arguments = args[1..]
-                .iter()
-                .map(|arg| Self::mathml_representation(*arg, opt, settings))
-                .collect::<Option<Vec<_>>>()?;
-            if !settings.symbol_scripts {
-                arguments.insert(0, degree);
-            }
-            format!(
-                "<mrow>{head}<mo>\u{2061}</mo>{}</mrow>",
-                Self::mathml_group(&arguments.join("<mo>,</mo>"))
-            )
+            return Some(head.highlighted(opt).into());
+        }
+        let (head, first) = if settings.symbol_scripts {
+            let head = PrintFragment::text(self.letter()).subscript(PrintFragment::arg(0));
+            (head.as_head(), 1)
+        } else {
+            (self.operator().highlighted(opt), 0)
         };
-        if state.in_exp_base && alias.is_none() {
-            source = Self::mathml_group(&source);
-        }
-        (source.len() <= 4096).then_some(source)
+        let arguments = (first..args.len()).map(|position| match position {
+            0 => PrintFragment::arg(0),
+            _ => representation_argument(position, args[position], opt, settings),
+        });
+        Some(function_call(head, arguments, opt).into())
     }
 
-    fn representation(mut arg: AtomView<'_>, opt: &PrintOptions) -> String {
-        let resolved = SpensoPrintSettings::resolve(opt).unwrap();
-        let original = arg;
-        let mut dual = false;
-        if let AtomView::Fun(f) = arg
-            && f.get_symbol() == AIND_SYMBOLS.dind
-            && f.get_nargs() == 1
-        {
-            dual = true;
-            arg = f.iter().next().unwrap();
-        }
-        let mut out = String::new();
-        if let AtomView::Fun(rep) = arg
-            && rep.get_symbol().has_tag(&T.representation)
-            && rep.get_nargs() == 1
-        {
-            out = match rep.get_symbol().get_name() {
-                "spenso::cof" => "F".to_owned(),
-                "spenso::coad" => "A".to_owned(),
-                _ => {
-                    Atom::var(rep.get_symbol())
-                        .format(&mut out, opt, PrintState::new())
-                        .unwrap();
-                    out
-                }
-            };
-            if dual {
-                out = match resolved.backend {
-                    SpensoPrintBackend::Typst => format!("accent({out},macron)"),
-                    SpensoPrintBackend::Latex => format!("\\overline{{{out}}}"),
-                    SpensoPrintBackend::Plain => format!("bar({out})"),
-                };
-            }
-            if resolved.presentation.with_dim {
-                let mut dimension = String::new();
-                rep.iter()
-                    .next()
-                    .unwrap()
-                    .format(&mut dimension, opt, PrintState::new())
-                    .unwrap();
-                if resolved.presentation.symbol_scripts {
-                    let (open, close) = resolved.script_delimiters();
-                    out.push_str(&format!("_{open}{dimension}{close}"));
-                } else {
-                    out.push_str(&format!("[{dimension}]"));
-                }
-            }
-        } else {
-            original.format(&mut out, opt, PrintState::new()).unwrap();
-        }
-        out
-    }
-
-    fn colorize(head: &str, opt: &PrintOptions) -> String {
-        if opt.color_builtin_symbols {
-            nu_ansi_term::Color::Magenta.paint(head).to_string()
-        } else {
-            head.to_owned()
-        }
-    }
-
-    fn function_head(name: &str, opt: &PrintOptions) -> String {
-        match SpensoPrintSettings::resolve(opt).unwrap().backend {
-            SpensoPrintBackend::Typst => format!("op({name:?})"),
-            SpensoPrintBackend::Latex => format!("\\operatorname{{{name}}}"),
-            SpensoPrintBackend::Plain => name.to_owned(),
-        }
-    }
-
-    fn color_count(atom: AtomView<'_>, opt: &PrintOptions, state: &PrintState) -> Option<String> {
+    fn color_count(atom: AtomView<'_>, opt: &RenderOptions) -> Option<PrintOutput> {
         if !matches!(atom, AtomView::Var(_)) {
             return None;
         }
-        if opt.mode.is_mathml() {
-            let source = if Self::mathml_settings(opt).symbol_scripts {
-                "<msub><mi>N</mi><mi>c</mi></msub>"
-            } else {
-                "<mi mathvariant=\"normal\">Nc</mi>"
-            };
-            return Some(if state.in_exp_base {
-                Self::mathml_group(source)
-            } else {
-                source.to_owned()
-            });
-        }
-        let settings = SpensoPrintSettings::resolve(opt)?.presentation;
-        let out = if settings.symbol_scripts {
-            "N_c".to_owned()
+        let [scripted, operator] = &COLOR_COUNT;
+        let head = if color_print_settings(opt)?.symbol_scripts {
+            scripted
         } else {
-            Self::function_head("Nc", opt)
+            operator
         };
-        Some(Self::colorize(&out, opt))
+        Some(head.highlighted(opt).into())
     }
+}
+
+/// A scalar function call: the arguments are always delimited, independently of
+/// the tensor parentheses and comma preferences.
+fn function_call(
+    head: PrintFragment,
+    arguments: impl IntoIterator<Item = PrintFragment>,
+    opt: &RenderOptions,
+) -> PrintFragment {
+    let (separator, application) = if opt.mode.is_mathml() {
+        ("<mo>,</mo>", Some("<mo>\u{2061}</mo>"))
+    } else {
+        (",", None)
+    };
+    let mut list = Vec::new();
+    for (position, argument) in arguments.into_iter().enumerate() {
+        if position != 0 {
+            list.push(PrintFragment::raw(separator));
+        }
+        list.push(argument);
+    }
+    let mut parts = vec![head];
+    parts.extend(application.map(PrintFragment::raw));
+    parts.push(PrintFragment::fenced(
+        "(",
+        PrintFragment::sequence(list),
+        ")",
+    ));
+    // A call binds like a product factor, but is grouped as the base of a power.
+    PrintFragment::sequence(parts).with_precedence(Precedence::Power)
+}
+
+/// The representation argument at `position`, shown by its label as in `F`, `Ā`
+/// or `F_(3)`. Any other argument keeps its own notation.
+fn representation_argument(
+    position: usize,
+    argument: AtomView<'_>,
+    opt: &RenderOptions,
+    settings: SpensoPrintSettings,
+) -> PrintFragment {
+    let (representation, dual) = match argument {
+        AtomView::Fun(wrapper)
+            if wrapper.get_symbol() == AIND_SYMBOLS.dind && wrapper.get_nargs() == 1 =>
+        {
+            (wrapper.get(0), true)
+        }
+        argument => (argument, false),
+    };
+    match representation_layout(representation, dual, opt, settings) {
+        Some(layout) if dual => PrintFragment::at(position, PrintFragment::at(0, layout)),
+        Some(layout) => PrintFragment::at(position, layout),
+        None => PrintFragment::arg(position),
+    }
+}
+
+/// The label of a representation call, relative to the call: its argument is the
+/// dimension.
+fn representation_layout(
+    representation: AtomView<'_>,
+    dual: bool,
+    opt: &RenderOptions,
+    settings: SpensoPrintSettings,
+) -> Option<PrintFragment> {
+    let AtomView::Fun(representation) = representation else {
+        return None;
+    };
+    if !representation.get_symbol().has_tag(&T.representation) || representation.get_nargs() != 1 {
+        return None;
+    }
+    let mut label = representation_label(representation.get_symbol(), opt)?;
+    if dual {
+        label = label.bar();
+    }
+    if settings.with_dim {
+        label = if settings.symbol_scripts {
+            label.subscript(PrintFragment::arg(0))
+        } else {
+            PrintFragment::sequence([
+                label,
+                PrintFragment::fenced("[", PrintFragment::arg(0), "]"),
+            ])
+        };
+    }
+    Some(label)
+}
+
+/// `F` and `A` for the color representations, the registered label of any other
+/// representation, or its symbol as printed on its own.
+fn representation_label(symbol: Symbol, opt: &RenderOptions) -> Option<PrintFragment> {
+    match symbol.get_name() {
+        "spenso::cof" => return Some(PrintFragment::text("F")),
+        "spenso::coad" => return Some(PrintFragment::text("A")),
+        _ => {}
+    }
+    let label = RepresentationMetadata::from_symbol(symbol).map(|metadata| metadata.label);
+    if let Some(fragment) = label.as_ref().and_then(IndexDisplay::to_print_fragment) {
+        return Some(fragment);
+    }
+    let source = if opt.mode.is_mathml() {
+        label?.to_mathml()?
+    } else {
+        Atom::var(symbol)
+            .render()
+            .with(&structured::unscoped_options(opt))
+            .to_string()
+    };
+    Some(PrintFragment::raw(source).with_precedence(Precedence::Atom))
 }
 
 fn small_integer(expr: AtomView<'_>) -> Option<i64> {
@@ -566,150 +499,17 @@ pub static CS, CS_INNER: ColorSymbols = || {
     }
 
     ColorSymbols {
-        t: tensor_symbol!("spenso::t"; Real; print = |a, opt, state| {
-            if opt.mode.is_mathml() {
-                return tags::tensor_print(a, opt, state);
-            }
-
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved)=>{
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings{
-                        parens,
-                        symbol_scripts,
-                        commas,..
-                    } = resolved.presentation;
-
-
-                    let AtomView::Fun(f)=a else {
-                        return None;
-                    };
-                    if f.get_nargs()!=3 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let a = argitem.next().unwrap();
-                    let b = argitem.next().unwrap();
-                    let mut c = argitem.next().unwrap();
-
-                    let mut out = "t".to_string();
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens{
-                        out.push(script_open);
-                    }
-                    a.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas{
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    b.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens{
-                        out.push(script_close);
-                    }
-                    if symbol_scripts{
-                        out.push('_');
-                    }
-
-
-                    if parens{
-                        out.push(script_open);
-                    }else if !symbol_scripts{
-                        out.push(' ');
-                    }
-
-                    let AtomView::Fun(f)=c else {
-                        return None;
-                    };
-                    if f.get_nargs()!=1 {
-                        return None;
-                    }
-                    if f.get_symbol()!=AIND_SYMBOLS.dind{
-                        return None;
-                    }
-                    c = f.iter().next().unwrap();
-                    c.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens{
-                        out.push(script_close);
-                    }
-                    Some(out)
-                }
-                _=>None}
-
-        }),
-        f: tensor_symbol!("spenso::f"; Real, Antisymmetric; print = |a, opt, state| {
-            if opt.mode.is_mathml() {
-                return tags::tensor_print(a, opt, state);
-            }
-
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved)=>{
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings{
-                        parens,
-                        symbol_scripts,
-                        commas,..
-                    } = resolved.presentation;
-
-
-                    let AtomView::Fun(f)=a else {
-                        return None;
-                    };
-                    if f.get_nargs()!=3 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let a = argitem.next().unwrap();
-                    let b = argitem.next().unwrap();
-                    let c = argitem.next().unwrap();
-
-                    let mut out = "f".to_string();
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens{
-                        out.push(script_open);
-                    }
-                    a.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas{
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    b.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas{
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    c.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens{
-                        out.push(script_close);
-                    }
-                    Some(out)
-                }
-                _=>None}
-
-        }),
+        t: tensor_symbol!("spenso::t"; Real; print = tags::tensor_print),
+        f: tensor_symbol!("spenso::f"; Real, Antisymmetric; print = tags::tensor_print),
         d: tensor_symbol!("spenso::d"),
-        gram: symbol!("spenso::gram"; Real, Scalar; print = |a, opt, state| {
-            ColorInvariantPrintKind::Gram.print(a, opt, state)
+        gram: symbol!("spenso::gram"; Real, Scalar; print = |a, ctx| {
+            ColorInvariantPrintKind::Gram.print(a, ctx.options())
         }),
-        cas: symbol!("spenso::cas"; Real, Scalar; print = |a, opt, state| {
-            ColorInvariantPrintKind::Casimir.print(a, opt, state)
+        cas: symbol!("spenso::cas"; Real, Scalar; print = |a, ctx| {
+            ColorInvariantPrintKind::Casimir.print(a, ctx.options())
         }),
-        idx: symbol!("spenso::idx"; Real, Scalar; print = |a, opt, state| {
-            ColorInvariantPrintKind::Index.print(a, opt, state)
+        idx: symbol!("spenso::idx"; Real, Scalar; print = |a, ctx| {
+            ColorInvariantPrintKind::Index.print(a, ctx.options())
         }),
         fundamental_rep: representation_symbol(
             ColorFundamental {}.to_symbolic(std::iter::empty::<Atom>()),
@@ -717,7 +517,7 @@ pub static CS, CS_INNER: ColorSymbols = || {
         adjoint_rep: representation_symbol(ColorAdjoint {}.to_symbolic(std::iter::empty::<Atom>())),
         adj_: symbol!("adj_"),
         nc_: symbol!("nc_"),
-        nc: symbol!("spenso::Nc";Real; print = ColorInvariantPrintKind::color_count,eval = EvaluationInfo::constant(|_tags, prec| Ok(Rational::new(3,1).to_multi_prec_float(prec).into()))),
+        nc: symbol!("spenso::Nc";Real; print = |a, ctx| ColorInvariantPrintKind::color_count(a, ctx.options()), eval = EvaluationInfo::constant(|_tags, prec| Ok(Rational::new(3,1).to_multi_prec_float(prec).into()))),
     }
 };
 }
@@ -919,11 +719,12 @@ mod mathml_tests {
     use symbolica::atom::{NamespacedSymbol, SymbolBuilder};
     use symbolica::function;
 
-    fn options(settings: SpensoPrintSettings) -> PrintOptions {
-        PrintOptions {
-            custom_print_mode: settings.into(),
-            ..PrintOptions::mathml()
-        }
+    fn options(settings: SpensoPrintSettings) -> RenderOptions {
+        RenderOptions::mathml().custom_print_mode(settings.print_mode())
+    }
+
+    fn mathml(atom: &Atom, opt: RenderOptions) -> String {
+        atom.render().with(&opt).to_string()
     }
 
     #[test]
@@ -931,50 +732,39 @@ mod mathml_tests {
         test_support::test_initialize();
         let fundamental = ColorFundamental {}.to_symbolic([Atom::num(3)]);
         let adjoint = ColorAdjoint {}.to_symbolic([Atom::num(8)]);
-        for (kind, atom, script, plain) in [
+        for (atom, script, plain) in [
             (
-                ColorInvariantPrintKind::Casimir,
                 CS.cas(2, fundamental.clone()),
                 "<msub><mi>C</mi><mi>F</mi></msub>",
                 "CF",
             ),
             (
-                ColorInvariantPrintKind::Casimir,
                 CS.cas(2, adjoint),
                 "<msub><mi>C</mi><mi>A</mi></msub>",
                 "CA",
             ),
             (
-                ColorInvariantPrintKind::Index,
                 CS.idx(2, fundamental),
                 "<msub><mi>T</mi><mi>R</mi></msub>",
                 "TR",
             ),
         ] {
+            let plain = format!("<mi mathvariant=\"normal\">{plain}</mi>");
             assert_eq!(
-                kind.print(atom.as_view(), &PrintOptions::mathml(), &PrintState::new())
-                    .unwrap(),
-                script
+                mathml(&atom, RenderOptions::mathml()),
+                format!("<mrow><mrow>{script}</mrow></mrow>")
             );
             assert_eq!(
-                kind.print(
-                    atom.as_view(),
-                    &options(SpensoPrintSettings::compact()),
-                    &PrintState::new()
-                )
-                .unwrap(),
-                format!("<mi mathvariant=\"normal\">{plain}</mi>")
+                mathml(&atom, options(SpensoPrintSettings::compact())),
+                format!("<mrow><mrow>{plain}</mrow></mrow>")
             );
-            let native = atom.printer(PrintOptions::mathml()).to_string();
-            assert!(native.contains(script), "{native}");
-            assert!(!native.contains("spenso::"));
             for exponent in [4, -4, -1] {
                 let power = atom.pow(Atom::num(exponent));
                 for (opt, alias) in [
-                    (PrintOptions::mathml(), script),
-                    (options(SpensoPrintSettings::compact()), plain),
+                    (RenderOptions::mathml(), script),
+                    (options(SpensoPrintSettings::compact()), plain.as_str()),
                 ] {
-                    let native = power.printer(opt).to_string();
+                    let native = mathml(&power, opt);
                     assert!(native.contains(alias), "{native}");
                     assert!(!native.contains("<mo>(</mo>"), "{native}");
                     assert!(
@@ -984,23 +774,14 @@ mod mathml_tests {
                 }
             }
         }
+        let nc = Atom::var(CS.nc);
         assert_eq!(
-            ColorInvariantPrintKind::color_count(
-                Atom::var(CS.nc).as_view(),
-                &PrintOptions::mathml(),
-                &PrintState::new()
-            )
-            .unwrap(),
-            "<msub><mi>N</mi><mi>c</mi></msub>"
+            mathml(&nc, RenderOptions::mathml()),
+            "<mrow><mrow><msub><mi>N</mi><mi>c</mi></msub></mrow></mrow>"
         );
         assert_eq!(
-            ColorInvariantPrintKind::color_count(
-                Atom::var(CS.nc).as_view(),
-                &options(SpensoPrintSettings::compact()),
-                &PrintState::new()
-            )
-            .unwrap(),
-            "<mi mathvariant=\"normal\">Nc</mi>"
+            mathml(&nc, options(SpensoPrintSettings::compact())),
+            "<mrow><mrow><mi mathvariant=\"normal\">Nc</mi></mrow></mrow>"
         );
     }
 
@@ -1014,63 +795,59 @@ mod mathml_tests {
             with_dim: true,
             ..SpensoPrintSettings::typst()
         });
-        for (kind, atom, head, degree) in [
-            (
-                ColorInvariantPrintKind::Casimir,
-                CS.cas(12, fundamental.clone()),
-                "C",
-                "12",
-            ),
-            (
-                ColorInvariantPrintKind::Index,
-                CS.idx(2, fundamental.clone()),
-                "I",
-                "2",
-            ),
-            (
-                ColorInvariantPrintKind::Gram,
-                CS.gram(4, fundamental.clone(), adjoint),
-                "G",
-                "4",
-            ),
+        assert_eq!(
+            mathml(&CS.gram(4, fundamental.clone(), adjoint), opt.clone()),
+            concat!(
+                "<mrow><mrow><msub><mi>G</mi><mrow><mn>4</mn></mrow></msub>",
+                "<mrow><mo>\u{2061}</mo></mrow><mrow><mo>(</mo><mrow>",
+                "<mrow data-symbolica-path=\"1\"><msub><mi>F</mi><mrow><mn>3</mn></mrow></msub></mrow>",
+                "<mrow><mo>,</mo></mrow>",
+                "<mrow data-symbolica-path=\"2\"><msub><mi>A</mi><mrow><mn>8</mn></mrow></msub></mrow>",
+                "</mrow><mo>)</mo></mrow></mrow></mrow>",
+            )
+        );
+        for (atom, head, degree) in [
+            (CS.cas(12, fundamental.clone()), "C", "12"),
+            (CS.idx(2, fundamental.clone()), "I", "2"),
         ] {
-            let source = kind
-                .print(atom.as_view(), &opt, &PrintState::new())
-                .unwrap();
+            let source = mathml(&atom, opt.clone());
             assert!(
-                source.contains(&format!("<msub><mi>{head}</mi>")),
+                source.contains(&format!(
+                    "<msub><mi>{head}</mi><mrow><mn>{degree}</mn></mrow></msub>"
+                )),
                 "{source}"
             );
-            assert!(source.contains(&format!("<mn>{degree}</mn>")), "{source}");
-            assert!(source.contains("<msub><mi>F</mi>"), "{source}");
-            assert!(source.contains("<mn>3</mn>"), "{source}");
-            assert!(!source.contains("data-symbolica-path"));
-            if matches!(kind, ColorInvariantPrintKind::Gram) {
-                assert!(source.contains("<mo>,</mo><msub><mi>A</mi>"), "{source}");
-                assert!(source.contains("<mn>8</mn>"));
-            }
+            assert!(
+                source.contains("<msub><mi>F</mi><mrow><mn>3</mn></mrow></msub>"),
+                "{source}"
+            );
         }
-        let dual = function!(AIND_SYMBOLS.dind, fundamental.clone());
-        let atom = CS.cas(2, dual);
-        let source = ColorInvariantPrintKind::Casimir
-            .print(atom.as_view(), &opt, &PrintState::new())
-            .unwrap();
-        assert!(source.contains("<msub><mover accent=\"true\"><mi>F</mi><mo>¯</mo></mover>"));
+        let dual = CS.cas(2, function!(AIND_SYMBOLS.dind, fundamental.clone()));
+        let source = mathml(&dual, opt);
+        assert!(
+            source.contains(concat!(
+                "<mrow data-symbolica-path=\"1/0\"><msub><mover accent=\"true\">",
+                "<mrow><mi>F</mi></mrow><mo stretchy=\"false\">‾</mo></mover>",
+                "<mrow><mn>3</mn></mrow></msub></mrow>",
+            )),
+            "{source}"
+        );
         let unscripted = options(SpensoPrintSettings {
             explicit_invariants: true,
             with_dim: true,
             ..SpensoPrintSettings::compact()
         });
-        let source = ColorInvariantPrintKind::Casimir
-            .print(
-                CS.cas(2, fundamental).as_view(),
-                &unscripted,
-                &PrintState::new(),
+        assert_eq!(
+            mathml(&CS.cas(2, fundamental), unscripted),
+            concat!(
+                "<mrow><mrow><mrow><mi mathvariant=\"normal\">cas</mi></mrow>",
+                "<mrow><mo>\u{2061}</mo></mrow><mrow><mo>(</mo><mrow>",
+                "<mrow><mn>2</mn></mrow><mrow><mo>,</mo></mrow>",
+                "<mrow data-symbolica-path=\"1\"><mrow><mi>F</mi><mrow><mo>[</mo>",
+                "<mrow><mn>3</mn></mrow><mo>]</mo></mrow></mrow></mrow>",
+                "</mrow><mo>)</mo></mrow></mrow></mrow>",
             )
-            .unwrap();
-        assert!(source.contains("<mi mathvariant=\"normal\">cas</mi>"));
-        assert!(source.contains("<mo>,</mo><mrow><mi>F</mi><mo>[</mo>"));
-        assert!(source.contains("<mn>3</mn>"));
+        );
     }
 
     #[test]
@@ -1091,7 +868,7 @@ mod mathml_tests {
         .with_user_data(
             RepresentationMetadata {
                 class: RepresentationClass::Dualizable,
-                label: label.clone(),
+                label,
                 index_palette: IndexPalette::Numeric,
                 index_row: IndexRow::Top,
             }
@@ -1100,27 +877,21 @@ mod mathml_tests {
         .build()
         .unwrap();
         let atom = CS.cas(4, function!(symbol, 7));
-        let source = ColorInvariantPrintKind::Casimir
-            .print(atom.as_view(), &PrintOptions::mathml(), &PrintState::new())
-            .unwrap();
-        assert!(source.contains(&label.to_mathml().unwrap()));
-        let state = PrintState {
-            in_exp_base: true,
-            ..PrintState::new()
-        };
-        assert_eq!(
-            ColorInvariantPrintKind::Casimir
-                .print(atom.as_view(), &PrintOptions::mathml(), &state)
-                .unwrap(),
-            ColorInvariantPrintKind::mathml_group(&source)
+        let source = mathml(&atom, RenderOptions::mathml());
+        // The registered label, in its structured form with an italic letter.
+        let label = r#"<mfrac><mi mathvariant="normal">𝛼</mi><mi>2</mi></mfrac>"#;
+        assert!(
+            source.contains(&format!(r#"<mrow data-symbolica-path="1">{label}</mrow>"#)),
+            "{source}"
         );
-        let native = atom
-            .pow(Atom::num(2))
-            .printer(PrintOptions::mathml())
-            .to_string();
-        assert!(native.contains("<msup>"), "{native}");
-        assert!(native.contains("<mo>(</mo>"));
-        assert!(native.contains("<mfrac><mi>α</mi><mn>2</mn></mfrac>"));
+        assert!(!source.contains("fractional_representation"), "{source}");
+        let power = mathml(&atom.pow(Atom::num(2)), RenderOptions::mathml());
+        assert!(power.starts_with("<msup>"), "{power}");
+        assert!(
+            power.contains("<mo>(</mo><mrow><msub><mi>C</mi>"),
+            "{power}"
+        );
+        assert!(power.contains(label), "{power}");
     }
 
     #[test]
@@ -1129,9 +900,11 @@ mod mathml_tests {
         let dimension = SymbolBuilder::new(NamespacedSymbol::parse(
             "idenso_color_mathml_tests::literal_path_dimension",
         ))
-        .with_print_function(|_, options, _| {
-            options.mode.is_mathml().then(|| {
-                r#"<mrow data-symbolica-path="dimension-owned"><mtext>literal data-symbolica-path="keep"</mtext></mrow>"#.to_owned()
+        .with_print_output(|_, context| {
+            context.mode().is_mathml().then(|| {
+                PrintFragment::raw(
+                r#"<mrow data-symbolica-path="dimension-owned"><mtext>literal data-symbolica-path="keep"</mtext></mrow>"#,
+                )
             })
         })
         .build()
@@ -1143,25 +916,28 @@ mod mathml_tests {
             with_dim: true,
             ..SpensoPrintSettings::typst()
         });
-        let source = ColorInvariantPrintKind::Casimir
-            .print(atom.as_view(), &opt, &PrintState::new())
-            .unwrap();
-        assert_eq!(source.matches("data-symbolica-path").count(), 1, "{source}");
-        for source in [source, atom.printer(opt).to_string()] {
-            assert!(
-                source.contains(r#"<mtext>literal data-symbolica-path="keep"</mtext>"#),
-                "{source}"
-            );
-            assert!(
-                !source.contains(r#"data-symbolica-path="dimension-owned""#),
-                "{source}"
-            );
-        }
+        // Symbolica renders the dimension as an ordinary child, so its callback's
+        // markup is embedded exactly as in any other call, literal text included.
+        let owned = r#"<mrow data-symbolica-path="dimension-owned"><mtext>literal data-symbolica-path="keep"</mtext></mrow>"#;
+        let wrapper = function!(
+            symbol!("idenso_color_mathml_tests::wrapper"),
+            Atom::var(dimension)
+        );
+        let native = mathml(&wrapper, RenderOptions::mathml());
+        assert_eq!(native.matches(owned).count(), 1, "{native}");
+        let source = mathml(&atom, opt);
+        assert_eq!(source.matches("data-symbolica-path").count(), 3, "{source}");
+        assert!(
+            source.contains(&format!(
+                r#"<mrow data-symbolica-path="1"><msub><mi>F</mi><mrow>{owned}</mrow></msub></mrow>"#
+            )),
+            "{source}"
+        );
         assert_eq!(atom.as_view().get_data(), original);
     }
 
     #[test]
-    fn mathml_invariant_callbacks_reject_large_or_malformed_inputs() {
+    fn mathml_invariant_callbacks_decline_malformed_inputs() {
         test_support::test_initialize();
         let representation = ColorFundamental {}.to_symbolic([Atom::num(3)]);
         let degree = (0..70)
@@ -1170,21 +946,16 @@ mod mathml_tests {
                 |function, value| function.add_arg(Atom::num(value)),
             )
             .finish();
-        let atom = CS.cas(degree, representation);
-        assert!(
-            ColorInvariantPrintKind::Casimir
-                .print(atom.as_view(), &PrintOptions::mathml(), &PrintState::new())
-                .is_none()
-        );
+        let large = mathml(&CS.cas(degree, representation), RenderOptions::mathml());
+        assert!(large.contains("<mi>large_degree</mi>"), "{large}");
+        assert!(large.contains("<mn>69</mn>"), "{large}");
         let malformed = function!(CS.cas, 2);
         assert!(
             ColorInvariantPrintKind::Casimir
-                .print(
-                    malformed.as_view(),
-                    &PrintOptions::mathml(),
-                    &PrintState::new()
-                )
+                .print(malformed.as_view(), &RenderOptions::mathml())
                 .is_none()
         );
+        let source = mathml(&malformed, RenderOptions::mathml());
+        assert!(source.contains("<mi>cas</mi>"), "{source}");
     }
 }

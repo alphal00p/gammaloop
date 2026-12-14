@@ -10,6 +10,10 @@ test compares the entire decoded definition with the source fixture and
 limits the compressed payload to 8 KiB. The test fixture links to the workspace
 asset. Cargo includes the file contents when packaging the crate.
 
+Edit `mathmlname` freely: it is the only label outside the model fingerprint. Changing
+`texname` or `typstname` gives the model a new identity, which annotated DOT files and
+saved states record.
+
 Regenerate from the workspace root using Python's standard library:
 
 ```sh

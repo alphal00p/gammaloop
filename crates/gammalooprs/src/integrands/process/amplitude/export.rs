@@ -3,16 +3,13 @@ use std::{
     fs::{self},
     path::Path,
 };
+use symbolica::printer::RenderExt;
 
 use color_eyre::Result;
 use eyre::{Context, eyre};
 use linnet::half_edge::involution::Orientation;
 use rand::Rng;
-use symbolica::{
-    atom::{Atom, AtomCore},
-    printer::PrintOptions,
-    state::State,
-};
+use symbolica::{atom::Atom, state::State};
 
 use crate::{
     cff::CutCFFIndex,
@@ -201,7 +198,7 @@ impl ExportAtomTo for Vec<u8> {
 
 impl ExportAtomTo for String {
     fn export_atom_to(atom: &Atom) -> Result<Self> {
-        Ok(atom.printer(PrintOptions::file()).to_string())
+        Ok(atom.render().file().to_string())
     }
 }
 

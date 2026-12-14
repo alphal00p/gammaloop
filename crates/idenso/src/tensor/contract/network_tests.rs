@@ -38,7 +38,7 @@ fn callback_contraction(
     history.append(tensor.proofs.occurrences.get().unwrap());
     history.validate()?;
     let source = SymbolicTensor::from_validated_parts(
-        Atom::mul_many([&metric.expression, &tensor.expression]),
+        Atom::product([&metric.expression, &tensor.expression]),
         interface,
         Arc::new(history),
     );

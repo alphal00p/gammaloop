@@ -758,7 +758,7 @@ fn try_canonize_network_direct<Aind: AbsInd + ParseableAind + DummyAind>(
     let sum_atom = if canonical_terms.len() == 1 {
         canonical_terms.pop().unwrap()
     } else {
-        Atom::add_many(canonical_terms)
+        Atom::sum(canonical_terms)
     };
     let expression = if outer_scalar_nodes.is_empty() {
         sum_atom
@@ -768,7 +768,7 @@ fn try_canonize_network_direct<Aind: AbsInd + ParseableAind + DummyAind>(
             factors.push(scalar_subtree_to_atom(net, tree, scalar_node)?);
         }
         factors.push(sum_atom);
-        Atom::mul_many(factors)
+        Atom::product(factors)
     };
 
     if let Some((interface, mut proofs)) = admission.take() {
@@ -816,7 +816,7 @@ fn canonize_direct_summand<Aind: AbsInd + ParseableAind + DummyAind>(
         return Ok(if factors.len() == 1 {
             factors.pop().unwrap()
         } else {
-            Atom::mul_many(factors)
+            Atom::product(factors)
         });
     }
 
@@ -1000,7 +1000,7 @@ fn canonize_direct_summand<Aind: AbsInd + ParseableAind + DummyAind>(
         return Ok(if factors.len() == 1 {
             factors.pop().unwrap()
         } else {
-            Atom::mul_many(factors)
+            Atom::product(factors)
         });
     }
 
@@ -1068,7 +1068,7 @@ fn canonize_direct_summand<Aind: AbsInd + ParseableAind + DummyAind>(
     Ok(if factors.len() == 1 {
         factors.pop().unwrap()
     } else {
-        Atom::mul_many(factors)
+        Atom::product(factors)
     })
 }
 
@@ -1306,7 +1306,7 @@ fn canonize_expr_scoped<G: Ord + Hash + Clone>(
             .map(|factor| factor.to_owned())
             .collect::<Vec<_>>();
         factors.push(canonical_tensors);
-        return Ok((Atom::mul_many(factors), externals));
+        return Ok((Atom::product(factors), externals));
     }
 
     if let AtomView::Add(sum) = expr {
@@ -1334,7 +1334,7 @@ fn canonize_expr_scoped<G: Ord + Hash + Clone>(
             canonical_terms.push(canonical_term);
         }
         return Ok((
-            Atom::add_many(canonical_terms),
+            Atom::sum(canonical_terms),
             expected_externals.unwrap_or_default(),
         ));
     }
@@ -1417,7 +1417,7 @@ fn canonize_product_factors<G: Ord + Hash + Clone>(
         let atom = if factors.len() == 1 {
             factors[0].to_owned()
         } else {
-            Atom::mul_many(factors.iter().map(|factor| factor.to_owned()))
+            Atom::product(factors.iter().map(|factor| factor.to_owned()))
         };
         return Ok((atom, BTreeSet::new()));
     }
@@ -1851,7 +1851,7 @@ fn reconstruct_canonical<G: Eq>(
                     processed_slots,
                 ));
             }
-            Atom::mul_many(factors)
+            Atom::product(factors)
         }
         CanonGraphNode::Add => {
             let mut cur_used = used_slots.to_vec();
@@ -1882,7 +1882,7 @@ fn reconstruct_canonical<G: Eq>(
                 }
                 terms.push(term);
             }
-            Atom::add_many(terms)
+            Atom::sum(terms)
         }
         CanonGraphNode::Fun(head) => {
             let head = head.0;
@@ -3503,7 +3503,7 @@ mod typed_tests {
             let spectator = if size == 0 {
                 Atom::one()
             } else {
-                Atom::add_many((0..size).map(|i| {
+                Atom::sum((0..size).map(|i| {
                     let slot = rep
                         .slot::<AbstractIndex, _>(AbstractIndex::Normal(86500 + i))
                         .to_atom();

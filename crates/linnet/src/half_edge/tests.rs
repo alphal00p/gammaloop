@@ -2247,9 +2247,8 @@ fn connectivity_counts_match_depth_first_traversal() {
 fn concurrent_subset_symbol_registration_preserves_identity_and_formatting() {
     use std::sync::{Arc, Barrier};
 
-    use symbolica::atom::AtomCore;
     use symbolica::function;
-    use symbolica::printer::PrintOptions;
+    use symbolica::printer::{RenderExt, RenderOptions};
     use symbolica_utils::{PrintSettingsExt, TypstMode};
 
     use super::subgraph::subset::SubSet;
@@ -2298,14 +2297,14 @@ fn concurrent_subset_symbol_registration_preserves_identity_and_formatting() {
             (TypstMode::Markup, "#S"),
             (TypstMode::Code, "S"),
         ] {
-            let mut options = PrintOptions::typst();
+            let mut options = RenderOptions::typst();
             options.set_typst_mode(mode);
             assert_eq!(
-                symbols[0].to_atom().printer(options.clone()).to_string(),
+                symbols[0].to_atom().render().with(&options).to_string(),
                 format!("{prefix}(g,\"{label}\")")
             );
             assert_eq!(
-                function!(symbols[0], 7).printer(options).to_string(),
+                function!(symbols[0], 7).render().with(&options).to_string(),
                 format!("{prefix}(g,\"{label}\",7)")
             );
         }
@@ -2336,4 +2335,55 @@ fn invalid_subset_symbol_label_does_not_poison_registration() {
         symbol
     );
     assert!(symbol.get_print_function().is_some());
+}
+
+#[cfg(feature = "symbolica")]
+#[test]
+fn subset_symbol_composes_as_atom_and_keeps_native_file_output() {
+    use symbolica::atom::{Atom, AtomCore};
+    use symbolica::printer::{RenderExt, RenderOptions};
+    use symbolica::{function, try_symbol};
+
+    use super::subgraph::subset::SubSet;
+    use super::subgraph::SubSetLike;
+
+    let label = format!("subset_symbol_composition_{}", std::process::id());
+    let subset = <SubSet<Hedge> as SubSetLike<Hedge>>::symbol_from_label(label.clone());
+    let call = function!(subset, 7);
+    let factor = Atom::var(try_symbol!("subset_composition_factor").unwrap());
+    let typst = format!("#S(g,\"{label}\",7)");
+
+    // A self-contained Typst call never receives automatic parentheses.
+    assert_eq!(
+        call.pow(Atom::num(2)).render().typst().to_string(),
+        format!("{typst}^2")
+    );
+    assert_eq!(
+        call.pow(Atom::num(-1)).render().typst().to_string(),
+        format!("frac(1,{typst})")
+    );
+    let product = (&factor * &call).render().typst().to_string();
+    assert!(product.contains(&typst), "{product}");
+    assert!(!product.contains(&format!("({typst})")));
+
+    // Other modes keep the native symbol name; file output stays reparsable.
+    for expression in [
+        call.pow(Atom::num(2)),
+        call.pow(Atom::num(-1)),
+        &factor * &call,
+    ] {
+        for options in [
+            RenderOptions::new(),
+            RenderOptions::latex(),
+            RenderOptions::mathml(),
+        ] {
+            let printed = expression.render().with(&options).to_string();
+            assert!(printed.contains(&format!("S_{label}")), "{printed}");
+            assert!(!printed.contains("#S("), "{printed}");
+        }
+        let file = expression.render().file().to_string();
+        assert!(!file.contains("#S("), "{file}");
+        let reparsed = Atom::parse(&file, "linnet", Default::default()).unwrap();
+        assert_eq!(reparsed, expression);
+    }
 }

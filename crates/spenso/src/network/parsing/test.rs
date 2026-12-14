@@ -1347,7 +1347,7 @@ fn materialized_callback_output_rechecks_chain_scope() {
 fn scalar_sum_parsing_preserves_factorized_coefficients() {
     let x = Atom::var(symbol!("sum_parse_x"));
     let y = Atom::var(symbol!("sum_parse_y"));
-    let expression = Atom::add_many(
+    let expression = Atom::sum(
         (1..65).map(|i| function!(symbol!("sum_parse_f"), i) * (&x + i).pow(2) / (&y + i)),
     );
 
@@ -1375,21 +1375,20 @@ fn scalar_sum_parsing_batches_coefficients_alongside_tensor_contractions() {
     let index = slot!(mink4(), sum_parse_i).to_atom();
     let tensors = vector!(sum_parse_p, &index) * vector!(sum_parse_q, &index)
         + vector!(sum_parse_r, &index) * vector!(sum_parse_s, &index);
-    let expected_tensors = Atom::add_many((0..4).map(|component| {
+    let expected_tensors = Atom::sum((0..4).map(|component| {
         let index = function!(AIND_SYMBOLS.cind, component);
         let sign = if component == 0 { 1 } else { -1 };
         Atom::num(sign) * vector!(sum_parse_p, &index) * vector!(sum_parse_q, &index)
             + Atom::num(sign) * vector!(sum_parse_r, &index) * vector!(sum_parse_s, &index)
     }));
-    let coefficients =
-        Atom::add_many((1..65).map(|i| function!(symbol!("sum_parse_coefficient"), i)));
+    let coefficients = Atom::sum((1..65).map(|i| function!(symbol!("sum_parse_coefficient"), i)));
     let x = Atom::var(symbol!("sum_parse_factor_x"));
     let y = Atom::var(symbol!("sum_parse_factor_y"));
     let weights = [
         Atom::num((2, 3)) + Atom::i() * Atom::num((5, 7)),
         Atom::num(2).pow(80) + 1 + Atom::i() * Atom::num((11, 13)),
     ];
-    let factorized_coefficients = Atom::add_many((1..65).map(|i| {
+    let factorized_coefficients = Atom::sum((1..65).map(|i| {
         &weights[i % weights.len()]
             * function!(symbol!("sum_parse_factorized_coefficient"), i, &x + &y)
             * (&x + i).pow(11)
@@ -1425,13 +1424,16 @@ fn mixed_scalar_sum_preserves_inexact_rest_then_first_order() {
     let index = slot!(mink4(), sum_parse_inexact_i).to_atom();
     let tensor = vector!(sum_parse_inexact_p, &index) * vector!(sum_parse_inexact_q, &index);
     let x = Atom::var(symbol!("sum_parse_inexact_x"));
-    let coefficients = Atom::add_many([0.1, -0.2, 1.0e30].into_iter().enumerate().map(
-        |(i, weight)| {
-            Atom::num(weight)
-                * function!(symbol!("sum_parse_inexact_coefficient"), i)
-                * (&x + i + 1).pow(3)
-        },
-    ));
+    let coefficients = Atom::sum(
+        [0.1, -0.2, 1.0e30]
+            .into_iter()
+            .enumerate()
+            .map(|(i, weight)| {
+                Atom::num(weight)
+                    * function!(symbol!("sum_parse_inexact_coefficient"), i)
+                    * (&x + i + 1).pow(3)
+            }),
+    );
     let source = &tensor + &coefficients;
     let AtomView::Add(sum) = source.as_view() else {
         unreachable!()
@@ -1451,7 +1453,7 @@ fn mixed_scalar_sum_preserves_inexact_rest_then_first_order() {
         .unwrap();
     assert_eq!(parsed.state, NetworkState::Scalar);
     assert_eq!(parsed.store.scalar, vec![expected_coefficient.clone()]);
-    let expected_tensor = Atom::add_many((0..4).map(|component| {
+    let expected_tensor = Atom::sum((0..4).map(|component| {
         let index = function!(AIND_SYMBOLS.cind, component);
         let sign = if component == 0 { 1 } else { -1 };
         Atom::num(sign)

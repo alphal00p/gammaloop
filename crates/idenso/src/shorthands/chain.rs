@@ -460,8 +460,8 @@ fn chainify_with<const PRECHECK: bool>(
                 }
                 output.finish()
             }
-            AtomView::Add(_) => Atom::add_many(children),
-            AtomView::Mul(_) => Atom::mul_many(children),
+            AtomView::Add(_) => Atom::sum(children),
+            AtomView::Mul(_) => Atom::product(children),
             AtomView::Pow(_) => children[0].as_view().pow(children[1].as_view()),
             _ => unreachable!("only compound expressions have children"),
         };
@@ -1106,9 +1106,9 @@ fn joining_products(expression: AtomView<'_>, join: &mut impl FnMut(Atom) -> Ato
                 }
                 return Some(output.finish());
             }
-            AtomView::Add(_) => return Some(Atom::add_many(children)),
+            AtomView::Add(_) => return Some(Atom::sum(children)),
             AtomView::Pow(_) => return Some(children[0].as_view().pow(children[1].as_view())),
-            AtomView::Mul(_) if changed => Atom::mul_many(children),
+            AtomView::Mul(_) if changed => Atom::product(children),
             _ => expression.to_owned(),
         };
         let AtomView::Mul(product) = rebuilt.as_view() else {
@@ -1118,12 +1118,12 @@ fn joining_products(expression: AtomView<'_>, join: &mut impl FnMut(Atom) -> Ato
         if chains.len() < 2 {
             return changed.then_some(rebuilt);
         }
-        let chains = Atom::mul_many(chains);
+        let chains = Atom::product(chains);
         let joined = join(chains.clone());
         if joined == chains {
             return changed.then_some(rebuilt);
         }
-        Some(Atom::mul_many(
+        Some(Atom::product(
             others
                 .into_iter()
                 .map(AtomOrView::from)

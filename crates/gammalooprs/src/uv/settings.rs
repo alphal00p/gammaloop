@@ -602,7 +602,7 @@ impl UVgenerationSettings {
             "OS subtraction velocity must be future-directed"
         );
         let norm = velocity[0].clone().pow(2)
-            - Atom::add_many(
+            - Atom::sum(
                 velocity[1..]
                     .iter()
                     .map(|component| component.clone().pow(2)),

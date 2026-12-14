@@ -1,4 +1,5 @@
 use std::{collections::BTreeMap, fmt::Write};
+use symbolica::printer::RenderExt;
 
 use color_eyre::Result;
 use colored::Colorize;
@@ -13,7 +14,6 @@ use gammalooprs::{
     settings::runtime::{SamplingChannelWeight, SamplingSettingsParser, SumMode},
     utils::{serde_utils::ShowDefaultsGuard, symbolica_ext::LOGPRINTOPTS},
 };
-use symbolica::atom::AtomCore;
 use tabled::{
     builder::Builder,
     settings::{object::Columns, Modify, Style, Width},
@@ -412,7 +412,8 @@ impl SamplingMetadata {
                         SamplingCatalogueEntry::Surface { edges, .. } => {
                             SamplingMapDefinition::Surface(edges.clone())
                                 .to_atom()
-                                .printer(LOGPRINTOPTS.clone())
+                                .render()
+                                .with(&LOGPRINTOPTS)
                                 .to_string()
                         }
                     })
@@ -452,7 +453,8 @@ impl SamplingMetadata {
                         source.to_string(),
                         SamplingMapDefinition::Lmb(edges.clone())
                             .to_atom()
-                            .printer(LOGPRINTOPTS.clone())
+                            .render()
+                            .with(&LOGPRINTOPTS)
                             .to_string()
                             .magenta()
                             .to_string(),
@@ -465,7 +467,8 @@ impl SamplingMetadata {
                             "{}\nparent: {parent_lmb:?}",
                             SamplingMapDefinition::Surface(edges.clone())
                                 .to_atom()
-                                .printer(LOGPRINTOPTS.clone())
+                                .render()
+                                .with(&LOGPRINTOPTS)
                                 .to_string()
                                 .magenta()
                         ),
@@ -498,7 +501,8 @@ impl SamplingMetadata {
                             let target = block
                                 .target
                                 .to_atom()
-                                .printer(LOGPRINTOPTS.clone())
+                                .render()
+                                .with(&LOGPRINTOPTS)
                                 .to_string();
                             write!(
                                 detail,

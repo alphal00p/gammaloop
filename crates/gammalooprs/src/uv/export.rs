@@ -1,5 +1,6 @@
 use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use std::sync::Arc;
+use symbolica::printer::RenderExt;
 
 use crate::cff::PhaseQuenchedDifference;
 use color_eyre::Result;
@@ -8,7 +9,7 @@ use linnet::half_edge::subgraph::SubSetOps;
 use linnet::parser::DotGraph;
 use serde::{Deserialize, Serialize};
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::Atom;
 
 use crate::cff::CutCFFIndex;
 use crate::graph::Graph;
@@ -520,7 +521,8 @@ fn node_expression_to_dot(
     }
     let full_num = term
         .numerator
-        .printer(SpensoPrintSettings::typst_options())
+        .render()
+        .with(&SpensoPrintSettings::typst_options())
         .to_string();
     dot_graph
         .global_data

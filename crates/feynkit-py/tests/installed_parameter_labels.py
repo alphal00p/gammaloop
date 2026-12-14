@@ -116,7 +116,7 @@ vector = TensorName("parameter_label_test::p")(Representation.mink(4))
 tensor = vector(E("gammalooprs::hedge(2,1)")) * ee
 assert tensor.rank == 1
 visible = visible_math(tensor.to_html())
-assert "e" in visible and "μ" in visible and "hedge" not in visible
+assert "e" in visible and "ν" in visible and "hedge" not in visible
 
 # Two different parameters may legitimately have the same visual label.
 custom = json.loads(Model.phi3().to_json())

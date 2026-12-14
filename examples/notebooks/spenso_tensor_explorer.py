@@ -34,7 +34,14 @@ def _():
 @app.cell
 def _(Representation, TensorExpression, TensorName):
     spinor = Representation.bis(4)
-    Jbar = TensorName("Jbar", print={"typst": "macron(J)", "latex": r"\bar{J}"})(spinor)
+    Jbar = TensorName(
+        "Jbar",
+        print={
+            "typst": "macron(J)",
+            "latex": r"\bar{J}",
+            "mathml": '<mover accent="true"><mi>J</mi><mo>‾</mo></mover>',
+        },
+    )(spinor)
     gamma = TensorExpression.dirac_gamma(4)
     current = Jbar(1) * gamma(1, 2, 1) * gamma(2, 3, 2) * gamma(3, 4, 3)
     current

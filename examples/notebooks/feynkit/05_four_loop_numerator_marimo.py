@@ -96,7 +96,7 @@ def _():
 
 @app.cell
 def _():
-    model = Model.qcd()
+    model = Model.qcd().with_massless(["d"])
 
     process = model.process(["g"], ["g"])
     _request = process.amplitude(
@@ -140,7 +140,8 @@ def _():
     ## Build the numerator and projector
 
     Use the generated loop-momentum routing before contraction, keeping momentum
-    differences compact. Set the quark mass to zero before applying Dirac identities.
+    differences compact. The quark is already massless in the model, which simplifies
+    the Dirac identities.
     Apply $g_{\mu\nu}\delta_{ab}/8$ directly to the generated external ports.
     Color and Lorentz factors stay together; couplings and propagator phases
     are retained. The graph weight is applied separately below.
@@ -151,10 +152,10 @@ def _():
 @app.cell
 def _(diagram, model):
     graph_weight = diagram.overall_factor_expression(evaluate=True)
-    _massless = model.expand_couplings(
+    _weighted = model.expand_couplings(
         diagram.numerator_expression(in_lmb=True) * graph_weight
     )
-    numerator = _massless.with_lorentz_dimension(S("D")).collect_factors()
+    numerator = _weighted.with_lorentz_dimension(S("D")).collect_factors()
     numerator.structure
     return (numerator,)
 

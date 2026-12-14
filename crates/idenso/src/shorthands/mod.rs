@@ -149,7 +149,7 @@ impl SymbolicTensor<PartialStructure> {
             }
         };
         let rewritten = if let AtomView::Add(terms) = expanded.expression().as_view() {
-            Atom::add_many(terms.iter().map(&mut rewrite_term))
+            Atom::sum(terms.iter().map(&mut rewrite_term))
         } else {
             rewrite_term(expanded.expression().as_view())
         };

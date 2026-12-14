@@ -257,14 +257,7 @@
 #let _visual(ctx, node) = (ctx.render-visual)(node)
 #let _head(ctx, node) = (ctx.head-for)(node)
 
-#let _unwrap-display(node) = {
-  let value = node
-  while _is-function(value, name: "tensor_display") and value.arguments.len() == 1 {
-    value = value.arguments.first()
-  }
-  value
-}
-#let _is-marker(node, name) = _is-variable(_unwrap-display(node), name: name)
+#let _is-marker(node, name) = _is-variable(node, name: name)
 #let _chain-markers(arguments) = {
   let inputs = ()
   let outputs = ()
@@ -281,11 +274,11 @@
 }
 
 #let _representation(node, ctx) = {
-  let value = _unwrap-display(node)
+  let value = node
   let dual = false
   if _is-function(value, name: "dind") and value.arguments.len() == 1 {
     dual = true
-    value = _unwrap-display(value.arguments.first())
+    value = value.arguments.first()
   }
   if not _is-function(value) or not _has-tag(value, "representation") {
     return none
@@ -530,7 +523,6 @@
 }
 
 #let _compact-vector(node, ctx, settings) = {
-  let node = _unwrap-display(node)
   if (
     not _is-function(node)
       or not _has-tag(node, "tensor")

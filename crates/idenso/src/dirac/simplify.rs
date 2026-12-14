@@ -799,7 +799,7 @@ impl<'settings> DiracSimplifier<'settings> {
                 .iter()
                 .map(|term| Self::weighted_gamma_argument(term, dimension))
                 .collect::<Option<Vec<_>>>()
-                .map(Atom::add_many),
+                .map(Atom::sum),
             AtomView::Mul(product) => {
                 let mut scalar = Atom::one();
                 let mut vector = None;
@@ -1238,7 +1238,7 @@ impl<'settings> DiracSimplifier<'settings> {
             if bound.is_empty() {
                 return Some(metric);
             }
-            let body = Atom::mul_many(
+            let body = Atom::product(
                 std::iter::once(&metric)
                     .chain(bound.iter().map(|&position| &factors[position].expression)),
             );
@@ -1329,7 +1329,7 @@ impl<'settings> DiracSimplifier<'settings> {
                 .filter(|port| !consumed.contains(port)),
         );
         let expression = if let AtomView::Mul(product) = expression {
-            Atom::mul_many(
+            Atom::product(
                 product
                     .iter()
                     .filter(|&factor| factor != trace)
@@ -1363,7 +1363,7 @@ impl<'settings> DiracSimplifier<'settings> {
                 ));
         }
         let remaining =
-            Atom::mul_many(factors.iter().enumerate().filter_map(|(position, factor)| {
+            Atom::product(factors.iter().enumerate().filter_map(|(position, factor)| {
                 (!bindings
                     .iter()
                     .any(|(_, consumed, _)| *consumed == position))
@@ -1929,7 +1929,7 @@ impl DiracSimplifier<'_> {
                         Self::chain_factors(factors, i, i + 2, [triple[remaining].as_view()]),
                     )
             });
-            return Some(epsilon_term + Atom::add_many(metric_terms));
+            return Some(epsilon_term + Atom::sum(metric_terms));
         }
 
         None
@@ -3486,7 +3486,7 @@ mod tests {
         // These are scalar variables, even when their symbols also name tensor
         // functions. Keep the entire scalar numerator as one product factor.
         let spectator = (symbolica::parse_lit!(x + y)
-            + Atom::add_many(
+            + Atom::sum(
                 [
                     T.chain,
                     T.trace,

@@ -5,7 +5,7 @@ use log::{debug, info};
 use symbolica::{
     atom::{Atom, AtomView},
     domains::float::{Complex, Float},
-    printer::{AtomPrinter, PrintOptions},
+    printer::{RenderExt, RenderOptions},
     try_parse,
 };
 
@@ -172,32 +172,23 @@ pub fn compare_output(output: Result<AtomView, &VakintError>, expected_output: A
     match output {
         Ok(r) => {
             let r_processed = try_parse!(
-                AtomPrinter::new_with_options(
-                    r,
-                    PrintOptions {
-                        hide_namespace: Some("tests".into()),
-                        ..PrintOptions::file()
-                    }
-                )
-                .to_string()
-                .as_str()
+                r.render()
+                    .with(&RenderOptions::file().hide_namespace("tests"))
+                    .to_string()
+                    .as_str()
             )
             .unwrap();
             let r_processed_view = r_processed.as_view();
             if r != expected_output.as_view() {
                 println!(
                     "Output does not match expected output:\n{}\n!=\n{}",
+                    format!("{}", r_processed_view.render().with(&RenderOptions::file())).red(),
                     format!(
                         "{}",
-                        AtomPrinter::new_with_options(r_processed_view, PrintOptions::file())
-                    )
-                    .red(),
-                    format!(
-                        "{}",
-                        AtomPrinter::new_with_options(
-                            expected_output.as_view(),
-                            PrintOptions::file()
-                        )
+                        expected_output
+                            .as_view()
+                            .render()
+                            .with(&RenderOptions::file())
                     )
                     .green()
                 );

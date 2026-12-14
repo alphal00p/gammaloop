@@ -401,9 +401,9 @@ mod tests {
         let atoms = [&x, &y];
         let rows = tape.take_terms();
         assert_eq!(rows.len(), 4);
-        let actual = Atom::add_many(rows.into_iter().map(|(factors, coefficient)| {
+        let actual = Atom::sum(rows.into_iter().map(|(factors, coefficient)| {
             Atom::num(coefficient)
-                * Atom::mul_many(
+                * Atom::product(
                     factors
                         .into_iter()
                         .map(|(factor, power)| atoms[tape.leaves()[factor]].pow(Atom::num(power))),

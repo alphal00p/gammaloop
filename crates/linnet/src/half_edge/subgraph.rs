@@ -462,8 +462,8 @@ pub trait SubSetLike<ID = Hedge>:
     /// Restore a selection's display symbol without reconstructing its topology.
     #[cfg(feature = "symbolica")]
     fn symbol_from_label(label: String) -> symbolica::atom::Symbol {
-        use symbolica::atom::{AtomCore, AtomView};
-        use symbolica::printer::PrintState;
+        use symbolica::atom::AtomView;
+        use symbolica::printer::{Precedence, PrintFragment, RenderExt};
         use symbolica::{get_symbol, try_symbol};
         use symbolica_utils::{PrintSettingsExt, TypstMode};
 
@@ -487,13 +487,13 @@ pub trait SubSetLike<ID = Hedge>:
 
             try_symbol!(
                 &name,
-                print = move |a, opt, _state| {
-                    let mut out = match opt.typst_mode()? {
+                print = move |a, context| {
+                    let mut out = match context.options().typst_mode()? {
                         TypstMode::Math | TypstMode::Markup => "#S".to_string(),
                         TypstMode::Code => "S".to_string(),
                     };
 
-                    let mut opt = opt.clone();
+                    let mut opt = context.options().clone();
                     opt.set_typst_mode(TypstMode::Code);
 
                     out.push('(');
@@ -504,12 +504,15 @@ pub trait SubSetLike<ID = Hedge>:
                     if let AtomView::Fun(f) = a {
                         for arg in f.iter() {
                             out.push(',');
-                            arg.format(&mut out, &opt, PrintState::new()).ok()?;
+                            out.push_str(&arg.render().with(&opt).to_string());
                         }
                     }
                     out.push(')');
 
-                    Some(out)
+                    // The call is self-contained Typst source. Arguments are
+                    // formatted above because fragments cannot switch children
+                    // to code mode.
+                    Some(PrintFragment::raw(out).with_precedence(Precedence::Atom))
                 }
             )
         };

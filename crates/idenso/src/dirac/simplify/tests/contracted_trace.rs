@@ -306,7 +306,7 @@ fn massive_routed_ladder_preserves_open_compound_ports_and_component_values() {
                 vertices[i]
             ));
         }
-        let source = SymbolicTensor::infer(Atom::mul_many(factors)).unwrap();
+        let source = SymbolicTensor::infer(Atom::product(factors)).unwrap();
         let settings = AlgebraSettings {
             gamma: Some(GammaSimplifySettings::default()),
             ..Default::default()

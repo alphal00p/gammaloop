@@ -1320,7 +1320,7 @@ mod tests {
             .finish();
         let scalar = symbol!("cached_boundary_coefficient"; Scalar);
         let source =
-            Atom::mul_many(iter::once(tensor).chain((0..512).map(|i| function!(scalar, i))));
+            Atom::product(iter::once(tensor).chain((0..512).map(|i| function!(scalar, i))));
         let state = ParseState::<AbstractIndex> {
             chain_scope_validated: true,
             leaf_interfaces: Some(cache.clone()),

@@ -127,7 +127,7 @@ fn main() {
                 }
                 current
             } else {
-                Atom::num(4) * &pp * Atom::mul_many(std::iter::repeat_n(&qq, n / 2 - 1))
+                Atom::num(4) * &pp * Atom::product(std::iter::repeat_n(&qq, n / 2 - 1))
             };
             let projected = result.replace_map(|a, _, out| {
                 if let AtomView::Fun(f) = a

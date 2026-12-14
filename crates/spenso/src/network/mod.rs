@@ -391,7 +391,7 @@ where
                     .next()
                     .expect("single atom exists")
                     .to_owned(),
-                _ => Atom::add_many(&atoms),
+                _ => Atom::sum(&atoms),
             };
             (!atom.as_view().is_zero()).then_some((index, atom))
         };
@@ -1344,7 +1344,7 @@ where
                     .next()
                     .expect("single grouped atom exists")
                     .to_owned(),
-                _ => Atom::add_many(&atoms),
+                _ => Atom::sum(&atoms),
             };
             if left_negative {
                 contribution = -contribution;
@@ -1389,7 +1389,7 @@ where
                     .into_iter()
                     .next()
                     .expect("single grouped atom exists"),
-                _ => Atom::add_many(&atoms),
+                _ => Atom::sum(&atoms),
             };
             if left_negative {
                 contribution = -contribution;
@@ -1436,7 +1436,7 @@ where
             let atom = match atoms.len() {
                 0 => Atom::Zero,
                 1 => atoms.into_iter().next().expect("single output atom exists"),
-                _ => Atom::add_many(&atoms),
+                _ => Atom::sum(&atoms),
             };
             (!atom.as_view().is_zero()).then_some((flat_index, atom))
         };
@@ -4315,7 +4315,7 @@ where
             );
         }
 
-        let result = Atom::add_many(atoms);
+        let result = Atom::sum(atoms);
         if profile::verbose()
             && let Some(start) = start
         {

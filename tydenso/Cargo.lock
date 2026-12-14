@@ -519,7 +519,7 @@ dependencies = [
 [[package]]
 name = "graphica"
 version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash",
  "dyn-clone",
@@ -568,7 +568,6 @@ dependencies = [
  "eyre",
  "itertools 0.14.0",
  "linnet",
- "nu-ansi-term",
  "spenso",
  "spenso-macros",
  "symbolica",
@@ -797,8 +796,8 @@ dependencies = [
 
 [[package]]
 name = "numerica"
-version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+version = "3.1.0"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash",
  "astro-float",
@@ -1213,8 +1212,8 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "symbolica"
-version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+version = "3.0.2"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash",
  "append-only-vec",
