@@ -150,13 +150,15 @@
 <a href=#149 id=149 data-nosnippet>149</a>    },
 <a href=#150 id=150 data-nosnippet>150</a>    <span class="attr">#[error(<span class="string">"parameter card references unknown parameter '{name}'"</span>)]
 <a href=#151 id=151 data-nosnippet>151</a>    </span>UnknownCardParameter { name: String },
-<a href=#152 id=152 data-nosnippet>152</a>    <span class="attr">#[error(<span class="string">"cyclic internal parameter definitions prevent expansion of {parameters:?}"</span>)]
-<a href=#153 id=153 data-nosnippet>153</a>    </span>CyclicParameterDefinitions { parameters: Vec&lt;String&gt; },
-<a href=#154 id=154 data-nosnippet>154</a>    <span class="attr">#[error(<span class="string">"external parameter '{name}' has no value for the default parameter card"</span>)]
-<a href=#155 id=155 data-nosnippet>155</a>    </span>MissingCardValue { name: String },
-<a href=#156 id=156 data-nosnippet>156</a>    <span class="attr">#[error(<span class="string">"parameter '{name}' has a non-finite scalar value"</span>)]
-<a href=#157 id=157 data-nosnippet>157</a>    </span>NonFiniteScalarBinding { name: String },
-<a href=#158 id=158 data-nosnippet>158</a>    <span class="attr">#[error(<span class="string">"scalar bindings have a cyclic or unresolved named dependency"</span>)]
-<a href=#159 id=159 data-nosnippet>159</a>    </span>UnresolvedScalarBindings,
-<a href=#160 id=160 data-nosnippet>160</a>}
+<a href=#152 id=152 data-nosnippet>152</a>    <span class="attr">#[error(<span class="string">"parameter card cannot assign non-zero value to exact-zero parameter '{name}'"</span>)]
+<a href=#153 id=153 data-nosnippet>153</a>    </span>ExactZeroCardParameter { name: String },
+<a href=#154 id=154 data-nosnippet>154</a>    <span class="attr">#[error(<span class="string">"cyclic internal parameter definitions prevent expansion of {parameters:?}"</span>)]
+<a href=#155 id=155 data-nosnippet>155</a>    </span>CyclicParameterDefinitions { parameters: Vec&lt;String&gt; },
+<a href=#156 id=156 data-nosnippet>156</a>    <span class="attr">#[error(<span class="string">"external parameter '{name}' has no value for the default parameter card"</span>)]
+<a href=#157 id=157 data-nosnippet>157</a>    </span>MissingCardValue { name: String },
+<a href=#158 id=158 data-nosnippet>158</a>    <span class="attr">#[error(<span class="string">"parameter '{name}' has a non-finite scalar value"</span>)]
+<a href=#159 id=159 data-nosnippet>159</a>    </span>NonFiniteScalarBinding { name: String },
+<a href=#160 id=160 data-nosnippet>160</a>    <span class="attr">#[error(<span class="string">"scalar bindings have a cyclic or unresolved named dependency"</span>)]
+<a href=#161 id=161 data-nosnippet>161</a>    </span>UnresolvedScalarBindings,
+<a href=#162 id=162 data-nosnippet>162</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

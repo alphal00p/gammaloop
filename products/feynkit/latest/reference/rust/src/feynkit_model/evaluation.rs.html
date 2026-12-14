@@ -32,7 +32,7 @@
 <a href=#31 id=31 data-nosnippet>31</a><span class="doccomment">/// Owned input passed to a model evaluator.
 <a href=#32 id=32 data-nosnippet>32</a></span><span class="attr">#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 <a href=#33 id=33 data-nosnippet>33</a></span><span class="kw">pub struct </span>EvaluationRequest {
-<a href=#34 id=34 data-nosnippet>34</a>    <span class="doccomment">/// External parameters and expressionless internal constants.
+<a href=#34 id=34 data-nosnippet>34</a>    <span class="doccomment">/// External parameters, expressionless internal constants, and exact zeros.
 <a href=#35 id=35 data-nosnippet>35</a>    </span><span class="kw">pub </span>known_parameters: BTreeMap&lt;String, ComplexValue&gt;,
 <a href=#36 id=36 data-nosnippet>36</a>    <span class="kw">pub </span>internal_parameters: Vec&lt;ModelExpression&gt;,
 <a href=#37 id=37 data-nosnippet>37</a>    <span class="kw">pub </span>couplings: Vec&lt;ModelExpression&gt;,

@@ -78,7 +78,7 @@
             "source": {
               "identifier": "feynkit::Model",
               "file": "crates/feynkit-model/src/model.rs",
-              "line": 751,
+              "line": 764,
               "column": 1
             }
           }

@@ -11090,6 +11090,29 @@
                 ]
               },
               {
+                "name": "with_massless",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a copy in which the given particles are massless.\n\nEach particle's mass parameter becomes exactly zero, so its antiparticle\nand every particle sharing that parameter, such as a Goldstone boson\nsharing its gauge boson's mass, become massless too. Independent widths\nand Yukawa couplings keep their values; values that depend on a zeroed\nmass are cleared and ``recompute_with`` evaluates them again. Models\nwith covariant massive cut multiplets (such as the Standard Model ``Z``\nand ``W`` bosons) reject zeroing their masses.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> massless = model.with_massless([\"t\", 5])\n>>> assert massless.particle(\"t~\").is_massless\n>>> assert not model.particle(\"t\").is_massless\n\nParameters\n----------\nparticles : sequence[Particle | ParticleSelector | str | int]\n    Particles, names or PDG codes whose masses are set to zero."
+                },
+                "signature": "def with_massless(self, particles: Sequence[Particle | ParticleSelector | str | int]) -> Model:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "particles",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particles, names or PDG codes whose masses are set to zero."
+                    },
+                    "signature": "Sequence[Particle | ParticleSelector | str | int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "particle",
                 "kind": "method",
                 "docs": {
@@ -11612,7 +11635,7 @@
             "source": {
               "identifier": "feynkit-community::ModelError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8721,
+              "line": 8746,
               "column": 1
             }
           },
@@ -11665,7 +11688,7 @@
             "source": {
               "identifier": "feynkit-community::ModelExpression",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8738,
+              "line": 8763,
               "column": 1
             }
           },
@@ -11796,7 +11819,7 @@
             "source": {
               "identifier": "feynkit-community::ModelFunction",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8787,
+              "line": 8812,
               "column": 1
             }
           },
@@ -11927,7 +11950,7 @@
             "source": {
               "identifier": "feynkit-community::MomentumSignature",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8892,
+              "line": 8917,
               "column": 1
             }
           },
@@ -12003,7 +12026,7 @@
             "source": {
               "identifier": "feynkit-community::Naming",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9001,
+              "line": 9026,
               "column": 1
             }
           },
@@ -12156,7 +12179,7 @@
             "source": {
               "identifier": "feynkit-community::NumeratorOptions",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9044,
+              "line": 9069,
               "column": 1
             }
           },
@@ -12242,7 +12265,7 @@
             "source": {
               "identifier": "feynkit-community::OnShellEnergy",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9124,
+              "line": 9149,
               "column": 1
             }
           },
@@ -12601,7 +12624,7 @@
             "source": {
               "identifier": "feynkit-community::Orders",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9200,
+              "line": 9225,
               "column": 1
             }
           },
@@ -12809,7 +12832,7 @@
             "source": {
               "identifier": "feynkit-community::Parameter",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9373,
+              "line": 9398,
               "column": 1
             }
           },
@@ -13056,7 +13079,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterCard",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9570,
+              "line": 9595,
               "column": 1
             }
           },
@@ -13619,7 +13642,7 @@
             "source": {
               "identifier": "feynkit-community::Particle",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9734,
+              "line": 9759,
               "column": 1
             }
           },
@@ -13819,7 +13842,7 @@
             "source": {
               "identifier": "feynkit-community::ParticleSelector",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10221,
+              "line": 10246,
               "column": 1
             }
           },
@@ -13949,7 +13972,7 @@
             "source": {
               "identifier": "feynkit-community::PreparedDiagram",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10383,
+              "line": 10408,
               "column": 1
             }
           },
@@ -14024,7 +14047,7 @@
             "source": {
               "identifier": "feynkit-community::PreparedEdge",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10500,
+              "line": 10525,
               "column": 1
             }
           },
@@ -14088,7 +14111,7 @@
             "source": {
               "identifier": "feynkit-community::PreparedLeg",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10563,
+              "line": 10588,
               "column": 1
             }
           },
@@ -14476,7 +14499,7 @@
             "source": {
               "identifier": "feynkit-community::Process",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10612,
+              "line": 10637,
               "column": 1
             }
           },
@@ -14607,7 +14630,7 @@
             "source": {
               "identifier": "feynkit-community::Propagator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10802,
+              "line": 10827,
               "column": 1
             }
           },
@@ -14672,7 +14695,7 @@
             "source": {
               "identifier": "feynkit-community::PropagatorMapping",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10903,
+              "line": 10928,
               "column": 1
             }
           },
@@ -14907,7 +14930,7 @@
             "source": {
               "identifier": "feynkit-community::Range",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10958,
+              "line": 10983,
               "column": 1
             }
           },
@@ -15253,7 +15276,7 @@
             "source": {
               "identifier": "feynkit-community::Request",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11104,
+              "line": 11129,
               "column": 1
             }
           },
@@ -15421,7 +15444,7 @@
             "source": {
               "identifier": "feynkit-community::Restrict",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11390,
+              "line": 11415,
               "column": 1
             }
           },
@@ -15623,7 +15646,7 @@
             "source": {
               "identifier": "feynkit-community::Rotation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11490,
+              "line": 11515,
               "column": 1
             }
           },
@@ -15756,7 +15779,7 @@
             "source": {
               "identifier": "feynkit-community::RoutedSet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11616,
+              "line": 11641,
               "column": 1
             }
           },
@@ -15898,7 +15921,7 @@
             "source": {
               "identifier": "feynkit-community::Run",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11699,
+              "line": 11724,
               "column": 1
             }
           },
@@ -15985,7 +16008,7 @@
             "source": {
               "identifier": "feynkit-community::Selection",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11773,
+              "line": 11798,
               "column": 1
             }
           },
@@ -16093,7 +16116,7 @@
             "source": {
               "identifier": "feynkit-community::SignedRoutedDiagram",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11811,
+              "line": 11836,
               "column": 1
             }
           },
@@ -16179,7 +16202,7 @@
             "source": {
               "identifier": "feynkit-community::Skeleton",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11901,
+              "line": 11926,
               "column": 1
             }
           },
@@ -16232,7 +16255,7 @@
             "source": {
               "identifier": "feynkit-community::SkeletonIterator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11975,
+              "line": 12000,
               "column": 1
             }
           },
@@ -16308,7 +16331,7 @@
             "source": {
               "identifier": "feynkit-community::Skeletons",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12012,
+              "line": 12037,
               "column": 1
             }
           },
@@ -16630,7 +16653,7 @@
             "source": {
               "identifier": "feynkit-community::SquaredAmplitude",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12063,
+              "line": 12088,
               "column": 1
             }
           },
@@ -16841,7 +16864,7 @@
             "source": {
               "identifier": "feynkit-community::Subgraph",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12267,
+              "line": 12292,
               "column": 1
             }
           },
@@ -16950,7 +16973,7 @@
             "source": {
               "identifier": "feynkit-community::SurfaceFactor",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12443,
+              "line": 12468,
               "column": 1
             }
           },
@@ -17025,7 +17048,7 @@
             "source": {
               "identifier": "feynkit-community::SurfacePair",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12529,
+              "line": 12554,
               "column": 1
             }
           },
@@ -17166,7 +17189,7 @@
             "source": {
               "identifier": "feynkit-community::Symbols",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12596,
+              "line": 12621,
               "column": 1
             }
           },
@@ -17375,7 +17398,7 @@
             "source": {
               "identifier": "feynkit-community::Symmetrize",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12718,
+              "line": 12743,
               "column": 1
             }
           },
@@ -17622,7 +17645,7 @@
             "source": {
               "identifier": "feynkit-community::TensorReducer",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12842,
+              "line": 12867,
               "column": 1
             }
           },
@@ -17652,7 +17675,7 @@
             "source": {
               "identifier": "feynkit-community::TensorReductionError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13067,
+              "line": 13092,
               "column": 1
             }
           },
@@ -18090,7 +18113,7 @@
             "source": {
               "identifier": "feynkit-community::ThreeMomentum",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13089,
+              "line": 13114,
               "column": 1
             }
           },
@@ -18342,7 +18365,7 @@
             "source": {
               "identifier": "feynkit-community::TopologyRules",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13423,
+              "line": 13448,
               "column": 1
             }
           },
@@ -18510,7 +18533,7 @@
             "source": {
               "identifier": "feynkit-community::TraversalTree",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13556,
+              "line": 13581,
               "column": 1
             }
           },
@@ -18751,7 +18774,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoadDiagnostics",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13659,
+              "line": 13684,
               "column": 1
             }
           },
@@ -18781,7 +18804,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoadError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13871,
+              "line": 13896,
               "column": 1
             }
           },
@@ -18913,7 +18936,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoader",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13887,
+              "line": 13912,
               "column": 1
             }
           },
@@ -19066,7 +19089,7 @@
             "source": {
               "identifier": "feynkit-community::VertexRule",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13985,
+              "line": 14010,
               "column": 1
             }
           },
@@ -19186,7 +19209,7 @@
             "source": {
               "identifier": "feynkit-community::Veto",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14111,
+              "line": 14136,
               "column": 1
             }
           },
@@ -19295,7 +19318,7 @@
             "source": {
               "identifier": "feynkit-community::Wavefunction",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14182,
+              "line": 14207,
               "column": 1
             }
           },
@@ -19350,7 +19373,7 @@
             "source": {
               "identifier": "feynkit-community::Axis",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14273,
+              "line": 14298,
               "column": 1
             }
           },
@@ -19405,7 +19428,7 @@
             "source": {
               "identifier": "feynkit-community::JetAlgorithm",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14288,
+              "line": 14313,
               "column": 1
             }
           },
@@ -19452,7 +19475,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterNature",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14305,
+              "line": 14330,
               "column": 1
             }
           },
@@ -19499,7 +19522,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterType",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14321,
+              "line": 14346,
               "column": 1
             }
           },
@@ -19626,7 +19649,7 @@
             "source": {
               "identifier": "feynkit-community::Stage",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14337,
+              "line": 14362,
               "column": 1
             }
           }

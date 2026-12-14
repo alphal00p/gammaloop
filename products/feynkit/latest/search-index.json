@@ -4913,6 +4913,13 @@
     "text": "Define model-validated external states. Restrictions belong to a Request.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> process = model.process([\"e-\", \"e+\"], [\"a\", \"a\"])\n>>> request = process.amplitude(loops=hep.Loops.total(0))\n\nParameters\n----------\nincoming : sequence[Particle | ParticleSelector | str | int]\n    Incoming states, validated against this model.\noutgoing : sequence[Particle | ParticleSelector | str | int]\n    Outgoing states, validated against this model. def process(self, incoming: Sequence[Particle | ParticleSelector | str | int], outgoing: Sequence[Particle | ParticleSelector | str | int]) -> Process:"
   },
   {
+    "title": "symbolica.community.hepkit.Model.with_massless",
+    "summary": "Return a copy in which the given particles are massless.",
+    "href": "reference/python/feynkit-community/Model/#exports-model-with-massless-method",
+    "kind": "python-api",
+    "text": "Return a copy in which the given particles are massless.\n\nEach particle's mass parameter becomes exactly zero, so its antiparticle\nand every particle sharing that parameter, such as a Goldstone boson\nsharing its gauge boson's mass, become massless too. Independent widths\nand Yukawa couplings keep their values; values that depend on a zeroed\nmass are cleared and ``recompute_with`` evaluates them again. Models\nwith covariant massive cut multiplets (such as the Standard Model ``Z``\nand ``W`` bosons) reject zeroing their masses.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> massless = model.with_massless([\"t\", 5])\n>>> assert massless.particle(\"t~\").is_massless\n>>> assert not model.particle(\"t\").is_massless\n\nParameters\n----------\nparticles : sequence[Particle | ParticleSelector | str | int]\n    Particles, names or PDG codes whose masses are set to zero. def with_massless(self, particles: Sequence[Particle | ParticleSelector | str | int]) -> Model:"
+  },
+  {
     "title": "symbolica.community.hepkit.Model.particle",
     "summary": "Look up a particle by name.",
     "href": "reference/python/feynkit-community/Model/#exports-model-particle-method",

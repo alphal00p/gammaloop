@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "https://inspirehep.net",
-  "updated": "2026-12-08",
+  "updated": "2026-12-14",
   "api_url": "https://inspirehep.net/api/literature?sort=mostrecent&q=%28a+V.Hirschi.1+or+a+M.Fraaije.1+or+a+L.Huber.1+or+a+B.Ruijl.1+or+a+Kaapo.Seppanen.1+or+a+Zeno.Capatti.1%29",
   "authors": [
     {
@@ -96,7 +96,7 @@
         "kaapo-seppanen"
       ],
       "arxiv": "2610.23675",
-      "citations": 0,
+      "citations": 1,
       "types": [
         "article"
       ],
@@ -149,7 +149,7 @@
         "ben-ruijl"
       ],
       "arxiv": "2610.10729",
-      "citations": 1,
+      "citations": 2,
       "types": [
         "article"
       ],
@@ -170,7 +170,7 @@
         "valentin-hirschi"
       ],
       "arxiv": "2609.39574",
-      "citations": 3,
+      "citations": 4,
       "types": [
         "article"
       ],
@@ -210,7 +210,7 @@
         "zeno-capatti"
       ],
       "arxiv": "2609.03002",
-      "citations": 1,
+      "citations": 2,
       "types": [
         "conference paper"
       ],
@@ -448,7 +448,7 @@
       "venue": "Phys.Rev.D 111 (2025) 125002",
       "doi": "10.1103/PhysRevD.111.125002",
       "arxiv": "2412.10864",
-      "citations": 16,
+      "citations": 18,
       "types": [
         "article"
       ],
@@ -794,7 +794,7 @@
       "venue": "PoS LL2022 (2022) 047",
       "doi": "10.22323/1.416.0047",
       "arxiv": "2208.11067",
-      "citations": 5,
+      "citations": 6,
       "types": [
         "conference paper"
       ],
@@ -1134,7 +1134,7 @@
       "venue": "SciPost Phys. 16 (2024) 130",
       "doi": "10.21468/SciPostPhys.16.5.130",
       "arxiv": "2203.11110",
-      "citations": 227,
+      "citations": 228,
       "types": [
         "article"
       ],
@@ -1781,7 +1781,7 @@
       "venue": "CERN Yellow Rep.Monogr. 7 (2019) 1",
       "doi": "10.23731/CYRM-2019-007.1",
       "arxiv": "1902.04070",
-      "citations": 341,
+      "citations": 342,
       "types": [
         "book chapter"
       ],
@@ -2176,7 +2176,7 @@
       "venue": "CERN Yellow Rep.Monogr. 7 (2019) 221",
       "doi": "10.23731/CYRM-2019-007.221",
       "arxiv": "1902.00134",
-      "citations": 1077,
+      "citations": 1080,
       "types": [
         "book chapter"
       ],
@@ -2202,7 +2202,7 @@
       "venue": "Phys.Lett.B 790 (2019) 436",
       "doi": "10.1016/j.physletb.2019.01.060",
       "arxiv": "1812.11818",
-      "citations": 106,
+      "citations": 108,
       "types": [
         "article"
       ],
@@ -2292,7 +2292,7 @@
       "venue": "JHEP 07 (2018) 093",
       "doi": "10.1007/JHEP07(2018)093",
       "arxiv": "1806.04696",
-      "citations": 51,
+      "citations": 50,
       "types": [
         "article"
       ],
@@ -2365,7 +2365,7 @@
       "venue": "JHEP 11 (2021) 085",
       "doi": "10.1007/JHEP11(2021)085",
       "arxiv": "1804.10017",
-      "citations": 591,
+      "citations": 594,
       "types": [
         "article"
       ],
@@ -2670,7 +2670,7 @@
         "ben-ruijl"
       ],
       "arxiv": "1707.06453",
-      "citations": 465,
+      "citations": 473,
       "types": [
         "article"
       ],
@@ -2695,7 +2695,7 @@
       "venue": "JHEP 08 (2017) 113",
       "doi": "10.1007/JHEP08(2017)113",
       "arxiv": "1707.01044",
-      "citations": 143,
+      "citations": 144,
       "types": [
         "article"
       ],
@@ -2718,7 +2718,7 @@
       "venue": "Comput.Phys.Commun. 253 (2020) 107198",
       "doi": "10.1016/j.cpc.2020.107198",
       "arxiv": "1704.06650",
-      "citations": 166,
+      "citations": 168,
       "types": [
         "article"
       ],
@@ -2789,7 +2789,7 @@
       "venue": "JHEP 02 (2017) 090",
       "doi": "10.1007/JHEP02(2017)090",
       "arxiv": "1701.01404",
-      "citations": 519,
+      "citations": 520,
       "types": [
         "article"
       ],
@@ -2815,7 +2815,7 @@
       "venue": "JHEP 04 (2017) 076",
       "doi": "10.1007/JHEP04(2017)076",
       "arxiv": "1612.06548",
-      "citations": 75,
+      "citations": 76,
       "types": [
         "article"
       ],
@@ -3211,7 +3211,7 @@
       "venue": "CERN Yellow Rep.Monogr. 2 (2017) 1",
       "doi": "10.23731/CYRM-2017-002",
       "arxiv": "1610.07922",
-      "citations": 3031,
+      "citations": 3038,
       "types": [
         "book"
       ],
@@ -3503,7 +3503,7 @@
       "venue": "CERN Yellow Rep. (2017) 255",
       "doi": "10.23731/CYRM-2017-003.255",
       "arxiv": "1606.09408",
-      "citations": 241,
+      "citations": 242,
       "types": [
         "report"
       ],
@@ -3741,7 +3741,7 @@
       "venue": "JHEP 06 (2015) 184",
       "doi": "10.1007/JHEP06(2015)184",
       "arxiv": "1504.03446",
-      "citations": 449,
+      "citations": 452,
       "types": [
         "article"
       ],
@@ -3891,7 +3891,7 @@
       "venue": "JHEP 07 (2014) 079",
       "doi": "10.1007/JHEP07(2014)079",
       "arxiv": "1405.0301",
-      "citations": 11199,
+      "citations": 11231,
       "types": [
         "article"
       ],
@@ -4225,7 +4225,7 @@
       "venue": "JHEP 02 (2012) 099",
       "doi": "10.1007/JHEP02(2012)099",
       "arxiv": "1110.4738",
-      "citations": 184,
+      "citations": 185,
       "types": [
         "article"
       ],
