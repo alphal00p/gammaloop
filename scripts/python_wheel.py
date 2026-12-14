@@ -177,7 +177,7 @@ def wheel_render_data(spec, manifest, destination):
         package["name"]: Path(package["manifest_path"]).parent
         for package in metadata["packages"]
     }
-    for name in ("typst-renderer", "linnet-render-py"):
+    for name in ("typst-renderer", "linnet-render-py", "vakint"):
         if name not in packages:
             continue
         consumer = packages[name]

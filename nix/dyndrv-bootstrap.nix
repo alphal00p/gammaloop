@@ -23,6 +23,27 @@ let
         path = /. + builtins.getEnv "CARGO_DYNDRV_CARGO_LOCK";
         name = "Cargo.lock";
       };
+      overrideVendorGitCheckout = packages: drv: let
+        source = (builtins.head packages).source;
+        github = "git+https://github.com/";
+        repository = pkgs.lib.splitString "/" (pkgs.lib.removePrefix github (builtins.head (pkgs.lib.splitString "?" (builtins.head (pkgs.lib.splitString "#" source)))));
+      in
+        if pkgs.lib.hasPrefix github source && pkgs.lib.any (package: builtins.elem package.name [
+          "symbolica-typst-plugin"
+          "rustred"
+          "rustred-app"
+          "rustred-order"
+        ]) packages
+        then
+          drv.overrideAttrs (_: {
+            src = builtins.fetchTree {
+              type = "github";
+              owner = builtins.elemAt repository 0;
+              repo = pkgs.lib.removeSuffix ".git" (builtins.elemAt repository 1);
+              rev = pkgs.lib.last (pkgs.lib.splitString "#" source);
+            };
+          })
+        else drv;
     }
   '';
   requestedPython = builtins.getEnv "GAMMALOOP_DYNDRV_PYTHON";
