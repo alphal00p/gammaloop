@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use feynkit_generator::ParticleSelector;
 use feynkit_graph::symbols;
 use feynkit_model::{
     ComplexValue, Coupling, CouplingId, EvaluatedValues, EvaluationRequest, LorentzStructure,
@@ -3051,6 +3052,40 @@ impl PyModel {
         self.inner.restriction().map(str::to_owned)
     }
 
+    /// Return a copy in which the given particles are massless.
+    ///
+    /// Each particle's mass parameter becomes exactly zero, so its antiparticle
+    /// and every particle sharing that parameter, such as a Goldstone boson
+    /// sharing its gauge boson's mass, become massless too. Independent widths
+    /// and Yukawa couplings keep their values; values that depend on a zeroed
+    /// mass are cleared and ``recompute_with`` evaluates them again. Models
+    /// with covariant massive cut multiplets (such as the Standard Model ``Z``
+    /// and ``W`` bosons) reject zeroing their masses.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import hepkit as hep
+    /// >>> model = hep.Model.standard_model()
+    /// >>> massless = model.with_massless(["t", 5])
+    /// >>> assert massless.particle("t~").is_massless
+    /// >>> assert not model.particle("t").is_massless
+    ///
+    /// Parameters
+    /// ----------
+    /// particles : sequence[Particle | ParticleSelector | str | int]
+    ///     Particles, names or PDG codes whose masses are set to zero.
+    fn with_massless(&self, particles: Vec<SelectorInput>) -> PyResult<Self> {
+        let particles = particles
+            .into_iter()
+            .map(|particle| ParticleSelector::from(particle).resolve(&self.inner))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error::generation(error.into()))?;
+        self.inner
+            .with_massless_particles(particles)
+            .map(Self::from)
+            .map_err(error::model)
+    }
+
     /// Return all particle species in deterministic model order.
     ///
     /// Examples
@@ -4110,6 +4145,27 @@ except TypeError:
 else:
     raise AssertionError("the evaluator must return EvaluatedValues")
 assert model.to_json(pretty=False) == before
+
+sm = fk.Model.standard_model()
+massless = sm.with_massless(["t", 5, sm.particle("ta-")])
+assert massless.particle("t~").is_massless
+assert massless.particle("b").is_massless
+assert massless.particle("ta+").is_massless
+assert not sm.particle("t").is_massless
+
+try:
+    massless.with_massless([sm.particle("c")])
+except Exception:
+    pass
+else:
+    raise AssertionError("cross-model particles must be rejected")
+
+try:
+    massless.with_parameter_card(sm.default_parameter_card())
+except fk.ModelError as error:
+    assert "MB" in str(error)
+else:
+    raise AssertionError("nonzero card values for exact zeros must be rejected")
 "#,
             )
             .unwrap();
