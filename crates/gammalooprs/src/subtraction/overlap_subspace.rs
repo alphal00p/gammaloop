@@ -1,4 +1,3 @@
-use crate::GammaLoopContext;
 use crate::cff::esurface::EsurfaceCollection;
 use crate::cff::esurface::EsurfaceID;
 use crate::cff::esurface::ExistingEsurfaceId;
@@ -19,22 +18,28 @@ use crate::settings::RuntimeSettings;
 use crate::utils::F;
 use crate::utils::Length;
 use crate::utils::compute_shift_part_subspace;
+use crate::{GammaLoopContext, debug_tags};
 use ahash::HashMap;
-use ahash::HashMapExt;
 use ahash::HashSet;
 use bincode_trait_derive::Decode;
 use bincode_trait_derive::Encode;
+use clarabel::INFINITY_DEFAULT;
 use clarabel::algebra::*;
 use clarabel::solver::*;
 use eyre::{Result, eyre};
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeVec;
 use spenso::algebra::algebraic_traits::IsZero;
+use std::cmp::Reverse;
 #[cfg(test)]
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::mem;
 use typed_index_collections::TiVec;
 
+#[path = "overlap_subspace_certificate.rs"]
+mod certificate;
 #[cfg(test)]
 #[path = "overlap_subspace_tests.rs"]
 mod regression_tests;
@@ -131,6 +136,507 @@ impl PropagatorConstraint<'_> {
     }
 }
 
+/// One threshold overlap SOCP in Clarabel's conic form: minimize `q·x` subject to `A x + s = b`
+/// with `s` in the product cone of `cones`.
+///
+/// Variables are `[r, x_p..., k...]`. Row 0 imposes `r <= 0`. Each E-surface row imposes
+/// `sum_p c_ip x_p - r <= b_i`, where `c_ip` is the coefficient of the auxiliary energy `x_p`.
+/// Each propagator contributes a second-order cone `x_p >= |u_p(k)|`: its head row selects `x_p`
+/// and its tail rows hold `u_p(k) = b_p - A_p k`, the spatial shift followed by the mass. The
+/// problem is feasible exactly when the closed interiors of the E-surfaces intersect. The data is
+/// retained after a failed solve so that an infeasibility certificate can be checked on it.
+#[derive(Debug, Clone, PartialEq)]
+struct ThresholdSocp {
+    a: Vec<Vec<f64>>,
+    b: Vec<f64>,
+    q: Vec<f64>,
+    cones: Vec<SupportedConeT<f64>>,
+    verbose: bool,
+}
+
+impl ThresholdSocp {
+    /// A fresh solver with Clarabel's default settings apart from `verbose`.
+    /// [`ThresholdSocpMemo`] reuses answers keyed by this data alone, so any further setting
+    /// must join its key.
+    fn solver(&self) -> DefaultSolver {
+        let variables = self.q.len();
+        let settings = DefaultSettingsBuilder::default()
+            .verbose(self.verbose)
+            .build()
+            .expect("default Clarabel settings are valid");
+        // The objective has no quadratic part.
+        DefaultSolver::new(
+            &CscMatrix::spalloc((variables, variables), 0),
+            &self.q,
+            &self.constraint_matrix(),
+            &self.b,
+            &self.cones,
+            settings,
+        )
+        .expect("threshold SOCP data has consistent dimensions")
+    }
+
+    /// `A` in compressed sparse column form, with the index and value arrays that
+    /// `CscMatrix::from(&self.a)` builds: columns in order, rows ascending within each column,
+    /// and every entry that compares unequal to zero, so signed zeros are dropped. Unlike that
+    /// conversion, it reads the rows in place instead of copying them first.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a row of `A` does not have one entry per variable.
+    fn constraint_matrix(&self) -> CscMatrix<f64> {
+        let (rows, columns) = (self.a.len(), self.q.len());
+        assert!(
+            self.a.iter().all(|row| row.len() == columns),
+            "every threshold SOCP constraint row has one entry per variable"
+        );
+        let nonzeros = self
+            .a
+            .iter()
+            .flatten()
+            .filter(|value| **value != 0.0)
+            .count();
+        let mut column_starts = Vec::with_capacity(columns + 1);
+        let mut row_indices = Vec::with_capacity(nonzeros);
+        let mut values = Vec::with_capacity(nonzeros);
+        column_starts.push(0);
+        for column in 0..columns {
+            for (row, entries) in self.a.iter().enumerate() {
+                let value = entries[column];
+                if value != 0.0 {
+                    row_indices.push(row);
+                    values.push(value);
+                }
+            }
+            column_starts.push(values.len());
+        }
+        CscMatrix::new(rows, columns, column_starts, row_indices, values)
+    }
+
+    /// Whether Clarabel receives literally the same data: the same `verbose` flag, shapes, row
+    /// order, cone kinds and dimensions, and the bits of every binary64 entry, so signed zeros
+    /// differ. The derived `PartialEq` equates signed zeros and never matches NaN, so it cannot
+    /// identify a problem.
+    fn has_identical_data(&self, other: &Self) -> bool {
+        let same_bits = |left: &[f64], right: &[f64]| {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| left.to_bits() == right.to_bits())
+        };
+        self.verbose == other.verbose
+            && same_bits(&self.b, &other.b)
+            && same_bits(&self.q, &other.q)
+            && self.cones.len() == other.cones.len()
+            && self
+                .cones
+                .iter()
+                .zip(&other.cones)
+                .all(|cones| match cones {
+                    (NonnegativeConeT(left), NonnegativeConeT(right))
+                    | (SecondOrderConeT(left), SecondOrderConeT(right)) => left == right,
+                    _ => false,
+                })
+            && self.a.len() == other.a.len()
+            && self
+                .a
+                .iter()
+                .zip(&other.a)
+                .all(|(left, right)| same_bits(left, right))
+    }
+}
+
+/// Clarabel's raw answers to the threshold SOCPs of one overlap search, keyed by their exact data.
+///
+/// One search can pose literally the same problem several times: distinct threshold instances
+/// can have bitwise identical constraint blocks. Clarabel is deterministic on this data.
+/// [`ThresholdSocp::solver`] builds a fresh solver with the default settings apart from
+/// `verbose`: no warm start, no callback, an infinite time limit, and the `auto` linear solver,
+/// which is single-threaded QDLDL because the optional `faer-sparse` backend is not built.
+/// Clarabel uses its process-wide infinity bound in presolve and to cap `b`. It must stay at the
+/// default throughout the search.
+///
+/// Only the raw [`DefaultSolution`] is reused, never a decision. Every logical solve still
+/// constructs its problem and runs its own rescaling, center test, certificates, refinement,
+/// diagnostics and errors on an independent copy. A reused copy reports `solve_time = 0.0`, as no
+/// solver time was spent on it; fresh solves report Clarabel's measured time.
+///
+/// The memo retains the first [`Self::CAPACITY`] distinct problems and never evicts; later
+/// problems are still looked up, and solved afresh when absent. Verbose solves, nonfinite data,
+/// cones or layouts outside the [`construct_problem`] form, and problems beyond the size bounds are
+/// always solved afresh and never retained. A memo serves one search: independent searches,
+/// partitions, samples and threads never share one.
+struct ThresholdSocpMemo {
+    /// Retained answers, in solve order.
+    entries: Vec<ThresholdSocpAnswer>,
+    /// Zero disables lookup and retention.
+    capacity: usize,
+    /// Clarabel solves actually run.
+    fresh_solves: usize,
+    /// Answers reused instead of a solve.
+    hits: usize,
+}
+
+/// A retained raw answer with the exact problem and change of energy units it answers.
+struct ThresholdSocpAnswer {
+    problem: ThresholdSocp,
+    variable_scale: f64,
+    /// Clarabel's solution before the caller restores physical units, with `solve_time = 0.0`.
+    solution: DefaultSolution<f64>,
+}
+
+impl ThresholdSocpMemo {
+    /// Distinct problems retained per search. GL151 searches posed at most 7 distinct problems at
+    /// selected boundary points, and at most 5 on ordinary draws.
+    const CAPACITY: usize = 8;
+    /// Binary64 entries of `a`, `b` and `q` that a retained problem may hold (64 KiB).
+    /// The largest GL151 problem in the repeat census had 1053 entries including its vectors.
+    const MAX_ENTRIES: usize = 8192;
+    /// Rows of a retained problem, which bounds the separate row allocations of its dense matrix.
+    const MAX_ROWS: usize = 512;
+
+    /// An empty memo; it allocates on its first retained answer.
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            capacity: Self::CAPACITY,
+            fresh_solves: 0,
+            hits: 0,
+        }
+    }
+
+    /// A memo that never reuses or retains an answer, for a standalone center search.
+    fn disabled() -> Self {
+        Self {
+            capacity: 0,
+            ..Self::new()
+        }
+    }
+
+    /// Whether Clarabel uses its default process-wide infinity bound.
+    fn infinity_is_default() -> bool {
+        clarabel::get_infinity().to_bits() == INFINITY_DEFAULT.to_bits()
+    }
+
+    /// Whether answers to `problem` posed at `variable_scale` may be reused and retained: the
+    /// memo is enabled, the solve is silent, the infinity bound has its default, every row lies in
+    /// one nonnegative or second-order cone of positive dimension, the shapes are consistent and
+    /// within the size bounds, and all data is finite.
+    fn admits(&self, problem: &ThresholdSocp, variable_scale: f64) -> bool {
+        let (rows, columns) = (problem.a.len(), problem.q.len());
+        let cone_rows = || {
+            problem
+                .cones
+                .iter()
+                .try_fold(0_usize, |sum, cone| match cone {
+                    NonnegativeConeT(dimension) | SecondOrderConeT(dimension) if *dimension > 0 => {
+                        sum.checked_add(*dimension)
+                    }
+                    _ => None,
+                })
+        };
+        self.capacity > 0
+            && !problem.verbose
+            && variable_scale.is_finite()
+            && Self::infinity_is_default()
+            && (1..=Self::MAX_ROWS).contains(&rows)
+            && columns > 0
+            && rows.saturating_mul(columns).saturating_add(rows + columns) <= Self::MAX_ENTRIES
+            && problem.b.len() == rows
+            && problem.a.iter().all(|row| row.len() == columns)
+            && cone_rows() == Some(rows)
+            && problem
+                .a
+                .iter()
+                .flatten()
+                .chain(&problem.b)
+                .chain(&problem.q)
+                .all(|value| value.is_finite())
+    }
+
+    /// Clarabel's raw answer to `problem`, posed in energy units divided by `variable_scale`.
+    fn solve(&mut self, problem: &ThresholdSocp, variable_scale: f64) -> DefaultSolution<f64> {
+        let admitted = self.admits(problem, variable_scale);
+        if admitted
+            && let Some(answer) = self.entries.iter().find(|answer| {
+                answer.variable_scale.to_bits() == variable_scale.to_bits()
+                    && answer.problem.has_identical_data(problem)
+            })
+        {
+            self.hits += 1;
+            return Self::raw_copy(&answer.solution);
+        }
+        let mut solver = problem.solver();
+        solver.solve();
+        self.fresh_solves += 1;
+        // Skip retention if the bound is no longer the default when the solver returns.
+        if admitted && self.entries.len() < self.capacity && Self::infinity_is_default() {
+            self.entries.push(ThresholdSocpAnswer {
+                problem: problem.clone(),
+                variable_scale,
+                solution: Self::raw_copy(&solver.solution),
+            });
+        }
+        solver.solution
+    }
+
+    /// Every field of Clarabel's `solution` except the elapsed `solve_time`, which a reused answer
+    /// does not spend.
+    fn raw_copy(solution: &DefaultSolution<f64>) -> DefaultSolution<f64> {
+        DefaultSolution {
+            x: solution.x.clone(),
+            z: solution.z.clone(),
+            s: solution.s.clone(),
+            status: solution.status,
+            obj_val: solution.obj_val,
+            obj_val_dual: solution.obj_val_dual,
+            solve_time: 0.0,
+            iterations: solution.iterations,
+            r_prim: solution.r_prim,
+            r_dual: solution.r_dual,
+        }
+    }
+
+    /// A strictly interior center of `members` by [`OverlapInput::solve_with_rescaling`], which
+    /// reuses and retains this memo's raw answers. `physical_problem`, if given, must be the
+    /// problem that [`ThresholdData::problem`] builds for `members` in physical units; it then
+    /// replaces that construction.
+    fn find_center(
+        &mut self,
+        data: &ThresholdData,
+        members: &[ExistingEsurfaceId],
+        verbose: bool,
+        mut physical_problem: Option<ThresholdSocp>,
+    ) -> Result<Option<LoopMomenta<F<f64>>>> {
+        let overlap_input = data.overlap_input;
+        let global_loop_number = overlap_input.graph.get_loop_number();
+        let surfaces = data.surfaces(members);
+        OverlapInput::solve_with_rescaling(
+            self,
+            &overlap_input.graph.name,
+            &surfaces,
+            overlap_input.settings.kinematics.e_cm,
+            |variable_scale| match physical_problem.take() {
+                Some(problem) if variable_scale == 1.0 => Some(problem),
+                _ => data.problem(members, verbose, variable_scale),
+            },
+            |coordinates| {
+                let center =
+                    extract_center(global_loop_number, overlap_input.subspace, coordinates);
+                check_global_center(
+                    overlap_input,
+                    &surfaces,
+                    &center,
+                    data.loop_moms,
+                    data.external_momenta,
+                )
+            },
+        )
+        .map(|coordinates| {
+            coordinates.map(|coordinates| {
+                extract_center(global_loop_number, overlap_input.subspace, &coordinates)
+            })
+        })
+    }
+}
+
+/// The fixed inputs of the threshold SOCPs of one overlap search: the thresholds and their
+/// kinematics, and the numbering of the existing surfaces that members refer to.
+#[derive(Clone, Copy)]
+struct ThresholdData<'a> {
+    overlap_input: &'a OverlapInput<'a>,
+    existing_esurfaces: &'a ExistingThresholds,
+    loop_moms: &'a LoopMomenta<F<f64>>,
+    external_momenta: &'a ExternalFourMomenta<F<f64>>,
+}
+
+impl ThresholdData<'_> {
+    /// The threshold surfaces of `members`, in their order.
+    fn surfaces(&self, members: &[ExistingEsurfaceId]) -> ExistingThresholds {
+        members
+            .iter()
+            .map(|member| self.existing_esurfaces[*member])
+            .collect()
+    }
+
+    /// The SOCP of `members` in energy units divided by `variable_scale`; see
+    /// [`construct_problem`].
+    fn problem(
+        &self,
+        members: &[ExistingEsurfaceId],
+        verbose: bool,
+        variable_scale: f64,
+    ) -> Option<ThresholdSocp> {
+        construct_problem(
+            self.overlap_input,
+            members,
+            self.existing_esurfaces,
+            self.loop_moms,
+            self.external_momenta,
+            verbose,
+            variable_scale,
+        )
+    }
+}
+
+/// The decided centers of one overlap search over fixed [`ThresholdData`].
+///
+/// A search asks for the center of the same ordered members more than once: a failed
+/// all-member search of two surfaces is the pair search of the pair table, and the size-two
+/// round asks again for every pair it keeps. The same ordered members pose the same problem, so
+/// the first decision, including the absence of a center, answers every later request. Errors are
+/// not retained; they end the search. Requests for different orders of the same members are
+/// separate problems.
+struct OverlapSearch<'a> {
+    data: ThresholdData<'a>,
+    memo: ThresholdSocpMemo,
+    centers: HashMap<Vec<ExistingEsurfaceId>, Option<LoopMomenta<F<f64>>>>,
+    /// Physical problems built to check a certificate before their first solve.
+    prepared: HashMap<Vec<ExistingEsurfaceId>, ThresholdSocp>,
+    /// Center requests answered by an earlier decision.
+    reused_centers: usize,
+    /// Pairs decided by their supporting-plane certificate without a solve.
+    certified_pairs: usize,
+}
+
+impl<'a> OverlapSearch<'a> {
+    fn new(data: ThresholdData<'a>) -> Self {
+        Self {
+            data,
+            memo: ThresholdSocpMemo::new(),
+            centers: HashMap::default(),
+            prepared: HashMap::default(),
+            reused_centers: 0,
+            certified_pairs: 0,
+        }
+    }
+
+    /// The strictly interior center of `members`, decided at most once per search.
+    fn center(&mut self, members: &[ExistingEsurfaceId]) -> Result<Option<LoopMomenta<F<f64>>>> {
+        if let Some(center) = self.centers.get(members) {
+            self.reused_centers += 1;
+            return Ok(center.clone());
+        }
+        let prepared = self.prepared.remove(members);
+        let center = self
+            .memo
+            .find_center(&self.data, members, false, prepared)?;
+        self.centers.insert(members.to_vec(), center.clone());
+        Ok(center)
+    }
+
+    /// The pairs of existing surfaces, in increasing order, that
+    /// [`ThresholdSocp::supporting_plane_separated_pair`] proves disjoint before any solve.
+    ///
+    /// Every threshold SOCP search ends with this certificate when Clarabel leaves no strictly
+    /// interior center. It needs no iterate and proves that no point lies in both closed
+    /// interiors with a margin above the strict interior tolerance, so no candidate center can
+    /// pass the strict physical test, and an infeasible status, every other certificate and the
+    /// final certificate all decide that the pair has no center. Asking it first therefore decides
+    /// the same, and such a pair is recorded without a center. Pairs already decided keep their
+    /// decision; the other pairs keep their physical problems for their solve.
+    fn certified_separated_pairs(&mut self) -> BTreeSet<(ExistingEsurfaceId, ExistingEsurfaceId)> {
+        let e_cm = self.data.overlap_input.settings.kinematics.e_cm;
+        let mut separated = BTreeSet::new();
+        let members = self
+            .data
+            .existing_esurfaces
+            .iter_enumerated()
+            .map(|(id, _)| id)
+            .collect_vec();
+        for (first, second) in members.into_iter().tuple_combinations() {
+            let pair = vec![first, second];
+            if self.centers.contains_key(&pair) {
+                continue;
+            }
+            let Some(problem) = self.data.problem(&pair, false, 1.0) else {
+                continue;
+            };
+            if problem.supporting_plane_separated_pair(e_cm).is_some() {
+                self.certified_pairs += 1;
+                self.centers.insert(pair, None);
+                separated.insert((first, second));
+            } else {
+                self.prepared.insert(pair, problem);
+            }
+        }
+        separated
+    }
+
+    /// The overlap groups of a search whose existing surfaces split into components that are
+    /// pairwise disjoint by `separated`, each with a strictly interior center of the whole
+    /// component, in the order of the general search: isolated surfaces in surface order, then
+    /// larger components by decreasing size and in lexicographic order.
+    ///
+    /// No group can then join surfaces of different components, and each component's center lies
+    /// in every subset of it, so the components are the maximal overlaps. Their centers are the
+    /// general search's own requests for these members. `None` defers to the general search when
+    /// `separated` is empty, a component contains a separated pair, or a component has no
+    /// center or fails to decide one; the decisions made here remain for that search, and it
+    /// repeats any error.
+    fn separated_component_groups(
+        &mut self,
+        separated: &BTreeSet<(ExistingEsurfaceId, ExistingEsurfaceId)>,
+    ) -> Option<Vec<OverlapGroup>> {
+        if separated.is_empty() {
+            return None;
+        }
+        let components = separated_components(self.data.existing_esurfaces.len(), separated)?;
+        components
+            .into_iter()
+            .map(|members| {
+                let center = self.center(&members).ok()??;
+                Some(OverlapGroup {
+                    existing_esurfaces: members,
+                    center,
+                    complement: vec![],
+                })
+            })
+            .collect()
+    }
+}
+
+/// The components of the graph on `count` existing surfaces whose edges are the pairs absent
+/// from `separated`, in the order of [`OverlapSearch::separated_component_groups`], if each
+/// component contains no separated pair.
+fn separated_components(
+    count: usize,
+    separated: &BTreeSet<(ExistingEsurfaceId, ExistingEsurfaceId)>,
+) -> Option<Vec<Vec<ExistingEsurfaceId>>> {
+    let joined = |left: ExistingEsurfaceId, right: ExistingEsurfaceId| {
+        !separated.contains(&(left.min(right), left.max(right)))
+    };
+    let mut unassigned = (0..count).map(ExistingEsurfaceId::from).collect_vec();
+    let mut components = Vec::new();
+    while !unassigned.is_empty() {
+        let mut component = vec![unassigned.remove(0)];
+        let mut next = 0;
+        while let Some(&member) = component.get(next) {
+            let (joined_members, rest): (Vec<_>, Vec<_>) = unassigned
+                .into_iter()
+                .partition(|&candidate| joined(member, candidate));
+            unassigned = rest;
+            component.extend(joined_members);
+            next += 1;
+        }
+        component.sort_unstable();
+        if component
+            .iter()
+            .tuple_combinations()
+            .any(|(&left, &right)| !joined(left, right))
+        {
+            return None;
+        }
+        components.push(component);
+    }
+    components.sort_by(|left, right| {
+        let rank = |component: &Vec<_>| (component.len() > 1, Reverse(component.len()));
+        rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
+    });
+    Some(components)
+}
+
 fn extract_center(
     global_loop_num: usize,
     subspace: &SubspaceData,
@@ -158,7 +664,9 @@ fn extract_center(
         .collect()
 }
 
-fn construct_solver(
+/// The threshold SOCP of `esurfaces_to_consider` in energy units divided by `variable_scale`, in
+/// the layout of [`ThresholdSocp`]. `None` refuses a change of units that would round the data.
+fn construct_problem(
     overlap_input: &OverlapInput,
     esurfaces_to_consider: &[ExistingEsurfaceId],
     existing_esurfaces: &ExistingThresholds,
@@ -166,7 +674,7 @@ fn construct_solver(
     external_momenta: &ExternalFourMomenta<F<f64>>,
     verbose: bool,
     variable_scale: f64,
-) -> Option<DefaultSolver> {
+) -> Option<ThresholdSocp> {
     let num_loops = overlap_input.subspace.loopcount();
 
     let num_loop_vars = 3 * num_loops;
@@ -257,10 +765,6 @@ fn construct_solver(
         .sum::<usize>();
 
     let num_constaints = 1 + esurface_constraints.len() + cone_dimension_sum;
-
-    // quadratic part of the objective function, we don't need this for now
-    let p_matrix: CscMatrix<f64> =
-        CscMatrix::spalloc((num_primal_variables, num_primal_variables), 0);
 
     // objective function
     let mut q_vector = vec![0.0; num_primal_variables];
@@ -387,14 +891,7 @@ fn construct_solver(
         *value /= variable_scale;
     }
 
-    let a_matrix_sparse = CscMatrix::from(&a_matrix);
-
-    let settings = DefaultSettingsBuilder::default()
-        .verbose(verbose)
-        .build()
-        .unwrap();
-
-    crate::debug_tags!(#subtraction, #threshold, #overlap, #socp;
+    debug_tags!(#subtraction, #threshold, #overlap, #socp;
         stage = "threshold_socp_input",
         variable_scale,
         graph = %overlap_input.graph.name,
@@ -406,19 +903,16 @@ fn construct_solver(
         "constructed threshold overlap problem"
     );
 
-    Some(
-        DefaultSolver::new(
-            &p_matrix,
-            &q_vector,
-            &a_matrix_sparse,
-            &b_vector,
-            &cones,
-            settings,
-        )
-        .unwrap(),
-    )
+    Some(ThresholdSocp {
+        a: a_matrix,
+        b: b_vector,
+        q: q_vector,
+        cones,
+        verbose,
+    })
 }
 
+/// A strictly interior center of `esurfaces_to_consider`, solving every threshold SOCP afresh.
 pub(crate) fn find_center(
     overlap_input: &OverlapInput,
     esurfaces_to_consider: &[ExistingEsurfaceId],
@@ -427,41 +921,13 @@ pub(crate) fn find_center(
     external_momenta: &ExternalFourMomenta<F<f64>>,
     verbose: bool,
 ) -> Result<Option<LoopMomenta<F<f64>>>> {
-    let global_loop_number = overlap_input.graph.get_loop_number();
-    let esurfaces_to_check = esurfaces_to_consider
-        .iter()
-        .map(|existing_esurface_id| existing_esurfaces[*existing_esurface_id])
-        .collect();
-    OverlapInput::solve_with_rescaling(
-        &overlap_input.graph.name,
-        &esurfaces_to_check,
-        |variable_scale| {
-            construct_solver(
-                overlap_input,
-                esurfaces_to_consider,
-                existing_esurfaces,
-                loop_moms,
-                external_momenta,
-                verbose,
-                variable_scale,
-            )
-        },
-        |coordinates| {
-            let center = extract_center(global_loop_number, overlap_input.subspace, coordinates);
-            check_global_center(
-                overlap_input,
-                &esurfaces_to_check,
-                &center,
-                loop_moms,
-                external_momenta,
-            )
-        },
-    )
-    .map(|coordinates| {
-        coordinates.map(|coordinates| {
-            extract_center(global_loop_number, overlap_input.subspace, &coordinates)
-        })
-    })
+    let data = ThresholdData {
+        overlap_input,
+        existing_esurfaces,
+        loop_moms,
+        external_momenta,
+    };
+    ThresholdSocpMemo::disabled().find_center(&data, esurfaces_to_consider, verbose, None)
 }
 
 pub(crate) struct OverlapInput<'a> {
@@ -481,58 +947,178 @@ pub(crate) struct OverlapInput<'a> {
 
 impl OverlapInput<'_> {
     fn solve_with_rescaling(
+        memo: &mut ThresholdSocpMemo,
         graph_name: &str,
         esurfaces: &ExistingThresholds,
-        mut construct: impl FnMut(f64) -> Option<DefaultSolver>,
+        e_cm: f64,
+        mut construct: impl FnMut(f64) -> Option<ThresholdSocp>,
         mut center_is_interior: impl FnMut(&[f64]) -> bool,
     ) -> Result<Option<Vec<f64>>> {
         let mut attempts = Vec::with_capacity(2);
+        // The problem in physical energy units, and the physical coordinates and dual rays of the
+        // failed solves.
+        let mut physical_problem = None;
+        let mut iterates = Vec::new();
         // Retry only uncertified solves. An exact power-of-two change of energy
         // units can recover a full infeasibility certificate from Clarabel without
         // changing the surfaces, their grouping, or the strict physical-center test.
         for variable_scale in [1.0, 2.0] {
-            let Some(mut solver) = construct(variable_scale) else {
+            let Some(problem) = construct(variable_scale) else {
                 attempts.push(format!(
                     "scale={variable_scale}: change of energy units is not exactly representable"
                 ));
                 continue;
             };
-            solver.solve();
-            crate::debug_tags!(#subtraction, #threshold, #overlap, #socp;
+            // The raw answer, possibly reused, is this call's own copy.
+            let mut solution = memo.solve(&problem, variable_scale);
+            debug_tags!(#subtraction, #threshold, #overlap, #socp;
                 stage = "threshold_socp_result",
                 graph = graph_name,
                 surfaces = ?esurfaces,
                 variable_scale,
-                status = ?solver.solution.status,
-                iterations = solver.solution.iterations,
-                primal_objective = solver.solution.obj_val,
-                dual_objective = solver.solution.obj_val_dual,
-                primal_residual = solver.solution.r_prim,
-                dual_residual = solver.solution.r_dual,
-                file.solution = ?solver.solution,
+                status = ?solution.status,
+                iterations = solution.iterations,
+                primal_objective = solution.obj_val,
+                dual_objective = solution.obj_val_dual,
+                primal_residual = solution.r_prim,
+                dual_residual = solution.r_dual,
+                file.solution = ?solution,
                 "finished threshold overlap solve"
             );
 
             // Even if optimization did not converge, a physically valid center certifies overlap.
             // Conversely, a failed solve must not silently remove an overlap from the catalogue.
-            for coordinate in &mut solver.solution.x {
+            for coordinate in &mut solution.x {
                 *coordinate *= variable_scale;
             }
-            if center_is_interior(&solver.solution.x) {
-                return Ok(Some(solver.solution.x));
+            if center_is_interior(&solution.x) {
+                return Ok(Some(solution.x));
             }
-            if solver.solution.status == SolverStatus::PrimalInfeasible {
+            if solution.status == SolverStatus::PrimalInfeasible {
                 return Ok(None);
             }
             attempts.push(format!(
                 "scale={variable_scale}: {:?} without a strictly interior center: primal objective={}, dual objective={}, primal residual={}, dual residual={}, iterations={}",
-                solver.solution.status,
-                solver.solution.obj_val,
-                solver.solution.obj_val_dual,
-                solver.solution.r_prim,
-                solver.solution.r_dual,
-                solver.solution.iterations,
+                solution.status,
+                solution.obj_val,
+                solution.obj_val_dual,
+                solution.r_prim,
+                solution.r_dual,
+                solution.iterations,
             ));
+            iterates.push((mem::take(&mut solution.x), mem::take(&mut solution.z)));
+            if variable_scale == 1.0 {
+                physical_problem = Some(problem);
+            }
+        }
+        // Clarabel can stop short of its infeasibility tolerances with a dual ray that already
+        // proves the E-surfaces disjoint. Accept it only as an exact certificate on the physical
+        // problem whose margin exceeds the strict interior tolerance.
+        if physical_problem.as_ref().is_some_and(|problem| {
+            iterates
+                .iter()
+                .any(|(_, ray)| problem.certifies_separation(ray, e_cm))
+        }) {
+            return Ok(None);
+        }
+        // Near their separation, a pair of E-surfaces can leave approximate optima instead. Each
+        // failed iterate in turn may propose a refined ray, subject to the same check.
+        let certified = physical_problem.as_ref().and_then(|problem| {
+            iterates
+                .iter()
+                .filter_map(|(coordinates, ray)| problem.proposed_pair_separation(coordinates, ray))
+                .find(|ray| problem.certifies_separation(ray, e_cm))
+        });
+        debug_tags!(#subtraction, #threshold, #overlap, #socp;
+            stage = "threshold_socp_proposal",
+            graph = graph_name,
+            surfaces = ?esurfaces,
+            certified = certified.is_some(),
+            file.ray = ?certified.as_deref().unwrap_or_default(),
+            "checked proposed separations of an unresolved threshold overlap"
+        );
+        if certified.is_some() {
+            return Ok(None);
+        }
+        // Three or more E-surfaces can leave rays that mix a disjoint pair with E-surfaces that
+        // overlap both. Restricted to that pair, a ray may still prove the separation, and with it
+        // that the whole group has no common interior, subject to the same check.
+        let separated_pair = physical_problem.as_ref().and_then(|problem| {
+            iterates
+                .iter()
+                .find_map(|(_, ray)| problem.separated_pair(ray, e_cm))
+        });
+        debug_tags!(#subtraction, #threshold, #overlap, #socp;
+            stage = "threshold_socp_pair_separation",
+            graph = graph_name,
+            surfaces = ?esurfaces,
+            separated_pair = ?separated_pair,
+            "checked E-surface pairs of an unresolved threshold overlap"
+        );
+        if separated_pair.is_some() {
+            return Ok(None);
+        }
+        // Each failed iterate in turn may also propose a refined ray for each pair, as for a pair
+        // problem, subject to the same check on the whole problem.
+        let refined_pair = physical_problem.as_ref().and_then(|problem| {
+            iterates.iter().find_map(|(coordinates, ray)| {
+                problem.refined_separated_pair(coordinates, ray, e_cm)
+            })
+        });
+        debug_tags!(#subtraction, #threshold, #overlap, #socp;
+            stage = "threshold_socp_pair_proposal",
+            graph = graph_name,
+            surfaces = ?esurfaces,
+            separated_pair = ?refined_pair,
+            "checked proposed separations of E-surface pairs of an unresolved threshold overlap"
+        );
+        if refined_pair.is_some() {
+            return Ok(None);
+        }
+        // Numerical errors on every scale can leave iterates too wrong to refine. As a last
+        // resort, the plane between the regions of a pair of two-energy E-surfaces of one loop
+        // momentum may prove them disjoint without any iterate, subject to the same check on the
+        // whole problem.
+        let supporting_plane_pair = physical_problem
+            .as_ref()
+            .and_then(|problem| problem.supporting_plane_separated_pair(e_cm));
+        debug_tags!(#subtraction, #threshold, #overlap, #socp;
+            stage = "threshold_socp_supporting_plane",
+            graph = graph_name,
+            surfaces = ?esurfaces,
+            separated_pair = ?supporting_plane_pair,
+            "checked supporting planes of E-surface pairs of an unresolved threshold overlap"
+        );
+        if supporting_plane_pair.is_some() {
+            return Ok(None);
+        }
+        // A thin common interior can leave every iterate just outside it. Try the deepest
+        // candidates first. Only the original strict physical test can accept a center.
+        let mut checked = 0;
+        let proposed_center = physical_problem.as_ref().and_then(|problem| {
+            problem
+                .proposed_centers(
+                    iterates
+                        .iter()
+                        .map(|(coordinates, _)| coordinates.as_slice()),
+                )
+                .into_iter()
+                .find(|coordinates| {
+                    checked += 1;
+                    center_is_interior(coordinates)
+                })
+        });
+        debug_tags!(#subtraction, #threshold, #overlap, #socp;
+            stage = "threshold_socp_proposed_center",
+            graph = graph_name,
+            surfaces = ?esurfaces,
+            checked = checked,
+            accepted = proposed_center.is_some(),
+            file.loop_momentum = ?proposed_center.as_ref().and_then(|c| c.last_chunk::<3>()),
+            "checked proposed centers of an unresolved threshold overlap"
+        );
+        if proposed_center.is_some() {
+            return Ok(proposed_center);
         }
         Err(SamplingEvaluationError::UncertifiedOverlap {
             detail: format!(
@@ -995,131 +1581,141 @@ fn find_maximal_overlap_single(
         todo!("Not all heuristics implemented")
     }
 
-    // first try if all esurfaces have a single center, we explitely seach a center instead of trying the
-    // origin. This is because the origin might not be optimal.
-    let option_center = find_center(
+    let mut search = OverlapSearch::new(ThresholdData {
         overlap_input,
-        &all_existing_esurfaces,
         existing_esurfaces,
         loop_moms,
         external_momenta,
-        false,
-    )?;
+    });
+    let result = search.maximal_overlap();
+    debug_tags!(#subtraction, #threshold, #overlap, #socp;
+        stage = "threshold_overlap_search",
+        graph = %overlap_input.graph.name,
+        surfaces = ?existing_esurfaces,
+        clarabel_solves = search.memo.fresh_solves,
+        reused_answers = search.memo.hits,
+        reused_centers = search.reused_centers,
+        certified_pairs = search.certified_pairs,
+        "finished threshold overlap search"
+    );
+    result
+}
 
-    if let Some(center) = option_center {
-        let single_group = OverlapGroup {
-            existing_esurfaces: all_existing_esurfaces,
-            center,
-            complement: vec![],
+impl OverlapSearch<'_> {
+    /// The maximal overlap groups of the existing surfaces, once neither a forced center nor the
+    /// origin applies.
+    ///
+    /// A common center of all surfaces gives one group. Otherwise the pairs certified disjoint
+    /// before any solve may split the surfaces into components that each have a common center;
+    /// see [`Self::separated_component_groups`]. Failing that, the general search solves the
+    /// remaining pairs, keeps every surface that overlaps no other alone, and accepts candidate
+    /// groups of pairwise overlapping surfaces from the largest size down.
+    fn maximal_overlap(&mut self) -> Result<OverlapStructure> {
+        let existing_esurfaces = self.data.existing_esurfaces;
+        let mut res = OverlapStructure {
+            overlap_groups: vec![],
+            existing_esurfaces: existing_esurfaces.clone(),
         };
-        res.overlap_groups.push(single_group);
-        res.fill_in_complements();
-        return Ok(res);
-    }
+        let all_existing_esurfaces = existing_esurfaces
+            .iter_enumerated()
+            .map(|(id, _)| id)
+            .collect_vec();
 
-    // if the center is not valid, create a table of all pairs
-    let esurface_pairs = EsurfacePairs::new(
-        overlap_input,
-        existing_esurfaces,
-        loop_moms,
-        external_momenta,
-    )?;
-
-    // if settings.general.debug > 3 {
-    //     DEBUG_LOGGER.write("overlap_pairs", &esurface_pairs);
-    // }
-
-    let mut num_disconnected_surfaces = 0;
-
-    for (existing_esurface_id, &esurface_id) in existing_esurfaces.iter_enumerated() {
-        // if an esurface overlaps with no other esurface, it is part of the maximal overlap structure
-        if esurface_pairs.has_no_overlap(existing_esurface_id) {
-            let center = find_center(
-                overlap_input,
-                &[existing_esurface_id],
-                existing_esurfaces,
-                loop_moms,
-                external_momenta,
-                false,
-            )?
-            .ok_or_else(|| {
-                let esurface = &overlap_input.thresholds[esurface_id];
-
-                let mut error_message = String::new();
-
-                error_message.push_str(&format!(
-                    "Could not find center of esuface {:?}\n",
-                    esurface_id
-                ));
-                error_message.push_str(&format!("edges: {:?}\n", esurface.energies));
-
-                error_message.push_str(&format!("external shift: {:?}\n", esurface.external_shift));
-
-                error_message.push_str(&format!("External momenta: {:#?}\n", external_momenta));
-
-                eyre!("{}", error_message)
-            })?;
-
+        // first try if all esurfaces have a single center, we explitely seach a center instead of
+        // trying the origin. This is because the origin might not be optimal.
+        if let Some(center) = self.center(&all_existing_esurfaces)? {
             res.overlap_groups.push(OverlapGroup {
-                existing_esurfaces: vec![existing_esurface_id],
+                existing_esurfaces: all_existing_esurfaces,
                 center,
                 complement: vec![],
             });
-            num_disconnected_surfaces += 1;
+            res.fill_in_complements();
+            return Ok(res);
         }
-    }
 
-    // if settings.general.debug > 3 {
-    //     DEBUG_LOGGER.write("num_disconnected_surfaces", &num_disconnected_surfaces);
-    // }
+        let separated = self.certified_separated_pairs();
+        if let Some(groups) = self.separated_component_groups(&separated) {
+            res.overlap_groups = groups;
+            res.fill_in_complements();
+            return Ok(res);
+        }
 
-    if num_disconnected_surfaces == existing_esurfaces.len() {
-        res.fill_in_complements();
-        return Ok(res);
-    }
+        // if the center is not valid, create a table of all pairs
+        let esurface_pairs = EsurfacePairs::new(self, &separated)?;
 
-    let mut subset_size =
-        if let Some(size) = esurface_pairs.has_pair_with.iter().map(Vec::len).max() {
-            size + 1
-        } else {
-            1
-        };
+        let mut num_disconnected_surfaces = 0;
 
-    while subset_size > 1 {
-        let possible_subsets =
-            esurface_pairs.construct_possible_subsets_of_len(existing_esurfaces, subset_size, &res);
+        for (existing_esurface_id, &esurface_id) in existing_esurfaces.iter_enumerated() {
+            // if an esurface overlaps with no other esurface, it is part of the maximal overlap
+            // structure
+            if esurface_pairs.has_no_overlap(existing_esurface_id) {
+                let center = self.center(&[existing_esurface_id])?.ok_or_else(|| {
+                    let esurface = &self.data.overlap_input.thresholds[esurface_id];
 
-        for subset in possible_subsets.iter() {
-            let option_center = find_center(
-                overlap_input,
-                subset,
-                existing_esurfaces,
-                loop_moms,
-                external_momenta,
-                false,
-            )?;
+                    let mut error_message = String::new();
 
-            if let Some(center) = option_center {
+                    error_message.push_str(&format!(
+                        "Could not find center of esuface {:?}\n",
+                        esurface_id
+                    ));
+                    error_message.push_str(&format!("edges: {:?}\n", esurface.energies));
+
+                    error_message
+                        .push_str(&format!("external shift: {:?}\n", esurface.external_shift));
+
+                    error_message.push_str(&format!(
+                        "External momenta: {:#?}\n",
+                        self.data.external_momenta
+                    ));
+
+                    eyre!("{}", error_message)
+                })?;
+
                 res.overlap_groups.push(OverlapGroup {
-                    existing_esurfaces: subset.clone(),
+                    existing_esurfaces: vec![existing_esurface_id],
                     center,
                     complement: vec![],
                 });
+                num_disconnected_surfaces += 1;
             }
         }
 
-        // if settings.general.debug > 3 {
-        //     DEBUG_LOGGER.write(
-        //         "subset_size_and_num_possible_subsets_and_res",
-        //         &(subset_size, possible_subsets.len(), &res),
-        //     );
-        // }
+        if num_disconnected_surfaces == existing_esurfaces.len() {
+            res.fill_in_complements();
+            return Ok(res);
+        }
 
-        subset_size -= 1;
+        let mut subset_size =
+            if let Some(size) = esurface_pairs.has_pair_with.iter().map(Vec::len).max() {
+                size + 1
+            } else {
+                1
+            };
+
+        while subset_size > 1 {
+            let possible_subsets = esurface_pairs.construct_possible_subsets_of_len(
+                existing_esurfaces,
+                subset_size,
+                &res,
+            );
+
+            // A kept pair reuses the decision of the pair table.
+            for subset in possible_subsets {
+                if let Some(center) = self.center(&subset)? {
+                    res.overlap_groups.push(OverlapGroup {
+                        existing_esurfaces: subset,
+                        center,
+                        complement: vec![],
+                    });
+                }
+            }
+
+            subset_size -= 1;
+        }
+
+        res.fill_in_complements();
+        Ok(res)
     }
-
-    res.fill_in_complements();
-    Ok(res)
 }
 
 fn is_subset_of_result(subset: &[ExistingEsurfaceId], result: &OverlapStructure) -> bool {
@@ -1130,31 +1726,22 @@ fn is_subset_of_result(subset: &[ExistingEsurfaceId], result: &OverlapStructure)
     })
 }
 
+/// The pairs of existing surfaces with a strictly interior common center.
 #[derive(Debug)]
 struct EsurfacePairs {
-    data: HashMap<(ExistingEsurfaceId, ExistingEsurfaceId), LoopMomenta<F<f64>>>,
+    /// Each overlapping pair, in increasing order.
+    data: HashSet<(ExistingEsurfaceId, ExistingEsurfaceId)>,
     has_pair_with: Vec<Vec<ExistingEsurfaceId>>,
 }
 
 impl EsurfacePairs {
-    fn insert(
-        &mut self,
-        pair: (ExistingEsurfaceId, ExistingEsurfaceId),
-        center: LoopMomenta<F<f64>>,
-    ) {
-        if pair.0 > pair.1 {
-            self.data.insert((pair.1, pair.0), center);
-        } else {
-            self.data.insert(pair, center);
-        }
+    fn insert(&mut self, pair: (ExistingEsurfaceId, ExistingEsurfaceId)) {
+        self.data.insert((pair.0.min(pair.1), pair.0.max(pair.1)));
     }
 
     fn pair_exists(&self, pair: (ExistingEsurfaceId, ExistingEsurfaceId)) -> bool {
-        if pair.0 > pair.1 {
-            self.data.contains_key(&(pair.1, pair.0))
-        } else {
-            self.data.contains_key(&pair)
-        }
+        self.data
+            .contains(&(pair.0.min(pair.1), pair.0.max(pair.1)))
     }
 
     fn new_empty(num_existing_esurfaces: usize) -> Self {
@@ -1165,40 +1752,31 @@ impl EsurfacePairs {
         };
 
         Self {
-            data: HashMap::with_capacity(capacity),
+            data: HashSet::with_capacity_and_hasher(capacity, Default::default()),
             has_pair_with: vec![Vec::with_capacity(num_existing_esurfaces); num_existing_esurfaces],
         }
     }
 
+    /// The overlapping pairs of the search's existing surfaces. The `separated` pairs are known
+    /// to be disjoint and need no solve.
     fn new(
-        overlap_input: &OverlapInput,
-        existing_esurfaces: &ExistingThresholds,
-        loop_moms: &LoopMomenta<F<f64>>,
-        external_momenta: &ExternalFourMomenta<F<f64>>,
+        search: &mut OverlapSearch,
+        separated: &BTreeSet<(ExistingEsurfaceId, ExistingEsurfaceId)>,
     ) -> Result<Self> {
-        let mut res = Self::new_empty(existing_esurfaces.len());
+        let existing_count = search.data.existing_esurfaces.len();
+        let mut res = Self::new_empty(existing_count);
 
-        let all_existing_esurfaces = existing_esurfaces
-            .iter_enumerated()
-            .map(|a| a.0)
-            .collect_vec();
-
-        for (i, &esurface_id_1) in all_existing_esurfaces.iter().enumerate() {
-            for &esurface_id_2 in all_existing_esurfaces.iter().skip(i + 1) {
-                let center = find_center(
-                    overlap_input,
-                    &[esurface_id_1, esurface_id_2],
-                    existing_esurfaces,
-                    loop_moms,
-                    external_momenta,
-                    false,
-                )?;
-
-                if let Some(center) = center {
-                    res.insert((esurface_id_1, esurface_id_2), center);
-                    res.has_pair_with[Into::<usize>::into(esurface_id_1)].push(esurface_id_2);
-                    res.has_pair_with[Into::<usize>::into(esurface_id_2)].push(esurface_id_1);
-                }
+        for (esurface_id_1, esurface_id_2) in (0..existing_count)
+            .map(ExistingEsurfaceId::from)
+            .tuple_combinations()
+        {
+            if separated.contains(&(esurface_id_1, esurface_id_2)) {
+                continue;
+            }
+            if search.center(&[esurface_id_1, esurface_id_2])?.is_some() {
+                res.insert((esurface_id_1, esurface_id_2));
+                res.has_pair_with[usize::from(esurface_id_1)].push(esurface_id_2);
+                res.has_pair_with[usize::from(esurface_id_2)].push(esurface_id_1);
             }
         }
 
@@ -1209,13 +1787,22 @@ impl EsurfacePairs {
         self.has_pair_with[Into::<usize>::into(esurface_id)].is_empty()
     }
 
+    /// Sorted candidate groups of `subset_len` pairwise-overlapping surfaces that no group in
+    /// `result` contains, in lexicographic order.
+    ///
+    /// The caller appends the feasible candidates of each round in this order. A group's
+    /// position becomes its overlap label and fixes the order in which groups are summed and
+    /// visited, so it also decides which group supplies a first representative. The ordered
+    /// set makes this order deterministic for a fixed threshold numbering. The order has no
+    /// physical meaning and implies no symmetry under renumbering. Equal-size candidates never
+    /// contain one another, so the order does not affect which candidates a round accepts.
     fn construct_possible_subsets_of_len(
         &self,
         existing_esurfaces: &ExistingThresholds,
         subset_len: usize,
         result: &OverlapStructure,
-    ) -> HashSet<Vec<ExistingEsurfaceId>> {
-        let mut res = HashSet::default();
+    ) -> BTreeSet<Vec<ExistingEsurfaceId>> {
+        let mut res = BTreeSet::new();
         // A maximal overlap can have every pair covered by different larger overlaps.
         // Only containment of the complete candidate permits skipping its SOCP problem.
         for (first, _) in existing_esurfaces.iter_enumerated() {
@@ -1252,84 +1839,152 @@ mod tests {
     use crate::dot;
     use crate::graph::LMBext;
     use crate::initialisation::test_initialise;
+    use crate::momentum::sample::ExternalIndex;
     use crate::momentum::{FourMomentum, Rotatable, Rotation, RotationMethod};
     use linnet::half_edge::involution::EdgeIndex;
     use linnet::half_edge::subgraph::{SuBitGraph, SubSetOps};
+    use serde_json::Value;
+    use std::iter;
+    use std::thread;
+    use std::time::Instant;
     use typed_index_collections::ti_vec;
+
+    /// Whether two Clarabel answers agree bitwise in every field except the elapsed `solve_time`.
+    fn same_raw_answer(left: &DefaultSolution<f64>, right: &DefaultSolution<f64>) -> bool {
+        let bits = |values: &[f64]| values.iter().map(|value| value.to_bits()).collect_vec();
+        let scalars = |solution: &DefaultSolution<f64>| {
+            bits(&[
+                solution.obj_val,
+                solution.obj_val_dual,
+                solution.r_prim,
+                solution.r_dual,
+            ])
+        };
+        bits(&left.x) == bits(&right.x)
+            && bits(&left.z) == bits(&right.z)
+            && bits(&left.s) == bits(&right.s)
+            && left.status == right.status
+            && left.iterations == right.iterations
+            && scalars(left) == scalars(right)
+    }
+
+    /// The recorded GL297 failures, GL151 separations and GL151 X1 separations.
+    fn recorded_socp_fixtures() -> Vec<Value> {
+        [
+            include_str!(
+                "../../../../tests/resources/graphs/ir_safe_thresholds/GL297_socp_failures.json"
+            ),
+            include_str!(
+                "../../../../tests/resources/graphs/ir_safe_thresholds/GL151_socp_separations.json"
+            ),
+            include_str!(
+                "../../../../tests/resources/graphs/ir_safe_thresholds/GL151_x1_socp_separations.json"
+            ),
+        ]
+        .into_iter()
+        .flat_map(|json| serde_json::from_str::<Vec<Value>>(json).unwrap())
+        .collect()
+    }
+
+    /// Recorded threshold SOCPs in the `construct_problem` layout, with one active loop
+    /// momentum in the last three columns.
+    impl ThresholdSocp {
+        pub(super) fn recorded(fixture: &Value) -> Self {
+            let dimensions: Vec<(String, usize)> =
+                serde_json::from_value(fixture["cones"].clone()).unwrap();
+            Self {
+                a: serde_json::from_value(fixture["a"].clone()).unwrap(),
+                b: serde_json::from_value(fixture["b"].clone()).unwrap(),
+                q: serde_json::from_value(fixture["q"].clone()).unwrap(),
+                cones: dimensions
+                    .iter()
+                    .map(|(kind, size)| match kind.as_str() {
+                        "NonnegativeConeT" => NonnegativeConeT(*size),
+                        "SecondOrderConeT" => SecondOrderConeT(*size),
+                        _ => panic!("unexpected fixture cone {kind}"),
+                    })
+                    .collect(),
+                verbose: false,
+            }
+        }
+
+        /// The same problem in energy units divided by `scale`.
+        pub(super) fn rescaled(&self, scale: f64) -> Self {
+            Self {
+                a: self.a.clone(),
+                b: self.b.iter().map(|value| value / scale).collect(),
+                q: self.q.clone(),
+                cones: self.cones.clone(),
+                verbose: self.verbose,
+            }
+        }
+
+        pub(super) fn surfaces(&self) -> ExistingThresholds {
+            let NonnegativeConeT(surfaces) = self.cones[1] else {
+                panic!("the second cone bounds the E-surfaces");
+            };
+            (0..surfaces).map(EsurfaceID).collect()
+        }
+
+        /// The strict physical-center test on the recorded data at `e_cm`.
+        pub(super) fn center_is_interior(&self, coordinates: &[f64], e_cm: f64) -> bool {
+            // Evaluate the physical energy sums in the ORIGINAL units, not
+            // the auxiliary epigraph energies or the solver's objective.
+            let active_offset = self.q.len() - 3;
+            let surfaces = self.surfaces().len();
+            let mut offset = 1 + surfaces;
+            let energies = self.cones[2..]
+                .iter()
+                .map(|cone| {
+                    let SecondOrderConeT(size) = *cone else {
+                        panic!("propagator energies are second-order cones");
+                    };
+                    let energy = (offset + 1..offset + size)
+                        .map(|row| {
+                            let shift = self.b[row]
+                                - (active_offset..self.q.len())
+                                    .map(|column| self.a[row][column] * coordinates[column])
+                                    .sum::<f64>();
+                            shift * shift
+                        })
+                        .sum::<f64>()
+                        .sqrt();
+                    offset += size;
+                    energy
+                })
+                .collect::<Vec<_>>();
+            (1..=surfaces).all(|row| {
+                let energy_sum = energies
+                    .iter()
+                    .enumerate()
+                    .map(|(index, energy)| self.a[row][index + 1] * energy)
+                    .sum::<f64>();
+                esurface_value_is_strictly_inside(&F(energy_sum - self.b[row]), &F(e_cm))
+            })
+        }
+    }
 
     #[test]
     fn gl297_recorded_uncertified_socp_problems_are_rescued_without_dropping_overlaps() {
-        let fixtures: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        let fixtures: Vec<Value> = serde_json::from_str(include_str!(
             "../../../../tests/resources/graphs/ir_safe_thresholds/GL297_socp_failures.json"
         ))
         .unwrap();
         for fixture in fixtures {
-            let a: Vec<Vec<f64>> = serde_json::from_value(fixture["a"].clone()).unwrap();
-            let b: Vec<f64> = serde_json::from_value(fixture["b"].clone()).unwrap();
-            let q: Vec<f64> = serde_json::from_value(fixture["q"].clone()).unwrap();
-            let dimensions: Vec<(String, usize)> =
-                serde_json::from_value(fixture["cones"].clone()).unwrap();
-            let cones = dimensions
-                .iter()
-                .map(|(kind, size)| match kind.as_str() {
-                    "NonnegativeConeT" => NonnegativeConeT(*size),
-                    "SecondOrderConeT" => SecondOrderConeT(*size),
-                    _ => panic!("unexpected fixture cone {kind}"),
-                })
-                .collect::<Vec<_>>();
-            let surfaces: ExistingThresholds = (0..dimensions[1].1).map(EsurfaceID).collect();
+            let recorded = ThresholdSocp::recorded(&fixture);
             let mut attempts = Vec::new();
+            // The recorded failures carry no collision energy. A zero interior tolerance
+            // decides their centers by the plain energy-sum inequality `sum < b`.
             let result = OverlapInput::solve_with_rescaling(
+                &mut ThresholdSocpMemo::disabled(),
                 "GL297",
-                &surfaces,
+                &recorded.surfaces(),
+                0.0,
                 |scale| {
                     attempts.push(scale);
-                    Some(
-                        DefaultSolver::new(
-                            &CscMatrix::spalloc((q.len(), q.len()), 0),
-                            &q,
-                            &CscMatrix::from(&a),
-                            &b.iter().map(|value| value / scale).collect::<Vec<_>>(),
-                            &cones,
-                            DefaultSettingsBuilder::default()
-                                .verbose(false)
-                                .build()
-                                .unwrap(),
-                        )
-                        .unwrap(),
-                    )
+                    Some(recorded.rescaled(scale))
                 },
-                |coordinates| {
-                    // Evaluate the physical energy sums in the ORIGINAL units, not
-                    // the auxiliary epigraph energies or the solver's objective.
-                    let active_offset = q.len() - 3;
-                    let mut offset = 1 + surfaces.len();
-                    let energies = dimensions[2..]
-                        .iter()
-                        .map(|(_, size)| {
-                            let energy = (offset + 1..offset + size)
-                                .map(|row| {
-                                    let shift = b[row]
-                                        - (active_offset..q.len())
-                                            .map(|column| a[row][column] * coordinates[column])
-                                            .sum::<f64>();
-                                    shift * shift
-                                })
-                                .sum::<f64>()
-                                .sqrt();
-                            offset += size;
-                            energy
-                        })
-                        .collect::<Vec<_>>();
-                    (1..=surfaces.len()).all(|row| {
-                        energies
-                            .iter()
-                            .enumerate()
-                            .map(|(index, energy)| a[row][index + 1] * energy)
-                            .sum::<f64>()
-                            < b[row]
-                    })
-                },
+                |coordinates| recorded.center_is_interior(coordinates, 0.0),
             )
             .unwrap();
             // The native failure was AlmostPrimalInfeasible. Permit a future solver
@@ -1338,6 +1993,429 @@ mod tests {
             assert!(result.is_none(), "{}", fixture["strategy"]);
             assert!(attempts == [1.0] || attempts == [1.0, 2.0]);
         }
+    }
+
+    /// The E-surface pair that zeroed the GL151 s92501 draw and its diagonal neighbours, with
+    /// the rays Clarabel returned for them. Exact rational bounds enclose each signed distance
+    /// `d_certified` (GeV): the disjoint pairs are at least `1.8e-4` apart, yet both solves of
+    /// the failed draw stop at `AlmostPrimalInfeasible`. One step of `1e-6` further, the pair
+    /// overlaps by less than `1e-6` and must keep its strictly interior center.
+    #[test]
+    fn gl151_thin_threshold_separations_are_decided_and_the_tangent_side_keeps_its_center() {
+        let fixtures: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../tests/resources/graphs/ir_safe_thresholds/GL151_socp_separations.json"
+        ))
+        .unwrap();
+        for fixture in fixtures {
+            let recorded = ThresholdSocp::recorded(&fixture);
+            let e_cm = fixture["e_cm"].as_f64().unwrap();
+            let result = OverlapInput::solve_with_rescaling(
+                &mut ThresholdSocpMemo::disabled(),
+                "GL151",
+                &recorded.surfaces(),
+                e_cm,
+                |scale| Some(recorded.rescaled(scale)),
+                |coordinates| recorded.center_is_interior(coordinates, e_cm),
+            );
+            match fixture["expected"].as_str().unwrap() {
+                "disjoint" => {
+                    assert!(
+                        matches!(result, Ok(None)),
+                        "{}: {result:?}",
+                        fixture["strategy"]
+                    );
+                }
+                "overlap" => {
+                    let center = result
+                        .unwrap()
+                        .expect("the near-tangent overlap keeps a strictly interior center");
+                    assert!(recorded.center_is_interior(&center, e_cm));
+                }
+                expected => panic!("unexpected fixture expectation {expected}"),
+            }
+        }
+    }
+
+    /// The E-surface pair that zeroed the GL151 flat-s506001 #12795 draw (X1) and its nearest
+    /// controls, with the iterates `k` and rays `z` of the recorded solves. X1 and the draws moved
+    /// by 1e-9 per coordinate are disjoint by `d_certified >= 7e-7` GeV, yet both solves stop at
+    /// approximate optima whose rays prove nothing, which used to end in `UncertifiedOverlap`.
+    /// Refining either iterate proves the separation. The controls keep their decisions: a
+    /// primal-infeasible solve at 1e-8 below, and a strictly interior center at 1e-8 above.
+    #[test]
+    fn gl151_x1_thin_separations_are_proved_by_refined_iterates_without_new_centers() {
+        let fixtures: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../tests/resources/graphs/ir_safe_thresholds/GL151_x1_socp_separations.json"
+        ))
+        .unwrap();
+        for fixture in fixtures {
+            let recorded = ThresholdSocp::recorded(&fixture);
+            let e_cm = fixture["e_cm"].as_f64().unwrap();
+            let solves = fixture["rays"].as_array().unwrap();
+            let (mut scales, mut centers) = (Vec::new(), 0);
+            let result = OverlapInput::solve_with_rescaling(
+                &mut ThresholdSocpMemo::disabled(),
+                "GL151",
+                &recorded.surfaces(),
+                e_cm,
+                |scale| {
+                    scales.push(scale);
+                    Some(recorded.rescaled(scale))
+                },
+                |coordinates| {
+                    centers += 1;
+                    recorded.center_is_interior(coordinates, e_cm)
+                },
+            );
+            // As recorded, one center check per solve and nothing else.
+            let recorded_scales = solves
+                .iter()
+                .map(|solve| solve["variable_scale"].as_f64().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(scales, recorded_scales, "{}", fixture["strategy"]);
+            assert_eq!(centers, solves.len());
+            let proposals = solves
+                .iter()
+                .map(|solve| {
+                    let k: Vec<f64> = serde_json::from_value(solve["k"].clone()).unwrap();
+                    let mut x = vec![0.0; recorded.q.len() - k.len()];
+                    x.extend(k);
+                    let z: Vec<f64> = serde_json::from_value(solve["z"].clone()).unwrap();
+                    let proposal = recorded.proposed_pair_separation(&x, &z);
+                    (z, proposal)
+                })
+                .collect::<Vec<_>>();
+            match fixture["previous"].as_str().unwrap() {
+                "UncertifiedOverlap" => {
+                    assert!(
+                        matches!(result, Ok(None)),
+                        "{}: {result:?}",
+                        fixture["strategy"]
+                    );
+                    for (ray, proposal) in proposals {
+                        assert!(!recorded.certifies_separation(&ray, e_cm));
+                        assert!(recorded.certifies_separation(&proposal.unwrap(), e_cm));
+                    }
+                }
+                "PrimalInfeasible" => assert!(matches!(result, Ok(None)), "{result:?}"),
+                "center" => {
+                    let center = result
+                        .unwrap()
+                        .expect("the overlapping control keeps its strictly interior center");
+                    assert!(recorded.center_is_interior(&center, e_cm));
+                    // Its iterate proposes a ray as well, which cannot prove overlapping regions
+                    // disjoint.
+                    for (_, proposal) in proposals {
+                        assert!(!recorded.certifies_separation(&proposal.unwrap(), e_cm));
+                    }
+                }
+                previous => panic!("unexpected previous decision {previous}"),
+            }
+        }
+    }
+
+    /// Only literally identical data and units reuse an answer, and only for admitted problems; the
+    /// memo keeps its first problems, and a caller's changes to its copy never reach later callers.
+    #[test]
+    fn threshold_socp_memo_reuses_only_identical_admitted_problems() {
+        let fixtures = recorded_socp_fixtures();
+        let fixture = fixtures
+            .iter()
+            .find(|fixture| fixture["previous"] == "UncertifiedOverlap")
+            .unwrap();
+        let problem = ThresholdSocp::recorded(fixture);
+        let fresh = |problem: &ThresholdSocp| {
+            let mut solver = problem.solver();
+            solver.solve();
+            solver.solution
+        };
+        let mut memo = ThresholdSocpMemo::new();
+        let first = memo.solve(&problem, 1.0);
+        assert!(first.solve_time > 0.0);
+        let mut reused = memo.solve(&problem.clone(), 1.0);
+        assert_eq!((memo.hits, memo.entries.len()), (1, 1));
+        assert_eq!(reused.solve_time.to_bits(), 0.0_f64.to_bits());
+        assert!(same_raw_answer(&reused, &first));
+        // Rescaling and taking the copy, as a failed attempt does, leaves the retained answer raw.
+        for coordinate in &mut reused.x {
+            *coordinate *= 2.0;
+        }
+        mem::take(&mut reused.z);
+        assert!(same_raw_answer(&memo.solve(&problem, 1.0), &first));
+
+        // Every change of the literal data or the units is another problem. The memo keeps the
+        // first eight problems and solves later ones afresh without retaining them.
+        let changed = |change: fn(&mut ThresholdSocp)| {
+            let mut changed = problem.clone();
+            change(&mut changed);
+            changed
+        };
+        assert_eq!((problem.b[0].to_bits(), problem.a[0][1].to_bits()), (0, 0));
+        let variants = [
+            (changed(|problem| problem.b[0] = -0.0), 1.0),
+            (changed(|problem| problem.a[0][1] = -0.0), 1.0),
+            (
+                changed(|problem| problem.b[1] = f64::from_bits(problem.b[1].to_bits() + 1)),
+                1.0,
+            ),
+            (
+                changed(|problem| {
+                    problem.a.swap(1, 2);
+                    problem.b.swap(1, 2);
+                }),
+                1.0,
+            ),
+            (
+                changed(|problem| {
+                    problem.cones[0] = NonnegativeConeT(3);
+                    problem.cones.remove(1);
+                }),
+                1.0,
+            ),
+            (
+                changed(|problem| problem.cones[2] = NonnegativeConeT(5)),
+                1.0,
+            ),
+            (
+                changed(|problem| {
+                    problem.a.insert(0, problem.a[0].clone());
+                    problem.b.insert(0, problem.b[0]);
+                    problem.cones[0] = NonnegativeConeT(2);
+                }),
+                1.0,
+            ),
+            (problem.clone(), 2.0),
+        ];
+        for (index, (variant, scale)) in variants.iter().enumerate() {
+            let hits = memo.hits;
+            let answer = memo.solve(variant, *scale);
+            assert_eq!(memo.hits, hits, "variant {index} reused an answer");
+            assert!(answer.solve_time > 0.0);
+            assert!(same_raw_answer(&answer, &fresh(variant)));
+            assert_eq!(
+                memo.entries.len(),
+                (index + 2).min(ThresholdSocpMemo::CAPACITY)
+            );
+        }
+        let (unretained, scale) = &variants[7];
+        let hits = memo.hits;
+        assert!(memo.solve(unretained, *scale).solve_time > 0.0);
+        assert_eq!(memo.hits, hits);
+        assert!(same_raw_answer(
+            &memo.solve(&variants[0].0, 1.0),
+            &fresh(&variants[0].0)
+        ));
+        assert_eq!(memo.hits, hits + 1);
+        // Equal entries in another matrix shape are different data.
+        let reshaped = changed(|problem| {
+            problem.a = problem.a.concat().chunks(4).map(<[f64]>::to_vec).collect();
+        });
+        assert!(problem.has_identical_data(&problem.clone()));
+        assert!(!problem.has_identical_data(&reshaped));
+        let changed_objective = changed(|problem| problem.q[1] = -0.0);
+        let reordered_cones = changed(|problem| problem.cones.swap(2, 3));
+        assert!(!problem.has_identical_data(&changed_objective));
+        assert!(!problem.has_identical_data(&reordered_cones));
+
+        // Verbose solves, nonfinite data, other cones, inconsistent or oversized layouts and a
+        // disabled memo are never looked up or retained.
+        let dense = |rows: usize, columns: usize| ThresholdSocp {
+            a: vec![vec![0.0; columns]; rows],
+            b: vec![0.0; rows],
+            q: vec![0.0; columns],
+            cones: vec![NonnegativeConeT(rows)],
+            verbose: false,
+        };
+        for (largest, oversized) in [
+            (dense(512, 1), dense(513, 1)),
+            (dense(90, 89), dense(90, 90)),
+        ] {
+            assert!(memo.admits(&largest, 1.0));
+            assert!(!memo.admits(&oversized, 1.0));
+        }
+        let largest_recorded = fixtures
+            .iter()
+            .find(|fixture| fixture["strategy"] == "advanced")
+            .unwrap();
+        assert!(memo.admits(&ThresholdSocp::recorded(largest_recorded), 1.0));
+        assert!(memo.admits(&problem, 2.0));
+        for scale in [f64::NAN, f64::INFINITY] {
+            assert!(!memo.admits(&problem, scale));
+        }
+        let refused: [fn(&mut ThresholdSocp); 10] = [
+            |problem| problem.verbose = true,
+            |problem| problem.b[1] = f64::NAN,
+            |problem| problem.a[1][0] = f64::NEG_INFINITY,
+            |problem| problem.q[0] = f64::INFINITY,
+            |problem| problem.cones[0] = ZeroConeT(1),
+            |problem| problem.cones.insert(1, NonnegativeConeT(0)),
+            |problem| problem.cones[2] = ExponentialConeT(),
+            |problem| {
+                problem.a[3].pop();
+            },
+            |problem| problem.b.push(0.0),
+            |problem| {
+                problem.cones.pop();
+            },
+        ];
+        for (index, change) in refused.into_iter().enumerate() {
+            assert!(!memo.admits(&changed(change), 1.0), "change {index}");
+        }
+        assert!(!ThresholdSocpMemo::disabled().admits(&problem, 1.0));
+        let mut disabled = ThresholdSocpMemo::disabled();
+        for _ in 0..2 {
+            assert!(same_raw_answer(&disabled.solve(&problem, 1.0), &first));
+        }
+        assert_eq!((disabled.hits, disabled.entries.len()), (0, 0));
+        // Nextest isolates this process-wide change from other tests. Restore the bound
+        // even if the solver panics while bypassing a retained problem.
+        let hits = memo.hits;
+        let bypassed = {
+            struct RestoreInfinity(f64);
+            impl Drop for RestoreInfinity {
+                fn drop(&mut self) {
+                    clarabel::set_infinity(self.0);
+                }
+            }
+            let _restore = RestoreInfinity(clarabel::get_infinity());
+            clarabel::set_infinity(1e30);
+            assert!(!memo.admits(&problem, 1.0));
+            memo.solve(&problem, 1.0)
+        };
+        assert_eq!(memo.hits, hits);
+        assert!(bypassed.solve_time > 0.0);
+        assert_eq!(memo.solve(&problem, 1.0).solve_time.to_bits(), 0);
+    }
+
+    /// Reused answers to the recorded problems agree with fresh solves on another thread in every
+    /// field but the elapsed time, including the recorded statuses and the separations proposed
+    /// from their iterates, while two memos interleave.
+    #[test]
+    fn reused_answers_to_recorded_problems_match_fresh_solves() {
+        for fixture in recorded_socp_fixtures() {
+            let recorded = ThresholdSocp::recorded(&fixture);
+            let scales = [1.0, 2.0];
+            let problems = scales.map(|scale| recorded.rescaled(scale));
+            let fresh = thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        problems.each_ref().map(|problem| {
+                            let mut solver = problem.solver();
+                            solver.solve();
+                            solver.solution
+                        })
+                    })
+                    .join()
+                    .unwrap()
+            });
+            for solve in fixture["rays"].as_array().into_iter().flatten() {
+                let scale = solve["variable_scale"].as_f64().unwrap();
+                let index = scales.iter().position(|&known| known == scale).unwrap();
+                assert_eq!(format!("{:?}", fresh[index].status), solve["status"]);
+            }
+            let proposal = |solution: &DefaultSolution<f64>, scale: f64| {
+                let coordinates = solution.x.iter().map(|value| value * scale).collect_vec();
+                recorded
+                    .proposed_pair_separation(&coordinates, &solution.z)
+                    .map(|ray| ray.iter().map(|value| value.to_bits()).collect_vec())
+            };
+            let mut memos = [ThresholdSocpMemo::new(), ThresholdSocpMemo::new()];
+            let order = [(0, 0), (1, 1), (0, 1), (1, 0)];
+            for (step, (memo, index)) in order.into_iter().cycle().take(8).enumerate() {
+                let answer = memos[memo].solve(&problems[index], scales[index]);
+                assert!(same_raw_answer(&answer, &fresh[index]));
+                assert_eq!(answer.solve_time.to_bits() == 0, step >= order.len());
+                assert_eq!(
+                    proposal(&answer, scales[index]),
+                    proposal(&fresh[index], scales[index])
+                );
+            }
+            assert_eq!(memos.map(|memo| memo.hits), [2, 2]);
+        }
+    }
+
+    /// A reused answer re-enters every caller's own processing. Each call runs its own center test
+    /// on every scale and proposed center, its retry, certificates, proposals and error, whatever an earlier call with
+    /// the same data decided, and returns what the same call solving afresh returns.
+    #[test]
+    fn reused_answers_rerun_each_callers_decisions_retries_and_errors() {
+        // A center test given the problem, the collision energy, the check number and coordinates.
+        type Acceptance = fn(&ThresholdSocp, f64, usize, &[f64]) -> bool;
+        let call = |memo: &mut ThresholdSocpMemo, fixture: &Value, accept: Acceptance| {
+            let recorded = ThresholdSocp::recorded(fixture);
+            let e_cm = fixture["e_cm"].as_f64().unwrap_or(0.0);
+            let (mut scales, mut checks) = (Vec::new(), 0);
+            let result = OverlapInput::solve_with_rescaling(
+                memo,
+                "recorded",
+                &recorded.surfaces(),
+                e_cm,
+                |scale| {
+                    scales.push(scale);
+                    Some(recorded.rescaled(scale))
+                },
+                |coordinates| {
+                    checks += 1;
+                    accept(&recorded, e_cm, checks, coordinates)
+                },
+            )
+            .map(|center| {
+                center.map(|center| center.iter().map(|value| value.to_bits()).collect_vec())
+            })
+            .map_err(|error| error.to_string());
+            (result, scales, checks)
+        };
+        let geometric: Acceptance =
+            |problem, e_cm, _, coordinates| problem.center_is_interior(coordinates, e_cm);
+        let refuse: Acceptance = |_, _, _, _| false;
+        let second: Acceptance = |_, _, check, _| check == 2;
+        // Every recorded decision, including refined separations, survives reused answers.
+        for fixture in recorded_socp_fixtures() {
+            let fresh = call(&mut ThresholdSocpMemo::disabled(), &fixture, geometric);
+            let mut memo = ThresholdSocpMemo::new();
+            assert_eq!(call(&mut memo, &fixture, geometric), fresh);
+            assert_eq!(memo.hits, 0);
+            assert_eq!(call(&mut memo, &fixture, geometric), fresh);
+            assert_eq!(memo.hits, fresh.1.len());
+        }
+        // The same matrices with different decisions: the overlapping X1 control.
+        let control = recorded_socp_fixtures()
+            .into_iter()
+            .find(|fixture| fixture["previous"] == "center")
+            .unwrap();
+        let mut memo = ThresholdSocpMemo::new();
+        let mut outcomes = Vec::new();
+        for (accept, scales, hits) in [
+            (geometric, &[1.0][..], 0),
+            (refuse, &[1.0, 2.0][..], 1),
+            (second, &[1.0, 2.0][..], 3),
+            (geometric, &[1.0][..], 4),
+            (refuse, &[1.0, 2.0][..], 6),
+        ] {
+            let outcome = call(&mut memo, &control, accept);
+            assert_eq!(
+                outcome,
+                call(&mut ThresholdSocpMemo::disabled(), &control, accept)
+            );
+            // A refused center leads on to the proposed centers, each with its own check.
+            assert_eq!((outcome.1.as_slice(), memo.hits), (scales, hits));
+            assert!(outcome.2 >= scales.len());
+            outcomes.push(outcome.0);
+        }
+        assert!(matches!(&outcomes[0], Ok(Some(_))));
+        assert!(matches!(&outcomes[1], Err(detail) if detail.contains("; retry scale=2: ")));
+        assert_eq!(outcomes[3], outcomes[0]);
+        assert_eq!(outcomes[4], outcomes[1]);
+        // The accepted retry's center is its own raw answer restored to physical units.
+        let mut solver = ThresholdSocp::recorded(&control).rescaled(2.0).solver();
+        solver.solve();
+        let restored = solver
+            .solution
+            .x
+            .iter()
+            .map(|value| (value * 2.0).to_bits());
+        assert_eq!(outcomes[2], Ok(Some(restored.collect_vec())));
+        assert_ne!(outcomes[2], outcomes[0]);
     }
 
     #[test]
@@ -1365,7 +2443,7 @@ mod tests {
                 .tuple_combinations()
             {
                 if !pairs.pair_exists((left, right)) {
-                    pairs.insert((left, right), center.clone());
+                    pairs.insert((left, right));
                     pairs.has_pair_with[usize::from(left)].push(right);
                     pairs.has_pair_with[usize::from(right)].push(left);
                 }
@@ -1380,14 +2458,706 @@ mod tests {
         );
         assert_eq!(
             pairs.construct_possible_subsets_of_len(&existing, 3, &result),
-            HashSet::from_iter([central]),
+            BTreeSet::from([central]),
         );
     }
 
     #[test]
-    fn overlap_partitions_remap_complements_and_keep_instance_kinematics() {
-        test_initialise().unwrap();
-        let graph: Graph = dot!(digraph partitioned_centers {
+    fn same_size_overlap_candidates_are_listed_in_lexicographic_order() {
+        let existing: ExistingThresholds = (0..8).map(EsurfaceID::from).collect();
+        let center = LoopMomenta::from_iter([ThreeMomentum::new(F(0.0), F(0.0), F(0.0))]);
+        let mut pairs = EsurfacePairs::new_empty(existing.len());
+        // Triangles {0,4,6}, {1,3,5} and {3,5,6}, and the pairs {0,2}, {2,7} and {4,7}, in an
+        // unsorted order with repeated pairs: both orders of {3,5} and the pair {4,6} twice.
+        for (left, right) in [
+            (6, 5),
+            (4, 7),
+            (5, 1),
+            (3, 6),
+            (6, 4),
+            (2, 7),
+            (5, 3),
+            (0, 6),
+            (3, 1),
+            (4, 0),
+            (2, 0),
+            (3, 5),
+            (4, 6),
+        ] {
+            let (left, right) = (
+                ExistingEsurfaceId::from(left),
+                ExistingEsurfaceId::from(right),
+            );
+            pairs.insert((left, right));
+            pairs.has_pair_with[usize::from(left)].push(right);
+            pairs.has_pair_with[usize::from(right)].push(left);
+        }
+        let candidates = |size, groups: &[&[usize]]| {
+            let result = OverlapStructure {
+                existing_esurfaces: existing.clone(),
+                overlap_groups: groups
+                    .iter()
+                    .map(|members| OverlapGroup {
+                        existing_esurfaces: members
+                            .iter()
+                            .copied()
+                            .map(ExistingEsurfaceId::from)
+                            .collect(),
+                        complement: vec![],
+                        center: center.clone(),
+                    })
+                    .collect(),
+            };
+            pairs
+                .construct_possible_subsets_of_len(&existing, size, &result)
+                .into_iter()
+                .map(|candidate| candidate.into_iter().map(usize::from).collect_vec())
+                .collect_vec()
+        };
+        let triangles: [&[usize]; 3] = [&[0, 4, 6], &[1, 3, 5], &[3, 5, 6]];
+        assert_eq!(candidates(3, &[]), triangles);
+        // Pairs inside an accepted group are not candidates; the others keep their order.
+        assert_eq!(candidates(2, &triangles), [[0, 2], [2, 7], [4, 7]]);
+        assert_eq!(
+            candidates(2, &triangles[..1]),
+            [
+                [0, 2],
+                [1, 3],
+                [1, 5],
+                [2, 7],
+                [3, 5],
+                [3, 6],
+                [4, 7],
+                [5, 6]
+            ]
+        );
+    }
+
+    /// One-loop triangle `a -> b -> c -> a` with an external leg at each vertex. Cutting the
+    /// edges at `c` gives the two-energy threshold `|k + p_b| + |k - p_a| < p_c^0`, a spheroid
+    /// with foci `-p_b` and `p_a` in the loop momentum `k` of `a -> b`.
+    fn triangle_graph() -> Graph {
+        dot!(digraph spheroid_triangle {
+            graph [projector=1]
+            ext [style=invis]
+            edge [num=1 mass=0]
+            node [num=1]
+            ext->a:0 [particle=H id=0]
+            ext->b:1 [particle=H id=1]
+            ext->c:2 [particle=H id=2]
+            a->b [particle=H id=3 lmb_id=0]
+            b->c [particle=H id=4]
+            c->a [particle=H id=5]
+        })
+        .unwrap()
+    }
+
+    /// Nearly spherical threshold instances of [`triangle_graph`], one per center, each placed by
+    /// its own external momenta: foci `center ∓ (FOCAL_HALF_DISTANCE, 0, 0)` and bound `2`.
+    struct SpheroidThresholds {
+        graph: Graph,
+        lmbs: TiVec<LmbIndex, LoopMomentumBasis>,
+        subspace: SubspaceData,
+        thresholds: EsurfaceCollection,
+        kinematics: Vec<OverlapKinematics>,
+        settings: RuntimeSettings,
+    }
+
+    impl SpheroidThresholds {
+        const FOCAL_HALF_DISTANCE: f64 = 0.05;
+
+        fn new(centers: &[[f64; 3]]) -> Self {
+            test_initialise().unwrap();
+            let graph = triangle_graph();
+            let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+            let subspace = SubspaceData::new_from_parent_basis_edges(
+                &[graph.loop_momentum_basis.loop_edges[LoopIndex(0)]],
+                &graph.full_filter(),
+                LmbIndex::from(0),
+                &graph,
+                &lmbs,
+            )
+            .unwrap();
+            let kinematics = centers
+                .iter()
+                .map(|&[x, y, z]| {
+                    let (half, bound) = (Self::FOCAL_HALF_DISTANCE, 2.0);
+                    // p_a and -p_b are the foci; p_c balances them.
+                    let p_a = [x + half, y, z];
+                    let p_b = [half - x, -y, -z];
+                    let external_momenta = graph
+                        .loop_momentum_basis
+                        .ext_edges
+                        .iter()
+                        .map(|edge| {
+                            let (energy, [px, py, pz]) = match edge.0 {
+                                0 => (-bound, p_a),
+                                1 => (0.0, p_b),
+                                2 => (bound, [0, 1, 2].map(|axis| -p_a[axis] - p_b[axis])),
+                                _ => unreachable!("the triangle has three external legs"),
+                            };
+                            FourMomentum::from_args(F(energy), F(px), F(py), F(pz))
+                        })
+                        .collect();
+                    OverlapKinematics {
+                        loop_moms: LoopMomenta::from_iter([ThreeMomentum::new(
+                            F(0.0),
+                            F(0.0),
+                            F(0.0),
+                        )]),
+                        external_momenta,
+                        edge_masses: None,
+                    }
+                })
+                .collect_vec();
+            let thresholds: EsurfaceCollection = centers
+                .iter()
+                .map(|_| Esurface {
+                    energies: vec![EdgeIndex::from(4), EdgeIndex::from(5)],
+                    external_shift: vec![(EdgeIndex::from(2), -1)],
+                    vertex_set: VertexSet::dummy(),
+                })
+                .collect::<Vec<_>>()
+                .into();
+            Self {
+                graph,
+                lmbs,
+                subspace,
+                thresholds,
+                kinematics,
+                settings: RuntimeSettings::default(),
+            }
+        }
+
+        fn input(&self) -> OverlapInput<'_> {
+            OverlapInput {
+                graph: &self.graph,
+                settings: &self.settings,
+                subspace: &self.subspace,
+                threshold_subspaces: None,
+                lmbs: &self.lmbs,
+                thresholds: &self.thresholds,
+                edge_masses: self.graph.underlying.new_edgevec(|_, _, _| F(0.0)),
+                surface_kinematics: Some(&self.kinematics),
+            }
+        }
+
+        fn existing(&self) -> ExistingThresholds {
+            self.thresholds.keys().collect()
+        }
+    }
+
+    fn threshold_data<'a>(
+        input: &'a OverlapInput<'a>,
+        existing: &'a ExistingThresholds,
+        kinematics: &'a OverlapKinematics,
+    ) -> ThresholdData<'a> {
+        ThresholdData {
+            overlap_input: input,
+            existing_esurfaces: existing,
+            loop_moms: &kinematics.loop_moms,
+            external_momenta: &kinematics.external_momenta,
+        }
+    }
+
+    /// The general search as it stood before decisions were shared, certified or skipped: after
+    /// the global checks, `center` answers every request afresh, in the same deterministic order.
+    fn reference_overlap(
+        existing: &ExistingThresholds,
+        mut center: impl FnMut(&[ExistingEsurfaceId]) -> Result<Option<LoopMomenta<F<f64>>>>,
+    ) -> Result<OverlapStructure> {
+        let mut res = OverlapStructure {
+            overlap_groups: vec![],
+            existing_esurfaces: existing.clone(),
+        };
+        let all = existing.iter_enumerated().map(|(id, _)| id).collect_vec();
+        let group = |members: Vec<ExistingEsurfaceId>, center| OverlapGroup {
+            existing_esurfaces: members,
+            center,
+            complement: vec![],
+        };
+        if let Some(found) = center(&all)? {
+            res.overlap_groups.push(group(all, found));
+            res.fill_in_complements();
+            return Ok(res);
+        }
+        let mut pairs = EsurfacePairs::new_empty(existing.len());
+        for (left, right) in all.iter().copied().tuple_combinations() {
+            if center(&[left, right])?.is_some() {
+                pairs.insert((left, right));
+                pairs.has_pair_with[usize::from(left)].push(right);
+                pairs.has_pair_with[usize::from(right)].push(left);
+            }
+        }
+        for &member in &all {
+            if pairs.has_no_overlap(member) {
+                let found = center(&[member])?.ok_or_else(|| eyre!("no center of {member:?}"))?;
+                res.overlap_groups.push(group(vec![member], found));
+            }
+        }
+        let largest = pairs.has_pair_with.iter().map(Vec::len).max().unwrap_or(0);
+        for size in (2..=largest + 1).rev() {
+            for subset in pairs.construct_possible_subsets_of_len(existing, size, &res) {
+                if let Some(found) = center(&subset)? {
+                    res.overlap_groups.push(group(subset, found));
+                }
+            }
+        }
+        res.fill_in_complements();
+        Ok(res)
+    }
+
+    /// Members, complements and center bits of every group, in order.
+    type GroupBits = Vec<(Vec<usize>, Vec<usize>, Vec<u64>)>;
+
+    fn group_bits(structure: &OverlapStructure) -> GroupBits {
+        let members = |ids: &[ExistingEsurfaceId]| ids.iter().copied().map(usize::from).collect();
+        structure
+            .overlap_groups
+            .iter()
+            .map(|group| {
+                let center = group.center.iter().flat_map(|momentum| {
+                    [momentum.px.0, momentum.py.0, momentum.pz.0].map(f64::to_bits)
+                });
+                (
+                    members(&group.existing_esurfaces),
+                    members(&group.complement),
+                    center.collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// A search and the reference on the same data: their groups and the Clarabel solves each ran.
+    struct ShadowComparison {
+        reference: GroupBits,
+        reference_solves: usize,
+        search: GroupBits,
+        search_solves: usize,
+        certified_pairs: usize,
+        reused_centers: usize,
+    }
+
+    /// Runs the reference and the search after the global checks, with an optional subset whose
+    /// decision both are told is absent, as a numerically inconsistent oracle would.
+    fn shadow_compare(
+        thresholds: &SpheroidThresholds,
+        false_negative: Option<&[usize]>,
+    ) -> ShadowComparison {
+        let input = thresholds.input();
+        let existing = thresholds.existing();
+        let data = threshold_data(&input, &existing, &thresholds.kinematics[0]);
+        let false_negative = false_negative.map(|members| {
+            members
+                .iter()
+                .copied()
+                .map(ExistingEsurfaceId::from)
+                .collect_vec()
+        });
+        let mut fresh = ThresholdSocpMemo::disabled();
+        let reference = reference_overlap(&existing, |members| {
+            if false_negative.as_deref() == Some(members) {
+                return Ok(None);
+            }
+            fresh.find_center(&data, members, false, None)
+        })
+        .unwrap();
+        let mut search = OverlapSearch::new(data);
+        if let Some(members) = false_negative {
+            search.centers.insert(members, None);
+        }
+        let result = search.maximal_overlap().unwrap();
+        ShadowComparison {
+            reference: group_bits(&reference),
+            reference_solves: fresh.fresh_solves,
+            search: group_bits(&result),
+            search_solves: search.memo.fresh_solves,
+            certified_pairs: search.certified_pairs,
+            reused_centers: search.reused_centers,
+        }
+    }
+
+    /// The members of each group.
+    fn members_of(groups: &GroupBits) -> Vec<Vec<usize>> {
+        groups
+            .iter()
+            .map(|(members, _, _)| members.clone())
+            .collect()
+    }
+
+    /// Ball-like spheroids: triples {1,3,5} and {0,8,11} with common interiors, overlapping pairs
+    /// {2,4} and {6,10}, and isolated 7 and 9, all other pairs far apart.
+    const INTERLEAVED_CLUSTERS: [[f64; 3]; 12] = [
+        [10.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [20.0, 0.0, 0.0],
+        [0.6, 0.0, 0.0],
+        [21.5, 0.0, 0.0],
+        [0.3, 0.5, 0.0],
+        [30.0, 0.0, 0.0],
+        [40.0, 0.0, 0.0],
+        [10.6, 0.0, 0.0],
+        [50.0, 0.0, 0.0],
+        [31.5, 0.0, 0.0],
+        [10.3, 0.5, 0.0],
+    ];
+
+    #[test]
+    fn spheroid_fixture_places_each_threshold_at_its_center() {
+        let thresholds = SpheroidThresholds::new(&INTERLEAVED_CLUSTERS);
+        let input = thresholds.input();
+        for (index, center) in INTERLEAVED_CLUSTERS.iter().enumerate() {
+            let surface = ti_vec![EsurfaceID(index)];
+            let point = |offset: f64| {
+                LoopMomenta::from_iter([ThreeMomentum::new(
+                    F(center[0] + offset),
+                    F(center[1]),
+                    F(center[2]),
+                )])
+            };
+            let kinematics = &thresholds.kinematics[index];
+            let inside = |offset| {
+                check_global_center(
+                    &input,
+                    &surface,
+                    &point(offset),
+                    &kinematics.loop_moms,
+                    &kinematics.external_momenta,
+                )
+            };
+            assert!(
+                inside(0.0) && inside(0.9) && inside(-0.9),
+                "instance {index}"
+            );
+            assert!(!inside(1.1) && !inside(-1.1), "instance {index}");
+        }
+    }
+
+    /// `ThresholdSocp::constraint_matrix` assembles the same CSC arrays as Clarabel's dense
+    /// conversion, bit for bit, including dropped signed zeros and repeated values.
+    #[test]
+    fn constraint_matrix_matches_the_dense_conversion_bitwise() {
+        let thresholds = SpheroidThresholds::new(&INTERLEAVED_CLUSTERS);
+        let input = thresholds.input();
+        let existing = thresholds.existing();
+        let data = threshold_data(&input, &existing, &thresholds.kinematics[0]);
+        let mut problems = recorded_socp_fixtures()
+            .iter()
+            .map(ThresholdSocp::recorded)
+            .collect_vec();
+        let all = existing.iter_enumerated().map(|(id, _)| id).collect_vec();
+        for members in [&all[..], &all[..2], &all[3..4]] {
+            for scale in [1.0, 2.0] {
+                problems.push(data.problem(members, false, scale).unwrap());
+            }
+        }
+        let mut signed = problems[0].clone();
+        signed.a[1][0] = -0.0;
+        signed.a[2][1] = f64::MIN_POSITIVE;
+        problems.push(signed);
+        for problem in &problems {
+            let direct = problem.constraint_matrix();
+            let dense = CscMatrix::from(&problem.a);
+            assert_eq!((direct.m, direct.n), (dense.m, dense.n));
+            assert_eq!(direct.colptr, dense.colptr);
+            assert_eq!(direct.rowval, dense.rowval);
+            assert_eq!(
+                direct
+                    .nzval
+                    .iter()
+                    .map(|value| value.to_bits())
+                    .collect_vec(),
+                dense
+                    .nzval
+                    .iter()
+                    .map(|value| value.to_bits())
+                    .collect_vec()
+            );
+        }
+    }
+
+    /// Shadow comparison of the certificate asked before a pair's solve with the complete
+    /// solve: across separations from overlapping through tangency to far apart, in several
+    /// directions, no certified pair has a center or an error in the complete solve.
+    #[test]
+    fn certified_pairs_have_no_center_in_the_complete_solve() {
+        let distances = [
+            0.0, 1.0, 1.9, 1.99, 1.999, 2.0, 2.001, 2.01, 2.1, 2.5, 3.0, 5.0, 20.0,
+        ];
+        let directions = [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.6, 0.0, 0.8],
+            [-0.48, 0.6, 0.64],
+        ];
+        let (mut certified, mut discrepancies, mut pairs) = (0, 0, 0);
+        for direction in directions {
+            let centers = iter::once([3.0, -2.0, 1.0])
+                .chain(
+                    distances
+                        .iter()
+                        .map(|distance| direction.map(|component| component * distance))
+                        .map(|offset| [3.0 + offset[0], -2.0 + offset[1], 1.0 + offset[2]]),
+                )
+                .collect_vec();
+            let thresholds = SpheroidThresholds::new(&centers);
+            let input = thresholds.input();
+            let existing = thresholds.existing();
+            let data = threshold_data(&input, &existing, &thresholds.kinematics[0]);
+            let e_cm = thresholds.settings.kinematics.e_cm;
+            for other in 1..centers.len() {
+                let pair = [ExistingEsurfaceId::from(0), ExistingEsurfaceId::from(other)];
+                pairs += 1;
+                let complete = find_center(
+                    &input,
+                    &pair,
+                    &existing,
+                    data.loop_moms,
+                    data.external_momenta,
+                    false,
+                );
+                let problem = data.problem(&pair, false, 1.0).unwrap();
+                if problem.supporting_plane_separated_pair(e_cm).is_some() {
+                    certified += 1;
+                    if !matches!(complete, Ok(None)) {
+                        discrepancies += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(discrepancies, 0);
+        // Every pair at least `2.1` apart is certified.
+        assert!(
+            certified >= 5 * directions.len(),
+            "{certified} of {pairs} pairs certified"
+        );
+    }
+
+    /// The component order and the refusals of `clique.json`: disjoint cliques in the general
+    /// search's order, and `None` once a component contains a separated pair.
+    #[test]
+    fn separated_components_order_cliques_and_refuse_separated_members() {
+        let pairs = |pairs: &[(usize, usize)]| {
+            pairs
+                .iter()
+                .map(|&(left, right)| {
+                    (
+                        ExistingEsurfaceId::from(left),
+                        ExistingEsurfaceId::from(right),
+                    )
+                })
+                .collect::<BTreeSet<_>>()
+        };
+        let components = |count, separated: &[(usize, usize)]| {
+            separated_components(count, &pairs(separated)).map(|components| {
+                components
+                    .into_iter()
+                    .map(|members| members.into_iter().map(usize::from).collect_vec())
+                    .collect_vec()
+            })
+        };
+        let tie_order = [
+            (0, 1),
+            (0, 2),
+            (0, 3),
+            (0, 4),
+            (0, 5),
+            (1, 4),
+            (1, 5),
+            (2, 4),
+            (2, 5),
+            (3, 4),
+            (3, 5),
+        ];
+        assert_eq!(
+            components(6, &tie_order),
+            Some(vec![vec![0], vec![1, 2, 3], vec![4, 5]])
+        );
+        assert_eq!(components(3, &[(0, 2)]), None);
+        assert_eq!(
+            components(4, &[(0, 3), (1, 3), (2, 3)]),
+            Some(vec![vec![3], vec![0, 1, 2]])
+        );
+        assert_eq!(components(2, &[]), Some(vec![vec![0, 1]]));
+        assert_eq!(
+            components(
+                5,
+                &[
+                    (0, 1),
+                    (0, 2),
+                    (0, 3),
+                    (0, 4),
+                    (1, 2),
+                    (1, 3),
+                    (1, 4),
+                    (2, 3),
+                    (2, 4),
+                    (3, 4)
+                ]
+            ),
+            Some((0..5).map(|member| vec![member]).collect())
+        );
+    }
+
+    /// Certified separations split the interleaved clusters into their components, whose centers
+    /// are the reference's own, in its order, with a fraction of its Clarabel solves. Prints the
+    /// solve counts and the wall time of both.
+    #[test]
+    fn separated_components_match_the_reference_with_fewer_solves() {
+        let thresholds = SpheroidThresholds::new(&INTERLEAVED_CLUSTERS);
+        let comparison = shadow_compare(&thresholds, None);
+        assert_eq!(comparison.search, comparison.reference);
+        assert_eq!(
+            members_of(&comparison.search),
+            [
+                vec![7],
+                vec![9],
+                vec![0, 8, 11],
+                vec![1, 3, 5],
+                vec![2, 4],
+                vec![6, 10]
+            ]
+        );
+        // The eight pairs within the clusters overlap; the other 58 are certified disjoint.
+        assert_eq!(comparison.certified_pairs, 58);
+        // The reference solves the failed all-member problem, the 66 pairs, the two isolated
+        // surfaces, both triples and again the two kept pairs. The search solves the all-member
+        // problem and the six components.
+        assert_eq!(comparison.search_solves, 7);
+        assert!(
+            comparison.reference_solves >= 73,
+            "{} reference solves",
+            comparison.reference_solves
+        );
+
+        let input = thresholds.input();
+        let existing = thresholds.existing();
+        let data = threshold_data(&input, &existing, &thresholds.kinematics[0]);
+        let repeats = 20;
+        let start = Instant::now();
+        for _ in 0..repeats {
+            let mut fresh = ThresholdSocpMemo::disabled();
+            reference_overlap(&existing, |members| {
+                fresh.find_center(&data, members, false, None)
+            })
+            .unwrap();
+        }
+        let reference_time = start.elapsed() / repeats;
+        let start = Instant::now();
+        for _ in 0..repeats {
+            OverlapSearch::new(data).maximal_overlap().unwrap();
+        }
+        let search_time = start.elapsed() / repeats;
+        println!(
+            "interleaved clusters: reference {} Clarabel solves in {reference_time:?}, search {} solves in {search_time:?} per search",
+            comparison.reference_solves, comparison.search_solves
+        );
+        // The cost of one pair decision either way: the certificate asked before any solve,
+        // and the complete solve.
+        let e_cm = thresholds.settings.kinematics.e_cm;
+        let pairs = existing
+            .iter_enumerated()
+            .map(|(id, _)| id)
+            .tuple_combinations()
+            .map(|(left, right)| [left, right])
+            .collect_vec();
+        let start = Instant::now();
+        for pair in &pairs {
+            let problem = data.problem(pair, false, 1.0).unwrap();
+            problem.supporting_plane_separated_pair(e_cm);
+        }
+        let certificate_time = start.elapsed() / pairs.len() as u32;
+        let start = Instant::now();
+        for pair in &pairs {
+            ThresholdSocpMemo::disabled()
+                .find_center(&data, pair, false, None)
+                .unwrap();
+        }
+        let solve_time = start.elapsed() / pairs.len() as u32;
+        println!(
+            "interleaved clusters: {certificate_time:?} per pair certificate, {solve_time:?} per pair solve"
+        );
+    }
+
+    /// Pairwise overlapping spheroids without a common point, and a far one. The component of
+    /// the three has no center, so the general search decides, reusing every decision it repeats.
+    #[test]
+    fn components_without_a_center_fall_back_to_the_general_search() {
+        let side = 1.9;
+        let thresholds = SpheroidThresholds::new(&[
+            [0.0, 0.0, 0.0],
+            [side, 0.0, 0.0],
+            [side / 2.0, side * 3.0_f64.sqrt() / 2.0, 0.0],
+            [30.0, 0.0, 0.0],
+        ]);
+        let comparison = shadow_compare(&thresholds, None);
+        assert_eq!(comparison.search, comparison.reference);
+        assert_eq!(
+            members_of(&comparison.search),
+            [vec![3], vec![0, 1], vec![0, 2], vec![1, 2]]
+        );
+        assert_eq!(comparison.certified_pairs, 3);
+        // All-member, the far surface, the failed triple and its three pairs, each once.
+        assert_eq!(comparison.search_solves, 6);
+        // The reference repeats the triple's pairs and adds the three certified ones.
+        assert!(comparison.reference_solves >= 12);
+        // The isolated surface, the triple and the size-two round reuse earlier decisions.
+        assert_eq!(comparison.reused_centers, 5);
+    }
+
+    /// A chain whose ends are certified disjoint is not a union of cliques: the general search
+    /// decides it alone.
+    #[test]
+    fn components_with_separated_members_fall_back_to_the_general_search() {
+        let thresholds =
+            SpheroidThresholds::new(&[[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [3.0, 0.0, 0.0]]);
+        let comparison = shadow_compare(&thresholds, None);
+        assert_eq!(comparison.search, comparison.reference);
+        assert_eq!(members_of(&comparison.search), [vec![0, 1], vec![1, 2]]);
+        assert_eq!(comparison.certified_pairs, 1);
+        assert_eq!(comparison.search_solves, 3);
+    }
+
+    /// Two disjoint surfaces: the failed all-member problem is the only pair problem, so the pair
+    /// table reuses its decision.
+    #[test]
+    fn a_failed_all_member_pair_answers_the_pair_table() {
+        let thresholds = SpheroidThresholds::new(&[[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]]);
+        let comparison = shadow_compare(&thresholds, None);
+        assert_eq!(comparison.search, comparison.reference);
+        assert_eq!(members_of(&comparison.search), [vec![0], vec![1]]);
+        assert_eq!(comparison.certified_pairs, 0);
+        assert_eq!(comparison.search_solves + 1, comparison.reference_solves);
+        assert_eq!(comparison.reused_centers, 1);
+    }
+
+    /// A numerically inconsistent oracle that misses the overlap of a pair inside a component
+    /// changes the answer of the component search, which never asks for that pair, and only then;
+    /// the reference keeps its smaller groups.
+    #[test]
+    fn only_an_inconsistent_pair_decision_separates_components_from_the_reference() {
+        let thresholds = SpheroidThresholds::new(&[
+            [0.0, 0.0, 0.0],
+            [0.6, 0.0, 0.0],
+            [0.3, 0.5, 0.0],
+            [30.0, 0.0, 0.0],
+        ]);
+        let consistent = shadow_compare(&thresholds, None);
+        assert_eq!(consistent.search, consistent.reference);
+        assert_eq!(members_of(&consistent.search), [vec![3], vec![0, 1, 2]]);
+        let inconsistent = shadow_compare(&thresholds, Some(&[0, 1]));
+        assert_eq!(inconsistent.search, consistent.search);
+        assert_eq!(
+            members_of(&inconsistent.reference),
+            [vec![3], vec![0, 2], vec![1, 2]]
+        );
+    }
+
+    /// Four massless propagators between two vertices. Every loop momentum flows through the
+    /// non-basis edge 4, so a threshold on it alone is a ball in one active loop momentum,
+    /// placed by the fixed inactive ones.
+    fn parallel_propagators_graph() -> Graph {
+        dot!(digraph partitioned_centers {
             graph [projector=1]
             ext [style=invis]
             edge [num=1 mass=0]
@@ -1399,7 +3169,13 @@ mod tests {
             b->a [particle=H id=4]
             ext->b:1 [particle=H id=5]
         })
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn overlap_partitions_remap_complements_and_keep_instance_kinematics() {
+        test_initialise().unwrap();
+        let graph = parallel_propagators_graph();
         let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
         let subspaces = [LoopIndex(0), LoopIndex(1)].map(|index| {
             SubspaceData::new_from_parent_basis_edges(
@@ -1417,8 +3193,7 @@ mod tests {
             .map(|(_, edge, _)| edge)
             .find(|edge| !graph.loop_momentum_basis.loop_edges.contains(edge))
             .unwrap();
-        let external =
-            graph.loop_momentum_basis.ext_edges[crate::momentum::sample::ExternalIndex(0)];
+        let external = graph.loop_momentum_basis.ext_edges[ExternalIndex(0)];
         let thresholds: EsurfaceCollection = (0..4)
             .map(|_| Esurface {
                 energies: vec![support],
@@ -1497,6 +3272,16 @@ mod tests {
         }
         for overlap in [&automatic, &labelled] {
             assert_eq!(overlap.overlap_groups.len(), 4);
+            // Partitions keep the order of their first surfaces, and each lists its isolated
+            // surfaces in ascending order.
+            assert_eq!(
+                overlap
+                    .overlap_groups
+                    .iter()
+                    .map(|group| usize::from(group.existing_esurfaces[0]))
+                    .collect_vec(),
+                [0, 2, 1, 3]
+            );
             for group in &overlap.overlap_groups {
                 assert_eq!(group.existing_esurfaces.len(), 1);
                 let member = usize::from(group.existing_esurfaces[0]);
@@ -1542,7 +3327,7 @@ mod tests {
         );
         // Other independent groups may have different external data; they must not participate
         // in validating this group's configured center.
-        kinematics[1].external_momenta[crate::momentum::sample::ExternalIndex(0)]
+        kinematics[1].external_momenta[ExternalIndex(0)]
             .temporal
             .value = F(2.0);
         let forced_input = OverlapInput {
@@ -1565,6 +3350,204 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    /// Single-energy balls `|q_4| < 1` of [`parallel_propagators_graph`] in its first loop
+    /// momentum, each placed in the `k_0` plane by its fixed `k_2`.
+    struct BallThresholds {
+        graph: Graph,
+        lmbs: TiVec<LmbIndex, LoopMomentumBasis>,
+        subspace: SubspaceData,
+        thresholds: EsurfaceCollection,
+        kinematics: Vec<OverlapKinematics>,
+        externals: ExternalFourMomenta<F<f64>>,
+        settings: RuntimeSettings,
+    }
+
+    impl BallThresholds {
+        fn new(positions: &[[f64; 2]]) -> Self {
+            test_initialise().unwrap();
+            let graph = parallel_propagators_graph();
+            let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+            let subspace = SubspaceData::new_from_parent_basis_edges(
+                &[graph.loop_momentum_basis.loop_edges[LoopIndex(0)]],
+                &graph.full_filter(),
+                LmbIndex::from(0),
+                &graph,
+                &lmbs,
+            )
+            .unwrap();
+            let support = graph
+                .iter_loop_edges()
+                .map(|(_, edge, _)| edge)
+                .find(|edge| !graph.loop_momentum_basis.loop_edges.contains(edge))
+                .unwrap();
+            let external = graph.loop_momentum_basis.ext_edges[ExternalIndex(0)];
+            let externals: ExternalFourMomenta<_> = [
+                FourMomentum::from_args(F(1.0), F(0.0), F(0.0), F(0.0)),
+                FourMomentum::from_args(F(-1.0), F(0.0), F(0.0), F(0.0)),
+            ]
+            .into_iter()
+            .collect();
+            let kinematics = positions
+                .iter()
+                .map(|&[x, y]| {
+                    let mut loop_moms = LoopMomenta::from_iter(
+                        (0..3).map(|_| ThreeMomentum::new(F(0.0), F(0.0), F(0.0))),
+                    );
+                    loop_moms[LoopIndex(2)] = ThreeMomentum::new(F(x), F(y), F(0.0));
+                    OverlapKinematics {
+                        loop_moms,
+                        external_momenta: externals.clone(),
+                        edge_masses: None,
+                    }
+                })
+                .collect_vec();
+            let thresholds: EsurfaceCollection = positions
+                .iter()
+                .map(|_| Esurface {
+                    energies: vec![support],
+                    external_shift: vec![(external, -1)],
+                    vertex_set: VertexSet::dummy(),
+                })
+                .collect::<Vec<_>>()
+                .into();
+            Self {
+                graph,
+                lmbs,
+                subspace,
+                thresholds,
+                kinematics,
+                externals,
+                settings: RuntimeSettings::default(),
+            }
+        }
+
+        fn input(&self) -> OverlapInput<'_> {
+            OverlapInput {
+                graph: &self.graph,
+                settings: &self.settings,
+                subspace: &self.subspace,
+                threshold_subspaces: None,
+                lmbs: &self.lmbs,
+                thresholds: &self.thresholds,
+                edge_masses: self.graph.underlying.new_edgevec(|_, _, _| F(0.0)),
+                surface_kinematics: Some(&self.kinematics),
+            }
+        }
+    }
+
+    /// Unit balls in the active loop momentum: triples {1,3,5} and {0,8,11} with common
+    /// interiors, overlapping pairs {2,4} and {6,10}, and isolated balls 7 and 9. Every call
+    /// returns the same groups with bitwise equal centers in the same order: isolated surfaces,
+    /// then each size in lexicographic order. No supporting plane applies to single energies,
+    /// so the general search decides, and agrees with the reference.
+    #[test]
+    fn equal_size_overlap_groups_keep_lexicographic_order_and_centers_across_calls() {
+        let balls = BallThresholds::new(&INTERLEAVED_CLUSTERS.map(|[x, y, _]| [x, y]));
+        let input = balls.input();
+        let existing: ExistingThresholds = balls.thresholds.keys().collect();
+        let rotation = Rotation::new(RotationMethod::Identity);
+        let sample = &balls.kinematics[0].loop_moms;
+        let solve = || {
+            group_bits(
+                &find_maximal_overlap(&input, &existing, sample, &balls.externals, &rotation)
+                    .unwrap(),
+            )
+        };
+        let first = solve();
+        assert_eq!(
+            members_of(&first),
+            [
+                vec![7],
+                vec![9],
+                vec![0, 8, 11],
+                vec![1, 3, 5],
+                vec![2, 4],
+                vec![6, 10]
+            ]
+        );
+        let data = threshold_data(&input, &existing, &balls.kinematics[0]);
+        let reference = reference_overlap(&existing, |members| {
+            find_center(
+                &input,
+                members,
+                &existing,
+                data.loop_moms,
+                data.external_momenta,
+                false,
+            )
+        })
+        .unwrap();
+        assert_eq!(group_bits(&reference), first);
+        for group in &reference.overlap_groups {
+            let surfaces = data.surfaces(&group.existing_esurfaces);
+            assert!(check_global_center(
+                &input,
+                &surfaces,
+                &group.center,
+                sample,
+                &balls.externals
+            ));
+        }
+        // Neither the groups nor their order may depend on state that varies between calls.
+        for _ in 0..32 {
+            assert_eq!(solve(), first);
+        }
+    }
+
+    /// Unit balls 0 and 1 overlap, and 2 and 3 are the same ball under two labels. The pairs of 3
+    /// pose the problems of the pairs of 2, and the size-two round asks for the pair table's
+    /// decisions again. Reusing them leaves every group, complement, center and order of the
+    /// reference, also in concurrent searches.
+    #[test]
+    fn overlap_search_reuses_identical_problems_across_labels_without_changing_groups() {
+        let balls = BallThresholds::new(&[[0.0, 0.0], [0.6, 0.0], [10.0, 0.0], [10.0, 0.0]]);
+        let input = balls.input();
+        let existing: ExistingThresholds = balls.thresholds.keys().collect();
+        let data = threshold_data(&input, &existing, &balls.kinematics[0]);
+        let mut fresh = ThresholdSocpMemo::disabled();
+        let reference = group_bits(
+            &reference_overlap(&existing, |members| {
+                fresh.find_center(&data, members, false, None)
+            })
+            .unwrap(),
+        );
+        assert_eq!(members_of(&reference), [vec![0, 1], vec![2, 3]]);
+        let mut search = OverlapSearch::new(data);
+        assert_eq!(group_bits(&search.maximal_overlap().unwrap()), reference);
+        // Pairs (0, 2) and (0, 3), and (1, 2) and (1, 3), pose identical problems, and both kept
+        // pairs are decided once.
+        assert!(search.memo.hits >= 2, "{} reused answers", search.memo.hits);
+        assert_eq!(search.reused_centers, 2);
+        assert!(search.memo.entries.len() <= ThresholdSocpMemo::CAPACITY);
+        assert!(search.memo.fresh_solves + search.memo.hits + 2 <= fresh.fresh_solves);
+        // Production searches own their state and agree with each other on every thread.
+        let rotation = Rotation::new(RotationMethod::Identity);
+        let sample = &balls.kinematics[0].loop_moms;
+        let concurrent = thread::scope(|scope| {
+            let searches = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        group_bits(
+                            &find_maximal_overlap(
+                                &input,
+                                &existing,
+                                sample,
+                                &balls.externals,
+                                &rotation,
+                            )
+                            .unwrap(),
+                        )
+                    })
+                })
+                .collect_vec();
+            searches
+                .into_iter()
+                .map(|search| search.join().unwrap())
+                .collect_vec()
+        });
+        assert!(concurrent.iter().all(|groups| *groups == reference));
     }
 
     #[test]
