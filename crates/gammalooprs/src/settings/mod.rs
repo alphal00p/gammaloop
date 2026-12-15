@@ -140,6 +140,10 @@ pub mod runtime;
 mod tests {
     use serde::{Deserialize, Serialize};
 
+    use crate::processes::{
+        EvaluatorSettings, NumeratorFamilySplit, TensorNetworkContractionOrder,
+    };
+
     use crate::{
         momentum::{Dep, ExternalMomenta, Helicity},
         settings::{
@@ -287,8 +291,6 @@ mod tests {
 
     #[test]
     fn evaluator_settings_partial_tables_use_evaluator_defaults() {
-        use crate::processes::EvaluatorSettings;
-
         let parsed: EvaluatorSettings =
             toml::from_str("horner_iterations = 0\ncpe_iterations = 0\n").unwrap();
 
@@ -313,8 +315,6 @@ mod tests {
 
     #[test]
     fn evaluator_contraction_order_defaults_and_explicit_presets_roundtrip() {
-        use crate::processes::{EvaluatorSettings, TensorNetworkContractionOrder};
-
         let defaults_guard = ShowDefaultsGuard::new(false);
         let defaults: EvaluatorSettings = toml::from_str("").unwrap();
         assert_eq!(
@@ -367,8 +367,6 @@ mod tests {
 
     #[test]
     fn evaluator_numerator_family_split_defaults_and_explicit_rule_roundtrip() {
-        use crate::processes::{EvaluatorSettings, NumeratorFamilySplit};
-
         let defaults_guard = ShowDefaultsGuard::new(false);
         let defaults: EvaluatorSettings = toml::from_str("").unwrap();
         assert_eq!(

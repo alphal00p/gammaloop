@@ -8,7 +8,7 @@ use bincode::error::EncodeError;
 use bincode::{Decode, Encode};
 
 use color_eyre::Result;
-use color_eyre::eyre::WrapErr;
+use color_eyre::eyre::{WrapErr, eyre};
 use idenso::color::CS;
 use idenso::{coad, cof, color_cas, color_idx};
 use itertools::Itertools;
@@ -1568,7 +1568,7 @@ impl<T: FloatLike> ParamBuilder<T> {
         new.add_constant(color_idx!(2, cof!(3)), Rational::new(1, 2).into());
 
         new.values = vec![vec![Complex::new_re(F(T::from_f64(0.))); len]];
-        new.update_model_values(model)?;
+        new.initialize_model_values(model)?;
         //panic!();
         Ok(new)
     }
@@ -1649,8 +1649,46 @@ impl<T: FloatLike> ParamBuilder<T> {
     }
 
     /// Refresh model-dependent parameter slots while preserving the builder's graph layout.
+    ///
+    /// Evaluators built from this builder treat a model parameter whose value
+    /// has a zero imaginary part as a real input. Such a parameter therefore
+    /// cannot become complex: the update fails without changing any slot, and
+    /// the state must be regenerated with the complex value.
     pub fn update_model_values(&mut self, model: &Model) -> Result<()> {
         let required_values = self.required_model_values(model)?;
+        if let Some(current) = self.values.first() {
+            let range = self.pairs.model_parameters.value_range.clone();
+            for ((param, old), new) in self
+                .pairs
+                .model_parameters
+                .params
+                .iter()
+                .zip_eq(&current[range])
+                .zip_eq(&required_values)
+            {
+                if old.im.is_zero() && !new.im.is_zero() {
+                    return Err(eyre!(
+                        "Model parameter {param} was real when this builder's evaluators were \
+                         generated, which treat it as a real input; its new value {new} is \
+                         complex. Regenerate the state with the complex value."
+                    ));
+                }
+            }
+        }
+        self.overwrite_model_values(required_values);
+        Ok(())
+    }
+
+    /// Fill the model-dependent parameter slots of a builder that backs no
+    /// evaluator, such as a fresh builder or a scratch copy, without the
+    /// real-parameter guard of [`Self::update_model_values`].
+    pub(crate) fn initialize_model_values(&mut self, model: &Model) -> Result<()> {
+        let required_values = self.required_model_values(model)?;
+        self.overwrite_model_values(required_values);
+        Ok(())
+    }
+
+    fn overwrite_model_values(&mut self, required_values: Vec<Complex<F<T>>>) {
         for (value, position) in required_values
             .into_iter()
             .zip_eq(self.pairs.model_parameters.value_range.clone())
@@ -1659,7 +1697,6 @@ impl<T: FloatLike> ParamBuilder<T> {
                 values[position * (value_index + 1)] = value.clone();
             }
         }
-        Ok(())
     }
 
     /// The values of the model parameters this builder reads, in its order.
@@ -2446,6 +2483,61 @@ mod tests {
                 ],
             ]
         );
+    }
+
+    #[test]
+    fn model_parameter_refresh_keeps_real_parameters_real() {
+        test_initialise().unwrap();
+        let model = load_generic_model("sm");
+        let mut builder = ParamBuilder::<f64>::new_empty();
+        builder.pairs.model_parameters = ParamValuePairs {
+            params: vec![
+                Atom::from(UFOSymbol::from(model.get_parameter("MT").name.as_str())),
+                Atom::from(UFOSymbol::from(model.get_parameter("aS").name.as_str())),
+            ],
+            value_range: 0..2,
+        };
+        builder.values = vec![vec![Complex::new_re(F(3.0)), Complex::new(F(5.0), F(1.0))]];
+        let definition: serde_json::Value =
+            serde_json::from_str(&model.to_json().unwrap()).unwrap();
+        let model_with = |mt: [f64; 2], a_s: [f64; 2]| {
+            let mut definition = definition.clone();
+            for parameter in definition["parameters"].as_array_mut().unwrap() {
+                match parameter["name"].as_str() {
+                    Some("MT") => parameter["value"] = serde_json::json!(mt),
+                    Some("aS") => parameter["value"] = serde_json::json!(a_s),
+                    _ => {}
+                }
+            }
+            Model::from_json(&definition.to_string()).unwrap()
+        };
+
+        // A real parameter may change its real value; a complex one may become real.
+        builder
+            .update_model_values(&model_with([13.0, 0.0], [17.0, 0.0]))
+            .unwrap();
+        assert_eq!(
+            builder.values,
+            vec![vec![Complex::new_re(F(13.0)), Complex::new_re(F(17.0))]]
+        );
+
+        // Evaluators treat real slots as real inputs: a complex value is rejected.
+        let previous = builder.values.clone();
+        let error = builder
+            .update_model_values(&model_with([13.0, 2.0], [17.0, 0.0]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("MT") && error.contains("Regenerate"),
+            "{error}"
+        );
+        assert_eq!(builder.values, previous);
+
+        // A builder that backs no evaluator may still take complex values.
+        builder
+            .initialize_model_values(&model_with([13.0, 2.0], [17.0, 0.0]))
+            .unwrap();
+        assert_eq!(builder.values[0][0], Complex::new(F(13.0), F(2.0)));
     }
 
     #[test]

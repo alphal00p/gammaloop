@@ -356,7 +356,7 @@ impl Graph {
     pub(crate) fn validate_real_masses(&self, model: &Model) -> eyre::Result<()> {
         // DOT mass expressions use evaluator slots, which may predate a model update.
         let mut parameters = self.param_builder.clone();
-        parameters.update_model_values(model)?;
+        parameters.initialize_model_values(model)?;
         for (pair, edge_id, edge) in self.iter_edges() {
             if let Some(mass) = edge.data.mass_value::<f64>(model, &parameters)
                 && !mass.im.is_zero()

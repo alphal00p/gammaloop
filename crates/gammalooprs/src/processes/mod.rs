@@ -47,7 +47,18 @@ pub(crate) use selection::{GraphCutSelectionSubject, GraphSelectionSubject};
 
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[derive(
-    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    Serialize,
+    Deserialize,
+    Encode,
+    Decode,
+    PartialEq,
+    Eq,
+    Hash,
+    JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum TensorNetworkContractionOrder {
@@ -76,12 +87,15 @@ pub enum NumeratorFamilySplit {
     /// is kept only when the distinct calls projected on the classes sum to fewer
     /// than the distinct calls of the whole family. Class components are inlined
     /// so that one call of a class shares its intermediates across components.
-    /// Joint preparation still fuses class bodies smaller than 512 bytes.
+    /// Joint preparation fuses a product of class calls into one body only when
+    /// every class body in that product is smaller than 512 bytes.
     FormalSupport,
 }
 
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, Hash, JsonSchema,
+)]
 pub enum ExecutionMode {
     Sequential,
     Parallel,
@@ -90,7 +104,9 @@ pub enum ExecutionMode {
 }
 
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, Hash, JsonSchema,
+)]
 pub enum ContractionMode {
     SmallestDegree,
     MinResultRank,
